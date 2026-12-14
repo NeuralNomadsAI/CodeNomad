@@ -127,7 +127,7 @@ export class MissionWakeCoordinator {
         project: this.host.store.projectToken, mission: doc.id, confirm: mode === "confirm",
         takeOver: delivered => {
           if (delivered.id !== doc.id || !this.host.native.sameCoordinator(doc, delivered)
-            || delivered.runs.at(-1)?.id !== instruction.runID || delivered.autonomy?.turns !== doc.autonomy?.turns) return false
+            || activeRun(delivered)?.id !== instruction.runID || delivered.autonomy?.turns !== doc.autonomy?.turns) return false
           this.host.emit(delivered, doc)
           this.recheckBranch(delivered)
           return true
@@ -335,7 +335,7 @@ export class MissionWakeCoordinator {
     if (rejected.autonomy) return this.recheckAutonomousPass(rejected, true)
     const current = await this.host.store.eventCoordinator({ id: rejected.id })
     if (current?.status !== "running" || !this.host.native.sameCoordinator(rejected, current)
-      || current.runs.at(-1)?.id !== rejected.runs.at(-1)?.id) return
+      || passID(current) !== passID(rejected)) return
     if (current.goal?.goalID !== rejected.goal?.goalID || !sameChildWake(rejected.goal?.childWait, current.goal?.childWait)) return
     this.recheckChildWait(current)
   }

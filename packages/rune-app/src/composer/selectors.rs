@@ -40,21 +40,8 @@ pub(super) struct SelectableAgent {
     pub is_subagent: bool,
 }
 
-fn is_child_session(s: &State, agent: &crate::agent::Ui) -> bool {
-    if agent.is_child {
-        return true;
-    }
-    let Some(active_id) = crate::workspace::active_session(s) else {
-        return false;
-    };
-    s.screen
-        .launcher()
-        .and_then(|l| Some((l.connection.as_ref()?, l.project.as_ref()?)))
-        .is_some_and(|(backend, project)| backend.session_parent_id(project, active_id).is_some())
-}
-
 pub(super) fn selectable_agents(s: &State, agent: &crate::agent::Ui) -> Vec<SelectableAgent> {
-    let is_child = is_child_session(s, agent);
+    let is_child = s.active_is_child(Some(agent));
     let mut out: Vec<SelectableAgent> = agent
         .selectable_agents_for(is_child)
         .into_iter()
@@ -87,7 +74,7 @@ pub(super) fn selectable_agents(s: &State, agent: &crate::agent::Ui) -> Vec<Sele
 }
 
 pub(super) fn effective_agent_id<'a>(s: &State, agent: &'a crate::agent::Ui) -> Option<&'a str> {
-    let is_child = is_child_session(s, agent);
+    let is_child = s.active_is_child(Some(agent));
     agent
         .current_agent
         .as_deref()
@@ -184,7 +171,7 @@ fn has_selectable_agent(s: &State, agent: &crate::agent::Ui) -> bool {
     {
         return true;
     }
-    let is_child = is_child_session(s, agent);
+    let is_child = s.active_is_child(Some(agent));
     let current = agent
         .current_agent
         .as_deref()
@@ -277,10 +264,7 @@ fn commit_agent_choice(
         if let Some(id) = chosen
             && matches!(s.phase, Phase::Ready | Phase::Streaming)
         {
-            let is_child = s
-                .agent
-                .as_ref()
-                .is_some_and(|agent| is_child_session(s, agent));
+            let is_child = s.active_is_child(s.agent.as_ref());
             let target_model = s
                 .agent
                 .as_ref()

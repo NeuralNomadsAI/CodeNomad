@@ -589,6 +589,57 @@ async fn audit_prefs_copilot_chat_429_skips_exhausted_candidate_and_waits_for_fi
 }
 
 #[tokio::test]
+async fn manual_switch_invalidates_queued_and_late_failures_but_not_a_new_attempt() {
+    let h = Harness::new("agy-agent", "agy-agent", "gemini-4-neon", vec![]).await;
+    let service = &h.app.provider_usage.accounts;
+    let state = service.connection_state(&h.endpoint);
+    let gate = state.gate.lock().await;
+    let session = h.session_record("ses_switch");
+    let failure = json!({"error":{"type":"provider.quota","retryAfterMs":3600000}});
+    let step = crate::shared::now_ms() as f64;
+    state.inner.lock().unwrap().marks.step_started("ses_switch", step, None, None);
+    let retry = decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http());
+    tokio::pin!(retry);
+    tokio::select! {
+        biased;
+        result = &mut retry => panic!("retry ignored the occupied gate: {result}"),
+        _ = std::future::ready(()) => {}
+    }
+    let switch = service.manual_fence(&h.endpoint).await;
+    state.inner.lock().unwrap().marks.step_started("ses_during", crate::shared::now_ms() as f64, None, None);
+    drop(switch);
+    drop(gate);
+    assert_eq!(retry.await["decision"], "keep");
+    let mut native_retry = failure.clone();
+    native_retry["proposed"] = json!({"retry":true,"delay":1000});
+    for id in ["ses_switch", "ses_during", "ses_unobserved"] {
+        let late =
+            decide_retry(&h.app, &h.endpoint, id, &h.session_record(id), &native_retry, h.app.provider_usage.http())
+                .await;
+        assert_eq!(late["decision"], "keep");
+    }
+    let retry = decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http());
+    assert_eq!(retry.await["decision"], "retry");
+}
+
+#[tokio::test]
+async fn partial_hook_model_cannot_borrow_the_other_half_from_the_session() {
+    let h = Harness::new("agy-agent", "agy-agent", "gemini-4-neon", vec![]).await;
+    for model in [json!({"providerID":"google"}), json!({"id":"other-model"})] {
+        let result = decide_retry(
+            &h.app,
+            &h.endpoint,
+            "ses_partial",
+            &h.session_record("ses_partial"),
+            &json!({"model":model,"error":{"type":"provider.quota","retryAfterMs":3600000}}),
+            h.app.provider_usage.http(),
+        )
+        .await;
+        assert_eq!(result["decision"], "keep");
+    }
+}
+
+#[tokio::test]
 async fn short_reset_waits_with_two_second_margin() {
     let h = Harness::new(
         "google",

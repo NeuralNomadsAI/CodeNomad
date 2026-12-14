@@ -2628,7 +2628,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
     state.agent = Some(ui);
     let mut rt = Runtime::new(
         state,
-        |s, cx| crate::strings::with_locale("en", || crate::agent::view::view(s, cx)),
+        |s, cx| crate::strings::with_locale("en", || super::view::view(s, cx, None, |_| None)),
         (960.0, 720.0),
         Env::new(false, 1.0),
     );

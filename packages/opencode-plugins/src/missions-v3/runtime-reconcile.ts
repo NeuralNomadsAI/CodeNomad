@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from "node:util"
 import type { Goal } from "@opencode/schema/goal"
 import type { Session } from "@opencode/schema/session"
-import { type MissionAutonomy, activeRun, coordinatorView } from "./autonomy"
+import { type MissionAutonomy, activeRun } from "./autonomy"
 import {
   confirmChildDelivery, matchesChildWait, pendingChildRepair, restartedChildWake, wakeForChildren,
 } from "./child-wait"
-import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, pendingActivation, withoutOwnership } from "./goal-observation"
+import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
   isRestartResumable, isRunningShellPass, issuedGoal,
@@ -19,7 +19,6 @@ import {
   isScheduledPass, isShellPass, settleIdlePassLocked,
 } from "./runtime-schedule"
 import {
-  passID,
   type MissionControlAction, type MissionDocV3,
 } from "./schema"
 import { MissionAncestorConflict, MissionStoreError, type MissionStoreV3 } from "./store"
@@ -115,7 +114,7 @@ export class MissionReconciler {
     if (!owner || owner.node || owner.mission.autonomy || this.host.isAborted()) return
     await withMissionLifecycleLock(store.projectToken, owner.mission.id, async () => {
       const current = await store.get(owner.mission.id)
-      if (!current || current.sessionID !== sessionID || passID(current) !== passID(owner.mission)) return
+      if (!current || current.sessionID !== sessionID || observedPassID(current) !== observedPassID(owner.mission)) return
       if (goal && contradictedReadback(current, goal)) return this.revokeReadback(current.id, goal)
       // An absent goal alone cannot confirm a queued command has run.
       if (!goal && current.goal?.armingAt !== undefined) return
@@ -166,10 +165,10 @@ export class MissionReconciler {
         if (binding.event && pendingActivation(observed)) {
           const latest = await this.host.store.get(id, true)
           if (!current() || this.host.isAborted() || latest?.sessionID !== sessionID
-            || latest.runs.at(-1)?.id !== observed.runs.at(-1)?.id) return
+            || observedPassID(latest) !== observedPassID(observed)) return
           // A passive read can bind a different ID while this event is queued.
           if (contradictedReadback(latest, binding.event)) return this.revokeReadback(id, binding.event)
-          const closed = latest.runs.at(-1)?.status !== "running"
+          const closed = !activeRun(latest)
           if (confirmsCreation(latest, binding.event) && issuedGoal(latest, binding.event, "activation")) {
             await this.recordGoalState(latest, binding.event, binding.event)
             if (!closed) this.host.recheckInstruction(latest, binding.event)
@@ -183,7 +182,7 @@ export class MissionReconciler {
         if ((command === "pause" || command === "interrupt") && live?.status !== "complete") return
         const doc = await this.host.store.get(id, true)
         if (this.host.isAborted() || !current() || doc?.sessionID !== sessionID
-          || passID(doc) !== passID(observed)) return
+          || observedPassID(doc) !== observedPassID(observed)) return
         const { goalID, activation, cleared } = binding
         if (directClear && !cleared && ((!idle && live) || !this.sameGoalReceipt(observed, doc))) return
         // A final report has already settled the pass. A confirmed clear
@@ -206,7 +205,7 @@ export class MissionReconciler {
         } else {
           if (goalID && goalID !== (evidence?.id ?? doc.goal?.goalID)) return
           if (arming ? !evidence : evidence && evidence.id !== doc.goal?.goalID) return
-          if (evidence && beforeArming(coordinatorView(doc), evidence)) return
+          if (evidence && beforeArming(doc, evidence)) return
         }
         if (command === "clear" && live?.status === "active") return
         // A hook echoed by a refused resume must not dispatch the command again.
@@ -230,7 +229,7 @@ export class MissionReconciler {
 
   private sameGoalReceipt(before: MissionDocV3, after: MissionDocV3) {
     return this.host.native.sameCoordinator(before, after) && before.status === after.status
-      && passID(before) === passID(after) && isDeepStrictEqual(before.goal, after.goal)
+      && observedPassID(before) === observedPassID(after) && isDeepStrictEqual(before.goal, after.goal)
   }
 
   private async readClearGoal(sessionID: string, current: () => boolean = () => true) {
@@ -282,7 +281,7 @@ export class MissionReconciler {
     return withMissionLifecycleLock<IdleResult>(this.host.store.projectToken, id, async () => {
       if (!current()) return "done"
       const mission = await this.host.store.get(id, true)
-      if (!current() || !mission || !matches(coordinatorView(mission))) return "done"
+      if (!current() || !mission || !matches(mission)) return "done"
       if (mission.autonomy) {
         if (mission.pendingInstruction || isShellPass(mission)) return "done"
         // A cooldown waits for availability, even if the busy execution
@@ -298,10 +297,10 @@ export class MissionReconciler {
       // so discard that sample and use the bounded read retry.
       const { result, mission: replayed } = await withGoalControl(this.host.store, mission, () => this.readIdleConfirmation(check, mission))
       if (typeof result === "string") return result
-      if (replayed) return matches(coordinatorView(replayed)) ? "unavailable" : "done"
+      if (replayed) return matches(replayed) ? "unavailable" : "done"
       const latest = await this.host.store.get(id, true)
       if (check.renewed) return "pending"
-      if (current() && latest && matches(coordinatorView(latest))) {
+      if (current() && latest && matches(latest)) {
         await this.settleIdlePass(latest, {
           ...result, idle: false, current,
           outcome: result.outcome ?? ((check.abnormalAt ?? -1) >= check.busyAt ? "failed" : undefined),
@@ -403,8 +402,7 @@ export class MissionReconciler {
   ): Promise<Reconciliation> {
     const { id: missionID, sessionID } = mission
     if (!sessionID || this.host.isAborted()) return "noop"
-    const coordinator = coordinatorView(mission)
-    if (beforeArming(coordinator, goal) && !(mission.goal?.childWait && goal?.id !== mission.goal.goalID)) return "noop"
+    if (beforeArming(mission, goal) && !(mission.goal?.childWait && goal?.id !== mission.goal.goalID)) return "noop"
     if (mission.goal?.childWait || mission.goal?.childResult || mission.goal?.restartPending) {
       // Retain the delivery fence on a clear, another pause or a replacement.
       // Otherwise a late child would send a normal queued prompt into that session.
@@ -430,7 +428,7 @@ export class MissionReconciler {
         if (mission.parentID) await notifyParent(mission.parentID)
         return "noop"
       }
-      if (beforeArming(coordinator, current)) return "noop"
+      if (beforeArming(mission, current)) return "noop"
       if (mission.goal.childResult && isRestartResumable(mission, current) && replaced) return "noop"
       if (wait && (current?.status !== "active" || current.id !== mission.goal.goalID) && !restartedChildWake(mission, current)) return "noop"
       if (pendingChildRepair(mission, current)) {
@@ -458,7 +456,7 @@ export class MissionReconciler {
         if (result.changed) this.host.emit(result.mission)
         // A refusal leaves the native pause in place. Keep its exact receipt
         // for the next tick without charging another restart attempt.
-        else if (lostRestartResume(coordinator, paused) || (mission.goal?.childResult && mission.goal.goalID === paused.id)) {
+        else if (lostRestartResume(mission, paused) || (mission.goal?.childResult && mission.goal.goalID === paused.id)) {
           if (mission.goal?.status !== "paused") this.host.emit(await this.host.store.update(mission.id, undefined, cur => ({
             ...cur, goal: { ...cur.goal!, status: "paused", updatedAt: this.host.now() },
           }), "retry"))
@@ -504,8 +502,9 @@ export class MissionReconciler {
       const snapshot = newlyBound && cur.goal?.creation
         ? { ...cur.goal, creation: undefined, openingOnly: undefined, issued: true }
         : goalSnapshot(cur, goal, this.host.now(), activation)
-      const reported = cur.reportedRunID && cur.reportedRunID === cur.runs.at(-1)?.id
-      const settled = reported || (cur.goal?.creation?.release && cur.runs.at(-1)?.status === "failed")
+      const pass = observedPass(cur)
+      const reported = cur.reportedRunID && cur.reportedRunID === pass?.id
+      const settled = reported || (cur.goal?.creation?.release && pass?.status === "failed")
       return {
         ...cur, goal: { ...snapshot, dispatchedAt: cur.goal?.dispatchedAt, activatedAt },
         ...(settled && newlyBound && cur.sessionID && snapshot.issued && !snapshot.openingOnly && goal

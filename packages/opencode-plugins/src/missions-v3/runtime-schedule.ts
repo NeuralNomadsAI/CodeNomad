@@ -3,7 +3,7 @@ import type { Goal } from "@opencode/schema/goal"
 import type { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import type { Tool } from "@opencode/schema/tool"
-import { activeRun, coordinatorView, failAutonomousPass, isScheduledPass } from "./autonomy"
+import { activeRun, failAutonomousPass, isScheduledPass } from "./autonomy"
 import { matchesChildWait, pendingChildRepair, wakeForChildren } from "./child-wait"
 import { beforeArming, executionStart, inheritedPause } from "./goal-observation"
 import { evaluateConditions, type EventEvaluationResult, type EventEvaluatorDeps } from "./events"
@@ -234,15 +234,14 @@ export async function settleIdlePassLocked(
   if (mission.autonomy || mission.status !== "running" || !mission.sessionID || !isScheduledPass(mission)) return undefined
   // A resumed pass keeps its run ID and start time. Older idle evidence
   // must not settle the execution dispatched by the latest goal command.
-  const coordinator = coordinatorView(mission)
-  const startedAt = Math.max(executionStart(coordinator), observation?.activatedAt ?? 0)
+  const startedAt = Math.max(executionStart(mission), observation?.activatedAt ?? 0)
   let goal = observation ? observation.goal : await ctx.native.readGoal(mission.sessionID)
   // A one-shot may have no further event. Retry only the unavailable read.
   if (goal === "unavailable") goal = await ctx.native.readGoal(mission.sessionID)
   const armingAt = mission.goal?.armingAt
   if (goal === null && armingAt !== undefined && !mission.goal?.observedID && observation?.activatedAt === undefined
     && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return undefined
-  if (goal === "unavailable" || beforeArming(coordinator, goal, "settlement")) return undefined
+  if (goal === "unavailable" || beforeArming(mission, goal, "settlement")) return undefined
   if (mission.goal?.childWait && goal && goal.id !== mission.goal.goalID) return undefined
   if (pendingChildRepair(mission, goal)) {
     if (observation?.idle) {
@@ -271,7 +270,7 @@ export async function settleIdlePassLocked(
       const latest = await ctx.store.get(mission.id, true)
       if (latest?.status !== "running" || latest.sessionID !== mission.sessionID
         || activeRun(latest)?.id !== activeRun(mission)?.id || latest.goal?.goalID !== mission.goal?.goalID
-        || executionStart(coordinatorView(latest)) !== executionStart(coordinator)) return undefined
+        || executionStart(latest) !== executionStart(mission)) return undefined
     }
     goal = activity.goal
     if (activity.idleAt !== undefined) outcome = activity.outcome

@@ -15,6 +15,8 @@ mod viewport;
 mod wheel;
 
 #[cfg(test)]
+mod passage_tests;
+#[cfg(test)]
 mod tests;
 
 pub(super) use anchor::row;
@@ -348,7 +350,8 @@ impl Reading {
                 _ => true,
             };
         }
-        // A retained hit can still be clamped if the cut removes part of its drawn viewport.
+        // A newly revealed edge has no position in the old window. Until the hit is
+        // drawn, the old viewport cannot prove that the new one fits either.
         let rows = self.live_rows.borrow();
         let visible = |row: &crate::history::Row| {
             rows.get(&row.id).is_some_and(|(alive, rect)| {
@@ -356,8 +359,15 @@ impl Reading {
                 alive.strong_count() > 0 && h > 0.0 && y < top + height && y + h > top
             })
         };
-        (page.older.is_some() && first.is_some_and(|i| resident[..i].iter().any(visible)))
-            || (page.newer.is_some() && last.is_some_and(|i| resident[i + 1..].iter().any(visible)))
+        let hit_visible = resident
+            .iter()
+            .find(|row| row.id == id)
+            .is_some_and(visible);
+        let trimmed = |cut: &[crate::history::Row]| {
+            !cut.is_empty() && (!hit_visible || cut.iter().any(visible))
+        };
+        (page.older.is_some() && first.is_none_or(|i| trimmed(&resident[..i])))
+            || (page.newer.is_some() && last.is_none_or(|i| trimmed(&resident[i + 1..])))
     }
 
     pub(super) fn row_end_is_visible(&self, id: &str, [_, top, _, height]: [f32; 4]) -> bool {

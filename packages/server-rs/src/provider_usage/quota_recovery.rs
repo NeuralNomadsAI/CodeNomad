@@ -293,17 +293,14 @@ pub(super) async fn decide_retry(
     let Some(directory) = session_record["location"]["directory"].as_str().filter(|d| !d.is_empty()) else {
         return keep();
     };
-    let provider_id = body["model"]["providerID"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| session_record["model"]["providerID"].as_str().filter(|s| !s.is_empty()));
-    let model_id = body["model"]["id"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| session_record["model"]["id"].as_str().filter(|s| !s.is_empty()));
-    let (Some(provider_id), Some(model_id)) = (provider_id, model_id) else {
+    // A hook and a session read can straddle a model switch. Never splice their identities.
+    let model = body.get("model").unwrap_or(&session_record["model"]);
+    let (Some(provider_id), Some(model_id)) = (model["providerID"].as_str(), model["id"].as_str()) else {
         return keep();
     };
+    if provider_id.is_empty() || model_id.is_empty() {
+        return keep();
+    }
 
     let err = &body["error"];
     let err_type = err["type"].as_str();
@@ -326,22 +323,36 @@ pub(super) async fn decide_retry(
 
     let service = &app.provider_usage.accounts;
     let state = service.connection_state(endpoint);
+    let epoch = {
+        let inner = state.inner.lock().unwrap();
+        if inner.manual != 0 {
+            return keep();
+        }
+        inner.epoch
+    };
+    let policy_revision = service.policy_revision();
+    let current_authority = || app.native.current(endpoint) && state.inner.lock().unwrap().epoch == epoch;
 
     let work = async {
         let _gate = state.gate.lock().await;
         if !app.native.current(endpoint) {
             return keep();
         }
-        let (epoch, manual, step_started_at, step_after_seq) = {
+        let (step_started_at, step_after_seq) = {
             let inner = state.inner.lock().unwrap();
-            let (started, after_seq) = inner.marks.retry_step_for(session_id, now_ms() as f64);
-            (inner.epoch, inner.manual, started, after_seq)
+            if inner.epoch != epoch || inner.marks.manual_change_after_step(session_id, started as f64) {
+                return keep();
+            }
+            inner.marks.retry_step_for(session_id, started as f64)
         };
-        let policy_revision = service.policy_revision();
         // A retry on a rotated account advances this session's switch watermark, so the switch
         // that produced it is not read again as another session's switch on the next failure.
         let rotated_retry = || {
-            state.inner.lock().unwrap().marks.retry_started(
+            let mut inner = state.inner.lock().unwrap();
+            if inner.epoch != epoch {
+                return keep();
+            }
+            inner.marks.retry_started(
                 session_id,
                 now_ms() as f64,
                 Some(provider_id.to_owned()),
@@ -357,7 +368,7 @@ pub(super) async fn decide_retry(
             && let Some(spec) = adapter_for_provider(&provider)
         {
             let integration_id = spec.integration_id;
-            let auto_enabled = manual == 0 && service.is_enabled(app, integration_id);
+            let auto_enabled = service.is_enabled(app, integration_id);
             if let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await
                 && let Some(connections) = integration["connections"].as_array()
                 && let Some(selected) = connections.first()
@@ -381,6 +392,9 @@ pub(super) async fn decide_retry(
                 // after our failing attempt started and the new active account is usable, retry
                 // immediately on it without falsely marking it exhausted.
                 let reading = read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await;
+                if !current_authority() {
+                    return keep();
+                }
                 confirmed_exhausted |= reading.outcome.state == ReadState::Exhausted;
                 let kind = FailureKind::from_error(err_type, err_message, err_body);
                 let failure = current.failure_limit(&current_scope, kind);
@@ -476,14 +490,10 @@ pub(super) async fn decide_retry(
                             continue;
                         }
 
-                        let fenced = {
-                            let inner = state.inner.lock().unwrap();
-                            epoch != inner.epoch
-                                || inner.manual > 0
-                                || policy_revision != service.policy_revision()
-                                || !service.is_enabled(app, integration_id)
-                        };
-                        if fenced {
+                        if !current_authority()
+                            || policy_revision != service.policy_revision()
+                            || !service.is_enabled(app, integration_id)
+                        {
                             return keep();
                         }
                         let Ok(latest) = native_integration(app, endpoint, integration_id, directory).await else {
@@ -588,13 +598,25 @@ pub(super) async fn decide_retry(
         } else {
             None
         };
+        // A delayed meter must not stop or suspend a turn after a manual account change.
+        if !current_authority() {
+            return keep();
+        }
         // Validate against the same cutoff throughout the lookup. A reset crossed
         // during I/O is due now; only the final delay uses the completion time.
         let resolved = active.resolve(snapshot, model_id, confirmed_exhausted, started);
         schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms())
     };
 
-    tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep())
+    let decision = tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep());
+    // A native retry can run within the same step, without another step-start event.
+    if decision["decision"] == "keep" && body["proposed"]["retry"] == true {
+        let mut inner = state.inner.lock().unwrap();
+        if inner.manual == 0 && inner.marks.manual_change_after_step(session_id, started as f64) {
+            inner.marks.retry_started(session_id, now_ms() as f64, Some(provider_id.into()), Some(model_id.into()));
+        }
+    }
+    decision
 }
 
 pub(super) fn schedule_retry(

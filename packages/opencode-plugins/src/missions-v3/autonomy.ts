@@ -129,13 +129,6 @@ export function openingInstruction(doc: MissionDocV3): MissionDocV3["pendingInst
   return { sessionID: doc.sessionID, runID: run.id, messageID: SessionMessage.ID.create(), text }
 }
 
-// Observation helpers use the tail record. A command admitted before a
-// manual start can finish later. Keep the full history for every mutation.
-export function coordinatorView(doc: MissionDocV3) {
-  const run = activeRun(doc)
-  return run && run !== doc.runs.at(-1) ? { ...doc, runs: [run] } : doc
-}
-
 // A coordinator may already have requested a child wait when the native
 // acknowledgement is lost. Settle that receipt without losing the wait.
 export function canSettleOpening(doc: MissionDocV3): doc is MissionDocV3 & { autonomy: Autonomy } {

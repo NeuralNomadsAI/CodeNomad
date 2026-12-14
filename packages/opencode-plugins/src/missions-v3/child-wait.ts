@@ -1,12 +1,11 @@
 import { setImmediate } from "node:timers/promises"
 import { isDeepStrictEqual } from "node:util"
 import type { Goal } from "@opencode/schema/goal"
-import { activeRun, coordinatorView } from "./autonomy"
 import { beforeArming, matchesArming, queueID } from "./goal-observation"
 import { goalSnapshot, isRestartResumable, issuedGoal } from "./runtime-helpers"
 import { childWakeCheck, commandActivation, confirmGoalActivation, markGoalControl, replayPendingReports, withGoalControl } from "./runtime-locks"
 import type { ScheduleTickContext } from "./runtime-schedule"
-import type { MissionDocV3 } from "./schema"
+import { activeRun, type MissionDocV3 } from "./schema"
 
 type Context = Pick<ScheduleTickContext, "store" | "native">
 type ChildWait = NonNullable<MissionDocV3["goal"]>["childWait"]
@@ -99,7 +98,7 @@ async function pauseAndConfirm(ctx: Context, doc: MissionDocV3, now: () => numbe
   const { native, store } = ctx
   const live = await native.sessionActivity(sessionID, doc) === "unavailable" ? undefined : await native.readGoal(sessionID)
   let wait: typeof reservation | undefined
-  if (live !== "unavailable" && live?.status === "active" && !beforeArming(coordinatorView(doc), live)
+  if (live !== "unavailable" && live?.status === "active" && !beforeArming(doc, live)
     && issuedGoal(doc, live) && live.rounds < live.maxRounds) {
     const from = now()
     const sent = await native.sendGoalCommand(sessionID, "pause")
@@ -159,7 +158,7 @@ async function resumeAndConfirm(ctx: Context, doc: MissionDocV3, now: () => numb
   if (initial === "unavailable") return finish(initial)
   if (!initial || !bound(doc, initial)) return finish("skipped")
   if (wait.queuedIn === queueID) {
-    if (initial.status === "active" && !beforeArming(coordinatorView(doc), initial)) {
+    if (initial.status === "active" && !beforeArming(doc, initial)) {
       return finish("skipped", (await native.observeActivation(doc, initial)).mission)
     }
     return finish("skipped")

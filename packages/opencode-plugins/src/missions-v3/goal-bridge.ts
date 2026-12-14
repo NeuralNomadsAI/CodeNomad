@@ -4,17 +4,16 @@ import type { Plugin } from "@opencode/plugin/effect"
 import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { DateTime, Effect } from "effect"
-import { activeRun, coordinatorView } from "./autonomy"
 import {
   beforeArming, confirmsCreation, currentDispatch, goalReadback, inheritedPause, lostRestartResume, matchesArming, matchesDispatch,
-  MISSION_GOAL_RESTART_REASON, pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
+  MISSION_GOAL_RESTART_REASON, observedPass, observedPassID, pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
 } from "./goal-observation"
 import { buildGoalObjective, MISSION_MAX_RESTART_RESUMES } from "./runtime-format"
 import {
   childWakeCheck, commandActivation, confirmGoalActivation, markGoalControl, readbackRevoked, replayPendingReports,
   withGoalControl, type TreeReplay,
 } from "./runtime-locks"
-import { stableToken, type MissionDocV3, type MissionExecutionV3 } from "./schema"
+import { activeRun, stableToken, type MissionDocV3, type MissionExecutionV3 } from "./schema"
 import { MissionStoreError, type MissionStoreV3 } from "./store"
 
 type RunSafe = <A>(effect: Effect.Effect<A, unknown>, fallback: A, signal?: AbortSignal) => Promise<A>
@@ -28,10 +27,9 @@ const createGoalRpc = (ctx: Plugin.Context) => ctx.rpc(Goal.Definition)
 
 export function isRestartResumable(mission: MissionDocV3, goal: Goal.State | null): boolean {
   if (mission.status !== "running" || goal?.status !== "paused" || goal.reason !== MISSION_GOAL_RESTART_REASON) return false
-  const coordinator = coordinatorView(mission)
-  return !beforeArming(coordinator, goal)
+  return !beforeArming(mission, goal)
     && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES
-    && (mission.goal?.lastResumedBoot !== goal.boot || lostRestartResume(coordinator, goal))
+    && (mission.goal?.lastResumedBoot !== goal.boot || lostRestartResume(mission, goal))
 }
 
 export interface ArmGoalResult {
@@ -197,7 +195,7 @@ export class MissionGoalBridge {
     if (!sessionID || this.signal?.aborted || mission.autonomy) return { mission, armed: false, changed: false }
     const { result, mission: settled } = await withGoalControl(this.store, mission, async () => {
       let live = prefetchedLive !== undefined ? prefetchedLive : await this.readGoal(sessionID)
-      if (live === "unavailable" && prefetchedLive === undefined && mission.runs.at(-1)?.trigger === "schedule" && !this.signal?.aborted) {
+      if (live === "unavailable" && prefetchedLive === undefined && observedPass(mission)?.trigger === "schedule" && !this.signal?.aborted) {
         live = await this.readGoal(sessionID)
       }
       if (live === "unavailable" || this.signal?.aborted) return { mission, armed: false, changed: false }
@@ -396,7 +394,7 @@ export class MissionGoalBridge {
     const pendingGoalClear = this.pendingGoalClear(mission)
     if (!pendingGoalClear) return latest
     return this.store.update(mission.id, undefined, cur => {
-      if (cur.runs.at(-1)?.id !== mission.runs.at(-1)?.id || !isDeepStrictEqual(this.pendingGoalClear(cur), pendingGoalClear)) return cur
+      if (observedPassID(cur) !== observedPassID(mission) || !isDeepStrictEqual(this.pendingGoalClear(cur), pendingGoalClear)) return cur
       return { ...cur, pendingGoalClear }
     }, "retry").catch(() => latest)
   }

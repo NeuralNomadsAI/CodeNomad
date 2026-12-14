@@ -1,9 +1,9 @@
 import type { Goal } from "@opencode/schema/goal"
 import { createCalendarChecks } from "./calendar-checks"
-import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, type GoalArming } from "./goal-observation"
+import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, observedPassID, type GoalArming } from "./goal-observation"
 import { hubSlot } from "./runtime-hub"
 import { MissionStoreError, openingDispatches, requireRevision, type MissionStoreV3 } from "./store"
-import { MISSION_MAX_NODES, MISSION_MAX_REPORTS, isTerminalMissionStatus, type MissionDocV3 } from "./schema"
+import { MISSION_MAX_NODES, MISSION_MAX_REPORTS, isTerminalMissionStatus, passID, type MissionDocV3 } from "./schema"
 
 function createKeyedLock() {
   const queues = new Map<string, Promise<void>>()
@@ -77,7 +77,9 @@ type Control = {
   action: TreeControl | "goal"
   terminal: boolean
   sessionID?: string
+  // Reloaded Locations can still share this reservation with a tail-based reader.
   runID?: string
+  coordinatorRunID?: string
   command?: GoalControl
   arming?: GoalArming
   creation?: Goal.State
@@ -413,7 +415,7 @@ export function replayPendingReports(store: MissionStoreV3, mission: MissionDocV
       latest = requireRevision(mission.id, await store.get(mission.id, true))
     } while (pendingReports())
     const samePass = latest.status === "running" && latest.sessionID === mission.sessionID
-      && latest.runs.at(-1)?.id === mission.runs.at(-1)?.id
+      && passID(latest) === passID(mission)
     return { latest, samePass }
   }
 }
@@ -425,7 +427,10 @@ export function deferCoordinatorSignal(
   source: "event" | "readback" = "event",
 ) {
   const control = controls.get(`${projectToken}:${doc.id}`)
-  if (!control || control.sessionID !== doc.sessionID || control.runID !== doc.runs.at(-1)?.id) return
+  if (!control || control.sessionID !== doc.sessionID) return
+  if (control.coordinatorRunID === undefined
+    ? control.runID !== doc.runs.at(-1)?.id && control.runID !== observedPassID(doc)
+    : control.coordinatorRunID !== observedPassID(doc)) return
   const dispatch = control.arming
   const proof = control.creation
   // The first subscriber may have pinned a replacement before the receipt
@@ -620,7 +625,8 @@ async function withReservation<T>(
   const docs = await acquire(tree => {
     for (const doc of tree) {
       controls.set(`${projectToken}:${doc.id}`, {
-        action, terminal: isTerminalMissionStatus(doc.status), sessionID: doc.sessionID, runID: doc.runs.at(-1)?.id,
+        action, terminal: isTerminalMissionStatus(doc.status), sessionID: doc.sessionID,
+        runID: doc.runs.at(-1)?.id, coordinatorRunID: observedPassID(doc),
         finished, reports, signals, replay, limit, pendingReports, drainReports,
       })
     }

@@ -1,20 +1,42 @@
 import { randomUUID } from "node:crypto"
 import type { Goal } from "@opencode/schema/goal"
 import { hubSlot } from "./runtime-hub"
-import { activeRun, passID, stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
+import { activeRun, lastAdmittedRun, stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
 
 // Queued commands survive a Location reload, but not a daemon restart.
 export const queueID = hubSlot("goal.queueID", () => randomUUID())
 export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal was active"
+
+function command(doc: MissionDocV3, run: MissionRunV3) {
+  return run.shell || (run.trigger === "schedule"
+    && doc.schedules.some(s => s.id === run.scheduleID && s.kind === "shell"))
+}
+
+/** Replayed reports can close the coordinator before a deferred signal drains.
+ * A command started earlier can append its result on either side of that close. */
+export function observedPass(doc: MissionDocV3) {
+  const active = activeRun(doc)
+  if (active) return active
+  const latest = lastAdmittedRun(doc)
+  if (!latest || latest.id === doc.reportedRunID || !command(doc, latest)) return latest
+  // A concurrent command cannot own a Goal. A command admitted after
+  // the coordinator closed still fences that coordinator's observations.
+  const coordinator = lastAdmittedRun({ ...doc, runs: doc.runs.filter(run => !command(doc, run)) })
+  return coordinator && latest.startedAt <= (coordinator.endedAt ?? coordinator.startedAt) ? coordinator : latest
+}
+
+export function observedPassID(doc: MissionDocV3) {
+  return observedPass(doc)?.id
+}
 
 /** The native pause predates dispatch. Only its exact receipt can identify
  * the command that disappeared when the service lost its queue. */
 export function lostRestartResume(mission: MissionDocV3, goal: Goal.State) {
   const saved = mission.goal
   const pending = saved?.restartPending
-  const run = mission.runs.at(-1)
+  const run = activeRun(mission)
   return !!pending && pending.queueID !== queueID && mission.status === "running" && !mission.pendingStopSessionIDs
-    && mission.sessionID === pending.sessionID && run?.status === "running" && !run.shell && run.id === pending.runID
+    && mission.sessionID === pending.sessionID && !!run && !run.shell && run.id === pending.runID
     && goal.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON && goal.updatedAt === pending.pausedAt
     && goal.id === saved.goalID && goal.boot === saved.lastResumedBoot
 }
@@ -49,7 +71,7 @@ export function matchesDispatch(goal: Goal.State, pending: GoalArming) {
  * from dispatch, a later read or an event. Progress cannot extend the window. */
 export function goalReadback(doc: MissionDocV3, goal: Goal.State, dispatch?: GoalArming) {
   const saved = doc.goal
-  const runID = passID(doc)
+  const runID = observedPassID(doc)
   if (!runID || !doc.sessionID) return
   if (!dispatch && saved?.readback && (saved.goalID ?? saved.armingID ?? saved.observedID) === goal.id) {
     return saved.readback
@@ -107,8 +129,8 @@ export function withoutOwnership(goal: NonNullable<MissionDocV3["goal"]>, goalID
 /** A stored opening can identify its dispatch even without a creation window. */
 export function currentDispatch(mission: MissionDocV3) {
   const saved = mission.goal
-  const run = activeRun(mission) ?? mission.runs.at(-1)
-  if (!run || saved?.goalID || !saved?.armingObjective || saved.armingAt === undefined
+  const run = observedPass(mission)
+  if (!run || command(mission, run) || saved?.goalID || !saved?.armingObjective || saved.armingAt === undefined
     || saved.armingAt !== saved.dispatchedAt || saved.armingAt < run.startedAt) return
   return { armingAt: saved.armingAt, armingObjective: saved.armingObjective }
 }
@@ -128,18 +150,16 @@ function storedCreation(doc: MissionDocV3, goal: NonNullable<MissionDocV3["goal"
     || readback.armingUntil !== creation.armingUntil || readback.armingObjective !== creation.armingObjective)) return
 
   const active = activeRun(doc)
-  const coordinator = active ?? runs.at(-1)
+  const coordinator = observedPass(doc)
   if (!coordinator || coordinator.shell || coordinator.startedAt > creation.armingAt) return
-  const command = (run: MissionRunV3) => run.shell || (run.trigger === "schedule"
-    && doc.schedules.some(s => s.id === run.scheduleID && s.kind === "shell"))
-  if (!active && coordinator.id !== doc.reportedRunID && command(coordinator)) return
+  if (!active && coordinator.id !== doc.reportedRunID && command(doc, coordinator)) return
   if (new Set(runs.map(run => run.id)).size !== runs.length) return
   const first = runs.indexOf(coordinator)
   const belongs = (id: string) => {
     if (id === coordinator.id) return true
     const index = runs.findIndex(run => run.id === id)
     return !!active && !!readback && index > first && runs.slice(first + 1, index + 1).every(run =>
-      command(run) && run.id !== doc.reportedRunID && (run.status === "completed" || run.status === "failed")
+      command(doc, run) && run.id !== doc.reportedRunID && (run.status === "completed" || run.status === "failed")
       && run.endedAt !== undefined && run.endedAt >= Math.max(run.startedAt, active.startedAt) && run.endedAt <= goal.updatedAt)
   }
   if (belongs(creation.runID) && (!readback || belongs(readback.runID))) return creation
@@ -149,7 +169,7 @@ function storedCreation(doc: MissionDocV3, goal: NonNullable<MissionDocV3["goal"
  * status updates or a resume command with its own execution boundary. */
 export function pendingActivation(doc: MissionDocV3) {
   const saved = doc.goal
-  const runID = passID(doc)
+  const runID = observedPassID(doc)
   if (!saved || !runID || !doc.sessionID) return
   if (saved.goalID) return storedCreation(doc, saved)
   const dispatch = unconfirmedDispatch(doc)
@@ -160,7 +180,7 @@ export function pendingActivation(doc: MissionDocV3) {
 export function confirmsCreation(doc: MissionDocV3, event: Goal.State) {
   const saved = doc.goal
   const creation = pendingActivation(doc)
-  const run = activeRun(doc) ?? doc.runs.at(-1)
+  const run = observedPass(doc)
   if (!creation || !saved || !run || event.status !== "active" || event.updatedAt > (run.endedAt ?? Infinity)) return false
   // Only a creation can establish ownership, regardless of which run
   // the first observation named. A resume does not renew that evidence.
@@ -171,8 +191,7 @@ export function confirmsCreation(doc: MissionDocV3, event: Goal.State) {
 /** Dispatch and native activation are distinct. Neither completion nor
  * clearing moves this boundary forward, and delayed events cannot lower it. */
 export function executionStart(mission: MissionDocV3) {
-  const run = mission.runs.at(-1)
-  return Math.max(run?.status === "running" ? run.startedAt : 0,
+  return Math.max(observedPass(mission)?.startedAt ?? 0,
     mission.goal?.dispatchedAt ?? 0, mission.goal?.activatedAt ?? 0)
 }
 
