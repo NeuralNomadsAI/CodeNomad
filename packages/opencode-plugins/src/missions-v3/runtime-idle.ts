@@ -7,9 +7,10 @@ import { type IdlePublication } from "./idle-publication"
 import {
   type MissionNativeBridge, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
+import { matchesIdleTarget, type IdleHandoff } from "./idle-handoff"
 import {
   idleReads, nextObservation, observeIdle, pendingResume, withGoalControl, withMissionLifecycleLock,
-  type IdleHandoff, type IdleOrderHandle, type IdleTarget, type OpeningIdle,
+  type IdleOrderHandle, type OpeningIdle,
 } from "./runtime-locks"
 import { type MissionReconciler } from "./runtime-reconcile"
 import { isScheduledPass, isShellPass } from "./runtime-schedule"
@@ -238,12 +239,6 @@ export class MissionIdleHandler {
     }
   }
 
-  private matchesIdleTarget(mission: MissionDocV3 | undefined, target: IdleTarget): mission is MissionDocV3 {
-    return !!mission && mission.id === target.missionID && mission.sessionID === target.sessionID
-      && mission.status === "running" && !isShellPass(mission) && activeRun(mission)?.id === target.runID
-      && !!mission.autonomy && mission.autonomy.turns === target.turns && mission.autonomy.since === target.since
-  }
-
   private async replayCapturedIdle(
     sessionID: string, backgroundCount: number, ownedBackground: number,
     accounting: Promise<void> | undefined, handoff?: IdleHandoff,
@@ -262,7 +257,7 @@ export class MissionIdleHandler {
         await withMissionLifecycleLock(projectToken, target.missionID, async () => {
           if (this.host.isAborted() || !order.current()) return
           const mission = await store.get(target.missionID)
-          if (this.host.isAborted() || !order.current() || !this.matchesIdleTarget(mission, target)) return
+          if (this.host.isAborted() || !order.current() || !matchesIdleTarget(mission, target)) return
           order.accept()
           await this.host.autonomy.reconcile(mission, { busyAt: handoff.reconcileBusyAt })
         })
@@ -270,14 +265,14 @@ export class MissionIdleHandler {
       }
       if (handoff.owned) this.host.idlePublication.cancel(sessionID)
       const pre = await store.get(target.missionID)
-      if (this.host.isAborted() || !order.current() || !this.matchesIdleTarget(pre, target)) return
+      if (this.host.isAborted() || !order.current() || !matchesIdleTarget(pre, target)) return
       const activity = pendingText(pre) !== undefined && !handoff.owned
         ? await this.host.native.sessionActivity(sessionID, pre) : undefined
       const sharedBusyAt = activity && activity !== "unavailable" && activity.busy ? activity.busyAt : undefined
       await withMissionLifecycleLock(projectToken, target.missionID, async () => {
         if (this.host.isAborted() || !order.current()) return
         const mission = await store.get(target.missionID)
-        if (this.host.isAborted() || !order.current() || !this.matchesIdleTarget(mission, target)) return
+        if (this.host.isAborted() || !order.current() || !matchesIdleTarget(mission, target)) return
         const start = this.host.native.openingStart(mission)
         if (start === Infinity || handoff.at < start) return
         order.accept()

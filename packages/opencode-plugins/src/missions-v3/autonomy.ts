@@ -6,7 +6,8 @@ import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import { firstLaunchStatus, isRunningShellPass, lastPassOutcome, type MissionNativeBridge } from "./runtime-helpers"
 import { hubSlot } from "./runtime-hub"
-import { calendarCheck, idleReads, nextObservation, withMissionLifecycleLock, type IdleCapture, type IdleHandoff, type IdleTarget } from "./runtime-locks"
+import { matchesIdleCapture, type IdleCapture, type IdleHandoff, type IdleTarget } from "./idle-handoff"
+import { calendarCheck, idleReads, nextObservation, withMissionLifecycleLock } from "./runtime-locks"
 import { MISSION_SUMMARY_MAX, activeRun, trimText, type Autonomy, type MissionDocV3 } from "./schema"
 import { requireRevision, type MissionStoreV3 } from "./store"
 
@@ -347,17 +348,13 @@ export class MissionAutonomy {
     const checkOutcome = stalled || state.phase === "children" ? doc : undefined
     const owner = next ? undefined : deliveryOwner(doc)
     // Scope reentrant capture only to admission and its work check; bound per reader instance.
-    const key = `${this.store.projectToken}:${doc.id}`, runID = activeRun(doc)?.id
-    const sameTurn = (seen: MissionDocV3, base?: MissionDocV3) =>
-      !!base?.autonomy && seen.autonomy?.turns === base.autonomy.turns && seen.autonomy.since === base.autonomy.since
+    const key = `${this.store.projectToken}:${doc.id}`
     let reentrant: { owned: boolean; at: number; observed: number } | undefined
     const readers = new Map<object, { replay: (handoff?: IdleHandoff) => void; alive: () => boolean }>()
     const admissionRead = {
       renewed: false,
       onIdle: (owned: boolean, at: number, replay: (handoff?: IdleHandoff) => void, capture?: IdleCapture) => {
-        const seen = capture?.mission
-        if (seen && (seen.id !== doc.id || seen.sessionID !== doc.sessionID || activeRun(seen)?.id !== runID
-          || (!sameTurn(seen, doc) && !sameTurn(seen, next)))) return false
+        if (capture && !matchesIdleCapture(capture.mission, doc, next)) return false
         reentrant = { owned, at, observed: capture?.observed ?? nextObservation() }
         const reader = capture?.reader ?? replay
         readers.delete(reader); readers.set(reader, { replay, alive: capture?.alive ?? (() => true) })

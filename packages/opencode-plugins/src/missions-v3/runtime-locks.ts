@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import type { IdleCapture, IdleHandoff } from "./idle-handoff"
 import { createCalendarChecks } from "./calendar-checks"
 import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, observedPassID, type GoalArming } from "./goal-observation"
 import { hubSlot } from "./runtime-hub"
@@ -111,10 +112,6 @@ type InstructionRetry = {
   delay: number
   finish?: () => void
 }
-
-export type IdleTarget = { missionID: string; sessionID: string; runID?: string; turns: number; since: number }
-export type IdleHandoff = { owned: boolean; at: number; observed: number; target: IdleTarget; reconcileBusyAt?: number }
-export type IdleCapture = { observed: number; mission: MissionDocV3; reader: object; alive: () => boolean }
 
 // A Location can load its own copy of this module. The queues and their
 // reentrant reservations must have the same lifetime and visibility.
