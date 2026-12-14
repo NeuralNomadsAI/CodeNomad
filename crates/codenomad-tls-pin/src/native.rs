@@ -88,3 +88,57 @@ impl ServerCertVerifier for Verifier {
         self.algorithms.supported_schemes()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verifies_matching_leaf_pin_and_detects_mismatch() {
+        let leaf = CertificateDer::from(b"fixture-leaf-der".to_vec());
+        let expected = TlsPin::try_from(format!("{:x}", Sha256::digest(leaf.as_ref()))).unwrap();
+        let wrong = TlsPin::try_from("0".repeat(64)).unwrap();
+        let algorithms = rustls::crypto::ring::default_provider().signature_verification_algorithms;
+        let name = ServerName::try_from("127.0.0.1").unwrap();
+        let now = UnixTime::now();
+
+        let ok_verifier = Verifier {
+            pin: expected.clone(),
+            algorithms,
+        };
+        assert!(
+            ok_verifier
+                .verify_server_cert(&leaf, &[], &name, &[], now)
+                .is_ok()
+        );
+
+        let bad_verifier = Verifier {
+            pin: wrong,
+            algorithms,
+        };
+        let err = bad_verifier
+            .verify_server_cert(&leaf, &[], &name, &[], now)
+            .unwrap_err();
+        assert!(is_pin_mismatch(&err));
+        let wrapped = std::io::Error::other(err);
+        assert!(is_pin_mismatch(&wrapped));
+        assert!(!is_pin_mismatch(&std::io::Error::other("other")));
+
+        // Verify ring + rustls client config builds cleanly on the target platform.
+        let _config = expected.client_config();
+    }
+
+    #[test]
+    fn parses_valid_and_rejects_malformed_pairing_fragments() {
+        let pin = "ab".repeat(32);
+        let fragment = format!("abc123&tlsPin={pin}");
+        let (code, parsed) = crate::pairing_fragment(&fragment).unwrap();
+        assert_eq!(code, "abc123");
+        assert_eq!(parsed.unwrap().as_str(), pin);
+        assert_eq!(crate::pairing_fragment("abc123"), Some(("abc123", None)));
+        assert!(crate::pairing_fragment("abc123&tlsPin=not-hex").is_none());
+        assert!(
+            crate::pairing_fragment(&format!("abc123&tlsPin={}", pin.to_uppercase())).is_none()
+        );
+    }
+}
