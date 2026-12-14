@@ -7,7 +7,7 @@ import { readOpeningAck, retainOpeningProof } from "./opening-ack"
 import { MissionRuntimeV3 } from "./runtime"
 import { MissionNativeBridge } from "./runtime-helpers"
 import {
-  idleReads, nextObservation, openingReads, releaseOpeningRead,
+  idleReads, nextObservation, openingReads, releaseOpeningRead, withInstructionLock,
   type OpeningIdle, type OpeningRead,
 } from "./runtime-locks"
 import { type MissionDocV3 } from "./schema"
@@ -499,9 +499,6 @@ for (const outcome of ["matching-pin", "different-parent", "adopted"] as const) 
       const beforeMove = s.doc()
       assert.equal(beforeMove.nativeParentSessionID, undefined)
       const dispatchAt = now() + 50
-      openingDispatches.set(s.saved.messageID, {
-        at: dispatchAt, monotonicAt: nextObservation(), confirmed: false, refused: false, inherited: s.root.sessionID,
-      })
       const cur = s.doc()
       const mutated = outcome === "adopted"
         ? { ...cur, revision: cur.revision + 1, adoptedMarkerID: "marker_other" }
@@ -509,8 +506,6 @@ for (const outcome of ["matching-pin", "different-parent", "adopted"] as const) 
           ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false,
           nativeParentSessionID: outcome === "matching-pin" ? s.root.sessionID : "sess_other_parent",
         }
-      s.storageData.set(s.key, mutated as unknown as Schema.Json)
-
       b = await createMockPluginHarness({
         autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
       })
@@ -518,7 +513,14 @@ for (const outcome of ["matching-pin", "different-parent", "adopted"] as const) 
         context: () => Effect.succeed([{ type: "user", id: s.saved.messageID, time: { created: DateTime.makeUnsafe(s.created) } }]),
       })
       b.sessions.get(s.sid)!.time = { busy: DateTime.makeUnsafe(s.busy) }
-      await new MissionNativeBridge(b.ctx, harnessStore(b, s.m), now).ownsExecution(beforeMove, s.busy)
+      const peer = new MissionNativeBridge(b.ctx, harnessStore(b, s.m), now)
+      await withInstructionLock(s.projectToken, s.m.id, s.saved, async () => {
+        openingDispatches.set(s.saved.messageID, {
+          at: dispatchAt, monotonicAt: nextObservation(), confirmed: false, refused: false, inherited: s.root.sessionID,
+        })
+        s.storageData.set(s.key, mutated as unknown as Schema.Json)
+        await peer.ownsExecution(beforeMove, s.busy)
+      })
 
       const ack = readOpeningAck(s.projectToken, s.doc())
       if (outcome === "matching-pin") {
