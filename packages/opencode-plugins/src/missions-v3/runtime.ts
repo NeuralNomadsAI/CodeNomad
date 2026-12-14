@@ -17,7 +17,7 @@ import {
 import {
   isRestartResumable, isRunningShellPass, MISSION_SESSION_PERMISSIONS, MissionNativeBridge,
   buildOpeningPrompt, defaultRunShell, executionCreateFields, firstLaunchStatus, lastPassOutcome,
-  mapMissionStatusToNodeStatus, reactivatedSchedules, type ArmGoalResult, type DueCaller,
+  mapMissionStatusToNodeStatus, reactivatedSchedules, terminalChildLink, type ArmGoalResult, type DueCaller,
 } from "./runtime-helpers"
 import { MissionIdleHandler } from "./runtime-idle"
 import {
@@ -321,6 +321,15 @@ export class MissionRuntimeV3 {
     }, true)
     if (before.status !== current.status || firstLaunchStatus(current)) {
       await this.syncParentNode(current, this.now(), { committed: true, registered, reconcileResult: true })
+    } else {
+      const terminal = terminalChildLink(current)
+      if (terminal && current.parentID) {
+        const parent = await this.store.withReadRetry(2).get(current.parentID, true)
+        const link = parent?.nodes.find(n => n.kind === "mission" && n.childMissionID === current.id)
+        if (link && (link.status !== terminal.status || link.summary !== terminal.summary)) {
+          await this.syncParentNode(current, terminal.endedAt ?? this.now(), { committed: true, reconcileResult: true })
+        }
+      }
     }
     return current
   }

@@ -6,6 +6,9 @@ import { Predicate, Schema } from "effect"
 import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   MISSION_V3_VERSION,
+  activeRun,
+  beforeFirstPass,
+  lastAdmittedRun,
   trimText,
   type MissionDocV3,
   type MissionExecutionV3,
@@ -18,7 +21,7 @@ import {
   type MissionStatus,
   type MissionTemplateId,
 } from "./schema"
-import { MissionStoreError } from "./store"
+import { MissionStoreError, recomputeNodeReadiness } from "./store"
 
 const execFileAsync = promisify(execFile)
 const decodeModelRef = Schema.decodeUnknownSync(Model.Ref)
@@ -70,6 +73,46 @@ export function mapMissionStatusToNodeStatus(status: MissionStatus): MissionNode
   if (status === "stopped") return "cancelled"
   if (status === "paused") return "blocked"
   return "ready"
+}
+
+/** Terminal conclusion of a child Mission's real pass for its parent link,
+ * derived only from the matching terminal run rather than a possibly stale `child.summary`. */
+export function terminalChildLink(child: MissionDocV3): {
+  readonly status: "completed" | "failed"
+  readonly summary: string | undefined
+  readonly endedAt?: number
+} | undefined {
+  if ((child.status !== "completed" && child.status !== "failed") || beforeFirstPass(child) || activeRun(child)) return
+  const last = lastAdmittedRun(child)
+  if (!last || last.status !== child.status) return
+  return { status: child.status, summary: child.autoReport ? last.summary : undefined, endedAt: last.endedAt }
+}
+
+/** Pure read projection aligning each parent's `mission` link with a child's
+ * real terminal pass using only the documents already in memory. */
+export function projectParentLinks(docs: readonly MissionDocV3[]): MissionDocV3[] {
+  let byID: Map<string, MissionDocV3> | undefined
+  return docs.map(doc => {
+    if (!doc.nodes.some(n => n.kind === "mission")) return doc
+    byID ??= new Map(docs.map(d => [d.id, d]))
+    let changed = false
+    const nodes = doc.nodes.map(node => {
+      if (node.kind !== "mission") return node
+      const child = byID!.get(node.childMissionID)
+      if (!child || child.parentID !== doc.id) return node
+      const terminal = terminalChildLink(child)
+      if (!terminal || (node.status === terminal.status && node.summary === terminal.summary)) return node
+      changed = true
+      const { summary: _, ...rest } = node
+      return {
+        ...rest,
+        status: terminal.status,
+        ...(terminal.summary !== undefined ? { summary: terminal.summary } : {}),
+        ...(terminal.endedAt !== undefined ? { updatedAt: terminal.endedAt } : {}),
+      }
+    })
+    return changed ? { ...doc, nodes: recomputeNodeReadiness(nodes) } : doc
+  })
 }
 
 export const MISSION_SESSION_PERMISSIONS = [
