@@ -12,12 +12,12 @@ use codenomad_client::{
     background_shells::{BackgroundShellsListOutcome, ShellInfo},
     bounded,
 };
-use rune::{El, Tx, col, text};
+use rune::{El, Tx, col};
 use rune_theme_codenomad::{
-    Space, TextRole, git_panel,
-    layout::{self, Layout},
-    section_header::{self, HeaderScale},
+    Space, git_panel,
+    layout::Layout,
     shell_output::{self, ShellRowState},
+    window_frame::InlineConfirm,
 };
 
 const BG_SHELLS_INFO_KEY: &str = "background-processes";
@@ -596,63 +596,32 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
         "instanceShell.backgroundProcesses.actions.remove"
     });
     let id = shell.id.clone();
-    let scope_confirm = s.input_scope.clone();
-    let scope_cancel = s.input_scope.clone();
-    let escape_scope = s.input_scope.clone();
-    let modal_scope = s.input_scope.clone();
-    rune_theme_codenomad::card::Card::inset()
-        .key("background-shell-confirm-remove")
-        .separate(Space::Xs)
-        .role("alertdialog")
-        .label(title)
-        .description(message.as_str())
-        .child(section_header::heading(title, HeaderScale::Service))
-        .child(text(&message).text_role(TextRole::Small).wrap_anywhere())
-        .child(rune_theme_codenomad::button::confirm_footer(
-            layout::button_tx(
-                t("alertDialog.actions.cancel"),
-                busy,
-                screen::action_tx(&scope_cancel, |s, tx| {
-                    s.status_services
-                        .background_shells
-                        .cancel_remove_confirm(tx);
-                }),
-            )
-            .key("background-shell-confirm-cancel")
-            .autofocus(),
-            layout::danger_button(
-                confirm_label,
-                busy,
-                screen::action(&scope_confirm, move |s| {
-                    let wake = s.wake.clone();
-                    s.status_services
-                        .background_shells
-                        .terminate_shell(id.clone(), &wake);
-                }),
-            )
-            .key("background-shell-confirm-ok"),
-        ))
-        .build()
-        .modal_tx(true, move |s: &mut State, tx| {
-            if s.current_scope(&modal_scope) {
+    let return_key = format!("background-shell-remove-{}", shell.id);
+    InlineConfirm::new("background-shell-confirm-remove", title)
+        .message(message)
+        .wrap_anywhere(true)
+        .busy(busy)
+        .focus_return(return_key)
+        .cancel_tx(
+            t("alertDialog.actions.cancel"),
+            screen::action_tx(&s.input_scope, |s, tx| {
                 s.status_services
                     .background_shells
                     .cancel_remove_confirm(tx);
-            }
-        })
-        .on_key(move |s: &mut State, key, tx| {
-            if s.current_scope(&escape_scope)
-                && !tx.key_repeat()
-                && key.mods == rune::Mods::default()
-                && key.key == rune::Key::Escape
-            {
+            }),
+        )
+        .cancel_key("background-shell-confirm-cancel")
+        .confirm_danger(
+            confirm_label,
+            screen::action(&s.input_scope, move |s| {
+                let wake = s.wake.clone();
                 s.status_services
                     .background_shells
-                    .cancel_remove_confirm(tx)
-            } else {
-                false
-            }
-        })
+                    .terminate_shell(id.clone(), &wake);
+            }),
+        )
+        .confirm_key("background-shell-confirm-ok")
+        .build()
 }
 
 pub(super) fn view(s: &State) -> Option<El> {
