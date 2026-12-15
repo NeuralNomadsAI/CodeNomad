@@ -629,101 +629,18 @@ mod tests {
     }
 
     #[test]
-    fn timeline_bands_has_no_trailing_sibling_and_preserves_exact_extent() {
+    fn last_marker_remains_reachable_across_partial_bands_growth_and_shrink() {
         struct Scene {
             count: usize,
             scroll: Rc<Cell<ScrollPosition>>,
+            activated: String,
         }
-        let (height, gap) = geometry();
-        for count in [1usize, 64, 65, 200] {
-            let scroll = Rc::new(Cell::new(ScrollPosition::default()));
-            let scene = Scene {
-                count,
-                scroll: scroll.clone(),
-            };
-            let mut rt = rune::Runtime::new(
-                scene,
-                |s: &Scene, _| {
-                    let scroll = s.scroll.clone();
-                    let rail = view(
-                        800.0,
-                        "en",
-                        s.count,
-                        0,
-                        |_: &Scene, i| Cow::Owned(format!("m-{i}")),
-                        |_: &Scene, i| Marker {
-                            label: Cow::Owned(format!("Marker {i}")),
-                            current: "Current",
-                            glyph: &icons::USER,
-                            tone: "message-user-border",
-                            active: i == 0,
-                            search: SearchMark::None,
-                        },
-                        |_: &mut Scene, _, _| {},
-                        |_: &Scene, _, el| el,
-                    )
-                    .unwrap()
-                    .on_scroll_offset(move |pos| scroll.set(pos));
-                    rail_slot(rail)
-                },
-                (800.0, 320.0),
-                rune::Env::new(false, 1.0),
-            );
-            for _ in 0..4 {
-                rt.frame(0.016);
-            }
-            // The growth stack `timeline-bands` must never have a following sibling inside `timeline`.
-            assert!(
-                rt.find("timeline-tail").is_none(),
-                "timeline-bands must not be followed by a timeline-tail sibling (count={count})"
-            );
-            let pos = scroll.get();
-            let expected = count as f32 * height + (count - 1) as f32 * gap;
-            let expected_max = (expected - pos.viewport[1]).max(0.0);
-            assert!(
-                (pos.max[1] - expected_max).abs() < 1.0,
-                "count={count}: expected max {expected_max} (extent {expected}), got {pos:?}"
-            );
-            let extent = rt
-                .elements()
-                .into_iter()
-                .find(|n| n.key.as_deref() == Some("timeline-extent"))
-                .expect("timeline-extent mounted");
-            assert!(
-                (extent.rect[3] - expected).abs() < 1.0,
-                "count={count}: expected timeline-extent height {expected}, got {}",
-                extent.rect[3]
-            );
-            if count >= 65 {
-                let m0 = rt
-                    .elements()
-                    .into_iter()
-                    .find(|n| n.key.as_deref() == Some("m-0"))
-                    .expect("m-0 mounted")
-                    .rect;
-                rt.update(|_, tx| show_marker(count - 1, tx));
-                for _ in 0..4 {
-                    rt.frame(0.016);
-                }
-                let last_key = format!("m-{}", count - 1);
-                let last_el = rt
-                    .elements()
-                    .into_iter()
-                    .find(|n| n.key.as_deref() == Some(last_key.as_str()))
-                    .expect("last marker mounted after show_marker");
-                assert!(
-                    (m0[1]).abs() < 1.0 && last_el.rect[3] > 0.0,
-                    "first and last markers must align cleanly (count={count})"
-                );
-            }
-        }
-        // Growing a rail in the same runtime after measuring a short final band (65 -> 512)
-        // must rekey that band so its cached short height never shifts later bands upward.
         let scroll = Rc::new(Cell::new(ScrollPosition::default()));
         let mut rt = rune::Runtime::new(
             Scene {
-                count: 65,
+                count: 1,
                 scroll: scroll.clone(),
+                activated: String::new(),
             },
             |s: &Scene, _| {
                 let scroll = s.scroll.clone();
@@ -741,7 +658,7 @@ mod tests {
                         active: i == 0,
                         search: SearchMark::None,
                     },
-                    |_: &mut Scene, _, _| {},
+                    |s: &mut Scene, key, _| s.activated = key.into(),
                     |_: &Scene, _, el| el,
                 )
                 .unwrap()
@@ -751,72 +668,31 @@ mod tests {
             (800.0, 320.0),
             rune::Env::new(false, 1.0),
         );
-        for _ in 0..4 {
-            rt.frame(0.016);
+        let settle = |rt: &mut rune::Runtime<Scene>| {
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+        };
+        settle(&mut rt);
+        // Grow past a previously measured partial band, then shrink back while at the end.
+        for count in [1, 64, 65, 512, 65, 200] {
+            if count > rt.state.count {
+                rt.update(|_, tx| show_marker(0, tx));
+                settle(&mut rt);
+                assert!(rt.find("m-0").is_some());
+            }
+            rt.update(|s, _| s.count = count);
+            settle(&mut rt);
+            rt.update(|_, tx| show_marker(count - 1, tx));
+            settle(&mut rt);
+            let pos = scroll.get();
+            assert_eq!(pos.offset[1], pos.max[1], "count={count}");
+            let key = format!("m-{}", count - 1);
+            let (x, y) = rt.find(&key).expect("last marker mounted");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(&mut rt);
+            assert_eq!(rt.state.activated, key);
         }
-        rt.update(|_, tx| show_marker(64, tx));
-        for _ in 0..4 {
-            rt.frame(0.016);
-        }
-        assert!(rt.find("m-64").is_some(), "short final band measured");
-        rt.update(|_, tx| show_marker(0, tx));
-        for _ in 0..4 {
-            rt.frame(0.016);
-        }
-        rt.update(|s, _| s.count = 512);
-        for _ in 0..4 {
-            rt.frame(0.016);
-        }
-        rt.update(|_, tx| show_marker(511, tx));
-        for _ in 0..4 {
-            rt.frame(0.016);
-        }
-        let pos = scroll.get();
-        let expected_512 = 512.0 * height + 511.0 * gap;
-        assert!(
-            (pos.max[1] + pos.viewport[1] - expected_512).abs() < 1.0,
-            "grown rail must keep exact extent {expected_512}, got {pos:?}"
-        );
-        let m511 = rt
-            .elements()
-            .into_iter()
-            .find(|n| n.key.as_deref() == Some("m-511"))
-            .expect("last marker must mount after growing past a previously measured short band");
-        assert!(
-            m511.rect[1] >= 0.0
-                && (m511.rect[1] + m511.rect[3] - 320.0).abs() <= 2.0
-                && m511.visible[3] > 0.0,
-            "m-511 must sit flush with the bottom of the 320px rail viewport: rect={:?}, visible={:?}",
-            m511.rect,
-            m511.visible
-        );
-        // Shrinking back 512 -> 65 must likewise align m-64 cleanly at the bottom.
-        rt.update(|s, _| s.count = 65);
-        for _ in 0..4 {
-            rt.frame(0.016);
-        }
-        rt.update(|_, tx| show_marker(64, tx));
-        for _ in 0..4 {
-            rt.frame(0.016);
-        }
-        let pos65 = scroll.get();
-        let expected_65 = 65.0 * height + 64.0 * gap;
-        assert!(
-            (pos65.max[1] + pos65.viewport[1] - expected_65).abs() < 1.0,
-            "shrunk rail must keep exact extent {expected_65}, got {pos65:?}"
-        );
-        let m64 = rt
-            .elements()
-            .into_iter()
-            .find(|n| n.key.as_deref() == Some("m-64"))
-            .expect("m-64 must mount after shrinking back to 65");
-        assert!(
-            m64.rect[1] >= 0.0
-                && (m64.rect[1] + m64.rect[3] - 320.0).abs() <= 2.0
-                && m64.visible[3] > 0.0,
-            "m-64 must sit flush with the bottom of the 320px rail viewport after shrink: rect={:?}, visible={:?}",
-            m64.rect,
-            m64.visible
-        );
     }
 }

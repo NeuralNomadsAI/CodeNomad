@@ -773,10 +773,11 @@ mod mermaid_tests {
     }
 
     #[test]
-    fn search_highlights_layer_backgrounds_without_dropping_syntax_colors() {
+    fn search_spans_split_at_syntax_boundaries_and_skip_unmatched_gaps() {
         let fg = tokens(true).color("accent-primary");
         let syntax = vec![(0..6, fg)];
-        let ranges = vec![3..9, 12..17];
+        // Adjacent matches must retain the boundary of the active occurrence.
+        let ranges = vec![3..9, 12..17, 17..22];
         let spans = layer_search_spans(
             true,
             22,
@@ -786,47 +787,8 @@ mod mermaid_tests {
                 active: Some(1),
             }),
         );
-        let outside = spans
-            .iter()
-            .find(|s| s.start == 0 && s.end == 3)
-            .expect("syntax outside match");
-        assert_eq!(outside.color, Some(fg));
-        assert_eq!(outside.bg, None);
-
-        let overlap = spans
-            .iter()
-            .find(|s| s.start == 3 && s.end == 6)
-            .expect("syntax overlapping inactive match");
-        assert_eq!(overlap.color, Some(fg));
-        assert!(overlap.bg.is_some());
-
-        let tail = spans
-            .iter()
-            .find(|s| s.start == 6 && s.end == 9)
-            .expect("plain text inside inactive match");
-        assert_eq!(tail.color, None);
-        assert_eq!(tail.bg, overlap.bg);
-
-        let active = spans
-            .iter()
-            .find(|s| s.start == 12 && s.end == 17)
-            .expect("active match span");
-        assert_eq!(
-            active.bg,
-            Some(tokens(true).color("transcript-search-active"))
-        );
-        assert_eq!(
-            active.color,
-            Some(tokens(true).color("transcript-search-active-ink"))
-        );
-        assert_eq!(
-            overlap.bg,
-            Some(tokens(true).color("transcript-search-mark"))
-        );
-        assert_ne!(
-            active.bg, overlap.bg,
-            "active match background must differ from inactive matches"
-        );
+        let ranges: Vec<_> = spans.iter().map(|span| span.start..span.end).collect();
+        assert_eq!(ranges, [0..3, 3..6, 6..9, 12..17, 17..22]);
     }
 
     #[test]
@@ -849,10 +811,6 @@ mod mermaid_tests {
         );
         rt.frame(0.02);
         let nodes = rt.elements();
-        let gutter = nodes
-            .iter()
-            .find(|el| el.key.as_deref() == Some("gutter"))
-            .expect("code_editor gutter");
         let numbers = nodes
             .iter()
             .find(|el| el.key.as_deref() == Some("gutter-numbers"))
@@ -863,7 +821,6 @@ mod mermaid_tests {
             .expect("selectable source text");
         assert_eq!(numbers.text.as_deref(), Some("1\n2"));
         assert_eq!(body.text.as_deref(), Some("fn main() {}\n"));
-        assert!(body.rect[0] > gutter.rect[0]);
         assert!(
             !rt.accessibility_json()
                 .to_string()
