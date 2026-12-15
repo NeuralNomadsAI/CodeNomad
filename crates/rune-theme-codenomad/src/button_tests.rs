@@ -410,7 +410,6 @@ fn multiline_and_focusable_disabled_links_keep_role_activation_and_escape() {
             .find(|e| e.key.as_deref() == Some(key))
             .unwrap_or_else(|| panic!("missing {key}"))
             .role
-            .clone()
     };
     assert_eq!(role_of("mini-act"), "button");
     assert_eq!(role_of("mini-nav"), "link");
