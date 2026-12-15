@@ -10,14 +10,19 @@ import {
 import { MISSION_TICK_CODE } from "./runtime-format"
 import { isPausing, lifecycleBusy, withMissionLifecycleLock, withScheduleActivity } from "./runtime-locks"
 import {
-  absoluteDueAt, awaitingDeadline, coordinatorLaunches, countdownRegistration, hasDueCaller,
+  absoluteDueAt, awaitingDeadline, coordinatorLaunches, hasDueCaller,
   hasPendingDeferredTick, isActiveRegistration, isConsumedOneShot, lastPassOutcome, matchesDefinition,
   matchesRule, newScheduleGeneration, oneShotDeadline, ownedScheduleID, reactivatedSchedules,
   registrationDeadline, registrationOrder, sameCalendar, sameGeneration, sameSchedule, schedulesActive,
   unconfirmedCountdown, type CalendarPlan, type EditWithdrawal, type EditWithdrawals, type RegistrationUpdate,
 } from "./schedule-rules"
 import {
-  stripUndefined, type MissionDocV3, type MissionScheduleV3,
+  applyScheduleSyncPatch, buildScheduleEditCandidate, collectUnconfirmedCountdowns, collectWithdrawnSchedules,
+  confirmStagedInventory, partitionEditInventory, pinObsoleteEditDeadlines, verifyEditCountdowns,
+  type PinnedDeadline,
+} from "./schedule-sync-plan"
+import {
+  type MissionDocV3, type MissionScheduleV3,
 } from "./schema"
 import { MissionStoreError, requireRevision, type MissionStoreV3 } from "./store"
 
@@ -263,6 +268,72 @@ export class MissionScheduleSync {
 
   /** Confirm native changes before making any revision visible. The final
    * conditional commit reads the latest parent links and concurrent reports. */
+  private async stageEditSchedules(
+    next: MissionDocV3,
+    sessionID: string,
+    live: readonly Automation.Info[],
+    schedules: MissionScheduleV3[],
+    staged: Map<string, Automation.Info>,
+    unchangedDeadline: (rule: MissionScheduleV3) => MissionScheduleV3 | undefined,
+  ): Promise<void> {
+    for (const [i, rule] of schedules.entries()) {
+      if (!schedulesActive(next) || !rule.enabled || isConsumedOneShot(rule)) continue
+      if (live.some(a => ownedScheduleID(next, a) === rule.id && isActiveRegistration(a) && matchesRule(rule, a))) continue
+      const now = this.now()
+      if (rule.trigger.type === "at" && !((oneShotDeadline(rule) ?? Infinity) > now)) {
+        const old = unchangedDeadline(rule)
+        if (old && (!old.automationID || old.automationID === rule.automationID)) continue
+        throw new MissionStoreError("invalid", "Mission schedule deadline has passed")
+      }
+      const created = await this.createAutomation(next.id, sessionID, rule) ?? await this.uniqueRegistration(next, rule)
+      if (!created) throw new MissionStoreError("invalid", "OpenCode refused the Mission schedule")
+      staged.set(created.id, created)
+      schedules[i] = { ...rule, automationID: created.id, oneShotDueAt: registrationDeadline(rule, created, now) }
+    }
+  }
+
+  private async rollbackScheduleEdit(params: {
+    previous: MissionDocV3
+    next: MissionDocV3
+    sessionID: string
+    staged: ReadonlyMap<string, Automation.Info>
+    withdrawals: Map<string, EditWithdrawal>
+    deadlines: ReadonlyMap<string, PinnedDeadline>
+    repaired: (doc: MissionDocV3) => Promise<void>
+  }): Promise<void> {
+    const { previous, next, sessionID, staged, withdrawals, deadlines, repaired } = params
+    try {
+      const current = await this.store.get(next.id, true).catch(() => undefined)
+      if (!current) return
+      for (const rule of staged.values()) {
+        const retained = schedulesActive(current) && current.sessionID === sessionID && current.schedules.some(s =>
+          s.enabled && !isConsumedOneShot(s) && s.automationID === rule.id)
+        if (!retained) await this.removeOwned(next, rule.id)
+      }
+      if (withdrawals.size && current.sessionID === sessionID) {
+        // Staged cleanup can await a child report. Bind compensation
+        // to the withdrawn rule under the lock, not the earlier revision.
+        const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
+          if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
+          const schedules = cur.schedules.map(s => {
+            const receipt = deadlines.get(s.id)
+            if (!receipt || !withdrawals.has(receipt.automationID)
+              || !previous.schedules.some(old => isDeepStrictEqual(old, s))) return s
+            return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID: schedulesActive(cur) ? receipt.automationID : s.automationID }
+          })
+          return { ...cur, schedules }
+        }, "retry") : current
+        const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals })
+        if (restored.revision !== current.revision) await repaired(restored)
+      }
+      if (current.sessionID !== sessionID && previous.sessionID !== sessionID) {
+        await this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
+      }
+    } catch (error) {
+      console.warn("Mission schedule edit rollback failed", error)
+    }
+  }
+
   async saveScheduleEdit<T extends { doc: MissionDocV3 }>(
     previous: MissionDocV3, next: MissionDocV3, save: (doc: MissionDocV3, plan?: CalendarPlan) => Promise<T>,
     repaired: (doc: MissionDocV3) => Promise<void>,
@@ -285,120 +356,28 @@ export class MissionScheduleSync {
     }
     const staged = new Map<string, Automation.Info>()
     const withdrawals = new Map<string, EditWithdrawal>()
-    const deadlines = new Map<string, { automationID: string; oneShotDueAt: number; trigger: MissionScheduleV3["trigger"] }>()
+    const deadlines = new Map<string, PinnedDeadline>()
     let published = false
     try {
       const live = await this.listAutomations(sessionID)
       if (!live) throw new MissionStoreError("conflict", "Could not verify native schedules; retry the update")
       checkDeadlines()
-      // Check the whole edit before staging even its first sibling. Absence
-      // cannot tell us how much of a previously registered duration remains.
-      const countdowns = []
-      for (const old of previous.schedules) {
-        if (!old.enabled || old.trigger.type !== "at" || old.lastTickAt !== undefined || oneShotDeadline(old) !== undefined
-          || !next.schedules.some(s => s.id === old.id && isDeepStrictEqual(s.trigger, old.trigger))) continue
-        const row = countdownRegistration(previous, old, live)
-        if (!row) {
-          if (old.automationID) throw new MissionStoreError("conflict", "Could not verify the Mission schedule deadline")
-          continue
-        }
-        countdowns.push({ old, automationID: row.id, due: registrationDeadline(old, row) })
-      }
+      const countdowns = collectUnconfirmedCountdowns(previous, next, live)
       const schedules = schedulesActive(next) && !schedulesActive(previous)
         ? reactivatedSchedules(next, live) : [...next.schedules]
-      for (const [i, rule] of schedules.entries()) {
-        if (!schedulesActive(next) || !rule.enabled || isConsumedOneShot(rule)) continue
-        if (live.some(a => ownedScheduleID(next, a) === rule.id && isActiveRegistration(a) && matchesRule(rule, a))) continue
-        const now = this.now()
-        if (rule.trigger.type === "at" && !((oneShotDeadline(rule) ?? Infinity) > now)) {
-          const old = unchangedDeadline(rule)
-          if (old && (!old.automationID || old.automationID === rule.automationID)) continue
-          throw new MissionStoreError("invalid", "Mission schedule deadline has passed")
-        }
-        const created = await this.createAutomation(next.id, sessionID, rule) ?? await this.uniqueRegistration(next, rule)
-        if (!created) throw new MissionStoreError("invalid", "OpenCode refused the Mission schedule")
-        staged.set(created.id, created)
-        schedules[i] = { ...rule, automationID: created.id, oneShotDueAt: registrationDeadline(rule, created, now) }
-      }
+      await this.stageEditSchedules(next, sessionID, live, schedules, staged, unchangedDeadline)
       const inventory = await this.listAutomations(sessionID)
       if (!inventory) throw new MissionStoreError("conflict", "Could not verify native schedules; retry the update")
-      // Dispatch can remove the original action between samples. A suspension
-      // still needs its verified instant, never a sibling's or a replacement's.
-      for (const { old, automationID, due } of countdowns) {
-        const row = countdownRegistration(previous, old, inventory, automationID)
-        if (!row && due !== undefined) {
-          deadlines.set(old.id, { automationID, oneShotDueAt: due, trigger: old.trigger })
-        } else if (!row || (due !== undefined && registrationDeadline(old, row) !== due)) {
-          throw new MissionStoreError("conflict", "Could not verify the Mission schedule deadline")
-        }
-      }
-      // A due one-shot can leave inventory while create is still returning.
-      // Keep that receipt so its in-flight native caller can prove ownership.
-      const confirmed = [...inventory]
-      for (const created of staged.values()) {
-        if (confirmed.some(rule => rule.id === created.id)) continue
-        const schedule = schedules.find(s => s.automationID === created.id)
-        const due = schedule && oneShotDeadline(schedule)
-        if (created.trigger.type !== "at" || due === undefined || !(due <= this.now())) {
-          throw new MissionStoreError("conflict", "Mission registration disappeared")
-        }
-        confirmed.push(created)
-      }
-      // Publish the exact inventory winner with the new definition. A parent
-      // can decide whether to wait as soon as the edit becomes visible.
-      const keep = new Map<string, Automation.Info>()
-      const obsolete: Array<{ id: string; rule: Automation.Info }> = []
-      for (const rule of [...confirmed].sort(registrationOrder)) {
-        const id = ownedScheduleID(next, rule)
-        if (id === undefined) continue
-        const wanted = schedules.find(s => s.id === id)
-        if (schedulesActive(next) && wanted?.enabled && !isConsumedOneShot(wanted) && isActiveRegistration(rule)
-          && !keep.has(id) && matchesRule(wanted, rule)) {
-          keep.set(id, rule)
-        } else obsolete.push({ id, rule })
-      }
+      verifyEditCountdowns(previous, inventory, countdowns, deadlines)
+      const confirmed = confirmStagedInventory(inventory, staged, schedules, this.now)
+      const { keep, obsolete } = partitionEditInventory(next, schedules, confirmed)
       // A dormant rule may have expired during staging. An action already
       // registered on time can instead be delivering its first tick.
       checkDeadlines(keep)
-      // Pin the original registration before removing it. An absolute date
-      // proves when a rule was due, but not which registration was withdrawn.
-      for (const { id, rule } of obsolete) {
-        const old = previous.schedules.find(s => s.id === id)
-        if (!old?.enabled || old.trigger.type !== "at" || old.lastTickAt !== undefined || previous.sessionID !== sessionID
-          || (old.automationID && oneShotDeadline(old) !== undefined)
-          || (old.automationID ? old.automationID !== rule.id : !sameGeneration(old, rule))) continue
-        const unique = old.automationID || !confirmed.some(other => other.id !== rule.id
-          && ownedScheduleID(previous, other) === id && sameGeneration(old, other))
-        const due = unique && matchesRule(old, rule) ? oneShotDeadline(old) ?? registrationDeadline(old, rule) : undefined
-        if (due === undefined) throw new MissionStoreError("conflict", "Could not verify the Mission schedule deadline")
-        deadlines.set(id, { automationID: rule.id, oneShotDueAt: due, trigger: old.trigger })
-      }
-      const elapsed: MissionScheduleV3[] = []
-      const candidate = stripUndefined({ ...next, schedules: schedules.map(schedule => {
-        const winner = keep.get(schedule.id)
-        if (schedulesActive(next) && schedule.enabled && !winner) {
-          if (schedule.trigger.type === "at") {
-            if (schedule.lastTickAt !== undefined) {
-              return hasPendingDeferredTick(next, schedule) ? schedule : { ...schedule, automationID: undefined }
-            }
-            // Only a retained action can disappear between reads. Reactivation
-            // of a spent deadline has already revoked the former generation.
-            const old = unchangedDeadline(schedule)
-            if (old && (oneShotDeadline(schedule) ?? Infinity) <= this.now()) {
-              if (schedulesActive(previous) && old.enabled && old.generation === schedule.generation) elapsed.push(schedule)
-              return schedule
-            }
-          }
-          throw new MissionStoreError("conflict", "Mission registration disappeared")
-        }
-        const original = deadlines.get(schedule.id)
-        let oneShotDueAt = winner && registrationDeadline(schedule, winner)
-        if (!winner && schedule.trigger.type === "at") {
-          oneShotDueAt = schedule.oneShotDueAt ?? (original && isDeepStrictEqual(original.trigger, schedule.trigger) ? original.oneShotDueAt : undefined)
-        }
-        return { ...schedule, automationID: winner?.id, oneShotDueAt,
-          lastOutcome: winner && schedule.lastTickAt === undefined ? undefined : schedule.lastOutcome }
-      }) })
+      pinObsoleteEditDeadlines(previous, sessionID, confirmed, obsolete, deadlines)
+      const { candidate, elapsed } = buildScheduleEditCandidate({
+        previous, next, schedules, keep, deadlines, unchangedDeadline, now: this.now,
+      })
       for (const { id, rule } of obsolete) {
         requireRevision(previous.id, await this.store.get(previous.id, true), previous.revision)
         // A missing acknowledgement can hide a successful withdrawal.
@@ -414,37 +393,7 @@ export class MissionScheduleSync {
       return result
     } finally {
       if (!published && (withdrawals.size || staged.size || previous.sessionID !== sessionID)) {
-        try {
-          const current = await this.store.get(next.id, true).catch(() => undefined)
-          if (current) {
-            for (const rule of staged.values()) {
-              const retained = schedulesActive(current) && current.sessionID === sessionID && current.schedules.some(s =>
-                s.enabled && !isConsumedOneShot(s) && s.automationID === rule.id)
-              if (!retained) await this.removeOwned(next, rule.id)
-            }
-            if (withdrawals.size && current.sessionID === sessionID) {
-              // Staged cleanup can await a child report. Bind compensation
-              // to the withdrawn rule under the lock, not the earlier revision.
-              const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
-                if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
-                const schedules = cur.schedules.map(s => {
-                  const receipt = deadlines.get(s.id)
-                  if (!receipt || !withdrawals.has(receipt.automationID)
-                    || !previous.schedules.some(old => isDeepStrictEqual(old, s))) return s
-                  return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID: schedulesActive(cur) ? receipt.automationID : s.automationID }
-                })
-                return { ...cur, schedules }
-              }, "retry") : current
-              const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals })
-              if (restored.revision !== current.revision) await repaired(restored)
-            }
-            if (current.sessionID !== sessionID && previous.sessionID !== sessionID) {
-              await this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
-            }
-          }
-        } catch (error) {
-          console.warn("Mission schedule edit rollback failed", error)
-        }
+        await this.rollbackScheduleEdit({ previous, next, sessionID, staged, withdrawals, deadlines, repaired })
       }
     }
   }
@@ -553,25 +502,25 @@ export class MissionScheduleSync {
     return requireRevision(mission.id, await this.store.get(mission.id, true))
   }
 
-  private async syncBatch(
-    batch: RegistrationBatch, mission: MissionDocV3, live: readonly Automation.Info[] | undefined,
-    previous?: MissionDocV3, receiptPolicy?: "retry", withdrawals?: EditWithdrawals,
-  ): Promise<MissionDocV3> {
-    if (!mission.sessionID) return mission
-    const allowActive = schedulesActive(mission)
-    const automationUpdates = new Map<string, RegistrationUpdate>()
-    const attempts = new Map<string, RegistrationUpdate>()
-    const missed = new Set<string>()
-
-    // Compare the entire owned inventory, including IDs removed by an interrupted edit.
-    const desired = new Map(mission.schedules.map(s => [s.id, s]))
-    const moving = (s: MissionScheduleV3, receipt?: Registration) => {
-      const source = withdrawing(batch, s.id)
-      if (!source || !sameSchedule(source.schedule, s)) return false
-      // A delete can await this batch. Pass back only an already resolved receipt.
-      if (receipt?.automationID === source.automationID) source.fallback ??= receipt.oneShotDueAt
-      return true
+  private async reconcileLiveInventory(
+    mission: MissionDocV3,
+    sessionID: string,
+    allowActive: boolean,
+    desired: ReadonlyMap<string, MissionScheduleV3>,
+    initialLive: readonly Automation.Info[] | undefined,
+    previous?: MissionDocV3,
+  ): Promise<
+    | { aborted: true; doc: MissionDocV3 }
+    | {
+      aborted: false
+      live: readonly Automation.Info[] | undefined
+      kept: Map<string, Automation.Info>
+      pausedDeadlines: Map<string, number>
+      obsoleteReceipts: Set<string>
+      uncertain: Set<string>
     }
+  > {
+    let live = initialLive
     const kept = new Map<string, Automation.Info>()
     const pausedDeadlines = new Map<string, number>()
     const obsoleteReceipts = new Set<string>()
@@ -606,7 +555,7 @@ export class MissionScheduleSync {
           } else if (!pausedDeadlines.has(id)) pausedDeadlines.set(id, due)
         }
         const current = await this.store.get(mission.id, true)
-        if (!current || !sameCalendar(current, mission)) return current ?? mission
+        if (!current || !sameCalendar(current, mission)) return { aborted: true, doc: current ?? mission }
         const removed = previous
           ? await withScheduleActivity(this.store.projectToken, mission.id, id, "remove", () => this.removeOwned(mission, rule.id))
           : await this.retireRegistration(mission.id, id, rule.id)
@@ -616,80 +565,121 @@ export class MissionScheduleSync {
       }
       if (!uncertain.size || pass) break
       // A refused removal may have succeeded. Retry only from a fresh inventory.
-      const check = await this.listAutomations(mission.sessionID)
+      const check = await this.listAutomations(sessionID)
       if (!check) break
       live = check
     }
+    return { aborted: false, live, kept, pausedDeadlines, obsoleteReceipts, uncertain }
+  }
 
-    // A native creation can outlive the write of its ID. Match the withdrawn
-    // definition and generation; offline, never disprove a different receipt.
-    const withdrawn = new Set<string>()
-    for (const { rule, confirmed } of withdrawals?.values() ?? []) {
-      const id = ownedScheduleID(mission, rule)
-      const schedule = id && desired.get(id)
-      if (!schedule || !matchesRule(schedule, rule)) continue
-      if (live) {
-        if (live.some(row => row.id === rule.id)) continue
-      } else if (!confirmed || (schedule.automationID && schedule.automationID !== rule.id)) continue
-      withdrawn.add(schedule.id)
+  private async syncScheduleEntry(params: {
+    batch: RegistrationBatch
+    mission: MissionDocV3
+    sessionID: string
+    schedule: MissionScheduleV3
+    allowActive: boolean
+    live: readonly Automation.Info[] | undefined
+    kept: ReadonlyMap<string, Automation.Info>
+    pausedDeadlines: ReadonlyMap<string, number>
+    obsoleteReceipts: ReadonlySet<string>
+    uncertain: ReadonlySet<string>
+    withdrawn: ReadonlySet<string>
+    automationUpdates: Map<string, RegistrationUpdate>
+    attempts: Map<string, RegistrationUpdate>
+    missed: Set<string>
+  }): Promise<void> {
+    const {
+      batch, mission, sessionID, schedule, allowActive, live, kept, pausedDeadlines,
+      obsoleteReceipts, uncertain, withdrawn, automationUpdates, attempts, missed,
+    } = params
+    const consumed = isConsumedOneShot(schedule)
+    if (consumed && hasPendingDeferredTick(mission, schedule)) return
+    const want = allowActive && schedule.enabled && !consumed
+    if (!live && (!want || !withdrawn.has(schedule.id))) return
+    const keep = kept.get(schedule.id)
+    // A refused replacement cannot fire for the surviving generation.
+    // Only an ambiguous removal within that generation blocks restoration.
+    const pendingRemoval = uncertain.has(schedule.id) && live?.some(rule =>
+      ownedScheduleID(mission, rule) === schedule.id && sameGeneration(schedule, rule))
+    if (!want && pendingRemoval) return
+    if (mission.status === "paused" && unconfirmedCountdown(schedule)) return
+    if (keep || !want || pendingRemoval) {
+      const oneShotDueAt = keep ? registrationDeadline(schedule, keep) : schedule.oneShotDueAt ?? pausedDeadlines.get(schedule.id)
+      // A missing legacy registration leaves its ID as the only evidence
+      // that the duration already started. Preserve it through pause.
+      if (!keep && awaitingDeadline(schedule) && oneShotDueAt === undefined) return
+      if (keep?.id !== schedule.automationID || oneShotDueAt !== schedule.oneShotDueAt) {
+        automationUpdates.set(schedule.id, { automationID: keep?.id, oneShotDueAt })
+      }
+      return
     }
+    const recoveredDue = pausedDeadlines.get(schedule.id)
+    if (schedule.trigger.type === "at") {
+      // A tick moving its coordinator carries its due time without a new registration.
+      const due = oneShotDeadline(schedule) ?? recoveredDue
+      if (due !== undefined && !(due > this.now())) {
+        // A missing one-shot may still be in flight. Only a withdrawal by
+        // this failed edit proves we must retire it without inventing a tick.
+        if (withdrawn.has(schedule.id) && !hasDueCaller(this.store.projectToken, mission, schedule, due)) {
+          missed.add(schedule.id)
+          automationUpdates.set(schedule.id, { automationID: undefined })
+        } else if (recoveredDue !== undefined) {
+          automationUpdates.set(schedule.id, { automationID: schedule.automationID, oneShotDueAt: due })
+        }
+        return
+      }
+      if (awaitingDeadline(schedule) && recoveredDue === undefined && !obsoleteReceipts.has(schedule.automationID!)) return
+    }
+    // The old action lost authority on withdrawal, even if restoration
+    // fails or its reply is lost. A due caller above keeps its own proof.
+    const renewed = withdrawn.has(schedule.id) ? { generation: newScheduleGeneration() } : undefined
+    if (!live) {
+      attempts.set(schedule.id, { automationID: undefined, ...renewed })
+      return
+    }
+    const createdAt = schedule.trigger.type === "at" ? this.now() : undefined
+    const action = { ...schedule, ...(recoveredDue !== undefined ? { oneShotDueAt: recoveredDue } : {}), ...renewed }
+    const creation = this.createAutomation(mission.id, sessionID, action).then(created => ({
+      ...renewed, automationID: created?.id, oneShotDueAt: created && registrationDeadline(action, created, createdAt),
+    }))
+    batch.creations.set(schedule, creation)
+    attempts.set(schedule.id, await creation)
+  }
+
+  private async syncBatch(
+    batch: RegistrationBatch, mission: MissionDocV3, initialLive: readonly Automation.Info[] | undefined,
+    previous?: MissionDocV3, receiptPolicy?: "retry", withdrawals?: EditWithdrawals,
+  ): Promise<MissionDocV3> {
+    const sessionID = mission.sessionID
+    if (!sessionID) return mission
+    const allowActive = schedulesActive(mission)
+    const automationUpdates = new Map<string, RegistrationUpdate>()
+    const attempts = new Map<string, RegistrationUpdate>()
+    const missed = new Set<string>()
+
+    // Compare the entire owned inventory, including IDs removed by an interrupted edit.
+    const desired = new Map(mission.schedules.map(s => [s.id, s]))
+    const moving = (s: MissionScheduleV3, receipt?: Registration) => {
+      const source = withdrawing(batch, s.id)
+      if (!source || !sameSchedule(source.schedule, s)) return false
+      // A delete can await this batch. Pass back only an already resolved receipt.
+      if (receipt?.automationID === source.automationID) source.fallback ??= receipt.oneShotDueAt
+      return true
+    }
+
+    const reconciled = await this.reconcileLiveInventory(mission, sessionID, allowActive, desired, initialLive, previous)
+    if (reconciled.aborted) return reconciled.doc
+    const { live, kept, pausedDeadlines, obsoleteReceipts, uncertain } = reconciled
+    const withdrawn = collectWithdrawnSchedules(mission, desired, withdrawals, live)
 
     for (const schedule of mission.schedules) {
       if (batch.transfer) return batch.transfer.moved
       if (this.signal?.aborted) return mission
       if (moving(schedule)) continue
-      const consumed = isConsumedOneShot(schedule)
-      if (consumed && hasPendingDeferredTick(mission, schedule)) continue
-      const want = allowActive && schedule.enabled && !consumed
-      if (!live && (!want || !withdrawn.has(schedule.id))) continue
-      const keep = kept.get(schedule.id)
-      // A refused replacement cannot fire for the surviving generation.
-      // Only an ambiguous removal within that generation blocks restoration.
-      const pendingRemoval = uncertain.has(schedule.id) && live?.some(rule =>
-        ownedScheduleID(mission, rule) === schedule.id && sameGeneration(schedule, rule))
-      if (!want && pendingRemoval) continue
-      if (mission.status === "paused" && unconfirmedCountdown(schedule)) continue
-      if (keep || !want || pendingRemoval) {
-        const oneShotDueAt = keep ? registrationDeadline(schedule, keep) : schedule.oneShotDueAt ?? pausedDeadlines.get(schedule.id)
-        // A missing legacy registration leaves its ID as the only evidence
-        // that the duration already started. Preserve it through pause.
-        if (!keep && awaitingDeadline(schedule) && oneShotDueAt === undefined) continue
-        if (keep?.id !== schedule.automationID || oneShotDueAt !== schedule.oneShotDueAt) {
-          automationUpdates.set(schedule.id, { automationID: keep?.id, oneShotDueAt })
-        }
-        continue
-      }
-      const recoveredDue = pausedDeadlines.get(schedule.id)
-      if (schedule.trigger.type === "at") {
-        // A tick moving its coordinator carries its due time without a new registration.
-        const due = oneShotDeadline(schedule) ?? recoveredDue
-        if (due !== undefined && !(due > this.now())) {
-          // A missing one-shot may still be in flight. Only a withdrawal by
-          // this failed edit proves we must retire it without inventing a tick.
-          if (withdrawn.has(schedule.id) && !hasDueCaller(this.store.projectToken, mission, schedule, due)) {
-            missed.add(schedule.id)
-            automationUpdates.set(schedule.id, { automationID: undefined })
-          } else if (recoveredDue !== undefined) {
-            automationUpdates.set(schedule.id, { automationID: schedule.automationID, oneShotDueAt: due })
-          }
-          continue
-        }
-        if (awaitingDeadline(schedule) && recoveredDue === undefined && !obsoleteReceipts.has(schedule.automationID!)) continue
-      }
-      // The old action lost authority on withdrawal, even if restoration
-      // fails or its reply is lost. A due caller above keeps its own proof.
-      const renewed = withdrawn.has(schedule.id) ? { generation: newScheduleGeneration() } : undefined
-      if (!live) {
-        attempts.set(schedule.id, { automationID: undefined, ...renewed })
-        continue
-      }
-      const createdAt = schedule.trigger.type === "at" ? this.now() : undefined
-      const action = { ...schedule, ...(recoveredDue !== undefined ? { oneShotDueAt: recoveredDue } : {}), ...renewed }
-      const creation = this.createAutomation(mission.id, mission.sessionID, action).then(created => ({
-        ...renewed, automationID: created?.id, oneShotDueAt: created && registrationDeadline(action, created, createdAt),
-      }))
-      batch.creations.set(schedule, creation)
-      attempts.set(schedule.id, await creation)
+      await this.syncScheduleEntry({
+        batch, mission, sessionID, schedule, allowActive, live, kept, pausedDeadlines,
+        obsoleteReceipts, uncertain, withdrawn, automationUpdates, attempts, missed,
+      })
     }
 
     // The move has already observed these registrations. Their absence during
@@ -700,44 +690,9 @@ export class MissionScheduleSync {
     if (batch.transfer) return batch.transfer.moved
     if ((!attempts.size && !automationUpdates.size) || this.signal?.aborted) return observed?.current ?? mission
     const store = mission.deferredTicks?.length ? this.store.withReadRetry() : this.store
-    return store.update(mission.id, undefined, cur => {
-      if (cur.sessionID !== mission.sessionID || schedulesActive(cur) !== allowActive) return cur
-      let failed = false
-      let expired = false
-      const schedules = cur.schedules.map(s => {
-        const patch = attempts.get(s.id) ?? automationUpdates.get(s.id)
-        if (!patch || moving(s, patch)) return s
-        const before = desired.get(s.id)!
-        const confirmed = attempts.has(s.id) ? observed?.current?.schedules.find(rule => rule.id === s.id) : undefined
-        if (!sameSchedule(confirmed ?? before, s)) return s
-        // A concurrent receipt outside the observed inventory supersedes this snapshot.
-        if (s.automationID !== before.automationID) {
-          const generation = s.generation ?? patch.generation
-          if (!observed?.inventory.some(rule => rule.id === s.automationID && ownedScheduleID(cur, rule) === s.id
-            && matchesRule({ ...s, generation }, rule))) return s
-        }
-        if (missed.has(s.id)) {
-          if (s.automationID !== before.automationID) return s
-          expired = true
-          return { ...s, enabled: false, automationID: undefined, lastOutcome: "failed" as const }
-        }
-        if (attempts.has(s.id) && !patch.automationID) {
-          failed = true
-          return { ...s, ...patch, oneShotDueAt: patch.oneShotDueAt ?? s.oneShotDueAt, lastOutcome: "failed" as const }
-        }
-        return { ...s, ...patch, lastOutcome: s.lastTickAt === undefined && patch.automationID ? undefined : s.lastOutcome }
-      })
-      if (cur.status === "idle" && (expired || failed) && !cur.deferredTicks?.length) {
-        // A consumed one-shot keeps its checkpoint, but only an unspent
-        // rule (including shell work) can still launch another pass.
-        const now = this.now()
-        const remaining = schedules.filter(s => s.enabled && (s.trigger.type !== "at" || (s.lastTickAt === undefined
-          && (s.automationID || moving(s) || (oneShotDeadline(s) ?? Infinity) > now))))
-        if (expired && !remaining.length) return { ...cur, schedules, status: lastPassOutcome(cur) ?? "failed" }
-        if (failed && !remaining.some(s => s.automationID || moving(s))) return { ...cur, schedules, status: "paused" }
-      }
-      return { ...cur, schedules }
-    }, receiptPolicy)
+    return store.update(mission.id, undefined, cur => applyScheduleSyncPatch(cur, {
+      sessionID, allowActive, desired, attempts, automationUpdates, missed, observed, moving, now: this.now,
+    }), receiptPolicy)
   }
 
 }
