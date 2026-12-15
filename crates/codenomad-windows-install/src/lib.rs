@@ -59,6 +59,8 @@ pub fn windows_major_marketing_version() -> Option<&'static str> {
 pub const EXE: &str = "CodeNomad.exe";
 /// Executable name used by pre-2.0 CodeNomad Rune installs, recognized during migration.
 pub const LEGACY_RUNE_EXE: &str = "codenomad-rune.exe";
+/// Executable name used by legacy Tauri 1.x CodeNomad installs, recognized during migration.
+pub const LEGACY_TAURI_EXE: &str = "codenomad-tauri.exe";
 /// Display and folder name used by pre-2.0 CodeNomad Rune installs.
 pub const LEGACY_RUNE_NAME: &str = "CodeNomad Rune";
 /// The AppUserModelID the application takes for its window and toasts
@@ -140,6 +142,14 @@ fn links(p: &Product, link_dirs: &[PathBuf]) -> Vec<PathBuf> {
     link_dirs.iter().map(|d| d.join(link_name(p))).collect()
 }
 
+fn is_legacy_tauri_target(target: &Path, tauri_exe: Option<&Path>) -> bool {
+    tauri_exe.is_some_and(|te| same_path(target, te))
+        || target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(LEGACY_TAURI_EXE))
+}
+
 fn check_links(p: &Product, root: &Path, links: &[PathBuf]) -> Result<(), String> {
     let exe = root.join(EXE);
     let legacy_exe = root.join(LEGACY_RUNE_EXE);
@@ -153,7 +163,7 @@ fn check_links(p: &Product, root: &Path, links: &[PathBuf]) -> Result<(), String
                 || installed.as_deref().is_some_and(|r| {
                     same_path(t, &r.join(EXE)) || same_path(t, &r.join(LEGACY_RUNE_EXE))
                 })
-                || tauri_exe.as_deref().is_some_and(|te| same_path(t, te))
+                || is_legacy_tauri_target(t, tauri_exe.as_deref())
         });
         if !ours {
             return Err(format!("{} already starts another program", link.display()));
@@ -176,11 +186,11 @@ pub fn has_legacy_desktop_shortcut(old_root: Option<&Path>) -> bool {
             return true;
         }
     }
-    if let Some(tauri) = legacy_tauri_install() {
-        let link = desktop.join("CodeNomad.lnk");
-        if shortcut::target_of(&link).is_some_and(|t| same_path(&t, &tauri.exe)) {
-            return true;
-        }
+    let tauri_exe = legacy_tauri_install().map(|t| t.exe);
+    let link = desktop.join("CodeNomad.lnk");
+    if shortcut::target_of(&link).is_some_and(|t| is_legacy_tauri_target(&t, tauri_exe.as_deref()))
+    {
+        return true;
     }
     false
 }
@@ -212,12 +222,11 @@ pub fn remove_legacy_rune_shortcuts(old_root: &Path) -> Vec<String> {
     done
 }
 
-/// Closes any running legacy Tauri 1.x CodeNomad instance and invokes its silent NSIS uninstaller
-/// if present and verified inside its install folder. Never removes user data directories.
+/// Closes any running legacy Tauri 1.x CodeNomad instance and surgically removes only Tauri 1.x's
+/// own program files (`codenomad-tauri.exe`, `uninstall.exe`, bundled `resources/`) and its Apps &
+/// features entry. Never invokes `uninstall.exe` and never touches CodeNomad 2.0 data directories
+/// (`rune/`, `state/`, `opencode-bun/`, `device-speech/`, etc.) that share `%LOCALAPPDATA%\CodeNomad`.
 pub fn remove_legacy_tauri(close_grace: Duration, log: &dyn Fn(&str)) {
-    use std::os::windows::process::CommandExt as _;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     let Some(tauri) = legacy_tauri_install() else {
         return;
     };
@@ -225,41 +234,43 @@ pub fn remove_legacy_tauri(close_grace: Duration, log: &dyn Fn(&str)) {
         "found legacy Tauri install at {}",
         tauri.root.display()
     ));
-    let _ = close_running(&tauri.root, close_grace);
-    let Some(uninstaller) = tauri.uninstall_exe else {
-        return;
-    };
-    log(&format!(
-        "running legacy Tauri uninstaller {}",
-        uninstaller.display()
-    ));
-    let mut child = match std::process::Command::new(&uninstaller)
-        .arg("/S")
-        .current_dir(&tauri.root)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(e) => {
-            log(&format!("couldn't start legacy Tauri uninstaller: {e}"));
-            return;
-        }
-    };
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    while std::time::Instant::now() < deadline {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                log(&format!("legacy Tauri uninstaller exited ({status})"));
-                return;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
-            Err(e) => {
-                log(&format!("waiting for legacy Tauri uninstaller failed: {e}"));
-                return;
-            }
+    let _ = process::close_executable(&tauri.exe, close_grace);
+    let resources = tauri.root.join("resources");
+    let is_tauri_resources = resources.is_dir()
+        && !root::is_link(&resources)
+        && (resources.join("ui-loading").is_dir() || resources.join("server").is_dir());
+    if is_tauri_resources {
+        let _ = close_running(&resources, close_grace);
+        if remove_dir(&resources) {
+            log(&format!("removed legacy Tauri {}", resources.display()));
         }
     }
-    log("legacy Tauri uninstaller timed out; continuing with CodeNomad registration");
+    for file in [Some(&tauri.exe), tauri.uninstall_exe.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if file.is_file() && !root::is_link(file) && std::fs::remove_file(file).is_ok() {
+            log(&format!("removed legacy Tauri {}", file.display()));
+        }
+    }
+    for dir in [
+        folders::programs(),
+        folders::desktop(),
+        folders::taskbar_pins(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let link = dir.join("CodeNomad.lnk");
+        if shortcut::target_of(&link).is_some_and(|t| is_legacy_tauri_target(&t, Some(&tauri.exe)))
+            && std::fs::remove_file(&link).is_ok()
+        {
+            log(&format!("removed legacy Tauri {}", link.display()));
+        }
+    }
+    if let Some(removed) = registry::remove_legacy_tauri_entry() {
+        log(&removed);
+    }
 }
 
 fn register_in(p: &Product, root: &Path, link_dirs: &[PathBuf]) -> Result<(), String> {
