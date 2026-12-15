@@ -76,8 +76,8 @@ pub use shell::{
     with_legacy_scale, with_stacked,
 };
 pub use tables::{
-    checkbox_table_header_with_info, checkbox_table_row, setting_table_frame, setting_table_header,
-    setting_table_row_with_icon, shortcut_row,
+    checkbox_table_frame, checkbox_table_header_with_info, checkbox_table_row, setting_table_frame,
+    setting_table_header, setting_table_row_with_icon, shortcut_row,
 };
 
 fn blend(fg: rune::Color, bg: rune::Color, weight: f32) -> rune::Color {

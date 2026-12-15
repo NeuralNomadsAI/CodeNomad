@@ -77,11 +77,9 @@ pub(super) fn view<S: 'static>(
             request(s);
         }
     };
-    let mut table = col()
-        .role("table")
-        .label(t("settings.notifications.routing.caption"))
-        .full_width()
-        .child(chrome::checkbox_table_header_with_info(
+    let table = chrome::checkbox_table_frame(
+        t("settings.notifications.routing.caption"),
+        chrome::checkbox_table_header_with_info(
             t("settings.notifications.routing.category"),
             Destination::ALL.map(|destination| {
                 let title = label(destination);
@@ -96,54 +94,55 @@ pub(super) fn view<S: 'static>(
                     .key(format!("notifications-info-{}", destination.key())),
                 )
             }),
-        ));
-    for category in Category::ALL {
-        let category_label = t(&format!(
-            "settings.notifications.category.{}",
-            category.key()
-        ));
-        table = table.child(chrome::checkbox_table_row(
-            category_label,
-            Destination::ALL.map(|destination| {
-                let system = destination == Destination::System;
-                let route = (category, destination);
-                let checked =
-                    !(system && cfg!(mobile)) && prefs.notification_route(category, destination);
-                let displayed = sweep
-                    .and_then(|sweep| sweep.preview(&route))
-                    .unwrap_or(checked);
-                let disabled = !prefs.notification_ready() || system && !supported;
-                let owner = shared.clone();
-                let set_route = set_routes.clone();
-                let toggle = move |s: &mut S| {
-                    let checked = owner.borrow().notification_route(category, destination);
-                    set_route(s, vec![route], !checked);
-                };
-                let button = rune_theme_codenomad::selection_controls::Checkbox::cell(
-                    format!("{category_label} · {}", label(destination)),
-                    displayed,
-                )
-                .disabled(disabled)
-                .on_toggle(toggle.clone())
-                .build()
-                .key(format!("{}-{}", category.key(), destination.key()));
-                if let Some(sweep) = sweep.filter(|_| !disabled) {
-                    let set_routes = set_routes.clone();
-                    sweep.control(
-                        button,
-                        "notification-routing",
-                        route,
-                        checked,
-                        Timing::OnRelease,
-                        move |s, _| toggle(s),
-                        move |s, routes, on, _| set_routes(s, routes, on),
+        ),
+        Category::ALL.into_iter().map(|category| {
+            let category_label = t(&format!(
+                "settings.notifications.category.{}",
+                category.key()
+            ));
+            chrome::checkbox_table_row(
+                category_label,
+                Destination::ALL.map(|destination| {
+                    let system = destination == Destination::System;
+                    let route = (category, destination);
+                    let checked = !(system && cfg!(mobile))
+                        && prefs.notification_route(category, destination);
+                    let displayed = sweep
+                        .and_then(|sweep| sweep.preview(&route))
+                        .unwrap_or(checked);
+                    let disabled = !prefs.notification_ready() || system && !supported;
+                    let owner = shared.clone();
+                    let set_route = set_routes.clone();
+                    let toggle = move |s: &mut S| {
+                        let checked = owner.borrow().notification_route(category, destination);
+                        set_route(s, vec![route], !checked);
+                    };
+                    let button = rune_theme_codenomad::selection_controls::Checkbox::cell(
+                        format!("{category_label} · {}", label(destination)),
+                        displayed,
                     )
-                } else {
-                    button
-                }
-            }),
-        ));
-    }
+                    .disabled(disabled)
+                    .on_toggle(toggle.clone())
+                    .build()
+                    .key(format!("{}-{}", category.key(), destination.key()));
+                    if let Some(sweep) = sweep.filter(|_| !disabled) {
+                        let set_routes = set_routes.clone();
+                        sweep.control(
+                            button,
+                            "notification-routing",
+                            route,
+                            checked,
+                            Timing::OnRelease,
+                            move |s, _| toggle(s),
+                            move |s, routes, on, _| set_routes(s, routes, on),
+                        )
+                    } else {
+                        button
+                    }
+                }),
+            )
+        }),
+    );
 
     let title = t("settings.notifications.allowVisible.title");
     let focused = prefs.notifications_focused();

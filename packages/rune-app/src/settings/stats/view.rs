@@ -160,12 +160,7 @@ fn contents(stats: &Stats, timezone: &str, columns: usize, help: El) -> [El; 5] 
         let name = format!("{} · {}: {steps}", day.date, labels("steps"));
         style::activity(&day.date, steps, day.steps as f32 / max as f32, name)
     });
-    let models_section = col()
-        .full_width()
-        .role("table")
-        .label(labels("models"))
-        .child(style::model_row(header, true))
-        .children(model_rows);
+    let models_section = style::model_table(labels("models"), header, model_rows);
     let mut activity_section = col()
         .full_width()
         .separate(Space::Xs)

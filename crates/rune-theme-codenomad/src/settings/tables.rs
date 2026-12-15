@@ -5,6 +5,7 @@ use crate::{
     tokens,
 };
 use rune::{El, col, el, row, text};
+use rune_kit::headless::table::{TableRole, aria_cell, aria_column_header, aria_row, aria_table};
 
 #[allow(clippy::too_many_arguments)]
 pub fn shortcut_row<S: 'static>(
@@ -88,9 +89,7 @@ pub fn shortcut_row<S: 'static>(
 
 pub fn setting_table_frame(label: &str, header: El, rows: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
-    col()
-        .role("table")
-        .label(label)
+    aria_table(col(), TableRole::Table, Some(label), None, None)
         .full_width()
         .min_w(0.0)
         .border(1.0, t.color("border-base"))
@@ -101,8 +100,7 @@ pub fn setting_table_frame(label: &str, header: El, rows: impl IntoIterator<Item
 pub fn setting_table_header(item: &str, state: &str, compact: bool) -> El {
     let t = tokens(layout::dark());
     let header_bg = blend(t.color("surface-inset"), t.color("surface-secondary"), 0.25);
-    row()
-        .role("row")
+    aria_row(row(), None, None, None)
         .full_width()
         .min_w(0.0)
         .center_y()
@@ -112,9 +110,7 @@ pub fn setting_table_header(item: &str, state: &str, compact: bool) -> El {
         .fill(header_bg)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
         .child(
-            col()
-                .role("columnheader")
-                .label(item)
+            aria_column_header(col(), item, None, None)
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
@@ -126,9 +122,7 @@ pub fn setting_table_header(item: &str, state: &str, compact: bool) -> El {
                 ),
         )
         .child(
-            col()
-                .role("columnheader")
-                .label(state)
+            aria_column_header(col(), state, None, None)
                 .w(table_width(compact))
                 .child(
                     text(state.to_uppercase())
@@ -147,8 +141,7 @@ pub fn setting_table_row_with_icon(
     first: bool,
 ) -> El {
     let t = tokens(layout::dark());
-    let mut r = row()
-        .role("row")
+    let mut r = aria_row(row(), None, None, None)
         .full_width()
         .min_w(0.0)
         .min_h(42.0)
@@ -160,6 +153,7 @@ pub fn setting_table_row_with_icon(
         r = r.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"));
     }
     r.child(
+        // `rune_kit::headless::table` (pin 51bc5b5) has no `aria_row_header` helper.
         row()
             .role("rowheader")
             .label(label)
@@ -186,12 +180,24 @@ pub fn setting_table_row_with_icon(
                     .a11y_hidden()
             }),
     )
-    .child(el().role("cell").w(table_width(compact)).child(control))
+    .child(
+        aria_cell(el(), false, None, None)
+            .w(table_width(compact))
+            .child(control),
+    )
 }
 
-fn table_header(label: &str, role: &'static str) -> El {
+pub fn checkbox_table_frame(label: &str, header: El, rows: impl IntoIterator<Item = El>) -> El {
+    aria_table(col(), TableRole::Table, Some(label), None, None)
+        .full_width()
+        .child(header)
+        .children(rows)
+}
+
+fn checkbox_row_header(label: &str) -> El {
+    // `rune_kit::headless::table` (pin 51bc5b5) has no `aria_row_header` helper.
     col()
-        .role(role)
+        .role("rowheader")
         .label(label)
         .child(text(label).font(setting_label_style()).wrap().a11y_hidden())
 }
@@ -202,9 +208,7 @@ pub fn checkbox_table_header_with_info(sr_label: &str, columns: [(&str, El); 3])
         let mut cols = row().full_width().min_w(0.0).center_y().separate(Space::Xs);
         for (title, info) in columns {
             cols = cols.child(
-                row()
-                    .role("columnheader")
-                    .label(title)
+                aria_column_header(row(), title, None, None)
                     .grow(1.0)
                     .shrink()
                     .min_w(0.0)
@@ -221,18 +225,16 @@ pub fn checkbox_table_header_with_info(sr_label: &str, columns: [(&str, El); 3])
                     .child(info),
             );
         }
-        return col()
-            .role("row")
+        return aria_row(col(), None, None, None)
             .full_width()
             .min_w(0.0)
             .min_h(34.0)
             .pb(t.space(Space::Xs).px())
             .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-            .child(el().role("columnheader").label(sr_label).h(0.0))
+            .child(aria_column_header(el(), sr_label, None, None).h(0.0))
             .child(cols);
     }
-    let mut header = row()
-        .role("row")
+    let mut header = aria_row(row(), None, None, None)
         .full_width()
         .min_w(0.0)
         .min_h(34.0)
@@ -241,17 +243,13 @@ pub fn checkbox_table_header_with_info(sr_label: &str, columns: [(&str, El); 3])
         .pb(t.space(Space::Xs).px())
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .child(
-            col()
-                .role("columnheader")
-                .label(sr_label)
+            aria_column_header(col(), sr_label, None, None)
                 .grow(1.0)
                 .min_w(0.0),
         );
     for (title, info) in columns {
         header = header.child(
-            row()
-                .role("columnheader")
-                .label(title)
+            aria_column_header(row(), title, None, None)
                 .w(108.0)
                 .center()
                 .separate(Space::Xxs)
@@ -270,14 +268,13 @@ pub fn checkbox_table_header_with_info(sr_label: &str, columns: [(&str, El); 3])
 pub fn checkbox_table_row(label: &str, cells: [El; 3]) -> El {
     let t = tokens(layout::dark());
     if super::stacked_controls() {
-        return col()
-            .role("row")
+        return aria_row(col(), None, None, None)
             .full_width()
             .min_w(0.0)
             .py(6.0)
             .separate(Space::Xs)
             .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
-            .child(table_header(label, "rowheader").full_width().min_w(0.0))
+            .child(checkbox_row_header(label).full_width().min_w(0.0))
             .child(
                 row()
                     .full_width()
@@ -285,8 +282,7 @@ pub fn checkbox_table_row(label: &str, cells: [El; 3]) -> El {
                     .center_y()
                     .separate(Space::Xs)
                     .children(cells.map(|cell| {
-                        col()
-                            .role("cell")
+                        aria_cell(col(), false, None, None)
                             .grow(1.0)
                             .shrink()
                             .min_w(0.0)
@@ -295,8 +291,7 @@ pub fn checkbox_table_row(label: &str, cells: [El; 3]) -> El {
                     })),
             );
     }
-    row()
-        .role("row")
+    aria_row(row(), None, None, None)
         .full_width()
         .min_w(0.0)
         .min_h(36.0)
@@ -304,6 +299,11 @@ pub fn checkbox_table_row(label: &str, cells: [El; 3]) -> El {
         .center_y()
         .separate(Space::Sm)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
-        .child(table_header(label, "rowheader").grow(1.0).min_w(0.0))
-        .children(cells.map(|cell| col().role("cell").w(108.0).center().child(cell)))
+        .child(checkbox_row_header(label).grow(1.0).min_w(0.0))
+        .children(cells.map(|cell| {
+            aria_cell(col(), false, None, None)
+                .w(108.0)
+                .center()
+                .child(cell)
+        }))
 }
