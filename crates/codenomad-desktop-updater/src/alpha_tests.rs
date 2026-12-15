@@ -1213,3 +1213,77 @@ fn desktop_alpha_paginates_past_non_rune_releases_to_discover_rune_release() {
         assert!(found.candidate.preview_ordering.is_some());
     });
 }
+
+#[test]
+fn macos_updater_bridge_accepts_renamed_binary_and_migrates_bundle_name() {
+    let root = temp_dir("macos-rename-bridge");
+    let current = root.join("CodeNomad Rune.app");
+    fs::create_dir_all(current.join("Contents/MacOS")).unwrap();
+    fs::write(current.join("Contents/Info.plist"), b"old-plist").unwrap();
+    fs::write(current.join("Contents/MacOS/codenomad-rune"), b"old").unwrap();
+
+    let staged = root.join("staged/CodeNomad.app");
+    fs::create_dir_all(staged.join("Contents/MacOS")).unwrap();
+    fs::write(staged.join("Contents/Info.plist"), b"new-plist").unwrap();
+    fs::write(staged.join("Contents/MacOS/codenomad"), b"new-app").unwrap();
+    fs::write(staged.join("Contents/MacOS/codenomad-rs"), b"new-srv").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for bin in ["Contents/MacOS/codenomad", "Contents/MacOS/codenomad-rs"] {
+            fs::set_permissions(staged.join(bin), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    super::stage::validate_macos_install_bundle(&staged)
+        .expect("renamed Contents/MacOS/codenomad bundle must validate");
+
+    let target = root.join("CodeNomad.app");
+    let activated = super::archive::swap_or_rename_directory_atomically(&staged, &current, &target)
+        .expect("rename swap succeeds when CodeNomad.app is free");
+    assert_eq!(activated, target);
+    assert!(!current.exists());
+    assert_eq!(
+        fs::read(target.join("Contents/MacOS/codenomad")).unwrap(),
+        b"new-app"
+    );
+
+    // When CodeNomad.app already exists, keep replacing current in place without clobbering it.
+    let current2 = root.join("CodeNomad Rune.app");
+    fs::create_dir_all(current2.join("Contents/MacOS")).unwrap();
+    fs::write(current2.join("Contents/MacOS/codenomad-rune"), b"old2").unwrap();
+    let staged2 = root.join("staged2/CodeNomad.app");
+    fs::create_dir_all(staged2.join("Contents/MacOS")).unwrap();
+    fs::write(staged2.join("Contents/MacOS/codenomad"), b"new2").unwrap();
+    let activated2 =
+        super::archive::swap_or_rename_directory_atomically(&staged2, &current2, &target)
+            .expect("falls back to in-place swap when target already exists");
+    assert_eq!(activated2, current2);
+    assert_eq!(
+        fs::read(current2.join("Contents/MacOS/codenomad")).unwrap(),
+        b"new2"
+    );
+    assert_eq!(
+        fs::read(target.join("Contents/MacOS/codenomad")).unwrap(),
+        b"new-app"
+    );
+}
+
+#[test]
+fn android_apk_urls_accept_both_codenomad_and_legacy_rune_names() {
+    let candidate = super::ReleaseCandidate {
+        tag: "v2.0.0".into(),
+        version: "2.0.0".into(),
+        preview_ordering: None,
+    };
+    let urls = candidate
+        .android_apk_urls("NeuralNomadsAI/CodeNomad")
+        .unwrap();
+    assert_eq!(
+        urls[0].as_str(),
+        "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v2.0.0/CodeNomad-android-arm64-2.0.0.apk"
+    );
+    assert_eq!(
+        urls[1].as_str(),
+        "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v2.0.0/CodeNomad-Rune-android-arm64-2.0.0.apk"
+    );
+}
