@@ -230,6 +230,52 @@ fn activity_meter(level: f32) -> El {
     bars
 }
 
+fn target_line(t: &crate::Tokens, prefix: &str, label: &str) -> El {
+    row()
+        .center_y()
+        .separate(Space::Xs)
+        .child(
+            text(prefix)
+                .font(small_style())
+                .color(t.color("text-muted")),
+        )
+        .child(
+            text(label)
+                .font(small_style())
+                .color(t.color("text-primary")),
+        )
+}
+
+fn dialog_geometry(
+    t: &crate::Tokens,
+    viewport: [f32; 2],
+    rtl: bool,
+    floating: &FloatingWindow,
+) -> (f32, f32, [f32; 2]) {
+    let margin = t.space(Space::Md).px();
+    let vw = if viewport[0].is_finite() && viewport[0] > 0.0 {
+        viewport[0]
+    } else {
+        960.0
+    };
+    let vh = if viewport[1].is_finite() && viewport[1] > 0.0 {
+        viewport[1]
+    } else {
+        720.0
+    };
+    let max_width = 30.0 * t.number("font-size-base").px();
+    let width = max_width.min((vw - 2.0 * margin).max(0.0));
+    let default_top = (vh * 0.12).round().max(margin);
+    let default_left = if rtl {
+        margin
+    } else {
+        (vw - width - margin).max(margin)
+    };
+    let pinned = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
+    let max_height = (vh - 2.0 * margin).max(0.0);
+    (width, max_height, pinned)
+}
+
 /// Floating draggable Live Voice Conversation window over the application window.
 #[allow(clippy::too_many_arguments)]
 pub fn dock<S: 'static>(
@@ -325,21 +371,7 @@ pub fn dock<S: 'static>(
                 .min_w(0.0)
                 .grow(1.0)
                 .separate(Space::Xs)
-                .child(
-                    row()
-                        .center_y()
-                        .separate(Space::Xs)
-                        .child(
-                            text(props.target_prefix)
-                                .font(small_style())
-                                .color(t.color("text-muted")),
-                        )
-                        .child(
-                            text(props.target_label)
-                                .font(small_style())
-                                .color(t.color("text-primary")),
-                        ),
-                )
+                .child(target_line(t, props.target_prefix, props.target_label))
                 .child(status_row),
         )
         .child(
@@ -419,27 +451,7 @@ pub fn dock<S: 'static>(
         .scroll(ScrollSpec { stick_bottom: true })
         .child(list);
 
-    let margin = t.space(Space::Md).px();
-    let vw = if props.viewport[0].is_finite() && props.viewport[0] > 0.0 {
-        props.viewport[0]
-    } else {
-        960.0
-    };
-    let vh = if props.viewport[1].is_finite() && props.viewport[1] > 0.0 {
-        props.viewport[1]
-    } else {
-        720.0
-    };
-    let max_width = 30.0 * t.number("font-size-base").px();
-    let width = max_width.min((vw - 2.0 * margin).max(0.0));
-    let default_top = (vh * 0.12).round().max(margin);
-    let default_left = if props.rtl {
-        margin
-    } else {
-        (vw - width - margin).max(margin)
-    };
-    let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
-    let max_height = (vh - 2.0 * margin).max(0.0);
+    let (width, max_height, [left, top]) = dialog_geometry(t, props.viewport, props.rtl, floating);
     let panel_escape = close_rc;
     let panel = floating
         .track_frame::<S>(
@@ -531,21 +543,7 @@ pub fn consent_dialog<S: 'static>(
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(
-            row()
-                .center_y()
-                .separate(Space::Xs)
-                .child(
-                    text(props.target_prefix)
-                        .font(small_style())
-                        .color(t.color("text-muted")),
-                )
-                .child(
-                    text(props.target_label)
-                        .font(small_style())
-                        .color(t.color("text-primary")),
-                ),
-        )
+        .child(target_line(t, props.target_prefix, props.target_label))
         .child(
             text(props.audio_line)
                 .font(label_style())
@@ -617,27 +615,7 @@ pub fn consent_dialog<S: 'static>(
     .px(t.space(Space::Md).px())
     .py(t.space(Space::Sm).px());
 
-    let margin = t.space(Space::Md).px();
-    let vw = if props.viewport[0].is_finite() && props.viewport[0] > 0.0 {
-        props.viewport[0]
-    } else {
-        960.0
-    };
-    let vh = if props.viewport[1].is_finite() && props.viewport[1] > 0.0 {
-        props.viewport[1]
-    } else {
-        720.0
-    };
-    let max_width = 30.0 * t.number("font-size-base").px();
-    let width = max_width.min((vw - 2.0 * margin).max(0.0));
-    let default_top = (vh * 0.12).round().max(margin);
-    let default_left = if props.rtl {
-        margin
-    } else {
-        (vw - width - margin).max(margin)
-    };
-    let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
-    let max_height = (vh - 2.0 * margin).max(0.0);
+    let (width, max_height, [left, top]) = dialog_geometry(t, props.viewport, props.rtl, floating);
     let panel = floating
         .track_frame::<S>(
             crate::window_frame::WindowFrame::new(props.title)

@@ -599,42 +599,26 @@ impl CenteredDialog {
         let scrim = el().fill(tokens(is_dark).color("overlay-scrim"));
         let layer_box = col().center().pad(self.layer_pad);
         let mut layers = Vec::with_capacity(2);
-        if self.role == "alertdialog" {
-            let mut dialog = rune_kit::headless::AlertDialog::new(id)
-                .open(true)
-                .close_disabled(self.close_disabled)
-                .scrim(scrim)
-                .layer_box(layer_box)
-                .content(self.panel);
-            if let Some(outside) = self.click_outside {
-                dialog = dialog.click_outside(outside);
-            }
-            if let Some(target) = self.focus_return {
-                dialog = dialog.focus_return(target);
-            }
-            if let Some(close) = self.close {
-                dialog = dialog.on_close_handler(close);
-            }
-            dialog.build(&mut layers);
+        let mut dialog = if self.role == "alertdialog" {
+            rune_kit::headless::Dialog::alert(id)
         } else {
-            let mut dialog = rune_kit::headless::Dialog::new(id)
-                .open(true)
-                .role(self.role)
-                .close_disabled(self.close_disabled)
-                .scrim(scrim)
-                .layer_box(layer_box)
-                .content(self.panel);
-            if let Some(outside) = self.click_outside {
-                dialog = dialog.click_outside(outside);
-            }
-            if let Some(target) = self.focus_return {
-                dialog = dialog.focus_return(target);
-            }
-            if let Some(close) = self.close {
-                dialog = dialog.on_close_handler(close);
-            }
-            dialog.build(&mut layers);
+            rune_kit::headless::Dialog::new(id).role(self.role)
         }
+        .open(true)
+        .close_disabled(self.close_disabled)
+        .scrim(scrim)
+        .layer_box(layer_box)
+        .content(self.panel);
+        if let Some(outside) = self.click_outside {
+            dialog = dialog.click_outside(outside);
+        }
+        if let Some(target) = self.focus_return {
+            dialog = dialog.focus_return(target);
+        }
+        if let Some(close) = self.close {
+            dialog = dialog.on_close_handler(close);
+        }
+        dialog.build(&mut layers);
         col()
             .key(format!("{}-backdrop", self.key))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
