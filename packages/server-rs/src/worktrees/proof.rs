@@ -146,6 +146,33 @@ pub(crate) async fn confirmed_non_git_root(root: &std::path::Path) -> bool {
     live && matches!(ownership::strict_common_directory(root).await, Ok(None))
 }
 
+fn classify_scoped_directory<'a>(
+    scope: &std::path::Path,
+    cat: &'a linked::Catalogue,
+    verified_common: Option<&inventory::Physical>,
+    dir: &str,
+) -> Result<Option<&'a linked::Tree>, ()> {
+    let normalized = crate::fs_util::paths::normalize_git_output(dir);
+    if !crate::fs_util::paths::admits_for(std::path::Path::new(""), &cat.main, normalized.as_ref()) {
+        return Ok(None);
+    }
+    let Ok(checked) = crate::bench::checked_fixture_path(std::path::Path::new(normalized.as_ref())) else {
+        return Ok(None);
+    };
+    let path = match crate::fs_util::paths::canonicalize(checked) {
+        Ok(p) if p.is_dir() => p,
+        Ok(_) => return Ok(None),
+        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(_) => return Err(()),
+    };
+    if !path.starts_with(scope) {
+        return Ok(None);
+    }
+    cat.classify_canonical_directory(&path, verified_common, true)
+}
+
 async fn lookup_owned_tree_proof(
     app: &App,
     w: &Workspace,
@@ -168,13 +195,19 @@ async fn lookup_owned_tree_proof(
         {
             let project = cat.project.clone();
             let dir = directory.to_owned();
+            let scope = app.scope.clone();
             let opened = w.path.clone();
             let check_root = hit.from_cache;
             let found = tokio::task::spawn_blocking(move || {
                 if check_root && !cat.root_live_for(&opened) {
                     return None;
                 }
-                cat.classify_directory(&dir).ok().flatten().cloned().map(|tree| (tree, cat.get("root").ok().cloned()))
+                let verified_common = if check_root { cat.root_layout() } else { cat.root_common_live() };
+                classify_scoped_directory(&scope, &cat, verified_common, &dir)
+                    .ok()
+                    .flatten()
+                    .cloned()
+                    .map(|tree| (tree, cat.get("root").ok().cloned()))
             })
             .await
             .ok()
@@ -206,6 +239,7 @@ async fn lookup_owned_tree_proof(
         let (found, root_live) = {
             let cat = std::sync::Arc::clone(&cat);
             let dir = directory.to_owned();
+            let scope = app.scope.clone();
             let opened = w.path.clone();
             let check_root = hit.from_cache;
             tokio::task::spawn_blocking(move || {
@@ -213,7 +247,8 @@ async fn lookup_owned_tree_proof(
                 if !live {
                     return (Err(()), false);
                 }
-                let classified = cat.classify_directory(&dir).map(|opt| {
+                let verified_common = if check_root { cat.root_layout() } else { cat.root_common_live() };
+                let classified = classify_scoped_directory(&scope, &cat, verified_common, &dir).map(|opt| {
                     opt.cloned().map(|tree| {
                         let root_tree = cat.get("root").ok().cloned();
                         (tree, root_tree)
@@ -254,8 +289,10 @@ async fn lookup_owned_tree_proof(
             };
             let fresh_project = cat.project.clone();
             let dir = directory.to_owned();
+            let scope = app.scope.clone();
             let res = tokio::task::spawn_blocking(move || {
-                cat.classify_directory(&dir).map(|opt| {
+                let verified_common = cat.root_common_live();
+                classify_scoped_directory(&scope, &cat, verified_common, &dir).map(|opt| {
                     opt.cloned().map(|tree| {
                         let root_tree = cat.get("root").ok().cloned();
                         (tree, root_tree, retry_stamp, fresh_project, retry_authority)
@@ -328,14 +365,24 @@ async fn owns_proof_in(
         return Ok(None);
     }
     let dir_owned = directory.to_owned();
-    let canon =
-        tokio::task::spawn_blocking(move || crate::fs_util::paths::canonicalize(&dir_owned)).await.map_err(|_| ())?;
-    let path = match canon {
-        Ok(path) => path,
-        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+    let canon = tokio::task::spawn_blocking(move || {
+        let normalized = crate::fs_util::paths::normalize_git_output(&dir_owned);
+        let Ok(checked) = crate::bench::checked_fixture_path(std::path::Path::new(normalized.as_ref())) else {
             return Ok(None);
+        };
+        match crate::fs_util::paths::canonicalize(checked) {
+            Ok(path) if path.is_dir() => Ok(Some(path)),
+            Ok(_) => Ok(None),
+            Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+                Ok(None)
+            }
+            Err(_) => Err(()),
         }
-        Err(_) => return Err(()),
+    })
+    .await
+    .map_err(|_| ())??;
+    let Some(path) = canon else {
+        return Ok(None);
     };
     if !path.starts_with(&app.scope) {
         return Ok(None);

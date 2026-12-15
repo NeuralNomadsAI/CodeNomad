@@ -72,11 +72,10 @@ impl Reader {
                     if advances(&page, edge, &target)
                         && history::edge_page(&page, &self.resident, edge).is_ok()
                     {
-                        let raw_rows = page.rows.clone();
-                        let mut merged = page.rows.clone();
-                        if crate::content::merge_page(&self.resident, &mut merged).is_ok() {
-                            page.rows = merged;
-                        }
+                        let raw_rows = (!self.owed_tools.is_empty()
+                            || !self.frozen_tools.is_empty())
+                        .then(|| page.rows.clone());
+                        crate::content::merge_page_if_needed(&self.resident, &mut page.rows);
                         if !crate::timeline::page_offer(
                             cancel,
                             &page,
@@ -97,16 +96,23 @@ impl Reader {
                             let reordered = !history::order_consistent(&self.resident, &page.rows);
                             self.historical = page.newer.is_some();
                             self.fence = stamp;
-                            self.replace_resident(page.rows.clone());
+                            let next_resident = if cancel.is_some() {
+                                std::mem::take(&mut page.rows)
+                            } else {
+                                page.rows.clone()
+                            };
+                            self.replace_resident(next_resident);
                             self.first = self.resident.first().map(|r| r.id.clone());
                             self.known = self.resident.iter().map(|r| r.id.clone()).collect();
                             self.owed.retain(|(id, _)| self.known.contains(id));
-                            self.owed_tools.retain(|(id, call), _| {
-                                self.known.contains(id) && !tool_settled(&raw_rows, id, call)
-                            });
-                            self.frozen_tools.retain(|(id, call), _| {
-                                self.known.contains(id) && !tool_settled(&raw_rows, id, call)
-                            });
+                            if let Some(raw_rows) = raw_rows.as_deref() {
+                                self.owed_tools.retain(|(id, call), _| {
+                                    self.known.contains(id) && !tool_settled(raw_rows, id, call)
+                                });
+                                self.frozen_tools.retain(|(id, call), _| {
+                                    self.known.contains(id) && !tool_settled(raw_rows, id, call)
+                                });
+                            }
                             let mut removed = Vec::new();
                             self.inbox.retain(|item| {
                                 if self.known.contains(&item.id) {

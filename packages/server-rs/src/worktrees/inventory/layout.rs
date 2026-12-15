@@ -231,8 +231,12 @@ impl Physical {
     }
 
     pub(super) fn live_with_verified_common(&self) -> bool {
+        self.live_with_verified_common_inner(false)
+    }
+
+    pub(super) fn live_with_verified_common_inner(&self, root_canonical_verified: bool) -> bool {
         let canonical = |path: &Path| crate::fs_util::paths::canonicalize(path).ok().as_deref() == Some(path);
-        canonical(&self.root)
+        (root_canonical_verified || canonical(&self.root))
             && canonical(&self.admin)
             && fs_util::directory_identity(&self.root).ok().as_ref() == Some(&self.root_id)
             && fs_util::directory_identity(&self.admin).ok().as_ref() == Some(&self.admin_id)

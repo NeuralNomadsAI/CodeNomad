@@ -8,6 +8,7 @@ mod inventory;
 pub mod linked;
 pub mod ownership;
 mod proof;
+mod proof_batch;
 
 pub(crate) use inventory::{Physical, ScopeRoot, config_watch, emit_git_changed, scope_root};
 pub use proof::owns;
@@ -15,6 +16,7 @@ pub(crate) use proof::{
     OwnedProof, confirmed_non_git_root, is_inventory_warm, owns_checked, owns_proof,
     owns_proof_registered_first_with_local,
 };
+pub(crate) use proof_batch::{SessionListBatchError, verify_session_list_batch};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
     inventory::revision(app)
@@ -517,5 +519,7 @@ async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<
     Ok(None)
 }
 
+#[cfg(test)]
+mod proof_batch_tests;
 #[cfg(test)]
 mod root_probe_tests;

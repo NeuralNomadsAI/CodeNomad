@@ -338,6 +338,7 @@ fn resolve_media_step(
                         }
                         *cur = real;
                         *missing = false;
+                        *needs_canonicalize = false;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(_) => return Err(()),
@@ -497,8 +498,28 @@ pub(crate) fn resolve_media_path_checked(
             return Ok(None);
         }
     }
+    let was_missing = missing;
     if flush_canonicalize(scope, &scope_comps, anchor, &mut cur, &mut missing, &mut needs_canonicalize)?.is_none() {
         return Ok(None);
+    }
+    if !was_missing && missing {
+        let Some(existing) = directory_anchor(&cur)?.map(Path::to_path_buf) else {
+            return Ok(None);
+        };
+        let tail = cur.strip_prefix(&existing).ok().map(Path::to_path_buf);
+        let mut base = existing;
+        let mut base_missing = false;
+        let mut base_needs_canon = true;
+        if flush_canonicalize(scope, &scope_comps, anchor, &mut base, &mut base_missing, &mut base_needs_canon)?
+            .is_none()
+            || base_missing
+        {
+            return Ok(None);
+        }
+        cur = match tail {
+            Some(t) if !t.as_os_str().is_empty() => base.join(t),
+            _ => base,
+        };
     }
     if !scope_comps.is_empty() && !cur.starts_with(scope) {
         return Ok(None);
@@ -514,19 +535,6 @@ pub(crate) fn resolve_media_path_checked(
 
 pub(crate) fn resolve_media_path(scope: &Path, anchor: Option<&Path>, raw: &str) -> Option<(PathBuf, PathBuf)> {
     resolve_media_path_checked(scope, anchor, raw).ok().flatten()
-}
-
-async fn proof_live_async(
-    proof: DirectoryProof,
-    path: PathBuf,
-    slot: Option<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>>,
-) -> Option<DirectoryProof> {
-    tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        proof.live(&path).then_some(proof)
-    })
-    .await
-    .ok()?
 }
 
 async fn catalogue_proof_live_async(
@@ -610,25 +618,26 @@ pub(crate) async fn media_directory_with_slot(
     let external = !path.starts_with(&workspace.path);
     if path == workspace.path {
         let root_path = workspace.path.clone();
-        let held = slot.clone();
+        let held = slot;
         let Some(root_id) = tokio::task::spawn_blocking(move || {
             let _slot = held;
-            crate::fs_util::directory_identity(&root_path).ok()
+            (paths::canonicalize(&root_path).ok().as_ref() == Some(&root_path))
+                .then(|| crate::fs_util::directory_identity(&root_path).ok())
+                .flatten()
         })
         .await
         .ok()
         .flatten() else {
             return Ok(None);
         };
-        let proof = DirectoryProof {
+        return Ok(Some(DirectoryProof {
             tree: None,
             source: None,
             root: Some((workspace.path.clone(), root_id)),
             external,
             media: true,
             authority: None,
-        };
-        return Ok(proof_live_async(proof, path.to_path_buf(), slot).await);
+        }));
     }
     if !external && let Some(subfolders) = crate::worktrees::root_only_with_slot(workspace, slot.clone()).await? {
         if !current() {
@@ -641,25 +650,26 @@ pub(crate) async fn media_directory_with_slot(
             crate::worktrees::strict_non_git_workspace(workspace).await?;
         }
         let root_path = workspace.path.clone();
-        let held = slot.clone();
+        let held = slot;
         let Some(root_id) = tokio::task::spawn_blocking(move || {
             let _slot = held;
-            crate::fs_util::directory_identity(&root_path).ok()
+            (paths::canonicalize(&root_path).ok().as_ref() == Some(&root_path))
+                .then(|| crate::fs_util::directory_identity(&root_path).ok())
+                .flatten()
         })
         .await
         .ok()
         .flatten() else {
             return Ok(None);
         };
-        let proof = DirectoryProof {
+        return Ok(Some(DirectoryProof {
             tree: None,
             source: None,
             root: Some((workspace.path.clone(), root_id)),
             external,
             media: true,
             authority: None,
-        };
-        return Ok(proof_live_async(proof, path.to_path_buf(), slot).await);
+        }));
     }
     if external && path == anchor {
         let shared = if strict_media {

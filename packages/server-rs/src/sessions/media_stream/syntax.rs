@@ -49,11 +49,29 @@ impl JsonSyntax {
     }
 
     pub(super) fn feed(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            if matches!(self.state, SyntaxState::Invalid) {
-                return;
+        let mut i = 0;
+        while i < bytes.len() {
+            match self.state {
+                SyntaxState::Invalid => return,
+                SyntaxState::String { esc: Esc::None, utf8_rem: 0, .. } => {
+                    while i < bytes.len() {
+                        let b = bytes[i];
+                        if b >= 0x20 && b < 0x80 && b != b'"' && b != b'\\' {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if i < bytes.len() {
+                        self.step(bytes[i]);
+                        i += 1;
+                    }
+                }
+                _ => {
+                    self.step(bytes[i]);
+                    i += 1;
+                }
             }
-            self.step(b);
         }
     }
 
@@ -416,7 +434,7 @@ impl JsonSyntax {
 pub(crate) fn validate_json_syntax_while(raw: &[u8], current: impl Fn() -> bool) -> bool {
     let mut syntax = JsonSyntax::new();
     for chunk in raw.chunks(64 * 1024) {
-        if !current() {
+        if !current() || matches!(syntax.state, SyntaxState::Invalid) {
             return false;
         }
         syntax.feed(chunk);

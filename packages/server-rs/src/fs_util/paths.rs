@@ -227,12 +227,25 @@ pub fn workspace_absolute(text: &str) -> bool {
 /// `CON`, `NUL`, `COM1`… open a device whatever their directory or extension.
 #[cfg(windows)]
 fn device(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
-    let numbered = |prefix: &str| {
-        stem.strip_prefix(prefix)
-            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
-    };
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered("COM") || numbered("LPT")
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    if !(3..=7).contains(&stem.len()) {
+        return false;
+    }
+    if stem.eq_ignore_ascii_case("CON")
+        || stem.eq_ignore_ascii_case("PRN")
+        || stem.eq_ignore_ascii_case("AUX")
+        || stem.eq_ignore_ascii_case("NUL")
+        || stem.eq_ignore_ascii_case("CONIN$")
+        || stem.eq_ignore_ascii_case("CONOUT$")
+    {
+        return true;
+    }
+    if let Some((prefix, rest)) = stem.split_at_checked(3)
+        && (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+    {
+        return matches!(rest, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³");
+    }
+    false
 }
 
 pub(crate) fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
@@ -242,14 +255,28 @@ pub(crate) fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
 fn same(a: Component, b: Component) -> bool {
     #[cfg(windows)]
     {
+        if a == b {
+            return true;
+        }
         use std::path::Prefix;
+        let same_os = |x: &std::ffi::OsStr, y: &std::ffi::OsStr| {
+            if x == y {
+                return true;
+            }
+            if let (Some(xs), Some(ys)) = (x.to_str(), y.to_str())
+                && xs.is_ascii()
+                && ys.is_ascii()
+            {
+                return xs.eq_ignore_ascii_case(ys);
+            }
+            x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase()
+        };
         if let (Component::Prefix(pa), Component::Prefix(pb)) = (a, b)
             && let (Prefix::UNC(sa, sha), Prefix::UNC(sb, shb)) = (pa.kind(), pb.kind())
         {
-            return sa.to_string_lossy().to_lowercase() == sb.to_string_lossy().to_lowercase()
-                && sha.to_string_lossy().to_lowercase() == shb.to_string_lossy().to_lowercase();
+            return same_os(sa, sb) && same_os(sha, shb);
         }
-        a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
+        same_os(a.as_os_str(), b.as_os_str())
     }
     #[cfg(not(windows))]
     {

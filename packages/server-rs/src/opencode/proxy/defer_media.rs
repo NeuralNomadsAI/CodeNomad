@@ -71,17 +71,20 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
     principal.live()?;
     // Acquire a concurrency slot BEFORE sending upstream so at most 4 deferred `message.list`
     // requests exist simultaneously across upstream I/O, projection, and downstream draining.
-    let slot = match defer_slots().try_acquire_owned() {
-        Ok(permit) => permit,
-        Err(_) => tokio::select! {
-            biased;
-            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-            _ = workspace_closed() => return Err(not_found()),
-            _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-            permit = tokio::time::timeout(crate::opencode::PROXY_IDLE, defer_slots().acquire_owned()) => {
-                permit.map_err(|_| interrupted())?.map_err(|_| interrupted())?
-            }
-        },
+    let (slot, waited_for_slot) = match defer_slots().try_acquire_owned() {
+        Ok(permit) => (permit, false),
+        Err(_) => (
+            tokio::select! {
+                biased;
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+                _ = workspace_closed() => return Err(not_found()),
+                _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+                permit = tokio::time::timeout(crate::opencode::PROXY_IDLE, defer_slots().acquire_owned()) => {
+                    permit.map_err(|_| interrupted())?.map_err(|_| interrupted())?
+                }
+            },
+            true,
+        ),
     };
     if !app.native.current(endpoint) || !crate::sessions::permission_mode::workspace_current(app, workspace) {
         return Err(upstream_error());
@@ -89,8 +92,9 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
     principal.live()?;
     // Recheck local checkout ownership after waiting for `DEFER_SLOTS` so a worktree removed
     // or replaced while queued cannot dispatch an upstream list request.
-    let slot = if let (Some(proof), Some((resolved, _, _)), Some(raw_dir)) =
-        (&input_checkout, &initial_identity, native_directory)
+    let slot = if waited_for_slot
+        && let (Some(proof), Some((resolved, _, _)), Some(raw_dir)) =
+            (&input_checkout, &initial_identity, native_directory)
     {
         let scope = app.scope.clone();
         let raw_dir = raw_dir.to_owned();

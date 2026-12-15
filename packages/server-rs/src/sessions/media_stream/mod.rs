@@ -125,7 +125,7 @@ impl MessageListStream {
     }
 
     pub(crate) fn needs_blocking_finish(&self) -> bool {
-        self.retained_bytes() > INLINE_THRESHOLD
+        (!self.syntax.is_valid_eof() && !self.undo.is_empty()) || self.retained_bytes() > 2 * 1024 * 1024
     }
 
     pub(crate) fn evict_undo_if_needed(&mut self, incoming_peak: usize) {
@@ -194,6 +194,59 @@ impl MessageListStream {
             return Err(());
         }
         Ok(())
+    }
+
+    fn extend_item(&mut self, bytes: &[u8]) -> Result<(), ()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if self.item.len().saturating_add(bytes.len()) > ITEM_LIMIT {
+            return Err(());
+        }
+        let slack = self.item.capacity().saturating_sub(self.item.len());
+        if bytes.len() > slack {
+            let extra = bytes.len() - slack;
+            self.evict_undo_if_needed(extra);
+            let avail = OUTPUT_LIMIT.saturating_sub(self.retained_bytes());
+            if extra > avail {
+                return Err(());
+            }
+            let rem = (ITEM_LIMIT - self.item.len()).min(avail);
+            let step = self.item.capacity().max(64).min(RESERVE_STEP).max(extra).min(rem);
+            self.item.reserve_exact(slack.saturating_add(step));
+        }
+        self.item.extend_from_slice(bytes);
+        if self.retained_bytes() > OUTPUT_LIMIT {
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn flush_small_item(&mut self, delimiter: u8) -> Result<(), ()> {
+        let len = self.item.len();
+        let slack = self.out.capacity().saturating_sub(self.out.len());
+        if len > slack {
+            let extra = len - slack;
+            self.evict_undo_if_needed(extra);
+            let avail = OUTPUT_LIMIT.saturating_sub(self.retained_bytes());
+            if extra > avail {
+                let bytes = std::mem::take(&mut self.item);
+                self.extend_out(&bytes)?;
+                return self.push_out(delimiter);
+            }
+            let step = self.out.capacity().max(64).min(RESERVE_STEP).max(extra).min(avail);
+            self.out.reserve_exact(slack.saturating_add(step));
+        }
+        self.out.extend_from_slice(&self.item);
+        if delimiter == b']' {
+            self.item = Vec::new();
+        } else {
+            self.item.clear();
+        }
+        if self.retained_bytes() > OUTPUT_LIMIT {
+            return Err(());
+        }
+        self.push_out(delimiter)
     }
 
     fn push_segment(&mut self, mut bytes: Vec<u8>) -> Result<Option<usize>, ()> {
@@ -413,32 +466,44 @@ impl MessageListStream {
                         self.state = State::DataItem { depth: 0, in_string: false, escaped: false };
                     }
                 }
-                State::DataItem { depth, in_string, escaped } => {
-                    if !in_string && depth == 0 && (b == b',' || b == b']') {
+                State::DataItem { depth, in_string: true, escaped: false } => {
+                    let start = *pos;
+                    match memchr::memchr2(b'"', b'\\', &chunk[start..]) {
+                        Some(rel) => {
+                            let end = start + rel + 1;
+                            let hit = chunk[start + rel];
+                            self.extend_item(&chunk[start..end])?;
+                            *pos = end;
+                            self.state = if hit == b'\\' {
+                                State::DataItem { depth, in_string: true, escaped: true }
+                            } else {
+                                State::DataItem { depth, in_string: false, escaped: false }
+                            };
+                        }
+                        None => {
+                            self.extend_item(&chunk[start..])?;
+                            *pos = chunk.len();
+                        }
+                    }
+                }
+                State::DataItem { depth, in_string: true, escaped: true } => {
+                    self.push_item(b)?;
+                    *pos += 1;
+                    self.state = State::DataItem { depth, in_string: true, escaped: false };
+                }
+                State::DataItem { depth, in_string: false, escaped: _ } => {
+                    if depth == 0 && (b == b',' || b == b']') {
                         *pos += 1;
                         if self.item.len() > INLINE_THRESHOLD {
                             let bytes = std::mem::take(&mut self.item);
                             return Ok(Some(PendingItem { bytes, delimiter: b }));
                         }
-                        let bytes = std::mem::take(&mut self.item);
-                        self.extend_out(&bytes)?;
-                        self.push_out(b)?;
+                        self.flush_small_item(b)?;
                         self.state = if b == b',' { State::DataArrayNext } else { State::ObjAfterValue };
                     } else {
                         self.push_item(b)?;
                         *pos += 1;
-                        if in_string {
-                            let next = if escaped {
-                                (false, true)
-                            } else if b == b'\\' {
-                                (true, true)
-                            } else if b == b'"' {
-                                (false, false)
-                            } else {
-                                (false, true)
-                            };
-                            self.state = State::DataItem { depth, in_string: next.1, escaped: next.0 };
-                        } else if b == b'"' {
+                        if b == b'"' {
                             self.state = State::DataItem { depth, in_string: true, escaped: false };
                         } else if b == b'{' || b == b'[' {
                             self.state = State::DataItem { depth: depth + 1, in_string: false, escaped: false };

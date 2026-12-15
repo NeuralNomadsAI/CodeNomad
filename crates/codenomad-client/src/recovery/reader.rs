@@ -576,10 +576,7 @@ impl Reader {
                             }
                         }
                     }
-                    let mut merged = page.rows.clone();
-                    if content::merge_page(&self.resident, &mut merged).is_ok() {
-                        page.rows = merged;
-                    }
+                    content::merge_page_if_needed(&self.resident, &mut page.rows);
                     if !self.owed_synthetics.is_empty() && page.newer.is_none() {
                         self.owed_synthetics.retain(|id, (_, prior_matches)| {
                             if page.rows.iter().any(|r| &r.id == id) {
