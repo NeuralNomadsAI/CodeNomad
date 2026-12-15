@@ -636,10 +636,9 @@ pub fn voice_button<S: 'static>(
     let mut button = if recording {
         let dark = layout::dark();
         let t = tokens(dark);
-        let fill = t.color("status-error-bg");
         builder.build_filled(
-            fill,
-            fill,
+            t.color("status-error-bg"),
+            rune::Color::TRANSPARENT,
             t.color("status-error-fg"),
             (1.0, crate::kit(dark).c.border_focus),
         )
