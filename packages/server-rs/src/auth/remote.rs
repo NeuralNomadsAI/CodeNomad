@@ -40,7 +40,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("DELETE",r"^/api/workspaces/[^/]+/worktrees/[^/]+$"),
     // `instance/api` delegates route and ownership enforcement to `opencode::proxy::relay`.
     ("GET POST PUT PATCH DELETE",r"^/workspaces/[^/]+/instance/api/.+$"),
-    ("GET",r"^/api/(?:missions(?:/v3)?/playbooks|workspaces/[^/]+/missions(?:/v3(?:/msn_[a-z0-9_-]+)?|/msn_[a-z0-9_-]+(?:/(?:content|tasks))?)?)$"),
+    ("GET",r"^/api/(?:missions(?:/v3)?/playbooks|workspaces/[^/]+/missions(?:/v3(?:/msn_[a-z0-9_-]+)?|/msn_[a-z0-9_-]+/content))$"),
     ("PATCH DELETE",r"^/api/workspaces/[^/]+/missions(?:/v3)?/msn_[a-z0-9_-]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/[^/]+/admission$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/creation/[A-Za-z0-9_-]+$"),
@@ -694,20 +694,18 @@ mod tests {
 
     #[test]
     fn remote_catalog_admits_mission_admission_get_and_head_only() {
-        assert!(admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/admission"));
-        assert!(admitted("HEAD", "/api/workspaces/ws-1/missions/msn_abc123/admission"));
-        assert!(admitted("GET", "/api/workspaces/ws-1/missions/legacy-1/admission"));
-        assert!(admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/tasks"));
-        assert!(admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/content"));
-        assert!(!admitted("POST", "/api/workspaces/ws-1/missions/msn_abc123/admission"));
-        assert!(!admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/admission/extra"));
-        assert!(admitted("GET", "/api/missions/v3/playbooks"));
-        assert!(admitted("GET", "/api/workspaces/ws-1/missions/v3"));
-        assert!(admitted("POST", "/api/workspaces/ws-1/missions/v3"));
-        assert!(admitted("GET", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
-        assert!(admitted("PATCH", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
-        assert!(admitted("DELETE", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
-        assert!(admitted("POST", "/api/workspaces/ws-1/missions/v3/msn_abc123/control"));
+        let m = "/api/workspaces/ws-1/missions";
+        assert!(admitted("GET", "/api/missions/playbooks") && admitted("GET", "/api/missions/v3/playbooks"));
+        assert!(admitted("HEAD", &format!("{m}/msn_abc123/admission")));
+        for p in ["/msn_abc123/admission", "/legacy-1/admission", "/msn_abc123/content", "/v3", "/v3/msn_abc123"] {
+            assert!(admitted("GET", &format!("{m}{p}")));
+        }
+        assert!(["", "/msn_abc123", "/msn_abc123/tasks"].iter().all(|p| !admitted("GET", &format!("{m}{p}"))));
+        assert!(!admitted("POST", &format!("{m}/msn_abc123/admission")));
+        assert!(!admitted("GET", &format!("{m}/msn_abc123/admission/extra")));
+        assert!(admitted("POST", &format!("{m}/v3")) && admitted("PATCH", &format!("{m}/v3/msn_abc123")));
+        assert!(admitted("DELETE", &format!("{m}/v3/msn_abc123")));
+        assert!(admitted("POST", &format!("{m}/v3/msn_abc123/control")));
     }
 
     #[test]
