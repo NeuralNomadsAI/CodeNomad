@@ -190,6 +190,7 @@ pub fn error_dialog<S: 'static>(
         });
     crate::window_frame::CenteredDialog::alert("message-action-error-dialog", card)
         .backdrop_key("message-action-error-backdrop")
+        .click_outside(true)
         .on_close_tx(move |s, tx| dismiss(s, tx))
         .build_for(dark)
 }

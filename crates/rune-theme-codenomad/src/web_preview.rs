@@ -578,7 +578,6 @@ pub fn comment_dialog<S: 'static>(
         .elevation(crate::window_frame::WindowElevation::Overlay)
         .build();
     crate::window_frame::CenteredDialog::dialog(key, card)
-        .click_outside(false)
         .focus_return(focus_return)
         .on_close_tx(move |s: &mut S, tx: &mut Tx| on_close(s, tx))
         .build()

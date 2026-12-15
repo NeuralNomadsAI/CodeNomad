@@ -359,7 +359,6 @@ pub fn view(s: &State) -> El {
         .elevation(WindowElevation::Overlay)
         .build();
     CenteredDialog::dialog("pairing-recovery", dialog)
-        .backdrop_key("pairing-recovery-layer")
         .click_outside(false)
         .close_disabled(true)
         .build()

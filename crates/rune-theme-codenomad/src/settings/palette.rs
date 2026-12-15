@@ -262,7 +262,6 @@ pub fn color_editor<S: 'static>(
         .elevation(crate::window_frame::WindowElevation::Overlay)
         .build_for(dark);
     CenteredDialog::dialog("palette-color-editor", dialog)
-        .backdrop_key("palette-color-editor-layer")
         .click_outside(true)
         .on_close_tx(move |s, _| close_modal(s))
         .build_for(dark)
