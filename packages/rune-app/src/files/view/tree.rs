@@ -73,7 +73,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                         let click = invoke.clone();
                         let disabled = ui.stopped;
                         theme::eye(
-                            dark,
                             &format!("{} · {}", t("filesPanel.viewer"), path),
                             disabled,
                             active,

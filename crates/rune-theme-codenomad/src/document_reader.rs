@@ -191,12 +191,12 @@ fn font(t: &Tokens, role: &str) -> TextStyle {
     .lh(t.metric(role, "lineHeight").px())
 }
 pub fn eye<S: 'static>(
-    dark: bool,
     label: &str,
     disabled: bool,
     active: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
+    let dark = crate::layout::dark();
     let glyph = kit(dark).glyph.eye;
     crate::icon_button::IconButton::toggle(glyph, label, active)
         .control_size(rune_kit::ControlSize::Regular)
