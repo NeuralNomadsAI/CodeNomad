@@ -12,7 +12,7 @@ use super::{FieldTriggerChrome, field_trigger_el, overlay::select_kit};
 use crate::{TextRole, layout, tokens};
 use rune::{El, Tx};
 use rune_kit::{
-    ComboboxOption, ComboboxState, Kit, Placement, headless::resolve_combobox_trigger_label,
+    ComboboxOption, ComboboxState, Placement, headless::resolve_combobox_trigger_label,
 };
 
 /// CodeNomad searchable combobox wrapping `rune_kit::Combobox` with the shared rotating-chevron
@@ -156,14 +156,7 @@ impl<S: 'static> Combobox<S> {
 
     /// Builds the combobox using the active theme mode from [`layout::dark`].
     pub fn build_in(self, layer: &mut Vec<El>) -> El {
-        self.build_for(layout::dark(), layer)
-    }
-
-    pub fn build(self, kit: &Kit, layer: &mut Vec<El>) -> El {
-        self.build_for(kit.dark, layer)
-    }
-
-    fn build_for(self, dark: bool, layer: &mut Vec<El>) -> El {
+        let dark = layout::dark();
         let t = tokens(dark);
         let sk = select_kit(dark);
         let open = self.open && !self.disabled;

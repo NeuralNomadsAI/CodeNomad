@@ -1,6 +1,8 @@
 //! Conservative AST boundary: application code composes semantic theme components.
 //! Raw style APIs are forbidden independently of the expression supplying their values.
 mod builders;
+mod macros;
+pub use builders::Bindings;
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use syn::{
     ext::IdentExt,
@@ -76,7 +78,6 @@ fn forbidden(name: &str) -> bool {
         .chain(ADDITIONAL_VISUAL.split_whitespace())
         .chain(FOCUS_VISUAL.split_whitespace())
         .any(|n| n == name)
-        || ["foreground", "caption_color", "help_look"].contains(&name)
         || name.starts_with("set_items_")
         || name.starts_with("set_justify_")
         || name.starts_with("set_self_")
@@ -321,6 +322,7 @@ impl Policy {
                 prefix.pop();
             }
             UseTree::Glob(n) => {
+                self.bindings.glob(prefix);
                 if !prefix.first().is_some_and(|root| {
                     ["codenomad_client", "super", "self", "crate"].contains(&root.as_str())
                 }) {
@@ -451,6 +453,11 @@ impl<'ast> Visit<'ast> for Policy {
             }
         }
         visit::visit_expr_assign(self, node);
+        if let Expr::Path(p) = node.left.as_ref()
+            && let Some(name) = p.path.get_ident()
+        {
+            self.bindings.assign(name, Some(&node.right));
+        }
     }
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
         let qualification = node.ident.unraw() == "probes" && node.content.is_none() && node.attrs.len() == 2
@@ -462,6 +469,7 @@ impl<'ast> Visit<'ast> for Policy {
         if !qualification {
             let scope = self.bindings.clone();
             if let Some((_, items)) = &node.content {
+                self.bindings = scope.child();
                 self.imports(items.iter());
             }
             visit::visit_item_mod(self, node);
@@ -545,111 +553,26 @@ impl<'ast> Visit<'ast> for Policy {
         visit::visit_path_segment(self, node);
     }
     fn visit_macro(&mut self, node: &'ast Macro) {
-        let path = path_names(&node.path);
-        let name = path.last().unwrap();
-        // Only macros whose expansion cannot construct application styles are admitted.
-        // Token arguments are parsed as expressions, so nested style calls remain checked.
-        let allowed = [
-            "format",
-            "format_args",
-            "println",
-            "eprintln",
-            "panic",
-            "assert",
-            "assert_eq",
-            "assert_ne",
-            "debug_assert",
-            "debug_assert_eq",
-            "debug_assert_ne",
-            "vec",
-            "matches",
-            "json",
-            "env",
-            "option_env",
-            "include_str",
-            "include_bytes",
-            "concat",
-            "stringify",
-            "cfg",
-            "unreachable",
-        ];
-        let pin = path == ["std", "pin", "pin"] || path == ["core", "pin", "pin"];
-        // The Android entry point: it exports a function that calls the named one.
-        let entry = path == ["rune", "android_main"];
-        // Native notification delegates use Objective-C registration and a retained thread-local.
-        let native = path == ["objc2", "declare_class"]
-            || path == ["objc2", "msg_send_id"]
-            || path == ["std", "thread_local"];
-        let standard = allowed.contains(&name.as_str())
-            && (path.len() == 1
-                || (path.len() == 2 && matches!(path[0].as_str(), "std" | "core" | "alloc"))
-                || path == ["serde_json", "json"]);
-        if !standard && !pin && !entry && !native {
-            self.reject(
-                node.path.segments[0].ident.span(),
-                &format!("unreviewed macro {name}"),
-            );
-        }
-        if let Ok(args) =
-            node.parse_body_with(syn::punctuated::Punctuated::<Expr, Token![,]>::parse_terminated)
-        {
-            for arg in &args {
-                self.visit_expr(arg);
-            }
-        } else {
-            inspect_tokens(self, node.tokens.clone());
-        }
-    }
-}
-fn inspect_tokens(policy: &mut Policy, stream: proc_macro2::TokenStream) {
-    let mut access = false;
-    let mut colon = false;
-    for token in stream {
-        let next_colon = matches!(&token, proc_macro2::TokenTree::Punct(p) if p.as_char() == ':');
-        let next_access = matches!(&token, proc_macro2::TokenTree::Punct(p) if p.as_char() == '.')
-            || (colon && next_colon);
-        match token {
-            proc_macro2::TokenTree::Ident(i) => {
-                let name = ident_name(&i);
-                if (access && forbidden(&name))
-                    || TYPES.split_whitespace().any(|ty| ty == name)
-                    || name == "AppSpec"
-                {
-                    policy.reject(i.span(), &name);
-                }
-            }
-            proc_macro2::TokenTree::Group(g) => {
-                if g.delimiter() == proc_macro2::Delimiter::Brace
-                    && let Ok(block) = syn::parse2::<Block>(TokenTree::Group(g.clone()).into())
-                {
-                    policy.visit_block(&block);
-                } else {
-                    inspect_tokens(policy, g.stream());
-                }
-            }
-            _ => {}
-        }
-        access = next_access;
-        colon = next_colon;
+        macros::inspect(self, node);
     }
 }
 pub fn check(source: &str) -> syn::Result<Vec<Violation>> {
-    check_in(source, false)
+    check_module("".as_ref(), source, &Bindings::default()).map(|(errors, _)| errors)
 }
 
-pub fn check_file(path: &std::path::Path, source: &str) -> syn::Result<Vec<Violation>> {
-    let git = path.ancestors().any(|dir| dir.ends_with("src/git"));
-    check_in(source, git)
-}
-
-fn check_in(source: &str, git_domain: bool) -> syn::Result<Vec<Violation>> {
+pub fn check_module(
+    path: &std::path::Path,
+    source: &str,
+    parent: &Bindings,
+) -> syn::Result<(Vec<Violation>, Bindings)> {
     let file = syn::parse_file(source)?;
     let mut policy = Policy {
-        git_domain,
+        git_domain: path.ancestors().any(|dir| dir.ends_with("src/git")),
+        bindings: parent.child(),
         ..Policy::default()
     };
     policy.visit_file(&file);
-    Ok(policy.errors)
+    Ok((policy.errors, policy.bindings))
 }
 
 #[cfg(test)]

@@ -122,7 +122,7 @@ pub struct SectionHeader {
     wrap_row: bool,
     gap: Space,
     leading: Option<El>,
-    icon: Option<(&'static Icon, &'static str, Option<f32>, bool)>,
+    icon: Option<(&'static Icon, Option<f32>, bool)>,
     subtitle: Option<String>,
     subtitle_key: Option<String>,
     inline_after_title: Vec<El>,
@@ -206,25 +206,20 @@ impl SectionHeader {
     }
 
     pub fn icon(mut self, glyph: &'static Icon) -> Self {
-        self.icon = Some((glyph, "text-muted", None, false));
-        self
-    }
-
-    pub fn icon_colored(mut self, glyph: &'static Icon, color_role: &'static str) -> Self {
-        self.icon = Some((glyph, color_role, None, false));
+        self.icon = Some((glyph, None, false));
         self
     }
 
     pub(crate) fn icon_size_px(mut self, size: f32) -> Self {
         if let Some(entry) = &mut self.icon {
-            entry.2 = Some(size);
+            entry.1 = Some(size);
         }
         self
     }
 
     pub fn icon_top_aligned(mut self, top: bool) -> Self {
         if let Some(entry) = &mut self.icon {
-            entry.3 = top;
+            entry.2 = top;
         }
         self
     }
@@ -319,7 +314,7 @@ impl SectionHeader {
 
         let has_right =
             self.status.is_some() || self.counter.is_some() || !self.trailing.is_empty();
-        let icon_top = self.icon.is_some_and(|(_, _, _, top)| top);
+        let icon_top = self.icon.is_some_and(|(_, _, top)| top);
 
         let title_or_stack = if let Some(subtitle) = self.subtitle {
             let mut sub_el = text(subtitle)
@@ -366,10 +361,10 @@ impl SectionHeader {
             title_el
         };
 
-        let left_group = if let Some((glyph, color_role, size, top)) = self.icon {
+        let left_group = if let Some((glyph, size, top)) = self.icon {
             let icon_size = size.unwrap_or_else(|| t.length(Length::Icon).px());
             let glyph_el = icon(glyph, icon_size)
-                .color(t.color(color_role))
+                .color(t.color("text-muted"))
                 .a11y_hidden();
             let glyph_slot = if top {
                 el().pt(2.0).a11y_hidden().child(glyph_el)

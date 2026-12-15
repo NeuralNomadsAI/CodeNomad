@@ -1,16 +1,34 @@
-use std::{fs, path::Path};
-fn scan(path: &Path) -> Result<usize, Box<dyn std::error::Error>> {
+use rune_style_policy::{Bindings, check_module};
+use std::{collections::HashMap, fs, path::Path};
+
+fn scan(path: &Path, parent: &Bindings) -> Result<usize, Box<dyn std::error::Error>> {
     let mut failures = 0;
-    if path.is_dir() {
-        let mut entries = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
-        entries.sort_by_key(|entry| entry.path());
-        for entry in entries {
-            failures += scan(&entry.path())?;
-        }
-    } else if path.extension().is_some_and(|s| s == "rs") {
-        for error in rune_style_policy::check_file(path, &fs::read_to_string(path)?)? {
-            eprintln!("{}:{}: {}", path.display(), error.line, error.message);
-            failures += 1;
+    let mut entries = if path.is_dir() {
+        fs::read_dir(path)?
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        vec![path.to_owned()]
+    };
+    // Load the containing module before its children, including foo.rs + foo/bar.rs.
+    let root = |p: &Path| p.ends_with("mod.rs") || p.ends_with("main.rs") || p.ends_with("lib.rs");
+    entries.sort_by_cached_key(|p| (p.is_dir(), !root(p), p.clone()));
+    let mut modules = HashMap::new();
+    let mut current = parent.clone();
+    for entry in entries {
+        if entry.is_dir() {
+            failures += scan(&entry, modules.get(&entry).unwrap_or(&current))?;
+        } else if entry.extension().is_some_and(|s| s == "rs") {
+            let (errors, scope) = check_module(&entry, &fs::read_to_string(&entry)?, &current)?;
+            if root(&entry) {
+                current = scope;
+            } else {
+                modules.insert(entry.with_extension(""), scope);
+            }
+            for error in errors {
+                eprintln!("{}:{}: {}", entry.display(), error.line, error.message);
+                failures += 1;
+            }
         }
     }
     Ok(failures)
@@ -19,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "packages/rune-app/src".into());
-    let count = scan(Path::new(&path))?;
+    let count = scan(Path::new(&path), &Bindings::default())?;
     if count != 0 {
         return Err(format!("{count} style policy violations").into());
     }

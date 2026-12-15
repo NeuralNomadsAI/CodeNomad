@@ -717,7 +717,7 @@ pub fn mount_sized_dialog(
     viewport_width: f32,
     layers: &mut Vec<El>,
 ) {
-    crate::layout::mount_dialog(dialog.fit().width(width.clamp(viewport_width)), layers);
+    crate::layout::mount_dialog(dialog.width(width.clamp(viewport_width)), layers);
 }
 
 #[cfg(test)]

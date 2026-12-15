@@ -244,9 +244,9 @@ pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
         )
 }
 
-/// Mounts a [`rune_kit::Dialog`] into `layers` using the active CodeNomad theme kit.
+/// Mounts a content-height [`rune_kit::Dialog`] with the active theme.
 pub fn mount_dialog(dialog: rune_kit::Dialog, layers: &mut Vec<El>) {
-    dialog.build(&crate::kit(dark()), layers);
+    dialog.fit().build(&crate::kit(dark()), layers);
 }
 
 /// Centered confirmation modal resolved against the active appearance.
@@ -1208,7 +1208,7 @@ mod tests {
                     &options,
                     |s: &mut rune_kit::ComboboxState| s,
                 )
-                .build(&kit(dark()), &mut layers);
+                .build_in(&mut layers);
                 rune::col()
                     .w_full()
                     .h_full()

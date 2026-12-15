@@ -55,7 +55,7 @@ pub enum ChipTone {
 }
 
 impl ChipTone {
-    pub fn resolve(self, t: &Tokens, dark: bool) -> (Color, Color, Option<Color>) {
+    pub(crate) fn resolve(self, t: &Tokens, dark: bool) -> (Color, Color, Option<Color>) {
         match self {
             Self::Neutral => (t.color("badge-neutral-bg"), t.color("accent-primary"), None),
             Self::Metadata => (t.color("badge-neutral-bg"), t.color("text-secondary"), None),

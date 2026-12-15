@@ -152,7 +152,7 @@ pub enum IconButtonProfile {
 impl IconButtonProfile {
     /// Resolves `(width, height, icon_size, radius)` for this profile under `dark` and current
     /// touch-control state.
-    pub fn metrics(self, dark: bool) -> (f32, f32, f32, f32) {
+    pub(crate) fn metrics(self, dark: bool) -> (f32, f32, f32, f32) {
         let t = tokens(dark);
         match self {
             Self::RowInline => (20.0, 20.0, 12.0, 0.0),
@@ -483,12 +483,12 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub fn focus_ring_role(mut self, role: &'static str) -> Self {
+    pub(crate) fn focus_ring_role(mut self, role: &'static str) -> Self {
         self.custom_focus_ring = Some(role);
         self
     }
 
-    pub fn no_focus_ring(mut self) -> Self {
+    pub(crate) fn no_focus_ring(mut self) -> Self {
         self.no_focus_ring = true;
         self
     }

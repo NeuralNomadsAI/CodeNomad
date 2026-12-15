@@ -137,7 +137,7 @@ impl MenuTrigger {
         self
     }
 
-    pub fn no_focus_ring(mut self) -> Self {
+    pub(crate) fn no_focus_ring(mut self) -> Self {
         self.no_focus_ring = true;
         self
     }

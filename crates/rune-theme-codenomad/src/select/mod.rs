@@ -293,7 +293,7 @@ impl Select {
         self
     }
 
-    pub fn value_role(mut self, role: &'static str) -> Self {
+    pub(crate) fn value_role(mut self, role: &'static str) -> Self {
         self.value_role = role;
         self
     }
