@@ -1,3 +1,5 @@
+#[path = "freshness_tests.rs"]
+mod freshness;
 #[path = "quota_join.rs"]
 mod quota_join;
 
@@ -42,6 +44,8 @@ struct MockState {
     entries: Vec<Value>,
     quota_responses: HashMap<String, (u16, Value)>,
     next_quota_response: HashMap<String, (u16, Value)>,
+    quota_calls: Vec<String>,
+    quota_hold: HashMap<String, (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     plugin_usage: Option<Value>,
 }
 
@@ -177,8 +181,19 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
 async fn fake_quota(State(state): State<Arc<Mutex<MockState>>>, req: Request) -> Response {
     let auth = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let key = auth.strip_prefix("Bearer ").unwrap_or(&auth).to_owned();
-    let mut state = state.lock().unwrap();
-    let result = state.next_quota_response.remove(&key).or_else(|| state.quota_responses.get(&key).cloned());
+    let hold = {
+        let mut s = state.lock().unwrap();
+        s.quota_calls.push(key.clone());
+        s.quota_hold.remove(&key)
+    };
+    if let Some((entered, release)) = hold {
+        entered.notify_one();
+        release.notified().await;
+    }
+    let result = {
+        let mut state = state.lock().unwrap();
+        state.next_quota_response.remove(&key).or_else(|| state.quota_responses.get(&key).cloned())
+    };
     match result {
         Some((status, body)) => (Status::from_u16(status).unwrap(), Json(body)).into_response(),
         None => (Status::INTERNAL_SERVER_ERROR, Json(json!({ "error": "missing" }))).into_response(),
@@ -210,6 +225,8 @@ impl Harness {
             entries,
             quota_responses: HashMap::new(),
             next_quota_response: HashMap::new(),
+            quota_calls: Vec::new(),
+            quota_hold: HashMap::new(),
             plugin_usage: None,
         }));
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

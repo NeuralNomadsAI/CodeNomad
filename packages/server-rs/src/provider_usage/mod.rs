@@ -40,13 +40,14 @@ use crate::{
     shared::{js_trim, now_ms},
 };
 
+#[derive(Default)]
 pub struct State {
     http: OnceLock<Http>,
     cache: Mutex<VecDeque<Cached>>,
     flights: Mutex<HashMap<String, Weak<Flight>>>,
     codex: Mutex<VecDeque<Cached>>,
     google: Mutex<VecDeque<google::Token>>,
-    claude: Mutex<HashMap<&'static str, subscriptions::ClaudeRead>>,
+    claude: Mutex<VecDeque<subscriptions::ClaudeRead>>,
     pub(crate) accounts: selection::AccountService,
 }
 
@@ -60,20 +61,6 @@ struct Flight {
 struct CodexSelection {
     generation: u64,
     identity: Option<String>,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            http: OnceLock::new(),
-            cache: Default::default(),
-            flights: Default::default(),
-            codex: Default::default(),
-            google: Default::default(),
-            claude: Default::default(),
-            accounts: selection::AccountService::default(),
-        }
-    }
 }
 impl State {
     #[cfg(test)]
@@ -496,6 +483,8 @@ async fn owned_read(
     let (provider, name, reading, stamp) = if let Some((reading, stamp)) = native {
         (resolve("codex"), "Codex", reading, stamp)
     } else if let Some(p) = provider {
+        let fence = (!matches!(p.id, "codex" | "claude-code"))
+            .then(|| accounts::ReadFence::capture(state, &owned.endpoint));
         let mut auth = match p.id {
             "codex" => json!({}),
             "opencode-free" => {
@@ -519,6 +508,7 @@ async fn owned_read(
             }
             _ => tokio::time::timeout_at(until, owned.credentials()).await.map_err(|_| Refusal::Unavailable)??,
         };
+        let fence = fence.map(|f| accounts::ReadFence::bind(f, p, &auth));
         let info = if matches!(p.id, "google" | "opencode-console" | "opencode-free" | "codex") {
             None
         } else {
@@ -537,8 +527,9 @@ async fn owned_read(
             }
         }
         let ctx = settings(info.as_ref(), requested, p);
+        let ctx_integration = ctx.integration.clone();
         let name = if p.id == "google" && auth["google"]["methodID"] == "antigravity" { "Antigravity" } else { p.name };
-        let (result, stamp) = if matches!(p.id, "opencode-console" | "opencode-free") {
+        let (mut result, mut stamp) = if matches!(p.id, "opencode-console" | "opencode-free") {
             let deadline = if free { until - Duration::from_secs(3) } else { until };
             let state = state.clone();
             // Console coalesces reads; ending the caller's wait must not cancel the shared transport.
@@ -554,6 +545,12 @@ async fn owned_read(
         } else {
             reading(state, p, ctx, auth, until).await
         };
+        if let Some(fence) = fence
+            && !fence.fresh(&owned, p, ctx_integration.as_deref()).await
+        {
+            result = if free { special::free_unavailable() } else { Err(FAILED) };
+            stamp = now_ms();
+        }
         (Some(p), name, result, stamp)
     } else {
         (None, requested, Err(MISSING), now_ms())
@@ -581,8 +578,8 @@ async fn reading(state: &State, p: &Provider, ctx: Context, auth: Value, until: 
         ctx.base_url,
         ctx.api_key
     ]));
-    let slot = if p.id == "opencode-free" { format!("free:{identity}") } else { p.id.into() };
-    let flight = state.flight(&format!("{}:{identity}", p.id));
+    let slot = format!("{}:{identity}", p.id);
+    let flight = state.flight(&slot);
     let _lock = flight.lock.lock().await;
     if let Some(data) = load(&state.cache, &slot, &identity) {
         return data;

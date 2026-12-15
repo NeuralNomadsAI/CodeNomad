@@ -440,7 +440,12 @@ pub(super) async fn decide_retry(
                             active.collect(&inner.marks, integration_id, selected_id, &current_scope, now);
                             confirmed_exhausted |= !active.confirmed_windows.is_empty();
                         } else {
-                            active.fallback = error_reset;
+                            active.fallback = error_reset.or_else(|| {
+                                inner
+                                    .marks
+                                    .blocking(integration_id, selected_id, &current_scope, now)
+                                    .and_then(|m| m.reset_at)
+                            });
                         }
                     }
                 }
@@ -472,18 +477,26 @@ pub(super) async fn decide_retry(
                         let read = read_credential_quota(&app.provider_usage, &cred, http, Some(model_id))
                             .await
                             .reconcile(&state, epoch, integration_id, candidate_id, &candidate_scope);
+                        if !current_authority() {
+                            return keep();
+                        }
                         if read.state == ReadState::Exhausted {
                             earliest_reset = earliest(started, earliest_reset, read.reset_at);
                             continue;
                         }
                         let acceptable = match read.state {
                             ReadState::Available => true,
-                            ReadState::Unknown if spec.reactive => !state.inner.lock().unwrap().marks.has(
-                                integration_id,
-                                candidate_id,
-                                &candidate_scope,
-                                now_ms(),
-                            ),
+                            ReadState::Unknown => {
+                                let inner = state.inner.lock().unwrap();
+                                if let Some(mark) =
+                                    inner.marks.blocking(integration_id, candidate_id, &candidate_scope, now_ms())
+                                {
+                                    earliest_reset = earliest(started, earliest_reset, mark.reset_at);
+                                    false
+                                } else {
+                                    spec.reactive
+                                }
+                            }
                             _ => false,
                         };
                         if !acceptable {
