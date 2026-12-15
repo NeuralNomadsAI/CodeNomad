@@ -159,9 +159,37 @@ struct HttpEntry {
     require_validation: bool,
     refreshed_on_miss: bool,
     pending_refreshed_on_miss: bool,
+    /// `Some(val)` records `GIT_CEILING_DIRECTORIES` observed consistently across the scan.
+    ceiling: Option<Option<std::ffi::OsString>>,
     value: Option<HttpSnapshot>,
     endpoint: Option<Arc<crate::opencode::Endpoint>>,
     loading: Option<HttpFlight>,
+}
+
+impl HttpEntry {
+    fn empty(at: Instant) -> Self {
+        Self {
+            at,
+            generation: 0,
+            expired: true,
+            retry_at: None,
+            require_validation: false,
+            refreshed_on_miss: false,
+            pending_refreshed_on_miss: false,
+            ceiling: None,
+            value: None,
+            endpoint: None,
+            loading: None,
+        }
+    }
+
+    fn reset_retired(&mut self) {
+        self.value = None;
+        self.endpoint = None;
+        self.ceiling = None;
+        self.expired = true;
+        self.retry_at = None;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

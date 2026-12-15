@@ -16,7 +16,8 @@ pub(crate) fn too_large() -> Error {
 
 pub(crate) async fn read(body: Body, limit: usize, declared: Option<usize>) -> Result<Vec<u8>, Error> {
     let mut stream = body.into_data_stream();
-    let mut bytes = Vec::new();
+    let initial = declared.filter(|&size| size <= limit).unwrap_or(0).min(256 * 1024);
+    let mut bytes = Vec::with_capacity(initial);
     let mut total = 0usize;
     let mut deadline = declared.filter(|size| *size > limit).map(|_| Instant::now() + DRAIN_TIME);
     loop {

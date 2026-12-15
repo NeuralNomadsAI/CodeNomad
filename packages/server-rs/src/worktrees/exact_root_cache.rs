@@ -2,6 +2,7 @@
 //! worktree HTTP inventory has not yet been warmed (e.g. root-checkout prompts).
 use std::{
     collections::HashMap,
+    ffi::OsString,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
@@ -14,12 +15,11 @@ use crate::{App, Workspace, opencode::Endpoint};
 const TTL: Duration = Duration::from_secs(10);
 const MAX_ENTRIES: usize = 64;
 
-const DISCOVERY_ENV: &[&str] = &[
+const OVERRIDE_ENV: &[&str] = &[
     "GIT_DIR",
     "GIT_COMMON_DIR",
     "GIT_WORK_TREE",
     "GIT_IMPLICIT_WORK_TREE",
-    "GIT_CEILING_DIRECTORIES",
     "GIT_DISCOVERY_ACROSS_FILESYSTEM",
     "GIT_OBJECT_DIRECTORY",
 ];
@@ -28,6 +28,7 @@ struct CachedExactRoot {
     path: PathBuf,
     native_dir: String,
     scope: PathBuf,
+    ceiling: Option<OsString>,
     endpoint: Weak<Endpoint>,
     revision: u64,
     at: Instant,
@@ -47,17 +48,22 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(|| Mutex::new(Cache::default()))
 }
 
-pub(super) fn has_discovery_env() -> bool {
-    DISCOVERY_ENV.iter().any(|key| std::env::var_os(key).is_some())
+pub(super) fn has_override_env() -> bool {
+    OVERRIDE_ENV.iter().any(|key| std::env::var_os(key).is_some())
+}
+
+pub(super) fn ceiling_env() -> Option<OsString> {
+    std::env::var_os("GIT_CEILING_DIRECTORIES")
 }
 
 pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
-    if has_discovery_env() {
+    if has_override_env() {
         return false;
     }
     let Some(native_dir) = workspace.location["directory"].as_str() else {
         return false;
     };
+    let ceiling = ceiling_env();
     let revision = super::inventory_revision(app);
     let (endpoint, at, local, main) = {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -71,6 +77,7 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
             && entry.path == workspace.path
             && entry.native_dir == native_dir
             && entry.scope == app.scope
+            && entry.ceiling == ceiling
             && entry.endpoint.upgrade().is_some_and(|ep| app.native.current(&ep));
         if !valid {
             guard.entries.remove(&workspace.id);
@@ -80,7 +87,8 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
         (entry.endpoint.clone(), entry.at, entry.local.clone(), entry.main.clone())
     };
     let opened = workspace.path.clone();
-    let live = tokio::task::spawn_blocking(move || local.live_for(&opened) && main.live()).await.unwrap_or(false);
+    let live =
+        tokio::task::spawn_blocking(move || local.live_with_main_for(&opened, &main)).await.unwrap_or(false);
     if !live {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         if guard.entries.get(&workspace.id).is_some_and(|entry| entry.revision == revision && entry.at == at) {
@@ -88,7 +96,10 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
         }
         return false;
     }
-    super::inventory_revision(app) == revision && endpoint.upgrade().is_some_and(|ep| app.native.current(&ep))
+    !has_override_env()
+        && ceiling_env() == ceiling
+        && super::inventory_revision(app) == revision
+        && endpoint.upgrade().is_some_and(|ep| app.native.current(&ep))
 }
 
 pub(super) fn store(
@@ -96,10 +107,15 @@ pub(super) fn store(
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
     revision: u64,
+    ceiling: Option<OsString>,
     local: Physical,
     main: Physical,
 ) {
-    if has_discovery_env() || super::inventory_revision(app) != revision || !app.native.current(endpoint) {
+    if has_override_env()
+        || ceiling_env() != ceiling
+        || super::inventory_revision(app) != revision
+        || !app.native.current(endpoint)
+    {
         return;
     }
     let Some(native_dir) = workspace.location["directory"].as_str().map(str::to_owned) else {
@@ -121,6 +137,7 @@ pub(super) fn store(
             path: workspace.path.clone(),
             native_dir,
             scope: app.scope.clone(),
+            ceiling,
             endpoint: Arc::downgrade(endpoint),
             revision,
             at: Instant::now(),
@@ -297,6 +314,107 @@ mod tests {
         assert!(is_warm(&app, &ws).await);
         std::fs::remove_dir_all(&main).unwrap();
         assert!(!is_warm(&app, &ws).await, "removing main checkout must invalidate linked exact_root_cache");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn run_env_child(test_name: &str, marker: &str, env_key: &str, env_val: &std::ffi::OsStr) {
+        let scratch = crate::shared::test_dir("exact-root-env-child");
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", test_name]).kill_on_drop(true);
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
+                child.env_remove(key);
+            }
+        }
+        child
+            .env(marker, "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", scratch.join("gitconfig"))
+            .env(env_key, env_val);
+        #[cfg(windows)]
+        child.creation_flags(0x0800_0000);
+        let output = crate::shared::test_child_output(&mut child).await.unwrap();
+        let _ = std::fs::remove_dir_all(&scratch);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn exact_root_cache_caches_under_git_ceiling_directories_and_invalidates_on_disk_mutation() {
+        const MARKER: &str = "CNRS_TEST_EXACT_ROOT_CEILING";
+        if std::env::var_os(MARKER).is_none() {
+            let ceiling = dunce::canonicalize(std::env::temp_dir()).unwrap();
+            let test = concat!(
+                module_path!(),
+                "::exact_root_cache_caches_under_git_ceiling_directories_and_invalidates_on_disk_mutation"
+            );
+            run_env_child(test.split_once("::").unwrap().1, MARKER, "GIT_CEILING_DIRECTORIES", ceiling.as_os_str())
+                .await;
+            return;
+        }
+        use crate::worktrees::fence_test_trace::{REQUEST, Trace};
+        let _git = crate::git::test_git_serial().await;
+        assert!(ceiling_env().is_some());
+        assert!(!has_override_env());
+        let (dir, main, _, app, ws, server) = setup_repo_app("exact-root-ceiling", false).await;
+        let trace = Trace::default();
+        let count = |label: &str| {
+            trace.lock().unwrap().iter().filter(|line| line.as_str() == format!("{label} git command rev-parse")).count()
+        };
+
+        assert!(
+            REQUEST.scope(("cold", trace.clone()), crate::worktrees::exact_root_supported(&app, &ws)).await.unwrap()
+        );
+        assert_eq!(count("cold"), 1, "first check under GIT_CEILING_DIRECTORIES probes git rev-parse once");
+        assert!(is_warm(&app, &ws).await, "exact_root_cache must warm under GIT_CEILING_DIRECTORIES");
+
+        assert!(
+            REQUEST.scope(("warm", trace.clone()), crate::worktrees::exact_root_supported(&app, &ws)).await.unwrap()
+        );
+        assert_eq!(count("warm"), 0, "warm exact_root_supported must skip git rev-parse under GIT_CEILING_DIRECTORIES");
+
+        std::fs::remove_file(main.join(".git").join("HEAD")).unwrap();
+        assert!(!is_warm(&app, &ws).await, "removing .git/HEAD must invalidate cache even under GIT_CEILING_DIRECTORIES");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn exact_root_cache_bypasses_cache_when_git_override_env_is_set() {
+        const MARKER: &str = "CNRS_TEST_EXACT_ROOT_OVERRIDE";
+        if std::env::var_os(MARKER).is_none() {
+            let test = concat!(module_path!(), "::exact_root_cache_bypasses_cache_when_git_override_env_is_set");
+            run_env_child(
+                test.split_once("::").unwrap().1,
+                MARKER,
+                "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+                std::ffi::OsStr::new("1"),
+            )
+            .await;
+            return;
+        }
+        use crate::worktrees::fence_test_trace::{REQUEST, Trace};
+        let _git = crate::git::test_git_serial().await;
+        assert!(has_override_env());
+        let (dir, _, _, app, ws, server) = setup_repo_app("exact-root-override", false).await;
+        let trace = Trace::default();
+        let count = |label: &str| {
+            trace.lock().unwrap().iter().filter(|line| line.as_str() == format!("{label} git command rev-parse")).count()
+        };
+
+        assert!(
+            REQUEST.scope(("first", trace.clone()), crate::worktrees::exact_root_supported(&app, &ws)).await.unwrap()
+        );
+        assert!(!is_warm(&app, &ws).await, "override env must never populate exact_root_cache");
+        assert!(
+            REQUEST.scope(("second", trace.clone()), crate::worktrees::exact_root_supported(&app, &ws)).await.unwrap()
+        );
+        assert_eq!(count("second"), 1, "override env must re-run git rev-parse on each check");
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

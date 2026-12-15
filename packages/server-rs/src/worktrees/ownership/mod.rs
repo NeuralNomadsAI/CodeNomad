@@ -294,8 +294,21 @@ async fn capture_directory_in(
         return Ok(None);
     }
     let external = !physical.starts_with(&workspace.path);
-    if physical == workspace.path || !external && super::root_only(workspace).await? == Some(true) {
+    if physical == workspace.path {
         return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
+    }
+    if !external {
+        let warm_git_root = if !super::exact_root_cache::has_override_env()
+            && let Some(super::inventory::HttpSnapshot::Git(cat)) = super::inventory::warm_http_snapshot(app, workspace)
+        {
+            let opened = workspace.path.clone();
+            super::inventory::inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
+        } else {
+            false
+        };
+        if !warm_git_root && super::root_only(workspace).await? == Some(true) {
+            return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
+        }
     }
     if external && !shares_common_directory(&workspace.path, physical).await.map_err(|_| native_error())? {
         return Ok(None);

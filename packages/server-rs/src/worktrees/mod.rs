@@ -146,14 +146,17 @@ pub(super) async fn strict_non_git_workspace(workspace: &Workspace) -> Result<bo
 }
 
 pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bool, Error> {
-    if !exact_root_cache::has_discovery_env() {
+    if !exact_root_cache::has_override_env() {
         let warm_revision = inventory::revision(app);
+        let warm_ceiling = exact_root_cache::ceiling_env();
         if let Some(snapshot) = inventory::warm_http_snapshot(app, workspace) {
             match snapshot {
                 inventory::HttpSnapshot::Git(cat) => {
                     let opened = workspace.path.clone();
                     if tokio::task::spawn_blocking(move || cat.root_and_main_live_for(&opened)).await.unwrap_or(false)
                         && inventory::revision(app) == warm_revision
+                        && !exact_root_cache::has_override_env()
+                        && exact_root_cache::ceiling_env() == warm_ceiling
                     {
                         return Ok(true);
                     }
@@ -180,13 +183,14 @@ pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bo
         return Ok(true);
     }
     let revision = inventory::revision(app);
+    let ceiling = exact_root_cache::ceiling_env();
     match inventory::probe_root_checkout(workspace).await? {
         inventory::RootCheckout::NonGit | inventory::RootCheckout::MissingGit => Ok(true),
         inventory::RootCheckout::FallbackNonGit => Err(probe_error()),
         inventory::RootCheckout::Git(Err(_)) => Ok(false),
         inventory::RootCheckout::Git(Ok(local)) => {
             if let Some((endpoint, local, main)) = inventory::root_supported_with(app, workspace, *local).await {
-                exact_root_cache::store(app, workspace, &endpoint, revision, local, main);
+                exact_root_cache::store(app, workspace, &endpoint, revision, ceiling, local, main);
                 Ok(true)
             } else {
                 Ok(false)

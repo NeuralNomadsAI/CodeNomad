@@ -45,6 +45,7 @@ pub(super) struct ParsedRequest {
     pub declared: Option<usize>,
     pub pending_body: Option<Body>,
     pub prompt_input: Option<Value>,
+    pub prompt_raw_body: Option<Vec<u8>>,
     pub prompt_locations: Vec<PromptLocation>,
     pub prompt_query: Option<String>,
     pub session: Option<String>,
@@ -158,6 +159,7 @@ pub(super) async fn parse_and_acquire(
     }
     let mut pending_body = Some(body);
     let mut prompt_directories = Vec::new();
+    let mut prompt_raw_bytes = None;
     let mut prompt_input = if send_input {
         let bytes = tokio::select! {
             biased;
@@ -177,6 +179,9 @@ pub(super) async fn parse_and_acquire(
         }
         prompt_directories =
             prompt::locations(&data, workspace.location["directory"].as_str().ok_or_else(|| upstream_error())?)?;
+        if !bytes.is_empty() {
+            prompt_raw_bytes = Some(bytes);
+        }
         Some(data)
     } else {
         None
@@ -272,9 +277,14 @@ pub(super) async fn parse_and_acquire(
         translated_directories.insert(directory.clone(), translated.directory.clone());
         prompt_locations.push((directory, translated, (live, observed)));
     }
-    if let Some(data) = &mut prompt_input {
-        prompt::translate(data, &translated_directories);
-    }
+    let prompt_raw_body = if translated_directories.is_empty() {
+        prompt_raw_bytes
+    } else {
+        if let Some(data) = &mut prompt_input {
+            prompt::translate(data, &translated_directories);
+        }
+        None
+    };
     let mut target = endpoint.url.clone();
     target.set_query(head.uri.query());
     let defer_media = message_list && crate::sessions::media::wants_deferred(&head.headers);
@@ -418,6 +428,7 @@ pub(super) async fn parse_and_acquire(
         declared,
         pending_body,
         prompt_input,
+        prompt_raw_body,
         prompt_locations,
         prompt_query,
         session,
@@ -450,13 +461,14 @@ pub(super) fn build_upstream_request(
     target: reqwest::Url,
     directory_header: Option<&str>,
     input: Option<&Value>,
+    raw_json_body: Option<Vec<u8>>,
     project_instructions: bool,
 ) -> (String, reqwest::RequestBuilder) {
     let method_str = head.method.to_string();
     let mut upstream = app.native.client.request(head.method, target).basic_auth("opencode", Some(&endpoint.password));
     // Forward all sanitized request headers across every proxied route (including Accept,
     // conditionals, Range, If-Range), matching TS `sanitizeInstanceProxyRequestHeaders`
-    // (`http-server.ts:1836-1858`). `content-type` is omitted here and set by `.json(input)`
+    // (`http-server.ts:1836-1858`). `content-type` is omitted here and set below
     // whenever a JSON body is forwarded.
     for (name, value) in &head.headers {
         let lower = name.as_str();
@@ -505,7 +517,9 @@ pub(super) fn build_upstream_request(
         let encoded = percent_encoding::utf8_percent_encode(dir, percent_encoding::NON_ALPHANUMERIC).to_string();
         upstream = upstream.header("x-opencode-directory", encoded);
     }
-    if let Some(input) = input {
+    if let Some(raw) = raw_json_body.filter(|_| input.is_some()) {
+        upstream = upstream.header(header::CONTENT_TYPE, "application/json").body(raw);
+    } else if let Some(input) = input {
         upstream = upstream.json(input);
     }
     (method_str, upstream)

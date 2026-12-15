@@ -65,6 +65,7 @@ pub(super) async fn prepare_relay(
         declared,
         mut pending_body,
         mut prompt_input,
+        prompt_raw_body,
         mut prompt_locations,
         prompt_query,
         session,
@@ -443,6 +444,7 @@ pub(super) async fn prepare_relay(
         target,
         directory_header,
         input.as_ref(),
+        prompt_raw_body,
         project_instructions,
     );
     if principal.0.is_cancelled() {
