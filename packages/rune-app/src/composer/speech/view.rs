@@ -109,8 +109,9 @@ pub(crate) fn error_notice(s: &State) -> Option<El> {
         "composer-voice-error-dismiss",
         t("toolCall.question.actions.dismiss"),
         screen::action_tx(&s.input_scope, move |s, tx| {
-            s.composer.voice.clear_error_for(&occ);
-            tx.focus("composer", tx.focus_visible());
+            if s.composer.voice.clear_error_for(&occ) {
+                tx.focus("composer", tx.focus_visible());
+            }
         }),
     ))
 }

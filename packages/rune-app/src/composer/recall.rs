@@ -7,9 +7,15 @@ use rune::{Tx, edit::TextEdit};
 use std::collections::VecDeque;
 
 mod persistence;
-pub(crate) use persistence::{agent_model_selection, poll, remember_model_pick};
+pub(crate) use persistence::{agent_model_selection, remember_model_pick};
 #[cfg(test)]
 pub(crate) use persistence::{fixture_agent_model_selection, remember_confirmed_model_picks};
+
+pub(crate) fn poll(s: &mut State) -> bool {
+    let mut changed = prune_stale(s);
+    changed |= persistence::poll(s);
+    changed
+}
 
 use codenomad_client::prompt_history::MAX_ENTRIES;
 const MAX_WINDOW_ENTRIES: usize = 3200;
@@ -291,9 +297,13 @@ pub(crate) struct Recall {
 }
 
 impl Recall {
-    fn matches_current(&self, s: &State) -> bool {
-        let current_binding = std::rc::Rc::downgrade(&s.composer.picker.binding_scope());
+    pub(super) fn matches_binding(&self, picker: &super::picker::Picker) -> bool {
+        let current_binding = std::rc::Rc::downgrade(&picker.binding_scope());
         self.binding_scope.ptr_eq(&current_binding)
+    }
+
+    fn matches_current(&self, s: &State) -> bool {
+        self.matches_binding(&s.composer.picker)
             && scope(s).is_some_and(|(_, tab, session)| tab == self.tab && session == self.session)
     }
 
@@ -534,6 +544,25 @@ pub(crate) fn forget_tab(s: &mut State, tab_key: &str) {
     }
 }
 
+pub(crate) fn is_active(s: &State) -> bool {
+    s.composer
+        .recall
+        .as_ref()
+        .is_some_and(|recall| recall.matches_current(s))
+}
+
+pub(crate) fn prune_stale(s: &mut State) -> bool {
+    if s.composer
+        .recall
+        .as_ref()
+        .is_some_and(|recall| !recall.matches_current(s))
+    {
+        s.composer.recall = None;
+        return true;
+    }
+    false
+}
+
 pub(crate) fn fresh(s: &State) -> (&TextEdit, &Draft, bool) {
     s.composer
         .recall
@@ -618,13 +647,7 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
     {
         return false;
     }
-    if s.composer
-        .recall
-        .as_ref()
-        .is_some_and(|recall| !recall.matches_current(s))
-    {
-        s.composer.recall = None;
-    }
+    prune_stale(s);
     let current = s.composer.recall.as_ref().map(|r| r.id);
     if current.is_none()
         && (!older

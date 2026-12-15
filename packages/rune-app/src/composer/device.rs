@@ -122,7 +122,7 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
 }
 
 pub fn available(s: &State) -> bool {
-    if s.composer.recall.is_some() || s.composer_editing_locked() {
+    if super::recall::is_active(s) || s.composer_editing_locked() {
         return false;
     }
     if s.no_session_composer_active() {

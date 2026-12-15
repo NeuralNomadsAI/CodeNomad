@@ -121,10 +121,8 @@ impl Voice {
         self.error_occurrence = Rc::new(());
     }
 
-    fn clear_error_for(&mut self, occurrence: &Rc<()>) {
-        if Rc::ptr_eq(&self.error_occurrence, occurrence) {
-            self.error_key = None;
-        }
+    fn clear_error_for(&mut self, occurrence: &Rc<()>) -> bool {
+        Rc::ptr_eq(&self.error_occurrence, occurrence) && self.error_key.take().is_some()
     }
 
     pub(crate) fn dictation_occurrence(&self) -> Option<Rc<()>> {
@@ -431,10 +429,6 @@ pub(crate) fn insert_recovered_transcript_for(
     tx.instant();
 }
 
-pub(crate) fn insert_recovered_transcript(s: &mut State, tx: &mut Tx) {
-    insert_recovered_transcript_for(s, tx, None);
-}
-
 pub(crate) fn discard_recovered_transcript_for(
     s: &mut State,
     tx: &mut Tx,
@@ -455,10 +449,6 @@ pub(crate) fn discard_recovered_transcript_for(
         }
         tx.instant();
     }
-}
-
-pub(crate) fn discard_recovered_transcript(s: &mut State, tx: &mut Tx) {
-    discard_recovered_transcript_for(s, tx, None);
 }
 
 pub(crate) fn recovery_banner(s: &State) -> Option<El> {

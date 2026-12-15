@@ -81,7 +81,7 @@ fn dictation_rejects_auto_insert_after_text_selection_and_recall_aba_returns() {
     assert!(speech::poll(&mut s, &mut tx));
     assert_eq!(s.draft.text, "hello");
     assert_eq!(speech::recovered_transcript(&s), Some("spoken after edit"));
-    speech::discard_recovered_transcript(&mut s, &mut tx);
+    speech::discard_recovered_transcript_for(&mut s, &mut tx, None);
 
     // 2. Selection A -> B -> A observed through Editor::Composer / poll routes to recovery.
     let scope = s.input_scope.clone();
@@ -97,7 +97,7 @@ fn dictation_rejects_auto_insert_after_text_selection_and_recall_aba_returns() {
         speech::recovered_transcript(&s),
         Some("spoken after selection")
     );
-    speech::discard_recovered_transcript(&mut s, &mut tx);
+    speech::discard_recovered_transcript_for(&mut s, &mut tx, None);
 
     // 3. Recall A -> B -> A returning to identical fresh draft also routes to recovery.
     s.prompt_history.fixture_push("", "", "older".into());

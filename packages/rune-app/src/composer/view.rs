@@ -1349,7 +1349,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.mods == rune::Mods::default()
         && event.key == Key::Escape
-        && s.composer.recall.is_some()
+        && super::recall::is_active(s)
         && !s.composer.device.busy()
     {
         if !tx.key_repeat() {

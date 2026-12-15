@@ -104,6 +104,7 @@ pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferen
     s.transcript_display.queue.bind(backend.clone());
     s.attachments.bind(backend.clone());
     s.composer.picker.bind(backend.clone());
+    composer::recall::prune_stale(s);
     git::connected(s, &backend);
     if affects_preferences {
         settings::connected(s, &backend);

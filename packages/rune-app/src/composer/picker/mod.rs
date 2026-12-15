@@ -109,9 +109,11 @@ impl Picker {
 
     pub fn bind(&mut self, backend: Backend) {
         let switched_session = self.backend.as_ref().is_some_and(|prev| {
-            prev.workspace != backend.workspace
+            prev.base != backend.base
+                || prev.workspace != backend.workspace
                 || prev.session != backend.session
-                || !prev.same_checkout(&backend)
+                || prev.session_directory != backend.session_directory
+                || !prev.client.same_connection(&backend.client)
         });
         if self.skip_initial_command_refresh
             && self

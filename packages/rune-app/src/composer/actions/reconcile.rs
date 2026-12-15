@@ -40,6 +40,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         let accepted = observed || matches!(outcome, PromptOutcome::Confirmed(_));
         s.composer.settled_slash = Some((attempted.to_owned(), accepted));
         workspace::finish_saved_command(s, attempted, accepted);
+        recall::prune_stale(s);
         if accepted {
             s.composer
                 .clear_confirmed_command_draft(&mut s.draft, attempted);
@@ -79,7 +80,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         return;
     }
     let may_restore = !send.edited
-        && s.composer.recall.is_none()
+        && !recall::is_active(s)
         && s.draft.text.is_empty()
         && !s.composer.device.busy();
     if let Some(command) = &send.command
@@ -218,6 +219,7 @@ pub(crate) fn confirm_unconfirmed_id(s: &mut State, attempt_id: &str) -> bool {
     s.composer.mark_prompt_received(attempt_id);
     let had_local = s.composer.unconfirmed_id() == Some(attempt_id);
     if had_local {
+        recall::prune_stale(s);
         s.composer
             .confirm_unconfirmed_matching(&mut s.draft, attempt_id);
     }
@@ -238,6 +240,7 @@ pub(crate) fn confirm_shell(s: &mut State, id: &str) {
         s.composer.settled_slash = Some((id.to_owned(), true));
     }
     workspace::finish_saved_command(s, id, true);
+    recall::prune_stale(s);
     if s.composer.clear_confirmed_command_draft(&mut s.draft, id) || local_attempt {
         workspace::capture(s);
     }
