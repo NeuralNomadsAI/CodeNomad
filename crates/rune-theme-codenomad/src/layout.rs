@@ -363,26 +363,6 @@ fn caret_pin(key: &'static str, top: f32, height: f32) -> El {
     rune::el().key(key).absolute(0.0, top).w(0.0).h(height)
 }
 
-pub(crate) fn composer_field(
-    editor: El,
-    bounds: crate::interruption::SessionLayout,
-    focused: bool,
-    on_scroll: impl Fn(f32, f32) + 'static,
-    inner_caret_pin: Option<(f32, f32)>,
-    stack_caret_pin: Option<(f32, f32)>,
-) -> El {
-    composer_field_with_status(
-        editor,
-        bounds,
-        focused,
-        on_scroll,
-        inner_caret_pin,
-        stack_caret_pin,
-        false,
-        None,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn composer_field_with_status(
     editor: El,

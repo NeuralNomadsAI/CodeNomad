@@ -38,7 +38,6 @@ pub(crate) enum Length {
     IconButton,
     Icon,
     ButtonPadX,
-    ButtonPadY,
     ChipRadius,
 }
 #[derive(Clone, Copy)]
@@ -160,7 +159,6 @@ impl Tokens {
             Length::IconButton => "icon-button-size",
             Length::Icon => "icon-size",
             Length::ButtonPadX => "button-padding-x",
-            Length::ButtonPadY => "button-padding-y",
             Length::ChipRadius => "chip-radius",
         })
     }

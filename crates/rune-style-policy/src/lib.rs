@@ -1,5 +1,6 @@
 //! Conservative AST boundary: application code composes semantic theme components.
 //! Raw style APIs are forbidden independently of the expression supplying their values.
+mod builders;
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use syn::{
     ext::IdentExt,
@@ -174,6 +175,8 @@ pub struct Violation {
 #[derive(Default)]
 struct Policy {
     errors: Vec<Violation>,
+    git_domain: bool,
+    bindings: builders::Bindings,
 }
 impl Policy {
     fn reject(&mut self, span: Span, name: &str) {
@@ -185,6 +188,16 @@ impl Policy {
         });
     }
     fn check_external_path(&mut self, names: &[String], span: Span) {
+        if names.first().is_some_and(|n| n == "rune_theme_codenomad") {
+            match names.get(1).map(String::as_str) {
+                None | Some("self") => self.reject(span, "theme crate alias"),
+                Some("git_panel") if !self.git_domain => self.reject(span, "Git-only controls"),
+                Some("tokens" | "Tokens" | "Dimension" | "kit" | "field_kit" | "KitRef") => {
+                    self.reject(span, "low-level theme API")
+                }
+                _ => {}
+            }
+        }
         if names.first().is_some_and(|n| n == "rune_kit") {
             // The app owns fold and zoom state. The theme builds the corresponding widgets.
             let state_or_key = matches!(names, [_, module, item] if matches!(
@@ -210,6 +223,7 @@ impl Policy {
                 "el",
                 "run",
                 "Waker",
+                "WakeKey",
                 "WindowHandle",
                 "WindowSpec",
                 "Taskbar",
@@ -260,6 +274,16 @@ impl Policy {
             }
         }
     }
+    fn imports<'a>(&mut self, items: impl Iterator<Item = &'a Item>) {
+        for item in items {
+            if let Item::Use(import) = item {
+                let local = self.git_domain;
+                self.git_domain &= matches!(import.vis, Visibility::Inherited);
+                self.check_import(&import.tree, &mut Vec::new());
+                self.git_domain = local;
+            }
+        }
+    }
     fn check_import(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
         match tree {
             UseTree::Path(p) => {
@@ -282,6 +306,7 @@ impl Policy {
                     self.reject(n.ident.span(), &name);
                 }
                 prefix.push(name);
+                self.bindings.import(prefix, &n.ident);
                 self.check_external_path(prefix, n.ident.span());
                 prefix.pop();
             }
@@ -291,6 +316,7 @@ impl Policy {
                     self.reject(n.ident.span(), &name);
                 }
                 prefix.push(name);
+                self.bindings.import(prefix, &n.rename);
                 self.check_external_path(prefix, n.ident.span());
                 prefix.pop();
             }
@@ -364,6 +390,23 @@ impl Policy {
     }
 }
 impl<'ast> Visit<'ast> for Policy {
+    fn visit_file(&mut self, file: &'ast File) {
+        self.imports(file.items.iter());
+        visit::visit_file(self, file);
+    }
+    fn visit_block(&mut self, block: &'ast Block) {
+        let scope = self.bindings.clone();
+        self.imports(block.stmts.iter().filter_map(|s| match s {
+            Stmt::Item(item) => Some(item),
+            _ => None,
+        }));
+        visit::visit_block(self, block);
+        self.bindings = scope;
+    }
+    fn visit_local(&mut self, local: &'ast Local) {
+        visit::visit_local(self, local);
+        self.bindings.bind(local);
+    }
     fn visit_expr_field(&mut self, node: &'ast ExprField) {
         if let Member::Named(member) = &node.member {
             if visual_field(member) {
@@ -387,10 +430,6 @@ impl<'ast> Visit<'ast> for Policy {
             self.check_external_path(&names, first.ident.span());
         }
         visit::visit_path(self, node);
-    }
-    fn visit_item_use(&mut self, node: &'ast ItemUse) {
-        self.check_import(&node.tree, &mut Vec::new());
-        visit::visit_item_use(self, node);
     }
     fn visit_item_extern_crate(&mut self, node: &'ast ItemExternCrate) {
         self.reject(node.ident.span(), "unreviewed extern crate alias");
@@ -421,7 +460,12 @@ impl<'ast> Visit<'ast> for Policy {
                 if is_ident(&m.path, "path") && matches!(&m.value, Expr::Lit(e)
                     if matches!(&e.lit, Lit::Str(s) if s.value() == "../tests/probes/mod.rs"))));
         if !qualification {
+            let scope = self.bindings.clone();
+            if let Some((_, items)) = &node.content {
+                self.imports(items.iter());
+            }
             visit::visit_item_mod(self, node);
+            self.bindings = scope;
         }
     }
     fn visit_item_foreign_mod(&mut self, node: &'ast ItemForeignMod) {
@@ -469,7 +513,7 @@ impl<'ast> Visit<'ast> for Policy {
         }
         let web_origin = names == ["web_sys", "Location", "origin"]
             || names == ["web_sys", "MessageEvent", "origin"];
-        if names.len() > 1 && !web_origin {
+        if (names.len() > 1 || node.qself.is_some()) && !web_origin {
             let last = names.last().unwrap();
             if forbidden(last) {
                 self.reject(node.path.segments.last().unwrap().ident.span(), last);
@@ -479,9 +523,13 @@ impl<'ast> Visit<'ast> for Policy {
     }
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         let method = ident_name(&node.method);
-        let allowed_arity = (method == "contrast" && node.args.is_empty())
-            || (method == "truncate" && node.args.len() == 1);
-        if forbidden(&method) && !allowed_arity {
+        // El::mirror_in_rtl takes no arguments and El::scale takes a float.
+        let semantic = (method == "contrast" && node.args.is_empty())
+            || (matches!(method.as_str(), "truncate" | "mirror_in_rtl") && node.args.len() == 1)
+            || (method == "scale"
+                && matches!(node.args.first(), Some(Expr::Path(p))
+                if p.path.segments.iter().rev().nth(1).is_some_and(|s| s.ident == "HeaderScale")));
+        if (forbidden(&method) && !semantic) || self.bindings.visual_override(node) {
             self.reject(node.method.span(), &method);
         }
         visit::visit_expr_method_call(self, node);
@@ -532,7 +580,11 @@ impl<'ast> Visit<'ast> for Policy {
         let native = path == ["objc2", "declare_class"]
             || path == ["objc2", "msg_send_id"]
             || path == ["std", "thread_local"];
-        if !allowed.contains(&name.as_str()) && !pin && !entry && !native {
+        let standard = allowed.contains(&name.as_str())
+            && (path.len() == 1
+                || (path.len() == 2 && matches!(path[0].as_str(), "std" | "core" | "alloc"))
+                || path == ["serde_json", "json"]);
+        if !standard && !pin && !entry && !native {
             self.reject(
                 node.path.segments[0].ident.span(),
                 &format!("unreviewed macro {name}"),
@@ -566,7 +618,15 @@ fn inspect_tokens(policy: &mut Policy, stream: proc_macro2::TokenStream) {
                     policy.reject(i.span(), &name);
                 }
             }
-            proc_macro2::TokenTree::Group(g) => inspect_tokens(policy, g.stream()),
+            proc_macro2::TokenTree::Group(g) => {
+                if g.delimiter() == proc_macro2::Delimiter::Brace
+                    && let Ok(block) = syn::parse2::<Block>(TokenTree::Group(g.clone()).into())
+                {
+                    policy.visit_block(&block);
+                } else {
+                    inspect_tokens(policy, g.stream());
+                }
+            }
             _ => {}
         }
         access = next_access;
@@ -574,8 +634,20 @@ fn inspect_tokens(policy: &mut Policy, stream: proc_macro2::TokenStream) {
     }
 }
 pub fn check(source: &str) -> syn::Result<Vec<Violation>> {
+    check_in(source, false)
+}
+
+pub fn check_file(path: &std::path::Path, source: &str) -> syn::Result<Vec<Violation>> {
+    let git = path.ancestors().any(|dir| dir.ends_with("src/git"));
+    check_in(source, git)
+}
+
+fn check_in(source: &str, git_domain: bool) -> syn::Result<Vec<Violation>> {
     let file = syn::parse_file(source)?;
-    let mut policy = Policy::default();
+    let mut policy = Policy {
+        git_domain,
+        ..Policy::default()
+    };
     policy.visit_file(&file);
     Ok(policy.errors)
 }

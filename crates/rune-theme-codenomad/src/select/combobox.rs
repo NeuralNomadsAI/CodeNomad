@@ -27,7 +27,6 @@ pub struct Combobox<S> {
     options: Vec<ComboboxOption>,
     open: bool,
     disabled: bool,
-    width: f32,
     fill: bool,
 }
 
@@ -54,7 +53,6 @@ pub fn combobox<S: 'static>(
         options: options.to_vec(),
         open: state.is_open(),
         disabled: false,
-        width: 280.0,
         fill: false,
     }
 }
@@ -101,35 +99,14 @@ impl<S: 'static> Combobox<S> {
         self
     }
 
-    pub(crate) fn width(mut self, width: f32) -> Self {
-        self.width = width;
-        self.inner = self.inner.width(width);
-        self
-    }
-
     pub fn fill(mut self) -> Self {
         self.fill = true;
         self.inner = self.inner.fill();
         self
     }
 
-    pub(crate) fn menu_width(mut self, width: f32) -> Self {
-        self.inner = self.inner.menu_width(width);
-        self
-    }
-
     pub fn match_trigger_width(mut self) -> Self {
         self.inner = self.inner.match_trigger_width();
-        self
-    }
-
-    pub(crate) fn menu_min_width(mut self, width: f32) -> Self {
-        self.inner = self.inner.menu_min_width(width);
-        self
-    }
-
-    pub(crate) fn max_height(mut self, height: f32) -> Self {
-        self.inner = self.inner.max_height(height);
         self
     }
 
@@ -204,7 +181,7 @@ impl<S: 'static> Combobox<S> {
             current: resolved_current,
             controls: Some(format!("{}-content", self.key)),
             leading: None,
-            width: self.width,
+            width: 280.0,
             height: 28.0,
             fill: self.fill,
             grow: None,

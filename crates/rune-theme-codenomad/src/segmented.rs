@@ -51,48 +51,13 @@ pub(crate) fn kit_fit<S: 'static>(
     locale: Option<&str>,
     choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
 ) -> El {
-    build_kit(
-        SegmentedControl::new(options, selected).label(label).fit(),
-        options.len(),
-        disabled,
-        activation,
-        locale,
-        choose,
-    )
-}
-
-/// Builds a kit-styled [`SegmentedControl`] filling its parent's width.
-pub(crate) fn kit_fill<S: 'static>(
-    label: &str,
-    options: &[&str],
-    selected: Option<usize>,
-    disabled: bool,
-    choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
-) -> El {
-    build_kit(
-        SegmentedControl::new(options, selected)
-            .label(label)
-            .width(None),
-        options.len(),
-        disabled,
-        SegmentedActivation::FollowsFocus,
-        None,
-        choose,
-    )
-}
-
-fn build_kit<S: 'static>(
-    mut control: SegmentedControl,
-    count: usize,
-    disabled: bool,
-    activation: SegmentedActivation,
-    locale: Option<&str>,
-    choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
-) -> El {
     let choose = Rc::new(choose);
-    control = control.on_pick(move |s: &mut S, index, tx: &mut Tx| choose(s, index, tx));
+    let mut control = SegmentedControl::new(options, selected)
+        .label(label)
+        .fit()
+        .on_pick(move |s: &mut S, index, tx: &mut Tx| choose(s, index, tx));
     if disabled {
-        for index in 0..count {
+        for index in 0..options.len() {
             control = control.segment_state(index, rune_kit::State::Disabled);
         }
     }

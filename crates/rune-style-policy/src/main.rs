@@ -8,7 +8,7 @@ fn scan(path: &Path) -> Result<usize, Box<dyn std::error::Error>> {
             failures += scan(&entry.path())?;
         }
     } else if path.extension().is_some_and(|s| s == "rs") {
-        for error in rune_style_policy::check(&fs::read_to_string(path)?)? {
+        for error in rune_style_policy::check_file(path, &fs::read_to_string(path)?)? {
             eprintln!("{}:{}: {}", path.display(), error.line, error.message);
             failures += 1;
         }
