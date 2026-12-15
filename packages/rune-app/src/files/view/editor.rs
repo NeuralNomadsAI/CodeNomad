@@ -1,4 +1,4 @@
-use super::{State, document_action_tx, layout, t, theme};
+use super::{State, document_action_tx, t, theme};
 use crate::files::{Ui, document::editor::Decision};
 use crate::settings::shortcuts;
 use rune::{El, TextEdit};
@@ -16,7 +16,6 @@ pub(super) fn source(
     if !editable && !folds.has_regions() {
         return None;
     }
-    let dark = layout::dark();
     let wrap = crate::workspace::file_wrap(s);
     let scope = ui.document.scope();
     if editable {
@@ -24,7 +23,6 @@ pub(super) fn source(
         let save = |ui: &mut Ui, _: &mut rune::Tx| ui.save_document(ui.document.scope());
         actions.push(
             theme::editor::save(
-                dark,
                 t("instanceShell.rightPanel.actions.save"),
                 &shortcuts::save_label(s),
                 disabled,
@@ -99,15 +97,14 @@ pub(super) fn source(
             let body = if editable && projection.is_none() {
                 editor(s, ui, path, wrap, view_width, highlights)
             } else {
-                let source = theme::editor::projected_source(dark, path, shown, wrap, highlights);
+                let source = theme::editor::projected_source(path, shown, wrap, highlights);
                 if editable {
                     track_projected_selection(source, s, revision, folds.generation())
                 } else {
                     source
                 }
             };
-            let source_layout =
-                theme::editor::SourceLayout::new(dark, &edit.text, wrap, view_width);
+            let source_layout = theme::editor::source_layout(&edit.text, wrap, view_width);
             let reflow = viewport.reflow();
             let restore = document_action_tx(s, {
                 let viewport = viewport.clone();
@@ -133,7 +130,6 @@ pub(super) fn source(
                 let locale = crate::strings::locale();
                 let input_scope = s.input_scope.clone();
                 let gutter = theme::editor::fold_gutter(
-                    dark,
                     shown,
                     source_layout,
                     theme::editor::FoldGutter {
@@ -163,9 +159,9 @@ pub(super) fn source(
                         }
                     },
                 );
-                theme::editor::source_frame(dark, body, gutter, wrap, watch)
+                theme::editor::source_frame(body, gutter, wrap, watch)
             } else {
-                theme::editor::editor_view(dark, body, shown, wrap, view_width, watch)
+                theme::editor::editor_view(body, shown, wrap, view_width, watch)
             };
             let view =
                 view.on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout));
@@ -195,52 +191,48 @@ fn editor(
     view_width: Option<f32>,
     highlights: Option<theme::SearchHighlights<'_>>,
 ) -> El {
-    let dark = layout::dark();
     let scope = ui.document.scope();
     let input_scope = s.input_scope.clone();
-    theme::editor::field_with_highlights(
-        dark,
+    let save = document_action_tx(s, |ui, _| ui.save_document(ui.document.scope()));
+    let open_search = document_action_tx(s, move |ui, tx| super::open_search(ui, wrap, tx));
+    theme::editor::source_editor(
         path,
         ui.document.edit(),
         path,
         wrap,
         view_width,
         highlights,
-    )
-    .on_edit(move |s: &mut State| -> &mut TextEdit {
-        if s.current_scope(&input_scope)
-            && let Some(ui) = &mut s.files
-        {
-            return ui.document.input(scope);
-        }
-        *s.rejected_edit = TextEdit::new("");
-        &mut s.rejected_edit
-    })
-    .on_change(document_action_tx(s, |ui, tx| {
-        ui.document.changed(ui.document.scope());
-        ui.presentation.copied_until = None;
-        if ui.presentation.search.open {
-            ui.presentation
-                .search
-                .sync(&ui.document.edit().text, ui.document.revision());
-        }
-        tx.wake_after(std::time::Duration::ZERO);
-    }))
-    .on_submit(document_action_tx(s, |ui, tx| {
-        let scope = ui.document.scope();
-        ui.document.input(scope).insert("\n");
-        ui.document.changed(scope);
-        ui.presentation.copied_until = None;
-        if ui.presentation.search.open {
-            ui.presentation
-                .search
-                .sync(&ui.document.edit().text, ui.document.revision());
-        }
-        tx.wake_after(std::time::Duration::ZERO);
-    }))
-    .on_key({
-        let save = document_action_tx(s, |ui, _| ui.save_document(ui.document.scope()));
-        let open_search = document_action_tx(s, move |ui, tx| super::open_search(ui, wrap, tx));
+        move |s: &mut State| -> &mut TextEdit {
+            if s.current_scope(&input_scope)
+                && let Some(ui) = &mut s.files
+            {
+                return ui.document.input(scope);
+            }
+            *s.rejected_edit = TextEdit::new("");
+            &mut s.rejected_edit
+        },
+        document_action_tx(s, |ui, tx| {
+            ui.document.changed(ui.document.scope());
+            ui.presentation.copied_until = None;
+            if ui.presentation.search.open {
+                ui.presentation
+                    .search
+                    .sync(&ui.document.edit().text, ui.document.revision());
+            }
+            tx.wake_after(std::time::Duration::ZERO);
+        }),
+        document_action_tx(s, |ui, tx| {
+            let scope = ui.document.scope();
+            ui.document.input(scope).insert("\n");
+            ui.document.changed(scope);
+            ui.presentation.copied_until = None;
+            if ui.presentation.search.open {
+                ui.presentation
+                    .search
+                    .sync(&ui.document.edit().text, ui.document.revision());
+            }
+            tx.wake_after(std::time::Duration::ZERO);
+        }),
         move |s: &mut State, key, tx| {
             let composing = s
                 .files
@@ -259,9 +251,8 @@ fn editor(
                 return true;
             }
             false
-        }
-    })
-    .build(&theme::editor::code_kit(dark))
+        },
+    )
     .key("file-editor")
 }
 
@@ -334,8 +325,7 @@ pub(super) fn decision(s: &State, ui: &Ui) -> Option<El> {
     };
     let scope = s.input_scope.clone();
     let document = ui.document.scope();
-    Some(theme::editor::confirmation_danger(
-        layout::dark(),
+    Some(theme::editor::confirm_danger(
         t(message),
         t(cancel),
         t(confirm),

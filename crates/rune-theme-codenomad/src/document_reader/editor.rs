@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 mod anchor;
 pub use anchor::{LineAnchor, SourceLayout};
 mod folding;
-pub use folding::{FoldGutter, fold_gutter, projected_source};
+pub use folding::FoldGutter;
 
 // The outer reader owns both scroll axes and the projected line-number gutter.
 pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
@@ -26,18 +26,38 @@ fn drawing_width(dark: bool, text: &str, viewport_width: f32) -> f32 {
         + m.padding)
         .max(0.0)
 }
-pub fn field(
-    dark: bool,
-    path: &str,
-    edit: &TextEdit,
-    label: &str,
-    wrap: bool,
-    viewport_width: Option<f32>,
-) -> TextArea {
-    field_with_highlights(dark, path, edit, label, wrap, viewport_width, None)
+
+pub fn source_layout(text: &str, wrap: bool, width: Option<f32>) -> SourceLayout {
+    SourceLayout::new(crate::layout::dark(), text, wrap, width)
 }
 
-pub fn field_with_highlights(
+pub fn fold_gutter<S: 'static>(
+    displayed: &str,
+    layout: SourceLayout,
+    folds: FoldGutter<'_>,
+    label: impl Fn(usize, bool) -> String,
+    press: impl Fn(&mut S, usize, &mut Tx) + 'static,
+) -> El {
+    folding::fold_gutter(
+        crate::layout::dark(),
+        displayed,
+        layout,
+        folds,
+        label,
+        press,
+    )
+}
+
+pub fn projected_source(
+    path: &str,
+    text: &str,
+    wrap: bool,
+    highlights: Option<SearchHighlights<'_>>,
+) -> El {
+    folding::projected_source(crate::layout::dark(), path, text, wrap, highlights)
+}
+
+fn field_with_highlights(
     dark: bool,
     path: &str,
     edit: &TextEdit,
@@ -58,8 +78,9 @@ pub fn field_with_highlights(
             .fold(0.0, f32::max);
         Some((span.ceil() + 2.0 * m.padding + 1.0).max(viewport_width.unwrap_or_default()))
     };
-    // Keep Kit's TextArea until CodeEditor can delegate plain editing without
-    // hashing the entire file on each key or intercepting repeated Enter.
+    // Keep Kit's TextArea until CodeEditor can opt out of built-in code key
+    // interception (unconditional Key::Enter and per-key full-buffer hashing)
+    // and share the reader's external viewport and projected-fold keys.
     TextArea::new(edit)
         .label(label)
         .width(available)
@@ -68,14 +89,36 @@ pub fn field_with_highlights(
         .spans(source_spans(dark, path, &edit.text, highlights))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn source_editor<S: 'static>(
+    path: &str,
+    edit: &TextEdit,
+    label: &str,
+    wrap: bool,
+    viewport_width: Option<f32>,
+    highlights: Option<SearchHighlights<'_>>,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+    on_change: impl Fn(&mut S, &mut Tx) + 'static,
+    on_submit: impl Fn(&mut S, &mut Tx) + 'static,
+    on_key: impl Fn(&mut S, &rune::KeyEvent, &mut Tx) -> bool + 'static,
+) -> El {
+    let dark = crate::layout::dark();
+    field_with_highlights(dark, path, edit, label, wrap, viewport_width, highlights)
+        .on_edit(on_edit)
+        .on_change(on_change)
+        .on_submit(on_submit)
+        .on_key(on_key)
+        .build(&code_kit(dark))
+}
+
 pub fn editor_view(
-    dark: bool,
     field: El,
     text: &str,
     wrap: bool,
     viewport_width: Option<f32>,
     anchor_watch: El,
 ) -> El {
+    let dark = crate::layout::dark();
     // The gutter's wrap width excludes the editor's inner padding; its logical lines
     // use the same line spacing as the editor.
     let width = if wrap {
@@ -85,10 +128,14 @@ pub fn editor_view(
     };
     let m = metrics(dark);
     let gutter = gutter_style(dark, text, width, m.style, m.padding).pt(m.padding);
-    source_frame(dark, field, gutter, wrap, anchor_watch)
+    source_frame_for(dark, field, gutter, wrap, anchor_watch)
 }
 
-pub fn source_frame(dark: bool, body: El, gutter: El, wrap: bool, anchor_watch: El) -> El {
+pub fn source_frame(body: El, gutter: El, wrap: bool, anchor_watch: El) -> El {
+    source_frame_for(crate::layout::dark(), body, gutter, wrap, anchor_watch)
+}
+
+fn source_frame_for(dark: bool, body: El, gutter: El, wrap: bool, anchor_watch: El) -> El {
     source_view(
         dark,
         rune::row()
@@ -121,7 +168,7 @@ pub(crate) fn build_code_kit(
     kit
 }
 
-pub fn code_kit(dark: bool) -> crate::KitRef {
+pub(crate) fn code_kit(dark: bool) -> crate::KitRef {
     if let Some(palette) = crate::palettes::effective(dark) {
         return match palette {
             crate::palettes::ResolvedPalette::BuiltIn(palette) => {
@@ -146,12 +193,12 @@ const SAVE: rune::Icon = rune::Icon {
 };
 
 pub fn save<S: 'static>(
-    dark: bool,
     label: &str,
     shortcut: &str,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let dark = crate::layout::dark();
     let t = tokens(dark);
     let side = t
         .length(if crate::layout::touch_controls() {
@@ -216,6 +263,16 @@ pub fn confirmation_danger<S: 'static>(
         ButtonVariant::Danger,
         decide,
     )
+}
+
+/// Destructive confirmation dialog resolved against the active theme palette.
+pub fn confirm_danger<S: 'static>(
+    message: &str,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    confirmation_danger(crate::layout::dark(), message, cancel, confirm, decide)
 }
 
 /// [`confirmation`] with `extra` rows (an error line, an option) between the message and the
@@ -367,5 +424,168 @@ mod code_kit_tests {
         });
         assert_ne!(a_bg, b_bg, "custom palette background must update code_kit");
         assert_ne!(a_fg, b_fg, "custom palette foreground must update code_kit");
+    }
+}
+
+#[cfg(test)]
+mod editor_behavior_tests {
+    use super::*;
+    use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
+    use serde_json::Value;
+
+    fn find_a11y<'a>(node: &'a Value, pred: &impl Fn(&Value) -> bool) -> Option<&'a Value> {
+        if pred(node) {
+            return Some(node);
+        }
+        node.get("children")
+            .and_then(Value::as_array)?
+            .iter()
+            .find_map(|child| find_a11y(child, pred))
+    }
+
+    #[test]
+    fn source_editor_wires_edit_submit_key_ime_and_aria_contract() {
+        struct Demo {
+            edit: TextEdit,
+            changes: usize,
+            saves: usize,
+            dialog: bool,
+            decision: Option<bool>,
+        }
+
+        fn view(s: &Demo, cx: &mut Cx<Demo>) -> El {
+            crate::layout::render(cx, |_| {
+                let field = source_editor(
+                    "src/lib.rs",
+                    &s.edit,
+                    "src/lib.rs",
+                    true,
+                    Some(480.0),
+                    None,
+                    |s: &mut Demo| &mut s.edit,
+                    |s: &mut Demo, _| s.changes += 1,
+                    |s: &mut Demo, _| {
+                        s.edit.insert("\n");
+                        s.changes += 1;
+                    },
+                    |s: &mut Demo, key, _| {
+                        if !s.edit.is_composing()
+                            && key.mods.ctrl
+                            && matches!(&key.key, Key::Text(ch) if ch.eq_ignore_ascii_case("s"))
+                        {
+                            s.saves += 1;
+                            return true;
+                        }
+                        false
+                    },
+                )
+                .key("file-editor");
+                let base = rune::col().size(520.0, 240.0).child(editor_view(
+                    field,
+                    &s.edit.text,
+                    true,
+                    Some(480.0),
+                    rune::el(),
+                ));
+                let mut layers = Vec::new();
+                if s.dialog {
+                    layers.push(confirm_danger(
+                        "Discard unsaved changes?",
+                        "Cancel",
+                        "Discard",
+                        |s: &mut Demo, accept, _| {
+                            s.decision = Some(accept);
+                            s.dialog = false;
+                        },
+                    ));
+                }
+                crate::layout::with_overlays(base, layers)
+            })
+        }
+
+        let mut rt = Runtime::new(
+            Demo {
+                edit: TextEdit::new(""),
+                changes: 0,
+                saves: 0,
+                dialog: false,
+                decision: None,
+            },
+            view,
+            (520.0, 240.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        let tree = rt.accessibility_json();
+        let textbox = find_a11y(&tree, &|node| {
+            node.get("role").and_then(Value::as_str) == Some("multiline-text-input")
+                && node.get("name").and_then(Value::as_str) == Some("src/lib.rs")
+        });
+        assert!(
+            textbox.is_some(),
+            "source_editor must expose a named multiline text input"
+        );
+
+        // Focus inner source editor, type text, and insert newline via on_submit.
+        let input = rt
+            .elements()
+            .into_iter()
+            .find(|node| node.path.contains("/file-editor/") && node.role == "textbox")
+            .expect("mounted source editor input");
+        let [x, y, w, h] = input.visible;
+        rt.pointer_down(x + w / 2.0, y + (h / 2.0).min(8.0));
+        rt.pointer_up(x + w / 2.0, y + (h / 2.0).min(8.0));
+        rt.frame(0.02);
+
+        rt.key(KeyEvent {
+            key: Key::Text("fn main()".into()),
+            mods: Mods::default(),
+        });
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.edit.text, "fn main()\n");
+        assert!(rt.state.changes >= 2);
+
+        // Custom shortcut fires when not composing and is suppressed during IME composition.
+        let save_ev = KeyEvent {
+            key: Key::Text("s".into()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        };
+        rt.key(save_ev.clone());
+        rt.frame(0.02);
+        assert_eq!(rt.state.saves, 1);
+
+        rt.ime(rune::edit::Ime::Preedit("a".into(), None, Vec::new()));
+        rt.frame(0.0);
+        assert!(rt.state.edit.is_composing());
+        rt.key(save_ev);
+        rt.frame(0.02);
+        assert_eq!(rt.state.saves, 1);
+        rt.ime(rune::edit::Ime::Preedit(String::new(), None, Vec::new()));
+        rt.frame(0.0);
+
+        // confirm_danger exposes an alert-dialog and resolves Confirm activation.
+        rt.update(|s, _| s.dialog = true);
+        rt.frame(0.02);
+        let dialog_tree = rt.accessibility_json();
+        assert!(
+            find_a11y(&dialog_tree, &|node| {
+                node.get("role").and_then(Value::as_str) == Some("alert-dialog")
+            })
+            .is_some(),
+            "confirm_danger must expose an alert-dialog"
+        );
+        let (cx, cy) = rt.find("file-decision-confirm").expect("confirm button");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.02);
+        assert_eq!(rt.state.decision, Some(true));
     }
 }

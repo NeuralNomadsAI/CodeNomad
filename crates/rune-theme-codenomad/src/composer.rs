@@ -167,16 +167,6 @@ pub fn context_divider() -> El {
     crate::primitives::vertical_divider().h(bar_height())
 }
 
-/// Full-width composer container with a 1 px top border and `--surface-field` background.
-pub fn container(label: &str) -> El {
-    container_with_top(
-        label,
-        crate::primitives::horizontal_divider_with("border-base")
-            .key("composer-top-rule")
-            .a11y_hidden(),
-    )
-}
-
 /// Full-width composer container with `--surface-field` background and a single 1 px top hairline
 /// on the container edge so attachments or permission banners above the editor stay below
 /// the resting hairline directly under the overlaid resize handle.
@@ -190,10 +180,6 @@ pub fn container_base(label: &str) -> El {
         .fill(t.color("surface-field"))
         .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
         .border_layout()
-}
-
-fn container_with_top(label: &str, top: El) -> El {
-    container_base(label).child(top)
 }
 
 /// Fine keyboard/assistive step in points for the composer top resize handle.
@@ -1081,7 +1067,7 @@ mod tests {
             ),
             None,
         );
-        container("Prompt").child(footer_bar(context, trailing))
+        container_base("Prompt").child(footer_bar(context, trailing))
     }
 
     fn press(rt: &mut Runtime<Demo>, key: Key) {
@@ -1150,7 +1136,7 @@ mod tests {
         }
         fn voice_view(s: &VoiceDemo, _: &mut Cx<VoiceDemo>) -> El {
             let state = s.state;
-            container("Prompt").child(footer_bar(
+            container_base("Prompt").child(footer_bar(
                 context_row(),
                 trailing_actions(
                     None,
@@ -1262,5 +1248,139 @@ mod tests {
         rt.update(|s, _| s.state = VoiceButtonState::Transcribing);
         rt.frame(0.02);
         assert!(rt.find("composer-voice-spinner").is_some());
+    }
+
+    fn find_a11y_by_key<'a>(
+        node: &'a serde_json::Value,
+        key: &str,
+    ) -> Option<&'a serde_json::Value> {
+        if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+            return Some(node);
+        }
+        node.get("children")
+            .and_then(serde_json::Value::as_array)?
+            .iter()
+            .find_map(|child| find_a11y_by_key(child, key))
+    }
+
+    #[test]
+    fn editor_slot_preserves_focus_enter_shift_enter_ime_and_active_descendant() {
+        struct EditorDemo {
+            draft: rune::TextEdit,
+            sends: usize,
+            active_item: Option<&'static str>,
+        }
+
+        fn editor_view(s: &EditorDemo, cx: &mut Cx<EditorDemo>) -> El {
+            layout::render(cx, |_| {
+                let mut input = layout::composer_input(&s.draft, "Write a prompt")
+                    .key("input")
+                    .label("Prompt")
+                    .on_edit(|s: &mut EditorDemo| &mut s.draft)
+                    .on_input_key(|s: &mut EditorDemo, ev, _| {
+                        if s.draft.is_composing() {
+                            return false;
+                        }
+                        if ev.key == Key::Enter {
+                            if ev.mods.shift {
+                                s.draft.insert("\n");
+                            } else {
+                                s.sends += 1;
+                            }
+                            return true;
+                        }
+                        false
+                    });
+                if let Some(active) = s.active_item {
+                    input = input.active_descendant(active);
+                }
+                let field = layout::composer_field_with_status(
+                    input,
+                    crate::interruption::SessionLayout::default(),
+                    s.draft.focused,
+                    |_, _| {},
+                    None,
+                    None,
+                    false,
+                    None,
+                )
+                .key("composer");
+                container_base("Prompt").child(editor_slot_focusable(
+                    field,
+                    s.draft.focused,
+                    false,
+                    |_, tx| tx.focus("composer", false),
+                ))
+            })
+        }
+
+        let mut rt = Runtime::new(
+            EditorDemo {
+                draft: rune::TextEdit::new(""),
+                sends: 0,
+                active_item: Some("picker-item-0"),
+            },
+            editor_view,
+            (640.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        // Clicking the editor slot focuses the composer input.
+        let (x, y) = rt.find("composer-editor-slot").expect("editor slot");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.state.draft.focused);
+
+        // Shift+Enter inserts a newline without submitting; plain typing appends text.
+        rt.key(KeyEvent {
+            key: Key::Text("hello".into()),
+            mods: Mods::default(),
+        });
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        });
+        rt.key(KeyEvent {
+            key: Key::Text("world".into()),
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.draft.text, "hello\nworld");
+        assert_eq!(rt.state.sends, 0);
+
+        // Active IME preedit guards Enter so composition is not hijacked as submit.
+        rt.ime(rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+        rt.frame(0.0);
+        assert!(rt.state.draft.is_composing());
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.sends, 0);
+
+        // Clearing IME preedit restores normal Enter submit.
+        rt.ime(rune::edit::Ime::Preedit(String::new(), None, Vec::new()));
+        rt.frame(0.0);
+        assert!(!rt.state.draft.is_composing());
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.sends, 1);
+
+        // Accessibility tree exposes container group and activeDescendant on the composer input.
+        let tree = rt.accessibility_json();
+        let container = find_a11y_by_key(&tree, "session-composer").expect("composer container");
+        assert_eq!(container["role"], "group");
+        assert_eq!(container["name"], "Prompt");
+        let input = find_a11y_by_key(&tree, "input").expect("composer input");
+        assert_eq!(input["activeDescendant"], "picker-item-0");
     }
 }
