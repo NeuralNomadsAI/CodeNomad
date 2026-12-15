@@ -2,6 +2,7 @@ import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import { performance } from "node:perf_hooks"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { AGENTS_LEASE_MAX_BYTES, leaseAgentFiles, type AgentFiles } from "./extension-agents"
 import { leaseRequests } from "./lease-request"
 import { leaseRequestsMemory } from "./memory/activation"
@@ -15,9 +16,22 @@ export const PRESENCE_EXPIRY_MS = 15_000
 export const PRESENCE_READY_SUFFIX = ".ready"
 const LEASE = /^[\da-f-]+\.lease$/
 const PREPARE_LEASE = /^([\da-f-]+\.lease)\.prepare(?:\/|$)/
+const SHA256_HEX = /^[0-9a-f]{64}$/
+const BUNDLE_FILENAME_SHA256 = /^([0-9a-f]{64})\.mjs$/
 const WATCH_RECURSIVE = process.platform === "win32" || process.platform === "darwin"
 
-type Follower = { acknowledged: ReadonlySet<string> }
+/** Returns the 64-char lowercase SHA-256 digest when loaded from `<sha256>.mjs`. */
+export function bundleSha256FromModuleUrl(moduleUrl: string): string | undefined {
+  try {
+    const file = moduleUrl.startsWith("file:") ? fileURLToPath(moduleUrl) : moduleUrl
+    const match = BUNDLE_FILENAME_SHA256.exec(path.basename(file))
+    return match?.[1]
+  } catch {
+    return undefined
+  }
+}
+
+type Follower = { acknowledged: ReadonlySet<string>; sha256?: string }
 type ReadinessWake = (leaseHints?: ReadonlySet<string>) => void
 type Snapshot = {
   users: number
@@ -26,6 +40,7 @@ type Snapshot = {
   pending?: Promise<readonly string[]>
   followers: Set<Follower>
   marked: Set<string>
+  markedPayload?: Map<string, string>
   readinessWakes?: Set<ReadinessWake>
   rootWatcher?: fsSync.FSWatcher
   prepareWatchers?: Map<string, fsSync.FSWatcher>
@@ -185,17 +200,39 @@ function acquireSnapshot(directory: string) {
     // on a later reconciliation. A marker never implies a later re-registration.
     acknowledge() {
       const followers = [...entry.followers]
+      const markedPayload = entry.markedPayload ??= new Map<string, string>()
       for (const lease of entry.marked) if (!entry.leases.includes(lease)) entry.marked.delete(lease)
+      for (const lease of markedPayload.keys()) if (!entry.leases.includes(lease)) markedPayload.delete(lease)
+      if (!followers.length) return
+      const digests = followers.map(follower => follower.sha256)
+      let payload = ""
+      if (digests.some(digest => digest !== undefined)) {
+        const first = digests[0]
+        if (!first || !digests.every(digest => digest === first)) return
+        payload = JSON.stringify({ version: 1, sha256: first })
+      }
       for (const lease of entry.leases) {
-        if (entry.marked.has(lease) || !followers.length || !followers.every(follower => follower.acknowledged.has(lease))) continue
+        if (!followers.every(follower => follower.acknowledged.has(lease))) continue
+        if (payload ? markedPayload.get(lease) === payload : entry.marked.has(lease)) continue
         entry.marked.add(lease)
+        if (payload) markedPayload.set(lease, payload)
+        const revert = () => {
+          if (payload) {
+            if (markedPayload.get(lease) === payload) {
+              markedPayload.delete(lease)
+              entry.marked.delete(lease)
+            }
+          } else {
+            entry.marked.delete(lease)
+          }
+        }
         // Registration can outlive the lease in the shared scan.
         const file = path.join(directory, lease)
         const writing = fs.stat(file).then(info => {
-          if (isLiveLease(info)) return fs.writeFile(`${file}${PRESENCE_READY_SUFFIX}`, "")
-          entry.marked.delete(lease)
+          if (isLiveLease(info)) return fs.writeFile(`${file}${PRESENCE_READY_SUFFIX}`, payload)
+          revert()
         })
-          .catch(() => { entry.marked.delete(lease) })
+          .catch(() => { revert() })
           .finally(() => { writes.delete(writing) })
         writes.add(writing)
       }
@@ -369,12 +406,14 @@ export async function followPresence(
   retainWithoutPresence: () => Promise<boolean> = async () => false,
   readinessLocation?: string,
   registerWithoutPresence: () => boolean = () => false,
+  bundleSha256?: string,
 ) {
   const directories = [...new Set(typeof directory === "string" ? [directory] : directory)]
   const readers = directories.map(acquireSnapshot)
   // The first directory is the current backend namespace; older ones are read-only.
   const primary = readers[0]
-  const follower: Follower = { acknowledged: new Set() }
+  const sha256 = bundleSha256 && SHA256_HEX.test(bundleSha256) ? bundleSha256 : undefined
+  const follower: Follower = { acknowledged: new Set(), ...(sha256 ? { sha256 } : {}) }
   primary?.join(follower)
   let dispose: (() => void | Promise<void>) | undefined
   let stopped = false
