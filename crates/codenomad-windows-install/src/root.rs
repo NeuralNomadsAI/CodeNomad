@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::{EXE, Product, folders, installed_root, same_path};
+use crate::{EXE, Product, folders, has_app_exe, installed_root, same_path};
 
 /// Refuses `root` unless the setup may install `p` there: a folder that can be an install folder
 /// and is absent, empty, or `p`'s registered install. Anything else stays as it is: the setup
@@ -20,7 +20,7 @@ pub fn check_install_target(p: &Product, root: &Path) -> Result<(), String> {
     if entries.next().is_none() {
         return Ok(());
     }
-    if installed_root(p).is_some_and(|r| same_path(&r, root)) && root.join(EXE).is_file() {
+    if installed_root(p).is_some_and(|r| same_path(&r, root)) && has_app_exe(root) {
         return Ok(());
     }
     Err(format!("it holds files that are not {}", p.name))
@@ -30,7 +30,7 @@ pub fn check_install_target(p: &Product, root: &Path) -> Result<(), String> {
 /// holds the application.
 pub(crate) fn check_installed(root: &Path) -> Result<(), String> {
     check_folder(root)?;
-    if !root.join(EXE).is_file() {
+    if !has_app_exe(root) {
         return Err(format!("it has no {EXE}"));
     }
     Ok(())
@@ -38,7 +38,7 @@ pub(crate) fn check_installed(root: &Path) -> Result<(), String> {
 
 /// Absolute and below a drive's top, not one of the user's own folders (nor holding one), and
 /// not a junction or link.
-fn check_folder(root: &Path) -> Result<(), String> {
+pub(crate) fn check_folder(root: &Path) -> Result<(), String> {
     let below_top = root.parent().and_then(Path::parent).is_some();
     if !root.is_absolute() || root.file_name().is_none() || !below_top {
         return Err("it is not a folder below a drive's top".into());

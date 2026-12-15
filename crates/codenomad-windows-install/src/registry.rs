@@ -92,6 +92,64 @@ fn write_entry_to(
     Ok(())
 }
 
+/// A detected legacy Tauri 1.x CodeNomad per-user NSIS installation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyTauriInstall {
+    pub root: PathBuf,
+    pub exe: PathBuf,
+    pub uninstall_exe: Option<PathBuf>,
+}
+
+/// Detects an existing per-user Tauri 1.x NSIS installation (`HKCU\...\Uninstall\CodeNomad`).
+pub fn legacy_tauri_install() -> Option<LegacyTauriInstall> {
+    let key = CURRENT_USER.open(format!(r"{UNINSTALL}\CodeNomad")).ok()?;
+    let display = key.get_string("DisplayName").ok()?;
+    if !display.eq_ignore_ascii_case("CodeNomad") {
+        return None;
+    }
+    let publisher = key.get_string("Publisher").unwrap_or_default();
+    if !publisher.eq_ignore_ascii_case(PUBLISHER) && !publisher.eq_ignore_ascii_case("CodeNomad") {
+        return None;
+    }
+    let location = key.get_string("InstallLocation").ok()?;
+    let root = PathBuf::from(location.trim().trim_matches('"'));
+    if root.as_os_str().is_empty() || crate::root::check_folder(&root).is_err() {
+        return None;
+    }
+    let exe = root.join(EXE);
+    if !exe.is_file() {
+        return None;
+    }
+    let uninstall_exe = key
+        .get_string("UninstallString")
+        .ok()
+        .and_then(|raw| parse_uninstall_exe(&raw))
+        .filter(|path| {
+            path.is_file()
+                && !crate::root::is_link(path)
+                && path.parent().is_some_and(|p| crate::same_path(p, &root))
+        });
+    Some(LegacyTauriInstall {
+        root,
+        exe,
+        uninstall_exe,
+    })
+}
+
+pub(crate) fn parse_uninstall_exe(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        return Some(PathBuf::from(&rest[..end]));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let idx = lower.find(".exe")?;
+    Some(PathBuf::from(&trimmed[..idx + 4]))
+}
+
 pub fn entry_root(p: &Product) -> Option<PathBuf> {
     let location = CURRENT_USER
         .open(entry_key(p))

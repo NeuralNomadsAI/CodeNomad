@@ -11,7 +11,7 @@ import { crc32, deflateRawSync, inflateRawSync } from "node:zlib"
 import { assertServerPayload, REQUIRED_PLUGIN_FEATURES } from "./package-payload.mjs"
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url))
-export const REQUIRED_EXECUTABLES = ["codenomad-rune.exe", "codenomad-rs.exe"]
+export const REQUIRED_EXECUTABLES = ["CodeNomad.exe", "codenomad-rs.exe"]
 export { REQUIRED_PLUGIN_FEATURES }
 const OPTIONAL_PLUGIN_FILES = new Map([["missions", new Set(["provider.mjs"])]])
 const FORBIDDEN_CRT_IMPORT = /^(vcruntime140|msvcp140|ucrtbased|vccorlib140|concrt140|msvcr1[0-4]0)/i
@@ -331,7 +331,7 @@ export async function stageInstallerPayload(options) {
     cleanStage = false,
     skipPeCheck = false,
   } = options
-  if (!runeExe) throw new Error("Missing --rune-exe (or --from-dir containing codenomad-rune.exe)")
+  if (!runeExe) throw new Error("Missing --rune-exe (or --from-dir containing CodeNomad.exe or codenomad-rune.exe)")
   if (!serverExe) throw new Error("Missing --server-exe (or --from-dir containing codenomad-rs.exe)")
   if (!pluginsDir) throw new Error("Missing --plugins-dir (or --from-dir containing plugins/)")
   if (!stageDir) throw new Error("Missing stageDir")
@@ -346,13 +346,13 @@ export async function stageInstallerPayload(options) {
     }
   }
 
-  await assertRegularNonEmptyFile(runeExe, "codenomad-rune.exe")
+  await assertRegularNonEmptyFile(runeExe, "CodeNomad.exe")
   await assertRegularNonEmptyFile(serverExe, "codenomad-rs.exe")
 
   const peImports = {}
   if (!skipPeCheck) {
-    peImports["codenomad-rune.exe"] = await assertStaticCrtPe(runeExe, "codenomad-rune.exe")
-    await assertWindowSubsystemPe(runeExe, "codenomad-rune.exe")
+    peImports["CodeNomad.exe"] = await assertStaticCrtPe(runeExe, "CodeNomad.exe")
+    await assertWindowSubsystemPe(runeExe, "CodeNomad.exe")
     peImports["codenomad-rs.exe"] = await assertStaticCrtPe(serverExe, "codenomad-rs.exe")
   }
 
@@ -378,7 +378,7 @@ export async function stageInstallerPayload(options) {
     await mkdir(stageDir, { recursive: true })
   }
 
-  await copyFile(runeExe, path.join(stageDir, "codenomad-rune.exe"))
+  await copyFile(runeExe, path.join(stageDir, "CodeNomad.exe"))
   await copyFile(serverExe, path.join(stageDir, "codenomad-rs.exe"))
   const stagedPlugins = await stagePlugins(pluginsDir, path.join(stageDir, "plugins"))
 
@@ -572,11 +572,12 @@ async function atomicWriteFile(destPath, buffer) {
 
 async function resolveInputs(opts) {
   const fromDir = opts.fromDir ? path.resolve(opts.fromDir) : null
-  const runeExe = opts.runeExe
-    ? path.resolve(opts.runeExe)
-    : fromDir
-      ? path.join(fromDir, "codenomad-rune.exe")
-      : null
+  let runeExe = opts.runeExe ? path.resolve(opts.runeExe) : null
+  if (!runeExe && fromDir) {
+    const renamed = path.join(fromDir, "CodeNomad.exe")
+    const hasRenamed = await lstat(renamed).then(() => true, () => false)
+    runeExe = hasRenamed ? renamed : path.join(fromDir, "codenomad-rune.exe")
+  }
   const serverExe = opts.serverExe
     ? path.resolve(opts.serverExe)
     : fromDir

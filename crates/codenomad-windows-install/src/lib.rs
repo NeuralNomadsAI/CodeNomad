@@ -56,12 +56,18 @@ pub fn windows_major_marketing_version() -> Option<&'static str> {
 }
 
 /// The application's executable in the install root.
-pub const EXE: &str = "codenomad-rune.exe";
+pub const EXE: &str = "CodeNomad.exe";
+/// Executable name used by pre-2.0 CodeNomad Rune installs, recognized during migration.
+pub const LEGACY_RUNE_EXE: &str = "codenomad-rune.exe";
+/// Display and folder name used by pre-2.0 CodeNomad Rune installs.
+pub const LEGACY_RUNE_NAME: &str = "CodeNomad Rune";
 /// The AppUserModelID the application takes for its window and toasts
 /// (`codenomad-windows-notifications`), and the key of its Apps & features entry.
 pub const APP_ID: &str = "ai.neuralnomads.codenomad.rune";
 /// The publisher Apps & features shows, as for the Tauri application.
 pub const PUBLISHER: &str = "neuralnomads";
+
+pub use registry::{LegacyTauriInstall, legacy_tauri_install};
 
 /// What one build installs as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,16 +80,29 @@ pub struct Product {
 }
 
 impl Product {
-    /// What a release installs as. The name differs from the Tauri application's `CodeNomad`
-    /// while both can be installed, so each keeps its Start menu entry and install folder; it
-    /// becomes `CodeNomad` when the Tauri application is retired.
+    /// What a release installs as: `CodeNomad` in `%LOCALAPPDATA%\Programs\CodeNomad`.
     pub fn release(version: &str) -> Product {
         Product {
-            name: "CodeNomad Rune".into(),
+            name: "CodeNomad".into(),
             id: APP_ID.into(),
             version: version.into(),
         }
     }
+}
+
+/// Whether `root` holds the installed application executable (current or pre-rename Rune).
+pub fn has_app_exe(root: &Path) -> bool {
+    root.join(EXE).is_file() || root.join(LEGACY_RUNE_EXE).is_file()
+}
+
+/// Registered pre-rename `CodeNomad Rune` install root, when present on this user account.
+pub fn legacy_rune_root(p: &Product) -> Option<PathBuf> {
+    let root = installed_root(p)?;
+    let named_rune = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case(LEGACY_RUNE_NAME));
+    (named_rune || root.join(LEGACY_RUNE_EXE).is_file()).then_some(root)
 }
 
 /// Where the setup installs `p` by default: `%LOCALAPPDATA%\Programs\<name>`.
@@ -123,17 +142,124 @@ fn links(p: &Product, link_dirs: &[PathBuf]) -> Vec<PathBuf> {
 
 fn check_links(p: &Product, root: &Path, links: &[PathBuf]) -> Result<(), String> {
     let exe = root.join(EXE);
-    let installed = installed_root(p).map(|r| r.join(EXE));
+    let legacy_exe = root.join(LEGACY_RUNE_EXE);
+    let installed = installed_root(p);
+    let tauri_exe = legacy_tauri_install().map(|t| t.exe);
     for link in links.iter().filter(|link| link.exists()) {
         let target = shortcut::target_of(link);
         let ours = target.as_deref().is_some_and(|t| {
-            same_path(t, &exe) || installed.as_deref().is_some_and(|i| same_path(t, i))
+            same_path(t, &exe)
+                || same_path(t, &legacy_exe)
+                || installed.as_deref().is_some_and(|r| {
+                    same_path(t, &r.join(EXE)) || same_path(t, &r.join(LEGACY_RUNE_EXE))
+                })
+                || tauri_exe.as_deref().is_some_and(|te| same_path(t, te))
         });
         if !ours {
             return Err(format!("{} already starts another program", link.display()));
         }
     }
     Ok(())
+}
+
+/// Whether the user's Desktop currently holds a shortcut to a legacy CodeNomad Rune or Tauri 1.x
+/// install that should be preserved as `CodeNomad.lnk` during silent migration.
+pub fn has_legacy_desktop_shortcut(old_root: Option<&Path>) -> bool {
+    let Some(desktop) = folders::desktop() else {
+        return false;
+    };
+    if let Some(root) = old_root {
+        let link = desktop.join(format!("{LEGACY_RUNE_NAME}.lnk"));
+        if shortcut::target_of(&link).is_some_and(|t| {
+            same_path(&t, &root.join(LEGACY_RUNE_EXE)) || same_path(&t, &root.join(EXE))
+        }) {
+            return true;
+        }
+    }
+    if let Some(tauri) = legacy_tauri_install() {
+        let link = desktop.join("CodeNomad.lnk");
+        if shortcut::target_of(&link).is_some_and(|t| same_path(&t, &tauri.exe)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes `CodeNomad Rune.lnk` shortcuts pointing at `old_root` from Start menu, Desktop and
+/// taskbar pins after a migration to `CodeNomad`.
+pub fn remove_legacy_rune_shortcuts(old_root: &Path) -> Vec<String> {
+    let dirs: Vec<PathBuf> = [
+        folders::programs(),
+        folders::desktop(),
+        folders::taskbar_pins(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let legacy_exe = old_root.join(LEGACY_RUNE_EXE);
+    let current_exe = old_root.join(EXE);
+    let mut done = Vec::new();
+    for link in dirs
+        .iter()
+        .map(|dir| dir.join(format!("{LEGACY_RUNE_NAME}.lnk")))
+    {
+        let ours = shortcut::target_of(&link)
+            .is_some_and(|t| same_path(&t, &legacy_exe) || same_path(&t, &current_exe));
+        if ours && std::fs::remove_file(&link).is_ok() {
+            done.push(format!("removed {}", link.display()));
+        }
+    }
+    done
+}
+
+/// Closes any running legacy Tauri 1.x CodeNomad instance and invokes its silent NSIS uninstaller
+/// if present and verified inside its install folder. Never removes user data directories.
+pub fn remove_legacy_tauri(close_grace: Duration, log: &dyn Fn(&str)) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let Some(tauri) = legacy_tauri_install() else {
+        return;
+    };
+    log(&format!(
+        "found legacy Tauri install at {}",
+        tauri.root.display()
+    ));
+    let _ = close_running(&tauri.root, close_grace);
+    let Some(uninstaller) = tauri.uninstall_exe else {
+        return;
+    };
+    log(&format!(
+        "running legacy Tauri uninstaller {}",
+        uninstaller.display()
+    ));
+    let mut child = match std::process::Command::new(&uninstaller)
+        .arg("/S")
+        .current_dir(&tauri.root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            log(&format!("couldn't start legacy Tauri uninstaller: {e}"));
+            return;
+        }
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                log(&format!("legacy Tauri uninstaller exited ({status})"));
+                return;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            Err(e) => {
+                log(&format!("waiting for legacy Tauri uninstaller failed: {e}"));
+                return;
+            }
+        }
+    }
+    log("legacy Tauri uninstaller timed out; continuing with CodeNomad registration");
 }
 
 fn register_in(p: &Product, root: &Path, link_dirs: &[PathBuf]) -> Result<(), String> {

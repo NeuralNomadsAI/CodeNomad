@@ -109,7 +109,7 @@ impl PulseApi {
         let handle = unsafe {
             (self.new)(
                 ptr::null(),
-                c"CodeNomad Rune".as_ptr(),
+                c"CodeNomad".as_ptr(),
                 PA_STREAM_RECORD,
                 ptr::null(),
                 c"Microphone".as_ptr(),

@@ -5,6 +5,6 @@
   <key>CFBundleIdentifier</key>
   <string>ai.neuralnomads.codenomad.rune</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>CodeNomad Rune uses the microphone for voice input.</string>
+  <string>CodeNomad uses the microphone for voice input.</string>
 </dict>
 </plist>
