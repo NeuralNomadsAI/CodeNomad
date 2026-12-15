@@ -331,9 +331,11 @@ fn confirmation_with_variant<S: 'static>(
                 enter(s, tx.focused() == Some("file-decision-confirm"), tx);
             }
             true
-        })
-        .modal_tx(true, move |s, tx| decide(s, false, tx));
-    crate::window_frame::centered_backdrop_for("file-decision-backdrop", card, dark)
+        });
+    crate::window_frame::CenteredDialog::alert("file-decision-dialog", card)
+        .click_outside(true)
+        .on_close_tx(move |s, tx| decide(s, false, tx))
+        .build_for(dark)
 }
 
 #[cfg(test)]

@@ -388,7 +388,7 @@ fn select_inside_modal_dialog_isolates_escape_selection_and_focus_return() {
                     )
                     .key("test-modal-close");
                     layers.push(crate::settings::modal_dialog(
-                        "test-modal",
+                        "test-modal-dialog",
                         "Settings dialog",
                         close_btn,
                         picker,
@@ -487,7 +487,7 @@ fn combobox_filters_skips_disabled_preserves_selection_on_refresh_and_works_insi
                     )
                     .key("combo-modal-close");
                     layers.push(crate::settings::modal_dialog(
-                        "combo-modal",
+                        "combo-modal-dialog",
                         "Server editor",
                         close_btn,
                         combo,

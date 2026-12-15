@@ -243,9 +243,13 @@ pub fn plugin_dialog<S: 'static>(
     }
     let card = frame
         .elevation(crate::window_frame::WindowElevation::Overlay)
-        .build()
-        .modal_tx(true, dismiss);
-    crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
+        .build();
+    let dialog = if confirming {
+        crate::window_frame::CenteredDialog::alert(key, card)
+    } else {
+        crate::window_frame::CenteredDialog::dialog(key, card)
+    };
+    dialog.click_outside(true).on_close_tx(dismiss).build()
 }
 
 #[derive(Clone, Copy)]
