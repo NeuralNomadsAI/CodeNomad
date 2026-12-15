@@ -6,7 +6,7 @@ use crate::{
     backend::Backend,
     catalog::Project,
     platform, screen,
-    shell::{notifications, shortcuts},
+    shell::{blocked_by_higher_modal, handle_unauthorized, notifications, shortcuts},
     strings::{locale, t, with_locale},
     workspace,
 };
@@ -202,18 +202,6 @@ pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut T
     } else {
         false
     }
-}
-
-fn blocked_by_higher_modal(s: &State) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    if crate::platform::pairing::required(s) {
-        return true;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
-        return true;
-    }
-    shortcuts::authentication_required(s)
 }
 
 pub(crate) fn can_start(s: &State) -> bool {
@@ -473,18 +461,6 @@ fn finish_sweep(s: &mut State, sweep: Sweep, tx: &mut Tx) {
     }
     if emitted {
         tx.instant();
-    }
-}
-
-fn handle_unauthorized(s: &mut State, backend: &Backend) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = crate::settings::authentication_required(s, backend);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = backend;
-        crate::platform::pairing::observe(s);
     }
 }
 

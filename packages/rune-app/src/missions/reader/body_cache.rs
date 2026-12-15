@@ -136,6 +136,48 @@ impl BodyEntry {
         }
     }
 
+    fn sync_expected(&mut self, revision: u64, digest: &str) {
+        let new_expected = Some((revision, digest.to_owned()));
+        let expected_changed = self
+            .expected
+            .as_ref()
+            .is_none_or(|(old_rev, old_d)| revision > *old_rev || old_d != digest);
+        if expected_changed {
+            let digest_changed = self.expected.as_ref().is_some_and(|(_, old)| old != digest);
+            self.expected = new_expected;
+            if digest_changed {
+                self.parked = false;
+                self.restarts = 0;
+                self.missing_revision = None;
+            } else if self.status == BodyStatus::Missing
+                && self
+                    .missing_revision
+                    .is_none_or(|missing_rev| revision > missing_rev)
+            {
+                self.parked = false;
+                self.restarts = 0;
+                self.missing_revision = None;
+                self.status = BodyStatus::Loading;
+                self.stale = true;
+            }
+            if self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| !self.satisfies(pending))
+            {
+                self.pending = None;
+            }
+            if digest_changed
+                && self
+                    .flight
+                    .as_ref()
+                    .is_some_and(|f| f.digest.as_deref() != Some(digest))
+            {
+                self.cancel();
+            }
+        }
+    }
+
     fn next_query(&self) -> Option<(u64, Option<String>)> {
         if self.flight.is_some() || self.parked || self.need == 0 {
             return None;
@@ -300,48 +342,7 @@ impl BodyCache {
             let Some(entry) = self.entries.get_mut(key) else {
                 continue;
             };
-            let new_expected = Some((revision, descriptor.digest.clone()));
-            let expected_changed = entry
-                .expected
-                .as_ref()
-                .is_none_or(|(old_rev, old_d)| revision > *old_rev || old_d != &descriptor.digest);
-            if expected_changed {
-                let digest_changed = entry
-                    .expected
-                    .as_ref()
-                    .is_some_and(|(_, old)| old != &descriptor.digest);
-                entry.expected = new_expected;
-                if digest_changed {
-                    entry.parked = false;
-                    entry.restarts = 0;
-                    entry.missing_revision = None;
-                } else if entry.status == BodyStatus::Missing
-                    && entry
-                        .missing_revision
-                        .is_none_or(|missing_rev| revision > missing_rev)
-                {
-                    entry.parked = false;
-                    entry.restarts = 0;
-                    entry.missing_revision = None;
-                    entry.status = BodyStatus::Loading;
-                    entry.stale = true;
-                }
-                if entry
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| !entry.satisfies(pending))
-                {
-                    entry.pending = None;
-                }
-                if digest_changed
-                    && entry
-                        .flight
-                        .as_ref()
-                        .is_some_and(|f| f.digest.as_deref() != Some(descriptor.digest.as_str()))
-                {
-                    entry.cancel();
-                }
-            }
+            entry.sync_expected(revision, &descriptor.digest);
         }
     }
 
@@ -490,48 +491,7 @@ impl BodyCache {
                 continue;
             }
 
-            let new_expected = Some((revision, descriptor.digest.clone()));
-            let expected_changed = entry
-                .expected
-                .as_ref()
-                .is_none_or(|(old_rev, old_d)| revision > *old_rev || old_d != &descriptor.digest);
-            if expected_changed {
-                let digest_changed = entry
-                    .expected
-                    .as_ref()
-                    .is_some_and(|(_, old)| old != &descriptor.digest);
-                entry.expected = new_expected;
-                if digest_changed {
-                    entry.parked = false;
-                    entry.restarts = 0;
-                    entry.missing_revision = None;
-                } else if entry.status == BodyStatus::Missing
-                    && entry
-                        .missing_revision
-                        .is_none_or(|missing_rev| revision > missing_rev)
-                {
-                    entry.parked = false;
-                    entry.restarts = 0;
-                    entry.missing_revision = None;
-                    entry.status = BodyStatus::Loading;
-                    entry.stale = true;
-                }
-                if entry
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| !entry.satisfies(pending))
-                {
-                    entry.pending = None;
-                }
-                if digest_changed
-                    && entry
-                        .flight
-                        .as_ref()
-                        .is_some_and(|f| f.digest.as_deref() != Some(descriptor.digest.as_str()))
-                {
-                    entry.cancel();
-                }
-            }
+            entry.sync_expected(revision, &descriptor.digest);
 
             let capped = need.min(MAX_WHOLE_BODY_UNITS);
             if capped > entry.need {

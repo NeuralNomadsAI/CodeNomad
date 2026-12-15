@@ -9,6 +9,7 @@ mod p0_tests;
 mod tests;
 mod view;
 
+use super::blocked_by_higher_modal;
 use crate::{State, settings};
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{floating_window::FloatingWindow, shell::command_palette as theme};
@@ -99,18 +100,6 @@ pub(crate) fn measure(s: &mut State, bounds: [f32; 4], tx: &mut Tx) -> bool {
     } else {
         false
     }
-}
-
-pub(super) fn blocked_by_higher_modal(s: &State) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    if crate::platform::pairing::required(s) {
-        return true;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
-        return true;
-    }
-    super::shortcuts::authentication_required(s)
 }
 
 fn blocked_for_open(s: &State) -> bool {

@@ -1,7 +1,9 @@
-use super::{
-    DeleteDialog, RENAME_FOCUS, RenameDialog, active_scope, blocked_by_higher_modal, is_open,
+use super::{DeleteDialog, RENAME_FOCUS, RenameDialog, active_scope, is_open};
+use crate::{
+    State, launcher, platform,
+    shell::{blank_cleanup, blocked_by_higher_modal},
+    workspace,
 };
-use crate::{State, launcher, platform, shell::blank_cleanup, workspace};
 use codenomad_client::{bounded, session_actions::is_unauthorized};
 use rune::{Tx, edit::TextEdit};
 use rune_theme_codenomad::shell::dialogs as theme;

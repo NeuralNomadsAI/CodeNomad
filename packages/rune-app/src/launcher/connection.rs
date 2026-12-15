@@ -285,6 +285,41 @@ pub(super) async fn finish_pairing(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+async fn saved_pairing_connect_failure(
+    backend: &Backend,
+    store_dir: Option<&std::path::Path>,
+    saved: &crate::platform::paired_device::SavedPairing,
+    err: codenomad_client::history::Error,
+) -> Reply {
+    if codenomad_client::http::authentication_expired(&err) {
+        if let Ok(status) = backend.auth_status_details().await
+            && !status.authenticated
+        {
+            let _ = crate::platform::paired_device::clear(store_dir, saved);
+            return Reply::ConnectFailed {
+                error: if status.pairing_required {
+                    "remoteBrowse.pairingExpired"
+                } else {
+                    "remoteBrowse.connectionRequired"
+                },
+                password_required: !status.pairing_required,
+                clear_saved_pairing: true,
+            };
+        }
+        return Reply::ConnectFailed {
+            error: "remoteBrowse.unreachable",
+            password_required: false,
+            clear_saved_pairing: false,
+        };
+    }
+    Reply::ConnectFailed {
+        error: paired_transport_error_key(&err),
+        password_required: false,
+        clear_saved_pairing: false,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn start_saved_pairing_job(
     l: &mut Launcher,
     saved: crate::platform::paired_device::SavedPairing,
@@ -339,33 +374,14 @@ fn start_saved_pairing_job(
         };
         let (server_id, meta) = match attested {
             Ok(attested) => attested,
-            Err(err) if codenomad_client::http::authentication_expired(&err) => {
-                if let Ok(status) = backend.auth_status_details().await
-                    && !status.authenticated
-                {
-                    let _ = crate::platform::paired_device::clear(store_dir.as_deref(), &saved);
-                    return Ok(Reply::ConnectFailed {
-                        error: if status.pairing_required {
-                            "remoteBrowse.pairingExpired"
-                        } else {
-                            "remoteBrowse.connectionRequired"
-                        },
-                        password_required: !status.pairing_required,
-                        clear_saved_pairing: true,
-                    });
-                }
-                return Ok(Reply::ConnectFailed {
-                    error: "remoteBrowse.unreachable",
-                    password_required: false,
-                    clear_saved_pairing: false,
-                });
-            }
-            Err(error) => {
-                return Ok(Reply::ConnectFailed {
-                    error: paired_transport_error_key(&error),
-                    password_required: false,
-                    clear_saved_pairing: false,
-                });
+            Err(err) => {
+                return Ok(saved_pairing_connect_failure(
+                    &backend,
+                    store_dir.as_deref(),
+                    &saved,
+                    err,
+                )
+                .await);
             }
         };
         if expected_server.is_some_and(|expected| expected != server_id) {
@@ -381,33 +397,14 @@ fn start_saved_pairing_job(
         };
         let projects = match projects {
             Ok(projects) => projects,
-            Err(err) if codenomad_client::http::authentication_expired(&err) => {
-                if let Ok(status) = backend.auth_status_details().await
-                    && !status.authenticated
-                {
-                    let _ = crate::platform::paired_device::clear(store_dir.as_deref(), &saved);
-                    return Ok(Reply::ConnectFailed {
-                        error: if status.pairing_required {
-                            "remoteBrowse.pairingExpired"
-                        } else {
-                            "remoteBrowse.connectionRequired"
-                        },
-                        password_required: !status.pairing_required,
-                        clear_saved_pairing: true,
-                    });
-                }
-                return Ok(Reply::ConnectFailed {
-                    error: "remoteBrowse.unreachable",
-                    password_required: false,
-                    clear_saved_pairing: false,
-                });
-            }
-            Err(error) => {
-                return Ok(Reply::ConnectFailed {
-                    error: paired_transport_error_key(&error),
-                    password_required: false,
-                    clear_saved_pairing: false,
-                });
+            Err(err) => {
+                return Ok(saved_pairing_connect_failure(
+                    &backend,
+                    store_dir.as_deref(),
+                    &saved,
+                    err,
+                )
+                .await);
             }
         };
         Ok(Reply::Paired(

@@ -5,7 +5,7 @@ use crate::{
     State,
     backend::Backend,
     launcher, platform, screen,
-    shell::{notifications, shortcuts, status_usage},
+    shell::{blocked_by_higher_modal, notifications, shortcuts, status_usage},
     strings::{locale, t, with_locale},
     workspace::{self, StashedTemporary},
 };
@@ -206,18 +206,6 @@ pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut T
     } else {
         false
     }
-}
-
-fn blocked_by_higher_modal(s: &State) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    if crate::platform::pairing::required(s) {
-        return true;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
-        return true;
-    }
-    shortcuts::authentication_required(s)
 }
 
 pub(crate) fn base_name() -> String {
