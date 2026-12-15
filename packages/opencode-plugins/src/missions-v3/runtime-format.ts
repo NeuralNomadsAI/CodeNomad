@@ -186,7 +186,7 @@ function formatExecution(execution: MissionExecutionV3): string {
 }
 
 /** How the coordinator runs each task role, as a native subagent call; empty without role profiles. */
-export function formatRoleProfiles(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): string {
+function formatRoleProfiles(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): string {
   const effective = { ...profiles?.roles }
   if (template === "compare" && !effective.comparator?.model && profiles?.coordinator?.model) {
     effective.comparator = { ...effective.comparator, model: profiles.coordinator.model }

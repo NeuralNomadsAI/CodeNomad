@@ -18,7 +18,7 @@ export function preserveInherited(owner: DeliveryOwner, inherited: string | null
   if (owner.nativeParentSessionID === undefined && inherited !== undefined) owner.inherited = inherited
 }
 
-export function isLiveOpeningDoc(doc: MissionDocV3): boolean {
+function isLiveOpeningDoc(doc: MissionDocV3): boolean {
   const saved = doc.pendingInstruction
   return !!saved && (doc.status === "running" || doc.status === "paused")
     && doc.sessionID === saved.sessionID && activeRun(doc)?.id === saved.runID
@@ -34,7 +34,7 @@ export function readOpeningAck(projectToken: string, doc: MissionDocV3) {
   return ack && sameOpeningAck(doc, ack) ? ack : undefined
 }
 
-export function clearOpeningAckBackground(projectToken: string, doc: MissionDocV3) {
+function clearOpeningAckBackground(projectToken: string, doc: MissionDocV3) {
   const ack = readOpeningAck(projectToken, doc)
   if (ack) ack.background = undefined
 }
@@ -161,7 +161,7 @@ export function validAckBackground(
   return { busyAt: bg.busyAt, at: bg.at }
 }
 
-export function retainedBackground(
+function retainedBackground(
   doc: MissionDocV3,
   work: { busyAt: number; at?: number } | undefined,
   created: number | undefined,

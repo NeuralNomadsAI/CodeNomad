@@ -152,7 +152,7 @@ export function isShellPass(mission: MissionDocV3): boolean {
   return run?.status === "running" && run.shell === true
 }
 
-export const LAUNCH_NOT_DELIVERED = "The launch could not be delivered to the coordinator conversation"
+const LAUNCH_NOT_DELIVERED = "The launch could not be delivered to the coordinator conversation"
 
 export interface IdlePassEnd { readonly status: "completed" | "failed"; readonly summary?: string }
 
@@ -161,7 +161,7 @@ export interface IdlePassEnd { readonly status: "completed" | "failed"; readonly
  * OpenCode paused (a refused prompt, no progress) fails it with that reason. An active goal, or one paused by a
  * restart that the runtime still resumes, keeps it running.
  */
-export function idlePassEnd(mission: MissionDocV3, goal: Goal.State | null): IdlePassEnd | undefined {
+function idlePassEnd(mission: MissionDocV3, goal: Goal.State | null): IdlePassEnd | undefined {
   if (goal === null || goal.status === "complete") return { status: "completed" }
   if (goal.status === "paused" && !matchesChildWait(mission, goal) && !isRestartResumable(mission, goal)) {
     return { status: "failed", ...(goal.reason ? { summary: trimText(goal.reason, MISSION_SUMMARY_MAX) } : {}) }
@@ -175,7 +175,7 @@ export { isScheduledPass }
  * Ends the scheduled Mission's running pass; the caller holds its lifecycle lock. The Mission returns to idle,
  * or takes the pass outcome once no schedule remains enabled.
  */
-export async function closeIdlePass(
+async function closeIdlePass(
   ctx: PassContext, mission: MissionDocV3, end: IdlePassEnd, ts: number,
   failedScheduleID?: string, expectedGoal?: string | Goal.State | null, pause?: { goal: Goal.State; interrupted: boolean },
 ): Promise<MissionDocV3> {
@@ -550,7 +550,7 @@ async function retireRejectedTick(ctx: ScheduleTickContext, before: MissionDocV3
   }, "after-control")
 }
 
-export async function publishSpentCalendar(ctx: PassContext, doc: MissionDocV3, ts: number) {
+async function publishSpentCalendar(ctx: PassContext, doc: MissionDocV3, ts: number) {
   if (doc.parentID && (doc.status === "idle" || doc.status === "failed") && !lastPassOutcome(doc)
     && !await ctx.native.hasFutureLaunch(doc)) {
     await ctx.syncParentNode({ ...doc, status: "failed" }, ts)

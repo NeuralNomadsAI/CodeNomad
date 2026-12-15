@@ -16,7 +16,7 @@ static CREATIONS: Receipts = Mutex::new(VecDeque::new());
 static CONTROLS: Receipts = Mutex::new(VecDeque::new());
 
 fn remember(store: &Receipts, opened: &OpenedWorkspace, value: Value) {
-    let mut entries = store.lock().unwrap();
+    let mut entries = store.lock().unwrap_or_else(|e| e.into_inner());
     if entries.len() >= 256 {
         entries.pop_front();
     }
@@ -24,7 +24,7 @@ fn remember(store: &Receipts, opened: &OpenedWorkspace, value: Value) {
 }
 
 fn lookup(store: &Receipts, opened: &OpenedWorkspace, matches: impl Fn(&Value) -> bool) -> Option<Value> {
-    let entries = store.lock().unwrap();
+    let entries = store.lock().unwrap_or_else(|e| e.into_inner());
     let entry = entries.iter().rev().find(|r| {
         r.workspace == opened.workspace.id
             && r.host == opened.initial

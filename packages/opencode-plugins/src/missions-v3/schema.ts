@@ -29,13 +29,10 @@ export const MissionControlActionSchema = Schema.Literals(["start", "pause", "re
 export type MissionControlAction = typeof MissionControlActionSchema.Type
 
 export const MissionForgeProviderSchema = Schema.Literals(["github", "gitlab", "gitea"])
-export type MissionForgeProvider = typeof MissionForgeProviderSchema.Type
 
 export const MissionScheduleKindSchema = Schema.Literals(["mission", "prompt", "shell"])
-export type MissionScheduleKind = typeof MissionScheduleKindSchema.Type
 
 export const MissionScheduleOutcomeSchema = Schema.Literals(["fired", "skipped", "waiting", "failed", "unread"])
-export type MissionScheduleOutcome = typeof MissionScheduleOutcomeSchema.Type
 
 export const MissionTaskNodeV3Schema = Schema.Struct({
   id: Schema.String, key: Schema.String, kind: Schema.Literal("task"),
@@ -471,7 +468,6 @@ export type MissionTreeRollup = typeof MissionTreeRollupSchema.Type
 
 export const decodeMissionDoc = Schema.decodeUnknownSync(StoredMission)
 export const decodeMissionDocOption = Schema.decodeUnknownOption(StoredMission)
-export const encodeMissionDoc = Schema.encodeSync(StoredMission)
 
 export function stableToken(value: string, length = 24): string {
   return createHash("sha256").update(value).digest("hex").slice(0, length)

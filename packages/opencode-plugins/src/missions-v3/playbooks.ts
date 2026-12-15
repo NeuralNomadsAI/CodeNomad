@@ -32,7 +32,7 @@ const SHARED = source.shared
 const SOURCES = source.playbooks as readonly PlaybookSource[]
 const BY_ID = new Map(SOURCES.map(playbook => [playbook.id, playbook]))
 
-export function playbookSource(template: MissionTemplateId): PlaybookSource {
+function playbookSource(template: MissionTemplateId): PlaybookSource {
   return BY_ID.get(template) ?? BY_ID.get("custom")!
 }
 
