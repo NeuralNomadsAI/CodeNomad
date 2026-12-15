@@ -1,5 +1,5 @@
 //! One dispatch attempt and its correlated receipt.
-use super::authentication::rejected_by_authentication;
+use super::authentication::{probe_send_authentication, rejected_by_authentication};
 use crate::{
     Sender, Wake,
     backend::Backend,
@@ -12,11 +12,22 @@ use crate::{
 #[derive(Debug)]
 pub enum ShellSettlement {
     Outcome(PromptOutcome),
-    AuthExpired { outcome: PromptOutcome },
+    AuthExpired {
+        outcome: PromptOutcome,
+        confirmed: bool,
+    },
+}
+
+impl ShellSettlement {
+    pub(super) fn outcome(&self) -> &PromptOutcome {
+        match self {
+            Self::Outcome(outcome) | Self::AuthExpired { outcome, .. } => outcome,
+        }
+    }
 }
 
 pub(crate) enum SlashReceipt {
-    Settled,
+    Settled { unconfirmed: bool },
     AuthenticationRequired { confirmed: bool },
 }
 
@@ -92,6 +103,7 @@ pub(super) async fn send_slash(
             }
         }
     };
+    let unconfirmed = matches!(outcome, PromptOutcome::Unconfirmed);
     publish(
         out,
         wake,
@@ -101,7 +113,7 @@ pub(super) async fn send_slash(
         },
     )
     .await;
-    SlashReceipt::Settled
+    SlashReceipt::Settled { unconfirmed }
 }
 
 pub(super) async fn send_shell(
@@ -125,21 +137,21 @@ pub(super) async fn send_shell(
         Err(ShellError::Rejected) => ShellSettlement::Outcome(PromptOutcome::Rejected),
         Err(ShellError::Unconfirmed) => ShellSettlement::Outcome(PromptOutcome::Unconfirmed),
         Err(ShellError::PreDispatchAuthenticationRequired) => {
-            if matches!(backend.authentication_status().await, Ok(false)) {
-                ShellSettlement::AuthExpired {
+            match probe_send_authentication(backend).await {
+                Some(confirmed) => ShellSettlement::AuthExpired {
                     outcome: PromptOutcome::Rejected,
-                }
-            } else {
-                ShellSettlement::Outcome(PromptOutcome::Rejected)
+                    confirmed,
+                },
+                None => ShellSettlement::Outcome(PromptOutcome::Rejected),
             }
         }
         Err(ShellError::UnconfirmedAuthenticationRequired) => {
-            if matches!(backend.authentication_status().await, Ok(false)) {
-                ShellSettlement::AuthExpired {
+            match probe_send_authentication(backend).await {
+                Some(confirmed) => ShellSettlement::AuthExpired {
                     outcome: PromptOutcome::Unconfirmed,
-                }
-            } else {
-                ShellSettlement::Outcome(PromptOutcome::Unconfirmed)
+                    confirmed,
+                },
+                None => ShellSettlement::Outcome(PromptOutcome::Unconfirmed),
             }
         }
     }

@@ -327,6 +327,9 @@ pub(crate) use reconcile::{
 };
 pub(crate) use sync::{expire_sync_undo, settle_discarded_inbox, undo_sync_for_manual_scroll};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod reconnect_receipt_tests;
+
 #[cfg(test)]
 mod reconnect_tests;
 

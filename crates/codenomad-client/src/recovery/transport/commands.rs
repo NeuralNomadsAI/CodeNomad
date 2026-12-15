@@ -122,21 +122,26 @@ impl TransportLoop<'_> {
                 name,
                 text,
                 instructions,
-            })) => {
-                if let receipts::SlashReceipt::AuthenticationRequired { confirmed } =
-                    receipts::send_slash(
-                        &self.backend,
-                        &self.out,
-                        &self.wake,
-                        &self.wire,
-                        self.send_admission(),
-                        attempt,
-                        name,
-                        text,
-                        instructions.as_ref(),
-                    )
-                    .await
-                {
+            })) => match receipts::send_slash(
+                &self.backend,
+                &self.out,
+                &self.wake,
+                &self.wire,
+                self.send_admission(),
+                attempt,
+                name,
+                text,
+                instructions.as_ref(),
+            )
+            .await
+            {
+                receipts::SlashReceipt::Settled { unconfirmed } => {
+                    if unconfirmed {
+                        self.reader.dirty = true;
+                        self.reader.quiet = Instant::now();
+                    }
+                }
+                receipts::SlashReceipt::AuthenticationRequired { confirmed } => {
                     finish_authentication_required(
                         &self.pending_commands,
                         &self.rx,
@@ -150,7 +155,7 @@ impl TransportLoop<'_> {
                     .await;
                     return Step::Return(Ok(()));
                 }
-            }
+            },
             Some(Input::Command(Command::Goal {
                 action,
                 instructions,
@@ -246,15 +251,19 @@ impl TransportLoop<'_> {
             Some(Input::ShellSettled(dispatch_epoch, attempt, settlement)) => {
                 self.pending_shells.remove(&attempt);
                 let (outcome, auth_expired) = match settlement {
-                    receipts::ShellSettlement::Outcome(outcome) => (outcome, false),
-                    receipts::ShellSettlement::AuthExpired { outcome } => (outcome, true),
+                    receipts::ShellSettlement::Outcome(outcome) => (outcome, None),
+                    receipts::ShellSettlement::AuthExpired { outcome, confirmed } => {
+                        (outcome, Some(confirmed))
+                    }
                 };
                 if matches!(outcome, PromptOutcome::Unconfirmed) {
                     self.shell_check_owed |= !self.reader.active_reader || self.reader.historical;
                 } else {
                     self.shell_checks.remove(&attempt);
                 }
-                if auth_expired && dispatch_epoch == self.epoch {
+                if let Some(confirmed) = auth_expired
+                    && dispatch_epoch == self.epoch
+                {
                     super::super::authentication::close_for_authentication(&self.wire, &self.out)
                         .await;
                     publish(
@@ -273,7 +282,7 @@ impl TransportLoop<'_> {
                         &self.out,
                         &self.wake,
                         (&self.backend, self.epoch),
-                        true,
+                        confirmed,
                         std::mem::take(&mut self.pending_shells),
                     )
                     .await;

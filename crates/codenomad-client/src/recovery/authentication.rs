@@ -50,15 +50,20 @@ pub(super) async fn rejected_by_authentication(
     Some(confirmed)
 }
 
+pub(super) async fn probe_send_authentication(backend: &Backend) -> Option<bool> {
+    match backend.authentication_status().await {
+        Ok(true) => None,
+        Ok(false) => Some(true),
+        Err(_) => Some(false),
+    }
+}
+
 pub(super) async fn check_send_authentication(
     backend: &Backend,
     wire: &stream::State,
     out: &Sender<Event>,
 ) -> Option<bool> {
-    let authenticated = backend.authentication_status().await;
-    if matches!(authenticated, Ok(true)) {
-        return None;
-    }
+    let confirmed = probe_send_authentication(backend).await?;
     close_for_authentication(wire, out).await;
-    Some(matches!(authenticated, Ok(false)))
+    Some(confirmed)
 }
