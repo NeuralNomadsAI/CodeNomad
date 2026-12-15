@@ -615,12 +615,9 @@ pub fn view(
                     panel = panel.child(status);
                 }
                 if !p.resources.is_empty() {
-                    let mut resources = col()
+                    let mut resources = rune_theme_codenomad::card::Card::inset()
                         .key("permission-resources")
-                        .full_width()
-                        .pad(Space::Sm)
-                        .separate(Space::Xs)
-                        .inset_surface();
+                        .separate(Space::Xs);
                     for resource in &p.resources {
                         resources = resources.child(
                             text(resource)
@@ -629,7 +626,7 @@ pub fn view(
                                 .selectable(true),
                         );
                     }
-                    panel = panel.child(resources);
+                    panel = panel.child(resources.build());
                 }
                 if !p.message.is_empty() {
                     panel = panel.child(

@@ -542,15 +542,15 @@ pub fn preview(
         .gap(t.space(Space::Sm).px())
         .child(leading)
         .child(open);
-    rune::col()
-        .w_full()
-        .min_w(0.0)
-        .shrink()
-        .min_h(0.0)
+    crate::card::Card::inset()
         .role("group")
         .label(title)
+        .shrink_content()
+        .separate(Space::Xs)
         .child(header)
         .child(blocks)
+        .build()
+        .min_h(0.0)
 }
 
 #[cfg(test)]

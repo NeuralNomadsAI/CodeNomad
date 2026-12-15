@@ -106,12 +106,9 @@ fn row(receipt: &Receipt) -> El {
             .selectable(true)
             .content_direction()
     };
-    col()
-        .key(&receipt.request_id)
-        .full_width()
+    rune_theme_codenomad::card::Card::inset()
+        .key(receipt.request_id.as_str())
         .role("listitem")
-        .inset_surface()
-        .pad(Space::Sm)
         .separate(Space::Xs)
         .child(
             layout::action_row()
@@ -127,4 +124,5 @@ fn row(receipt: &Receipt) -> El {
         )
         .children(receipt.request_message.as_deref().map(body))
         .children(receipt.reason.as_deref().map(body))
+        .build()
 }

@@ -3,9 +3,9 @@ use super::{
 };
 use crate::{
     layout::{self, enter_action},
-    primitives::{TxAction, enter_or_space_action},
+    primitives::TxAction,
 };
-use rune::{Anim, Color, Direction, El, Tx, row};
+use rune::{Anim, Color, El, Tx, row};
 use std::rc::Rc;
 
 type HoverAction<S> = Box<dyn Fn(&mut S, bool, &mut Tx) + 'static>;
@@ -30,10 +30,7 @@ pub struct ListRow<S: 'static> {
     gap: Option<f32>,
     full_width: bool,
     remaining: bool,
-    hover_group: bool,
-    instant_hover: bool,
     center_y: bool,
-    dir: Option<Direction>,
     children: Vec<El>,
     on_press: Option<TxAction<S>>,
     on_hover: Option<HoverAction<S>>,
@@ -66,10 +63,7 @@ impl<S: 'static> ListRow<S> {
             gap: None,
             full_width: true,
             remaining: false,
-            hover_group: false,
-            instant_hover: false,
             center_y: true,
-            dir: None,
             children: Vec::new(),
             on_press: None,
             on_hover: None,
@@ -186,23 +180,8 @@ impl<S: 'static> ListRow<S> {
         self
     }
 
-    pub fn hover_group(mut self, enable: bool) -> Self {
-        self.hover_group = enable;
-        self
-    }
-
-    pub fn instant_hover(mut self, instant: bool) -> Self {
-        self.instant_hover = instant;
-        self
-    }
-
     pub fn center_y(mut self, center: bool) -> Self {
         self.center_y = center;
-        self
-    }
-
-    pub fn dir(mut self, dir: Direction) -> Self {
-        self.dir = Some(dir);
         self
     }
 
@@ -218,11 +197,6 @@ impl<S: 'static> ListRow<S> {
 
     pub fn on_press_tx(mut self, press: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.on_press = Some(Rc::new(press));
-        self
-    }
-
-    pub fn on_press_rc(mut self, press: Rc<dyn Fn(&mut S, &mut Tx)>) -> Self {
-        self.on_press = Some(press);
         self
     }
 
@@ -246,9 +220,6 @@ impl<S: 'static> ListRow<S> {
         if self.center_y {
             el = el.items_center();
         }
-        if let Some(dir) = self.dir {
-            el = el.dir(dir);
-        }
         if let Some(key) = self.key {
             el = el.key(key);
         }
@@ -269,12 +240,6 @@ impl<S: 'static> ListRow<S> {
         }
         if let Some(gap) = self.gap {
             el = el.gap(gap);
-        }
-        if self.hover_group {
-            el = el.hover_group();
-        }
-        if self.instant_hover {
-            el = el.hover_motion(Anim::INSTANT, Anim::INSTANT);
         }
         if rest_fill != Color::TRANSPARENT {
             el = el.fill(rest_fill);
@@ -313,7 +278,6 @@ impl<S: 'static> ListRow<S> {
             el = el.on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx));
             el = match self.activation {
                 RowActivation::Enter => el.on_key(enter_action(action)),
-                RowActivation::EnterOrSpace => el.on_key(enter_or_space_action(action)),
                 RowActivation::None => el,
             };
         }

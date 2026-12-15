@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     TextRole,
     icons::{COPY, PENCIL, TRASH},
+    layout,
 };
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
@@ -153,11 +154,10 @@ fn row_actions_view(s: &RowState, cx: &mut Cx<RowState>) -> El {
                             RowActionTone::Default,
                             |s: &mut RowState, _| s.action_clicks += 1,
                         ))
-                        .child(row_action_with_description(
+                        .child(row_action(
                             "act-disabled",
                             &PENCIL,
                             "Rename",
-                            Some("Unavailable while busy"),
                             true,
                             RowActionTone::Default,
                             |s: &mut RowState, _| s.action_clicks += 1,

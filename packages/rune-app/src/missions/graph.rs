@@ -39,14 +39,11 @@ pub(super) enum GraphNodeState {
 /// - `mark_tone` mirrors `mission-task-tree.css:23-33` (`--accent-primary` for assigned/ready/waiting,
 ///   `--session-status-working-fg` for active, `--session-status-permission-fg` for input,
 ///   `--text-muted` for done/blocked/failed/retired).
-/// - `badge_tone` drives semantic status pills in both task rows and the Mission Reader header.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TaskStateMeta {
     pub label: &'static str,
     pub glyph: &'static Glyph,
     pub mark_tone: StatusTone,
-    #[cfg(test)]
-    pub badge_tone: StatusTone,
 }
 
 impl GraphNodeState {
@@ -56,64 +53,46 @@ impl GraphNodeState {
                 label: t("missionsPanel.task.done"),
                 glyph: &mtheme::CHECK,
                 mark_tone: StatusTone::Idle,
-                #[cfg(test)]
-                badge_tone: StatusTone::Completed,
             },
             Self::Active => TaskStateMeta {
                 label: t("missionsPanel.task.active"),
                 glyph: &mtheme::CIRCLE_DOT,
                 mark_tone: StatusTone::Running,
-                #[cfg(test)]
-                badge_tone: StatusTone::Running,
             },
             Self::Input => TaskStateMeta {
                 label: t("missionsPanel.task.input"),
                 glyph: &mtheme::MESSAGE_CIRCLE_QUESTION,
                 mark_tone: StatusTone::Blocked,
-                #[cfg(test)]
-                badge_tone: StatusTone::Blocked,
             },
             Self::Assigned => TaskStateMeta {
                 label: t("missionsPanel.task.assigned"),
                 glyph: &mtheme::CIRCLE,
                 mark_tone: StatusTone::Prepared,
-                #[cfg(test)]
-                badge_tone: StatusTone::Prepared,
             },
             Self::Ready => TaskStateMeta {
                 label: t("missionsPanel.task.ready"),
                 glyph: &mtheme::CIRCLE,
                 mark_tone: StatusTone::Prepared,
-                #[cfg(test)]
-                badge_tone: StatusTone::Prepared,
             },
             Self::Waiting => TaskStateMeta {
                 label: t("missionsPanel.task.waiting"),
                 glyph: &mtheme::CLOCK,
                 mark_tone: StatusTone::Prepared,
-                #[cfg(test)]
-                badge_tone: StatusTone::Neutral,
             },
             Self::Blocked => TaskStateMeta {
                 label: t("missionsPanel.task.blocked"),
                 glyph: &mtheme::ALERT_TRIANGLE,
                 mark_tone: StatusTone::Idle,
-                #[cfg(test)]
-                badge_tone: StatusTone::Blocked,
             },
             Self::Failed => TaskStateMeta {
                 label: t("missionsPanel.task.failed"),
                 glyph: &mtheme::X_CIRCLE,
                 mark_tone: StatusTone::Idle,
-                #[cfg(test)]
-                badge_tone: StatusTone::Failed,
             },
             Self::Retired => TaskStateMeta {
                 label: t("missionsPanel.task.retired"),
                 glyph: &mtheme::CIRCLE_SLASH,
                 mark_tone: StatusTone::Idle,
-                #[cfg(test)]
-                badge_tone: StatusTone::Idle,
             },
         }
     }
