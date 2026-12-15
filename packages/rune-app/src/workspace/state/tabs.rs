@@ -1472,6 +1472,7 @@ fn detach_entry(
     }
     crate::composer::recall::forget_tab(s, id);
     crate::preview::on_tab_closed(s, id);
+    super::idle_markers::flush_before_close(s, index, release_on_server);
     let Some(ui) = &mut s.workspace else {
         return;
     };
@@ -1482,8 +1483,7 @@ fn detach_entry(
     if let Some(cache) = &mut removed.cache {
         cache.retain_confirmed_shell_on_close(&mut s.command_receipts);
     }
-    let removed_binding = removed.binding.take();
-    let removed_project = removed.project.take();
+    let (removed_binding, removed_project) = (removed.binding.take(), removed.project.take());
     let removed_workspace_id =
         removed_project
             .as_ref()

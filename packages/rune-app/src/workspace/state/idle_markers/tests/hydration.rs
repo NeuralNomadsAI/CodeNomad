@@ -246,6 +246,7 @@ fn reconnect_preserves_compacting_and_full_capacity_replacement_retires_before_i
     let (cancel, _cancelled) = bounded(1);
     evict_tracker.active_hydration = Some(ActiveHydration {
         workspace_id: "ws1".into(),
+        backend: None,
         generation: 1,
         started_at: 1,
         reply: rx,

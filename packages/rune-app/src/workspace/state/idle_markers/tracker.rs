@@ -346,6 +346,12 @@ impl Tracker {
 
     pub(super) fn remove_session_marker(&mut self, session_id: &str) {
         if let Some(removed) = self.sessions.remove(session_id) {
+            for id in removed.pending_forms.keys() {
+                self.request_dirs.remove(&(true, id.clone()));
+            }
+            for id in removed.pending_permissions.keys() {
+                self.request_dirs.remove(&(false, id.clone()));
+            }
             if let Some(old_parent) = removed.parent_id.as_deref() {
                 if let Some(children) = self.children_by_parent.get_mut(old_parent) {
                     children.retain(|id| id != session_id);
@@ -471,17 +477,6 @@ impl Tracker {
     #[cfg(test)]
     pub(in crate::workspace::state) fn any_working(&self) -> bool {
         self.sessions.values().any(|marker| marker.working)
-    }
-
-    pub(in crate::workspace::state) fn observe_moved(&mut self, session_id: &str) {
-        self.remove(session_id);
-        // Cancel any pre-move in-flight hydration/continuation so its stale complete reply
-        // cannot clear `active_hydration_needed` before a post-move refresh runs.
-        self.active_hydration = None;
-        self.active_continuation = None;
-        self.active_hydration_needed = true;
-        self.active_retry_after = None;
-        self.active_retry_backoff = 0.0;
     }
 
     pub(in crate::workspace::state) fn observe_bound_working(

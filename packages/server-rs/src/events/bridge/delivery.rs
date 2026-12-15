@@ -70,6 +70,59 @@ async fn resolve_session_location(
     }
 }
 
+fn workspace_matches(live: &crate::Workspace, captured: &crate::Workspace) -> bool {
+    live.id == captured.id
+        && live.path == captured.path
+        && live.location == captured.location
+        && live.created_at == captured.created_at
+}
+
+fn stream_live_in_store(
+    status: &str,
+    store_generation: u64,
+    app: &App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    app_generation: u64,
+) -> bool {
+    status == "connected" && store_generation == app_generation && app.native.guard_current(endpoint).is_some()
+}
+
+fn workspace_live_in_store(
+    status: &str,
+    store_generation: u64,
+    workspaces: &[crate::Workspace],
+    app: &App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    workspace: &crate::Workspace,
+    app_generation: u64,
+) -> bool {
+    stream_live_in_store(status, store_generation, app, endpoint, app_generation)
+        && workspaces.iter().any(|w| workspace_matches(w, workspace))
+}
+
+fn stream_live(app: &App, endpoint: &Arc<crate::opencode::Endpoint>, app_generation: u64) -> bool {
+    let store = app.inner.lock().unwrap();
+    stream_live_in_store(store.status, store.generation, app, endpoint, app_generation)
+}
+
+fn workspace_live(
+    app: &App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    workspace: &crate::Workspace,
+    app_generation: u64,
+) -> bool {
+    let store = app.inner.lock().unwrap();
+    workspace_live_in_store(
+        store.status,
+        store.generation,
+        &store.workspaces,
+        app,
+        endpoint,
+        workspace,
+        app_generation,
+    )
+}
+
 async fn check_event_ownership(
     app: &Shared,
     workspace: &crate::Workspace,
@@ -141,8 +194,14 @@ pub(super) async fn route_with_raw(
     if resolved.is_none()
         && let Some(session) = session
     {
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
         let started = crate::bench::fixture_route_tracing().then(Instant::now);
         let lookup = resolve_session_location(app, &endpoint, session).await;
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
         if let Some(started) = started.filter(|started| started.elapsed().as_millis() >= 100) {
             crate::bench::route_trace(format_args!(
                 "lane-lookup session={session} kind={kind} ms={}",
@@ -155,7 +214,7 @@ pub(super) async fn route_with_raw(
                     routes.learn(generation, session, loc.clone());
                 }
                 if let Some(fid) = form {
-                    routes.learn_form(generation, kind, fid, loc.clone());
+                    routes.learn_form(generation, kind, fid, Some(session), loc.clone());
                 }
                 resolved = Some(loc);
             }
@@ -164,6 +223,8 @@ pub(super) async fn route_with_raw(
                 unresolved_session = true;
             }
         }
+    } else if !stream_live(app, &endpoint, app_generation) {
+        return;
     }
     let foreign_workspace = matches!(resolved, Some(CachedLocation::ForeignWorkspace));
     let directory: Option<Arc<str>> = match resolved {
@@ -317,7 +378,7 @@ pub(super) async fn deliver_with_resolved(
             .map(str::to_owned)
     {
         loop {
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
+            if !workspace_live(app, &endpoint, &workspace, app_generation) {
                 break;
             }
             let rev = crate::worktrees::event_inventory_revision(app, workspace.id);
@@ -356,15 +417,17 @@ pub(super) async fn deliver_with_resolved(
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
             }
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
-                break;
-            }
             let send = {
                 let store = app.inner.lock().unwrap();
-                if store.status != "connected"
-                    || store.generation != app_generation
-                    || !store.workspaces.iter().any(|w| w.id == workspace.id)
-                {
+                if !workspace_live_in_store(
+                    store.status,
+                    store.generation,
+                    &store.workspaces,
+                    app,
+                    &endpoint,
+                    &workspace,
+                    app_generation,
+                ) {
                     break;
                 }
                 let send = {
@@ -387,7 +450,7 @@ pub(super) async fn deliver_with_resolved(
                 }
                 send
             };
-            if !send && lookup_failed {
+            if !send && lookup_failed && workspace_live(app, &endpoint, &workspace, app_generation) {
                 routes.request_routing_resync(app, workspace.id, app_generation);
             }
             break;
@@ -397,7 +460,7 @@ pub(super) async fn deliver_with_resolved(
         && (directory.is_some() || is_global(kind) || kind == "session.deleted")
     {
         loop {
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
+            if !workspace_live(app, &endpoint, &workspace, app_generation) {
                 break;
             }
             let rev = crate::worktrees::event_inventory_revision(app, workspace.id);
@@ -468,7 +531,7 @@ pub(super) async fn deliver_with_resolved(
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
             }
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
+            if !workspace_live(app, &endpoint, &workspace, app_generation) {
                 break;
             }
             if !owned {
@@ -495,28 +558,26 @@ pub(super) async fn deliver_with_resolved(
                 if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                     continue;
                 }
-                if !still_live
-                    || !crate::sessions::permission_mode::workspace_current(app, &workspace)
-                    || !app.native.current(&endpoint)
-                {
-                    if !still_live
-                        && crate::sessions::permission_mode::workspace_current(app, &workspace)
-                        && app.native.current(&endpoint)
+                if !still_live {
+                    if workspace_live(app, &endpoint, &workspace, app_generation)
                         && session_id.as_deref().is_some_and(|sid| routes.held.lock().unwrap().has(sid, workspace.id))
                     {
                         routes.request_routing_resync(app, workspace.id, app_generation);
                     }
                     break;
                 }
-            } else if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
-                break;
             }
             {
                 let store = app.inner.lock().unwrap();
-                if store.status != "connected"
-                    || store.generation != app_generation
-                    || !store.workspaces.iter().any(|w| w.id == workspace.id)
-                {
+                if !workspace_live_in_store(
+                    store.status,
+                    store.generation,
+                    &store.workspaces,
+                    app,
+                    &endpoint,
+                    &workspace,
+                    app_generation,
+                ) {
                     break;
                 }
                 if let Some(sid) = session_id.as_deref() {
@@ -534,8 +595,7 @@ pub(super) async fn deliver_with_resolved(
         }
     } else if (foreign_workspace || event["location"].get("workspaceID").is_some())
         && let Some(sid) = session_id.as_deref()
-        && app.native.current(&endpoint)
-        && app.workspace(&workspace.id.to_string()).is_ok()
+        && workspace_live(app, &endpoint, &workspace, app_generation)
     {
         if routes.held.lock().unwrap().has(sid, workspace.id) {
             routes.request_routing_resync(app, workspace.id, app_generation);
