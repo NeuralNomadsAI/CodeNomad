@@ -147,7 +147,7 @@ impl CachedRootProof {
         main: super::Physical,
         config: super::config::EffectiveConfig,
     ) -> Option<Self> {
-        if crate::worktrees::exact_root_cache::has_override_env() || !config.root_proof_reusable(&local) {
+        if crate::worktrees::exact_root_cache::has_override_env() || !config.root_proof_reusable(&local, &main) {
             return None;
         }
         Some(Self {

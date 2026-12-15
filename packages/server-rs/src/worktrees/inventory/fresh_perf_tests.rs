@@ -63,8 +63,14 @@ impl Gate {
         if self.hold_once.swap(false, Ordering::SeqCst) {
             self.entries.fetch_add(1, Ordering::SeqCst);
             self.entered.notify_waiters();
-            while self.waiting_open.load(Ordering::SeqCst) {
-                self.release.notified().await;
+            loop {
+                let notified = self.release.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if !self.waiting_open.load(Ordering::SeqCst) {
+                    break;
+                }
+                notified.await;
             }
         }
     }
@@ -72,8 +78,14 @@ impl Gate {
     async fn wait_entered(&self) {
         let baseline = self.armed_at.load(Ordering::SeqCst);
         tokio::time::timeout(Duration::from_secs(10), async {
-            while self.entries.load(Ordering::SeqCst) <= baseline {
-                self.entered.notified().await;
+            loop {
+                let notified = self.entered.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if self.entries.load(Ordering::SeqCst) > baseline {
+                    break;
+                }
+                notified.await;
             }
         })
         .await
@@ -498,4 +510,54 @@ async fn fresh_scan_bypasses_root_proof_when_git_override_env_is_set() {
     REQUEST.scope(("o2", trace.clone()), http_read(&f.app, &f.ws, ReadMode::Fresh)).await.unwrap();
     assert_eq!(count_cmd(&trace, "o2", "rev-parse"), 1, "OVERRIDE_ENV must bypass cached root proof");
     assert_eq!(count_cmd(&trace, "o2", "config"), 1);
+}
+
+#[tokio::test]
+async fn fresh_scan_does_not_reuse_root_proof_when_main_worktree_config_exists() {
+    let _git = crate::git::test_git_serial().await;
+    let f = Fixture::new("fresh-main-wt-config").await;
+    let linked = f.add_linked("linked").await;
+    *f.native.project_dir.lock().unwrap() = linked.clone();
+    let linked_ws = add_workspace(&f.app, linked);
+
+    git_ok(&f.main_root, &["config", "core.repositoryformatversion", "1"]).await;
+    git_ok(&f.main_root, &["config", "extensions.worktreeConfig", "true"]).await;
+    let included = f.main_root.parent().unwrap().join("main-extra.gitconfig");
+    std::fs::write(&included, "[fixture]\n\tmode = initial\n").unwrap();
+    let included_git = included.to_string_lossy().replace('\\', "/");
+    git_ok(&f.main_root, &["config", "--worktree", "include.path", &included_git]).await;
+    assert!(f.main_root.join(".git").join("config.worktree").is_file());
+    assert!(!f.main_root.join(".git").join("worktrees").join("linked").join("config.worktree").exists());
+
+    let trace = Trace::default();
+    let first = REQUEST
+        .scope(("wt-main-1", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh))
+        .await
+        .unwrap();
+    assert_eq!(first.snapshot.catalogue().unwrap().trees.len(), 2);
+    assert_eq!(count_cmd(&trace, "wt-main-1", "rev-parse"), 2, "cold linked scan probes local + main");
+    assert_eq!(count_cmd(&trace, "wt-main-1", "config"), 1);
+
+    // Edit only the file included by `main.admin/config.worktree` (leaving `config.worktree`
+    // itself untouched) and confirm the next `ReadMode::Fresh` does not reuse the root proof
+    // and fails main checkout verification on the updated include.
+    let refreshes_before = f.native.refreshes.load(Ordering::SeqCst);
+    std::fs::write(&included, "[broken\n").unwrap();
+    let second = REQUEST.scope(("wt-main-2", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh)).await;
+    assert_eq!(
+        count_cmd(&trace, "wt-main-2", "rev-parse"),
+        2,
+        "main config.worktree under extensions.worktreeConfig must prevent cached root-proof reuse"
+    );
+    assert_eq!(
+        count_cmd(&trace, "wt-main-2", "worktree"),
+        0,
+        "re-probing main must fail before git worktree list runs"
+    );
+    assert_eq!(
+        f.native.refreshes.load(Ordering::SeqCst),
+        refreshes_before,
+        "re-probing main must fail before POST /api/worktree/refresh"
+    );
+    assert!(second.is_err(), "modifying a file included by main config.worktree must be detected");
 }

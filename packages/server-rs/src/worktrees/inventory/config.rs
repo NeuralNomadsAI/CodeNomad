@@ -137,11 +137,11 @@ impl EffectiveConfig {
         self.verifier
     }
 
-    pub(super) fn root_proof_reusable(&self, local: &Physical) -> bool {
+    pub(super) fn root_proof_reusable(&self, local: &Physical, main: &Physical) -> bool {
         self.watch.is_some()
             && match self.verifier {
                 RootVerifier::Filesystem => true,
-                RootVerifier::WorktreeConfig => local.stamp[1].is_none(),
+                RootVerifier::WorktreeConfig => local.stamp[1].is_none() && main.stamp[1].is_none(),
                 RootVerifier::Git => false,
             }
     }
