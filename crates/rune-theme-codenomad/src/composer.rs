@@ -426,13 +426,10 @@ pub fn dictation_recovery_banner<S: 'static>(
     }
     let discard_btn = layout::button_tx(discard_label, false, on_discard)
         .key("composer-dictation-recovery-discard");
-    col()
+    crate::card::Card::inset()
         .key("composer-dictation-recovery")
-        .w_full()
-        .min_w(0.0)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
         .child(
             row()
                 .w_full()
@@ -471,6 +468,7 @@ pub fn dictation_recovery_banner<S: 'static>(
                         .child(discard_btn),
                 ),
         )
+        .build()
 }
 
 /// Single-row bottom control bar (`--surface-chrome`) separated by a 1 px `--border-divider`.
@@ -823,6 +821,9 @@ fn icon_action_key<S: 'static>(
     crate::primitives::enter_or_space_action(action)
 }
 
+/// Disabled opacity for the Stop button (Solid visual parity; distinct from neutral 0.5 and submit 0.4).
+const STOP_DISABLED_OPACITY: f32 = 0.6;
+
 /// Square red Stop icon button (`■`), always present beside Send (disabled opacity when idle).
 pub fn stop_button<S: 'static>(
     label: &str,
@@ -856,7 +857,7 @@ pub fn stop_button<S: 'static>(
                 .a11y_hidden(),
         );
     if disabled {
-        button = button.opacity(0.6);
+        button = button.opacity(STOP_DISABLED_OPACITY);
     } else {
         button = button
             .hover(t.color("button-danger-hover-bg"))
@@ -909,7 +910,10 @@ pub fn send_button<S: 'static>(
         button = button.description_static(description);
     }
     if disabled {
-        button = button.opacity(0.4);
+        let submit_disabled =
+            rune_kit::ButtonSkin::for_variant(&crate::kit(dark), rune_kit::ButtonVariant::Submit)
+                .disabled_opacity;
+        button = button.opacity(submit_disabled);
     } else {
         button = button
             .hover(hover_fill)

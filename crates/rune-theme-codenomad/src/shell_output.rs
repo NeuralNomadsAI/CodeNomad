@@ -67,7 +67,8 @@ pub fn background_shell_row<S: 'static>(
     on_open: impl Fn(&mut S, &mut Tx) + 'static,
     on_remove: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
 
     let indicator = match state {
         ShellRowState::Running => {
@@ -140,14 +141,14 @@ pub fn background_shell_row<S: 'static>(
             .py(t.space(Space::Xs).px())
             .fill(t.color("surface-control"))
             .hover(t.color("surface-hover-overlay"))
-            .border(1.0, t.color("border-base").alpha(0.5))
+            .border(1.0, crate::card::subtle_border_color(dark))
             .border_layout()
             .cursor(Cursor::Pointer)
             .focusable(true)
             .role("button")
             .label(accessible)
             .on_press(move |s: &mut S, tx: &mut rune::Tx| open_click(s, tx)),
-        layout::dark(),
+        dark,
         crate::list_row::RowFocusRing::Default,
     )
     .child(indicator)

@@ -4,7 +4,12 @@ use crate::{
     layout::{Layout, dark},
     tokens,
 };
-use rune::{El, ScrollSpec, col};
+use rune::{Color, El, ScrollSpec, col};
+
+/// Half-alpha `border-base` used by subtle status/usage cards, tracks, and popover headers.
+pub(crate) fn subtle_border_color(dark: bool) -> Color {
+    tokens(dark).color("border-base").alpha(0.5)
+}
 
 /// Semantic surface role for a card container (`AGENTS.md` surface rules).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,7 +262,7 @@ impl Card {
 
     pub fn build_for(self, is_dark: bool) -> El {
         let t = tokens(is_dark);
-        let mut root = col().min_w(0.0).radius(0.0);
+        let mut root = col().min_w(0.0);
         if let Some(width) = self.width {
             root = root.w(width);
         } else {
@@ -296,7 +301,7 @@ impl Card {
         root = match self.border {
             CardBorder::Base => root.border(1.0, t.color("border-base")).border_layout(),
             CardBorder::Subtle => root
-                .border(1.0, t.color("border-base").alpha(0.5))
+                .border(1.0, subtle_border_color(is_dark))
                 .border_layout(),
             CardBorder::Strong => root.border(1.0, t.color("border-strong")).border_layout(),
             CardBorder::Divider => root.border(1.0, t.color("border-divider")).border_layout(),
