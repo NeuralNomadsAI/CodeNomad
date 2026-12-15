@@ -75,15 +75,10 @@ fn goal_line_inner<S: 'static>(
     standalone_chrome: bool,
 ) -> El {
     let t = tokens(layout::dark());
-    let (bg, fg) = line.tone.colors();
     let mut badge_text = t.text(TextRole::Small);
     badge_text.weight = t.number("font-weight-medium").px();
     let badge = crate::chip::Chip::new(line.status)
-        .tone(crate::chip::ChipTone::Custom {
-            bg: t.color(bg),
-            fg: t.color(fg),
-            border: None,
-        })
+        .tone(line.tone.chip_tone())
         .padding(6.0, 2.0)
         .font(badge_text)
         .build();

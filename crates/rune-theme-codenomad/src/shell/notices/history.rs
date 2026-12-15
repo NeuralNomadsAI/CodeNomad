@@ -179,20 +179,18 @@ pub fn history<S: 'static>(
         );
     if let Some((count_text, aria_label)) = chrome.unread_badge {
         header_left = header_left.child(
-            row()
+            crate::chip::Chip::new(count_text)
                 .key("notification-history-unread-badge")
+                .tone(crate::chip::ChipTone::AccentSolid)
+                .padding(xs, 0.0)
+                .square()
+                .font(TextStyle::new(10.0, 500.0).lh(10.0))
+                .a11y_label(aria_label)
+                .hide_inner_text()
+                .build()
                 .min_w(BADGE_HEIGHT)
                 .h(BADGE_HEIGHT)
-                .px(xs)
-                .center()
-                .fill(t.color("accent-primary"))
-                .label(aria_label)
-                .child(
-                    text(count_text)
-                        .font(TextStyle::new(10.0, 500.0).lh(10.0))
-                        .color(t.color("text-on-accent"))
-                        .a11y_hidden(),
-                ),
+                .justify_center(),
         );
     }
 
