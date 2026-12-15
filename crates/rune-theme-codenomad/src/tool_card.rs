@@ -1,10 +1,6 @@
 //! Tool-call card, collapsible IO header, Solid JSON highlighting, thin small mono output pane,
 //! bottom-left wrap rail, and desktop hover/focus-revealed header actions.
-use crate::{
-    Space, git_panel, kit,
-    layout::{Layout, dark},
-    tokens, transcript,
-};
+use crate::{Space, git_panel, kit, layout::dark, tokens, transcript};
 use rune::{Color, El, ScrollSpec, Span, TextStyle, col, row, text};
 use rune_kit::{ControlSize, syntax};
 
@@ -297,11 +293,12 @@ pub fn tool_pane(content: El, large: bool) -> El {
 
 /// Shared thin small monospace code container used by both syntax-highlighted and ANSI tool output.
 pub(crate) fn code_body(body: El, wrap: bool) -> El {
-    col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Md)
+    crate::card::Card::inset()
+        .frame_border(crate::card::CardBorder::None)
+        .pad_style(crate::card::CardPadding::Regular)
+        .no_gap()
         .child(crate::markdown::code_viewport(body, wrap, tool_mono_font()))
+        .build()
 }
 
 /// Monospace tool input/output block using Solid's thin small font and Shiki JSON palette.

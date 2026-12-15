@@ -129,7 +129,10 @@ pub fn search_code(
     } else {
         Vec::new()
     };
-    use crate::{layout::Layout, timeline::search};
+    use crate::{
+        card::{Card, CardBorder, CardPadding},
+        timeline::search,
+    };
     let kit = crate::kit(dark);
     let font = tokens(dark).text(TextRole::Mono);
     // CodeView's unwrapped mode drops by_line caching. Keep the natural
@@ -158,24 +161,26 @@ pub fn search_code(
         let body = search::ink(rich(source, spans), source, query);
         code_viewport(body, false, font)
     };
-    rune::col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
+    Card::inset()
+        .frame_border(CardBorder::None)
+        .pad_style(CardPadding::Compact)
+        .no_gap()
         .child(viewport)
+        .build_for(dark)
 }
 
 pub(crate) fn code_body(body: El, wrap: bool) -> El {
-    use crate::layout::Layout;
-    rune::col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
+    use crate::card::{Card, CardBorder, CardPadding};
+    Card::inset()
+        .frame_border(CardBorder::None)
+        .pad_style(CardPadding::Compact)
+        .no_gap()
         .child(code_viewport(
             body,
             wrap,
             tokens(dark()).text(TextRole::Mono),
         ))
+        .build()
 }
 
 pub(crate) fn code_viewport(body: El, wrap: bool, font: rune::TextStyle) -> El {

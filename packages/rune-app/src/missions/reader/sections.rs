@@ -164,29 +164,6 @@ pub(super) fn local_section<S: 'static>(
     )
 }
 
-pub(super) fn local_section_body<S: 'static>(
-    panel: &Panel,
-    scoped: &Scoped<S>,
-    section_id: &str,
-    source: &str,
-    raw: bool,
-    can_copy: bool,
-) -> El {
-    local_section_inner(
-        panel,
-        scoped,
-        section_id,
-        None,
-        source,
-        if raw {
-            PageFormat::Json
-        } else {
-            PageFormat::Markdown
-        },
-        can_copy,
-    )
-}
-
 pub(super) fn local_plain_section_body<S: 'static>(
     panel: &Panel,
     scoped: &Scoped<S>,

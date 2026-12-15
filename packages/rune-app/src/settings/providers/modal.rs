@@ -155,13 +155,12 @@ pub(super) fn view<S: 'static>(
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| t("settings.providers.oauth.enterCode"));
         body = body.child(
-            col()
-                .full_width()
-                .pad(Space::Sm)
-                .inset_surface()
-                .role("status")
+            rune_theme_codenomad::card::Card::inset()
                 .key("provider-auth-oauth-instructions")
-                .child(text(instructions).wrap().text_role(TextRole::Small)),
+                .role("status")
+                .no_gap()
+                .child(text(instructions).wrap().text_role(TextRole::Small))
+                .build(),
         );
         if let Some(auth) = &flow.oauth
             && is_http_url(&auth.url)
@@ -213,13 +212,10 @@ pub(super) fn view<S: 'static>(
                 .map(|a| a.instructions.as_str())
                 .unwrap_or("")
         };
-        let mut wait_box = col()
-            .full_width()
-            .pad(Space::Sm)
-            .separate(Space::Xs)
-            .inset_surface()
-            .role("status")
+        let mut wait_box = rune_theme_codenomad::card::Card::inset()
             .key("provider-auth-waiting-card")
+            .role("status")
+            .separate(Space::Xs)
             .child(
                 layout::action_row()
                     .child(
@@ -232,7 +228,7 @@ pub(super) fn view<S: 'static>(
         if !wait_detail.is_empty() {
             wait_box = wait_box.child(text(wait_detail).wrap().text_role(TextRole::Small));
         }
-        body = body.child(wait_box);
+        body = body.child(wait_box.build());
         if let Some(auth) = &flow.oauth
             && is_http_url(&auth.url)
         {

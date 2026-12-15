@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::search::{Kind, Ranked};
 use rune::{Cx, El, Tx};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, git_panel,
+    TextRole, catalogue, git_panel,
     layout::{self, Layout},
     search_field::{FieldSize, SearchField},
     settings,
@@ -319,22 +319,25 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         }
         Some(Ranked::RestartRequired) => {
             frame = frame.child(
-                layout::action_row()
+                rune_theme_codenomad::card::Card::inset()
                     .key("history-search-restart-row")
-                    .inset_surface()
-                    .pad(Space::Sm)
+                    .no_gap()
                     .child(
-                        settings::stats::caption(t("history.rankedRestart"))
-                            .role("status")
-                            .key("history-search-restart")
-                            .remaining(),
+                        layout::action_row()
+                            .child(
+                                settings::stats::caption(t("history.rankedRestart"))
+                                    .role("status")
+                                    .key("history-search-restart")
+                                    .remaining(),
+                            )
+                            .child(button(
+                                s,
+                                "history-search-fresh",
+                                "history.searchFresh",
+                                |s, _| state(s).reset_for_new_search(),
+                            )),
                     )
-                    .child(button(
-                        s,
-                        "history-search-fresh",
-                        "history.searchFresh",
-                        |s, _| state(s).reset_for_new_search(),
-                    )),
+                    .build(),
             )
         }
         Some(Ranked::Ranked {
@@ -649,9 +652,6 @@ fn preview(
     )
     .key("history-search-open");
     search::preview(title, worktree, age, open, body.hover_scrollbar())
-        .inset_surface()
-        .pad(Space::Sm)
-        .separate(Space::Xs)
         .key("history-inter-session-preview")
 }
 

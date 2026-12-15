@@ -9,16 +9,12 @@ mod row;
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    Length,
-    layout::{self, Layout},
-    tokens,
-};
+use crate::{layout::Layout, tokens};
 use rune::{Color, El, TextStyle, text};
 
 pub use actions::{
     ROW_INLINE_ACTION_GLYPH, ROW_INLINE_ACTION_TARGET, RowActionReveal, RowActionTone, RowActions,
-    row_action, row_action_with_description, row_favorite, row_overflow_trigger,
+    row_action, row_favorite, row_overflow_trigger,
 };
 pub use row::{ListRow, selectable_row_shell};
 
@@ -30,9 +26,7 @@ pub const TOUCH_ROW_MIN_HEIGHT: f32 = 52.0;
 pub enum RowRole {
     TreeItem,
     Option,
-    OptionChecked,
     Button,
-    ListItem,
 }
 
 impl RowRole {
@@ -40,9 +34,7 @@ impl RowRole {
         match self {
             Self::TreeItem => el.role("treeitem").focus_selected(selected),
             Self::Option => el.role("option").focus_selected(selected),
-            Self::OptionChecked => el.role("option").checked(selected),
             Self::Button => el.role("button"),
-            Self::ListItem => el.role("listitem"),
         }
     }
 }
@@ -203,7 +195,6 @@ pub enum RowDivider {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowActivation {
     Enter,
-    EnterOrSpace,
     None,
 }
 
@@ -247,16 +238,4 @@ pub fn row_title(label: &str, style: TextStyle, color: Color) -> El {
 /// Standard truncated single-line literal metadata (paths, URLs, IDs) in LTR direction.
 pub fn row_literal(label: &str, style: TextStyle, color: Color) -> El {
     row_title(label, style, color).literal_direction()
-}
-
-/// Touch-aware comfortable row height (`TouchTarget` when touch controls are enabled,
-/// otherwise `DESKTOP_ROW_MIN_HEIGHT`).
-pub fn row_min_height(comfortable: bool) -> f32 {
-    if comfortable {
-        TOUCH_ROW_MIN_HEIGHT
-    } else if layout::touch_controls() {
-        tokens(layout::dark()).length(Length::TouchTarget).px()
-    } else {
-        DESKTOP_ROW_MIN_HEIGHT
-    }
 }

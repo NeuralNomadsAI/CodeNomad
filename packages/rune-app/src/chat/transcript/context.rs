@@ -5,7 +5,7 @@ use crate::{
     strings::t,
 };
 use rune::{El, col, text};
-use rune_theme_codenomad::{Space, TextRole, layout::Layout};
+use rune_theme_codenomad::{TextRole, layout::Layout};
 
 // Same context key as history-4. Its rail attaches to this card, not its body.
 pub(super) fn view(s: &State, message: &Message) -> Option<El> {
@@ -77,16 +77,15 @@ pub(super) fn view(s: &State, message: &Message) -> Option<El> {
             body,
         )
     } else {
-        col()
+        rune_theme_codenomad::card::Card::inset()
             .key(key.clone())
-            .full_width()
-            .pad(Space::Sm)
-            .inset_surface()
+            .no_gap()
             .child(text(heading).text_role(TextRole::Label))
-            .children((expanded && !message.body.is_empty()).then(|| {
+            .maybe_child((expanded && !message.body.is_empty()).then(|| {
                 let content = format!("{key}-content");
                 document::prose(s, &message.id, content, &message.body, false)
             }))
+            .build()
     };
     let marker = crate::timeline::demanded(s)
         .then(|| {

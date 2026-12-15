@@ -94,28 +94,29 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
                     hidden,
                 );
                 group = group.child(
-                    layout::action_row()
+                    rune_theme_codenomad::card::Card::inset()
                         .key(format!("git-hidden-{}", section.key()))
-                        .pad(Space::Sm)
-                        .inset_surface()
-                        .child(theme::count(label))
+                        .no_gap()
                         .child(
-                            button(
-                                s,
-                                numbered(
-                                    "instanceShell.gitChanges.hiddenRows.show",
-                                    hidden.min(changes::ROW_LIMIT),
-                                ),
-                                Neutral,
-                                false,
-                                move |ui, tx| {
-                                    if let Some(first) = ui.changes.show_more(section) {
-                                        tx.focus(first.key(), tx.focus_visible());
-                                    }
-                                },
-                            )
-                            .key(format!("git-reveal-{}", section.key())),
-                        ),
+                            layout::action_row().child(theme::count(label)).child(
+                                button(
+                                    s,
+                                    numbered(
+                                        "instanceShell.gitChanges.hiddenRows.show",
+                                        hidden.min(changes::ROW_LIMIT),
+                                    ),
+                                    Neutral,
+                                    false,
+                                    move |ui, tx| {
+                                        if let Some(first) = ui.changes.show_more(section) {
+                                            tx.focus(first.key(), tx.focus_visible());
+                                        }
+                                    },
+                                )
+                                .key(format!("git-reveal-{}", section.key())),
+                            ),
+                        )
+                        .build(),
                 );
             }
         }

@@ -56,14 +56,13 @@ struct OverlaySpec {
 
 /// Shared trailing action strip for selectable list rows.
 ///
-/// Pairs with an enclosing `.hover_group()` row (`ListRow` or `selectable_row_shell`) so actions
+/// Pairs with an enclosing `.hover_group()` row (`selectable_row_shell`) so actions
 /// reveal consistently on pointer hover and keyboard focus-within while staying visible at rest
 /// for touch layouts, active states, and open overflow menus.
 pub struct RowActions {
     key: Option<String>,
     reveal: RowActionReveal,
     gap: Option<f32>,
-    pl: Option<f32>,
     pr: Option<f32>,
     overlay: Option<OverlaySpec>,
     children: Vec<El>,
@@ -75,7 +74,6 @@ impl RowActions {
             key: None,
             reveal,
             gap: None,
-            pl: None,
             pr: None,
             overlay: None,
             children: Vec::new(),
@@ -89,11 +87,6 @@ impl RowActions {
 
     pub fn gap(mut self, gap: f32) -> Self {
         self.gap = Some(gap);
-        self
-    }
-
-    pub fn pl(mut self, pl: f32) -> Self {
-        self.pl = Some(pl);
         self
     }
 
@@ -136,7 +129,7 @@ impl RowActions {
             let mut strip = row()
                 .h_full()
                 .items_center()
-                .pl(self.pl.unwrap_or_else(|| t.space(Space::Xs).px()))
+                .pl(t.space(Space::Xs).px())
                 .gap(gap)
                 .fill(spec.strip_fill)
                 .children(self.children);
@@ -164,9 +157,6 @@ impl RowActions {
         if let Some(key) = self.key {
             strip = strip.key(key);
         }
-        if let Some(pl) = self.pl {
-            strip = strip.pl(pl);
-        }
         if let Some(pr) = self.pr {
             strip = strip.pr(pr);
         }
@@ -185,27 +175,10 @@ pub fn row_action<S: 'static>(
     tone: RowActionTone,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    row_action_with_description(key, glyph, label, None, disabled, tone, activate)
-}
-
-/// Inline row icon action with an optional accessible description (e.g. why a disabled action is
-/// currently unavailable).
-pub fn row_action_with_description<S: 'static>(
-    key: &str,
-    glyph: &'static Icon,
-    label: &str,
-    description: Option<&str>,
-    disabled: bool,
-    tone: RowActionTone,
-    activate: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let mut button = match tone {
+    let button = match tone {
         RowActionTone::Default => IconButton::action(glyph, label),
         RowActionTone::Danger => IconButton::danger(glyph, label),
     };
-    if let Some(desc) = description {
-        button = button.description(desc);
-    }
     build_row_inline(button, key, disabled, activate)
 }
 
