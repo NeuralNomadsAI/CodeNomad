@@ -2,7 +2,10 @@
 //! `UnifiedPicker` and `dropdown.css`.
 use crate::{
     Space, TextRole, layout,
-    select::{anchor_overlay, option_row_colors, overlay_surface},
+    popup_list::{
+        self, mount_anchored_picker, option_row_colors, overlay_listbox, picker_badge,
+        picker_option_a11y,
+    },
     tokens,
 };
 use rune::{El, Icon, ScrollSource, TextStyle, Tx, col, el, row, text};
@@ -82,7 +85,7 @@ pub enum RowKind {
 
 /// Section header inside the full-width prompt picker (`COMMANDS`, `FILES`, `AGENTS`, `SKILLS`).
 pub fn section_heading(key: String, title: &str, top_border: bool) -> El {
-    crate::select::section_heading(key, title, top_border, true)
+    popup_list::section_heading(key, title, top_border, true)
 }
 
 /// Compact single-line row or an expanded row for entries with secondary text.
@@ -130,7 +133,7 @@ pub fn picker_row<S: 'static>(
                 .a11y_hidden(),
         );
     if let Some(badge_text) = badge {
-        heading = heading.child(super::model_picker::picker_badge(badge_text, dark));
+        heading = heading.child(picker_badge(badge_text, dark));
     }
 
     let mut body = col()
@@ -157,7 +160,15 @@ pub fn picker_row<S: 'static>(
         RowKind::File | RowKind::Folder => secondary.filter(|s| !accessible_label.starts_with(s)),
         _ => secondary,
     };
-    let row = super::model_picker::picker_option(accessible_label, badge, description);
+    let row = picker_option_a11y(
+        row(),
+        accessible_label,
+        badge,
+        description,
+        selected,
+        false,
+        None,
+    );
     let (row, icon_height, icon_top) = if secondary.is_some() {
         (
             row.min_h(DESCRIBED_ROW_MIN_HEIGHT)
@@ -176,7 +187,6 @@ pub fn picker_row<S: 'static>(
         .min_w(0.0)
         .px(t.space(Space::Md).px())
         .gap(t.space(Space::Sm).px())
-        .focus_selected(selected)
         .fill(bg)
         .cursor(rune::Cursor::Pointer)
         .preserve_focus_on_press(true)
@@ -198,7 +208,7 @@ pub fn picker_row<S: 'static>(
 
 /// Empty/loading/error state shown when no entries match.
 pub fn empty_row(message: &str) -> El {
-    crate::select::empty_row("prompt-picker-empty", message, true)
+    popup_list::empty_row("prompt-picker-empty", message, true)
 }
 
 /// Full composer-width floating panel anchored directly above the composer.
@@ -263,7 +273,7 @@ pub fn popover<S: 'static>(
     };
     let resolved_width = width.max(280.0_f32.min(max_width)).min(max_width);
 
-    let surface = overlay_surface(key, title)
+    let surface = overlay_listbox(key, title)
         .w(resolved_width)
         .max_w(max_width)
         .preserve_focus_on_press(true)
@@ -271,14 +281,15 @@ pub fn popover<S: 'static>(
         .child(header)
         .child(scroll);
 
-    layer.push(anchor_overlay(
+    mount_anchored_picker(
         surface,
         anchor,
         Placement::TopStart,
         t.popover_gap(),
         None,
         false,
-    ));
+        layer,
+    );
 }
 
 #[test]

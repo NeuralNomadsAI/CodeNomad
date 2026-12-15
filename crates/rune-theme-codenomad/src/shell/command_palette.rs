@@ -6,7 +6,7 @@ use crate::{
     search_field::SearchField,
     tokens,
 };
-use rune::{El, KeyEvent, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{El, KeyEvent, ScrollSpec, Tx, col, row, text};
 
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
@@ -108,18 +108,14 @@ pub fn modal<S: 'static>(
 pub fn list(title: &str, viewport_height: f32, rows: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
     let (_, max_height) = modal_vertical_bounds(viewport_height, t.space(Space::Lg).px());
-    col()
-        .key(LIST)
-        .role("listbox")
-        .label(title)
-        .full_width()
-        .max_h(max_height)
-        .py(t.space(Space::Sm).px())
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(rows)
-        .hover_scrollbar()
+    crate::popup_list::scrollable_listbox(
+        LIST,
+        title,
+        max_height,
+        Some(t.space(Space::Sm).px()),
+        true,
+        rows,
+    )
 }
 
 pub fn category_heading(label: &str) -> El {
@@ -146,7 +142,6 @@ pub fn command_row<S: 'static>(
     on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
     let accessible = match (description, shortcut) {
         (Some(desc), Some(binding)) if !desc.is_empty() && !binding.is_empty() => {
             format!("{label} · {desc} ({binding})")
@@ -155,49 +150,23 @@ pub fn command_row<S: 'static>(
         (_, Some(binding)) if !binding.is_empty() => format!("{label} ({binding})"),
         _ => label.to_owned(),
     };
-    let label_style = TextStyle {
-        weight: t.number("font-weight-medium").px(),
-        ..t.text(TextRole::Label)
-    };
-    let mut details = col().grow(1.0).min_w(0.0).gap(2.0).child(
-        text(label)
-            .font(label_style)
-            .color(t.color(if disabled {
-                "text-muted"
-            } else {
-                "text-primary"
-            }))
-            .truncate()
-            .a11y_hidden(),
-    );
-    if let Some(desc) = description.filter(|desc| !desc.is_empty()) {
-        details = details.child(
-            text(desc)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap()
-                .a11y_hidden(),
-        );
-    }
     let help = match shortcut.filter(|s| !s.is_empty()) {
         Some(binding) => format!("{label} ({binding})"),
         None => label.to_owned(),
     };
-    crate::list_row::ListRow::option(accessible, selected)
-        .key(key)
-        .help(help)
-        .selection(crate::list_row::RowSelection::Palette)
-        .focus_ring(crate::list_row::RowFocusRing::None)
-        .activation(crate::list_row::RowActivation::None)
-        .focusable(false)
-        .padding(t.space(Space::Md).px(), t.space(Space::Sm).px())
-        .gap(t.space(Space::Sm).px())
-        .disabled(disabled)
-        .disabled_opacity(0.5)
-        .child(details)
-        .on_hover_change(on_hover)
-        .on_press_tx(on_press)
-        .build()
+    crate::popup_list::palette_option_row(
+        key,
+        None,
+        label,
+        description,
+        accessible,
+        help,
+        false,
+        selected,
+        disabled,
+        on_hover,
+        on_press,
+    )
 }
 
 pub const PRUNE_DIALOG: &str = "command-palette-prune-dialog";

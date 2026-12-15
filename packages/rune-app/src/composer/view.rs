@@ -824,6 +824,12 @@ fn editor(
         )
         .key("composer");
     }
+    if !s.composer.shell_mode
+        && s.composer.picker.open()
+        && s.composer.picker.selected < s.composer.picker.entries.len()
+    {
+        input = input.active_descendant(item_key(s.composer.picker.selected));
+    }
     let scope = s.input_scope.clone();
     let key_scope = scope.clone();
     let paste_scope = scope.clone();

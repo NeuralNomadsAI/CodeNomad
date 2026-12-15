@@ -4,9 +4,11 @@ use crate::{
     icon_button::{ButtonIntent, IconButton as ThemeIconButton},
     kit,
     layout::{self, Layout, dark},
-    select::{
-        self, DISABLED_OPTION_OPACITY, Select, anchor_overlay, option_row_colors, overlay_surface,
+    popup_list::{
+        DISABLED_OPTION_OPACITY, mount_anchored_picker, option_a11y, option_row_colors,
+        overlay_listbox,
     },
+    select::{self, Select},
     tokens,
 };
 pub use rune::Icon as Glyph;
@@ -355,37 +357,41 @@ pub fn session_worktree_bar<S: 'static>(
         let path_style = style.clone().mono();
         let on_create = Rc::new(on_create);
         let create_click = on_create.clone();
-        let mut create_row = col()
-            .key(crate::composer::WORKTREE_CREATE)
-            .w_full()
-            .min_w(0.0)
-            .px(t.space(Space::Sm).px())
-            .py(t.space(Space::Xs).px())
-            .gap(t.space(Space::Xxs).px())
-            .role("option")
-            .label(props.create_label)
-            .help(props.create_description)
-            .disabled(props.create_disabled)
-            .focusable(!props.create_disabled)
-            .focus_ring(1.0, -1.0, k.c.border_focus)
-            .child(
-                text(props.create_label)
-                    .font(style.clone())
-                    .color(t.color(if props.create_disabled {
-                        "text-muted"
-                    } else {
-                        "text-primary"
-                    }))
-                    .truncate()
-                    .a11y_hidden(),
-            )
-            .child(
-                text(props.create_description)
-                    .font(style.clone())
-                    .color(t.color("text-muted"))
-                    .truncate()
-                    .a11y_hidden(),
-            );
+        let mut create_row = option_a11y(
+            col()
+                .key(crate::composer::WORKTREE_CREATE)
+                .w_full()
+                .min_w(0.0)
+                .px(t.space(Space::Sm).px())
+                .py(t.space(Space::Xs).px())
+                .gap(t.space(Space::Xxs).px())
+                .focusable(!props.create_disabled)
+                .focus_ring(1.0, -1.0, k.c.border_focus)
+                .child(
+                    text(props.create_label)
+                        .font(style.clone())
+                        .color(t.color(if props.create_disabled {
+                            "text-muted"
+                        } else {
+                            "text-primary"
+                        }))
+                        .truncate()
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(props.create_description)
+                        .font(style.clone())
+                        .color(t.color("text-muted"))
+                        .truncate()
+                        .a11y_hidden(),
+                ),
+            props.create_label,
+            None,
+            Some(props.create_description),
+            false,
+            props.create_disabled,
+            None,
+        );
         if props.create_disabled {
             create_row = create_row.opacity(DISABLED_OPTION_OPACITY);
         } else {
@@ -418,10 +424,6 @@ pub fn session_worktree_bar<S: 'static>(
                 .min_w(0.0)
                 .justify_center()
                 .gap(4.0)
-                .role("option")
-                .label(entry.label)
-                .focus_selected(entry.selected)
-                .disabled(!entry.selectable)
                 .focusable(entry.selectable)
                 .focus_ring(1.0, -1.0, k.c.border_focus)
                 .child(
@@ -446,9 +448,16 @@ pub fn session_worktree_bar<S: 'static>(
                         .a11y_hidden(),
                 );
             }
-            if !entry.directory.is_empty() {
-                label_col = label_col.help(entry.directory);
-            }
+            let help = (!entry.directory.is_empty()).then_some(entry.directory);
+            let mut label_col = option_a11y(
+                label_col,
+                entry.label,
+                None,
+                help,
+                entry.selected,
+                !entry.selectable,
+                Some((idx, entry_count)),
+            );
             if entry.selectable {
                 label_col = label_col
                     .cursor(rune::Cursor::Pointer)
@@ -551,7 +560,7 @@ pub fn session_worktree_bar<S: 'static>(
             520.0
         };
         let min_width = max_width.min(440.0);
-        let surface = overlay_surface(crate::composer::WORKTREE_MENU, menu_label)
+        let surface = overlay_listbox(crate::composer::WORKTREE_MENU, menu_label)
             .focus_group()
             .focusable(true)
             .tab_index(-1)
@@ -563,14 +572,15 @@ pub fn session_worktree_bar<S: 'static>(
             .child(create_row)
             .child(crate::primitives::horizontal_divider())
             .child(list.hover_scrollbar());
-        overlays.push(anchor_overlay(
+        mount_anchored_picker(
             surface,
             crate::composer::WORKTREE_TRIGGER,
             rune_kit::Placement::TopStart,
             crate::tokens::POPOVER_ATTACHED_GAP,
             None,
             true,
-        ));
+            overlays,
+        );
     }
 
     Some(trigger)
