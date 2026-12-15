@@ -1,13 +1,19 @@
 //! Explicit navigation on the same generation-fenced reader lane.
-use super::*;
+use super::{
+    Lane, Reader, Turn, dedup,
+    events::reader_event,
+    fence::{Fence, PageFailure, read_fenced},
+};
+use crate::{
+    Receiver, history,
+    recovery::authentication::expire_reading,
+    runtime::Instant,
+    transport::{Event, HistoryEdge},
+};
+use serde_json::Value;
+use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
 impl Reader {
-    fn needs_settlement(&self) -> bool {
-        self.execution_settlement > 0
-            || !self.owed_tools.is_empty()
-            || !self.owed_synthetics.is_empty()
-    }
-
     pub(in crate::recovery) async fn page(
         &mut self,
         lane: &Lane<'_>,
@@ -107,21 +113,16 @@ impl Reader {
                             self.owed.retain(|(id, _)| self.known.contains(id));
                             if let Some(raw_rows) = raw_rows.as_deref() {
                                 self.owed_tools.retain(|(id, call), _| {
-                                    self.known.contains(id) && !tool_settled(raw_rows, id, call)
+                                    self.known.contains(id)
+                                        && !dedup::tool_settled(raw_rows, id, call)
                                 });
                                 self.frozen_tools.retain(|(id, call), _| {
-                                    self.known.contains(id) && !tool_settled(raw_rows, id, call)
+                                    self.known.contains(id)
+                                        && !dedup::tool_settled(raw_rows, id, call)
                                 });
                             }
-                            let mut removed = Vec::new();
-                            self.inbox.retain(|item| {
-                                if self.known.contains(&item.id) {
-                                    removed.push(item.id.clone());
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
+                            let removed =
+                                dedup::drain_resident_inbox_overlaps(&mut self.inbox, &self.known);
                             if !removed.is_empty() {
                                 self.schedule_inbox_sync(Duration::from_millis(100));
                                 for id in removed {
@@ -223,20 +224,12 @@ impl Reader {
                 self.replace_resident(page.rows);
                 self.owed.retain(|(id, _)| self.known.contains(id));
                 self.owed_tools.retain(|(id, call), _| {
-                    self.known.contains(id) && !tool_settled(&raw_rows, id, call)
+                    self.known.contains(id) && !dedup::tool_settled(&raw_rows, id, call)
                 });
                 self.frozen_tools.retain(|(id, call), _| {
-                    self.known.contains(id) && !tool_settled(&raw_rows, id, call)
+                    self.known.contains(id) && !dedup::tool_settled(&raw_rows, id, call)
                 });
-                let mut removed = Vec::new();
-                self.inbox.retain(|item| {
-                    if self.known.contains(&item.id) {
-                        removed.push(item.id.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
+                let removed = dedup::drain_resident_inbox_overlaps(&mut self.inbox, &self.known);
                 if !removed.is_empty() {
                     self.schedule_inbox_sync(std::time::Duration::from_millis(100));
                     for id in removed {
@@ -302,8 +295,10 @@ fn a_neighbor_repeating_its_requested_cursor_is_not_admitted() {
 #[cfg(test)]
 #[test]
 fn endpoint_demands_keep_pending_execution_settlement_and_the_oldest_target() {
+    use super::ReadingLane;
+    use crate::recovery::demand;
     let mut reader = Reader::new();
-    let (request, demand) = crate::recovery::demand::open();
+    let (request, demand) = demand::open();
     let lane = ReadingLane {
         demand,
         events: crate::bounded(1).0,
@@ -333,6 +328,8 @@ fn endpoint_demands_keep_pending_execution_settlement_and_the_oldest_target() {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn dirty_live_window_accepts_a_disjoint_oldest_page_but_not_its_neighbor_cursor() {
+    use crate::{Wake, stream};
+    use std::sync::Arc;
     let target = serde_json::json!({"kind":"oldest"});
     crate::timeline::tests::http_probe(
         vec![(
