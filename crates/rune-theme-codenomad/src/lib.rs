@@ -69,7 +69,7 @@ pub mod web_preview;
 pub mod window_control;
 pub mod window_frame;
 pub mod workspace_tree;
-pub use kit::{KitRef, field_kit, kit};
+pub(crate) use kit::{KitRef, field_kit, kit};
 use rune::Theme;
 use serde_json::Value;
 use std::{ops::Deref, rc::Rc, sync::OnceLock};

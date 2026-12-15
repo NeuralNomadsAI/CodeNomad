@@ -2185,12 +2185,10 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
 
     let owner = rt.state.git.owner.as_ref().unwrap();
     assert_eq!(owner.changes.action_rows(Section::Unstaged).len(), 3);
-    let bulk = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("git-bulk-unstaged"))
-        .expect("bulk stage button");
-    assert!(bulk.text.is_none() || bulk.rect[2] > 0.0);
+    assert!(
+        rt.find("git-bulk-unstaged").is_some(),
+        "bulk stage button must mount for multi-row selection"
+    );
 
     // Pressing Escape on the Changes panel clears bulk selection back to the single current row.
     let esc = KeyEvent {
