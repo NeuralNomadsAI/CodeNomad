@@ -1,12 +1,10 @@
 use super::super::{
-    Catalogue, CatalogueRead, Physical, PrefetchedLocation, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT,
-    ScanContext, catalogue_in_at_timed_with_prefetch, inventory_read, precheck_root, probe_root_checkout_with_pre,
-    start_prefetched_location,
-    timing::{Phase, SLOW_SCAN_WARN, ScanPhases},
+    Catalogue, Physical, ROOT_REGISTRATION_MISSING, ScanContext, inventory_read, timing::SLOW_SCAN_WARN,
 };
+use super::http_scan::{HttpScanOutcome, run_http_scan};
 use super::{
-    AuthorityObservation, CachedError, CachedHttp, HttpEntry, HttpFlight, HttpFlightResult, HttpKey, HttpLane,
-    HttpRead, HttpSnapshot, MAX_AGE, ReadMode, RefreshFlight, next_observation,
+    AuthorityObservation, CachedError, CachedHttp, CachedRootProof, HttpEntry, HttpFlight, HttpFlightResult, HttpKey,
+    HttpLane, HttpRead, HttpScanSuccess, HttpSnapshot, MAX_AGE, ReadMode, RefreshFlight,
 };
 use crate::{App, Error, Shared, Workspace, error};
 use axum::{Json, http::StatusCode as Status};
@@ -16,11 +14,6 @@ use std::{sync::Arc, time::Instant};
 use uuid::Uuid;
 
 const RESTART_LIMIT: usize = 3;
-
-type HttpScanOutcome = Result<
-    (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, u64, Option<bool>),
-    (Error, Option<Arc<crate::opencode::Endpoint>>, u64),
->;
 
 fn from_error(err: Error, recorded: bool) -> CachedError {
     (err.0, err.1.0, recorded)
@@ -65,260 +58,6 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-async fn run_http_scan(
-    ctx: &ScanContext,
-    w: &Workspace,
-    pinned_endpoint: Option<&Arc<crate::opencode::Endpoint>>,
-    lane: HttpLane,
-    prechecked_local: Option<&Arc<Physical>>,
-) -> HttpScanOutcome {
-    let started = Instant::now();
-    let read = if lane == HttpLane::Registered { CatalogueRead::Registered } else { CatalogueRead::Refresh };
-    let source = if lane == HttpLane::Registered { "http-registered" } else { "http-discovery" };
-    let mut phases = ScanPhases::new(source, read.label(), w.id);
-    let out = crate::git::with_timing(
-        phases.git.clone(),
-        Box::pin(async {
-            let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
-            let root_observation = next_observation();
-            let mut prechecked = None;
-            if let Some(local) = prechecked_local {
-                phases.enter(Phase::ProbeRoot);
-                let local_check = Arc::clone(local);
-                let opened = w.path.clone();
-                let still_live =
-                    tokio::time::timeout_at(deadline, inventory_read(move || local_check.live_for(&opened)))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or(false);
-                phases.leave();
-                if still_live {
-                    prechecked = Some(Ok(RootCheckout::Git(Ok(Box::new((**local).clone())))));
-                }
-            }
-            let (probed, pre_acquired, prefetched_location) = if let Some(res) = prechecked {
-                (Ok(res), None, None)
-            } else {
-                phases.enter(Phase::ProbeRoot);
-                let pre = match tokio::time::timeout_at(deadline, precheck_root(w)).await {
-                    Ok(Ok(pre)) => pre,
-                    Ok(Err(err)) => {
-                        phases.leave();
-                        return Err((err, None, 0));
-                    }
-                    Err(_) => {
-                        phases.leave();
-                        phases.timed_out = true;
-                        return Err((crate::opencode::upstream_error(), None, 0));
-                    }
-                };
-                if let Some(ep) = pinned_endpoint
-                    && pre.is_some()
-                    && ctx.native().current(ep)
-                    && let Some(mut loc_fut) = start_prefetched_location(ctx, w, ep, deadline, &phases)
-                {
-                    let mut probe_fut =
-                        Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout_with_pre(w, pre)));
-                    enum Stage<P, L> {
-                        Probed(P),
-                        Located(L),
-                    }
-                    let stage = tokio::select! {
-                        biased;
-                        probed = &mut probe_fut => Stage::Probed(probed),
-                        loc = &mut loc_fut => Stage::Located(loc),
-                    };
-                    let (probed, loc_res) = match stage {
-                        Stage::Probed(probed) => (probed, None),
-                        Stage::Located(loc) => (probe_fut.await, Some(loc)),
-                    };
-                    phases.leave();
-                    let prefetched = if matches!(probed, Ok(Ok(RootCheckout::Git(Ok(_))))) && ctx.native().current(ep) {
-                        Some(match loc_res {
-                            Some(res) => PrefetchedLocation::Done(res),
-                            None => PrefetchedLocation::InFlight(loc_fut),
-                        })
-                    } else {
-                        None
-                    };
-                    (probed, None, prefetched)
-                } else if pinned_endpoint.is_none()
-                    && ctx.native().endpoint().is_some_and(|ep| ctx.native().current(&ep))
-                {
-                    let can_prefetch_location = pre.is_some();
-                    let mut probe_fut =
-                        Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout_with_pre(w, pre)));
-                    let mut acquire_fut = Box::pin(ctx.native().acquire(deadline));
-                    enum Stage1<P, A> {
-                        Probed(P),
-                        Acquired(A),
-                    }
-                    let stage1 = tokio::select! {
-                        biased;
-                        probed = &mut probe_fut => Stage1::Probed(probed),
-                        acquired = &mut acquire_fut => Stage1::Acquired(acquired),
-                    };
-                    match stage1 {
-                        Stage1::Probed(probed) => {
-                            phases.leave();
-                            let pre_acquired = match &probed {
-                                Ok(Ok(RootCheckout::Git(Ok(_)))) => {
-                                    phases.enter(Phase::Acquire);
-                                    let res = acquire_fut.await;
-                                    phases.leave();
-                                    Some(res)
-                                }
-                                _ => None,
-                            };
-                            (probed, pre_acquired, None)
-                        }
-                        Stage1::Acquired(Ok(ep)) => {
-                            let spec_loc = if can_prefetch_location && ctx.native().current(&ep) {
-                                start_prefetched_location(ctx, w, &ep, deadline, &phases)
-                            } else {
-                                None
-                            };
-                            if let Some(mut loc_fut) = spec_loc {
-                                enum Stage2<P, L> {
-                                    Probed(P),
-                                    Located(L),
-                                }
-                                let stage2 = tokio::select! {
-                                    biased;
-                                    probed = &mut probe_fut => Stage2::Probed(probed),
-                                    loc = &mut loc_fut => Stage2::Located(loc),
-                                };
-                                let (probed, loc_res) = match stage2 {
-                                    Stage2::Probed(probed) => (probed, None),
-                                    Stage2::Located(loc) => (probe_fut.await, Some(loc)),
-                                };
-                                phases.leave();
-                                let keep =
-                                    matches!(probed, Ok(Ok(RootCheckout::Git(Ok(_))))) && ctx.native().current(&ep);
-                                let prefetched = if keep {
-                                    Some(match loc_res {
-                                        Some(res) => PrefetchedLocation::Done(res),
-                                        None => PrefetchedLocation::InFlight(loc_fut),
-                                    })
-                                } else {
-                                    None
-                                };
-                                let pre_acquired = if keep { Some(Ok(ep)) } else { None };
-                                (probed, pre_acquired, prefetched)
-                            } else {
-                                let probed = probe_fut.await;
-                                phases.leave();
-                                let pre_acquired = match &probed {
-                                    Ok(Ok(RootCheckout::Git(Ok(_)))) if ctx.native().current(&ep) => Some(Ok(ep)),
-                                    _ => None,
-                                };
-                                (probed, pre_acquired, None)
-                            }
-                        }
-                        Stage1::Acquired(Err(err)) => {
-                            let probed = probe_fut.await;
-                            phases.leave();
-                            let pre_acquired = match &probed {
-                                Ok(Ok(RootCheckout::Git(Ok(_)))) => Some(Err(err)),
-                                _ => None,
-                            };
-                            (probed, pre_acquired, None)
-                        }
-                    }
-                } else {
-                    let probed =
-                        tokio::time::timeout_at(deadline, Box::pin(probe_root_checkout_with_pre(w, pre))).await;
-                    phases.leave();
-                    (probed, None, None)
-                }
-            };
-            let probed = match probed {
-                Ok(res) => res,
-                Err(_) => {
-                    phases.timed_out = true;
-                    return Err((crate::opencode::upstream_error(), None, 0));
-                }
-            };
-            match probed {
-                Err(err) => Err((err, None, 0)),
-                Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
-                    Err((crate::opencode::upstream_error(), None, 0))
-                }
-                Ok(RootCheckout::NonGit) => Ok((HttpSnapshot::NonGit, None, root_observation, 0, Some(true))),
-                Ok(RootCheckout::FallbackNonGit) => Ok((HttpSnapshot::NonGit, None, root_observation, 0, None)),
-                Ok(RootCheckout::MissingGit) => Ok((HttpSnapshot::MissingGit, None, root_observation, 0, Some(false))),
-                Ok(RootCheckout::Git(Err(err))) => Err((err, None, 0)),
-                Ok(RootCheckout::Git(Ok(local))) => {
-                    let endpoint = match pinned_endpoint {
-                        Some(ep) => {
-                            if !ctx.native().current(ep) {
-                                return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep)), 0));
-                            }
-                            Arc::clone(ep)
-                        }
-                        None => {
-                            let acquired = match pre_acquired {
-                                Some(res) => res,
-                                None => {
-                                    phases.enter(Phase::Acquire);
-                                    let res = ctx.native().acquire(deadline).await;
-                                    phases.leave();
-                                    res
-                                }
-                            };
-                            match acquired {
-                                Ok(ep) => ep,
-                                Err(_) => return Err((crate::opencode::upstream_error(), None, 0)),
-                            }
-                        }
-                    };
-                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if remaining.is_zero() {
-                        phases.timed_out = true;
-                        return Err((crate::opencode::upstream_error(), Some(endpoint), 0));
-                    }
-                    match Box::pin(catalogue_in_at_timed_with_prefetch(
-                        ctx,
-                        w,
-                        read,
-                        true,
-                        Some(&endpoint),
-                        remaining,
-                        Some(*local),
-                        prefetched_location,
-                        &mut phases,
-                    ))
-                    .await
-                    {
-                        Ok(cat) => {
-                            let observation = cat.observation;
-                            Ok((
-                                HttpSnapshot::Git(Arc::new(cat)),
-                                Some(endpoint),
-                                observation,
-                                ctx.observed_epoch(),
-                                Some(true),
-                            ))
-                        }
-                        Err(err) => Err((err, Some(endpoint), ctx.observed_epoch())),
-                    }
-                }
-            }
-        }),
-    )
-    .await;
-    phases.finish(if out.is_ok() {
-        "ok"
-    } else if phases.timed_out {
-        "timeout"
-    } else {
-        "err"
-    });
-    crate::bench::trace_elapsed("http-worktree-inventory", started);
-    out
-}
-
 fn finish_http_scan(
     app: &App,
     w: &Workspace,
@@ -328,9 +67,9 @@ fn finish_http_scan(
     scan_ceiling: Option<std::ffi::OsString>,
     outcome: HttpScanOutcome,
 ) -> HttpFlightResult {
-    let outcome = outcome.map(|(snapshot, endpoint, observation, observed_epoch, git_probed)| {
-        let fingerprint = snapshot.authority_fingerprint();
-        (snapshot, endpoint, observation, observed_epoch, fingerprint, git_probed)
+    let outcome = outcome.map(|success| {
+        let fingerprint = success.snapshot.authority_fingerprint();
+        (success, fingerprint)
     });
     // Keep `workspaces` (`app.inner`) locked through `app.emit` (after dropping `cache`), matching
     // `App::remove` so `workspace.worktreesChanged` can never be emitted after `workspace.stopped`.
@@ -344,7 +83,10 @@ fn finish_http_scan(
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
     let (result, emit_changed, notify_authority) = match outcome {
-        Ok((snapshot, endpoint, observation, observed_epoch, fingerprint, git_probed)) => {
+        Ok((
+            HttpScanSuccess { snapshot, endpoint, observation, observed_epoch, git_probed, root_proof },
+            fingerprint,
+        )) => {
             let effective_epoch = observed_epoch.max(epoch);
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
             let latest = cache.http_authority.get(&w.id).and_then(|authority| authority.latest.as_ref());
@@ -398,7 +140,10 @@ fn finish_http_scan(
                     entry.retry_at = None;
                     entry.require_validation = false;
                     entry.refreshed_on_miss = refreshed_on_miss;
-                    entry.ceiling = (std::env::var_os("GIT_CEILING_DIRECTORIES") == scan_ceiling).then_some(scan_ceiling);
+                    let ceiling_stable = std::env::var_os("GIT_CEILING_DIRECTORIES") == scan_ceiling;
+                    entry.ceiling = ceiling_stable.then_some(scan_ceiling.clone());
+                    entry.root_proof =
+                        ceiling_stable.then_some(root_proof).flatten().filter(|p| p.env_matches(&scan_ceiling));
                     entry.value = Some(snapshot.clone());
                     entry.endpoint = endpoint.clone();
                     entry.loading = None;
@@ -483,6 +228,8 @@ pub(in crate::worktrees) async fn http_list(
                             e.pending_refreshed_on_miss = false;
                             e.loading = Some(HttpFlight { id: flight_id, epoch, read });
                         }
+                        let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
+                        let cached_proof = cache.reusable_root_proof(key, &scan_ceiling);
                         let (shared, w_owned) = (app.clone(), w.clone());
                         #[cfg(test)]
                         let capture = crate::diagnostics::test_capture_current();
@@ -491,8 +238,7 @@ pub(in crate::worktrees) async fn http_list(
                                 let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
                                 let ctx = ScanContext::from_app(&shared, w_owned.id)
                                     .with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
-                                let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
-                                let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None).await;
+                                let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None, cached_proof).await;
                                 guard.committed = true;
                                 let res =
                                     finish_http_scan(&shared, &w_owned, key, flight_id, epoch, scan_ceiling, outcome);
@@ -606,7 +352,13 @@ async fn http_read_core(
             VerifyRoot(CachedHttp),
             WaitPrevious(HttpRead),
             Join(u64, HttpRead),
-            RunInline { flight_id: Uuid, epoch: u64, done: tokio::sync::oneshot::Sender<HttpFlightResult> },
+            RunInline {
+                flight_id: Uuid,
+                epoch: u64,
+                done: tokio::sync::oneshot::Sender<HttpFlightResult>,
+                scan_ceiling: Option<std::ffi::OsString>,
+                cached_proof: Option<CachedRootProof>,
+            },
         }
         let step = {
             let workspaces = app.inner.lock().unwrap();
@@ -696,10 +448,13 @@ async fn http_read_core(
                 let (done, receive) = tokio::sync::oneshot::channel();
                 let read = async move { receive.await.ok().flatten() }.boxed().shared();
                 let flight_id = Uuid::new_v4();
+                let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
+                let cached_proof =
+                    prechecked_local.is_none().then(|| cache.reusable_root_proof(key, &scan_ceiling)).flatten();
                 let entry = cache.http_entries.entry(key).or_insert_with(|| HttpEntry::empty(now));
                 entry.pending_refreshed_on_miss = matches!(mode, ReadMode::RefreshOnMiss(_));
                 entry.loading = Some(HttpFlight { id: flight_id, epoch, read });
-                Step::RunInline { flight_id, epoch, done }
+                Step::RunInline { flight_id, epoch, done, scan_ceiling, cached_proof }
             }
         };
         match step {
@@ -865,7 +620,7 @@ async fn http_read_core(
                     }
                 }
             }
-            Step::RunInline { flight_id, epoch, done } => {
+            Step::RunInline { flight_id, epoch, done, scan_ceiling, cached_proof } => {
                 let mut guard = HttpFlightGuard { app, key, flight_id, committed: false };
                 let mut ctx = ScanContext::from_app(app, w.id);
                 if key.1 == HttpLane::Discovery {
@@ -882,7 +637,14 @@ async fn http_read_core(
                 #[cfg(test)]
                 let request_trace = crate::worktrees::fence_test_trace::REQUEST.try_with(Clone::clone).ok();
                 let scan = async move {
-                    let fut = run_http_scan(&ctx, &w_owned, endpoint_owned.as_ref(), key.1, prechecked_owned.as_ref());
+                    let fut = run_http_scan(
+                        &ctx,
+                        &w_owned,
+                        endpoint_owned.as_ref(),
+                        key.1,
+                        prechecked_owned.as_ref(),
+                        cached_proof,
+                    );
                     if suppressed { crate::diagnostics::suppress(fut).await } else { fut.await }
                 };
                 #[cfg(test)]
@@ -897,7 +659,6 @@ async fn http_read_core(
                 };
                 // Run the scan on a spawned task so its async state does not sit beneath deep
                 // Axum/Tower/Proxy call frames on the 1 MiB current-thread runtime stack.
-                let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
                 let mut task = AbortOnDrop(tokio::spawn(scan));
                 let outcome = match (&mut task.0).await {
                     Ok(outcome) => outcome,

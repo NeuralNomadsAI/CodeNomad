@@ -3,7 +3,7 @@ mod batch;
 
 use super::{
     TWO_MIB, bad,
-    preview::{RawChange, Side, read_object, sides},
+    preview::{RawChange, Side, read_object, render_sides},
     repo, run, run_prefix,
 };
 use crate::{Error, Shared, fs_util};
@@ -558,11 +558,14 @@ pub(super) async fn status_with_limits(
 ) -> Result<Response, Error> {
     let w = repo(&app, &id, &slug).await?;
     let w_root = w.clone();
-    tokio::task::spawn_blocking(move || fs_util::root(&w_root))
-        .await
-        .map_err(|_| bad("Selected path is unavailable"))??;
+    let filter_lookup = tokio::task::spawn_blocking(move || -> Result<_, Error> {
+        fs_util::root(&w_root)?;
+        Ok(super::config_guard::lookup_or_prepare(&w_root.path))
+    })
+    .await
+    .map_err(|_| bad("Selected path is unavailable"))??;
     let p = w.path.as_path();
-    let filter_flags = super::config_guard::filter_disables(p).await?;
+    let filter_flags = super::config_guard::finish_lookup(p, filter_lookup).await?;
     let filter_flags = filter_flags.as_slice();
     let s = read_diff_side(p, filter_flags, true, max_bytes);
     let n = status_metadata(p, &["ls-files", "--others", "--exclude-standard", "-z"], max_bytes);
@@ -676,18 +679,19 @@ pub async fn diff(
     };
     let _slot = app.file_reader.acquire().await.unwrap();
     let (w_guard, p_guard, old_guard) = (w.clone(), p.clone(), old.clone());
-    let working_link = tokio::task::spawn_blocking(move || -> Result<bool, Error> {
+    let (working_link, filter_lookup) = tokio::task::spawn_blocking(move || -> Result<_, Error> {
         fs_util::root(&w_guard)?;
         crate::fs_util::links::guard(&w_guard.path, &p_guard)?;
         if let Some(old) = &old_guard {
             crate::fs_util::links::guard(&w_guard.path, old)?;
         }
-        Ok(!stage
-            && std::fs::symlink_metadata(w_guard.path.join(p_guard)).is_ok_and(|meta| meta.file_type().is_symlink()))
+        let link = !stage
+            && std::fs::symlink_metadata(w_guard.path.join(p_guard)).is_ok_and(|meta| meta.file_type().is_symlink());
+        Ok((link, super::config_guard::lookup_or_prepare(&w_guard.path)))
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
-    let filter_flags = super::config_guard::filter_disables(&w.path).await?;
+    let filter_flags = super::config_guard::finish_lookup(&w.path, filter_lookup).await?;
     let mut args = diff_args(
         &filter_flags,
         &["--raw", "--no-abbrev", "--numstat", "-z", "--relative", "--find-renames", "--find-copies"],
@@ -768,12 +772,7 @@ pub async fn diff(
         };
         tokio::try_join!(before, after)?
     };
-    let output = tokio::task::spawn_blocking(move || {
-        sides(&mut output, image, before, after);
-        output
-    })
-    .await
-    .map_err(|_| bad("Selected path is unavailable"))?;
+    let output = render_sides(output, image, before, after).await?;
     app.workspace(&id)?;
     Ok(Json(output))
 }

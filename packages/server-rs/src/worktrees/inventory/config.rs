@@ -3,8 +3,8 @@ mod parse;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use super::layout::{ConfigStamp, pre_config_stamps_with_root};
-use super::layout::{config_stamp_unchecked, inventory_read};
+pub(crate) use super::layout::{ConfigStamp, locate_git_layout};
+use super::layout::{Physical, config_stamp_unchecked, inventory_read};
 use super::scan::RootVerifier;
 use crate::{Error, worktrees::linked::native_error};
 use parse::include_if_file_is_topology_safe;
@@ -115,11 +115,13 @@ impl ConfigEnvSnapshot {
     }
 }
 
+#[derive(Clone)]
 struct ConfigWatch {
     env: ConfigEnvSnapshot,
     files: Vec<(PathBuf, Option<ConfigStamp>)>,
 }
 
+#[derive(Clone)]
 pub(super) struct EffectiveConfig {
     raw: String,
     verifier: RootVerifier,
@@ -135,8 +137,23 @@ impl EffectiveConfig {
         self.verifier
     }
 
+    pub(super) fn root_proof_reusable(&self, local: &Physical, main: &Physical) -> bool {
+        self.watch.is_some()
+            && match self.verifier {
+                RootVerifier::Filesystem => true,
+                RootVerifier::WorktreeConfig => local.stamp[1].is_none() && main.stamp[1].is_none(),
+                RootVerifier::Git => false,
+            }
+    }
+
+    pub(super) fn is_unchanged_sync(&self) -> bool {
+        self.watch.as_ref().is_some_and(|w| ConfigEnvSnapshot::current() == w.env && stamps_match(&w.files))
+            && stamps_match(&self.include_if_files)
+    }
+
     pub(super) async fn load(root: &Path, common: &Path, admin: &Path) -> Result<Self, Error> {
-        let env = ConfigEnvSnapshot::current();
+        let guard_env = crate::git::capture_guard_env();
+        let env = guard_env.config().clone();
         let base_paths = candidate_config_paths(common, admin, &env);
         let pre_stamps = match base_paths.clone() {
             Some(paths) => inventory_read(move || stamp_all(&paths)).await.map_err(|_| native_error())?,
@@ -144,9 +161,26 @@ impl EffectiveConfig {
         };
         let raw = raw_effective_config(root).await?;
         let root_owned = root.to_path_buf();
-        let analyzed = inventory_read(move || analyze_config(&root_owned, raw, env, base_paths, pre_stamps))
-            .await
-            .map_err(|_| native_error())?;
+        let common_owned = common.to_path_buf();
+        let admin_owned = admin.to_path_buf();
+        let analyzed = inventory_read(move || {
+            let analyzed = analyze_config(&root_owned, raw, env, base_paths, pre_stamps);
+            if analyzed.include_if_files.is_empty()
+                && let Some(watch) = &analyzed.watch
+            {
+                crate::git::seed_filter_cache_from_listing(
+                    &root_owned,
+                    &common_owned,
+                    &admin_owned,
+                    guard_env,
+                    &watch.files,
+                    &analyzed.raw,
+                );
+            }
+            analyzed
+        })
+        .await
+        .map_err(|_| native_error())?;
         Ok(analyzed)
     }
 
@@ -178,7 +212,7 @@ async fn raw_effective_config(root: &Path) -> Result<String, Error> {
         MAX_CONFIG_OUTPUT_BYTES,
     )
     .await
-    .map_err(|_| native_error())?;
+    .map_err(|err| if crate::git::is_missing_git(&err) { err } else { native_error() })?;
     output.ok().map(|valid| valid.text()).map_err(|_| native_error())
 }
 

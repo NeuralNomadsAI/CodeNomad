@@ -108,6 +108,26 @@ struct Root {
     main: Physical,
 }
 
+pub(super) struct PrecheckedScan {
+    pub(super) local: Physical,
+    pub(super) main: Option<Physical>,
+    pub(super) config: Option<config::EffectiveConfig>,
+}
+
+impl PrecheckedScan {
+    pub(super) fn local_only(local: Physical) -> Self {
+        Self { local, main: None, config: None }
+    }
+
+    pub(super) fn from_proof(proof: &cache::CachedRootProof) -> Self {
+        Self {
+            local: (*proof.local).clone(),
+            main: Some((*proof.main).clone()),
+            config: Some((*proof.config).clone()),
+        }
+    }
+}
+
 pub(super) enum PrefetchedLocation {
     InFlight(BoxFuture<'static, Result<(Value, Duration), Error>>),
     Done(Result<(Value, Duration), Error>),
@@ -176,6 +196,7 @@ async fn root_from_location(
     w: &Workspace,
     scoped: bool,
     local: Physical,
+    prechecked_main: Option<Physical>,
     here: Value,
 ) -> Result<Root, Error> {
     let project =
@@ -195,7 +216,13 @@ async fn root_from_location(
     .await
     .map_err(|_| native_error())?;
     let main_path = main_path.ok_or_else(|| native_error())?;
-    let main = if main_path == local.root { local.clone() } else { checkout(&main_path).await? };
+    let main = if main_path == local.root {
+        local.clone()
+    } else if let Some(cached) = prechecked_main.filter(|m| m.root == main_path) {
+        cached
+    } else {
+        checkout(&main_path).await?
+    };
     if here_dir.as_ref() != Some(&w.path)
         || project_dir.as_ref() != Some(&local.root)
         || main.root != main_path
@@ -208,7 +235,7 @@ async fn root_from_location(
     }
     let opened_path = w.path.clone();
     let (live_ok, local, main) = inventory_read(move || {
-        let ok = local.live_for(&opened_path) && main.live();
+        let ok = local.live_with_main_for(&opened_path, &main);
         (ok, local, main)
     })
     .await
@@ -228,7 +255,7 @@ async fn root_at(
     prechecked_local: Option<Physical>,
     phases: Option<&mut ScanPhases>,
 ) -> Result<Root, Error> {
-    root_at_with_prefetched(ctx, w, scoped, endpoint, timeout, prechecked_local, None, phases).await
+    root_at_with_prefetched(ctx, w, scoped, endpoint, timeout, prechecked_local, None, None, phases).await
 }
 
 async fn root_at_with_prefetched(
@@ -238,6 +265,7 @@ async fn root_at_with_prefetched(
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
+    prechecked_main: Option<Physical>,
     prefetched_location: Option<PrefetchedLocation>,
     mut phases: Option<&mut ScanPhases>,
 ) -> Result<Root, Error> {
@@ -327,7 +355,7 @@ async fn root_at_with_prefetched(
             }
         }
     };
-    root_from_location(ctx, w, scoped, local, here).await
+    root_from_location(ctx, w, scoped, local, prechecked_main, here).await
 }
 /// Root-only session mutations need the opened checkout's proof, independent of sibling inventory size.
 pub(crate) async fn root_supported_with(
@@ -534,6 +562,12 @@ async fn refresh_native_worktrees(
     res
 }
 
+async fn git_worktree_list(main_root: &Path) -> Result<(String, Duration), Error> {
+    let started = std::time::Instant::now();
+    let text = crate::git::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+    Ok((text, started.elapsed()))
+}
+
 async fn resolve_root_and_config(
     ctx: &ScanContext,
     w: &Workspace,
@@ -541,12 +575,36 @@ async fn resolve_root_and_config(
     scoped: bool,
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     deadline: tokio::time::Instant,
-    prechecked_local: Option<Physical>,
+    prechecked: Option<PrecheckedScan>,
     prefetched: Option<PrefetchedLocation>,
     phases: &mut ScanPhases,
-) -> Result<(Root, config::EffectiveConfig), Error> {
-    match prechecked_local {
-        Some(pre_local)
+) -> Result<(Root, config::EffectiveConfig, Option<(String, Duration)>), Error> {
+    match prechecked {
+        Some(PrecheckedScan { local, main, config: Some(cfg) }) => {
+            let root = root_at_with_prefetched(
+                ctx,
+                w,
+                scoped,
+                endpoint,
+                remaining_budget(deadline)?,
+                Some(local),
+                main,
+                prefetched,
+                Some(&mut *phases),
+            )
+            .await?;
+            phases.leave();
+            if read == CatalogueRead::Refresh {
+                let git_list_fut =
+                    ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, git_worktree_list(&root.main.root));
+                let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
+                let (_, git_list) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(git_list_fut))?;
+                Ok((root, cfg, Some(git_list)))
+            } else {
+                Ok((root, cfg, None))
+            }
+        }
+        Some(PrecheckedScan { local: pre_local, main: pre_main, config: None })
             if !scoped
                 || (pre_local.root.starts_with(&ctx.scope)
                     && pre_local.admin.starts_with(&ctx.scope)
@@ -567,6 +625,7 @@ async fn resolve_root_and_config(
                 endpoint,
                 remaining_budget(deadline)?,
                 Some(pre_local),
+                pre_main,
                 prefetched,
                 Some(&mut *phases),
             ));
@@ -584,18 +643,21 @@ async fn resolve_root_and_config(
                     drop(root_fut);
                     let root = root_res?;
                     phases.leave();
+                    let git_list_fut =
+                        ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, git_worktree_list(&root.main.root));
                     if read == CatalogueRead::Refresh {
                         let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
-                        let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), &mut config_fut)?;
+                        let (_, (cfg, cfg_elapsed), git_list) =
+                            tokio::try_join!(Box::pin(refresh_fut), &mut config_fut, Box::pin(git_list_fut))?;
                         phases.record(Phase::ConfigBefore, cfg_elapsed);
-                        Ok((root, cfg))
+                        Ok((root, cfg, Some(git_list)))
                     } else {
                         phases.enter(Phase::ConfigBefore);
-                        match config_fut.await {
-                            Ok((cfg, cfg_elapsed)) => {
+                        match tokio::try_join!(&mut config_fut, Box::pin(git_list_fut)) {
+                            Ok(((cfg, cfg_elapsed), git_list)) => {
                                 phases.clear_active();
                                 phases.record(Phase::ConfigBefore, cfg_elapsed);
-                                Ok((root, cfg))
+                                Ok((root, cfg, Some(git_list)))
                             }
                             Err(err) => {
                                 phases.leave();
@@ -610,44 +672,66 @@ async fn resolve_root_and_config(
                     phases.leave();
                     phases.record(Phase::ConfigBefore, cfg_elapsed);
                     if read == CatalogueRead::Refresh {
-                        refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases).await?;
+                        let git_list_fut = ScanPhases::sibling(
+                            Some(phases),
+                            Phase::GitWorktreeList,
+                            git_worktree_list(&root.main.root),
+                        );
+                        let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
+                        let (_, git_list) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(git_list_fut))?;
+                        Ok((root, cfg, Some(git_list)))
+                    } else {
+                        Ok((root, cfg, None))
                     }
-                    Ok((root, cfg))
                 }
             }
         }
         prechecked => {
+            let (pre_local, pre_main) = match prechecked {
+                Some(p) => (Some(p.local), p.main),
+                None => (None, None),
+            };
             let root = root_at_with_prefetched(
                 ctx,
                 w,
                 scoped,
                 endpoint,
                 remaining_budget(deadline)?,
-                prechecked,
+                pre_local,
+                pre_main,
                 prefetched,
                 Some(&mut *phases),
             )
             .await?;
             phases.leave();
-            let config = if read == CatalogueRead::Refresh {
-                let config_fut = ScanPhases::sibling(Some(phases), Phase::ConfigBefore, async {
-                    let started = std::time::Instant::now();
-                    let cfg =
-                        config::EffectiveConfig::load(&root.local.root, &root.local.common, &root.local.admin).await?;
-                    Ok::<_, Error>((cfg, started.elapsed()))
-                });
-                let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
-                let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
-                phases.record(Phase::ConfigBefore, cfg_elapsed);
-                cfg
-            } else {
-                phases.enter(Phase::ConfigBefore);
+            let config_fut = ScanPhases::sibling(Some(phases), Phase::ConfigBefore, async {
+                let started = std::time::Instant::now();
                 let cfg =
                     config::EffectiveConfig::load(&root.local.root, &root.local.common, &root.local.admin).await?;
-                phases.leave();
-                cfg
-            };
-            Ok((root, config))
+                Ok::<_, Error>((cfg, started.elapsed()))
+            });
+            let git_list_fut =
+                ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, git_worktree_list(&root.main.root));
+            if read == CatalogueRead::Refresh {
+                let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
+                let (_, (cfg, cfg_elapsed), git_list) =
+                    tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut), Box::pin(git_list_fut))?;
+                phases.record(Phase::ConfigBefore, cfg_elapsed);
+                Ok((root, cfg, Some(git_list)))
+            } else {
+                phases.enter(Phase::ConfigBefore);
+                match tokio::try_join!(Box::pin(config_fut), Box::pin(git_list_fut)) {
+                    Ok(((cfg, cfg_elapsed), git_list)) => {
+                        phases.clear_active();
+                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                        Ok((root, cfg, Some(git_list)))
+                    }
+                    Err(err) => {
+                        phases.leave();
+                        Err(err)
+                    }
+                }
+            }
         }
     }
 }
@@ -686,6 +770,7 @@ fn resolve_worktree_candidates(
     (resolved, root_registered, missing_snapshot)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn fetch_worktree_candidates(
     ctx: &ScanContext,
     w: &Workspace,
@@ -696,6 +781,7 @@ async fn fetch_worktree_candidates(
     project: &str,
     local_root: &Path,
     main_root: &Path,
+    prefetched_git_list: Option<(String, Duration)>,
     phases: &mut ScanPhases,
 ) -> Result<(u64, Vec<(String, PathBuf, String)>), Error> {
     if read == CatalogueRead::Refresh {
@@ -738,14 +824,14 @@ async fn fetch_worktree_candidates(
         cache::after_native_list().await;
         Ok::<_, Error>((entries, elapsed))
     };
-    let git_list_fut = ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, async {
-        let started = std::time::Instant::now();
-        let text =
-            crate::git::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
-        Ok::<_, Error>((text, started.elapsed()))
-    });
-    let ((entries, native_elapsed), (annotations, git_elapsed)) =
-        tokio::try_join!(Box::pin(native_list_fut), Box::pin(git_list_fut))?;
+    let ((entries, native_elapsed), (annotations, git_elapsed)) = match prefetched_git_list {
+        Some(git_list) => (native_list_fut.await?, git_list),
+        None => {
+            let git_list_fut =
+                ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, git_worktree_list(main_root));
+            tokio::try_join!(Box::pin(native_list_fut), Box::pin(git_list_fut))?
+        }
+    };
     phases.clear_active();
     phases.record(Phase::NativeList, native_elapsed);
     phases.record(Phase::GitWorktreeList, git_elapsed);
@@ -806,9 +892,22 @@ async fn catalogue_in_at_timed(
     prechecked_local: Option<Physical>,
     phases: &mut ScanPhases,
 ) -> Result<Catalogue, Error> {
-    catalogue_in_at_timed_with_prefetch(ctx, w, read, scoped, endpoint, timeout, prechecked_local, None, phases).await
+    catalogue_in_at_timed_with_prefetch(
+        ctx,
+        w,
+        read,
+        scoped,
+        endpoint,
+        timeout,
+        prechecked_local.map(PrecheckedScan::local_only),
+        None,
+        phases,
+    )
+    .await
+    .map(|(cat, _)| cat)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn catalogue_in_at_timed_with_prefetch(
     ctx: &ScanContext,
     w: &Workspace,
@@ -816,22 +915,22 @@ async fn catalogue_in_at_timed_with_prefetch(
     scoped: bool,
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     timeout: std::time::Duration,
-    prechecked_local: Option<Physical>,
+    prechecked: Option<PrecheckedScan>,
     prefetched: Option<PrefetchedLocation>,
     phases: &mut ScanPhases,
-) -> Result<Catalogue, Error> {
+) -> Result<(Catalogue, Option<cache::CachedRootProof>), Error> {
     let deadline = tokio::time::Instant::now() + timeout;
     let outcome = tokio::time::timeout_at(
         deadline,
         Box::pin(async {
-            let (Root { project, local, main }, config) = Box::pin(resolve_root_and_config(
+            let (Root { project, local, main }, config, prefetched_git_list) = Box::pin(resolve_root_and_config(
                 ctx,
                 w,
                 read,
                 scoped,
                 endpoint,
                 deadline,
-                prechecked_local,
+                prechecked,
                 prefetched,
                 phases,
             ))
@@ -854,6 +953,7 @@ async fn catalogue_in_at_timed_with_prefetch(
                 &project,
                 &local.root,
                 &main.root,
+                prefetched_git_list,
                 phases,
             ))
             .await?;
@@ -871,7 +971,12 @@ async fn catalogue_in_at_timed_with_prefetch(
             }
             Box::pin(verify::verify_catalogue_stable(&local, &main, &checked, &config, phases)).await?;
             checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
-            Ok(Catalogue::new(project, checked, main.root.join(".codenomad/worktrees"), main.root, observation))
+            let main_root = main.root.clone();
+            let root_proof = cache::CachedRootProof::capture(local, main, config);
+            Ok((
+                Catalogue::new(project, checked, main_root.join(".codenomad/worktrees"), main_root, observation),
+                root_proof,
+            ))
         }),
     )
     .await;
