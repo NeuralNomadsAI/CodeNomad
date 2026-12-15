@@ -311,7 +311,7 @@ pub(crate) async fn http_read_with_local(
 pub(in crate::worktrees) async fn media_http_read(
     app: &App,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
     mode: ReadMode,
 ) -> Result<CachedHttp, Error> {
     http_read_pinned(app, w, mode, Some(endpoint), None).await
@@ -321,7 +321,7 @@ async fn http_read_pinned(
     app: &App,
     w: &Workspace,
     mode: ReadMode,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     prechecked_local: Option<Arc<Physical>>,
 ) -> Result<CachedHttp, Error> {
     let result = Box::pin(http_read_core(app, w, mode, endpoint, prechecked_local.as_ref(), RESTART_LIMIT)).await;
@@ -338,7 +338,7 @@ async fn http_read_core(
     app: &App,
     w: &Workspace,
     mode: ReadMode,
-    pinned_endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    pinned_endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     prechecked_local: Option<&Arc<Physical>>,
     max_restarts: usize,
 ) -> Result<CachedHttp, Error> {
@@ -369,7 +369,7 @@ async fn http_read_core(
             if let Some(ep) = pinned_endpoint
                 && !app.native.current(ep)
             {
-                return Err(crate::opencode::upstream_error());
+                return Err(crate::opencode_wire::upstream_error());
             }
             // Drop stale snapshot tied to a retired native endpoint.
             if let Some(entry) = cache.http_entries.get_mut(&key)
@@ -475,7 +475,7 @@ async fn http_read_core(
                 }
                 let mut cache = app.linked_events.lock().unwrap();
                 if pinned_endpoint.is_some_and(|ep| !app.native.current(ep)) {
-                    return Err(crate::opencode::upstream_error());
+                    return Err(crate::opencode_wire::upstream_error());
                 }
                 let still_current = cache.http_entries.get(&key).is_some_and(|entry| {
                     entry.generation == candidate.generation
@@ -498,20 +498,20 @@ async fn http_read_core(
                 drop(workspaces);
                 restarts += 1;
                 if restarts > max_restarts {
-                    return Err(crate::opencode::upstream_error());
+                    return Err(crate::opencode_wire::upstream_error());
                 }
                 continue;
             }
             Step::WaitPrevious(prev) => {
                 wait_turns += 1;
                 if wait_turns > max_wait_turns {
-                    return Err(crate::opencode::upstream_error());
+                    return Err(crate::opencode_wire::upstream_error());
                 }
                 let wait_started = Instant::now();
                 if let Some(ep) = pinned_endpoint {
                     tokio::select! {
                         biased;
-                        _ = app.native.wait_retired(ep) => return Err(crate::opencode::upstream_error()),
+                        _ = app.native.wait_retired(ep) => return Err(crate::opencode_wire::upstream_error()),
                         _ = prev => {}
                     }
                 } else {
@@ -544,7 +544,7 @@ async fn http_read_core(
                 let outcome = if let Some(ep) = pinned_endpoint {
                     tokio::select! {
                         biased;
-                        _ = app.native.wait_retired(ep) => return Err(crate::opencode::upstream_error()),
+                        _ = app.native.wait_retired(ep) => return Err(crate::opencode_wire::upstream_error()),
                         res = loading => res,
                     }
                 } else {
@@ -578,7 +578,7 @@ async fn http_read_core(
                 if let Some(ep) = pinned_endpoint
                     && !app.native.current(ep)
                 {
-                    return Err(crate::opencode::upstream_error());
+                    return Err(crate::opencode_wire::upstream_error());
                 }
                 match outcome {
                     Some(Ok((snapshot, ep, generation, refreshed_on_miss, published_epoch, git_probed)))
@@ -614,7 +614,7 @@ async fn http_read_core(
                         drop(workspaces);
                         restarts += 1;
                         if restarts > max_restarts {
-                            return Err(crate::opencode::upstream_error());
+                            return Err(crate::opencode_wire::upstream_error());
                         }
                         continue;
                     }
@@ -662,7 +662,7 @@ async fn http_read_core(
                 let mut task = AbortOnDrop(tokio::spawn(scan));
                 let outcome = match (&mut task.0).await {
                     Ok(outcome) => outcome,
-                    Err(_) => Err((crate::opencode::upstream_error(), pinned_endpoint.cloned(), 0)),
+                    Err(_) => Err((crate::opencode_wire::upstream_error(), pinned_endpoint.cloned(), 0)),
                 };
                 guard.committed = true;
                 let res = finish_http_scan(app, w, key, flight_id, epoch, scan_ceiling, outcome);
@@ -682,7 +682,7 @@ async fn http_read_core(
                     None => {
                         restarts += 1;
                         if restarts > max_restarts {
-                            return Err(crate::opencode::upstream_error());
+                            return Err(crate::opencode_wire::upstream_error());
                         }
                         continue;
                     }
@@ -697,7 +697,7 @@ async fn http_read_core(
 pub(in crate::worktrees) async fn history_catalogue(
     app: &Shared,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
 ) -> Option<Arc<Catalogue>> {
     crate::diagnostics::suppress(Box::pin(http_read_core(
         app,

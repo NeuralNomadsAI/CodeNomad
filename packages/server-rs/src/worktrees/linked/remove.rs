@@ -33,7 +33,7 @@ pub(super) async fn no_blockers(
 
 async fn no_blockers_at(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     target: &Tree,
     catalogue: &Catalogue,
     allow_owned: bool,
@@ -86,7 +86,7 @@ async fn no_blockers_at(
     let projects = projects.as_array().ok_or_else(|| native_error())?;
     let mut project_ids = HashSet::from([catalogue.project.as_str()]);
     for row in projects {
-        project_ids.insert(row["id"].as_str().filter(|r| crate::opencode::valid_id(r)).ok_or_else(|| native_error())?);
+        project_ids.insert(row["id"].as_str().filter(|r| crate::opencode_wire::valid_id(r)).ok_or_else(|| native_error())?);
     }
     let project_list: Vec<&str> = project_ids.into_iter().collect();
     let mut session_ids = Vec::new();
@@ -186,7 +186,7 @@ pub(super) async fn remove_owned(
     crate::worktrees::fence_test_trace::record("topology reservation", "wait");
     let (_guard, waited) = fence::serialize_checked(format!("worktree\n{}", fence::identity(&common))).await;
     principal.live()?;
-    if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+    if !app.workspace_current(&w) {
         return Err(conflict("Workspace changed"));
     }
     if waited {
@@ -243,7 +243,7 @@ pub(super) async fn remove_owned(
     #[cfg(test)]
     let _trace = crate::worktrees::fence_test_trace::held("checkout fence");
     trace("fence drained");
-    if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+    if !app.workspace_current(&w) {
         return Err(conflict("Workspace changed"));
     }
     if app
@@ -315,7 +315,7 @@ pub(super) async fn remove_owned(
         if !force {
             tokio::time::timeout_at(final_deadline, clean(target)).await.map_err(|_| native_error())??;
         }
-        if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+        if !app.workspace_current(&w) {
             return Err(conflict("Workspace changed"));
         }
         principal.live()?;
@@ -360,7 +360,7 @@ pub(super) async fn remove_owned(
             for (member, original_owner) in moved.iter().zip(&moved_owners) {
                 let id = row_id(member)?;
                 let original = directory(member)?;
-                let session = crate::opencode::session_record_at(&app, &endpoint, id).await?;
+                let session = crate::opencode_wire::session_record_at(&app.native.client, &endpoint, id).await?;
                 let current_dir = directory(&session)?;
                 if current_dir == original {
                     continue;
@@ -382,7 +382,7 @@ pub(super) async fn remove_owned(
                 }
                 native_move(&app, &endpoint, id, original).await?;
                 expected.extend(cascade.into_iter().map(|child| (child, original)));
-                if directory(&crate::opencode::session_record_at(&app, &endpoint, id).await?)? != original {
+                if directory(&crate::opencode_wire::session_record_at(&app.native.client, &endpoint, id).await?)? != original {
                     return Err(conflict("Evacuation rollback could not be verified"));
                 }
             }
@@ -430,7 +430,7 @@ pub(super) fn evacuation_paths(
 }
 
 pub(super) async fn clean(target: &Tree) -> Result<(), Error> {
-    let filter_flags = crate::git::filter_disables(target.registered()).await?;
+    let filter_flags = crate::git_exec::filter_disables(target.registered()).await?;
     let mut args: Vec<&str> = filter_flags.iter().map(String::as_str).collect();
     args.extend(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
     let status = git(target.registered(), &args).await?;

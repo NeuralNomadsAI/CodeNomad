@@ -1,6 +1,17 @@
-//! Bounded Git command execution slots, timing instrumentation, and capped output readers.
-use super::{bad, conflict, missing_git};
-use crate::{Error, shared::read_capped};
+//! Bounded Git command execution slots, timing instrumentation, host Git availability cache,
+//! passive filter neutralization, and read-only checkout probes shared by `worktrees` and `git`.
+pub(crate) mod checkout_probe;
+pub(crate) mod config_guard;
+pub(crate) mod config_watch;
+pub(crate) mod host_git;
+
+pub(crate) use checkout_probe::CheckoutProbe;
+pub(crate) use config_guard::{capture_guard_env, seed_filter_cache_from_listing};
+pub use config_guard::filter_disables;
+
+use crate::{Error, error, shared::read_capped};
+use axum::{Json, http::StatusCode as Status};
+use serde_json::{Value, json};
 use std::{
     future::Future,
     io,
@@ -14,17 +25,46 @@ use std::{
 };
 use tokio::{process::Command, sync::Semaphore};
 
-pub(super) static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+pub fn bad(s: &str) -> Error {
+    error(Status::BAD_REQUEST, s)
+}
+
+pub(crate) fn conflict(s: &str) -> Error {
+    error(Status::CONFLICT, s)
+}
+
+fn coded(status: Status, msg: &str, code: &str) -> Error {
+    (status, Json(json!({"error":msg,"code":code})))
+}
+
+pub(crate) fn missing_git() -> Error {
+    host_git::invalidate_host_git_cache();
+    coded(
+        Status::SERVICE_UNAVAILABLE,
+        "git_required: This Git/worktree operation requires Git in the CodeNomad backend's PATH. Conversations remain available in the explicitly opened folder. Ask your agent to help install Git, then restart CodeNomad after changing PATH.",
+        "git_required",
+    )
+}
+
+pub(crate) fn is_missing_git(err: &Error) -> bool {
+    err.0 == Status::SERVICE_UNAVAILABLE && err.1.0.get("code").and_then(Value::as_str) == Some("git_required")
+}
+
+pub fn sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+pub(crate) static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 /// Dedicated bounded slots for lightweight read-only ownership and worktree
 /// verification probes (`rev-parse`, `config`, `worktree list`) so heavy UI or
 /// background Git commands (`status`, `diff`, `log`) cannot starve them.
-pub(super) static PROBE_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+pub(crate) static PROBE_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 
 #[derive(Default)]
 pub(crate) struct GitTiming {
     slot_wait_ns: AtomicU64,
     exec_ns: AtomicU64,
-    pub(super) calls: AtomicU64,
+    pub(crate) calls: AtomicU64,
 }
 
 impl GitTiming {
@@ -49,13 +89,13 @@ pub(crate) async fn with_timing<F: Future>(timing: Arc<GitTiming>, fut: F) -> F:
     GIT_TIMING.scope(timing, fut).await
 }
 
-pub(super) struct GitPhaseTimer {
-    pub(super) started: Instant,
+pub(crate) struct GitPhaseTimer {
+    pub(crate) started: Instant,
     target: Option<(Arc<GitTiming>, bool)>,
 }
 
 impl GitPhaseTimer {
-    pub(super) fn new(timing: Option<&Arc<GitTiming>>, slot_wait: bool) -> Self {
+    pub(crate) fn new(timing: Option<&Arc<GitTiming>>, slot_wait: bool) -> Self {
         Self { started: Instant::now(), target: timing.cloned().map(|t| (t, slot_wait)) }
     }
 
@@ -72,7 +112,7 @@ impl GitPhaseTimer {
         elapsed
     }
 
-    pub(super) fn finish(mut self) -> Duration {
+    pub(crate) fn finish(mut self) -> Duration {
         self.record()
     }
 }
@@ -83,11 +123,11 @@ impl Drop for GitPhaseTimer {
     }
 }
 
-pub(super) fn current_git_timing() -> Option<Arc<GitTiming>> {
+pub(crate) fn current_git_timing() -> Option<Arc<GitTiming>> {
     GIT_TIMING.try_with(Arc::clone).ok()
 }
 
-pub(super) fn log_git_debug(kind: &str, args: &[&str], slot_wait: Duration, exec: Duration, result: &str) {
+pub(crate) fn log_git_debug(kind: &str, args: &[&str], slot_wait: Duration, exec: Duration, result: &str) {
     if crate::host::log_file::enabled(crate::host::log_file::Level::Debug) {
         let subcmd = args.first().copied().unwrap_or("");
         crate::host::log_file::debug(
@@ -100,6 +140,7 @@ pub(super) fn log_git_debug(kind: &str, args: &[&str], slot_wait: Duration, exec
         );
     }
 }
+
 #[cfg(test)]
 pub(crate) async fn test_git_serial() -> tokio::sync::MutexGuard<'static, ()> {
     static SERIAL: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
@@ -110,8 +151,9 @@ pub(crate) async fn test_git_serial() -> tokio::sync::MutexGuard<'static, ()> {
 pub struct Output {
     pub code: i32,
     pub bytes: Vec<u8>,
-    pub(super) err: Vec<u8>,
+    pub(crate) err: Vec<u8>,
 }
+
 impl Output {
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.bytes).into_owned()
@@ -122,7 +164,7 @@ impl Output {
     pub fn not_a_repository(&self) -> bool {
         self.code == 128 && self.err.starts_with(b"fatal: not a git repository (or any ")
     }
-    pub(super) fn mutation(self) -> Result<(), Error> {
+    pub(crate) fn mutation(self) -> Result<(), Error> {
         if self.code == 0 {
             Ok(())
         } else {
@@ -131,9 +173,11 @@ impl Output {
         }
     }
 }
+
 /// `core.hooksPath` names an empty folder of the server's private data
 /// rather than relying on how Git for Windows maps `/dev/null`.
 static HOOKS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 pub fn empty_hooks(dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     if std::fs::symlink_metadata(dir)?.file_type().is_symlink() || std::fs::read_dir(dir)?.next().is_some() {
@@ -143,9 +187,11 @@ pub fn empty_hooks(dir: &Path) -> io::Result<()> {
     let _ = HOOKS.set(format!("core.hooksPath={dir}"));
     Ok(())
 }
+
 pub(crate) fn hooks() -> &'static str {
     HOOKS.get().map_or("core.hooksPath=/dev/null", String::as_str)
 }
+
 pub fn command(dir: &Path, args: &[&str]) -> Command {
     #[cfg(test)]
     crate::worktrees::fence_test_trace::record("git command", args.first().copied().unwrap_or(""));
@@ -207,6 +253,7 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
     cmd.creation_flags(0x0800_0000);
     cmd
 }
+
 pub async fn run(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error> {
     run_on_slot(&SLOTS, "run", dir, args, max, || {}).await
 }
@@ -215,7 +262,7 @@ pub(crate) async fn run_probe(dir: &Path, args: &[&str], max: usize) -> Result<O
     run_on_slot(&PROBE_SLOTS, "run_probe", dir, args, max, || {}).await
 }
 
-pub(super) async fn run_probe_after_slot(
+pub(crate) async fn run_probe_after_slot(
     dir: &Path,
     args: &[&str],
     max: usize,
@@ -224,7 +271,7 @@ pub(super) async fn run_probe_after_slot(
     run_on_slot(&PROBE_SLOTS, "run_probe", dir, args, max, admitted).await
 }
 
-pub(super) async fn run_on_slot(
+pub(crate) async fn run_on_slot(
     slots: &Semaphore,
     kind: &str,
     dir: &Path,
@@ -254,7 +301,7 @@ pub(super) async fn run_on_slot(
         }
     };
     #[cfg(test)]
-    super::checkout_probe::after_spawn().await;
+    checkout_probe::after_spawn().await;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     let outcome = tokio::time::timeout(Duration::from_secs(15), async {
@@ -277,6 +324,7 @@ pub(super) async fn run_on_slot(
     log_git_debug(kind, args, slot_wait, exec, &format!("exit_{code}"));
     Ok(Output { code, bytes, err })
 }
+
 pub async fn run_with_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], max: usize) -> Result<Output, Error> {
     let timing = current_git_timing();
     if let Some(t) = &timing {
@@ -315,11 +363,13 @@ pub async fn run_with_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], max: 
     log_git_debug("run_with_stdin", args, slot_wait, exec, &format!("exit_{code}"));
     Ok(Output { code, bytes, err })
 }
+
 pub struct PrefixOutput {
     pub code: i32,
     pub bytes: Vec<u8>,
     pub truncated: bool,
 }
+
 /// Runs a guarded read-only Git command and keeps up to `max` bytes of stdout.
 /// When stdout exceeds `max` bytes, the child is terminated cleanly and
 /// `truncated` is set to `true` rather than failing the request.

@@ -3,7 +3,7 @@ use super::{
     native_get, physical_git, row_id, topology,
 };
 use crate::worktrees::{fence, inventory};
-use crate::{App, Error, Shared, Workspace, error, opencode::proxy};
+use crate::{App, Error, Shared, Workspace, error, opencode_wire};
 use axum::{
     Extension, Json,
     extract::{Path as Route, State},
@@ -28,7 +28,7 @@ pub async fn sessions(app: &App, project: &str) -> Result<Vec<Value>, Error> {
 
 pub(super) async fn sessions_at(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<opencode_wire::Endpoint>,
     project: &str,
     deadline: tokio::time::Instant,
 ) -> Result<Vec<Value>, Error> {
@@ -37,7 +37,7 @@ pub(super) async fn sessions_at(
 
 async fn session_pages(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<opencode_wire::Endpoint>,
     project: &str,
     parent: Option<&str>,
     deadline: tokio::time::Instant,
@@ -59,7 +59,7 @@ async fn session_pages(
                 .await?;
         let rows = page["data"].as_array().filter(|r| r.len() <= 100).ok_or_else(|| native_error())?;
         for row in rows {
-            let id = row["id"].as_str().filter(|s| crate::opencode::valid_id(s)).ok_or_else(|| native_error())?;
+            let id = row["id"].as_str().filter(|s| opencode_wire::valid_id(s)).ok_or_else(|| native_error())?;
             if row["projectID"] != project
                 || !seen.insert(id.to_owned())
                 || !row["location"]["directory"].is_string()
@@ -86,7 +86,7 @@ async fn session_pages(
     Err(conflict("Session inventory exceeds the placement limit"))
 }
 
-pub(super) fn directory(row: &Value) -> Result<&str, Error> {
+pub(crate) fn directory(row: &Value) -> Result<&str, Error> {
     row["location"]["directory"]
         .as_str()
         .filter(|_| row["location"].get("workspaceID").is_none())
@@ -171,7 +171,7 @@ pub(super) async fn inactive<T: std::borrow::Borrow<Value>>(app: &App, members: 
 
 pub(super) async fn native_move(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<opencode_wire::Endpoint>,
     id: &str,
     where_to: &str,
 ) -> Result<(), Error> {
@@ -242,7 +242,7 @@ enum PlacementCheck<'a> {
 /// A point read alone cannot detect an extra descendant that a native move would cascade.
 async fn family_matches<T: std::borrow::Borrow<Value>>(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<opencode_wire::Endpoint>,
     project: &str,
     members: &[T],
     check: PlacementCheck<'_>,
@@ -271,13 +271,18 @@ async fn family_matches<T: std::borrow::Borrow<Value>>(
         {
             return Ok(false);
         }
-        proxy::guards::check_ordinary_session(id, original, None, expected)?;
-        proxy::guards::check_ordinary_session(id, expected_directory, None, current)?;
+        opencode_wire::check_ordinary_session(id, original, None, expected)?;
+        opencode_wire::check_ordinary_session(id, expected_directory, None, current)?;
         Ok(true)
     };
     let root = members[0].borrow();
-    let live_root =
-        crate::opencode::session_record_with_timeout_at(app, endpoint, row_id(root)?, Duration::from_secs(15)).await?;
+    let live_root = opencode_wire::session_record_with_timeout_at(
+        &app.native.client,
+        endpoint,
+        row_id(root)?,
+        Duration::from_secs(15),
+    )
+    .await?;
     if !matches(root, &live_root)? {
         return Ok(false);
     }
@@ -317,7 +322,7 @@ async fn family_matches<T: std::borrow::Borrow<Value>>(
 /// Identify the live same-location cascade, refusing any child outside the admitted family.
 pub(super) async fn rollback_cascade<T: std::borrow::Borrow<Value>>(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<opencode_wire::Endpoint>,
     project: &str,
     members: &[T],
     root: &str,
@@ -357,7 +362,7 @@ pub(super) async fn rollback_cascade<T: std::borrow::Borrow<Value>>(
         cascade.insert(id);
     }
     // Child listings cannot confirm that the session we are about to move is still at the source.
-    let current = tokio::time::timeout_at(deadline, crate::opencode::session_record_at(app, endpoint, root))
+    let current = tokio::time::timeout_at(deadline, opencode_wire::session_record_at(&app.native.client, endpoint, root))
         .await
         .map_err(|_| native_error())??;
     Ok((current["id"] == root && current["projectID"] == project && directory(&current)? == dir).then_some(cascade))
@@ -365,7 +370,7 @@ pub(super) async fn rollback_cascade<T: std::borrow::Borrow<Value>>(
 
 pub(super) async fn move_members(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<opencode_wire::Endpoint>,
     w: &Workspace,
     cat: &Catalogue,
     evacuating: Option<&Tree>,
@@ -387,7 +392,16 @@ pub(super) async fn move_members(
         .collect::<Result<Vec<_>, _>>()?;
     if evacuating.is_some() {
         for member in members {
-            proxy::verify_mutation(app, row_id(member)?, directory(member)?, member).await?;
+            let live_endpoint = app.native.endpoint().ok_or_else(opencode_wire::upstream_error)?;
+            opencode_wire::verify_ordinary_session_at(
+                &app.native.client,
+                &live_endpoint,
+                row_id(member)?,
+                directory(member)?,
+                None,
+                member,
+            )
+            .await?;
         }
     }
     if !family_matches(app, endpoint, &cat.project, members, PlacementCheck::Original).await? {
@@ -434,7 +448,7 @@ pub(super) async fn move_members(
                 }
             }
             principal.live()?;
-            if !crate::sessions::permission_mode::workspace_current(app, w) {
+            if !app.workspace_current(w) {
                 return Err(conflict("Workspace changed"));
             }
             if root_already_placed {
@@ -455,7 +469,7 @@ pub(super) async fn move_members(
             }
             for member in group {
                 let id = row_id(member)?;
-                let now = crate::opencode::session_record_at(app, endpoint, id).await?;
+                let now = opencode_wire::session_record_at(&app.native.client, endpoint, id).await?;
                 if now["projectID"] != cat.project || directory(&now)? != target.service {
                     return Err(conflict("Session move could not be verified"));
                 }
@@ -482,7 +496,7 @@ pub(super) async fn move_members(
                 let id = row_id(member)?;
                 let Some(&expected) = dispatched.get(id) else { continue };
                 let old = directory(member)?;
-                let now = crate::opencode::session_record_at(app, endpoint, id).await?;
+                let now = opencode_wire::session_record_at(&app.native.client, endpoint, id).await?;
                 let current_dir = directory(&now)?;
                 if current_dir == old {
                     continue;
@@ -510,7 +524,7 @@ pub(super) async fn move_members(
                 }
                 native_move(app, endpoint, id, old).await?;
                 dispatched.extend(cascade.into_iter().map(|child| (child, old)));
-                if directory(&crate::opencode::session_record_at(app, endpoint, id).await?)? != old {
+                if directory(&opencode_wire::session_record_at(&app.native.client, endpoint, id).await?)? != old {
                     return Err(conflict("Session rollback could not be verified"));
                 }
             }
@@ -526,7 +540,7 @@ pub(super) async fn move_members(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Move {
-    pub(super) worktree_slug: String,
+    pub(crate) worktree_slug: String,
 }
 
 pub async fn place(
@@ -553,7 +567,7 @@ pub async fn place(
     .map_err(|_| native_error())?
 }
 
-pub(super) async fn place_owned(
+pub(crate) async fn place_owned(
     app: Shared,
     id: String,
     session: String,
@@ -616,7 +630,7 @@ pub(super) fn within(target: &Tree, candidate: &str) -> bool {
         || crate::fs_util::paths::canonicalize(path).is_ok_and(|p| p.starts_with(target.registered()))
 }
 
-pub(super) fn owner<'a>(cat: &'a Catalogue, dir: &str) -> Option<&'a Tree> {
+pub(crate) fn owner<'a>(cat: &'a Catalogue, dir: &str) -> Option<&'a Tree> {
     if let Some(exact) = cat.by_directory(dir) {
         return Some(exact);
     }

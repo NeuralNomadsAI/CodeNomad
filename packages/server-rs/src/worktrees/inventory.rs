@@ -18,7 +18,6 @@ pub(crate) use cache::{
 pub(super) use cache::{
     authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
 };
-pub(crate) use config as config_watch;
 use futures_util::future::BoxFuture;
 pub use layout::readable_checkout;
 pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read};
@@ -36,7 +35,7 @@ use timing::{Phase, ScanPhases};
 pub use tree::{Catalogue, Tree, scope};
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
-pub(super) const SCAN_TIMEOUT: Duration = REFRESH_TIMEOUT;
+pub(crate) const SCAN_TIMEOUT: Duration = REFRESH_TIMEOUT;
 const ROOT_REGISTRATION_MISSING: &str = "worktree_root_registration_missing";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,7 +62,7 @@ impl CatalogueRead {
 #[derive(Clone)]
 pub(super) struct ScanContext {
     scope: PathBuf,
-    native: crate::opencode::Native,
+    native: Arc<dyn crate::opencode_wire::NativeConnection>,
     workspaces: Option<Arc<crate::shared::panic_guard::Lock<crate::app::Inventory>>>,
     cache: cache::EventCache,
     list_gate: Arc<tokio::sync::Mutex<()>>,
@@ -75,7 +74,7 @@ impl ScanContext {
     pub(super) fn from_app(app: &App, workspace_id: uuid::Uuid) -> Self {
         Self {
             scope: app.scope.clone(),
-            native: app.native.clone(),
+            native: app.native_connection(),
             workspaces: Some(Arc::clone(&app.inner)),
             cache: Arc::clone(&app.linked_events),
             list_gate: cache::native_list_gate(app, workspace_id),
@@ -93,8 +92,8 @@ impl ScanContext {
         self.observed_epoch.load(Ordering::Relaxed)
     }
 
-    pub(super) fn native(&self) -> &crate::opencode::Native {
-        &self.native
+    pub(super) fn native(&self) -> &dyn crate::opencode_wire::NativeConnection {
+        self.native.as_ref()
     }
 
     fn workspace_valid(&self, id: uuid::Uuid) -> bool {
@@ -136,7 +135,7 @@ pub(super) enum PrefetchedLocation {
 fn start_prefetched_location(
     ctx: &ScanContext,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
     deadline: tokio::time::Instant,
     phases: &ScanPhases,
 ) -> Option<BoxFuture<'static, Result<(Value, Duration), Error>>> {
@@ -165,7 +164,7 @@ fn start_prefetched_location(
 async fn catalogue_native(
     ctx: &ScanContext,
     w: &Workspace,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     method: Method,
     path: &str,
     query: &[(&str, &str)],
@@ -177,7 +176,7 @@ async fn catalogue_native(
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let endpoint = ctx.native.acquire(deadline).await.map_err(|_| native_error())?;
         let url = endpoint.url.join(path).map_err(|_| native_error())?;
-        let request = ctx.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+        let request = ctx.native.client().request(method, url).basic_auth("opencode", Some(&endpoint.password));
         return Box::pin(super::linked::send(request, query, body, max)).await;
     };
     let current = || ctx.native.current(endpoint) && ctx.workspace_valid(w.id);
@@ -185,7 +184,7 @@ async fn catalogue_native(
         return Err(native_error());
     }
     let url = endpoint.url.join(path).map_err(|_| native_error())?;
-    let request = ctx.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+    let request = ctx.native.client().request(method, url).basic_auth("opencode", Some(&endpoint.password));
     // Keep the HTTP transport future off the caller's stack in debug builds.
     let result = Box::pin(super::linked::send_with_timeout(request, query, body, max, timeout)).await?;
     current().then_some(result).ok_or_else(|| native_error())
@@ -200,7 +199,7 @@ async fn root_from_location(
     here: Value,
 ) -> Result<Root, Error> {
     let project =
-        here["project"]["id"].as_str().filter(|p| crate::opencode::valid_id(p)).ok_or_else(|| native_error())?;
+        here["project"]["id"].as_str().filter(|p| crate::opencode_wire::valid_id(p)).ok_or_else(|| native_error())?;
     let main_raw = here["project"]["canonical"].as_str().map(str::to_owned).ok_or_else(|| native_error())?;
     let here_dir_raw = here["directory"].as_str().map(str::to_owned);
     let project_dir_raw = here["project"]["directory"].as_str().map(str::to_owned);
@@ -250,7 +249,7 @@ async fn root_at(
     ctx: &ScanContext,
     w: &Workspace,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
     phases: Option<&mut ScanPhases>,
@@ -262,7 +261,7 @@ async fn root_at_with_prefetched(
     ctx: &ScanContext,
     w: &Workspace,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
     prechecked_main: Option<Physical>,
@@ -362,7 +361,7 @@ pub(crate) async fn root_supported_with(
     app: &App,
     w: &Workspace,
     local: Physical,
-) -> Option<(Arc<crate::opencode::Endpoint>, Physical, Physical)> {
+) -> Option<(Arc<crate::opencode_wire::Endpoint>, Physical, Physical)> {
     let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
     let endpoint = app.native.acquire(deadline).await.ok()?;
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -386,7 +385,7 @@ pub(crate) enum ScopeRoot {
 pub(crate) async fn scope_root(
     app: &App,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
     deadline: tokio::time::Instant,
 ) -> Result<ScopeRoot, ()> {
     let probed = tokio::time::timeout_at(deadline, crate::diagnostics::suppress(probe_root_checkout(w)))
@@ -427,11 +426,11 @@ pub(super) async fn catalogue_with_endpoint(
     app: &App,
     w: &Workspace,
     refresh: bool,
-) -> Result<(Catalogue, Arc<crate::opencode::Endpoint>), Error> {
+) -> Result<(Catalogue, Arc<crate::opencode_wire::Endpoint>), Error> {
     let read = CatalogueRead::discovery(refresh);
     let ctx = ScanContext::from_app(app, w.id);
     let mut phases = ScanPhases::new("catalogue", read.label(), w.id);
-    let result = crate::git::with_timing(phases.git.clone(), async {
+    let result = crate::git_exec::with_timing(phases.git.clone(), async {
         let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
         phases.enter(Phase::Acquire);
         let endpoint = ctx.native.acquire(deadline).await.map_err(|_| native_error())?;
@@ -458,7 +457,7 @@ pub(crate) async fn catalogue_at(
     app: &App,
     w: &Workspace,
     refresh: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     timeout: std::time::Duration,
 ) -> Result<Catalogue, Error> {
     scan_at(ScanContext::from_app(app, w.id), w, CatalogueRead::discovery(refresh), endpoint, timeout).await
@@ -469,7 +468,7 @@ pub(crate) async fn catalogue_at(
 pub(super) async fn settlement_catalogue(
     app: &App,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
     before: &Catalogue,
 ) -> Result<Catalogue, Error> {
     let mut ctx = ScanContext::from_app(app, w.id);
@@ -489,11 +488,11 @@ async fn scan_at(
     ctx: ScanContext,
     w: &Workspace,
     read: CatalogueRead,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     timeout: Duration,
 ) -> Result<Catalogue, Error> {
     let mut phases = ScanPhases::new("catalogue-at", read.label(), w.id);
-    let result = crate::git::with_timing(
+    let result = crate::git_exec::with_timing(
         phases.git.clone(),
         catalogue_in_at_timed(&ctx, w, read, true, endpoint, timeout, None, &mut phases),
     )
@@ -514,7 +513,7 @@ async fn catalogue_in_at(
     w: &Workspace,
     read: CatalogueRead,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
@@ -531,7 +530,7 @@ fn remaining_budget(deadline: tokio::time::Instant) -> Result<Duration, Error> {
 async fn refresh_native_worktrees(
     ctx: &ScanContext,
     w: &Workspace,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     project: &str,
     deadline: tokio::time::Instant,
     phases: &mut ScanPhases,
@@ -564,7 +563,7 @@ async fn refresh_native_worktrees(
 
 async fn git_worktree_list(main_root: &Path) -> Result<(String, Duration), Error> {
     let started = std::time::Instant::now();
-    let text = crate::git::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+    let text = crate::git_exec::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
     Ok((text, started.elapsed()))
 }
 
@@ -573,7 +572,7 @@ async fn resolve_root_and_config(
     w: &Workspace,
     read: CatalogueRead,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     deadline: tokio::time::Instant,
     prechecked: Option<PrecheckedScan>,
     prefetched: Option<PrefetchedLocation>,
@@ -776,7 +775,7 @@ async fn fetch_worktree_candidates(
     w: &Workspace,
     read: CatalogueRead,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     deadline: tokio::time::Instant,
     project: &str,
     local_root: &Path,
@@ -856,7 +855,7 @@ async fn fetch_worktree_candidates(
         // `git worktree list` started, refresh `git worktree list` once to close the causal gap.
         phases.enter(Phase::GitWorktreeList);
         let retry_annotations =
-            crate::git::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+            crate::git_exec::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
         phases.enter(Phase::Resolve);
         let scope_for_resolve = ctx.scope.clone();
         let local_root_owned = local_root.to_path_buf();
@@ -887,7 +886,7 @@ async fn catalogue_in_at_timed(
     w: &Workspace,
     read: CatalogueRead,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
     phases: &mut ScanPhases,
@@ -913,7 +912,7 @@ async fn catalogue_in_at_timed_with_prefetch(
     w: &Workspace,
     read: CatalogueRead,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     timeout: std::time::Duration,
     prechecked: Option<PrecheckedScan>,
     prefetched: Option<PrefetchedLocation>,

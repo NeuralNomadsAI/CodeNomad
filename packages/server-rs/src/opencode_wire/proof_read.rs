@@ -9,13 +9,23 @@ use std::{
     time::Duration,
 };
 
-use reqwest::{Response, StatusCode as Status, Url};
+use reqwest::{Client, Response, StatusCode as Status, Url};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Endpoint, Native};
+use super::Endpoint;
 
 const FIRST_ATTEMPT: Duration = Duration::from_secs(10);
 const READ_BUDGET: Duration = Duration::from_secs(20);
+
+pub(crate) trait HttpClient: Sync {
+    fn http_client(&self) -> &Client;
+}
+
+impl HttpClient for Client {
+    fn http_client(&self) -> &Client {
+        self
+    }
+}
 
 /// One deadline and one retry allowance for the fresh GETs that prove an action's ownership.
 pub(crate) struct ProofReadBudget {
@@ -33,7 +43,7 @@ impl ProofReadBudget {
         Self { deadline, first_attempt: Some(FIRST_ATTEMPT), retry_available: Arc::new(AtomicBool::new(true)) }
     }
 
-    pub(super) fn single(timeout: Duration) -> Self {
+    pub(crate) fn single(timeout: Duration) -> Self {
         Self {
             deadline: Instant::now() + timeout,
             first_attempt: None,
@@ -41,7 +51,7 @@ impl ProofReadBudget {
         }
     }
 
-    pub(super) fn capped(&self, deadline: Instant) -> Self {
+    pub(crate) fn capped(&self, deadline: Instant) -> Self {
         Self {
             deadline: deadline.min(self.deadline),
             first_attempt: self.first_attempt,
@@ -51,11 +61,12 @@ impl ProofReadBudget {
 
     pub(crate) async fn get<T, F: Future<Output = Result<T, ReadFailure>>>(
         &self,
-        native: &Native,
+        client: &impl HttpClient,
         endpoint: &Endpoint,
         url: Url,
         consume: impl Fn(Response) -> F,
     ) -> Result<T, ReadFailure> {
+        let http = client.http_client();
         let start = Instant::now();
         let deadline =
             if self.first_attempt.is_some() { self.deadline.min(start + READ_BUDGET) } else { self.deadline };
@@ -72,8 +83,7 @@ impl ProofReadBudget {
                 return Err(if attempted.load(Relaxed) { ReadFailure::Timeout } else { ReadFailure::BudgetSpent });
             }
             attempted.store(true, Relaxed);
-            let response =
-                native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)).send().await?;
+            let response = http.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)).send().await?;
             if matches!(response.status(), Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE) {
                 response.error_for_status_ref()?;
             }
@@ -134,7 +144,7 @@ impl ReadFailure {
     }
 }
 
-pub(super) async fn read_bytes(mut response: Response, max: usize) -> Result<Vec<u8>, ReadFailure> {
+pub(crate) async fn read_bytes(mut response: Response, max: usize) -> Result<Vec<u8>, ReadFailure> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         let need = body.len().checked_add(chunk.len()).filter(|&need| need <= max).ok_or(ReadFailure::Invalid)?;
@@ -163,10 +173,12 @@ mod tests {
     use axum::{Router, routing::get};
     use std::sync::{Arc, atomic::AtomicUsize};
 
-    async fn serve(routes: Router) -> (Native, tokio::task::JoinHandle<()>) {
+    async fn serve(routes: Router) -> (Client, Endpoint, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let native = Native::test_connection(listener.local_addr().unwrap());
-        (native, tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() }))
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let client = Client::builder().no_proxy().build().unwrap();
+        let endpoint = Endpoint { url, password: "synthetic".into(), version: String::new(), pid: 0 };
+        (client, endpoint, tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() }))
     }
 
     async fn checked(response: Response) -> Result<(), ReadFailure> {
@@ -178,7 +190,7 @@ mod tests {
     async fn transient_status_uses_one_retry_across_the_action() {
         let hits = Arc::new(AtomicUsize::new(0));
         let count = hits.clone();
-        let (native, server) = serve(Router::new().route(
+        let (client, endpoint, server) = serve(Router::new().route(
             "/",
             get(move || {
                 let hit = count.fetch_add(1, Relaxed);
@@ -186,10 +198,9 @@ mod tests {
             }),
         ))
         .await;
-        let endpoint = native.endpoint().unwrap();
         let budget = ProofReadBudget::new();
-        budget.get(&native, &endpoint, endpoint.url.clone(), checked).await.unwrap();
-        assert!(budget.get(&native, &endpoint, endpoint.url.clone(), checked).await.is_err());
+        budget.get(&client, &endpoint, endpoint.url.clone(), checked).await.unwrap();
+        assert!(budget.get(&client, &endpoint, endpoint.url.clone(), checked).await.is_err());
         assert_eq!(hits.load(Relaxed), 3);
         server.abort();
     }
@@ -198,7 +209,7 @@ mod tests {
     async fn a_timed_out_get_retries_inside_the_original_deadline() {
         let hits = Arc::new(AtomicUsize::new(0));
         let count = hits.clone();
-        let (native, server) = serve(Router::new().route(
+        let (client, endpoint, server) = serve(Router::new().route(
             "/",
             get(move || {
                 count.fetch_add(1, Relaxed);
@@ -206,14 +217,13 @@ mod tests {
             }),
         ))
         .await;
-        let endpoint = native.endpoint().unwrap();
         let mut budget = ProofReadBudget::ending_at(Instant::now() + Duration::from_millis(600));
         budget.first_attempt = Some(Duration::from_millis(300));
-        let read = budget.get(&native, &endpoint, endpoint.url.clone(), checked);
+        let read = budget.get(&client, &endpoint, endpoint.url.clone(), checked);
         let result = timeout_at(budget.deadline + Duration::from_millis(150), read).await.unwrap();
         assert!(matches!(result, Err(ReadFailure::Timeout)));
         assert_eq!(hits.load(Relaxed), 2);
-        assert!(budget.get(&native, &endpoint, endpoint.url.clone(), checked).await.is_err());
+        assert!(budget.get(&client, &endpoint, endpoint.url.clone(), checked).await.is_err());
         assert_eq!(hits.load(Relaxed), 2, "a later proof must not dispatch after the deadline");
         server.abort();
     }
@@ -248,16 +258,15 @@ mod tests {
                     }
                 }),
             );
-        let (native, server) = serve(routes).await;
-        let endpoint = native.endpoint().unwrap();
+        let (client, endpoint, server) = serve(routes).await;
         let budget = ProofReadBudget::new();
-        let slow = budget.get(&native, &endpoint, endpoint.url.join("slow").unwrap(), checked);
+        let slow = budget.get(&client, &endpoint, endpoint.url.join("slow").unwrap(), checked);
         tokio::pin!(slow);
         tokio::select! {
             ready = tokio::time::timeout(Duration::from_secs(2), entered.notified()) => ready.unwrap(),
             _ = &mut slow => panic!("slow GET completed before its response was released"),
         }
-        budget.get(&native, &endpoint, endpoint.url.join("retry").unwrap(), checked).await.unwrap();
+        budget.get(&client, &endpoint, endpoint.url.join("retry").unwrap(), checked).await.unwrap();
         assert_eq!(retries.load(Relaxed), 2);
 
         tokio::time::pause();
@@ -273,7 +282,7 @@ mod tests {
     async fn dropping_the_read_cancels_the_in_flight_get() {
         let entered = Arc::new(tokio::sync::Notify::new());
         let exited = tokio_util::sync::CancellationToken::new();
-        let (native, server) = serve(Router::new().route(
+        let (client, endpoint, server) = serve(Router::new().route(
             "/",
             get({
                 let entered = entered.clone();
@@ -290,9 +299,8 @@ mod tests {
             }),
         ))
         .await;
-        let endpoint = native.endpoint().unwrap();
         let budget = ProofReadBudget::new();
-        let mut read = Box::pin(budget.get(&native, &endpoint, endpoint.url.clone(), checked));
+        let mut read = Box::pin(budget.get(&client, &endpoint, endpoint.url.clone(), checked));
         tokio::select! {
             _ = entered.notified() => {}
             _ = &mut read => panic!("read completed while upstream was stalled"),

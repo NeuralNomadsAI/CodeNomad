@@ -30,9 +30,7 @@ mod stack_tests;
 pub use guards::verify_mutation;
 pub(crate) use guards::verify_ordinary_session_at;
 pub(crate) use guards::verify_ordinary_session_before;
-pub(crate) use session_list::{
-    host_git_cache_generation, invalidate_host_git_cache, record_host_git_available_if_current,
-};
+pub(crate) use crate::git_exec::host_git::invalidate_host_git_cache;
 
 use axum::{
     extract::{Request, State},

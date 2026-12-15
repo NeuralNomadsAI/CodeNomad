@@ -590,7 +590,7 @@ pub(crate) async fn catalogue_owns_event_if_root_live(
 pub(crate) async fn media_directory(
     app: &App,
     workspace: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     path: &Path,
     anchor: &Path,
     strict_media: bool,
@@ -601,7 +601,7 @@ pub(crate) async fn media_directory(
 pub(crate) async fn media_directory_with_slot(
     app: &App,
     workspace: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     path: &Path,
     anchor: &Path,
     strict_media: bool,

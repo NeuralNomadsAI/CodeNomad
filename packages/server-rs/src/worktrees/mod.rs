@@ -10,7 +10,7 @@ pub mod ownership;
 mod proof;
 mod proof_batch;
 
-pub(crate) use inventory::{Physical, ScopeRoot, config_watch, emit_git_changed, scope_root};
+pub(crate) use inventory::{Physical, ScopeRoot, emit_git_changed, scope_root};
 pub use proof::owns;
 pub(crate) use proof::{
     OwnedProof, confirmed_non_git_root, is_inventory_warm, owns_checked, owns_proof,
@@ -76,10 +76,10 @@ pub(crate) async fn root_only_with_slot(
         crate::bench::route_trace(format_args!("root-proof canonical path changed"));
         return Err(probe_error());
     }
-    match crate::git::CheckoutProbe::TopLevel.read(&workspace.path).await {
+    match crate::git_exec::CheckoutProbe::TopLevel.read(&workspace.path).await {
         Ok(output) if output.code == 0 => Ok(None),
         Ok(output) if output.not_a_repository() => Ok(Some(true)),
-        Err(err) if crate::git::is_missing_git(&err) => Ok(Some(false)),
+        Err(err) if crate::git_exec::is_missing_git(&err) => Ok(Some(false)),
         Ok(output) => {
             crate::bench::route_trace(format_args!("root-proof git exited {}", output.code));
             Err(probe_error())
@@ -218,7 +218,7 @@ pub(crate) async fn native_project_with_git_status(
     workspace: &Workspace,
     project: &str,
 ) -> NativeProjectStatus {
-    if !crate::opencode::valid_id(project) || project == "global" {
+    if !crate::opencode_wire::valid_id(project) || project == "global" {
         return NativeProjectStatus::FreshForeign;
     }
     let hit = match crate::diagnostics::suppress(inventory::http_read(app, workspace, inventory::ReadMode::Validated))
@@ -347,7 +347,7 @@ pub enum EventOwnership {
 pub async fn event_ownership(
     app: &Shared,
     w: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     directory: &str,
 ) -> EventOwnership {
     let scope = app.scope.clone();
@@ -368,7 +368,7 @@ pub async fn event_ownership(
 pub async fn event_ownership_resolved(
     app: &Shared,
     w: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     path: std::path::PathBuf,
 ) -> EventOwnership {
     if path == w.path {

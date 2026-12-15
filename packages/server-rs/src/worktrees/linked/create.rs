@@ -34,7 +34,7 @@ pub async fn create(
     if branch == "root"
         || branch.starts_with('-')
         || branch.len() > 120
-        || !crate::opencode::valid_id(branch)
+        || !crate::opencode_wire::valid_id(branch)
             && !branch.bytes().all(|x| x.is_ascii_alphanumeric() || matches!(x, b'-' | b'_' | b'.' | b'/'))
         || input.branch.as_deref().is_some_and(|s| s.trim() != branch)
     {
@@ -45,7 +45,7 @@ pub async fn create(
     tokio::spawn(create_owned(app, id, branch.to_owned(), input.from_slug, None)).await.map_err(|_| native_error())?
 }
 
-pub(super) async fn create_owned(
+pub(crate) async fn create_owned(
     app: Shared,
     id: String,
     branch: String,
@@ -79,7 +79,7 @@ pub(super) async fn create_owned(
         return Err(invalid("Branch is already checked out"));
     }
     let branch_object =
-        crate::git::run(&w.path, &["rev-parse", "--verify", "--quiet", &format!("{branch_ref}^{{commit}}")], 1024)
+        crate::git_exec::run(&w.path, &["rev-parse", "--verify", "--quiet", &format!("{branch_ref}^{{commit}}")], 1024)
             .await?;
     let existing = branch_object.code == 0;
     if let Some(expected) = &expected_revision
@@ -92,7 +92,7 @@ pub(super) async fn create_owned(
     } else {
         from.head.clone().ok_or_else(|| invalid("Source worktree has no commit"))?
     };
-    if !crate::git::sha(&rev) {
+    if !crate::git_exec::sha(&rev) {
         return Err(native_error());
     }
     let relative = from.source_relative(&w.path, catalogue.get("root")?.registered()).ok_or_else(|| native_error())?;
@@ -293,7 +293,7 @@ pub(super) async fn create_owned(
     let name = branch.replace('/', "-");
     let body = json!({"projectID": catalogue.project, "from": from.service_root, "branch": rev,
         "directory": catalogue.parent, "name": name});
-    if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+    if !app.workspace_current(&w) {
         return Err(conflict("Workspace changed"));
     }
     let _invalidate = blocking_invalidation(&app);
@@ -327,7 +327,7 @@ pub(super) async fn create_owned(
     #[cfg(test)]
     super::tests::start_after_inventory(checkout.registered());
     // A start command can attach HEAD after Git listed it as detached. Verify the commit again below.
-    let head = crate::git::run(checkout.registered(), &["symbolic-ref", "--quiet", "HEAD"], 4096).await?;
+    let head = crate::git_exec::run(checkout.registered(), &["symbolic-ref", "--quiet", "HEAD"], 4096).await?;
     let detached = match head.code {
         1 if checkout.branch.is_none() => true,
         0 if head.text().trim() == branch_ref && checkout.branch.as_deref().is_none_or(|b| b == branch) => false,

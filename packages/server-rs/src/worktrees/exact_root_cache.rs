@@ -10,7 +10,7 @@ use std::{
 use uuid::Uuid;
 
 use super::Physical;
-use crate::{App, Workspace, opencode::Endpoint};
+use crate::{App, Workspace, opencode_wire::Endpoint};
 
 const TTL: Duration = Duration::from_secs(10);
 const MAX_ENTRIES: usize = 64;

@@ -84,7 +84,7 @@ pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>,
     if let Ok(discovered) = strict_common_directory(dir).await {
         return Ok(discovered);
     }
-    let out = crate::git::CheckoutProbe::CommonDirectory.read(dir).await.map_err(|_| ())?;
+    let out = crate::git_exec::CheckoutProbe::CommonDirectory.read(dir).await.map_err(|_| ())?;
     if out.not_a_repository() {
         return Ok(None);
     }
@@ -397,7 +397,7 @@ pub(super) async fn shares_common_directory_strict(left: &Path, right: &Path) ->
     .map_err(|_| ())?
 }
 pub(super) async fn repository_root(root: &Path) -> PathBuf {
-    match crate::git::run_probe(root, &["rev-parse", "--show-toplevel"], 16 * 1024).await.ok().and_then(|o| o.ok().ok())
+    match crate::git_exec::run_probe(root, &["rev-parse", "--show-toplevel"], 16 * 1024).await.ok().and_then(|o| o.ok().ok())
     {
         Some(o) => {
             let trimmed = crate::fs_util::paths::normalize_git_output(o.text().trim()).into_owned();

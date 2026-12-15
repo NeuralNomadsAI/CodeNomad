@@ -279,12 +279,8 @@ pub(super) fn foreign() -> Error {
     error(Status::FORBIDDEN, "Location does not belong to workspace")
 }
 
-pub(super) fn carrier_denied() -> Error {
-    error(Status::FORBIDDEN, "Mission schedule carriers and metadata require owned schedule controls")
-}
-pub(crate) fn marker(record: &Value) -> bool {
-    record["metadata"].get("codenomad.schedule-carrier").is_some()
-}
+pub(super) use crate::opencode_wire::carrier_denied;
+pub(crate) use crate::opencode_wire::{check_ordinary_session, is_carrier_session, marker};
 pub(super) fn same_target(initial: &Value, current: &Value) -> bool {
     ["id", "location", "projectID", "parentID", "fork"].iter().all(|key| current[*key] == initial[*key])
         && current["time"]["created"] == initial["time"]["created"]
@@ -307,13 +303,6 @@ pub(crate) async fn verify_mutation_at(
     record: &Value,
 ) -> Result<(), Error> {
     verify_ordinary_session_at(app, endpoint, id, directory, None, record).await
-}
-
-pub(crate) fn is_carrier_session(id: &str, record: &Value) -> bool {
-    id.starts_with("ses_cn_schedule_")
-        || marker(record)
-        || record["model"]["providerID"] == "codenomad-missions-local"
-        || record["title"] == "Mission schedule carrier"
 }
 
 pub(crate) async fn verify_ordinary_session_at(
@@ -345,32 +334,16 @@ pub(crate) async fn verify_ordinary_session_before(
     record: &Value,
     budget: &crate::opencode::proof_read::ProofReadBudget,
 ) -> Result<(), Error> {
-    if is_carrier_session(id, record) {
-        return Err(carrier_denied());
-    }
-    let fresh = crate::opencode::session_record_before(app, endpoint, id, budget).await?;
-    check_ordinary_session(id, directory, workspace_id, &fresh)
-}
-
-pub(crate) fn check_ordinary_session(
-    id: &str,
-    directory: &str,
-    workspace_id: Option<&str>,
-    fresh: &Value,
-) -> Result<(), Error> {
-    let fresh_ws_id = fresh["location"].get("workspaceID");
-    let ws_id_matches = match workspace_id {
-        None => fresh_ws_id.is_none(),
-        Some(expected) => fresh_ws_id.and_then(Value::as_str) == Some(expected),
-    };
-    if fresh["id"] != id
-        || fresh["location"]["directory"] != directory
-        || !ws_id_matches
-        || is_carrier_session(id, fresh)
-    {
-        return Err(carrier_denied());
-    }
-    Ok(())
+    crate::opencode_wire::verify_ordinary_session_before(
+        &app.native.client,
+        endpoint,
+        id,
+        directory,
+        workspace_id,
+        record,
+        budget,
+    )
+    .await
 }
 
 /// The native status and the cache headers a relayed body keeps.

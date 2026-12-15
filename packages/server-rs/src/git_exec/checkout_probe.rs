@@ -79,14 +79,14 @@ pub(super) async fn after_spawn() {
 mod tests {
     use super::*;
     use crate::{
-        git::run,
+        git_exec::run,
         worktrees::fence_test_trace::{Pause, REQUEST},
     };
     use std::task::Poll;
 
     #[tokio::test]
     async fn concurrent_checkout_reads_share_one_queued_command() {
-        let _serial = crate::git::test_git_serial().await;
+        let _serial = crate::git_exec::test_git_serial().await;
         let directory = crate::shared::test_dir("git-checkout-probe");
         run(&directory, &["init", "--quiet"], 4096).await.unwrap().ok().unwrap();
         let trace = Arc::new(Mutex::new(Vec::new()));
@@ -112,7 +112,7 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_the_last_waiter_withdraws_the_queued_probe() {
-        let _serial = crate::git::test_git_serial().await;
+        let _serial = crate::git_exec::test_git_serial().await;
         let directory = crate::shared::test_dir("git-checkout-abandoned");
         let key = (directory.clone(), CheckoutProbe::CommonDirectory);
         let workers = super::super::PROBE_SLOTS.acquire_many(4).await.unwrap();
@@ -127,7 +127,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_arriving_after_spawn_gets_a_fresh_git_observation() {
-        let _serial = crate::git::test_git_serial().await;
+        let _serial = crate::git_exec::test_git_serial().await;
         let directory = crate::shared::test_dir("git-checkout-fresh-after-spawn");
         let pause =
             Arc::new(Pause { reached: tokio::sync::Semaphore::new(0), release: tokio::sync::Semaphore::new(0) });
@@ -148,7 +148,7 @@ mod tests {
 
     #[tokio::test]
     async fn worktree_probe_is_not_starved_when_general_git_slots_are_full() {
-        let _serial = crate::git::test_git_serial().await;
+        let _serial = crate::git_exec::test_git_serial().await;
         let directory = crate::shared::test_dir("git-probe-no-starve");
         run(&directory, &["init", "--quiet"], 4096).await.unwrap().ok().unwrap();
         let saturated = super::super::SLOTS.acquire_many(4).await.unwrap();

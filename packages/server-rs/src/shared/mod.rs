@@ -1,6 +1,7 @@
 //! Helpers shared across domains: JavaScript text semantics, clocks, capped reads and process families.
 pub mod data_owner;
 pub mod fastify;
+pub(crate) mod json_bounds;
 pub mod panic_guard;
 pub mod process_group;
 

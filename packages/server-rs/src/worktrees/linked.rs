@@ -1,6 +1,5 @@
 //! Linked worktrees: creation, removal with session evacuation and session placement.
 mod create;
-pub(crate) mod panel_items;
 mod placement;
 mod remove;
 #[cfg(test)]
@@ -11,16 +10,19 @@ pub use super::inventory::{
     invalidate_blocking, readable_checkout, scope,
 };
 pub(crate) use super::inventory::{
-    HttpSnapshot, ReadMode, emit_git_init_changed, emit_worktrees_changed, http_read, warm_http_snapshot,
+    HttpSnapshot, ReadMode, SCAN_TIMEOUT, catalogue_at, emit_git_init_changed, emit_worktrees_changed, http_read,
+    warm_http_snapshot,
 };
-use crate::{App, Error, Workspace, error, git};
+use crate::{App, Error, Workspace, error, git_exec};
 use axum::http::{Method, StatusCode as Status};
 #[cfg(test)]
 pub use create::Create;
 pub use create::create;
+pub(crate) use create::create_owned;
 pub use placement::place;
 #[cfg(test)]
-pub use placement::{Move, family};
+pub use placement::family;
+pub(crate) use placement::{Move, directory, owner, place_owned};
 pub use remove::remove;
 use serde_json::{Value, json};
 use std::{
@@ -28,31 +30,10 @@ use std::{
     time::Duration,
 };
 
-pub(crate) async fn panel_work_item_branches(
-    app: &App,
-    workspace: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
-    checkout: &Path,
-) -> Result<Value, Error> {
-    let (repository, mut links) = git::work_items::linked_branches(checkout).await?;
-    if links.is_empty() {
-        return Ok(json!({"repository":repository,"links":links}));
-    }
-    let inventory =
-        super::inventory::catalogue_at(app, workspace, false, Some(endpoint), super::inventory::SCAN_TIMEOUT).await?;
-    for row in &mut links {
-        let branch = row["branch"].as_str();
-        let tree = inventory.trees.iter().find(|tree| tree.branch.as_deref() == branch);
-        row["worktree"] = json!(tree.is_some());
-        row["current"] = json!(tree.is_some_and(|target| target.registered() == checkout));
-    }
-    Ok(json!({"repository":repository,"links":links}))
-}
-
 fn invalid(message: &str) -> Error {
     error(Status::BAD_REQUEST, message)
 }
-pub(super) fn conflict(message: &str) -> Error {
+pub(crate) fn conflict(message: &str) -> Error {
     error(Status::CONFLICT, message)
 }
 pub(super) fn missing() -> Error {
@@ -107,7 +88,7 @@ pub(super) async fn send_with_timeout(
     if response.status() == Status::NO_CONTENT {
         return Ok(Value::Null);
     }
-    crate::opencode::read_json(response, max).await.map_err(|_| native_error())
+    crate::opencode_wire::read_json(response, max).await.map_err(|_| native_error())
 }
 async fn native_get(app: &App, path: &str, max: usize) -> Result<Value, Error> {
     native(app, Method::GET, path, &[], None, max).await
@@ -131,7 +112,7 @@ impl DeleteError {
 /// `DELETE /api/worktree`, pinned to an acquired endpoint and shared deadline.
 async fn delete_worktree_at(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     project: &str,
     directory: &str,
     force: bool,
@@ -161,7 +142,10 @@ async fn delete_worktree_at(
         if status == Status::NO_CONTENT {
             return Ok(());
         }
-        crate::opencode::read_json(response, 16384).await.map(drop).map_err(|_| DeleteError::Uncertain(native_error()))
+        crate::opencode_wire::read_json(response, 16384)
+            .await
+            .map(drop)
+            .map_err(|_| DeleteError::Uncertain(native_error()))
     } else if status.is_client_error() {
         Err(DeleteError::ConfirmedNoDelete(native_error()))
     } else {
@@ -171,7 +155,7 @@ async fn delete_worktree_at(
 
 async fn native_at(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     method: Method,
     path: &str,
     query: &[(&str, &str)],
@@ -193,7 +177,7 @@ async fn native_at(
 
 async fn native_at_deadline(
     app: &App,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     method: Method,
     path: &str,
     query: &[(&str, &str)],
@@ -216,7 +200,7 @@ fn row_id(row: &Value) -> Result<&str, Error> {
     row["id"].as_str().ok_or_else(|| native_error())
 }
 pub(super) async fn git(path: &Path, args: &[&str]) -> Result<String, Error> {
-    Ok(git::run(path, args, 128 * 1024).await?.ok()?.text())
+    Ok(git_exec::run(path, args, 128 * 1024).await?.ok()?.text())
 }
 pub(super) fn physical(scope: &Path, anchor: &Path, s: &str) -> Option<PathBuf> {
     if !crate::fs_util::paths::admits_for(scope, anchor, s) {
@@ -241,7 +225,7 @@ fn announce(app: &App, w: &Workspace) {
 }
 
 async fn repo_common(path: &Path, non_git: Status) -> Result<PathBuf, Error> {
-    let out = git::run(path, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024).await?;
+    let out = git_exec::run(path, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024).await?;
     if out.not_a_repository() {
         return Err(error(non_git, "Workspace is not a Git repository"));
     }
@@ -266,7 +250,7 @@ async fn topology(
     #[cfg(test)]
     super::fence_test_trace::record("topology reservation", "wait");
     let guard = super::fence::serialize(format!("worktree\n{}", super::fence::identity(&common))).await;
-    if !crate::sessions::permission_mode::workspace_current(app, &workspace)
+    if !app.workspace_current(&workspace)
         || repo_common(&workspace.path, non_git).await.ok().as_ref() != Some(&common)
     {
         return Err(conflict("Workspace changed"));

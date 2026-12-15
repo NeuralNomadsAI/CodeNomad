@@ -180,7 +180,7 @@ impl ReceiptLocation {
 pub(crate) async fn receipt_location(
     app: &crate::Shared,
     w: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     directory: &str,
 ) -> Option<ReceiptLocation> {
     if !crate::fs_util::paths::admits_for(&app.scope, &w.path, directory) {
@@ -242,7 +242,7 @@ pub(crate) fn existing_directory(path: &Path) -> Option<&Path> {
 pub(crate) async fn capture_event_directory(
     app: &crate::Shared,
     workspace: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     physical: &Path,
 ) -> Option<DirectoryProof> {
     if !physical.starts_with(&app.scope) || !physical.is_dir() {
@@ -441,7 +441,7 @@ impl LoadedOwnership {
     pub(crate) async fn load(
         app: &crate::Shared,
         w: &Workspace,
-        endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+        endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     ) -> Self {
         let revision = app.linked_events.lock().unwrap().stamp();
         let inventory = super::inventory::receipt_catalogue(app, w, endpoint).await;
@@ -457,7 +457,7 @@ impl LoadedOwnership {
     pub(crate) fn cached(
         app: &App,
         workspace: &Workspace,
-        endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+        endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     ) -> Self {
         let cache = app.linked_events.lock().unwrap();
         Self { inventory: cache.cached(workspace.id, endpoint), directory_only: false, revision: cache.stamp() }
@@ -494,7 +494,7 @@ impl LoadedOwnership {
 pub(crate) async fn owns_loaded(
     app: &crate::Shared,
     w: &Workspace,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     directory: &str,
 ) -> bool {
     LoadedOwnership::load(app, w, endpoint).await.owns(app, w, directory) && app.native.current(endpoint)
@@ -510,7 +510,7 @@ impl HistoryInventory {
     pub(crate) async fn load(
         app: &crate::Shared,
         workspace: &Workspace,
-        endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+        endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     ) -> Option<Self> {
         if let Some(allow_subfolders) = crate::diagnostics::suppress(super::root_only(workspace)).await.ok()? {
             return Some(Self { catalogue: None, allow_subfolders });

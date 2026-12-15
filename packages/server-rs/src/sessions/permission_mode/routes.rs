@@ -207,6 +207,5 @@ async fn owned_location(app: &App, workspace: &Workspace, dir: &str) -> Option<o
 }
 
 pub(crate) fn workspace_current(app: &App, w: &Workspace) -> bool {
-    app.workspace(&w.id.to_string())
-        .is_ok_and(|fresh| fresh.path == w.path && fresh.location == w.location && fresh.created_at == w.created_at)
+    app.workspace_current(w)
 }
