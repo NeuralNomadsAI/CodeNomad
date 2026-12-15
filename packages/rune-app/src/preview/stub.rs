@@ -1,38 +1,7 @@
 //! Non-desktop native fallback (e.g. Android without embedded WebView).
+use super::host_common::{ViewKind, WebViewEvent};
 use crate::backend::Backend;
 use rune::WindowHandle;
-
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ViewKind {
-    WebPreview,
-    SideCar,
-    OfflineHtml,
-}
-
-#[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum WebViewEvent {
-    Ready,
-    InitFailed(&'static str),
-    NavigationStarting(String),
-    SourceChanged(String),
-    NavigationCompleted {
-        success: bool,
-        can_go_back: bool,
-        can_go_forward: bool,
-    },
-    HistoryChanged {
-        can_go_back: bool,
-        can_go_forward: bool,
-    },
-    NewWindowRequested(String),
-    NavigationBlocked,
-}
-
-pub(super) fn event_init_error_key(key: &'static str) -> &'static str {
-    key
-}
 
 #[derive(Default)]
 pub(super) struct PlatformHost {

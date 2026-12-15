@@ -2,79 +2,21 @@
 //!
 //! Supports both `ViewKind::WebPreview` and `ViewKind::SideCar` with safe-area-aware physical
 //! bounds, occlusion hiding, cookie seeding for authenticated SideCars, and strict URL guards.
+use super::host_common::{error_to_i18n_key, sidecar_cookie_seeds};
 use crate::backend::Backend;
 use codenomad_desktop_webview::{
-    Bounds, CookieSeed, CreateConfig, EmbeddedWebView, ParentWindow, ViewKind, WebViewError,
-    WebViewEvent, android_density,
+    Bounds, CreateConfig, EmbeddedWebView, ParentWindow, ViewKind, WebViewEvent, android_density,
 };
 use rune::WindowHandle;
 use std::path::PathBuf;
 
+#[derive(Default)]
 pub(super) struct PlatformHost {
     active_key: Option<(ViewKind, String)>,
     active_restricted: bool,
     failed_key: Option<(ViewKind, String)>,
     view: Option<EmbeddedWebView>,
     unavailable_key: Option<&'static str>,
-}
-
-impl Default for PlatformHost {
-    fn default() -> Self {
-        Self {
-            active_key: None,
-            active_restricted: false,
-            failed_key: None,
-            view: None,
-            unavailable_key: None,
-        }
-    }
-}
-
-fn error_to_i18n_key(err: WebViewError) -> &'static str {
-    match err {
-        WebViewError::InvalidUrl => "sessionPreview.open.invalidUrl",
-        WebViewError::UnsupportedPlatform => "sessionPreview.embeddedUnavailable",
-        WebViewError::InvalidWindowHandle
-        | WebViewError::InvalidBounds
-        | WebViewError::StorageInitFailed
-        | WebViewError::RuntimeInitFailed
-        | WebViewError::NavigationFailed => "rune.open_error",
-    }
-}
-
-fn sidecar_cookie_seeds(backend: &Backend, url: &str) -> Vec<CookieSeed> {
-    let cookies = backend.client.cookies_for(url);
-    if cookies.is_empty() {
-        return Vec::new();
-    }
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return Vec::new();
-    };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let domain = if authority.starts_with('[') {
-        authority
-            .split_once(']')
-            .map(|(host, _)| format!("{host}]"))
-            .unwrap_or_else(|| authority.to_owned())
-    } else {
-        authority
-            .split_once(':')
-            .map(|(host, _)| host.to_owned())
-            .unwrap_or_else(|| authority.to_owned())
-    };
-    let secure = scheme.eq_ignore_ascii_case("https");
-    cookies
-        .into_iter()
-        .map(|(name, value)| CookieSeed {
-            name,
-            value,
-            domain: domain.clone(),
-            path: "/".to_owned(),
-            secure,
-            http_only: true,
-        })
-        .collect()
 }
 
 impl PlatformHost {
@@ -227,10 +169,6 @@ impl PlatformHost {
         self.failed_key = None;
         self.unavailable_key = None;
     }
-}
-
-pub(super) fn event_init_error_key(err: WebViewError) -> &'static str {
-    error_to_i18n_key(err)
 }
 
 impl Drop for PlatformHost {

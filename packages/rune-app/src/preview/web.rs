@@ -3,6 +3,7 @@ mod bridge;
 
 use super::{
     bridge::{FrameScope, Message},
+    host_common::{ViewKind, WebViewEvent},
     viewport_picker::{Frame, Preset},
 };
 use crate::backend::Backend;
@@ -17,38 +18,6 @@ fn sandbox(retain_origin: bool) -> &'static str {
     } else {
         "allow-forms allow-modals allow-popups allow-scripts"
     }
-}
-
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ViewKind {
-    WebPreview,
-    SideCar,
-    OfflineHtml,
-}
-
-#[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum WebViewEvent {
-    Ready,
-    InitFailed(&'static str),
-    NavigationStarting(String),
-    SourceChanged(String),
-    NavigationCompleted {
-        success: bool,
-        can_go_back: bool,
-        can_go_forward: bool,
-    },
-    HistoryChanged {
-        can_go_back: bool,
-        can_go_forward: bool,
-    },
-    NewWindowRequested(String),
-    NavigationBlocked,
-}
-
-pub(super) fn event_init_error_key(key: &'static str) -> &'static str {
-    key
 }
 
 #[derive(Default)]
