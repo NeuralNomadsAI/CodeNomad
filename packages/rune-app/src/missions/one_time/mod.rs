@@ -7,7 +7,7 @@ pub(super) use self::drafts::{
     CreateDraft, CreatePicker, DeleteDraft, EditDraft, Mode, PollEffect, ReadFieldError,
 };
 use self::wire::read_whole_field;
-pub(super) use self::wire::{read_brief_field, to_settings_template, to_wire_profiles};
+pub(super) use self::wire::{read_brief_field, to_wire_profiles};
 use super::{
     detail::{CancelSignal, CancelToken},
     lifecycle::LifecycleUpdates,

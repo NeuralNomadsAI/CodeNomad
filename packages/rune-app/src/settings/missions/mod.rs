@@ -9,7 +9,7 @@ mod pickers;
 mod shared;
 
 pub(crate) use catalog::preferred_models;
-pub(crate) use pickers::push_unique_label;
+pub(crate) use pickers::{prepare_model_picker_options, prepare_string_picker_options};
 pub(super) use shared::{ConfigContext, ConfigEffects, SendAuthority, Shared, opener_directory};
 
 use super::{

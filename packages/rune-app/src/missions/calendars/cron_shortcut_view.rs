@@ -12,6 +12,7 @@ use super::{
         parse_time,
     },
     editor::{CriterionDraft, SchedulePicker},
+    editor_view::schedule_picker,
 };
 use crate::{
     missions::view::Scoped,
@@ -20,7 +21,6 @@ use crate::{
 use rune::{El, edit::TextEdit};
 use rune_theme_codenomad::{
     catalogue, form_controls, layout, missions as mtheme, selection_controls::Checkbox,
-    settings as chrome,
 };
 
 pub(super) fn cron_fields<S: 'static>(
@@ -148,34 +148,17 @@ fn build_shortcut_picker<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let labels: Vec<&'static str> = CronShortcut::ALL.iter().map(|s| t(s.label_key())).collect();
-    let picker_id = SchedulePicker::Shortcut(index);
-    let is_open = open_picker == Some(picker_id) && !busy;
-    let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
-    let control = chrome::full_picker(
+    schedule_picker(
         &format!("mission-calendar-criterion-shortcut-{index}"),
         t("missions.scheduling.group.schedule"),
         &labels,
-    )
-    .current(Some(t(current.label_key())))
-    .disabled(busy)
-    .open(is_open)
-    .on_toggle(move |state: &mut S| {
-        if let Some(panel) = toggle_owner.get(state).0 {
-            panel.set_calendar_schedule_picker((!is_open).then_some(picker_id));
-        }
-    })
-    .on_close(move |state: &mut S| {
-        if let Some(panel) = close_owner.get(state).0 {
-            panel.set_calendar_schedule_picker(None);
-        }
-    })
-    .on_choose_index(move |state: &mut S, option_index, _, tx| {
-        if let Some(panel) = choose_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        t(current.label_key()),
+        SchedulePicker::Shortcut(index),
+        open_picker,
+        busy,
+        owner,
+        layers,
+        move |schedule, option_index, tx| {
             if let Some(&chosen) = CronShortcut::ALL.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
@@ -187,9 +170,8 @@ fn build_shortcut_picker<S: 'static>(
                     );
                 }
             }
-        }
-    });
-    chrome::build_picker(control, layers)
+        },
+    )
 }
 
 /// The "every N hours" or "every N minutes" interval picker of a cron criterion.
@@ -234,33 +216,17 @@ fn build_interval_picker<S: 'static>(
     let labels: Vec<String> = interval.values().iter().map(u8::to_string).collect();
     let options: Vec<&str> = labels.iter().map(String::as_str).collect();
     let current_text = current.to_string();
-    let is_open = open_picker == Some(picker_id) && !busy;
-    let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
-    let control = chrome::full_picker(
+    schedule_picker(
         &format!("mission-calendar-criterion-{key_name}-{index}"),
         &accessible,
         &options,
-    )
-    .current(Some(current_text.as_str()))
-    .disabled(busy)
-    .open(is_open)
-    .on_toggle(move |state: &mut S| {
-        if let Some(panel) = toggle_owner.get(state).0 {
-            panel.set_calendar_schedule_picker((!is_open).then_some(picker_id));
-        }
-    })
-    .on_close(move |state: &mut S| {
-        if let Some(panel) = close_owner.get(state).0 {
-            panel.set_calendar_schedule_picker(None);
-        }
-    })
-    .on_choose_index(move |state: &mut S, option_index, _, _| {
-        if let Some(panel) = choose_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        current_text.as_str(),
+        picker_id,
+        open_picker,
+        busy,
+        owner,
+        layers,
+        move |schedule, option_index, _| {
             if let Some(&every) = interval.values().get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
@@ -269,9 +235,8 @@ fn build_interval_picker<S: 'static>(
                     Interval::Minutes => row.set_shortcut_minutes(every),
                 }
             }
-        }
-    });
-    chrome::build_picker(control, layers)
+        },
+    )
 }
 
 fn weekdays_row<S: 'static>(

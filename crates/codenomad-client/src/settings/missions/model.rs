@@ -1,4 +1,5 @@
 //! Mission defaults domain model matching `server/src/missions/profile-defaults.ts`.
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -8,7 +9,8 @@ pub fn valid_execution_id(value: &str) -> bool {
     !js_trim(value).is_empty() && value.encode_utf16().count() <= 240
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum MissionTemplate {
     Custom,
     Debug,
@@ -85,6 +87,10 @@ impl MissionTemplate {
             ],
             Self::Compare => &["model-a", "model-b", "comparator"],
         }
+    }
+
+    pub const fn allowed_roles(self) -> &'static [&'static str] {
+        self.roles()
     }
 }
 

@@ -1,4 +1,4 @@
-use super::wire::{from_wire_profiles, to_settings_template, to_wire_profiles};
+use super::wire::{from_wire_profiles, to_wire_profiles};
 use crate::missions::briefs::DraftLibrary;
 use codenomad_client::{
     missions::{
@@ -45,7 +45,7 @@ impl CreateDraft {
         let template = Template::Custom;
         let profiles = prefs
             .defaults_valid
-            .then(|| mission_defaults_for(&prefs.defaults, to_settings_template(template), true))
+            .then(|| mission_defaults_for(&prefs.defaults, template, true))
             .flatten();
         Self {
             parent_id: None,
@@ -89,7 +89,7 @@ impl CreateDraft {
         self.open_picker = None;
         self.validation_error = None;
         if !self.profiles_custom && prefs.defaults_valid {
-            self.profiles = mission_defaults_for(&prefs.defaults, to_settings_template(next), true);
+            self.profiles = mission_defaults_for(&prefs.defaults, next, true);
         }
         if next == Template::Compare {
             self.profiles_open = true;
@@ -114,13 +114,7 @@ impl CreateDraft {
             .or_else(|| {
                 prefs
                     .defaults_valid
-                    .then(|| {
-                        mission_defaults_for(
-                            &prefs.defaults,
-                            to_settings_template(self.template),
-                            true,
-                        )
-                    })
+                    .then(|| mission_defaults_for(&prefs.defaults, self.template, true))
                     .flatten()
             });
         self.start_on_creation = model.brief.start_on_creation.unwrap_or(false);
