@@ -292,6 +292,56 @@ pub(super) fn profiles_section<S: 'static>(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn one_time_role_picker<S: 'static, T: Clone + 'static>(
+    key: &str,
+    aria: &str,
+    labels: Vec<String>,
+    values: Vec<T>,
+    current_index: usize,
+    picker_id: CreatePicker,
+    disabled: bool,
+    open: bool,
+    owner: Scoped<S>,
+    layers: &mut Vec<El>,
+    apply: impl Fn(&mut CreateDraft, T) + 'static,
+) -> El {
+    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let is_open = open && !disabled;
+    let toggle_owner = owner.clone();
+    let close_owner = owner.clone();
+    let choose_owner = owner;
+    let control = chrome::full_picker(key, aria, &refs)
+        .current(Some(refs[current_index]))
+        .disabled(disabled)
+        .open(is_open)
+        .on_toggle(move |state: &mut S| {
+            if let Some(panel) = toggle_owner.get(state).0
+                && let Some(d) = panel.one_time.form_mut()
+            {
+                d.set_open_picker((!is_open).then(|| picker_id.clone()));
+            }
+        })
+        .on_close(move |state: &mut S| {
+            if let Some(panel) = close_owner.get(state).0
+                && let Some(d) = panel.one_time.form_mut()
+            {
+                d.set_open_picker(None);
+            }
+        })
+        .on_choose(move |state: &mut S, value, _| {
+            if let Some(panel) = choose_owner.get(state).0
+                && let Some(d) = panel.one_time.form_mut()
+            {
+                d.set_open_picker(None);
+                if let Some(pos) = labels.iter().position(|label| label == value) {
+                    apply(d, values[pos].clone());
+                }
+            }
+        });
+    chrome::build_picker(control, layers)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn role_agent_picker<S: 'static>(
     role: &str,
     role_name: &str,
@@ -324,48 +374,27 @@ fn role_agent_picker<S: 'static>(
     let current_index = current_agent
         .and_then(|saved| values.iter().position(|v| v.as_deref() == Some(saved)))
         .unwrap_or(0);
-    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     let picker_id = CreatePicker::RoleAgent(role.to_owned());
-    let is_open = open && !disabled;
     let aria = format!("{role_name} · {}", t("missions.control.execution.agent"));
-    let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
     let role_owned = role.to_owned();
-    let labels_for_choose = labels.clone();
-    let control = chrome::full_picker(&format!("mission-one-time-agent-{role}"), &aria, &refs)
-        .current(Some(refs[current_index]))
-        .disabled(disabled)
-        .open(is_open)
-        .on_toggle(move |state: &mut S| {
-            if let Some(panel) = toggle_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker((!is_open).then(|| picker_id.clone()));
+    one_time_role_picker(
+        &format!("mission-one-time-agent-{role}"),
+        &aria,
+        labels,
+        values,
+        current_index,
+        picker_id,
+        disabled,
+        open,
+        owner,
+        layers,
+        move |d, chosen| {
+            let current = d.execution_for(&role_owned).and_then(|e| e.agent);
+            if chosen != current {
+                d.set_role_agent(&role_owned, chosen);
             }
-        })
-        .on_close(move |state: &mut S| {
-            if let Some(panel) = close_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker(None);
-            }
-        })
-        .on_choose(move |state: &mut S, value, _| {
-            if let Some(panel) = choose_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker(None);
-                if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
-                    let chosen = values[pos].clone();
-                    let current = d.execution_for(&role_owned).and_then(|e| e.agent);
-                    if chosen != current {
-                        d.set_role_agent(&role_owned, chosen);
-                    }
-                }
-            }
-        });
-    chrome::build_picker(control, layers)
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -449,55 +478,32 @@ fn role_model_picker<S: 'static>(
             })
         })
         .unwrap_or(0);
-    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     let picker_id = CreatePicker::RoleModel(role.to_owned());
-    let is_open = open && !disabled;
     let aria = format!("{role_name} · {}", t("missions.control.execution.model"));
-    let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
     let role_owned = role.to_owned();
-    let labels_for_choose = labels.clone();
-    let control = chrome::full_picker(&format!("mission-one-time-model-{role}"), &aria, &refs)
-        .current(Some(refs[current_index]))
-        .disabled(disabled)
-        .open(is_open)
-        .on_toggle(move |state: &mut S| {
-            if let Some(panel) = toggle_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker((!is_open).then(|| picker_id.clone()));
+    one_time_role_picker(
+        &format!("mission-one-time-model-{role}"),
+        &aria,
+        labels,
+        values,
+        current_index,
+        picker_id,
+        disabled,
+        open,
+        owner,
+        layers,
+        move |d, chosen| {
+            let current = d.execution_for(&role_owned).and_then(|e| e.model);
+            let unchanged = match (&current, &chosen) {
+                (Some(cur), Some(next)) => cur.provider_id == next.provider_id && cur.id == next.id,
+                (None, None) => true,
+                _ => false,
+            };
+            if !unchanged {
+                d.set_role_model(&role_owned, chosen);
             }
-        })
-        .on_close(move |state: &mut S| {
-            if let Some(panel) = close_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker(None);
-            }
-        })
-        .on_choose(move |state: &mut S, value, _| {
-            if let Some(panel) = choose_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker(None);
-                if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
-                    let chosen = values[pos].clone();
-                    let current = d.execution_for(&role_owned).and_then(|e| e.model);
-                    let unchanged = match (&current, &chosen) {
-                        (Some(cur), Some(next)) => {
-                            cur.provider_id == next.provider_id && cur.id == next.id
-                        }
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    if !unchanged {
-                        d.set_role_model(&role_owned, chosen);
-                    }
-                }
-            }
-        });
-    chrome::build_picker(control, layers)
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -533,49 +539,28 @@ fn role_variant_picker<S: 'static>(
     let current_index = current_variant
         .and_then(|saved| values.iter().position(|v| v.as_deref() == Some(saved)))
         .unwrap_or(0);
-    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     let picker_id = CreatePicker::RoleVariant(role.to_owned());
-    let is_open = open && !disabled;
     let aria = format!("{role_name} · {}", t("missions.control.execution.variant"));
-    let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
     let role_owned = role.to_owned();
-    let labels_for_choose = labels.clone();
-    let control = chrome::full_picker(&format!("mission-one-time-variant-{role}"), &aria, &refs)
-        .current(Some(refs[current_index]))
-        .disabled(disabled)
-        .open(is_open)
-        .on_toggle(move |state: &mut S| {
-            if let Some(panel) = toggle_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker((!is_open).then(|| picker_id.clone()));
+    one_time_role_picker(
+        &format!("mission-one-time-variant-{role}"),
+        &aria,
+        labels,
+        values,
+        current_index,
+        picker_id,
+        disabled,
+        open,
+        owner,
+        layers,
+        move |d, chosen| {
+            let current = d
+                .execution_for(&role_owned)
+                .and_then(|e| e.model)
+                .and_then(|m| m.variant);
+            if chosen != current {
+                d.set_role_variant(&role_owned, chosen);
             }
-        })
-        .on_close(move |state: &mut S| {
-            if let Some(panel) = close_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker(None);
-            }
-        })
-        .on_choose(move |state: &mut S, value, _| {
-            if let Some(panel) = choose_owner.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.set_open_picker(None);
-                if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
-                    let chosen = values[pos].clone();
-                    let current = d
-                        .execution_for(&role_owned)
-                        .and_then(|e| e.model)
-                        .and_then(|m| m.variant);
-                    if chosen != current {
-                        d.set_role_variant(&role_owned, chosen);
-                    }
-                }
-            }
-        });
-    chrome::build_picker(control, layers)
+        },
+    )
 }
