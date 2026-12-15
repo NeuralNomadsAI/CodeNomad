@@ -1,4 +1,4 @@
-use super::{icons, legacy_scale};
+use super::icons;
 use crate::button::{Button, ButtonVariant, ControlSize};
 use rune::El;
 
@@ -21,14 +21,6 @@ pub enum ActionIcon {
     ExternalLink,
 }
 
-fn action_size() -> ControlSize {
-    if legacy_scale() {
-        ControlSize::Large
-    } else {
-        ControlSize::Regular
-    }
-}
-
 fn build_settings_action<S: 'static>(
     label: &str,
     variant: ButtonVariant,
@@ -37,7 +29,7 @@ fn build_settings_action<S: 'static>(
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     let mut btn = Button::new(label, variant)
-        .control_size(action_size())
+        .control_size(ControlSize::Regular)
         .disabled(disabled)
         .on_press_tx(press);
     if let Some(icon) = icon {
@@ -49,8 +41,7 @@ fn build_settings_action<S: 'static>(
         };
         btn = btn.icon(glyph);
     }
-    let el = btn.build();
-    if legacy_scale() { el.h(34.0) } else { el }
+    btn.build()
 }
 
 pub fn primary_action_icon<S: 'static>(
@@ -137,13 +128,12 @@ pub fn icon_label_action<S: 'static>(
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     let glyph = icon_label_glyph(icon_kind);
-    let el = Button::secondary(label)
-        .control_size(action_size())
+    Button::secondary(label)
+        .control_size(ControlSize::Regular)
         .icon(glyph)
         .icon_size(14.0)
         .mirror_icon_in_rtl(icon_kind == "back")
         .disabled(disabled)
         .on_press_tx(press)
-        .build();
-    if legacy_scale() { el.h(34.0) } else { el }
+        .build()
 }

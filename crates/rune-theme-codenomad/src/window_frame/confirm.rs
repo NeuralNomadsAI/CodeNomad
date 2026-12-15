@@ -237,7 +237,6 @@ impl<S: 'static> InlineConfirm<S> {
                 card = card.child(section_header::heading_text_for(
                     &self.title,
                     HeaderScale::Service,
-                    false,
                     is_dark,
                 ));
             }
@@ -245,7 +244,6 @@ impl<S: 'static> InlineConfirm<S> {
                 card = card.child(section_header::heading_text_for(
                     &self.title,
                     HeaderScale::Title,
-                    false,
                     is_dark,
                 ));
             }

@@ -633,7 +633,6 @@ pub fn panel_title(title: &str) -> El {
     text(title)
         .font(crate::section_header::heading_style(
             crate::section_header::HeaderScale::Panel,
-            false,
             dark,
         ))
         .color(t.color("text-muted"))

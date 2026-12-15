@@ -24,31 +24,21 @@ const STACK_BREAKPOINT: f32 = 640.0;
 const SIDEBAR_WIDTH: f32 = 260.0;
 const PANE_STACK_BREAKPOINT: f32 = 500.0;
 const HEADER_HEIGHT: f32 = 40.0;
-const LEGACY_HEADER_HEIGHT: f32 = 44.0;
 
 fn header_metrics(t: &crate::Tokens) -> (rune::TextStyle, f32) {
-    if legacy_scale() {
-        (t.text(TextRole::Heading).lh(22.0), LEGACY_HEADER_HEIGHT)
-    } else {
-        (
-            t.with_weight(t.text(TextRole::Body), "font-weight-semibold")
-                .lh(18.0),
-            HEADER_HEIGHT,
-        )
-    }
+    (
+        t.with_weight(t.text(TextRole::Body), "font-weight-semibold")
+            .lh(18.0),
+        HEADER_HEIGHT,
+    )
 }
 
 thread_local! {
     static STACKED_CONTROLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static LEGACY_SCALE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn is_narrow(viewport_width: f32) -> bool {
     viewport_width > 0.0 && viewport_width < NARROW_BREAKPOINT
-}
-
-pub fn is_legacy_stacked(viewport_width: f32) -> bool {
-    viewport_width > 0.0 && viewport_width <= STACK_BREAKPOINT
 }
 
 pub fn is_stacked(viewport_width: f32) -> bool {
@@ -65,24 +55,6 @@ pub fn is_stacked(viewport_width: f32) -> bool {
 
 pub(super) fn stacked_controls() -> bool {
     STACKED_CONTROLS.with(std::cell::Cell::get)
-}
-
-pub(super) fn legacy_scale() -> bool {
-    LEGACY_SCALE.with(std::cell::Cell::get)
-}
-
-/// Runs `f` with the pre-BA86 Settings dimensions and typography so protected sections
-/// (`BA84` SideCars) remain visually unchanged while sharing chrome helpers.
-pub fn with_legacy_scale<R>(f: impl FnOnce() -> R) -> R {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            LEGACY_SCALE.with(|cell| cell.set(self.0));
-        }
-    }
-    let previous = LEGACY_SCALE.with(|cell| cell.replace(true));
-    let _reset = Reset(previous);
-    f()
 }
 
 pub fn with_stacked<R>(stacked: bool, f: impl FnOnce() -> R) -> R {

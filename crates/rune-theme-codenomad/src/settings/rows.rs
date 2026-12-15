@@ -1,9 +1,9 @@
-use super::{icons, legacy_scale, stacked_controls};
+use super::{icons, stacked_controls};
 use crate::{
     Space,
     card::{Card, CardPadding},
     layout::{self, Layout},
-    section_header::{HeaderScale, SectionHeader, heading_text},
+    section_header::{HeaderScale, SectionHeader, heading},
     tokens,
 };
 use rune::{El, col, el, row, text};
@@ -14,24 +14,19 @@ pub fn card(child: El) -> El {
 
 pub(crate) fn setting_label_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
-    let size = if legacy_scale() {
-        14.0
-    } else {
-        t.number("font-size-sm").px()
-    };
+    let size = t.number("font-size-sm").px();
     rune::TextStyle::new(size, t.number("font-weight-medium").px())
         .lh(size * t.number("line-height-normal").px())
 }
 
 /// Card heading one step above the 12px setting labels (Solid `.settings-card-title`).
 pub fn card_title(title: &str) -> El {
-    heading_text(title, HeaderScale::Card, legacy_scale())
+    heading(title, HeaderScale::Card)
 }
 
 pub fn card_title_with_icon(title: &str, icon: &'static rune::Icon) -> El {
     SectionHeader::new(title)
         .scale(HeaderScale::Card)
-        .legacy_scale(legacy_scale())
         .icon(icon)
         .wrap_row(false)
         .build()
@@ -54,7 +49,6 @@ pub fn setting_status_title(status: &str) -> El {
 pub fn card_header(title: &str, status: Option<&str>) -> El {
     SectionHeader::new(title)
         .scale(HeaderScale::Card)
-        .legacy_scale(legacy_scale())
         .maybe_status(status)
         .build()
 }
@@ -166,7 +160,6 @@ pub fn label_with_info(label: El, info: El) -> El {
 pub fn card_header_control(title: &str, control: El) -> El {
     SectionHeader::new(title)
         .scale(HeaderScale::Card)
-        .legacy_scale(legacy_scale())
         .separate(Space::Md)
         .trailing(control)
         .build()
@@ -345,16 +338,11 @@ pub fn note_box(message: &str) -> El {
 }
 
 pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {
-    let (min_h, py) = if legacy_scale() {
-        (42.0, 6.0)
-    } else {
-        (36.0, 5.0)
-    };
     row()
         .full_width()
         .min_w(0.0)
-        .min_h(min_h)
-        .py(py)
+        .min_h(36.0)
+        .py(5.0)
         .center_y()
         .justify_between()
         .separate(Space::Md)
