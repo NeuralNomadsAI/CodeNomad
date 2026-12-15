@@ -153,7 +153,7 @@ pub fn picker_row<S: 'static>(
         );
     }
 
-    let (bg, hover) = option_row_colors(dark, selected, false, false);
+    let (bg, hover) = option_row_colors(dark, false, selected, false);
 
     // File and folder labels already include the parent directory.
     let description = match kind {

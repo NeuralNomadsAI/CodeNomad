@@ -227,8 +227,9 @@ pub fn recent_row<S: 'static>(
         dark,
         RowDivider::Subtle,
     );
-    if selected {
-        line = line.fill(t.color("menu-item-selected-bg"));
+    let (fill, _) = crate::popup_list::option_row_colors(dark, false, selected, disabled);
+    if fill != rune::Color::TRANSPARENT {
+        line = line.fill(fill);
     }
     if !disabled {
         line = line

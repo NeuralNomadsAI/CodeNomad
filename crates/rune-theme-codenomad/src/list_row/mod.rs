@@ -80,7 +80,8 @@ pub enum RowSelection {
     /// `menu-item-selected-bg` when selected, `menu-item-hover-bg` on hover
     /// (Launcher and picker list rows).
     Menu,
-    /// `menu-item-selected-bg` when selected, `menu-item-hover-bg` on hover (Command palette).
+    /// `menu-item-hover-bg` for active-highlighted and hovered rows
+    /// (Command palette, directory browser, recent-tab rows).
     Palette,
     /// `surface-hover-overlay` for both selected and hovered states (History search hits).
     Search,
@@ -141,31 +142,12 @@ impl RowSelection {
                 }
             }
             Self::Menu => {
-                if selected {
-                    let bg = t.color("menu-item-selected-bg");
-                    (bg, Some(bg), None)
-                } else {
-                    (
-                        Color::TRANSPARENT,
-                        Some(t.color("menu-item-hover-bg")),
-                        None,
-                    )
-                }
+                let (fill, hover) = crate::select::option_row_colors(dark, selected, false, false);
+                (fill, hover, None)
             }
             Self::Palette => {
-                if selected {
-                    (
-                        t.color("menu-item-selected-bg"),
-                        Some(t.color("menu-item-hover-bg")),
-                        None,
-                    )
-                } else {
-                    (
-                        Color::TRANSPARENT,
-                        Some(t.color("menu-item-hover-bg")),
-                        None,
-                    )
-                }
+                let (fill, hover) = crate::select::option_row_colors(dark, false, selected, false);
+                (fill, hover, None)
             }
             Self::Search => {
                 let hover = t.color("surface-hover-overlay");
