@@ -177,15 +177,15 @@ impl Checkbox {
                 .indeterminate(self.indeterminate)
                 .label(self.label)
                 .hide_label()
+                .aria_disabled(self.locked);
+            if let Some(desc) = self.description {
+                cell = cell.description(desc).hide_description();
+            }
+            let mut cell = cell
                 .build(&k)
                 .size(side, side)
                 .center()
                 .motion(Spring::NONE);
-            // Keep `aria-description` off `rune_kit::Checkbox::description`, which renders
-            // a visible description column even when `.hide_label()` is set.
-            if let Some(desc) = self.description {
-                cell = cell.description(desc);
-            }
             if self.inset_ring {
                 cell = k.focus_ring(cell, 1.0, -1.0);
             }
@@ -372,7 +372,8 @@ impl Checkbox {
         let mut cb = headless::Checkbox::new(self.checked, visual)
             .indeterminate(self.indeterminate)
             .label(self.label)
-            .disabled(self.disabled);
+            .disabled(self.disabled)
+            .aria_disabled(self.locked);
         if let Some(desc) = self.description {
             cb = cb.description(desc);
         }
@@ -380,13 +381,10 @@ impl Checkbox {
     }
 }
 
-/// Shared checkbox activation, locked (`aria-disabled`), `Enter` support, and pointer cursor.
+/// Shared checkbox activation, `Enter` support, and pointer cursor.
 fn finish_checkbox_activation(el: El, acts: Acts, disabled: bool, locked: bool) -> El {
-    if disabled {
+    if disabled || locked {
         return el.cursor(Cursor::Default);
-    }
-    if locked {
-        return el.aria_disabled(true).cursor(Cursor::Default);
     }
     acts.apply(el.press_on_return().cursor(Cursor::Pointer), true)
 }

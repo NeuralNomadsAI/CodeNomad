@@ -106,17 +106,8 @@ pub fn form_text_input<S: 'static>(
 }
 
 /// Compact single-line numeric form input (`integer` -> `InputMode::Numeric`, decimal ->
-/// `InputMode::Decimal`, `Autofill::Off`, LTR direction) backed by `rune_kit::TextInput`.
-///
-/// Pinned `rune-kit` (`51bc5b5`) `NumberField` cannot replace this field yet:
-/// - `rune-headless/src/number_field/wiring.rs:122-144` does not propagate `aria-required`;
-/// - `rune-headless/src/number_field/wiring.rs:351-417` omits `Escape` draft cancellation in `f64`
-///   mode (only `bind_codec_input` cancels on `Escape`);
-/// - `rune-headless/src/number_field/spec.rs:217-253` clamps out-of-bounds values, rounds
-///   non-integers, and reverts invalid text on blur/Enter instead of preserving user input for
-///   form-level validation errors (`NotNumber`, `NotInteger`, `BelowMin`, `AboveMax`);
-/// - `rune-kit-core/src/controls/number_field/mod.rs:332-361` does not expose `input_budget`,
-///   `input_mode`, `autofill`, or `dir`.
+/// `InputMode::Decimal`, `Autofill::Off`, LTR direction) backed by `rune_kit::TextInput` so
+/// form callers can keep a plain `TextEdit` draft for schema-level validation errors.
 #[allow(clippy::too_many_arguments)]
 pub fn form_number_input<S: 'static>(
     key: &str,
