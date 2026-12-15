@@ -55,9 +55,10 @@ fn mission_and_task_rows_expose_treeitem_aria_and_isolate_nested_controls() {
                     None,
                     |s: &mut App, _| s.expanded = !s.expanded,
                 );
-                let unseen = unseen_task_mark("task-ack-1", "Mark read", |s: &mut App, _| {
-                    s.task_acked += 1;
-                });
+                let unseen =
+                    unseen_task_mark("task-ack-1".to_string(), "Mark read", |s: &mut App, _| {
+                        s.task_acked += 1;
+                    });
                 column()
                     .role("tree")
                     .label("Missions")
@@ -73,7 +74,7 @@ fn mission_and_task_rows_expose_treeitem_aria_and_isolate_nested_controls() {
                         "Sub-mission",
                         "Running",
                         Some("Sub-mission"),
-                        StatusTone::Accent,
+                        StatusTone::Running,
                         None,
                         |s: &mut App, _| s.mission_selected += 1,
                     ))
@@ -84,7 +85,7 @@ fn mission_and_task_rows_expose_treeitem_aria_and_isolate_nested_controls() {
                         false,
                         false,
                         &CHECK_CIRCLE,
-                        StatusTone::Success,
+                        StatusTone::Completed,
                         "Verify tree ARIA",
                         "Done",
                         None,

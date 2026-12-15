@@ -382,17 +382,6 @@ impl Ui {
         self.tree.select(path.into());
         true
     }
-    pub fn navigate(&mut self, path: &str, key: &rune::Key, rtl: bool, tx: &mut rune::Tx) -> bool {
-        self.navigate_event(
-            path,
-            &rune::KeyEvent {
-                key: key.clone(),
-                mods: rune::Mods::default(),
-            },
-            rtl,
-            tx,
-        )
-    }
 
     pub fn navigate_event(
         &mut self,

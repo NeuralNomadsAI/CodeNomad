@@ -607,7 +607,18 @@ fn long_title_desktop_row_folds_actions_into_overflow_menu_instead_of_overlappin
         "compact overflow menu must stay open across poll_session_menu for long-title rows"
     );
 
-    // 4. Keyboard Right arrow from the long row focuses the `…` trigger instead of missing inline buttons.
+    // 4. Dismiss the open modal menu, then verify Right arrow from the long row focuses `…`.
+    let escape = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    };
+    rt.key(escape.clone());
+    settle(&mut rt);
+    rt.key_up(escape);
+    assert!(
+        rt.find("session-actions-ses_long:menu").is_none(),
+        "Escape must close the open compact overflow menu before row keyboard navigation"
+    );
     rt.update(|_, tx| tx.focus("session-ses_long", true));
     settle(&mut rt);
     let right = rune::KeyEvent {
