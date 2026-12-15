@@ -430,7 +430,6 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
     );
     rt.frame(0.0);
 
-    // Rail gutter mounts for every linked row.
     assert!(rt.find("mission-task-rail-tsk_1").is_some());
     assert!(rt.find("mission-task-tsk_1").is_some());
     assert!(rt.find("mission-task-rail-tsk_6").is_some());

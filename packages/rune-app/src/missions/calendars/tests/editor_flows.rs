@@ -25,7 +25,6 @@ fn create_form_shortcuts_and_controls_render_and_sync_cron() {
     );
     rt.frame(0.0);
 
-    // Secondary form actions mount in the Create form.
     for key in [
         "mission-brief-choose",
         "mission-create-schedule",
@@ -35,7 +34,6 @@ fn create_form_shortcuts_and_controls_render_and_sync_cron() {
         assert!(rt.find(key).is_some(), "missing form button {key}");
     }
 
-    // "Start automatically" checkbox exposes its accessible role and label.
     let tree = rt.accessibility_json();
     let start_node = find_node(&tree, "mission-one-time-start").expect("start checkbox");
     assert_eq!(start_node["role"], "check-box");

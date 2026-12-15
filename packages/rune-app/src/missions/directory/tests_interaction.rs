@@ -1,7 +1,7 @@
 mod sub_missions;
 
 use super::{
-    tests::{page, panel, summary},
+    tests::{find_key, page, panel, summary},
     *,
 };
 use codenomad_client::missions::Status;
@@ -118,17 +118,6 @@ fn passive_row_activity_probe_marks_interrupted_before_selection_and_survives_se
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(state.poll(), "passive activity completion must wake and settle");
-
-        fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if tree["key"] == key {
-                Some(tree)
-            } else {
-                tree["children"]
-                    .as_array()?
-                    .iter()
-                    .find_map(|child| find_key(child, key))
-            }
-        }
 
         // Before selection: unselected row already shows Interrupted.
         let mut rt = Runtime::new(
@@ -358,16 +347,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     );
     rt.frame(0.0);
 
-    fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_key(child, key))
-        }
-    }
     fn has_state(node: &serde_json::Value, state: &str) -> bool {
         node["states"]
             .as_array()
@@ -377,7 +356,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         has_state(node, "disabled")
     }
 
-    // No scenario/playbook chip row mounts for an expanded one-time mission.
     let initial_tree = rt.accessibility_json();
     let initial_dump = initial_tree.to_string();
     assert!(
@@ -385,7 +363,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         "expanded one-time mission must omit scenario/playbook chip row"
     );
 
-    // Zero per-row controls, zero role chips, zero inline preview cards on tasks.
     assert!(rt.find("mission-task-eye-tsk-spec").is_none());
     assert!(rt.find("mission-task-open-tsk-spec").is_none());
     assert!(rt.find("mission-task-expand-tsk-spec").is_none());
@@ -393,7 +370,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     assert!(!initial_dump.contains("Business analyst"));
     assert!(!initial_dump.contains("Developer"));
 
-    // Clicking a task selects ONLY the task (clearing mission row selection) without opening reader.
     let (tx, ty) = rt
         .find("mission-task-select-tsk-spec")
         .expect("task select button");
@@ -414,8 +390,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         "clicking a task must select it"
     );
 
-    // Toolbar hands off to the selected task: Play/Stop/Delete/More disabled, Eye & Open enabled,
-    // and only the selected task carries tree-item selection.
     let task_tree = rt.accessibility_json();
     assert!(
         !has_state(
@@ -547,7 +521,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         }),
         "Task Reader header must not render visible `key · role` subtitle"
     );
-    // Collapsible Brief and Technical details disclosures are present and closed by default.
     assert!(rt.find("mission-reader-toggle-task-brief").is_some());
     assert!(rt.find("mission-reader-toggle-task-technical").is_some());
     assert!(!rt.state.panel.reader.is_disclosure_open("task-brief"));

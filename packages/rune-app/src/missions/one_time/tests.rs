@@ -1502,11 +1502,9 @@ fn create_notes_multiline_unschedule_escape_and_footer_order() {
     );
     rt.frame(0.0);
 
-    // Footer actions mount in the Create form.
     assert!(rt.find("mission-one-time-cancel").is_some());
     assert!(rt.find("mission-one-time-submit").is_some());
 
-    // Notes textarea accepts Enter newlines.
     rt.click("mission-one-time-notes");
     rt.frame(0.02);
     rt.key(rune::Key::Text("Line 1".into()).into());
