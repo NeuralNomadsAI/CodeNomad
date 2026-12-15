@@ -119,7 +119,7 @@ struct State {
     history_detached: bool,
     stream_offline: bool,
     /// A pop-up or text-field menu this platform cannot open natively, drawn in the window.
-    popup_fallback: Option<rune_theme_codenomad::shell::PopupMenuRequest>,
+    popup_fallback: Option<Box<rune_theme_codenomad::shell::PopupMenuRequest>>,
     /// The shell's last measured frame, without a phone keyboard's share.
     shell_frame: Option<[f32; 4]>,
     /// `shell_frame` when the in-window menu opened; `None` before the first measure.

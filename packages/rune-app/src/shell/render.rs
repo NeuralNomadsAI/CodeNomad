@@ -84,7 +84,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
 pub(crate) fn popup_fallback(s: &State, cx: &Cx<State>, layer: &mut Vec<El>) {
     rune_theme_codenomad::shell::popup_fallback(
         cx.popup_menu_fallback_open(),
-        s.popup_fallback.as_ref(),
+        s.popup_fallback.as_deref(),
         |s: &mut State| s.popup_fallback = None,
         layer,
     );
@@ -98,7 +98,7 @@ pub(crate) fn open_popup_fallback(
     _: &mut Tx,
 ) {
     s.popup_fallback_frame = s.shell_frame;
-    s.popup_fallback = Some(request);
+    s.popup_fallback = Some(Box::new(request));
 }
 
 /// The size the shell and its overlays are laid out in.
