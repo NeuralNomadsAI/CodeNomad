@@ -646,7 +646,12 @@ fn mermaid_style(dark: bool, key: &str) -> MarkdownStyle {
 /// owns the live drawing and retains the last valid frame for this fence only.
 #[inline(never)]
 pub fn streaming_mermaid(text: &str, key: &str, line_ended: bool) -> Result<El, MermaidFallback> {
-    if mermaid_limit::over_limit(text) || !rune_kit::mermaid::may_draw(text) {
+    let src = if line_ended {
+        text
+    } else {
+        text.rfind('\n').map_or("", |i| &text[..i])
+    };
+    if src.is_empty() || mermaid_limit::over_limit(text) || !rune_kit::mermaid::may_draw(src) {
         return Err(MermaidFallback::Loading);
     }
     let dark = crate::layout::dark();
@@ -657,18 +662,13 @@ pub fn streaming_mermaid(text: &str, key: &str, line_ended: bool) -> Result<El, 
         index: 0,
         offset: 0,
     };
-    let src: std::borrow::Cow<'_, str> = if line_ended {
-        std::borrow::Cow::Owned(format!("{text}\n"))
-    } else {
-        std::borrow::Cow::Borrowed(text)
-    };
     rune_kit::mermaid::diagram(
-        &src,
+        src,
         &mermaid_style(dark, key),
         rune_kit::mermaid::FenceState::new(true, true),
         Some(fence),
     )
-    .map(El::instant_changes)
+    .map(|el| el.instant_changes().instant_entrances())
     .ok_or(MermaidFallback::Loading)
 }
 
