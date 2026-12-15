@@ -340,7 +340,7 @@ impl Setting {
         }
     }
 
-    fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         self.pending.is_some() || self.flight.is_some()
     }
 
