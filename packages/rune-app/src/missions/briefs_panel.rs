@@ -156,7 +156,10 @@ impl Panel {
         let Some(record) = self.recorded_brief(id) else {
             return;
         };
-        let root = &self.detail.snapshot.as_ref().unwrap().header.root;
+        let Some(snapshot) = self.detail.snapshot.as_ref() else {
+            return;
+        };
+        let root = &snapshot.header.root;
         let title = root.title.as_deref().unwrap_or(&root.excerpt);
         self.overflow_menu_open = false;
         self.briefs.begin_save(

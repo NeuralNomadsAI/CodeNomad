@@ -5,7 +5,7 @@ use super::super::inventory;
 use super::super::v2_compat_calendars::{
     calendar_view_id, fetch_live_automations, incomplete_registration, project_calendar_view,
 };
-use super::super::v3_rpc::{OpenedWorkspace, call_opened_rpc, call_rpc, valid_id};
+use super::super::v3_rpc::{OpenedWorkspace, acquire_slot, call_opened_rpc, call_rpc, valid_id};
 use super::actions::dispatch_control;
 use super::calendar_schedules::{CalendarSchedulesUpdate, extract_calendar_schedules};
 use super::projection::normalize_template;
@@ -341,7 +341,7 @@ pub(super) async fn calendars_save(
             let (opened, _, before) = existing.ok_or_else(calendar_missing)?;
             input["expectedRevision"] = json!(document_revision(&before)?);
             input["compact"] = json!(true);
-            let _slot = app.mission_control_slot.acquire().await.unwrap();
+            let _slot = acquire_slot(&app.mission_control_slot).await?;
             let doc = call_opened_rpc(&app, &wid, &opened, "update", input, true).await?;
             ensure_owned(&opened, &doc)?;
             Some(doc)
@@ -363,7 +363,7 @@ pub(super) async fn calendars_delete(
     if !valid_id(&calendar_id, 240) {
         return Err(calendar_invalid_input("Invalid calendar ID"));
     }
-    let slot = app.mission_control_slot.acquire().await.unwrap();
+    let slot = acquire_slot(&app.mission_control_slot).await?;
     let (opened, mission_id, before) =
         resolve_calendar_mission(&app, &wid, &calendar_id, None).await?.ok_or_else(calendar_missing)?;
     let expected = document_revision(&before)?;
@@ -419,7 +419,7 @@ pub(super) async fn calendars_action(
         return Err(calendar_invalid_input("Invalid calendar action"));
     }
     let condition = calendar_condition(&body)?;
-    let _slot = app.mission_control_slot.acquire().await.unwrap();
+    let _slot = acquire_slot(&app.mission_control_slot).await?;
     let bound = condition.as_ref().map(|(id, _)| id.as_str());
     let (opened, mission_id, before) = resolve_calendar_mission(&app, &wid, &calendar_id, bound)
         .await?

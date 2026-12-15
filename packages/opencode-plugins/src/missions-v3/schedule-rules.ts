@@ -81,7 +81,7 @@ export function registrationDeadline(schedule: MissionScheduleV3, rule: Automati
   return countdownDeadline(schedule.trigger.at, rule, createdAt)
 }
 
-export function countdownDeadline(value: string, rule: Automation.Info, createdAt?: number) {
+function countdownDeadline(value: string, rule: Automation.Info, createdAt?: number) {
   const at = value.trim()
   if (!at.startsWith("in ") || typeof Automation.durationMillis !== "function") return
   const start = rule.time?.created !== undefined ? DateTime.toEpochMillis(rule.time.created) : createdAt
@@ -107,7 +107,7 @@ export function matchesRegistrationName(schedule: MissionScheduleV3, name: strin
   return schedule.name === name || (schedule.trigger.type === "at" && absoluteDueAt(schedule.trigger) === undefined)
 }
 
-export function actionGeneration(rule: Automation.Info) {
+function actionGeneration(rule: Automation.Info) {
   const args = rule.action.type === "code" && rule.action.args
   return args && typeof args === "object" && "generation" in args ? args.generation : undefined
 }

@@ -47,7 +47,7 @@ impl ProjectCache {
         workspace_path: &FsPath,
         initial: &str,
     ) -> Option<(String, String)> {
-        let mut buckets = self.buckets.lock().unwrap();
+        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         buckets.retain(|b| b.endpoint.strong_count() > 0);
         let bucket = buckets.iter_mut().find(|b| b.endpoint.upgrade().is_some_and(|e| Arc::ptr_eq(&e, endpoint)))?;
         let entry = bucket.entries.get(dir)?;
@@ -69,7 +69,7 @@ impl ProjectCache {
         project: &str,
         canonical: &str,
     ) {
-        let mut buckets = self.buckets.lock().unwrap();
+        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         buckets.retain(|b| b.endpoint.strong_count() > 0);
         let pos = match buckets.iter().position(|b| b.endpoint.upgrade().is_some_and(|e| Arc::ptr_eq(&e, endpoint))) {
             Some(pos) => pos,
@@ -110,7 +110,7 @@ impl ProjectCache {
     }
 
     fn forget(&self, endpoint: &Arc<opencode::Endpoint>, dir: &str) {
-        let mut buckets = self.buckets.lock().unwrap();
+        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         buckets.retain(|b| b.endpoint.strong_count() > 0);
         if let Some(bucket) =
             buckets.iter_mut().find(|b| b.endpoint.upgrade().is_some_and(|e| Arc::ptr_eq(&e, endpoint)))
@@ -292,6 +292,10 @@ fn map_rpc_error(status: Status, body: &Value) -> Error {
     error(mapped, message)
 }
 
+pub(super) async fn acquire_slot(slot: &tokio::sync::Semaphore) -> Result<tokio::sync::SemaphorePermit<'_>, Error> {
+    slot.acquire().await.map_err(|_| error(Status::SERVICE_UNAVAILABLE, "Mission service unavailable"))
+}
+
 pub(crate) async fn call_rpc(
     app: &App,
     workspace_id: &str,
@@ -300,9 +304,9 @@ pub(crate) async fn call_rpc(
     mutation: bool,
 ) -> Result<(OpenedWorkspace, Value), Error> {
     let _slot = if mutation {
-        app.mission_control_slot.acquire().await.unwrap()
+        acquire_slot(&app.mission_control_slot).await?
     } else {
-        app.mission_read_slot.acquire().await.unwrap()
+        acquire_slot(&app.mission_read_slot).await?
     };
     let opened = open_workspace(app, workspace_id).await?;
     let output = call_opened_rpc(app, workspace_id, &opened, method, input, mutation).await?;

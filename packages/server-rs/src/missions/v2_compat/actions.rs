@@ -3,7 +3,7 @@
 //! and `packages/rune-app/src/missions/`.
 use super::super::v2_compat_calendars::calendar_view_id;
 use super::super::v2_compat_content::build_content_response;
-use super::super::v3_rpc::{OpenedWorkspace, call_opened_rpc, call_rpc, open_workspace, valid_id};
+use super::super::v3_rpc::{OpenedWorkspace, acquire_slot, call_opened_rpc, call_rpc, open_workspace, valid_id};
 use super::calendar_schedules::{CalendarSchedulesUpdate, extract_calendar_schedules};
 use super::calendars::calendar_invalid_input;
 use super::projection::{coordinator_session_id, project_created_mission, project_summary};
@@ -56,7 +56,7 @@ pub(super) async fn create(
     }
     let request_id = raw.get("requestId").map(|_| request_id(&raw)).transpose()?;
     let digest = utf16_digest(&raw.to_string());
-    let _slot = app.mission_control_slot.acquire().await.unwrap();
+    let _slot = acquire_slot(&app.mission_control_slot).await?;
     let opened = open_workspace(&app, &wid).await?;
     opened.verify_fence(&app, &wid)?;
     if let Some(id) = request_id
@@ -152,7 +152,7 @@ pub(super) async fn update(
     input.insert("compact".into(), json!(true));
     let (opened, doc) = if let Some((opened, revision)) = snapshot {
         input.entry("expectedRevision").or_insert(json!(revision));
-        let _slot = app.mission_control_slot.acquire().await.unwrap();
+        let _slot = acquire_slot(&app.mission_control_slot).await?;
         let doc = call_opened_rpc(&app, &wid, &opened, "update", Value::Object(input), true).await?;
         (opened, doc)
     } else {
@@ -172,7 +172,7 @@ pub(super) async fn delete_mission(
     let managed = raw["deleteManagedSessions"]
         .as_bool()
         .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid Mission deletion options"))?;
-    let _slot = app.mission_control_slot.acquire().await.unwrap();
+    let _slot = acquire_slot(&app.mission_control_slot).await?;
     let (opened, doc) = read_target(&app, &wid, &mission_id).await?;
     if doc["revision"] != expected {
         return Err(conflict("revision-conflict"));
@@ -290,7 +290,7 @@ pub(super) async fn control(
     if graceful && (raw["graceful"] != true || action != "pause") {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission pause options"));
     }
-    let _slot = app.mission_control_slot.acquire().await.unwrap();
+    let _slot = acquire_slot(&app.mission_control_slot).await?;
     let (opened, before_doc) = read_target(&app, &wid, &mission_id).await?;
     let has_schedules = before_doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
     let has_running_run = before_doc["runs"]
@@ -346,7 +346,7 @@ pub(super) async fn recover(
     if raw["target"] != "coordinator" || raw.get("taskKey").is_some() {
         return Err(conflict("recovery-conflict"));
     }
-    let _slot = app.mission_control_slot.acquire().await.unwrap();
+    let _slot = acquire_slot(&app.mission_control_slot).await?;
     let (opened, doc) = read_target(&app, &wid, &mission_id).await?;
     if doc["revision"] != expected {
         return Err(conflict("revision-conflict"));
