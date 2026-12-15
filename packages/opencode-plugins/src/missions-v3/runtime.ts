@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import { MissionAutonomy, activeRun, newPass, openingInstruction, withPendingUsage } from "./autonomy"
 import { preserveAccounting } from "./budget-attribution"
 import { canCheckChildWake, childWaitBoundToPass, matchesChildWait, pendingChildRepair } from "./child-wait"
-import { collectResumeOpenings, decideResumeNode } from "./delivery-decision"
+import { collectResumeOpenings, decideResumeNode, heldResumeNodes, initResumeGuards } from "./delivery-decision"
 import type { EventEvaluatorDeps } from "./events"
 import { beforeArming } from "./goal-observation"
 import { IdlePublication } from "./idle-publication"
@@ -577,89 +577,99 @@ export class MissionRuntimeV3 {
   }
 
   private async resumeTree(tree: MissionDocV3[], missionID: string, ts: number, openings: Set<string>, replay?: TreeReplay) {
-    const stopped = new Set<string>()
-    for (const latest of tree) {
-      if (this.isAborted()) return
-      const decision = decideResumeNode(latest, {
-        ancestorStopped: Boolean(latest.parentID && stopped.has(latest.parentID)),
-        inOpenings: openings.has(latest.id),
-        hasReplay: Boolean(replay),
-        isRunningShell: isRunningShellPass(latest),
-        lastOutcome: lastPassOutcome(latest),
-      })
-      if (decision.action === "skip-stopped") { stopped.add(latest.id); continue }
-      if (decision.action === "skip") continue
-      if (decision.action === "confirm-running-opening") {
-        await this.wake.resumeOpening(latest, latest, replay!)
-        continue
-      }
-      if (decision.action === "fail-orphaned-shell") {
-        await this.reconciler.failOrphanedShell(latest, true)
-        continue
-      }
-      const { nextStatus, waking } = decision
-      let updated = await this.ensureCalendarCoordinator(latest, nextStatus)
-      if (updated.sessionID) await this.store.assertCoordinator(updated, nextStatus === "draft" ? undefined : "activate")
-      const liveRules = await this.native.requireScheduleInventory(updated)
-      if (this.isAborted()) return
-      if (decision.driver === "goal") {
-        const live = updated.sessionID ? await this.native.readGoal(updated.sessionID) : "unavailable"
-        const armed = await this.native.armGoal(updated, live)
-        if (!armed.armed && (live === "unavailable" || live?.status !== "active")) {
-          throw new MissionStoreError("conflict", `Mission ${updated.id} could not resume`)
+    const { stopped, blocked } = initResumeGuards(tree, openings)
+    try {
+      for (const latest of tree) {
+        if (this.isAborted()) return
+        const decision = decideResumeNode(latest, {
+          ancestorStopped: Boolean(latest.parentID && stopped.has(latest.parentID)),
+          inOpenings: openings.has(latest.id),
+          hasReplay: Boolean(replay),
+          isRunningShell: isRunningShellPass(latest),
+          lastOutcome: lastPassOutcome(latest),
+        })
+        if (decision.action === "skip-stopped") { stopped.add(latest.id); continue }
+        if (decision.action === "skip") { blocked.delete(latest.id); continue }
+        if (decision.action === "confirm-running-opening") {
+          await this.wake.resumeOpening(latest, latest, replay!)
+          blocked.delete(latest.id)
+          continue
         }
-        this.armedInThisProcess.add(updated.id)
-      }
-      updated = await this.store.update(latest.id, undefined, raw => {
-        const cur = withPendingUsage(this.store.projectToken, raw)
-        return {
-          ...cur, status: nextStatus, schedules: reactivatedSchedules(cur, liveRules),
-          pendingInstruction: waking ? openingInstruction(cur) : cur.pendingInstruction,
-          ...(waking && cur.autonomy ? { autonomy: {
-            ...newPass(ts, cur.autonomy.tokenBudget), turns: cur.autonomy.turns,
-            ...(cur.pendingInstruction ? {
-              openingSince: cur.autonomy.openingSince ?? cur.autonomy.since,
-              backgroundAt: cur.autonomy.backgroundAt,
-              ...(cur.autonomy.waiting?.length ? { phase: "children" as const, waiting: cur.autonomy.waiting } : {}),
-            } : {}),
-            cost: cur.autonomy.cost, tokens: cur.autonomy.tokens,
-            ...(cur.autonomy.usageKeys?.length ? { usageKeys: cur.autonomy.usageKeys } : {}),
-            budgetBase: cur.autonomy.phase === "budget" ? cur.autonomy.tokens : cur.autonomy.budgetBase ?? 0,
-          } } : {}),
+        if (decision.action === "fail-orphaned-shell") {
+          await this.reconciler.failOrphanedShell(latest, true)
+          blocked.delete(latest.id)
+          continue
         }
-      })
-      if (decision.driver === "autonomy" && updated.autonomy) {
-        this.autonomy.track(updated)
-        // A revoked opening has its own message identity and original text.
-        if (updated.pendingInstruction && replay) {
-          updated = await this.wake.resumeOpening(updated, latest, replay)
-        } else if (updated.pendingInstruction || !await this.native.resumeAutonomous(updated)) {
-          updated = await this.store.update(updated.id, undefined, cur => {
-            if (cur.status !== "running" || cur.sessionID !== updated.sessionID
-              || activeRun(cur)?.id !== activeRun(updated)?.id
-              || !cur.autonomy || cur.autonomy.since !== updated.autonomy?.since) return cur
-            const restored = this.isAborted() && latest.autonomy
-              ? preserveAccounting(cur.autonomy, latest.autonomy)
-              : { ...cur.autonomy, phase: "error" as const }
-            return {
-              ...cur, status: "paused", autonomy: restored,
-              calendarSuspended: latest.calendarSuspended, gracefulPause: latest.gracefulPause,
-            }
-          }, "retry")
+        const { nextStatus, waking } = decision
+        let updated = await this.ensureCalendarCoordinator(latest, nextStatus)
+        if (updated.sessionID) await this.store.assertCoordinator(updated, nextStatus === "draft" ? undefined : "activate")
+        const liveRules = await this.native.requireScheduleInventory(updated)
+        if (this.isAborted()) return
+        if (decision.driver === "goal") {
+          const live = updated.sessionID ? await this.native.readGoal(updated.sessionID) : "unavailable"
+          const armed = await this.native.armGoal(updated, live)
+          if (!armed.armed && (live === "unavailable" || live?.status !== "active")) {
+            throw new MissionStoreError("conflict", `Mission ${updated.id} could not resume`)
+          }
+          this.armedInThisProcess.add(updated.id)
+        }
+        updated = await this.store.update(latest.id, undefined, raw => {
+          const cur = withPendingUsage(this.store.projectToken, raw)
+          return {
+            ...cur, status: nextStatus, schedules: reactivatedSchedules(cur, liveRules),
+            pendingInstruction: waking ? openingInstruction(cur) : cur.pendingInstruction,
+            ...(waking && cur.autonomy ? { autonomy: {
+              ...newPass(ts, cur.autonomy.tokenBudget), turns: cur.autonomy.turns,
+              ...(cur.pendingInstruction ? {
+                openingSince: cur.autonomy.openingSince ?? cur.autonomy.since,
+                backgroundAt: cur.autonomy.backgroundAt,
+                ...(cur.autonomy.waiting?.length ? { phase: "children" as const, waiting: cur.autonomy.waiting } : {}),
+              } : {}),
+              cost: cur.autonomy.cost, tokens: cur.autonomy.tokens,
+              ...(cur.autonomy.usageKeys?.length ? { usageKeys: cur.autonomy.usageKeys } : {}),
+              budgetBase: cur.autonomy.phase === "budget" ? cur.autonomy.tokens : cur.autonomy.budgetBase ?? 0,
+            } } : {}),
+          }
+        })
+        if (decision.driver === "autonomy" && updated.autonomy) {
+          this.autonomy.track(updated)
+          // A revoked opening has its own message identity and original text.
+          if (updated.pendingInstruction && replay) {
+            updated = await this.wake.resumeOpening(updated, latest, replay)
+          } else if (updated.pendingInstruction || !await this.native.resumeAutonomous(updated)) {
+            updated = await this.store.update(updated.id, undefined, cur => {
+              if (cur.status !== "running" || cur.sessionID !== updated.sessionID
+                || activeRun(cur)?.id !== activeRun(updated)?.id
+                || !cur.autonomy || cur.autonomy.since !== updated.autonomy?.since) return cur
+              const restored = this.isAborted() && latest.autonomy
+                ? preserveAccounting(cur.autonomy, latest.autonomy)
+                : { ...cur.autonomy, phase: "error" as const }
+              return {
+                ...cur, status: "paused", autonomy: restored,
+                calendarSuspended: latest.calendarSuspended, gracefulPause: latest.gracefulPause,
+              }
+            }, "retry")
+          }
+        }
+        const synced = await this.native.syncAutomations(updated, liveRules)
+        // A concurrent transfer publishes its own parent link and launch status.
+        if (synced.sessionID !== updated.sessionID || movingCalendar(this.store.projectToken, updated)) {
+          blocked.delete(latest.id)
+          continue
+        }
+        await this.syncParentNode(synced, this.now())
+        this.emit(synced)
+        if (this.isAborted()) return
+        if (synced.status === "paused") throw new MissionStoreError("conflict", `Mission ${synced.id} could not resume`)
+        blocked.delete(latest.id)
+      }
+    } finally {
+      if (!this.isAborted()) {
+        const held = heldResumeNodes(tree, stopped, blocked)
+        for (const doc of releasedWork(tree, openings)) {
+          if (!held.has(doc.id)) this.wake.recheckBranch(doc, missionID)
         }
       }
-      const synced = await this.native.syncAutomations(updated, liveRules)
-      // A concurrent transfer publishes its own parent link and launch status.
-      if (synced.sessionID !== updated.sessionID || movingCalendar(this.store.projectToken, updated)) continue
-      await this.syncParentNode(synced, this.now())
-      this.emit(synced)
-      if (this.isAborted()) return
-      if (synced.status === "paused") throw new MissionStoreError("conflict", `Mission ${synced.id} could not resume`)
-    }
-    // An earlier attempt may already have reactivated the calendar
-    // before a sibling failed. Inspect the reserved branch on success.
-    for (const doc of releasedWork(tree, openings)) {
-      if (!stopped.has(doc.id)) this.wake.recheckBranch(doc, missionID)
     }
   }
 

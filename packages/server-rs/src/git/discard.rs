@@ -156,9 +156,11 @@ async fn discard_inner(
     if body.paths.is_empty() || body.paths.len() > MAX_DISCARD_PATHS {
         return Err(bad("Invalid path count"));
     }
-    let (w, tree, opened) = repo_target(&app, &id, &slug).await?;
+    let (w, tree, origin) = repo_target(&app, &id, &slug).await?;
     let admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(tree.registered())])?;
-    app.workspace(&id)?;
+    if !app.workspace_current(&origin) {
+        return Err(crate::not_found());
+    }
     let w_check = w.clone();
     let items = body.paths;
     let validated = tokio::task::spawn_blocking(move || -> Result<Vec<String>, Error> {
@@ -201,7 +203,7 @@ async fn discard_inner(
             || !crate::fs_util::paths::admits_for(Path::new(""), &w.path, root_text.as_ref())
             || crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
-            || app.workspace(&id).is_err()
+            || !app.workspace_current(&origin)
         {
             return Err(conflict("Worktree changed"));
         }
@@ -286,13 +288,13 @@ async fn discard_inner(
         }
         let mut guard = NotifyGuard {
             app: &app,
-            opened: &opened,
+            opened: &origin.path,
             directory: &w.path,
             registered: tree.registered(),
             mutated: false,
         };
         let verify_live = || {
-            if !tree.contains_live(&w.path) || app.workspace(&id).is_err() {
+            if !tree.contains_live(&w.path) || !app.workspace_current(&origin) {
                 return Err(conflict("Worktree changed"));
             }
             Ok(())

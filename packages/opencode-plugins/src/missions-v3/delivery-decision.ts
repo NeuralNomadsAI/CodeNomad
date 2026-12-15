@@ -155,6 +155,29 @@ export function collectResumeOpenings(tree: readonly MissionDocV3[]): Set<string
   return openings
 }
 
+/** Pre-populates stopped and blocked guards so an early sibling failure still holds stopped branches. */
+export function initResumeGuards(tree: readonly MissionDocV3[], openings: ReadonlySet<string>): {
+  readonly stopped: Set<string>
+  readonly blocked: Set<string>
+} {
+  const stopped = new Set(tree.filter(doc => doc.status === "stopped" || Boolean(doc.pendingStopSessionIDs)).map(doc => doc.id))
+  const blocked = new Set(tree.filter(doc => doc.status === "paused" || openings.has(doc.id)).map(doc => doc.id))
+  return { stopped, blocked }
+}
+
+/** Propagates stopped/blocked ancestors across a top-down tree snapshot. */
+export function heldResumeNodes(
+  tree: readonly MissionDocV3[],
+  stopped: ReadonlySet<string>,
+  blocked: ReadonlySet<string>,
+): Set<string> {
+  const held = new Set<string>([...stopped, ...blocked])
+  for (const doc of tree) {
+    if (doc.parentID && held.has(doc.parentID)) held.add(doc.id)
+  }
+  return held
+}
+
 export type ResumeNodeDecision =
   | { readonly action: "skip-stopped" }
   | { readonly action: "skip" }

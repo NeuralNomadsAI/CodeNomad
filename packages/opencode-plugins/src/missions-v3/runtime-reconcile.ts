@@ -491,6 +491,7 @@ export class MissionReconciler {
             if (changed) this.host.emit(updated)
           }
         } else if (!mission.goal?.childWait) await this.recordGoalState(mission, paused, activation, notifyParent)
+        if (result.armed && result.mission.pendingInstruction) this.host.recheckInstruction(result.mission)
         return result.armed ? "reconciled" : "noop"
       })
       return outcome
@@ -725,6 +726,7 @@ export class MissionReconciler {
         }
         const resumed = await wakeForChildren(this.host.passContext, current, this.host.now)
         if (resumed.mission.revision !== current.revision) this.host.emit(resumed.mission)
+        if (resumed.outcome === "active" && resumed.mission.pendingInstruction) this.host.recheckInstruction(resumed.mission)
         return reconcileDelivery(resumed, released, resumed.outcome === "skipped" ? "noop" : "reconciled")
       }
       if (live === null || live.status === "complete") {
