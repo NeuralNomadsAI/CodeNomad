@@ -400,7 +400,13 @@ impl Catalogue {
     /// Re-verifies locally (no Git subprocess) that both the workspace root checkout and its
     /// main checkout still match the cached layout and ancestor markers.
     pub(crate) fn root_and_main_live_for(&self, opened: &Path) -> bool {
-        self.root_live_for(opened) && self.registered_projection(&self.main).is_some_and(|main| main.layout.live())
+        let Ok(root) = self.get("root") else {
+            return false;
+        };
+        let Some(main) = self.registered_projection(&self.main) else {
+            return false;
+        };
+        root.layout.live_with_main_for(opened, &main.layout)
     }
 }
 

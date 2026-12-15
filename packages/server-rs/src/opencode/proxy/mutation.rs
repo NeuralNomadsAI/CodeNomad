@@ -77,24 +77,29 @@ impl InputRecheck<'_> {
     pub(super) async fn verify(&self) -> Result<(Value, crate::worktrees::ownership::DirectoryProof), Error> {
         let (_, physical, _) = self.initial_identity.as_ref().ok_or_else(foreign)?;
         let admitted = self.input_checkout.as_ref().ok_or_else(foreign)?;
-        let current = tokio::time::timeout_at(
-            self.proof_budget.deadline,
-            Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
-                self.app,
-                self.workspace,
-                physical,
-                false,
-            )),
-        )
-        .await
-        .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
-        .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
-        .filter(|current| admitted.same_checkout(current))
-        .ok_or_else(foreign)?;
         let session_id = self.session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?;
-        let fresh = crate::opencode::session_record_before(self.app, self.endpoint, session_id, self.proof_budget)
+        let capture_fut = async {
+            tokio::time::timeout_at(
+                self.proof_budget.deadline,
+                Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                    self.app,
+                    self.workspace,
+                    physical,
+                    false,
+                )),
+            )
             .await
-            .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
+            .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
+            .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
+            .filter(|current| admitted.same_checkout(current))
+            .ok_or_else(foreign)
+        };
+        let session_fut = async {
+            crate::opencode::session_record_before(self.app, self.endpoint, session_id, self.proof_budget)
+                .await
+                .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })
+        };
+        let (current, fresh) = tokio::try_join!(capture_fut, session_fut)?;
         let fresh_dir = fresh["location"]["directory"].as_str();
         let bound_ok = self.bound_directory.is_none_or(|bound| {
             fresh_dir.is_some_and(|native| same_directory(&self.app.scope, &self.workspace.path, native, bound))
@@ -572,12 +577,16 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         if remaining.is_zero() {
             return Err(crate::opencode::pre_dispatch_unavailable());
         }
+        #[derive(serde::Serialize)]
+        struct EnvironmentPayload<'a> {
+            variables: &'a std::collections::BTreeMap<String, String>,
+        }
         let response = app
             .native
             .client
             .request(Method::PUT, url)
             .basic_auth("opencode", Some(&endpoint.password))
-            .json(&json!({"variables":env_snapshot.variables}))
+            .json(&EnvironmentPayload { variables: &env_snapshot.variables })
             .timeout(Duration::from_secs(15).min(remaining))
             .send()
             .await

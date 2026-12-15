@@ -325,6 +325,7 @@ fn finish_http_scan(
     key: HttpKey,
     flight_id: Uuid,
     epoch: u64,
+    scan_ceiling: Option<std::ffi::OsString>,
     outcome: HttpScanOutcome,
 ) -> HttpFlightResult {
     let outcome = outcome.map(|(snapshot, endpoint, observation, observed_epoch, git_probed)| {
@@ -397,6 +398,7 @@ fn finish_http_scan(
                     entry.retry_at = None;
                     entry.require_validation = false;
                     entry.refreshed_on_miss = refreshed_on_miss;
+                    entry.ceiling = (std::env::var_os("GIT_CEILING_DIRECTORIES") == scan_ceiling).then_some(scan_ceiling);
                     entry.value = Some(snapshot.clone());
                     entry.endpoint = endpoint.clone();
                     entry.loading = None;
@@ -458,10 +460,7 @@ pub(in crate::worktrees) async fn http_list(
             if let Some(entry) = cache.http_entries.get_mut(&key)
                 && entry.endpoint.as_ref().is_some_and(|ep| !app.native.current(ep))
             {
-                entry.value = None;
-                entry.endpoint = None;
-                entry.expired = true;
-                entry.retry_at = None;
+                entry.reset_retired();
                 if entry.loading.is_none() {
                     cache.http_entries.remove(&key);
                 }
@@ -492,9 +491,11 @@ pub(in crate::worktrees) async fn http_list(
                                 let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
                                 let ctx = ScanContext::from_app(&shared, w_owned.id)
                                     .with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
+                                let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
                                 let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None).await;
                                 guard.committed = true;
-                                let res = finish_http_scan(&shared, &w_owned, key, flight_id, epoch, outcome);
+                                let res =
+                                    finish_http_scan(&shared, &w_owned, key, flight_id, epoch, scan_ceiling, outcome);
                                 let retry = res.is_none();
                                 let _ = done.send(res);
                                 if retry {
@@ -531,6 +532,7 @@ pub(in crate::worktrees) async fn http_list(
 }
 
 pub(crate) fn warm_http_snapshot(app: &App, w: &Workspace) -> Option<HttpSnapshot> {
+    let ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
     let cache = app.linked_events.lock().unwrap();
     for lane in [HttpLane::Discovery, HttpLane::Registered] {
         if let Some(entry) = cache.http_entries.get(&(w.id, lane))
@@ -538,6 +540,7 @@ pub(crate) fn warm_http_snapshot(app: &App, w: &Workspace) -> Option<HttpSnapsho
             && !entry.expired
             && !entry.require_validation
             && entry.at.elapsed() < MAX_AGE
+            && entry.ceiling.as_ref() == Some(&ceiling)
             && entry.endpoint.as_ref().is_none_or(|ep| app.native.current(ep))
         {
             return Some(val.clone());
@@ -620,10 +623,7 @@ async fn http_read_core(
             if let Some(entry) = cache.http_entries.get_mut(&key)
                 && entry.endpoint.as_ref().is_some_and(|ep| !app.native.current(ep))
             {
-                entry.value = None;
-                entry.endpoint = None;
-                entry.expired = true;
-                entry.retry_at = None;
+                entry.reset_retired();
                 if entry.loading.is_none() {
                     cache.http_entries.remove(&key);
                 }
@@ -696,18 +696,7 @@ async fn http_read_core(
                 let (done, receive) = tokio::sync::oneshot::channel();
                 let read = async move { receive.await.ok().flatten() }.boxed().shared();
                 let flight_id = Uuid::new_v4();
-                let entry = cache.http_entries.entry(key).or_insert_with(|| HttpEntry {
-                    at: now,
-                    generation: 0,
-                    expired: true,
-                    retry_at: None,
-                    require_validation: false,
-                    refreshed_on_miss: false,
-                    pending_refreshed_on_miss: false,
-                    value: None,
-                    endpoint: None,
-                    loading: None,
-                });
+                let entry = cache.http_entries.entry(key).or_insert_with(|| HttpEntry::empty(now));
                 entry.pending_refreshed_on_miss = matches!(mode, ReadMode::RefreshOnMiss(_));
                 entry.loading = Some(HttpFlight { id: flight_id, epoch, read });
                 Step::RunInline { flight_id, epoch, done }
@@ -908,13 +897,14 @@ async fn http_read_core(
                 };
                 // Run the scan on a spawned task so its async state does not sit beneath deep
                 // Axum/Tower/Proxy call frames on the 1 MiB current-thread runtime stack.
+                let scan_ceiling = std::env::var_os("GIT_CEILING_DIRECTORIES");
                 let mut task = AbortOnDrop(tokio::spawn(scan));
                 let outcome = match (&mut task.0).await {
                     Ok(outcome) => outcome,
                     Err(_) => Err((crate::opencode::upstream_error(), pinned_endpoint.cloned(), 0)),
                 };
                 guard.committed = true;
-                let res = finish_http_scan(app, w, key, flight_id, epoch, outcome);
+                let res = finish_http_scan(app, w, key, flight_id, epoch, scan_ceiling, outcome);
                 let _ = done.send(res.clone());
                 match res {
                     Some(Ok((snapshot, _, generation, refreshed_on_miss, _, git_probed))) => {

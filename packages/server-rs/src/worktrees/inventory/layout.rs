@@ -265,6 +265,35 @@ impl Physical {
             && crate::fs_util::paths::canonicalize(opened).ok().as_deref() == Some(opened)
             && ancestor_markers(opened, &self.root).as_ref() == Some(&self.ancestors)
     }
+
+    fn same_live_layout(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.admin == other.admin
+            && self.common == other.common
+            && self.root_id == other.root_id
+            && self.admin_id == other.admin_id
+            && self.common_id == other.common_id
+            && self.stamp == other.stamp
+            && self.marker == other.marker
+            && self.backlink == other.backlink
+            && self.common_marker == other.common_marker
+    }
+
+    /// Re-verifies `self` for `opened` plus `main` without re-checking the identical checkout
+    /// on main-worktree workspaces or re-checking a shared `common` directory twice.
+    pub(in crate::worktrees) fn live_with_main_for(&self, opened: &Path, main: &Self) -> bool {
+        if !self.live_for(opened) {
+            return false;
+        }
+        if self.same_live_layout(main) {
+            return true;
+        }
+        if self.common == main.common && self.common_id == main.common_id && self.stamp[0] == main.stamp[0] {
+            main.live_with_verified_common()
+        } else {
+            main.live()
+        }
+    }
 }
 
 /// The checkout's `.git`, its `gitdir:` admin directory, or an administrative backlink
