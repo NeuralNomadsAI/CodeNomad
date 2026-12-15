@@ -567,7 +567,6 @@ fn build_item_row<S: 'static>(
     } else {
         item = item
             .cursor(rune::Cursor::Pointer)
-            .hover(t.color("menu-item-hover-bg"))
             .focus_highlight(t.color("menu-item-hover-bg"))
             .on_hover_change(on_hover);
         if let Some(action) = on_select {

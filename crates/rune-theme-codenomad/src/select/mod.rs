@@ -605,7 +605,7 @@ impl Select {
                 |sel| sel == i,
             );
             let opt_key = opt.key.clone().unwrap_or_else(|| format!("option{i}"));
-            let (fill, hover) = option_row_colors(dark, selected, false, opt.disabled);
+            let (fill, _) = option_row_colors(dark, selected, false, opt.disabled);
             let mut item = row()
                 .full_width()
                 .min_w(0.0)
@@ -637,11 +637,8 @@ impl Select {
             if opt.disabled {
                 item = item.opacity(DISABLED_OPTION_OPACITY);
             } else {
-                item = item.cursor(rune::Cursor::Pointer);
-                if let Some(hover) = hover {
-                    item = item.hover(hover);
-                }
                 item = item
+                    .cursor(rune::Cursor::Pointer)
                     .no_focus_ring()
                     .focus_highlight(t.color("menu-item-hover-bg"));
             }

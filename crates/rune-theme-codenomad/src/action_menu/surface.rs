@@ -123,9 +123,6 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
         .child(label);
     if !item.disabled {
         visual = visual.cursor(rune::Cursor::Pointer);
-        if !item.selected {
-            visual = visual.hover(t.color("menu-item-hover-bg"));
-        }
     }
     // Explanations must stay reachable by keyboard, even on inert commands.
     let mut entry = rune_kit::headless::MenuItem::new(&key, &item.label).visual(visual);

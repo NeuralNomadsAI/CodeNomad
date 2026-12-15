@@ -307,9 +307,7 @@ impl<S: 'static> ListRow<S> {
             }
             return el;
         }
-        if self.on_press.is_some() || self.role != RowRole::None {
-            el = el.cursor(rune::Cursor::Pointer);
-        }
+        el = el.cursor(rune::Cursor::Pointer);
         if let Some(hover) = hover_fill {
             el = el.hover(hover);
         }
