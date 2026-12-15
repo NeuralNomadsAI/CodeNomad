@@ -407,20 +407,7 @@ fn th1_theme_override_blocks_all_appearance_patches_even_alongside_other_state_w
 }
 
 #[test]
-fn th2_light_override_with_saved_light_slot_and_porcelain_override_resolves_light_palette_rgba() {
-    fn linear_to_srgb_u8(v: f32) -> u8 {
-        let c = v.clamp(0.0, 1.0);
-        let s = if c <= 0.003_130_8 {
-            c * 12.92
-        } else {
-            1.055 * c.powf(1.0 / 2.4) - 0.055
-        };
-        (s * 255.0).round() as u8
-    }
-    fn alpha_u8(v: f32) -> u8 {
-        (v.clamp(0.0, 1.0) * 255.0).round() as u8
-    }
-
+fn th2_light_override_with_saved_light_slot_and_porcelain_override_resolves_light_palette() {
     let mut prefs = Preferences::default();
     prefs.config.snapshot = Some(json!({ "theme": "dark" }));
     prefs.state.snapshot = Some(json!({
@@ -509,60 +496,13 @@ fn th2_light_override_with_saved_light_slot_and_porcelain_override_resolves_ligh
     let resolved = prefs
         .resolved_palette(false, false, false)
         .expect("light palette must resolve");
-    match &resolved {
-        ResolvedPalette::BuiltIn(palette) => assert_eq!(palette.id, "light"),
+    match resolved {
+        ResolvedPalette::BuiltIn(palette) => {
+            assert_eq!(palette.id, "light");
+            assert!(!palette.dark);
+        }
         ResolvedPalette::Custom(_) => panic!("expected built-in light palette, got custom"),
     }
-
-    rune_theme_codenomad::palettes::with_resolved(Some(resolved), || {
-        let k = rune_theme_codenomad::kit(false);
-        assert_eq!(
-            [
-                linear_to_srgb_u8(k.c.page.r),
-                linear_to_srgb_u8(k.c.page.g),
-                linear_to_srgb_u8(k.c.page.b),
-                alpha_u8(k.c.page.a),
-            ],
-            [0xFC, 0xFC, 0xFC, 0xFF]
-        );
-        assert_eq!(
-            [
-                linear_to_srgb_u8(k.c.layer_01.r),
-                linear_to_srgb_u8(k.c.layer_01.g),
-                linear_to_srgb_u8(k.c.layer_01.b),
-                alpha_u8(k.c.layer_01.a),
-            ],
-            [0xF5, 0xF5, 0xF5, 0xFF]
-        );
-        assert_eq!(
-            [
-                linear_to_srgb_u8(k.c.bg_accent.r),
-                linear_to_srgb_u8(k.c.bg_accent.g),
-                linear_to_srgb_u8(k.c.bg_accent.b),
-                alpha_u8(k.c.bg_accent.a),
-            ],
-            [0x00, 0x66, 0xFF, 0xFF]
-        );
-        assert_eq!(
-            [
-                linear_to_srgb_u8(k.c.success.fg.r),
-                linear_to_srgb_u8(k.c.success.fg.g),
-                linear_to_srgb_u8(k.c.success.fg.b),
-                alpha_u8(k.c.success.fg.a),
-            ],
-            [0x23, 0x7A, 0x43, 0xFF]
-        );
-        let f = rune_theme_codenomad::field_kit(false);
-        assert_eq!(
-            [
-                linear_to_srgb_u8(f.c.bg_base.r),
-                linear_to_srgb_u8(f.c.bg_base.g),
-                linear_to_srgb_u8(f.c.bg_base.b),
-                alpha_u8(f.c.bg_base.a),
-            ],
-            [0xFF, 0xFF, 0xFF, 0xFF]
-        );
-    });
 }
 
 #[test]

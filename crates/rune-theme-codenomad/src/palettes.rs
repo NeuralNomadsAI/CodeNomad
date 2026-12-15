@@ -334,7 +334,9 @@ fn source_palette_resolves_product_default_without_shadowing_active_palette() {
                 let resolved = effective(dark).expect("active palette wins over source fallback");
                 assert_eq!(resolved.cache_key(), PaletteKey::BuiltIn(contrast.id, true));
             });
+            assert!(!crate::layout::source_palette());
         });
+        assert!(effective(dark).is_none());
     }
 }
 

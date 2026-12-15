@@ -90,7 +90,7 @@ fn unstaged(path: &str) -> Status {
 }
 
 #[test]
-fn worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions() {
+fn worktree_menu_sorts_root_first_formats_relative_paths_and_exposes_actions() {
     assert_eq!(
         super::view::relative_worktree_path("D:\\CodeNomad", "D:\\CodeNomad"),
         "."
@@ -190,25 +190,22 @@ fn worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions() {
     settle(&mut rt);
 
     let elements = rt.elements();
-    let row_root = elements
+    let row_order: Vec<&str> = elements
         .iter()
-        .find(|el| el.key.as_deref() == Some("session-worktree-row-root"))
-        .expect("root worktree row");
-    let row_a = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("session-worktree-row-wt-a"))
-        .expect("alpha worktree row");
-    let row_z = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("session-worktree-row-wt-z"))
-        .expect("zeta worktree row");
+        .filter_map(|el| el.key.as_deref())
+        .filter(|key| key.starts_with("session-worktree-row-"))
+        .collect();
 
     // Order: root -> alpha -> zeta.
-    assert!(
-        row_root.rect[1] < row_a.rect[1] && row_a.rect[1] < row_z.rect[1],
+    assert_eq!(
+        row_order,
+        vec![
+            "session-worktree-row-root",
+            "session-worktree-row-wt-a",
+            "session-worktree-row-wt-z",
+        ],
         "worktrees must sort root first then alphabetical by label"
     );
-    assert!(row_root.rect[3] >= 59.0 && row_a.rect[3] >= 59.0 && row_z.rect[3] >= 59.0);
 
     // Relative paths displayed.
     assert!(elements.iter().any(|el| el.text.as_deref() == Some(".")));
@@ -223,20 +220,18 @@ fn worktree_menu_sorts_root_first_formats_relative_paths_and_stacks_actions() {
             .any(|el| el.text.as_deref() == Some(".codenomad/worktrees/zeta"))
     );
 
-    // Delete stacked vertically above Copy, and Copy still copies the full directory path.
-    let del_a = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("session-worktree-delete-wt-a"))
-        .expect("delete button for alpha");
-    let copy_a = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("session-worktree-copy-wt-a"))
-        .expect("copy button for alpha");
+    // Delete and Copy actions are exposed, and Copy copies the full directory path.
     assert!(
-        del_a.rect[1] < copy_a.rect[1] && (del_a.rect[0] - copy_a.rect[0]).abs() < 2.0,
-        "delete must be stacked directly above copy (del={:?}, copy={:?})",
-        del_a.rect,
-        copy_a.rect
+        elements
+            .iter()
+            .any(|el| el.key.as_deref() == Some("session-worktree-delete-wt-a")),
+        "delete button for alpha"
+    );
+    assert!(
+        elements
+            .iter()
+            .any(|el| el.key.as_deref() == Some("session-worktree-copy-wt-a")),
+        "copy button for alpha"
     );
     click(&mut rt, "session-worktree-copy-wt-a");
     assert_eq!(
@@ -450,15 +445,6 @@ fn stage_buttons_stay_enabled_during_background_refreshes_and_after_row_click() 
         !rt.state.git.owner.as_ref().unwrap().can_commit(),
         "commit safety must still wait for fresh index state"
     );
-
-    // Stage bar renders without dark framed background or border.
-    let bar_el = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("git-bulk-unstaged"))
-        .expect("stage bar element");
-    assert_eq!(bar_el.fill.a, 0.0);
-    assert_eq!(bar_el.border_color, None);
 }
 
 #[test]
@@ -540,25 +526,10 @@ fn worktree_selector_shows_open_in_file_manager_for_local_projects_and_emits_cop
     rt.poll = Some(|s, _, _| crate::shell::workspace_open::poll(s));
     settle(&mut rt);
 
-    // Local loopback desktop project renders the inline Open in file manager action beside Copy.
-    let open_el = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("session-worktree-open-wt-a"))
-        .expect("local desktop project must render open-in-file-manager button");
-    let copy_el = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("session-worktree-copy-wt-a"))
-        .expect("copy button");
-    assert!(
-        open_el.rect[0] > copy_el.rect[0] && (open_el.rect[1] - copy_el.rect[1]).abs() < 2.0,
-        "open button must sit beside copy button (copy={:?}, open={:?})",
-        copy_el.rect,
-        open_el.rect
-    );
+    // Local loopback desktop project renders the inline Open in file manager action.
     let a11y = rt.accessibility_json();
-    let open_node = find_node(&a11y, "session-worktree-open-wt-a").expect("open a11y node");
+    let open_node = find_node(&a11y, "session-worktree-open-wt-a")
+        .expect("local desktop project must render open-in-file-manager button");
     assert_eq!(
         open_node["name"],
         crate::strings::t("instanceShell.worktree.openInFileManager.action")

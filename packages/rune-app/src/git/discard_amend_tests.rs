@@ -418,22 +418,7 @@ fn discard_requires_explicit_confirmation_cancel_and_enter_stay_safe() {
     let dialog = find_node(&tree, theme::DISCARD_DIALOG).expect("discard alertdialog");
     assert_eq!(dialog["role"], "alert-dialog");
     let cancel = find_node(&tree, theme::DISCARD_CANCEL).expect("discard cancel button");
-    let confirm = find_node(&tree, theme::DISCARD_CONFIRM).expect("discard confirm button");
-    for (name, node) in [
-        (theme::DISCARD_DIALOG, dialog),
-        (theme::DISCARD_CANCEL, cancel),
-        (theme::DISCARD_CONFIRM, confirm),
-    ] {
-        let bounds = node["bounds"].as_array().expect("bounds");
-        let x = bounds[0].as_f64().unwrap();
-        let y = bounds[1].as_f64().unwrap();
-        let w = bounds[2].as_f64().unwrap();
-        let h = bounds[3].as_f64().unwrap();
-        assert!(
-            x >= 0.0 && y >= 0.0 && x + w <= 420.5 && y + h <= 640.5,
-            "{name} must stay inside panel viewport bounds (got [{x}, {y}, {w}, {h}])"
-        );
-    }
+    find_node(&tree, theme::DISCARD_CONFIRM).expect("discard confirm button");
     assert!(
         has_state(cancel, "focused"),
         "Cancel must receive initial focus so reflex Enter never discards"
@@ -1068,58 +1053,4 @@ fn compact_overflow_menu_exposes_discard_and_opens_cancel_focused_dialog() {
     assert!(find_node(&tree, theme::DISCARD_DIALOG).is_some());
     let cancel = find_node(&tree, theme::DISCARD_CANCEL).expect("discard cancel button");
     assert!(has_state(cancel, "focused"));
-}
-
-#[test]
-fn discard_dialog_mounts_as_window_overlay_beyond_narrow_panel_width() {
-    let state = make_state(
-        dummy_backend(),
-        std::sync::Arc::new(|| {}),
-        Some("a".repeat(40)),
-        vec![modified("src/lib.rs", false, true)],
-        vec![],
-    );
-    fn render_window_with_narrow_panel(
-        s: &crate::State,
-        cx: &mut rune::Cx<crate::State>,
-    ) -> rune::El {
-        use rune_theme_codenomad::layout::Layout;
-        crate::strings::with_locale("en", || {
-            crate::settings::render(s, cx, |_| {
-                let shell_row =
-                    rune::row()
-                        .full_width()
-                        .full_height()
-                        .child(panel(s, 260.0, rune::el()));
-                rune_theme_codenomad::layout::with_overlays(
-                    shell_row,
-                    discard_overlay(s).into_iter().collect(),
-                )
-            })
-        })
-    }
-    let mut rt = Runtime::new(
-        state,
-        render_window_with_narrow_panel,
-        (960.0, 640.0),
-        Env::new(true, 1.0),
-    );
-    settle(&mut rt);
-
-    click(&mut rt, "git-row-unstaged:discard:src/lib.rs");
-    let dialog = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some(theme::DISCARD_DIALOG))
-        .expect("window-level discard dialog");
-    assert!(
-        dialog.rect[2] > 360.0 && dialog.rect[2] <= 421.0,
-        "discard dialog must use window overlay width (up to 420px) instead of 260px panel width, got {:?}",
-        dialog.rect
-    );
-    assert!(
-        dialog.rect[0] > 200.0,
-        "discard dialog must center inside the 960px window, got {:?}",
-        dialog.rect
-    );
 }

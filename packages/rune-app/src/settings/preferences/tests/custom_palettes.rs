@@ -176,7 +176,7 @@ fn merge_patch(target: &Value, patch: &Value) -> Value {
 }
 
 #[test]
-fn builtin_override_save_resolves_custom_tokens_and_reset_restores_default() {
+fn builtin_override_save_resolves_custom_palette_and_reset_restores_default() {
     platform::block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
@@ -221,11 +221,13 @@ fn builtin_override_save_resolves_custom_tokens_and_reset_restores_default() {
         }
         assert!(!prefs.palette_save_failed());
         assert!(prefs.has_saved_override("mist"));
+        let slot = prefs.palette_slot(true).expect("dark slot must resolve");
+        assert_eq!(slot.builtin_id, Some("mist"));
+        assert_eq!(slot.colors, Some(edited));
         let resolved = prefs.resolved_palette(true, false, false).unwrap();
-        rune_theme_codenomad::palettes::with_resolved(Some(resolved), || {
-            let accent = rune_theme_codenomad::kit(true).c.text_accent;
-            assert!(accent.r > 0.9 && accent.g < 0.1);
-        });
+        assert!(matches!(resolved, ResolvedPalette::Custom(_)));
+        assert_eq!(resolved.id(), "mist");
+        assert!(resolved.dark());
 
         assert!(prefs.reset_palette_override("mist", true));
         let reset_req = poll_next_request(&mut prefs, &listener).await;
@@ -251,6 +253,13 @@ fn builtin_override_save_resolves_custom_tokens_and_reset_restores_default() {
         }
         assert!(!prefs.has_saved_override("mist"));
         assert!(!prefs.palette_save_failed());
+        let reset_slot = prefs.palette_slot(true).expect("dark slot after reset");
+        assert_eq!(reset_slot.builtin_id, Some("mist"));
+        assert_eq!(reset_slot.colors, None);
+        assert!(matches!(
+            prefs.resolved_palette(true, false, false),
+            Some(ResolvedPalette::BuiltIn(palette)) if palette.id == "mist" && palette.dark
+        ));
     });
 }
 

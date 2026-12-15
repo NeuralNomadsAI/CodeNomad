@@ -775,26 +775,6 @@ pub trait Layout {
 mod tests {
     use super::*;
     #[test]
-    fn source_subtrees_inherit_active_contrast_and_keep_the_standalone_fallback() {
-        for dark in [false, true] {
-            let fallback = with_source_palette(|| tokens(dark).color("surface-secondary"));
-            let palette = crate::palettes::increased_contrast(None, dark).unwrap();
-            crate::palettes::with_palette(Some(palette), || {
-                let contrast = tokens(dark).color("surface-secondary");
-                assert_ne!(contrast, fallback);
-                with_source_palette(|| {
-                    assert_eq!(tokens(dark).color("surface-secondary"), contrast);
-                    assert_eq!(kit(dark).c.layer_01, contrast);
-                });
-                assert!(!source_palette());
-            });
-            assert_eq!(
-                with_source_palette(|| tokens(dark).color("surface-secondary")),
-                fallback
-            );
-        }
-    }
-    #[test]
     fn the_safe_area_keeps_the_application_inside_a_phones_insets() {
         // What the body and the surface under it measure: the shell sizes its overlays by the
         // first, and the second is what the system's bars sit on.

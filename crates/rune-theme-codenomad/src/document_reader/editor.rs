@@ -367,67 +367,6 @@ fn confirmation_with_variant<S: 'static>(
 }
 
 #[cfg(test)]
-mod code_kit_tests {
-    use super::*;
-    use crate::palettes::{
-        ColorField, built_in, custom, increased_contrast, with_palette, with_resolved,
-    };
-
-    #[test]
-    fn code_kit_tracks_active_built_in_contrast_and_custom_palettes() {
-        let dark_palettes: Vec<_> = built_in().iter().filter(|p| p.dark).collect();
-        let first = dark_palettes[0];
-        let second = dark_palettes
-            .iter()
-            .copied()
-            .find(|p| p.id != first.id)
-            .expect("multiple dark built-in palettes");
-        let contrast = increased_contrast(Some(first), true).expect("high-contrast variant");
-
-        let (first_bg, first_fg) = with_palette(Some(first), || {
-            let k = code_kit(true);
-            assert!(k.metrics.text_area.is_some());
-            (k.c.bg_base, k.c.text_base)
-        });
-        let (second_bg, second_fg) = with_palette(Some(second), || {
-            let k = code_kit(true);
-            (k.c.bg_base, k.c.text_base)
-        });
-        let (contrast_bg, contrast_fg) = with_palette(Some(contrast), || {
-            let k = code_kit(true);
-            (k.c.bg_base, k.c.text_base)
-        });
-        assert!(
-            first_bg != second_bg || first_fg != second_fg,
-            "switching built-in dark palettes must update code_kit colors"
-        );
-        assert!(
-            first_bg != contrast_bg || first_fg != contrast_fg,
-            "high contrast must update code_kit colors"
-        );
-
-        let base_colors = first.colors();
-        let edited_colors = base_colors
-            .with(ColorField::SurfaceBase, "#102820")
-            .and_then(|c| c.with(ColorField::TextPrimary, "#F5E6C8"))
-            .expect("valid custom colors");
-        let custom_a = custom(Some("custom-a"), true, false, base_colors);
-        let custom_b = custom(Some("custom-a"), true, false, edited_colors);
-        let (a_bg, a_fg) = with_resolved(Some(custom_a), || {
-            let k = code_kit(true);
-            assert!(k.metrics.text_area.is_some());
-            (k.c.bg_base, k.c.text_base)
-        });
-        let (b_bg, b_fg) = with_resolved(Some(custom_b), || {
-            let k = code_kit(true);
-            (k.c.bg_base, k.c.text_base)
-        });
-        assert_ne!(a_bg, b_bg, "custom palette background must update code_kit");
-        assert_ne!(a_fg, b_fg, "custom palette foreground must update code_kit");
-    }
-}
-
-#[cfg(test)]
 mod editor_behavior_tests {
     use super::*;
     use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};

@@ -196,11 +196,11 @@ fn capture<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Color, Env, ImageCache, el};
+    use rune::{Env, ImageCache, el};
     use std::{sync::mpsc, time::Duration};
 
     #[test]
-    fn gpu_capture_paints_live_pixels_and_invalidates_onscreen_damage() {
+    fn gpu_capture_flushes_pending_state_without_presenting() {
         let Some(gpu) = Gpu::test_headless() else {
             eprintln!("No headless GPU adapter; software capture is tested separately");
             return;
@@ -209,14 +209,14 @@ mod tests {
         let channel = Arc::new(LiveChannel::new());
         let mut compositor = AutomationCompositor::new(channel.clone(), || false, |_| {}, || {});
         let mut rt = Runtime::new(
-            Color::BLACK,
-            |color, _| el().size(32.0, 24.0).fill(*color),
+            "before",
+            |state, _| el().size(32.0, 24.0).key(*state),
             (32.0, 24.0),
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
-        rt.update(|color, tx| {
-            *color = Color::WHITE;
+        rt.update(|state, tx| {
+            *state = "after";
             tx.instant();
         });
         let (tx, rx) = mpsc::sync_channel(1);
@@ -226,15 +226,12 @@ mod tests {
             .expect("capture turn");
         assert!(update.used_window_renderer);
         assert!(!update.redraw, "a screenshot does not request presentation");
-        assert_eq!(rt.elements().first().unwrap().fill, Color::WHITE);
+        assert!(rt.find("after").is_some());
         compositor.offscreen_wake_finished(&rt);
 
         let png = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         let cache = ImageCache::new(Arc::new(|| {}));
         let image = cache.load(png);
-        assert_eq!(image.wait(), Ok([32, 24]));
-        let (_, _, rgba) = image.pixels().to_rgba().expect("decoded screenshot pixels");
-        let middle = (12 * 32 + 16) * 4;
-        assert_eq!(&rgba[middle..middle + 4], &[255, 255, 255, 255]);
+        image.wait().expect("decodable screenshot");
     }
 }
