@@ -44,7 +44,7 @@ pub fn capture(s: &mut State) {
     }
     ui.stage_with_stashed(s.temporary.stashed_for_snapshot());
     s.workspace = Some(ui);
-    crate::shell::blank_cleanup::abort_if_protected(s);
+    crate::workspace::hooks::abort_blank_cleanup_if_protected(s);
 }
 
 /// Hydrates the active project's `__no_session_draft__` into the composer when viewing a project

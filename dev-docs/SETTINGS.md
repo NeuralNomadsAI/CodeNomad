@@ -42,7 +42,7 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 
 Notifications reach `packages/rune-app/src/shell/notifications/`; only History-routed notices contribute to its unread count and `platform/notification_badge.rs` projection. The focused conversation's History notices are marked read when viewed and on delivery (`workspace::viewed_session`). System callbacks are one-shot, revoke on drop and revalidate the destination.
 
-**App icon → Show conversation status** (`ui.settings.iconShowsSessionStatus`) switches the icon from unread notices to conversations awaiting input and finished, unseen top-level conversations. `workspace::publish_icon_status` runs after Settings polling and counts each conversation once per window. Windows shows Paused while a conversation waits and Busy while one works. Linux sums the per-window counts; mobile hides the option.
+**App icon → Show conversation status** (`ui.settings.iconShowsSessionStatus`) switches the icon from unread notices to conversations awaiting input and finished, unseen top-level conversations. `shell::notifications::publish_icon_status` runs after Settings polling, reading `workspace::icon_session_status` to count each conversation once per window. Windows shows Paused while a conversation waits and Busy while one works. Linux sums the per-window counts; mobile hides the option.
 
 Background Shells and OpenCode logs share the viewport-clamped, non-modal draggable `crates/rune-theme-codenomad/src/output_window.rs`. OpenCode logs are bounded to 128 KiB, read on open or refresh, and cancelled on close or authority change (`settings/opencode/logs.rs`).
 

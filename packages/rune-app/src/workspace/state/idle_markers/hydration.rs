@@ -5,6 +5,16 @@ use super::{
 };
 use std::collections::HashSet;
 
+/// Conversation status the app icon shows when **Show conversation status** is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SessionStatus {
+    /// Conversations waiting for an answer.
+    pub waiting: u32,
+    /// Top-level conversations finished and not yet viewed.
+    pub finished: u32,
+    pub busy: bool,
+}
+
 impl Tracker {
     pub(in crate::workspace::state) fn mark_viewed(
         &mut self,
@@ -59,7 +69,7 @@ impl Tracker {
     /// that server has seen it; distinct or unattested servers stay isolated.
     pub(in crate::workspace::state) fn icon_status_by_scope<'a>(
         trackers: impl Iterator<Item = (Option<&'a str>, &'a str, &'a Tracker)>,
-    ) -> crate::shell::notifications::SessionStatus {
+    ) -> SessionStatus {
         #[derive(Clone, Copy, Hash, PartialEq, Eq)]
         enum Scope<'a> {
             Server(&'a str),
@@ -67,7 +77,7 @@ impl Tracker {
         }
         // (waiting in any tab of scope, finished in every tab of scope that tracks it)
         let mut sessions = std::collections::HashMap::<(Scope<'a>, &'a str), (bool, bool)>::new();
-        let mut status = crate::shell::notifications::SessionStatus::default();
+        let mut status = SessionStatus::default();
         for (server, tab_key, tracker) in trackers {
             let scope = match server {
                 Some(id) => Scope::Server(id),
@@ -106,7 +116,7 @@ impl Tracker {
     #[cfg(test)]
     pub(in crate::workspace::state) fn icon_status<'a>(
         trackers: impl Iterator<Item = &'a Tracker>,
-    ) -> crate::shell::notifications::SessionStatus {
+    ) -> SessionStatus {
         Self::icon_status_by_scope(trackers.map(|tracker| (Some("same"), "", tracker)))
     }
 

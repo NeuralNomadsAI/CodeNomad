@@ -188,7 +188,7 @@ pub(crate) fn stash_for_discard(
     return_focus: Option<String>,
     tx: &mut Tx,
 ) -> Option<StashedTemporary> {
-    crate::shell::Panels::dismiss_outside(s, tx);
+    crate::workspace::hooks::dismiss_outside_panels(s, tx);
     if busy(s) {
         return None;
     }
@@ -267,7 +267,7 @@ pub(crate) fn restore_stashed(
         // A pending restore can itself block shortcuts while appearance loads.
         let _ = crate::launcher::cancel_pending_restore(s);
     }
-    let active_busy = crate::shell::shortcuts::modal_open(s)
+    let active_busy = crate::workspace::hooks::modal_open(s)
         || s.status_permissions.settling()
         || s.transcript_display.messages.pending()
         || s.screen.launcher().is_some_and(|l| l.pending)
@@ -417,7 +417,7 @@ pub(crate) fn finish_discarded(
             .restore_unconfirmed(crate::composer::UnconfirmedPrompt::locked(attempt_id));
     }
     if release_on_server {
-        crate::shell::blank_cleanup::abort_for_project(s, &stashed.project.id);
+        crate::workspace::hooks::abort_blank_cleanup_for_project(s, &stashed.project.id);
         let backend = stashed.backend.clone();
         let project_id = stashed.project.id.clone();
         platform::spawn(async move {
@@ -582,7 +582,7 @@ pub(crate) fn reconcile_temporary_folders(s: &mut State, folders: &[String]) -> 
         }
     }
     for tab_key in cleared_tabs {
-        crate::shell::temporary::dismiss_for_tab(s, &tab_key);
+        crate::workspace::hooks::temporary_dismiss_for_tab(s, &tab_key);
     }
     changed
 }
@@ -650,9 +650,9 @@ pub(crate) fn detach_dead_temporary(s: &mut State, tab_key: &str, tx: &mut Tx) -
             ui.entries[index].project.as_ref().map(|p| p.id.clone())
         }
     }) {
-        crate::shell::blank_cleanup::abort_for_project(s, &project_id);
+        crate::workspace::hooks::abort_blank_cleanup_for_project(s, &project_id);
     }
-    crate::shell::temporary::dismiss_for_tab(s, tab_key);
+    crate::workspace::hooks::temporary_dismiss_for_tab(s, tab_key);
     tabs::detach_local_without_release(s, tab_key, true, tx);
     true
 }
@@ -669,7 +669,7 @@ pub(crate) fn detach_stopped_temporary(
     let stopped = s.temporary.take_stopped(workspace_id);
     let had_stashed = stopped.is_some();
     if let Some(mut stashed) = stopped {
-        crate::shell::temporary::bump_reconcile_epoch(s);
+        crate::workspace::hooks::temporary_bump_reconcile_epoch(s);
         if keep_drafts && stashed_has_in_memory_state(s, &stashed) {
             stashed.clear_dead_binding();
             restore_stashed(s, *stashed, false, tx);
@@ -709,9 +709,9 @@ pub(crate) fn detach_stopped_temporary(
     if keys.is_empty() {
         return had_stashed;
     }
-    crate::shell::blank_cleanup::abort_for_project(s, workspace_id);
+    crate::workspace::hooks::abort_blank_cleanup_for_project(s, workspace_id);
     for tab_key in keys {
-        crate::shell::temporary::dismiss_for_tab(s, &tab_key);
+        crate::workspace::hooks::temporary_dismiss_for_tab(s, &tab_key);
         tabs::detach_local_without_release(s, &tab_key, keep_drafts, tx);
     }
     true

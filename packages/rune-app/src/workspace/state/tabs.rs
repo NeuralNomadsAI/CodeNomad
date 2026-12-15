@@ -1,3 +1,4 @@
+use super::super::hooks;
 use super::{
     Cache, State, Tab, TextEdit, Tx, Ui, Workspace, busy, capture, capture_files_mode, entry,
     same_project,
@@ -21,10 +22,7 @@ pub(super) fn stash(s: &mut State) {
     if let Some(git) = &mut s.git.owner {
         git.activate(false);
     }
-    s.status_permissions.show(false);
-    s.status_services.show(false);
-    s.status_services.close_customization();
-    s.status_usage.suspend();
+    hooks::suspend_shell_panels_for_stash(s);
     s.loading_from_connected_workspace = false;
     let cache = Cache::take(s);
     if let Some(ui) = &mut s.workspace {
@@ -393,7 +391,7 @@ pub(super) fn select_destination(s: &mut State, id: &str, tx: &mut Tx) {
         return;
     };
     if s.workspace.as_ref().is_some_and(|ui| ui.active == index) {
-        crate::shell::Panels::dismiss_outside(s, tx);
+        hooks::dismiss_outside_panels(s, tx);
         if crate::preview::is_active_sidecar(s) {
             crate::preview::refresh_remote_sidecar(s, tx);
         } else if let Some((_, opened)) = s
@@ -658,7 +656,7 @@ pub(crate) fn server_browse_slot(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 /// Reorders a tab before or after another tab, preserving the active tab identity and persisting order.
-pub(super) fn move_tab(
+pub(crate) fn move_tab(
     s: &mut State,
     tab_id: &str,
     target_tab_id: &str,
@@ -772,7 +770,8 @@ pub fn tab_rename_seed(s: &State, tab_key: &str) -> Option<String> {
     let Tab::Workspace(saved) = &entry.saved else {
         return None;
     };
-    Some(super::strip::project_title(entry, saved))
+    let base_name = s.workspace_hooks.temporary_base_name;
+    Some(super::strip::project_title(entry, saved, base_name))
 }
 
 pub fn tab_folder(s: &State, tab_key: &str) -> Option<String> {
@@ -1272,7 +1271,7 @@ pub(super) fn close_with_uuid(
     tx: &mut Tx,
     next_uuid: impl FnMut() -> Option<String>,
 ) {
-    crate::shell::Panels::dismiss_outside(s, tx);
+    hooks::dismiss_outside_panels(s, tx);
     capture(s);
     if busy(s) {
         return;
@@ -1288,7 +1287,7 @@ pub(super) fn close_with_uuid(
         return;
     }
     if super::temporary::temporary_tab_info(s, id).is_some() {
-        let _ = crate::shell::temporary::request_close(s, id, tx);
+        let _ = hooks::temporary_request_close(s, id, tx);
         return;
     }
     let can_restore_unopened_temporary = s.workspace.as_ref().is_some_and(|ui| {
@@ -1319,7 +1318,7 @@ pub(super) fn close_with_uuid(
     });
     if can_restore_unopened_temporary {
         select(s, id, tx);
-        crate::shell::temporary::queue_close_after_restore(s, id);
+        hooks::temporary_queue_close_after_restore(s, id);
         return;
     }
     close_ordinary_with_uuid(s, id, tx, next_uuid);
@@ -1529,7 +1528,7 @@ fn detach_entry(
     ui.active = next_active;
     ui.changed();
     if let Some((backend, project)) = release_target {
-        crate::shell::blank_cleanup::abort_for_project(s, &project.id);
+        hooks::abort_blank_cleanup_for_project(s, &project.id);
         platform::spawn(async move {
             let _ = backend.release_project(&project.id).await;
         });

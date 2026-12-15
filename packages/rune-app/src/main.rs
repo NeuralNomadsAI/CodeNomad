@@ -80,6 +80,7 @@ struct State {
     rejected_edit: Box<TextEdit>,
     rejected_zoom: Option<Box<StageZoom>>,
     workspace: Option<workspace::Ui>,
+    workspace_hooks: &'static workspace::ShellHooks,
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,
     tab_rename: Box<shell::tab_rename::Rename>,
@@ -249,6 +250,7 @@ fn init() -> State {
         rejected_edit: Box::new(TextEdit::new("")),
         rejected_zoom: None,
         workspace: None,
+        workspace_hooks: shell::workspace_hooks(),
         shell: Default::default(),
         command_palette: Default::default(),
         tab_rename: Default::default(),
@@ -521,7 +523,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let transcript_revision = s.revision;
     changed |= settings::poll(s, tx) | settings::poll_window_actions(s, tx);
-    workspace::publish_icon_status(s);
+    shell::notifications::publish_icon_status(s);
     // After Settings drained the host's SideCar events, so a queued update counts.
     changed |= workspace::close_unlisted_sidecar_tabs(s, tx);
     if conversation_visible && !restored && !flushed_replay && !rearmed_replay {

@@ -45,35 +45,15 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::with_background_wake;
 
-/// Conversation status the app icon shows when **Show conversation status** is on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SessionStatus {
-    /// Conversations waiting for an answer.
-    pub waiting: u32,
-    /// Top-level conversations finished and not yet viewed.
-    pub finished: u32,
-    pub busy: bool,
-}
+pub(crate) use crate::workspace::NotificationTarget as Target;
+pub(crate) use crate::workspace::SessionStatus;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Target {
-    pub tab: Option<String>,
-    pub backend_url: String,
-    pub server: Option<String>,
-    pub occurrence: u64,
-    pub workspace: String,
-    pub session: String,
-}
-
-impl Target {
-    fn same_event_scope(&self, other: &Self) -> bool {
-        self.session == other.session
-            && match (&self.server, &other.server) {
-                (Some(a), Some(b)) => a == b,
-                (None, None) => self.backend_url == other.backend_url,
-                _ => false,
-            }
-    }
+/// Publishes the app icon's conversation status, or unread notifications when the option is
+/// off. Runs after Settings polling so a changed preference applies in the same turn.
+pub(crate) fn publish_icon_status(s: &mut State) {
+    let status =
+        crate::settings::icon_session_status(s).then(|| crate::workspace::icon_session_status(s));
+    s.notifications.set_session_status(status);
 }
 
 pub(crate) struct Host {
