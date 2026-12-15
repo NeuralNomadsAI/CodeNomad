@@ -25,6 +25,9 @@ pub struct Item<S> {
     pub muted_label: bool,
     pub selected: bool,
     pub checked: Option<bool>,
+    /// Renders checkable items (`checked: Some(_)`) with `role="menuitemradio"` instead of
+    /// `role="menuitemcheckbox"`.
+    pub radio: bool,
     pub select_before_close: bool,
     pub focus_after_select: Option<Focus<S>>,
     pub on_select: Action<S>,
@@ -42,6 +45,7 @@ impl<S> Item<S> {
             muted_label: false,
             selected: false,
             checked: None,
+            radio: false,
             select_before_close: false,
             focus_after_select: None,
             on_select: Rc::new(select),
@@ -341,6 +345,9 @@ pub(crate) fn view_el<S: 'static>(
         row.on_press(move |s: &mut S, tx: &mut rune::Tx| {
             clear_hover(s, at, &menu.key, tx);
             if item.select_before_close {
+                if !at(s).is_some_and(|state| state.is_open(&menu.key)) {
+                    return;
+                }
                 (item.on_select)(s, tx);
                 tx.return_focus(format!("{}:trigger", menu.key), false);
                 close(s, at, &menu, None, item.focus_after_select.clone(), tx);

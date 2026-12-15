@@ -547,3 +547,123 @@ fn menu_trigger_exposes_haspopup_expanded_and_controls_in_native_and_web_a11y() 
         rt.a11y_json()
     );
 }
+
+#[test]
+fn radio_item_exposes_menuitemradio_and_checked_state() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                let trigger = MenuTrigger::compact("Mode")
+                    .build(true, Some("radio-menu"))
+                    .key("radio-trigger");
+                let mut active = Item::new("auto", "Auto", |_: &mut (), _| {});
+                active.checked = Some(true);
+                active.radio = true;
+                let mut manual = Item::new("manual", "Manual", |_: &mut (), _| {});
+                manual.checked = Some(false);
+                manual.radio = true;
+                let menu = surface(
+                    "radio-menu".into(),
+                    "Mode",
+                    "radio-trigger",
+                    SurfaceOptions::default(),
+                    controlled_rows([active, manual], true),
+                    |_: &mut (), _| {},
+                );
+                layout::with_overlays(rune::col().child(trigger), vec![menu])
+            })
+        },
+        (400.0, 240.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    let mirror: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+    assert!(
+        mirror
+            .iter()
+            .any(|e| e["o"] == "menuitemradio" && e["t"] == "Auto" && e["c"] == "true"),
+        "{}",
+        rt.a11y_json()
+    );
+    assert!(
+        mirror
+            .iter()
+            .any(|e| e["o"] == "menuitemradio" && e["t"] == "Manual" && e["c"] == "false"),
+        "{}",
+        rt.a11y_json()
+    );
+}
+
+#[test]
+fn touch_surface_dismisses_on_escape_and_outside_tap_with_focus_return() {
+    #[derive(Default)]
+    struct TouchApp {
+        open: bool,
+        picked: usize,
+    }
+
+    let mut rt = Runtime::new(
+        TouchApp {
+            open: true,
+            picked: 0,
+        },
+        |s, cx| {
+            layout::render(cx, |_| {
+                let trigger = MenuTrigger::compact("Actions")
+                    .build(s.open, Some("touch-menu"))
+                    .key("touch-trigger");
+                let mut layers = Vec::new();
+                if s.open {
+                    let item = Item::new("run", "Run", |s: &mut TouchApp, _| {
+                        s.picked += 1;
+                        s.open = false;
+                    });
+                    layers.push(surface(
+                        "touch-menu".into(),
+                        "Actions",
+                        "touch-trigger",
+                        SurfaceOptions {
+                            touch: true,
+                            ..Default::default()
+                        },
+                        controlled_rows([item], true),
+                        |s: &mut TouchApp, _| s.open = false,
+                    ));
+                }
+                layout::with_overlays(
+                    rune::col().w_full().h_full().padding(16.0).child(trigger),
+                    layers,
+                )
+            })
+        },
+        (400.0, 240.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Escape via headless::escape_dismiss_tx dismisses touch surface and returns focus to trigger.
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(!rt.state.open, "Escape must dismiss touch action menu");
+    let focused_key = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key);
+    assert_eq!(focused_key.as_deref(), Some("touch-trigger"));
+
+    // Reopen, then tap outside both surface and trigger to dismiss.
+    rt.update(|s, _| s.open = true);
+    rt.frame(0.016);
+    assert!(rt.find("run").is_some());
+    rt.pointer_down(360.0, 200.0);
+    rt.pointer_up(360.0, 200.0);
+    rt.frame(0.016);
+    assert!(!rt.state.open, "outside press must dismiss touch menu");
+    assert_eq!(rt.state.picked, 0);
+}
