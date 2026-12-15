@@ -385,7 +385,20 @@ pub(crate) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
     {
         Some(Ok(destination)) => {
             state(s).destination = None;
-            if let Ok((backend, title, slug, mut hit, row)) = destination
+            let deleting = destination.as_ref().ok().is_some_and(|(backend, ..)| {
+                s.screen
+                    .launcher()
+                    .and_then(|l| l.project.as_ref())
+                    .is_some_and(|project| {
+                        crate::shell::blank_cleanup::is_deleting_session(
+                            s,
+                            &project.id,
+                            &backend.session,
+                        )
+                    })
+            });
+            if !deleting
+                && let Ok((backend, title, slug, mut hit, row)) = destination
                 && crate::launcher::can_change_session(s)
                 && !s.screen.launcher().is_some_and(|l| l.pending)
             {
@@ -548,7 +561,14 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
-    if crate::preview::is_showing_for_active_session(s) {
+    if crate::preview::is_showing_for_active_session(s)
+        || s.paging
+        || s.reader
+            .as_ref()
+            .is_some_and(crate::chat::reader::Reader::defers_scroll)
+        || s.transcript_display.timeline.has_pending_jump()
+        || s.transcript_display.reading().has_pending_user_jump()
+    {
         return;
     }
     let first = {

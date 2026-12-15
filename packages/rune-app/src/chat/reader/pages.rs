@@ -46,6 +46,7 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
     {
         cancel_page(s);
         crate::timeline::cancel_jump(s);
+        s.transcript_display.reading_mut().discard_passage();
         if let Some(reader) = &mut s.reader {
             reader.resume_oldest(s.transcript_display.reading());
             announce_paging(tx);
@@ -128,6 +129,7 @@ pub(crate) fn request_page(s: &mut State, edge: HistoryEdge) -> bool {
         Err(_) => false,
     };
     if queued {
+        s.transcript_display.reading_mut().discard_passage();
         let timeline = &mut s.transcript_display.timeline;
         timeline.page_retry = None;
         timeline.paging = Some((signal, edge));

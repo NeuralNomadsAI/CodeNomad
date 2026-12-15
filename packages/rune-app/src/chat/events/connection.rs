@@ -478,3 +478,20 @@ pub(super) fn suspend_preserving_page_retry(s: &mut State) {
         s.history_error = saved_history_error;
     }
 }
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn on_pairing_lost(s: &mut State) {
+    crate::timeline::go_offline(s);
+    chat::reader::cancel_page(s);
+    s.transcript_display.reading_mut().discard_passage();
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn poll_pairing(s: &mut State, tx: &mut rune::Tx) -> bool {
+    let was_pairing_required = platform::pairing::required(s);
+    let changed = platform::pairing::poll(s, tx);
+    if !was_pairing_required && platform::pairing::required(s) {
+        on_pairing_lost(s);
+    }
+    changed
+}

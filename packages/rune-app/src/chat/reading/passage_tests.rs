@@ -276,3 +276,210 @@ fn cancel_jump_preserves_centered_search_position_until_manual_scroll() {
         }
     );
 }
+
+#[test]
+fn manual_scroll_clears_restored_resize_anchor_without_eviction_rescue() {
+    use super::Bookmark;
+
+    let mut reading = Reading::default();
+    reading.apply_restored(
+        &Bookmark::Message {
+            id: "long-a".into(),
+            offset: -120.0,
+        },
+        2,
+        true,
+    );
+    assert!(reading.resize_anchor.is_some());
+    assert_eq!(
+        reading.bookmark(false),
+        Bookmark::Message {
+            id: "long-a".into(),
+            offset: -120.0,
+        }
+    );
+
+    // Manual scroll after apply_restored (where resize_anchor.observed is None) must expire
+    // resize_anchor instead of mistaking a later row at the probe for a width-growth eviction.
+    reading.bump_manual_scroll();
+    assert_eq!(
+        reading.record_for_revision(
+            2,
+            "row-after",
+            100.0,
+            [0.0, 95.0, 500.0, 50.0],
+            |anchor, id| anchor == "long-a" && id == "row-after",
+        ),
+        None
+    );
+    assert!(reading.resize_anchor.is_none());
+    assert_eq!(
+        reading.bookmark(false),
+        Bookmark::Message {
+            id: "row-after".into(),
+            offset: -5.0,
+        }
+    );
+
+    // Same guarantee for rescue_target_if_evicted.
+    reading.apply_restored(
+        &Bookmark::Message {
+            id: "long-a".into(),
+            offset: -120.0,
+        },
+        3,
+        true,
+    );
+    let (_alive, rect) = reading.live_row_handle("row-after");
+    rect.set([0.0, 100.0, 500.0, 50.0]);
+    let rows = [row("long-a"), row("row-after")];
+    reading.bump_manual_scroll();
+    assert_eq!(
+        reading.rescue_target_if_evicted(&rows, [0.0, 100.0, 500.0, 300.0]),
+        None
+    );
+    assert!(reading.resize_anchor.is_none());
+}
+
+#[test]
+fn session_switch_a_b_a_drops_lookup_and_clears_stale_jump_and_resize_anchor() {
+    use super::{Bookmark, Jump};
+
+    let mut s = crate::init();
+    s.transcript_display.bind("server", "workspace", "ses-a");
+    let (send, recv) = codenomad_client::bounded(1);
+    {
+        let reading = s.transcript_display.reading_mut();
+        reading.arm_deferred_passage(("row-a".into(), -24.0));
+        reading.set_jump("u-old".into());
+        reading.apply_restored(
+            &Bookmark::Message {
+                id: "anchor-a".into(),
+                offset: -80.0,
+            },
+            4,
+            true,
+        );
+        reading.lookup = Some(Jump {
+            scope: s.input_scope.clone(),
+            position: Some("u-old".into()),
+            manual_seq: reading.manual_scroll_seq(),
+            steps: vec![true],
+            result: recv,
+        });
+    }
+
+    // Leaving A for B must immediately cancel A's in-flight outline lookup.
+    s.transcript_display.bind("server", "workspace", "ses-b");
+    assert!(
+        send.is_closed(),
+        "leaving session A must cancel its in-flight outline lookup immediately"
+    );
+
+    // Returning from B to A must not revive stale deferred reflow, jump target, lookup, or resize anchor.
+    s.transcript_display.bind("server", "workspace", "ses-a");
+    let reading = s.transcript_display.reading();
+    assert!(reading.deferred_passage.is_none());
+    assert!(reading.jump_target().is_none());
+    assert!(reading.lookup.is_none());
+    assert!(reading.resize_anchor.is_none());
+}
+
+#[test]
+fn bottom_clamped_user_jump_blocks_only_while_in_flight_and_keeps_cursor_for_chaining() {
+    use super::{Jump, Passage, jump_user, keep_passage};
+    use crate::chat::reader::{self, Reader};
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    s.messages = vec![row("u1"), row("u2"), row("u3")];
+    let (mut reader, _lane) = Reader::open();
+    reader.install(false);
+    s.reader = Some(reader);
+    let mut tx = rune::Tx::default();
+
+    // Resident jump_user starts in flight and blocks keep_passage and preserve_anchor_in_place.
+    assert!(jump_user(&mut s, true, &mut tx));
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u3"));
+    assert!(s.transcript_display.reading().has_pending_user_jump());
+    {
+        let reading = s.transcript_display.reading_mut();
+        reading.passage = Some(Passage {
+            message: "u3".into(),
+            key: "fragment-u3:0".into(),
+            offset: 0.0,
+            mode: None,
+        });
+        let mut obs = reading.scroll_state.get();
+        obs.ignore_manual_once = false;
+        reading.scroll_state.set(obs);
+    }
+    keep_passage(&s, &mut tx);
+    assert!(
+        !s.transcript_display
+            .reading()
+            .scroll_state
+            .get()
+            .ignore_manual_once,
+        "keep_passage must stay blocked while jump_user is in flight"
+    );
+    reader::preserve_anchor_in_place(&mut s);
+    assert!(
+        !s.reader.as_ref().unwrap().has_pending_scroll(),
+        "preserve_anchor_in_place must stay blocked while jump_user is in flight"
+    );
+
+    // First layout observation for top row u1 keeps bottom-clamped active_jump u3
+    // while consuming the in-flight state so keep_passage and preserve_anchor_in_place resume.
+    s.transcript_display
+        .reading_mut()
+        .record("u1", 100.0, [0.0, 88.0, 500.0, 80.0]);
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u3"));
+    assert!(!s.transcript_display.reading().has_pending_user_jump());
+
+    s.transcript_display.reading_mut().passage = Some(Passage {
+        message: "u1".into(),
+        key: "fragment-u1:0".into(),
+        offset: -12.0,
+        mode: None,
+    });
+    keep_passage(&s, &mut tx);
+    assert!(
+        s.transcript_display
+            .reading()
+            .scroll_state
+            .get()
+            .ignore_manual_once,
+        "keep_passage must work once bottom-clamped jump_user layout commits"
+    );
+    reader::preserve_anchor_in_place(&mut s);
+    assert!(
+        s.reader.as_ref().unwrap().has_pending_scroll(),
+        "preserve_anchor_in_place must work once bottom-clamped jump_user layout commits"
+    );
+
+    // Follow-up jump_user still chains from the logical cursor u3 -> u2, and scroll_seq
+    // advancement consumes the in-flight state without requiring a manual scroll.
+    assert!(jump_user(&mut s, true, &mut tx));
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u2"));
+    assert!(s.transcript_display.reading().has_pending_user_jump());
+    let mut obs = s.transcript_display.reading().scroll_state.get();
+    obs.seq += 1;
+    s.transcript_display.reading().scroll_state.set(obs);
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u2"));
+    assert!(!s.transcript_display.reading().has_pending_user_jump());
+
+    // Async outline lookup remains in flight until superseded by a manual scroll.
+    let (_send, recv) = codenomad_client::bounded(1);
+    let manual_seq = s.transcript_display.reading().manual_scroll_seq();
+    s.transcript_display.reading_mut().lookup = Some(Jump {
+        scope: s.input_scope.clone(),
+        position: Some("u2".into()),
+        manual_seq,
+        steps: vec![true],
+        result: recv,
+    });
+    assert!(s.transcript_display.reading().has_pending_user_jump());
+    s.transcript_display.reading().bump_manual_scroll();
+    assert!(!s.transcript_display.reading().has_pending_user_jump());
+}

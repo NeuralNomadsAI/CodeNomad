@@ -1,4 +1,4 @@
-mod connection;
+pub(crate) mod connection;
 mod content;
 mod sync;
 mod workspace;

@@ -631,3 +631,349 @@ fn toggling_rail_at_fixed_width_keeps_inner_passage_anchored() {
         owner(&mut rt.state).jump.active
     );
 }
+
+#[test]
+fn manual_paging_key_and_scroll_cancel_deferred_rail_reflow() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::fixture_transcript(&mut s, json!({"showMessageTimeline": true}));
+    s.messages = (0..20).map(|i| user(&format!("row-{i}"))).collect();
+    owner(&mut s).width = 800.0;
+    let mut rt = Runtime::new(s, view, (800.0, 520.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+
+    // 1. PageUp targeting history clears deferred_passage and cancels pending jumps.
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_key_to("row-10", -100.0);
+        tx.focus("history", true);
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        super::defer_keep_passage(s, tx);
+        assert!(s.transcript_display.reading().deferred_passage.is_some());
+        let page_up = rune::KeyEvent {
+            key: rune::Key::PageUp,
+            mods: rune::Mods::default(),
+        };
+        assert!(!crate::chat::reading::history_paging_key(s, &page_up, tx));
+        assert!(
+            s.transcript_display.reading().deferred_passage.is_none(),
+            "PageUp targeting history must discard deferred_passage immediately"
+        );
+    });
+
+    // 2. A manual scroll seq advance without scroll.transcript changing cancels deferred_passage.
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_key_to("row-10", -100.0);
+    });
+    settle(&mut rt);
+    let before = rt.scroll_offset_f64("history").unwrap().1;
+    rt.update(|s, tx| {
+        super::defer_keep_passage(s, tx);
+        assert!(s.transcript_display.reading().deferred_passage.is_some());
+        tx.instant();
+        tx.scroll_key_to("row-4", 0.0);
+        s.transcript_display.reading().note_pending_manual_scroll();
+    });
+    settle(&mut rt);
+    let after = rt.scroll_offset_f64("history").unwrap().1;
+    assert!(
+        rt.state
+            .transcript_display
+            .reading()
+            .deferred_passage
+            .is_none()
+            && after < before - 100.0,
+        "manual scroll seq advance must cancel deferred_passage instead of snapping back: {before}->{after}"
+    );
+}
+
+#[test]
+fn explicit_jumps_recenter_and_receipts_win_over_reflow_and_same_clock() {
+    use codenomad_client::search::{Hit, Kind};
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::fixture_transcript(&mut s, json!({"showMessageTimeline": true}));
+    s.messages = (0..20)
+        .map(|i| {
+            if i == 10 {
+                crate::history::decode_message(&json!({
+                    "id": "row-10",
+                    "type": "user",
+                    "text": format!(
+                        "{}Needle in middle\n\n{}",
+                        "Preface paragraph.\n\n".repeat(16),
+                        "Trailing paragraph.\n\n".repeat(16)
+                    )
+                }))
+                .unwrap()
+                .into()
+            } else {
+                user(&format!("row-{i}"))
+            }
+        })
+        .collect();
+    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    reader.install(false);
+    s.reader = Some(reader);
+    owner(&mut s).width = 800.0;
+    let mut rt = Runtime::new(s, view, (800.0, 420.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+
+    // 1. Offline Latest beats an earlier same-frame scroll_key_to.
+    rt.update(|s, tx| {
+        tx.instant();
+        tx.scroll_key_to("row-10", -100.0);
+        s.stream_offline = true;
+        crate::latest(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(
+        rt.scroll_at_bottom("history"),
+        Some(true),
+        "offline Latest must override an earlier same-frame scroll_key_to"
+    );
+    rt.state.stream_offline = false;
+
+    // 2. Resident rail marker jump does not falsely bump manual_scroll_seq.
+    let manual_before = rt.state.transcript_display.reading().manual_scroll_seq();
+    rt.update(|s, tx| navigation::select(s, "row-2:User:0:false", tx));
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.transcript_display.reading().manual_scroll_seq(),
+        manual_before,
+        "programmatic rail jump must not bump manual_scroll_seq"
+    );
+
+    // 3. Remote rail jump discards deferred_passage so an idle poll cannot snap back.
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_key_to("row-10", -100.0);
+    });
+    settle(&mut rt);
+    let (cmd_tx, cmd_rx) = codenomad_client::bounded(2);
+    rt.update(|s, tx| {
+        s.commands = Some(cmd_tx);
+        owner(s).online = true;
+        owner(s).markers.insert(
+            0,
+            Marker::from(timeline::Marker {
+                message: "distant-row",
+                kind: MarkerKind::User,
+                ordinal: 0,
+                continued: false,
+                omitted_before: false,
+                tool_name: None,
+            }),
+        );
+        super::defer_keep_passage(s, tx);
+        assert!(s.transcript_display.reading().deferred_passage.is_some());
+        navigation::select(s, "distant-row:User:0:false", tx);
+        assert!(owner(s).jump.has_flight());
+        assert!(
+            s.transcript_display.reading().deferred_passage.is_none(),
+            "remote rail jump must clear deferred_passage immediately"
+        );
+    });
+    assert!(cmd_rx.try_recv().is_ok());
+    rt.update(|s, _| navigation::cancel_jump(s));
+
+    // 4. Session receipt arrival (preserve_anchor_in_place) must not hijack pending search
+    //    centering or a pending jump_user, and same-clock Alignment::Center must schedule a wake.
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_to_instant("history", 0.0, 0.0);
+    });
+    settle(&mut rt);
+    rt.poll = None;
+    let mut hit_id = 0;
+    rt.update(|s, tx| {
+        let hit = crate::chat::search_hit::SearchHit::new(
+            &Hit {
+                session: "s".into(),
+                message: "row-10".into(),
+                role: "user".into(),
+                part: 0,
+                kind: Kind::Text,
+                excerpt: "Needle in middle".into(),
+            },
+            "Needle in middle",
+            false,
+        );
+        hit_id = hit.id;
+        s.transcript_display.search_highlight = Some(hit);
+        navigation::seek_message(s, "row-10", tx);
+        assert!(matches!(
+            owner(s).jump.align,
+            Some(navigation::Alignment::Center { .. })
+        ));
+        crate::chat::reader::preserve_anchor_in_place(s);
+        assert!(
+            !s.reader.as_ref().unwrap().has_pending_scroll(),
+            "session receipt must not arm pending_scroll while Alignment::Center is pending"
+        );
+    });
+    // Drain the wake scheduled by seek_message so the next assertion proves same-clock
+    // Alignment::Center deferral itself schedules an immediate wake.
+    for _ in 0..5 {
+        rt.frame(0.016);
+    }
+    assert!(rt.wake_deadline().is_none());
+    let mut deferred_clock = 0.0;
+    rt.update(|s, tx| {
+        deferred_clock = tx.clock();
+        owner(s).jump.align = Some(navigation::Alignment::Center {
+            hit: hit_id,
+            clock: deferred_clock,
+        });
+        assert!(!navigation::apply_alignment(s, tx));
+        assert!(matches!(
+            owner(s).jump.align,
+            Some(navigation::Alignment::Center { .. })
+        ));
+    });
+    rt.frame(0.0);
+    let wake = rt
+        .wake_deadline()
+        .expect("same-clock Alignment::Center deferral must schedule a wake");
+    assert!(wake <= deferred_clock + 0.02);
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    let history = rt.presented("history").unwrap().0;
+    let matched = rt
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.key.as_deref() == Some("history-search-match") && el.path.contains("/row-10/")
+        })
+        .expect("centered search match")
+        .rect;
+    assert!(
+        ((matched[1] + matched[3] / 2.0) - (history[1] + history[3] / 2.0)).abs() <= 2.0,
+        "search match must center cleanly after same-clock deferral: history={history:?}, match={matched:?}"
+    );
+
+    // 5. jump_user updates bookmark immediately and blocks preserve_anchor_in_place before layout.
+    rt.update(|s, tx| {
+        assert!(crate::chat::reading::jump_user(s, true, tx));
+        assert_eq!(
+            s.transcript_display.reading().bookmark(false),
+            crate::chat::reading::Bookmark::Message {
+                id: "row-9".into(),
+                offset: 0.0,
+            }
+        );
+        crate::chat::reader::preserve_anchor_in_place(s);
+        assert!(!s.reader.as_ref().unwrap().has_pending_scroll());
+    });
+}
+
+#[test]
+fn filtered_and_missing_search_restore_unlock_rail_and_connected_clears_stale_state() {
+    use codenomad_client::search::{Hit, Kind};
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"showThinkingBlocks": true}));
+    s.messages = vec![
+        crate::history::decode_message(&json!({
+            "id": "a",
+            "type": "assistant",
+            "time": {"completed": 1},
+            "content": [
+                {"type": "reasoning", "text": "hidden needle"},
+                {"type": "text", "text": "visible text"}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    ];
+    let make_hit = |message: &str, kind: Kind, part: u64| {
+        let mut hit = crate::chat::search_hit::SearchHit::new(
+            &Hit {
+                session: "s".into(),
+                message: message.into(),
+                role: "assistant".into(),
+                part,
+                kind,
+                excerpt: "hidden needle".into(),
+            },
+            "hidden needle",
+            false,
+        );
+        hit.restore_pending = true;
+        hit
+    };
+
+    // Visible restore_search locks the search jump so resume_centering works after cross-session open.
+    let hit = make_hit("a", Kind::Reasoning, 0);
+    let hit_id = hit.id;
+    s.transcript_display.search_highlight = Some(hit);
+    navigation::restore_search(&mut s);
+    assert!(owner(&mut s).jump.is_locked());
+    assert!(owner(&mut s).resume_centering(hit_id));
+
+    // Hiding reasoning during restore_search must unlock jump.locked and clear search_highlight.
+    crate::settings::fixture_transcript(&mut s, json!({"showThinkingBlocks": false}));
+    navigation::restore_search(&mut s);
+    assert!(owner(&mut s).jump.filtered);
+    assert!(s.transcript_display.search_highlight.is_none());
+    assert!(
+        !owner(&mut s).jump.is_locked(),
+        "filtered restore_search must unlock the rail active marker"
+    );
+
+    // Missing target during restore_search must also unlock jump.locked and clear ghost highlight.
+    owner(&mut s).jump.align = None;
+    let visible_hit = make_hit("a", Kind::Text, 1);
+    s.transcript_display.search_highlight = Some(visible_hit);
+    navigation::restore_search(&mut s);
+    assert!(owner(&mut s).jump.is_locked());
+    let missing_hit = make_hit("gone", Kind::Text, 0);
+    s.transcript_display.search_highlight = Some(missing_hit);
+    navigation::restore_search(&mut s);
+    assert!(s.transcript_display.search_highlight.is_none());
+    assert!(!owner(&mut s).jump.is_locked());
+
+    // Resident seek_message with missing part sets retry and clears ghost search_highlight.
+    let mut tx = rune::Tx::default();
+    let bad_part = make_hit("a", Kind::Text, 9);
+    s.transcript_display.search_highlight = Some(bad_part);
+    navigation::seek_message(&mut s, "a", &mut tx);
+    assert!(owner(&mut s).jump.retry.is_some());
+    assert!(s.transcript_display.search_highlight.is_none());
+
+    // Event::Connected for a different session clears stale paging and non-pending highlight,
+    // while keeping a pending cross-session restore_pending highlight.
+    let mut b1 = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    b1.session = "ses-1".into();
+    super::observe(&mut s, &crate::transport::Event::Connected(b1));
+    let (cancel, _) = codenomad_client::bounded(1);
+    owner(&mut s).paging = Some((cancel, crate::transport::HistoryEdge::Before));
+    s.paging = true;
+    let mut non_pending = make_hit("a", Kind::Text, 1);
+    non_pending.restore_pending = false;
+    s.transcript_display.search_highlight = Some(non_pending);
+    let mut b2 = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    b2.session = "ses-2".into();
+    super::observe(&mut s, &crate::transport::Event::Connected(b2.clone()));
+    assert!(!s.paging);
+    assert!(s.transcript_display.search_highlight.is_none());
+
+    let pending = make_hit("a", Kind::Text, 1);
+    s.transcript_display.search_highlight = Some(pending);
+    let mut b3 = b2;
+    b3.session = "ses-3".into();
+    super::observe(&mut s, &crate::transport::Event::Connected(b3));
+    assert!(
+        s.transcript_display
+            .search_highlight
+            .as_ref()
+            .is_some_and(|h| h.restore_pending),
+        "cross-session restore_pending highlight must survive Event::Connected"
+    );
+}
