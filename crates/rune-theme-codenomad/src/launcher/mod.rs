@@ -648,9 +648,10 @@ pub struct RecentRow<'a> {
     pub disabled: bool,
 }
 
-fn recent_row_details(item: RecentRow<'_>, primary: El) -> El {
+fn recent_row_content(item: RecentRow<'_>, primary: El, pad_right: f32) -> El {
     let t = tokens(dark());
     let icon_size = t.length(Length::Icon).px();
+    let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
     let small_size = t.number("font-size-xs").px();
     let mono_small = TextStyle::new(small_size, t.number("font-weight-regular").px())
@@ -681,7 +682,8 @@ fn recent_row_details(item: RecentRow<'_>, primary: El) -> El {
                 })
                 .truncate()
                 .shrink()
-                .min_w(0.0),
+                .min_w(0.0)
+                .a11y_hidden(),
         );
     if let Some(badge) = item.open_badge {
         title_line = title_line.child(badge);
@@ -700,7 +702,8 @@ fn recent_row_details(item: RecentRow<'_>, primary: El) -> El {
             text(prefix)
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
-                .truncate(),
+                .truncate()
+                .a11y_hidden(),
         );
     }
     let subtitle = if item.literal_subtitle {
@@ -712,12 +715,13 @@ fn recent_row_details(item: RecentRow<'_>, primary: El) -> El {
             t.color("text-muted"),
         )
     };
-    meta_content = meta_content.child(subtitle.key(format!("{}-path", item.key)));
+    meta_content = meta_content.child(subtitle.key(format!("{}-path", item.key)).a11y_hidden());
     if let Some(rel) = item.relative_time {
         meta_content = meta_content.child(
             text(rel)
                 .text_role(TextRole::Small)
-                .color(t.color("text-muted")),
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
         );
     }
 
@@ -730,16 +734,28 @@ fn recent_row_details(item: RecentRow<'_>, primary: El) -> El {
         .child(rune::el().w(icon_size).h(1.0).a11y_hidden())
         .child(meta_content);
 
-    // Keep the full-row target behind the inline badge so the Web mirror sees two buttons.
-    col()
+    let details = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .separate(Space::Xs)
+        .child(title_line)
+        .child(path_line);
+
+    // Keep the full-row target behind the inline badge so the Web mirror sees independent
+    // interactive controls while padding and the open-elsewhere indicator stay inside the hit box.
+    let content = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .center_y()
+        .separate(Space::Sm)
+        .pl(pad_x)
+        .pr(pad_right)
         .py(pad_y)
         .child(crate::shell::cover(primary))
-        .child(title_line)
-        .child(path_line)
+        .child(details);
+    append_open_elsewhere_dot(content, item.key, item.open_elsewhere.is_some())
 }
 
 fn append_open_elsewhere_dot(line: El, key: &str, open_elsewhere: bool) -> El {
@@ -773,7 +789,12 @@ pub fn recent_row<S: 'static>(
     if let Some(elsewhere_label) = open_elsewhere {
         primary = primary.description(elsewhere_label);
     }
-    let details = recent_row_details(item, primary.build_for(dark));
+    let has_trigger = menu_trigger.is_some();
+    let content = recent_row_content(
+        item,
+        primary.build_for(dark),
+        if has_trigger { 0.0 } else { pad_x },
+    );
     let line = crate::list_row::selectable_row_shell(
         dark,
         false,
@@ -786,12 +807,10 @@ pub fn recent_row<S: 'static>(
         false,
     )
     .separate(Space::Sm)
-    .px(pad_x)
     .role("listitem")
-    .child(details);
-    let line = append_open_elsewhere_dot(line, key, open_elsewhere.is_some());
+    .child(content);
     if let Some(trigger) = menu_trigger {
-        line.child(trigger)
+        line.pr(pad_x).child(trigger)
     } else {
         line
     }
@@ -820,15 +839,9 @@ pub fn recent_option_row<S: 'static>(
     if let Some(elsewhere_label) = open_elsewhere {
         primary = primary.description(elsewhere_label);
     }
-    let details = recent_row_details(item, primary.build_for(dark));
+    let content = recent_row_content(item, primary.build_for(dark), pad_x);
     let mut line = crate::list_row::apply_divider(
-        row()
-            .full_width()
-            .min_w(0.0)
-            .center_y()
-            .separate(Space::Sm)
-            .px(pad_x)
-            .child(details),
+        row().full_width().min_w(0.0).center_y().child(content),
         dark,
         crate::list_row::RowDivider::Base,
     );
@@ -842,7 +855,7 @@ pub fn recent_option_row<S: 'static>(
             .on_hover_change(on_hover)
             .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)));
     }
-    append_open_elsewhere_dot(line, key, open_elsewhere.is_some())
+    line
 }
 
 pub fn section_padding(content: El) -> El {

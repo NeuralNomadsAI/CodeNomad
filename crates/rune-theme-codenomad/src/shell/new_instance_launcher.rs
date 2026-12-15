@@ -137,53 +137,116 @@ pub fn popover<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::{FOLDER, RecentRow, recent_option_row};
+    use crate::launcher::{FOLDER, RecentRow, open_badge_button, recent_option_row};
     use rune::{Env, Runtime, col};
 
     #[test]
     fn recent_list_exposes_the_highlighted_option() {
+        struct State {
+            selected: &'static str,
+            row_clicks: usize,
+            badge_clicks: usize,
+        }
         let mut rt = Runtime::new(
-            "Alpha",
+            State {
+                selected: "Alpha",
+                row_clicks: 0,
+                badge_clicks: 0,
+            },
             |s, cx| {
                 layout::render(cx, |_| {
                     col()
                         .role("listbox")
                         .children(["Alpha", "Beta"].map(|name| {
-                            recent_option_row::<&str>(
+                            let badge = (name == "Alpha").then(|| {
+                                open_badge_button(
+                                    "alpha-badge",
+                                    "OPEN",
+                                    "Switch to Alpha",
+                                    "Switch to Alpha",
+                                    false,
+                                    |s: &mut State, _| s.badge_clicks += 1,
+                                )
+                            });
+                            recent_option_row::<State>(
                                 RecentRow {
                                     key: name,
                                     glyph: &FOLDER,
                                     display_name: name,
-                                    source_prefix: None,
+                                    source_prefix: Some("This computer ·"),
                                     display_path: "/tmp",
                                     literal_subtitle: true,
-                                    relative_time: None,
-                                    open_badge: None,
-                                    open_elsewhere: None,
+                                    relative_time: Some("15h ago"),
+                                    open_badge: badge,
+                                    open_elsewhere: (name == "Beta")
+                                        .then_some("Open in another window"),
                                     a11y_label: name,
                                     disabled: false,
                                 },
-                                name == *s,
+                                name == s.selected,
                                 |_, _, _| {},
                                 |_, _| {},
-                                |_, _| {},
+                                |s: &mut State, _| s.row_clicks += 1,
                             )
                         }))
                 })
             },
-            (800.0, 600.0),
+            (400.0, 240.0),
             Env::new(false, 1.0),
         );
         for selected in ["Alpha", "Beta"] {
-            rt.update(|s, _| *s = selected);
+            rt.update(|s, _| s.selected = selected);
             rt.frame(0.016);
             let nodes: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
             for name in ["Alpha", "Beta"] {
-                let item = nodes.iter().find(|e| e["t"] == name).unwrap();
-                assert_eq!(item["o"], "option");
-                assert_eq!(item["se"], name == selected);
+                let matches: Vec<_> = nodes.iter().filter(|e| e["t"] == name).collect();
+                assert_eq!(
+                    matches.len(),
+                    1,
+                    "no duplicate text node for {name}: {nodes:?}"
+                );
+                assert_eq!(matches[0]["o"], "option");
+                assert_eq!(matches[0]["se"], name == selected);
             }
+            assert!(
+                nodes
+                    .iter()
+                    .all(|e| e["t"] != "/tmp" && e["t"] != "15h ago"),
+                "visual-only metadata must stay a11y-hidden: {nodes:?}"
+            );
+            let badge = nodes
+                .iter()
+                .find(|e| e["t"] == "Switch to Alpha")
+                .expect("independent open badge button");
+            assert_eq!(badge["k"], "button");
         }
+        // Full-width hit target covers side padding, name, path, and the open-elsewhere dot,
+        // while the inline open badge remains an independent click target.
+        let alpha_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("Alpha"))
+            .expect("Alpha option rect")
+            .rect;
+        for (x, y) in [
+            (alpha_rect[0] + 4.0, alpha_rect[1] + alpha_rect[3] * 0.5),
+            rt.find("Alpha-name").unwrap(),
+            rt.find("Alpha-path").unwrap(),
+            rt.find("Beta-open-elsewhere").unwrap(),
+        ] {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+        }
+        assert_eq!(rt.state.row_clicks, 4);
+        assert_eq!(rt.state.badge_clicks, 0);
+
+        let (bx, by) = rt.find("alpha-badge").unwrap();
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.016);
+        assert_eq!(rt.state.row_clicks, 4);
+        assert_eq!(rt.state.badge_clicks, 1);
     }
 
     #[test]
