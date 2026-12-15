@@ -20,6 +20,8 @@ pub enum InlineConfirmHeading {
     /// Standard service-scale heading (`section_header::heading(..., HeaderScale::Service)`).
     #[default]
     Service,
+    /// Title-scale heading (`section_header::heading(..., HeaderScale::Title)`).
+    Title,
     /// High-visibility neutral alert heading (`role="alert"`, `TextRole::Label`, `text-primary`).
     Alert,
     /// No visible heading text; `title` still provides the `alertdialog`'s accessible `label`.
@@ -244,6 +246,14 @@ impl<S: 'static> InlineConfirm<S> {
                 card = card.child(section_header::heading_text_for(
                     &self.title,
                     HeaderScale::Service,
+                    false,
+                    is_dark,
+                ));
+            }
+            InlineConfirmHeading::Title => {
+                card = card.child(section_header::heading_text_for(
+                    &self.title,
+                    HeaderScale::Title,
                     false,
                     is_dark,
                 ));
