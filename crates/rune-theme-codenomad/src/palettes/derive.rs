@@ -425,8 +425,7 @@ pub(super) fn derive_palette_colors(
     let button_danger_text = text_on_color(button_danger_bg);
     let selection = text_muted;
 
-    let mut surface_hover = mix_srgb(text_primary, surface_secondary, 0.04);
-    let mut border_secondary = mix_srgb(border_base, surface_secondary, 0.72);
+    let surface_hover = mix_srgb(text_primary, surface_secondary, 0.04);
     let mut border_muted = mix_srgb(border_base, surface_secondary, 0.5);
     let mut border_strong = mix_srgb(text_primary, border_base, 0.3);
     let mut text_secondary = text_muted;
@@ -443,7 +442,6 @@ pub(super) fn derive_palette_colors(
         if dark { 0.05 } else { 0.06 },
     );
     let mut message_assistant_bg = surface_muted;
-    let mut message_tool_bg = surface_muted;
     let mut message_tool_border = mix_srgb(text_muted, border_base, 0.28);
 
     let surface_shade_light = mix_oklab(surface_secondary, 0.75, surface_base);
@@ -457,7 +455,6 @@ pub(super) fn derive_palette_colors(
     if id == Some("light") {
         if effective.get(ColorField::SurfaceMuted) == "#F8FAFC" {
             message_assistant_bg = [0xF8, 0xF8, 0xF8];
-            message_tool_bg = [0xF8, 0xF8, 0xF8];
             if effective.get(ColorField::SurfaceBase) == "#FFFFFF" {
                 surface_code = [0xF1, 0xF5, 0xF9];
             }
@@ -482,20 +479,12 @@ pub(super) fn derive_palette_colors(
             && effective.get(ColorField::TextMuted) == "#999999"
         {
             message_tool_border = [0xAD, 0xB5, 0xBD];
-            border_secondary = [0x3A, 0x3A, 0x3A];
             border_muted = [0x3A, 0x3A, 0x3A];
             border_strong = [0x3A, 0x3A, 0x3A];
         }
     }
 
-    let _ = &mut surface_hover;
     let border_divider = mix_oklab(border_base, 0.82, text_primary);
-    let code_block_header_bg = if dark {
-        surface_secondary
-    } else {
-        mix_oklab(surface_secondary, 0.78, text_primary)
-    };
-    let tab_active_hover_bg = mix_srgb(text_primary, surface_base, 0.04);
     let tab_inactive_hover_bg = mix_srgb(text_primary, surface_secondary, 0.04);
 
     let mut out = base_tokens.clone();
@@ -504,7 +493,6 @@ pub(super) fn derive_palette_colors(
     };
 
     set("surface-base", format_opaque(surface_base));
-    set("surface-primary", format_opaque(surface_base));
     set("surface-field", format_opaque(surface_base));
     set("surface-secondary", format_opaque(surface_secondary));
     set("surface-muted", format_opaque(surface_muted));
@@ -534,12 +522,10 @@ pub(super) fn derive_palette_colors(
         format_rgba(selection, if dark { 0.22 } else { 0.16 }),
     );
     set("message-part-hover", format_rgba(text_primary, 0.04));
-    set("control-ghost-bg", format_rgba(text_primary, 0.06));
     set("scrollbar-thumb", format_rgba(text_muted, 0.18));
     set("scrollbar-thumb-hover", format_rgba(text_muted, 0.42));
 
     set("border-base", format_opaque(border_base));
-    set("border-secondary", format_opaque(border_secondary));
     set("border-muted", format_opaque(border_muted));
     set("border-strong", format_opaque(border_strong));
     set("border-divider", format_opaque(border_divider));
@@ -554,40 +540,18 @@ pub(super) fn derive_palette_colors(
     set("text-on-accent", format_opaque(text_on_accent));
     set("text-on-success", format_opaque(text_on_success));
     set("button-danger-text", format_opaque(button_danger_text));
-    set("icon-button-color", format_opaque(text_muted));
-    set("icon-button-hover-color", format_opaque(text_primary));
-    set("dropdown-highlight-text", format_opaque(text_primary));
     set("message-part-header-title", format_opaque(text_primary));
     if dark {
         set("message-part-header-type", format_opaque(text_muted));
     }
-    set("log-level-default", format_opaque(text_primary));
-    set(
-        "log-level-debug",
-        format_opaque(if dark { text_secondary } else { text_muted }),
-    );
-    set("log-level-warn", format_opaque(status_warning));
-    set("log-level-error", format_opaque(status_error));
 
     set("accent-primary", format_opaque(accent_primary));
     set("accent-hover", format_opaque(accent_hover));
     set("focus-ring-color", format_opaque(accent_primary));
-    set("focus-ring-offset", format_opaque(surface_shade_strong));
-
-    if !dark {
-        set("button-primary-bg", format_opaque(accent_primary));
-        set("button-primary-hover-bg", format_opaque(accent_hover));
-        set("button-primary-text", format_opaque(text_on_accent));
-    }
-    set("code-block-header-bg", format_opaque(code_block_header_bg));
 
     set(
         "list-item-highlight-bg",
         format_rgba(selection, if dark { 0.2 } else { 0.12 }),
-    );
-    set(
-        "list-item-highlight-bg-solid",
-        format_opaque(list_highlight_solid),
     );
     set(
         "session-user-active-bg",
@@ -613,36 +577,15 @@ pub(super) fn derive_palette_colors(
     );
     set("badge-neutral-text", format_opaque(accent_primary));
     set(
-        "env-vars-bg",
-        format_rgba(accent_primary, if dark { 0.2 } else { 0.1 }),
-    );
-    set(
-        "env-vars-border",
-        format_rgba(accent_primary, if dark { 0.3 } else { 0.2 }),
-    );
-    set("env-vars-text", format_opaque(accent_primary));
-    set(
-        "dropdown-highlight-bg",
-        format_rgba(selection, if dark { 0.2 } else { 0.12 }),
-    );
-    set(
         "selection-highlight-bg",
         format_rgba(selection, if dark { 0.22 } else { 0.16 }),
-    );
-    set(
-        "selection-highlight-strong-bg",
-        format_rgba(selection, if dark { 0.32 } else { 0.24 }),
     );
 
     set("status-success", format_opaque(status_success));
     set("status-warning", format_opaque(status_warning));
     set("status-error", format_opaque(status_error));
-    set("status-success-bg", format_rgba(status_success, 0.16));
-    set("status-warning-bg", format_rgba(status_warning, 0.16));
     set("status-error-bg", format_rgba(status_error, 0.16));
     set("status-success-ring", format_rgba(status_success, 0.42));
-    set("status-warning-ring", format_rgba(status_warning, 0.42));
-    set("status-error-ring", format_rgba(status_error, 0.42));
     set("status-ready-fg", format_opaque(status_success));
     set("status-ready-bg", format_rgba(status_success, 0.16));
     set("status-starting-fg", format_opaque(status_warning));
@@ -653,7 +596,6 @@ pub(super) fn derive_palette_colors(
     set("message-user-border", format_opaque(user_accent));
     set("message-assistant-bg", format_opaque(message_assistant_bg));
     set("message-assistant-border", format_opaque(agent_accent));
-    set("message-tool-bg", format_opaque(message_tool_bg));
     set("message-tool-border", format_opaque(message_tool_border));
     set(
         "session-status-compacting-fg",
@@ -664,23 +606,14 @@ pub(super) fn derive_palette_colors(
         format_rgba(compaction_accent, if dark { 0.28 } else { 0.18 }),
     );
 
-    set("kbd-bg", format_opaque(surface_secondary));
-    set("kbd-border", format_opaque(border_base));
-    set("kbd-text", format_opaque(text_primary));
-    set("tab-active-bg", format_opaque(surface_base));
-    set("tab-active-hover-bg", format_opaque(tab_active_hover_bg));
     set("tab-active-text", format_opaque(text_primary));
-    set("tab-inactive-bg", format_opaque(surface_secondary));
     set(
         "tab-inactive-hover-bg",
         format_opaque(tab_inactive_hover_bg),
     );
     set("tab-inactive-text", format_opaque(text_muted));
-    set("tab-rail-bg", format_opaque(surface_secondary));
     set("tab-border", format_opaque(border_base));
     set("new-tab-bg", format_opaque(surface_secondary));
-    set("new-tab-hover-bg", format_opaque(surface_muted));
-    set("new-tab-text", format_opaque(text_muted));
 
     Value::Object(out)
 }
@@ -712,6 +645,12 @@ mod tests {
                 derive_palette_colors(Some(palette.id), palette.dark, true, &colors, base);
             for (hc, derived) in [(false, &normal), (true, &contrast)] {
                 let map = derived.as_object().unwrap();
+                assert_eq!(
+                    map.len(),
+                    base.len(),
+                    "palette={} hc={hc} emitted keys absent from theme.json",
+                    palette.id
+                );
                 for key in base.keys() {
                     let raw = map
                         .get(key)

@@ -116,6 +116,10 @@ mod tests {
     use super::*;
     #[test]
     fn both_appearances_resolve_all_shared_tokens() {
+        let dark_map = document()["dark"].as_object().unwrap();
+        let light_map = document()["light"].as_object().unwrap();
+        assert_eq!(dark_map.len(), light_map.len());
+        assert!(dark_map.keys().all(|key| light_map.contains_key(key)));
         for dark in [false, true] {
             let tokens = tokens(dark);
             for name in document()[if dark { "dark" } else { "light" }]
