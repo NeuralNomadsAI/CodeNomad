@@ -504,6 +504,7 @@ pub fn opened(s: &mut State, project: &Project) {
     let recent_name = (!project.temporary)
         .then(|| crate::launcher::device_tabs::folder_name(s, &project.path))
         .flatten();
+    let temporary_base_name = s.workspace_hooks.temporary_base_name;
     let (Some(ui), Some(l)) = (&mut s.workspace, s.screen.launcher()) else {
         return;
     };
@@ -539,7 +540,7 @@ pub fn opened(s: &mut State, project: &Project) {
         })
         .or_else(|| {
             if project.temporary {
-                let base = crate::shell::temporary::base_name();
+                let base = temporary_base_name();
                 Some(temporary::next_temporary_name(ui, &base))
             } else {
                 None
@@ -653,7 +654,7 @@ pub(crate) fn clear_failed_background_restore(s: &mut State) {
         binding.zip(project)
     });
     if let Some((backend, project)) = release {
-        crate::shell::blank_cleanup::abort_for_project(s, &project.id);
+        crate::workspace::hooks::abort_blank_cleanup_for_project(s, &project.id);
         crate::platform::spawn(async move {
             let _ = backend.release_project(&project.id).await;
         });

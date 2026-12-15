@@ -77,7 +77,7 @@ fn intermediate_continuation_cap_overflow_preserves_omitted_working_markers() {
     state.workspace = Some(ui);
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );
@@ -413,7 +413,7 @@ fn move_during_inflight_active_hydration_cancels_stale_read_and_refreshes() {
     state.workspace = Some(ui);
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );
@@ -521,7 +521,7 @@ fn continuation_retains_cursor_on_transient_failure_and_resets_on_cursor_rejecte
     state.workspace = Some(ui);
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );

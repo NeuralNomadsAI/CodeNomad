@@ -15,7 +15,7 @@ pub fn bound(s: &mut State, backend: &Backend) -> String {
 }
 
 pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool) -> String {
-    crate::shell::blank_cleanup::abort_for_session(s, &backend.session);
+    crate::workspace::hooks::abort_blank_cleanup_for_session(s, &backend.session);
     crate::composer::recall::restore(s);
     let previous = crate::workspace::state::active_session(s).map(str::to_owned);
     // A snapshot can select a session before its composer has been bound.

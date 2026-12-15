@@ -47,7 +47,7 @@ The triangle in the lower corner of **+** and the **+** context action
 open the searchable **New tab** launcher. With **+** focused, Down,
 Alt+Down, Menu and Shift+F10 also open it. It offers **Temporary** when
 available. Both Recent tabs and the New tab launcher exclude registered temporary folders
-(`packages/rune-app/src/workspace/state/strip.rs`,
+(`packages/rune-app/src/shell/tab_strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
 The opening device owns recent entries. Desktop local opens use `ui.recentFolders`

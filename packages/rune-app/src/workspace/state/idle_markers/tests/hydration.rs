@@ -404,7 +404,7 @@ fn poll_hydrates_active_sessions_on_initial_load_and_after_stream_reconnect() {
 
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );
@@ -647,7 +647,7 @@ fn active_hydration_retains_continuation_cursor_across_calls_until_tail_complete
     state.workspace = Some(ui);
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );

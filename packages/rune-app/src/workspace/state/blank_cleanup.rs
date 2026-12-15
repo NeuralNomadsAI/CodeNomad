@@ -1,11 +1,11 @@
 //! Automatic blank-session cleanup sweep (`autoCleanupBlankSessions`), matching Solid
 //! `stores/blank-session-cleanup.ts` and `stores/session-state.ts:cleanupBlankSessions`.
+use super::super::hooks;
 use super::{Entry, State, Tab, Tx, Ui};
 use crate::{
     backend::Backend,
     catalog::Project,
-    settings,
-    shell::notifications::{self, Category},
+    settings::{self, notification_routing::Category},
     strings::t,
 };
 use codenomad_client::{
@@ -439,7 +439,7 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx) -> bool {
             "sessionState.cleanup.toast.other"
         };
         let message = t(key).replace("{count}", &count.to_string());
-        notifications::emit_from(s, backend, Category::Sessions, message, false);
+        hooks::emit_notification_from(s, backend, Category::Sessions, message, false);
         changed = true;
     }
     for backend in unauthorized {

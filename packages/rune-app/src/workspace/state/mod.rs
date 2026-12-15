@@ -8,7 +8,7 @@ pub use tabs::{
     workspace_recent_folders,
 };
 pub(crate) use tabs::{
-    active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
+    active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs, move_tab,
     open_host_sidecar_tabs, open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab,
     open_tab_for_host_sidecar, open_tab_for_remote_sidecar, server_browse_slot, sidecar_tab_active,
 };
@@ -24,8 +24,8 @@ mod idle_markers;
 #[cfg(test)]
 pub(crate) use idle_markers::Tracker;
 pub(crate) use idle_markers::{
-    SessionRowStatus, active_has_clearable_badges, clear_session_badge,
-    forget_deleted_session_markers, publish_icon_status, session_badge_state, session_children_ids,
+    SessionRowStatus, SessionStatus, active_has_clearable_badges, clear_session_badge,
+    forget_deleted_session_markers, icon_session_status, session_badge_state, session_children_ids,
     session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
     session_status_version, viewed_session,
 };
@@ -95,9 +95,9 @@ pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use lifecycle::{has_wake_lock_eligible_work, native_window_store};
 pub(crate) use notification::{
-    Activation, can_switch_for_notification, check_notification, notification_target,
-    observes_notification, open_notification, open_session_tab_target, owns_notification,
-    switch_tab_for_child, workspace_notification,
+    Activation, NotificationTarget, can_switch_for_notification, check_notification,
+    notification_target, observes_notification, open_notification, open_session_tab_target,
+    owns_notification, switch_tab_for_child, workspace_notification,
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use observation::poll_cached_notifications;
@@ -118,7 +118,9 @@ pub(crate) use panel_state::{
 };
 pub(crate) use polling::event_workspace_id;
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
-pub use strip::strip;
+pub(crate) use strip::{
+    ProjectedTab, TabStripProjection, tab_is_temporary_workspace, tab_strip_projection,
+};
 #[cfg(test)]
 pub(crate) use tabs::open_tab_for_workspace;
 

@@ -682,7 +682,11 @@ pub(super) fn apply_hints(
                         .launcher()
                         .is_some_and(|l| l.project.as_ref().is_some_and(|p| p.id == ws_id))
                     {
-                        crate::shell::session_actions::archive_changed(s, &hint.session, archived);
+                        crate::workspace::hooks::on_session_archive_changed(
+                            s,
+                            &hint.session,
+                            archived,
+                        );
                     }
                 }
                 SessionActivityKind::Reconnect | SessionActivityKind::ActivityOverflow => {
