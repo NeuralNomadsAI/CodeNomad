@@ -23,6 +23,9 @@ serde_json = { workspace = true }
 # Native previews decode locally; the web host uses its browser decoders.
 rune = { workspace = true, features = ["bmp", "gif", "icc", "ico", "jpeg", "png", "webp"] }
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rune = { workspace = true, features = ["wgpu-metal-fallback"] }
+
 [build-dependencies]
 miniz_oxide = "0.9"
 serde_json = { workspace = true }
