@@ -19,21 +19,37 @@ impl Bindings {
         Self(HashMap::new(), Some(Rc::new(self.clone())))
     }
 
+    fn scope<'a, 'p>(&'a self, mut path: &'p [String]) -> Option<(&'a Self, &'p [String])> {
+        let mut scope = self;
+        while let Some((segment, rest)) = path.split_first() {
+            match segment.as_str() {
+                "crate" => {
+                    while let Some(parent) = scope.1.as_deref() {
+                        scope = parent;
+                    }
+                }
+                "super" => scope = scope.1.as_deref()?,
+                "self" => {}
+                _ => break,
+            }
+            path = rest;
+        }
+        Some((scope, path))
+    }
+
     pub(super) fn glob(&mut self, prefix: &[String]) {
-        if prefix == ["super"]
-            && let Some(parent) = &self.1
-        {
-            self.0.extend(parent.0.clone());
+        if let Some((scope, [])) = self.scope(prefix) {
+            let names = scope.0.clone();
+            self.0.extend(names);
         }
     }
 
     fn resolve(&self, path: &[String]) -> Option<Origin> {
+        let (scope, path) = self.scope(path)?;
         let (first, rest) = path.split_first()?;
         let mut origin = match first.as_str() {
-            "super" => return self.1.as_ref()?.resolve(rest),
-            "self" => return self.resolve(rest),
             "rune_theme_codenomad" => Origin::Theme,
-            _ => *self.0.get(first)?,
+            _ => *scope.0.get(first)?,
         };
         for segment in rest {
             origin = match (origin, segment.as_str()) {
@@ -147,7 +163,7 @@ impl Bindings {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Bindings, check, check_module};
+    use crate::{check, check_module};
 
     #[test]
     fn builder_dimensions_follow_imports_and_local_bindings() {
@@ -164,6 +180,9 @@ mod tests {
             "fn v(){ el.scale(factor); }",
             "use rune_theme_codenomad::layout; mod m {use super::layout; fn v(){layout::field(e).large();}}",
             "use rune_theme_codenomad::layout; mod m {use super::*; fn v(){layout::textarea(e).plain();}}",
+            "use rune_theme_codenomad::layout; mod m {fn v(){crate::layout::field(e).large();}}",
+            "use rune_theme_codenomad::layout; mod m {use crate::*; fn v(){layout::field(e).height(h);}}",
+            "use rune_theme_codenomad::layout; mod m {mod n {use super::super::*; fn v(){layout::textarea(e).rows(n);}}}",
             "use rune_theme_codenomad::layout; fn v(){let f: _ = if x {layout::field(e)} else {layout::literal_field(e)}; f.width(w);}",
             "use rune_theme_codenomad::layout; fn v(){let f; f = match x { _ => {layout::field(e)} }; f.height(h);}",
             "fn v(){let _ = vec![rune_theme_codenomad::tokens(true); 1];}",
@@ -189,9 +208,8 @@ mod tests {
 
     #[test]
     fn git_controls_are_domain_scoped() {
-        let check_file = |path, source: &str| {
-            check_module(path, source, &Bindings::default()).map(|(errors, _)| errors)
-        };
+        let check_file =
+            |path, source: &str| check_module(path, source, None).map(|(errors, _)| errors);
         for code in [
             "use rune_theme_codenomad::{git_panel as theme};",
             "fn v(){rune_theme_codenomad::git_panel::file_row(false);}",

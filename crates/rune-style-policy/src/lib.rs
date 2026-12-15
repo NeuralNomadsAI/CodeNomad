@@ -557,18 +557,18 @@ impl<'ast> Visit<'ast> for Policy {
     }
 }
 pub fn check(source: &str) -> syn::Result<Vec<Violation>> {
-    check_module("".as_ref(), source, &Bindings::default()).map(|(errors, _)| errors)
+    check_module("".as_ref(), source, None).map(|(errors, _)| errors)
 }
 
 pub fn check_module(
     path: &std::path::Path,
     source: &str,
-    parent: &Bindings,
+    parent: Option<&Bindings>,
 ) -> syn::Result<(Vec<Violation>, Bindings)> {
     let file = syn::parse_file(source)?;
     let mut policy = Policy {
         git_domain: path.ancestors().any(|dir| dir.ends_with("src/git")),
-        bindings: parent.child(),
+        bindings: parent.map(Bindings::child).unwrap_or_default(),
         ..Policy::default()
     };
     policy.visit_file(&file);
