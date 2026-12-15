@@ -64,15 +64,14 @@ pub use sections::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use shell::placed_window;
 pub(crate) use shell::settings_kit;
+use shell::stacked_controls;
 #[cfg(target_os = "windows")]
 pub use shell::with_caption;
 pub use shell::{
     WINDOW_SIZE, authentication_dialog_with_dismiss, embedded_narrow_frame, embedded_section,
-    frame, heading, heading_with_icon, is_legacy_stacked, is_narrow, is_stacked, log_block,
-    modal_dialog, narrow_frame, narrow_pane, pane, render, save_warning_spec, spec,
-    with_legacy_scale, with_stacked,
+    frame, heading, heading_with_icon, is_narrow, is_stacked, log_block, modal_dialog,
+    narrow_frame, narrow_pane, pane, render, save_warning_spec, spec, with_stacked,
 };
-use shell::{legacy_scale, stacked_controls};
 pub use tables::{
     checkbox_table_frame, checkbox_table_header_with_info, checkbox_table_row, setting_table_frame,
     setting_table_header, setting_table_row_with_icon, shortcut_row,

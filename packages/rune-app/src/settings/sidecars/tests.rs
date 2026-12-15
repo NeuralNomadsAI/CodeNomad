@@ -48,16 +48,14 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
                     let mut layers = Vec::new();
                     use rune_theme_codenomad::settings as chrome;
                     let body = chrome::with_stacked(true, || {
-                        chrome::with_legacy_scale(|| {
-                            h.section.target_view(
-                                &h.shared,
-                                ServersSupport::Usable,
-                                &mut layers,
-                                true,
-                                true,
-                                |h: &mut Harness| &mut h.section,
-                            )
-                        })
+                        h.section.target_view(
+                            &h.shared,
+                            ServersSupport::Usable,
+                            &mut layers,
+                            true,
+                            true,
+                            |h: &mut Harness| &mut h.section,
+                        )
                     });
                     layout::with_overlays(body, layers)
                 })

@@ -707,11 +707,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             } else {
                 rune::el()
             };
-            let stacked = if s.section == Section::SideCars {
-                chrome::is_legacy_stacked(s.narrow.width())
-            } else {
-                chrome::is_stacked(s.narrow.width())
-            };
+            let stacked = chrome::is_stacked(s.narrow.width());
             let (key, controls) = chrome::with_stacked(stacked, || match s.section {
                 Section::Shortcuts => (
                     "hotkeys",
@@ -897,16 +893,14 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
                 Section::SideCars => (
                     "sidecars",
-                    chrome::with_legacy_scale(|| {
-                        s.sidecars.target_view(
-                            &s.shared,
-                            s.servers_support(&prefs),
-                            &mut layers,
-                            s.host_support.is_local(&prefs),
-                            s.host_support.sidecars_allowed(&prefs),
-                            |s: &mut Window| &mut *s.sidecars,
-                        )
-                    }),
+                    s.sidecars.target_view(
+                        &s.shared,
+                        s.servers_support(&prefs),
+                        &mut layers,
+                        s.host_support.is_local(&prefs),
+                        s.host_support.sidecars_allowed(&prefs),
+                        |s: &mut Window| &mut *s.sidecars,
+                    ),
                 ),
                 Section::Remote => (
                     "remote",
@@ -1133,11 +1127,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 nav_items,
                 |s: &mut Window, key| s.select_nav_section(key, None),
             );
-            let pane = if s.section == Section::SideCars {
-                chrome::with_legacy_scale(|| chrome::pane(key, section, [status, controls]))
-            } else {
-                chrome::pane(key, section, [status, controls])
-            };
+            let pane = chrome::pane(key, section, [status, controls]);
             chrome::frame(nav, pane, layers)
         }
         .key("preferences-frame")

@@ -14,7 +14,7 @@ pub fn editor_card(title: &str, close_button: El) -> El {
     let is_dark = dark();
     let header = UtilityHeader::new(title)
         .surface(HeaderSurface::Secondary)
-        .title_style(heading_style(HeaderScale::Compact, false, is_dark))
+        .title_style(heading_style(HeaderScale::Compact, is_dark))
         .pad_xy(Space::Sm, Space::Xs)
         .separate(Space::Xs)
         .close_control(close_button)

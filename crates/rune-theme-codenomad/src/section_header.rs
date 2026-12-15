@@ -13,33 +13,29 @@ const LAUNCHER_HEADING_SIZE: f32 = 12.5;
 /// Typographic hierarchy for section and card headings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeaderScale {
-    /// Settings card heading (`font-size-base` semibold, or 15 px in legacy settings scale).
+    /// Settings card heading (`font-size-base` semibold).
     Card,
-    /// Compact panel card heading (`font-size-sm` semibold — Missions briefing, verdict, playbook).
+    /// Compact panel card heading (`font-size-sm` semibold - Missions briefing, verdict, playbook).
     Compact,
     /// Inline section or dialog card title (`TextRole::Title`, `text-primary`).
     Title,
     /// Right-panel service sub-section heading (`TextRole::Button`).
     Service,
-    /// Quiet section label (`TextRole::Label`, `text-secondary` — tool/task sections).
+    /// Quiet section label (`TextRole::Label`, `text-secondary` - tool/task sections).
     Label,
     /// Truncated muted panel sub-section heading (`TextRole::Small`, `text-muted`).
     Panel,
     /// Launcher panel card heading (`12.5px` semibold).
     Launcher,
-    /// Uppercase category heading (`TextRole::Small` semibold muted — command palette groups).
+    /// Uppercase category heading (`TextRole::Small` semibold muted - command palette groups).
     Category,
 }
 
-pub(crate) fn heading_style(scale: HeaderScale, legacy: bool, is_dark: bool) -> TextStyle {
+pub(crate) fn heading_style(scale: HeaderScale, is_dark: bool) -> TextStyle {
     let t = tokens(is_dark);
     match scale {
         HeaderScale::Card => {
-            let size = if legacy {
-                15.0
-            } else {
-                t.number("font-size-base").px()
-            };
+            let size = t.number("font-size-base").px();
             TextStyle::new(size, t.number("font-weight-semibold").px())
                 .lh(size * t.number("line-height-tight").px())
         }
@@ -81,15 +77,10 @@ fn heading_color_role(scale: HeaderScale) -> &'static str {
 
 /// Standalone styled heading text using the shared [`HeaderScale`] typography.
 pub fn heading(title: &str, scale: HeaderScale) -> El {
-    heading_text(title, scale, false)
+    heading_text_for(title, scale, dark())
 }
 
-/// Standalone styled heading text using the shared [`HeaderScale`] typography.
-pub fn heading_text(title: &str, scale: HeaderScale, legacy: bool) -> El {
-    heading_text_for(title, scale, legacy, dark())
-}
-
-pub fn heading_text_for(title: &str, scale: HeaderScale, legacy: bool, is_dark: bool) -> El {
+pub(crate) fn heading_text_for(title: &str, scale: HeaderScale, is_dark: bool) -> El {
     let t = tokens(is_dark);
     let rendered = if matches!(scale, HeaderScale::Category) {
         text(title.to_uppercase()).label(title)
@@ -98,7 +89,7 @@ pub fn heading_text_for(title: &str, scale: HeaderScale, legacy: bool, is_dark: 
     };
     let styled = rendered
         .role("heading")
-        .font(heading_style(scale, legacy, is_dark))
+        .font(heading_style(scale, is_dark))
         .color(t.color(heading_color_role(scale)))
         .shrink();
     if matches!(scale, HeaderScale::Panel) {
@@ -115,7 +106,6 @@ pub struct SectionHeader {
     title_key: Option<String>,
     key: Option<String>,
     scale: HeaderScale,
-    legacy_scale: bool,
     heading_role: bool,
     truncate_title: bool,
     wrap_anywhere: bool,
@@ -138,7 +128,6 @@ impl SectionHeader {
             title_key: None,
             key: None,
             scale: HeaderScale::Card,
-            legacy_scale: false,
             heading_role: true,
             truncate_title: false,
             wrap_anywhere: false,
@@ -157,11 +146,6 @@ impl SectionHeader {
 
     pub fn scale(mut self, scale: HeaderScale) -> Self {
         self.scale = scale;
-        self
-    }
-
-    pub fn legacy_scale(mut self, legacy: bool) -> Self {
-        self.legacy_scale = legacy;
         self
     }
 
@@ -287,7 +271,7 @@ impl SectionHeader {
         } else {
             text(self.title)
         }
-        .font(heading_style(self.scale, self.legacy_scale, is_dark))
+        .font(heading_style(self.scale, is_dark))
         .color(t.color(heading_color_role(self.scale)));
         if let Some(title_key) = self.title_key {
             title_el = title_el.key(title_key);

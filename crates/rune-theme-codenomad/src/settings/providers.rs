@@ -1,6 +1,4 @@
-use super::{
-    icons, legacy_scale, setting_label_style, setting_row_with_info, stacked_controls, stacked_row,
-};
+use super::{icons, setting_label_style, setting_row_with_info, stacked_controls, stacked_row};
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
@@ -14,7 +12,6 @@ use rune::{El, ScrollSpec, col, el, row, text};
 pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El {
     SectionHeader::new(title)
         .scale(HeaderScale::Card)
-        .legacy_scale(legacy_scale())
         .wrap_anywhere(true)
         .inline_after_title(info)
         .maybe_trailing(manage_btn)
@@ -98,7 +95,6 @@ pub fn account_env_badge(label: &str) -> El {
 pub fn model_visibility_header(back_btn: El, title: &str, info: El) -> El {
     SectionHeader::new(title)
         .scale(HeaderScale::Card)
-        .legacy_scale(legacy_scale())
         .leading(back_btn)
         .inline_after_title(info)
         .build()

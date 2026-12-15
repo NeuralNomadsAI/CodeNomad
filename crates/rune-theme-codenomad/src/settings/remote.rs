@@ -1,4 +1,4 @@
-use super::{icons, legacy_scale, setting_label_style};
+use super::{icons, setting_label_style};
 use crate::{
     Space, TextRole,
     card::{Card, CardPadding},
@@ -33,7 +33,6 @@ pub fn refresh_icon_button<S: 'static>(
 pub fn remote_header(title: &str, subtitle: &str, scope_badge: El, refresh: El) -> El {
     SectionHeader::new(title)
         .scale(HeaderScale::Card)
-        .legacy_scale(legacy_scale())
         .icon(&icons::MONITOR_UP)
         .icon_size_px(16.0)
         .icon_top_aligned(true)
@@ -191,7 +190,6 @@ pub fn remote_card_header(icon_key: &str, title: &str, trailing: Option<El>) -> 
     };
     SectionHeader::new(title)
         .scale(HeaderScale::Card)
-        .legacy_scale(legacy_scale())
         .icon(glyph)
         .maybe_trailing(trailing)
         .build()

@@ -124,10 +124,9 @@ pub fn category_heading(label: &str) -> El {
         .full_width()
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
-        .child(crate::section_header::heading_text(
+        .child(crate::section_header::heading(
             label,
             crate::section_header::HeaderScale::Category,
-            false,
         ))
 }
 
