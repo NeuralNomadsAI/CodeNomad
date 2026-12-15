@@ -776,7 +776,8 @@ mod mermaid_tests {
     fn search_spans_split_at_syntax_boundaries_and_skip_unmatched_gaps() {
         let fg = tokens(true).color("accent-primary");
         let syntax = vec![(0..6, fg)];
-        let ranges = vec![3..9, 12..17];
+        // Adjacent matches must retain the boundary of the active occurrence.
+        let ranges = vec![3..9, 12..17, 17..22];
         let spans = layer_search_spans(
             true,
             22,
@@ -787,7 +788,7 @@ mod mermaid_tests {
             }),
         );
         let ranges: Vec<_> = spans.iter().map(|span| span.start..span.end).collect();
-        assert_eq!(ranges, [0..3, 3..6, 6..9, 12..17]);
+        assert_eq!(ranges, [0..3, 3..6, 6..9, 12..17, 17..22]);
     }
 
     #[test]
