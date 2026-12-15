@@ -219,6 +219,7 @@ pub fn file_item<S: 'static>(
         let click = Rc::new(click);
         let key_click = click.clone();
         item = item
+            .cursor(rune::Cursor::Pointer)
             .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx.mods(), tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter

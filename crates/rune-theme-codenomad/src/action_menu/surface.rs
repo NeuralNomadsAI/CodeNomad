@@ -109,7 +109,7 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
     } else {
         label.wrap_anywhere()
     };
-    let visual = rune::row()
+    let mut visual = rune::row()
         .w_full()
         .min_h(min_h)
         .px(metric("paddingLeft"))
@@ -121,6 +121,12 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
         .focus_highlight(t.color("menu-item-hover-bg"))
         .child(slot)
         .child(label);
+    if !item.disabled {
+        visual = visual.cursor(rune::Cursor::Pointer);
+        if !item.selected {
+            visual = visual.hover(t.color("menu-item-hover-bg"));
+        }
+    }
     // Explanations must stay reachable by keyboard, even on inert commands.
     let mut entry = rune_kit::headless::MenuItem::new(&key, &item.label).visual(visual);
     if let Some(checked) = item.checked {

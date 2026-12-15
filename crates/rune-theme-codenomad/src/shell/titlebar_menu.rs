@@ -563,7 +563,7 @@ fn build_item_row<S: 'static>(
         item = item.fill(t.color("menu-item-hover-bg"));
     }
     if !enabled {
-        item = item.opacity(0.45);
+        item = item.opacity(t.metric("actionMenuDisabled", "opacity").px());
     } else {
         item = item
             .cursor(rune::Cursor::Pointer)

@@ -48,7 +48,7 @@ pub(crate) use trigger::{
 use trigger::{TriggerAria, wire_trigger_aria};
 
 use crate::{
-    TextRole, kit,
+    TextRole,
     layout::{self, Layout},
     tokens,
 };
@@ -579,7 +579,6 @@ impl Select {
     ) {
         let dark = layout::dark();
         let t = tokens(dark);
-        let k = kit(dark);
         let opt_font = t.text(TextRole::Body);
         let count = self.options.len();
         let initial_focus = (0..count)
@@ -638,10 +637,13 @@ impl Select {
             if opt.disabled {
                 item = item.opacity(DISABLED_OPTION_OPACITY);
             } else {
+                item = item.cursor(rune::Cursor::Pointer);
                 if let Some(hover) = hover {
                     item = item.hover(hover);
                 }
-                item = item.focus_ring(1.0, 0.0, k.c.border_focus);
+                item = item
+                    .no_focus_ring()
+                    .focus_highlight(t.color("menu-item-hover-bg"));
             }
             // Same row wiring as headless::Select / Kit Select, with app-owned option keys
             // and `.autofocus()` on the selected (or first enabled) option for `Cx::web_focus()`.
