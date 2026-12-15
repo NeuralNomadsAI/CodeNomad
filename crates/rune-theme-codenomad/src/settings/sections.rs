@@ -8,22 +8,26 @@ use rune::{El, col, el, row, text};
 
 pub fn binary_list(items: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
-    let mut list = col()
-        .role("radiogroup")
-        .full_width()
-        .min_w(0.0)
-        .border(1.0, t.color("border-base"));
-    for (index, item) in items.into_iter().enumerate() {
-        list = list.child(if index == 0 {
+    let rows = items.into_iter().enumerate().map(|(index, item)| {
+        if index == 0 {
             item
         } else {
             el().full_width()
                 .min_w(0.0)
                 .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"))
                 .child(item)
-        });
-    }
-    list
+        }
+    });
+    crate::selection_controls::RadioGroup::new("", "")
+        .roving(false)
+        .container(
+            col()
+                .full_width()
+                .min_w(0.0)
+                .border(1.0, t.color("border-base")),
+        )
+        .children(rows)
+        .build()
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -181,6 +181,8 @@ impl Checkbox {
                 .size(side, side)
                 .center()
                 .motion(Spring::NONE);
+            // Keep `aria-description` off `rune_kit::Checkbox::description`, which renders
+            // a visible description column even when `.hide_label()` is set.
             if let Some(desc) = self.description {
                 cell = cell.description(desc);
             }
@@ -191,14 +193,17 @@ impl Checkbox {
                 cell = cell.hover(t.color("surface-hover-overlay"));
             }
             if self.disabled {
-                return k.disabled_dim(cell.disabled(true).focusable(false), true);
+                return k.disabled_dim(
+                    finish_checkbox_activation(
+                        cell.disabled(true).focusable(false),
+                        self.acts,
+                        true,
+                        false,
+                    ),
+                    true,
+                );
             }
-            if self.locked {
-                return cell.aria_disabled(true).cursor(Cursor::Default);
-            }
-            return self
-                .acts
-                .apply(cell.press_on_return().cursor(Cursor::Pointer), true);
+            return finish_checkbox_activation(cell, self.acts, false, self.locked);
         }
         let indicator = checkbox_indicator(self.checked, self.indeterminate, self.disabled);
         let indicator = if !self.inset_ring {
@@ -357,18 +362,13 @@ impl Checkbox {
         if self.row_hover && self.interactive() {
             visual = visual.hover(t.color("surface-hover-overlay"));
         }
-        visual = visual.motion(Spring::NONE).cursor(if self.interactive() {
-            Cursor::Pointer
-        } else {
-            Cursor::Default
-        });
+        visual = visual.motion(Spring::NONE);
 
         self.build_with_visual(visual)
     }
 
     /// Apply checkbox semantics and activation to a visual with its own indicator and focus ring.
     pub(crate) fn build_with_visual(self, visual: El) -> El {
-        let interactive = self.interactive();
         let mut cb = headless::Checkbox::new(self.checked, visual)
             .indeterminate(self.indeterminate)
             .label(self.label)
@@ -376,21 +376,23 @@ impl Checkbox {
         if let Some(desc) = self.description {
             cb = cb.description(desc);
         }
-        if interactive {
-            cb = cb.with_acts(self.acts);
-        }
-        let mut out = cb.build();
-        if interactive {
-            out = out.press_on_return();
-        } else if !self.disabled && self.locked {
-            out = out.aria_disabled(true);
-        }
-        out
+        finish_checkbox_activation(cb.build(), self.acts, self.disabled, self.locked)
     }
 }
 
-/// Wire an option card (e.g. interruption Form checkbox card) onto `headless::Checkbox` with
-/// Space + Enter activation and focus retention on pointer press.
+/// Shared checkbox activation, locked (`aria-disabled`), `Enter` support, and pointer cursor.
+fn finish_checkbox_activation(el: El, acts: Acts, disabled: bool, locked: bool) -> El {
+    if disabled {
+        return el.cursor(Cursor::Default);
+    }
+    if locked {
+        return el.aria_disabled(true).cursor(Cursor::Default);
+    }
+    acts.apply(el.press_on_return().cursor(Cursor::Pointer), true)
+}
+
+/// Wire an option card (e.g. interruption Form checkbox card) onto [`Checkbox::build_with_visual`]
+/// with Space + Enter activation, focus retention on pointer press, and reduced-tab-order opt-in.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wire_checkbox_card<S: 'static>(
     visual: El,
@@ -403,29 +405,16 @@ pub(crate) fn wire_checkbox_card<S: 'static>(
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
     let focus_key = key.clone();
-    let mut cb = headless::Checkbox::new(checked, visual.key(key))
-        .label(label)
-        .disabled(disabled);
-    if let Some(desc) = description {
-        cb = cb.description(desc);
-    }
-    if !disabled {
-        cb = cb.on_toggle_tx(move |s: &mut S, tx: &mut Tx| {
+    let mut cb = Checkbox::new(label, checked)
+        .disabled(disabled)
+        .on_toggle_tx(move |s: &mut S, tx: &mut Tx| {
             tx.focus(focus_key.clone(), tx.focus_visible());
             toggle(s);
         });
+    if let Some(desc) = description {
+        cb = cb.description(desc);
     }
-    let mut out = cb
-        .build()
+    cb.build_with_visual(visual.key(key))
         .tab_always(true)
         .invalid(invalid)
-        .cursor(if disabled {
-            Cursor::Default
-        } else {
-            Cursor::Pointer
-        });
-    if !disabled {
-        out = out.press_on_return();
-    }
-    out
 }

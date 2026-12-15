@@ -3,7 +3,7 @@ use crate::{
     Space, TextRole,
     layout::{self, Layout},
     selection_controls::{
-        checkbox_indicator, radio_indicator, wire_checkbox_card, wire_radio_card,
+        RadioGroup, checkbox_indicator, radio_indicator, wire_checkbox_card, wire_radio_card,
     },
     tokens,
 };
@@ -19,22 +19,21 @@ pub fn radio_group(
     items: Vec<El>,
 ) -> El {
     let t = tokens(layout::dark());
-    let mut group = if horizontal {
+    let container = if horizontal {
         row().flex_wrap().gap(t.space(Space::Sm).px())
     } else {
         col().gap(t.space(Space::Xs).px())
     }
-    .key(key.to_string())
-    .w_full()
-    .role("radiogroup")
-    .label(label)
-    .required(required)
-    .invalid(invalid)
-    .focus_group();
+    .w_full();
+    let mut group = RadioGroup::new(key, label)
+        .container(container)
+        .required(required)
+        .invalid(invalid)
+        .children(items);
     if let Some(desc) = non_empty(description) {
         group = group.description(desc);
     }
-    group.children(items)
+    group.build()
 }
 
 pub const OPTION_DESCRIPTION_INITIAL_CHARS: usize = 240;
