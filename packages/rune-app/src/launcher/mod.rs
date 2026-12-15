@@ -349,30 +349,35 @@ impl Launcher {
     pub(crate) fn can_select_session(&self) -> bool {
         !self.pending || self.pending_selection.is_some()
     }
-    pub(super) fn next_selection_occurrence(&mut self) -> u64 {
+    fn is_rebinding_failed(&self) -> bool {
+        self.pending_selection
+            .as_ref()
+            .is_some_and(|pending| pending.rebinding_failed)
+    }
+    fn next_selection_occurrence(&mut self) -> u64 {
         self.next_selection_occurrence = self.next_selection_occurrence.wrapping_add(1);
         if self.next_selection_occurrence == 0 {
             self.next_selection_occurrence = 1;
         }
         self.next_selection_occurrence
     }
-    pub(super) fn cancel_pending_selection(&mut self) -> Option<selection::PendingSelection> {
+    fn cancel_pending_selection(&mut self) -> Option<selection::PendingSelection> {
         let pending = self.pending_selection.take()?;
         self.result = None;
         self.pending = false;
         self.adopt_recovered_for = None;
         Some(pending)
     }
-    pub(super) fn has_pending_selection(&self) -> bool {
+    fn has_pending_selection(&self) -> bool {
         self.pending_selection.is_some()
     }
-    pub(super) fn has_cold_selection(&self) -> bool {
+    fn has_cold_selection(&self) -> bool {
         self.pending_selection
             .as_ref()
             .is_some_and(|pending| pending.cold.is_some())
     }
     #[cfg(test)]
-    pub(crate) fn send_selected_for_test(&mut self, backend: Backend, title: &str) {
+    fn send_selected_for_test(&mut self, backend: Backend, title: &str) {
         let (out, input) = bounded(1);
         let occ = self.replace_selection_result(input);
         let selection = (backend, title.into(), None, Instant::now(), "root".into());
@@ -382,7 +387,7 @@ impl Launcher {
         );
     }
     #[cfg(test)]
-    pub(crate) fn replace_selection_result(&mut self, rx: Receiver<Result<Reply>>) -> u64 {
+    fn replace_selection_result(&mut self, rx: Receiver<Result<Reply>>) -> u64 {
         self.result = Some(rx);
         self.pending_selection
             .as_ref()
@@ -390,7 +395,7 @@ impl Launcher {
             .occurrence
     }
     #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(super) fn replace_selection_result_with_stamp(
+    fn replace_selection_result_with_stamp(
         &mut self,
         rx: Receiver<Result<Reply>>,
         stamp: String,
@@ -408,7 +413,7 @@ impl Launcher {
         pending.occurrence
     }
     #[cfg(test)]
-    pub(crate) fn fixture_selection_occurrence(&mut self, ticket: u64) -> u64 {
+    fn fixture_selection_occurrence(&mut self, ticket: u64) -> u64 {
         let occurrence = self.next_selection_occurrence();
         self.pending_selection = Some(selection::PendingSelection {
             occurrence,

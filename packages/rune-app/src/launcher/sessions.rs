@@ -566,7 +566,21 @@ pub fn create(s: &mut State, _: &mut Tx) {
         }
     });
 }
+fn active_rebinding_failed(s: &State, id: &str) -> bool {
+    !s.screen.is_launcher()
+        && crate::workspace::active_session(s) == Some(id)
+        && s.screen
+            .launcher()
+            .is_some_and(Launcher::is_rebinding_failed)
+}
+
 pub fn choose(s: &mut State, id: String, tx: &mut Tx) {
+    if active_rebinding_failed(s, &id) {
+        if s.shell.floating_sessions().is_some() {
+            s.shell.close_floating(tx);
+        }
+        return;
+    }
     s.notifications.supersede_navigation();
     choose_destination(s, id, None, tx);
 }
@@ -636,6 +650,13 @@ pub(crate) fn choose_mission_conversation(
     question: Option<RequestIdentity>,
     tx: &mut Tx,
 ) {
+    if active_rebinding_failed(s, &id) {
+        if s.shell.floating_panel().is_some() {
+            s.shell.close_floating(tx);
+        }
+        reveal_mission_question(s, question);
+        return;
+    }
     s.notifications.supersede_navigation();
     let ticket = s.notifications.navigation_ticket();
     if !s.screen.is_launcher()
@@ -812,7 +833,9 @@ fn choose_from_inner(
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    let _ = l.cancel_pending_selection();
+    let cancelled_rebinding = l
+        .cancel_pending_selection()
+        .is_some_and(|pending| pending.rebinding_failed);
     if l.adopt_recovered_for
         .as_ref()
         .is_some_and(|(id, expected_ticket)| {
@@ -952,6 +975,9 @@ fn choose_from_inner(
         }
         Ok(Reply::Selected(occurrence, missing, None, dismiss))
     });
+    if cancelled_rebinding && s.phase == Phase::Reconnecting {
+        s.phase = Phase::Failed;
+    }
     if recovery {
         s.commands = None;
         s.incoming = None;

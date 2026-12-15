@@ -285,6 +285,12 @@ pub(crate) fn clear_pending_warm_preview(s: &mut State, session_id: Option<&str>
 }
 
 pub(super) fn cancel_pending_selection_for_active(s: &mut State, tx: &mut rune::Tx) {
+    if s.screen
+        .launcher()
+        .is_some_and(Launcher::is_rebinding_failed)
+    {
+        return;
+    }
     let cancelled = s
         .screen
         .launcher_mut()
@@ -292,6 +298,8 @@ pub(super) fn cancel_pending_selection_for_active(s: &mut State, tx: &mut rune::
     if cancelled.is_some() {
         s.renew_scope();
         crate::chat::reading::restore_position(s, tx);
+        (s.wake)();
+        tx.wake_after(std::time::Duration::ZERO);
     }
 }
 

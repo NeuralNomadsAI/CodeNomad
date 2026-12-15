@@ -543,8 +543,17 @@ fn bind_restored_initial_reader_suspends_on_selection_and_cannot_publish_during_
         "late A ReaderSync must not publish while B selection is pending"
     );
 
-    // Cancelling B back to A must resume A's suspended restored reader cleanly.
+    // Cancelling B back to A must wake and resume A's suspended restored reader cleanly.
+    let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wake_counter = wakes.clone();
+    rt.state.wake = std::sync::Arc::new(move || {
+        wake_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
     rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
+    assert!(
+        wakes.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "cancelling pending selection back to active must trigger an explicit wake"
+    );
     assert!(crate::timeline::conversation_shown(&rt.state));
     rt.update(|s, _| {
         crate::chat::events::poll_chat(s, 64);
@@ -578,4 +587,147 @@ fn stale_explicit_ticket_cannot_cancel_or_override_newer_pending_selection() {
         super::pending_selection(&rt.state).map(|(id, _)| id),
         Some("ses-c")
     );
+}
+
+#[test]
+fn reconnecting_failed_session_cannot_be_cancelled_by_reselecting_active_session() {
+    let (base, _hold) = attested_backend();
+    let mut rt = workspace_runtime(&base, &["ses-a", "ses-b"]);
+    let b_a = session_backend(&base, "ses-a");
+    rt.update(|s, tx| super::bind_for_test(s, b_a.clone(), "Session A".into(), None, "root", tx));
+    rt.state.draft = TextEdit::new("keep failed draft A");
+    rt.state.phase = Phase::Failed;
+    rt.state.commands = None;
+    rt.state.incoming = None;
+
+    rt.update(crate::retry_connection);
+    assert!(rt.state.phase == Phase::Reconnecting);
+    let (rebind_occ, rebind_ticket) = {
+        let l = rt.state.screen.launcher().unwrap();
+        assert!(l.pending);
+        assert!(l.is_rebinding_failed());
+        (
+            l.pending_selection.as_ref().unwrap().occurrence,
+            rt.state.notifications.navigation_ticket(),
+        )
+    };
+
+    // Re-selecting the active session (or invoking retry again) must leave reconnection intact.
+    rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
+    rt.update(|s, tx| super::choose_destination(s, "ses-a".into(), None, tx));
+    rt.update(|s, tx| super::choose_child_ticket(s, "ses-a".into(), None, tx));
+    rt.update(|s, tx| {
+        super::choose_mission_conversation(s, "ses-a".into(), Some((1, 1)), None, tx)
+    });
+    rt.update(crate::retry_connection);
+
+    assert!(rt.state.phase == Phase::Reconnecting);
+    assert_eq!(rt.state.notifications.navigation_ticket(), rebind_ticket);
+    {
+        let l = rt.state.screen.launcher().unwrap();
+        assert!(l.pending);
+        assert!(l.is_rebinding_failed());
+        assert_eq!(l.pending_selection.as_ref().unwrap().occurrence, rebind_occ);
+    }
+
+    // Reconnection still settles cleanly without deadlocking.
+    rt.state
+        .screen
+        .launcher_mut()
+        .unwrap()
+        .send_selected_for_test(b_a, "Session A");
+    rt.update(|s, tx| assert!(super::poll(s, tx)));
+    assert!(rt.state.phase == Phase::Reconnecting);
+    assert!(rt.state.commands.is_some());
+    assert!(rt.state.incoming.is_some());
+    assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-a"));
+    assert_eq!(rt.state.draft.text, "keep failed draft A");
+}
+
+#[test]
+fn switching_away_from_reconnecting_failed_session_restores_failed_phase_without_deadlock() {
+    let (base, _hold) = attested_backend();
+    let mut rt = workspace_runtime(&base, &["ses-a", "ses-b"]);
+    let b_a = session_backend(&base, "ses-a");
+    let b_b = session_backend(&base, "ses-b");
+    rt.update(|s, tx| super::bind_for_test(s, b_a.clone(), "Session A".into(), None, "root", tx));
+    rt.state.draft = TextEdit::new("draft A");
+    rt.state.phase = Phase::Failed;
+    rt.state.commands = None;
+    rt.state.incoming = None;
+
+    // 1. Start reconnecting A, then switch to B; B failing must leave A in Phase::Failed (Retry usable).
+    rt.update(crate::retry_connection);
+    assert!(rt.state.phase == Phase::Reconnecting);
+    rt.update(|s, tx| super::choose(s, "ses-b".into(), tx));
+    assert!(
+        rt.state.phase == Phase::Failed,
+        "superseding a failed-session rebind must restore Phase::Failed immediately"
+    );
+    assert!(!rt.state.screen.launcher().unwrap().is_rebinding_failed());
+    assert_eq!(
+        super::pending_selection(&rt.state).map(|(id, _)| id),
+        Some("ses-b")
+    );
+
+    let (err_out, err_in) = bounded(1);
+    rt.state.screen.launcher_mut().unwrap().result = Some(err_in);
+    err_out
+        .try_send(Err("sessionList.reload.error".into()))
+        .unwrap();
+    rt.update(|s, tx| assert!(super::poll(s, tx)));
+    assert!(!rt.state.screen.launcher().unwrap().pending);
+    assert!(rt.state.phase == Phase::Failed);
+    assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-a"));
+    assert_eq!(rt.state.draft.text, "draft A");
+
+    // 2. Retry A again, switch to B, then supersede B: must still leave A in Phase::Failed.
+    rt.update(crate::retry_connection);
+    assert!(rt.state.phase == Phase::Reconnecting);
+    rt.update(|s, tx| super::choose(s, "ses-b".into(), tx));
+    assert!(rt.state.phase == Phase::Failed);
+    let (b_out, b_in) = bounded(1);
+    let occ_b = rt
+        .state
+        .screen
+        .launcher_mut()
+        .unwrap()
+        .replace_selection_result(b_in);
+    rt.state.notifications.supersede_navigation();
+    b_out
+        .try_send(Ok(Reply::Selected(
+            occ_b,
+            vec![],
+            Some((b_b, "Session B".into(), None, Instant::now(), "root".into())),
+            None,
+        )))
+        .unwrap();
+    rt.update(|s, tx| assert!(super::poll(s, tx)));
+    assert!(!rt.state.screen.launcher().unwrap().pending);
+    assert!(rt.state.phase == Phase::Failed);
+    assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-a"));
+    assert_eq!(rt.state.draft.text, "draft A");
+
+    // 3. Retry A, switch to B, then click back on A: must start a fresh reconnection of A cleanly.
+    rt.update(crate::retry_connection);
+    assert!(rt.state.phase == Phase::Reconnecting);
+    rt.update(|s, tx| super::choose(s, "ses-b".into(), tx));
+    assert!(rt.state.phase == Phase::Failed);
+    rt.update(|s, tx| super::choose(s, "ses-a".into(), tx));
+    assert!(rt.state.phase == Phase::Reconnecting);
+    assert!(rt.state.screen.launcher().unwrap().pending);
+    assert!(rt.state.screen.launcher().unwrap().is_rebinding_failed());
+    assert!(super::pending_selection(&rt.state).is_none());
+
+    rt.state
+        .screen
+        .launcher_mut()
+        .unwrap()
+        .send_selected_for_test(b_a, "Session A");
+    rt.update(|s, tx| assert!(super::poll(s, tx)));
+    assert!(rt.state.phase == Phase::Reconnecting);
+    assert!(rt.state.commands.is_some());
+    assert!(rt.state.incoming.is_some());
+    assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-a"));
+    assert_eq!(rt.state.draft.text, "draft A");
 }
