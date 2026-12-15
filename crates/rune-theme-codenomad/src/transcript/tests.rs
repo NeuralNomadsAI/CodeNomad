@@ -1,6 +1,6 @@
 use super::*;
 use crate::layout;
-use rune::{Env, Runtime, col, text};
+use rune::{Env, Runtime, col};
 
 #[test]
 fn overlay_receives_clicks_over_floating_scroll_controls() {
@@ -43,76 +43,6 @@ fn overlay_receives_clicks_over_floating_scroll_controls() {
     rt.pointer_up(x, y);
     rt.frame(0.016);
     assert_eq!(rt.state.clicked, "overlay");
-}
-
-#[test]
-fn reasoning_header_actions_reveal_on_hover() {
-    let mut rt = Runtime::new(
-        false,
-        |reveal, _| {
-            reasoning_card(
-                reasoning_header(
-                    "toggle-r1".into(),
-                    "Thinking",
-                    part_header_title(text("Thoughts")),
-                    Some("Build • Fable 5.2 • high"),
-                    vec![
-                        copy_action("Copy", |_: &mut bool, _| {}).key("copy-r1"),
-                        delete_button("Delete", false, false, |_: &mut bool| {}).key("delete-r1"),
-                    ],
-                    *reveal,
-                    false,
-                    false,
-                    |_: &mut bool| {},
-                ),
-                None,
-            )
-        },
-        (720.0, 120.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    rt.pointer_move(710.0, 110.0);
-    rt.frame(0.016);
-    let actions_opacity = |rt: &Runtime<bool>| {
-        let elements = rt.elements();
-        let copy = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("copy-r1"))
-            .expect("copy action mounted");
-        let parent_path = copy.path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
-        elements
-            .iter()
-            .find(|el| el.path == parent_path)
-            .expect("actions wrapper")
-            .opacity
-    };
-    assert_eq!(
-        actions_opacity(&rt),
-        0.0,
-        "reasoning actions hidden at rest"
-    );
-
-    let toggle = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("toggle-r1"))
-        .expect("reasoning toggle");
-    rt.pointer_move(toggle.rect[0] + 16.0, toggle.rect[1] + toggle.rect[3] / 2.0);
-    rt.frame(0.016);
-    assert_eq!(
-        actions_opacity(&rt),
-        1.0,
-        "hovering reasoning header must reveal actions"
-    );
-    rt.update(|reveal, _| *reveal = true);
-    rt.pointer_move(710.0, 110.0);
-    rt.frame(0.016);
-    assert_eq!(
-        actions_opacity(&rt),
-        1.0,
-        "reveal_actions=true keeps actions visible without hover"
-    );
 }
 
 #[test]

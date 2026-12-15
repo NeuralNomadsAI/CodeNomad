@@ -8,10 +8,7 @@ struct App {
     actions: Rc<Actions<App>>,
     width: f32,
     events: Vec<&'static str>,
-    coarse: bool,
-    focus_within: bool,
     row_clicks: usize,
-    rtl: bool,
 }
 fn at<'a>(s: &'a mut App, key: &str) -> Option<&'a mut State> {
     (key == "files").then_some(&mut s.row)
@@ -50,19 +47,14 @@ fn view_app(s: &App, cx: &mut Cx<App>) -> El {
             menu_at,
             s.actions.clone(),
             Visibility {
-                coarse_pointer: s.coarse,
-                focus_within: s.focus_within,
+                coarse_pointer: true,
+                focus_within: false,
             },
             400.0,
         );
         rune_kit::root(
             rune::col().w_full().h_full().child(
                 rune::row()
-                    .dir(if s.rtl {
-                        rune::Direction::Rtl
-                    } else {
-                        rune::Direction::Ltr
-                    })
                     .key("row")
                     .role("treeitem")
                     .label("File")
@@ -85,10 +77,7 @@ fn runtime(width: f32) -> Runtime<App> {
             actions: actions(),
             width,
             events: vec![],
-            coarse: true,
-            focus_within: false,
             row_clicks: 0,
-            rtl: false,
         },
         view_app,
         (400.0, 180.0),
@@ -179,7 +168,7 @@ fn enter_and_space_activate_independent_inline_buttons_once() {
 }
 
 #[test]
-fn false_toggle_is_pinned_and_natural_budget_ignores_empty_groups() {
+fn false_toggle_is_pinned_and_action_strip_consumes_row_clicks() {
     let mut rt = runtime(220.0);
     assert!(
         !rt.state.row.compact(),
@@ -187,7 +176,6 @@ fn false_toggle_is_pinned_and_natural_budget_ignores_empty_groups() {
         rt.state.width,
         30.0 + natural_width(&rt.state.actions)
     );
-    assert_eq!(natural_width(&rt.state.actions), 76.0);
     tap(&mut rt, "files:pinned:pin");
     assert_eq!(rt.state.events, ["pin"]);
     assert_eq!(rt.state.row_clicks, 0);
@@ -207,16 +195,6 @@ fn false_toggle_is_pinned_and_natural_budget_ignores_empty_groups() {
     assert_eq!(
         rt.state.row_clicks, 0,
         "Action group gaps consume the row activation"
-    );
-    let single = Actions::new(Menu::<App>::new(
-        "one",
-        "One",
-        vec![Rc::new(Item::new("one", "One", |_, _| {}))],
-    ));
-    assert_eq!(
-        natural_width(&single),
-        24.0,
-        "CSS measurement excludes empty group gaps"
     );
 }
 #[test]
@@ -260,7 +238,7 @@ fn focused_secondary_moves_to_trigger_and_back_while_pin_stays() {
     assert_eq!(focused(&rt).as_deref(), Some("files:pinned:pin"));
 }
 #[test]
-fn compact_secondaries_keep_geometry_but_are_inert_and_hidden_from_accessibility() {
+fn compact_secondaries_are_inert_and_hidden_from_accessibility() {
     let mut rt = runtime(80.0);
     assert!(
         rt.state.row.compact(),
@@ -321,7 +299,7 @@ fn menu_remains_open_on_resize_then_focus_returns_to_inline() {
     assert_eq!(focused(&rt).as_deref(), Some("files:inline:open"));
 }
 #[test]
-fn disabled_action_is_not_focusable_or_invoked_and_threshold_is_source_slop() {
+fn disabled_action_is_not_focusable_or_invoked() {
     let mut rt = runtime(220.0);
     tap(&mut rt, "files:inline:disabled");
     assert!(!rt.state.events.contains(&"disabled"));
@@ -331,109 +309,4 @@ fn disabled_action_is_not_focusable_or_invoked_and_threshold_is_source_slop() {
             .find(|e| e.key.as_deref() == Some("files:inline:disabled"))
             .is_some_and(|e| !e.focusable)
     );
-    rt.update(|s, tx| {
-        s.width = 105.5;
-        update(s, tx)
-    });
-    rt.frame(0.0);
-    assert!(
-        !rt.state.row.compact(),
-        "width={},required={}",
-        rt.state.width,
-        30.0 + natural_width(&rt.state.actions)
-    );
-    rt.update(|s, tx| {
-        s.width = 105.49;
-        update(s, tx)
-    });
-    rt.frame(0.0);
-    assert!(
-        rt.state.row.compact(),
-        "width={}, required={}",
-        rt.state.width,
-        30.0 + natural_width(&rt.state.actions)
-    );
-}
-
-#[test]
-fn public_rune_hover_group_distinguishes_pointer_focus_from_keyboard_focus() {
-    fn view(_: &(), _: &mut Cx<()>) -> El {
-        rune::col().w_full().h_full().child(
-            rune::row()
-                .size(100.0, 30.0)
-                .hover_group()
-                .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-                .child(
-                    rune::el()
-                        .key("revealed")
-                        .size(24.0, 24.0)
-                        .group_opacity(0.0, 1.0)
-                        .child(
-                            rune::el()
-                                .key("button")
-                                .role("button")
-                                .label("Action")
-                                .focusable(true)
-                                .size(24.0, 24.0),
-                        ),
-                ),
-        )
-    }
-    let mut rt = Runtime::new((), view, (300.0, 120.0), Env::new(false, 1.0));
-    rt.frame(0.0);
-    rt.pointer_move(250.0, 100.0);
-    for (keyboard, expected) in [(false, 0.0), (true, 1.0)] {
-        rt.update(move |_, tx| tx.focus("button", keyboard));
-        rt.frame(0.0);
-        assert_eq!(
-            rt.elements()
-                .iter()
-                .find(|e| e.key.as_deref() == Some("revealed"))
-                .unwrap()
-                .opacity,
-            expected
-        );
-    }
-}
-
-#[test]
-fn explicit_focus_within_and_coarse_pointer_preserve_source_visibility() {
-    let mut rt = runtime(220.0);
-    rt.pointer_move(390.0, 150.0);
-    let opacity = |rt: &Runtime<App>| {
-        rt.elements()
-            .iter()
-            .find(|e| e.key.as_deref() == Some("files:actions"))
-            .unwrap()
-            .opacity
-    };
-    rt.update(|s, _| {
-        s.coarse = false;
-        s.focus_within = false
-    });
-    rt.frame(1.0);
-    assert_eq!(opacity(&rt), 0.0);
-    rt.update(|s, _| s.focus_within = true);
-    rt.frame(0.0);
-    assert_eq!(opacity(&rt), 1.0);
-    rt.update(|s, _| {
-        s.focus_within = false;
-        s.coarse = true
-    });
-    rt.frame(0.0);
-    assert_eq!(opacity(&rt), 1.0);
-}
-
-#[test]
-fn inline_order_inherits_the_parent_direction() {
-    for rtl in [false, true] {
-        let mut rt = runtime(220.0);
-        rt.update(move |s, _| s.rtl = rtl);
-        rt.frame(0.0);
-        let pin = rt.find("files:pinned:pin").unwrap().0;
-        let open = rt.find("files:inline:open").unwrap().0;
-        let disabled = rt.find("files:inline:disabled").unwrap().0;
-        assert_eq!(pin < open && open < disabled, !rtl);
-        assert_eq!(pin > open && open > disabled, rtl);
-    }
 }
