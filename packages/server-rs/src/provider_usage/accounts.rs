@@ -355,6 +355,60 @@ async fn snapshot_for_owned(
     Ok(Snapshot { supported: eligible.len() >= 2, enabled, logins })
 }
 
+pub(super) struct ReadFence {
+    conn: Arc<selection::ConnectionState>,
+    epoch: u64,
+    watermark: u64,
+    creds: Vec<Value>,
+}
+
+impl ReadFence {
+    pub(super) fn capture(state: &super::State, endpoint: &Arc<Endpoint>) -> (Arc<selection::ConnectionState>, u64, u64) {
+        let conn = state.accounts.connection_state(endpoint);
+        let (epoch, watermark) = {
+            let inner = conn.inner.lock().unwrap();
+            (inner.epoch, inner.marks.watermark())
+        };
+        (conn, epoch, watermark)
+    }
+
+    pub(super) fn bind(
+        (conn, epoch, watermark): (Arc<selection::ConnectionState>, u64, u64),
+        provider: &super::Provider,
+        auth: &Value,
+    ) -> Self {
+        let creds = provider.aliases.iter().map(|a| auth[*a].clone()).collect();
+        Self { conn, epoch, watermark, creds }
+    }
+
+    pub(super) async fn fresh(
+        &self,
+        owned: &super::Owned<'_>,
+        provider: &super::Provider,
+        integration: Option<&str>,
+    ) -> bool {
+        let state = || {
+            let inner = self.conn.inner.lock().unwrap();
+            let changed = inner.epoch != self.epoch
+                || provider.aliases.iter().any(|a| inner.marks.changed_after(a, self.watermark))
+                || integration.is_some_and(|id| inner.marks.changed_after(id, self.watermark));
+            (inner.manual > 0, changed)
+        };
+        let (manual, changed) = state();
+        if manual {
+            return false;
+        }
+        if !changed {
+            return true;
+        }
+        let Ok(latest) = owned.credentials().await else { return false };
+        if state().0 {
+            return false;
+        }
+        provider.aliases.iter().zip(&self.creds).all(|(a, prev)| &latest[*a] == prev)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

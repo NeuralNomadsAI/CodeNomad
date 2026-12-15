@@ -119,7 +119,15 @@ impl QuotaRead {
 
     fn observe(&mut self, limit: Limit, window: Option<&Value>, now: u64, applies: bool) {
         let Some(window) = window else { return };
-        let reading = window_outcome(window, now);
+        let mut reading = window_outcome(window, now);
+        if reading.state == ReadState::Unknown
+            && limit == Limit::Chat
+            && window["usedPercent"].is_null()
+            && window["resetAt"].as_f64().is_none_or(|r| r.is_finite() && r > now as f64)
+            && (window["consumption"]["unlimited"] == true || window["consumption"]["creditsUsed"].is_number())
+        {
+            reading = ReadOutcome { state: ReadState::Available, reset_at: None };
+        }
         if reading.state == ReadState::Unknown {
             return;
         }
@@ -172,15 +180,11 @@ impl QuotaRead {
                 marks.mark_until(integration, id, limit, reading.reset_at, hint.filter(|_| applies), now);
             } else {
                 match limit {
-                    Limit::Session | Limit::Weekly => available_shared += 1,
+                    Limit::Session | Limit::Weekly | Limit::Chat | Limit::Premium => available_shared += 1,
                     Limit::ModelWeekly(key) => {
-                        if applies {
-                            marks.clear_exact(integration, id, Limit::Scope(scope.to_owned()));
-                        }
                         marks.model_available(integration, id, key, now);
                         continue;
                     }
-                    Limit::Premium => marks.clear_exact(integration, id, Limit::Scope(String::new())),
                     _ => {}
                 }
                 marks.clear_exact(integration, id, limit);
@@ -636,24 +640,13 @@ pub(super) struct ConnectionInner {
     pub(super) marks: QuotaMarks,
 }
 
+#[derive(Default)]
 pub(crate) struct ConnectionState {
     pub(super) gate: Arc<AsyncMutex<()>>,
     pub(super) activate_gate: Arc<AsyncMutex<()>>,
     observer_gate: Arc<AsyncMutex<()>>,
     observer_pending: AtomicUsize,
     pub(super) inner: Mutex<ConnectionInner>,
-}
-
-impl Default for ConnectionState {
-    fn default() -> Self {
-        Self {
-            gate: Arc::new(AsyncMutex::new(())),
-            activate_gate: Arc::new(AsyncMutex::new(())),
-            observer_gate: Arc::new(AsyncMutex::new(())),
-            observer_pending: AtomicUsize::new(0),
-            inner: Mutex::new(ConnectionInner::default()),
-        }
-    }
 }
 
 /// RAII fence held while a local manual credential/integration mutation is in flight.
@@ -832,9 +825,14 @@ impl AccountService {
             return false;
         }
         let Ok(session) = native_session(app, endpoint, &failure.session_id).await else { return false };
-        let provider_id = step_provider.as_deref().or_else(|| session["model"]["providerID"].as_str());
-        let Some(provider_id) = provider_id else { return false };
-        let model_id = step_model.as_deref().or_else(|| session["model"]["id"].as_str());
+        let (provider_id, model_id) = match (step_provider.as_deref(), step_model.as_deref()) {
+            (Some(p), Some(m)) => (p, Some(m)),
+            (None, None) => {
+                let Some(p) = session["model"]["providerID"].as_str() else { return false };
+                (p, session["model"]["id"].as_str())
+            }
+            _ => return false,
+        };
         if session["location"].get("workspaceID").is_some() {
             return false;
         }
@@ -997,6 +995,13 @@ where
             return Ok(());
         }
         let integration_id = spec.integration_id;
+        let fenced = || {
+            let inner = state.inner.lock().unwrap();
+            epoch != inner.epoch
+                || inner.manual > 0
+                || policy_revision != service.policy_revision()
+                || !service.is_enabled(app, integration_id)
+        };
         let Ok(integration) = native_integration(app, endpoint, integration_id, directory).await else { return Ok(()) };
         let Some(connections) = integration["connections"].as_array() else { return Ok(()) };
         let Some(selected) = connections.first() else { return Ok(()) };
@@ -1023,7 +1028,7 @@ where
             selected_id,
             &current_scope,
         );
-        if current_read.state == ReadState::Available {
+        if fenced() || current_read.state == ReadState::Available {
             return Ok(());
         }
         let current_marked =
@@ -1062,6 +1067,9 @@ where
                 candidate_id,
                 &candidate_scope,
             );
+            if fenced() {
+                return Ok(());
+            }
             let acceptable = match read.state {
                 ReadState::Available => true,
                 ReadState::Unknown if spec.reactive => {
@@ -1073,13 +1081,6 @@ where
                 continue;
             }
 
-            let fenced = || {
-                let inner = state.inner.lock().unwrap();
-                epoch != inner.epoch
-                    || inner.manual > 0
-                    || policy_revision != service.policy_revision()
-                    || !service.is_enabled(app, integration_id)
-            };
             if fenced() || !validate(directory.to_owned()).await {
                 return Ok(());
             }

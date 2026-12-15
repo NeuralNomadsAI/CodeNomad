@@ -447,10 +447,7 @@ impl QuotaMarks {
         let key = (integration.to_owned(), id.to_owned(), limit);
         let previous = self.marks.get(&key).filter(|mark| mark.expires_at > now);
         if let Some(previous) = previous
-            && (previous.evidence == Evidence::Measured
-                || (previous.reset_at.is_some()
-                    && reset_at.is_none()
-                    && (!matches!(key.2, Limit::Scope(_)) || integration == "anthropic")))
+            && (previous.evidence == Evidence::Measured || (previous.reset_at.is_some() && reset_at.is_none()))
         {
             return;
         }
@@ -581,19 +578,6 @@ impl QuotaMarks {
     }
 
     pub(super) fn clear(&mut self, integration_id: &str, credential_id: &str, scope: &str) {
-        if scope.is_empty() {
-            let to_remove: Vec<_> = self
-                .marks
-                .entries
-                .keys()
-                .filter(|(i, c, _)| i == integration_id && c == credential_id)
-                .cloned()
-                .collect();
-            for key in to_remove {
-                self.marks.remove(&key);
-            }
-            return;
-        }
         self.clear_exact(integration_id, credential_id, Limit::Scope(scope.to_owned()));
     }
 

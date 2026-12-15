@@ -102,6 +102,7 @@ pub(super) fn select_windows(usage: &Usage, method_id: Option<&str>, model_id: O
 }
 
 fn remember(cache: &mut VecDeque<Token>, token: Token) {
+    cache.retain(|existing| existing.identity != token.identity);
     if cache.len() >= 32 {
         cache.pop_front();
     }

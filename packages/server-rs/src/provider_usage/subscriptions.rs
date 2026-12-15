@@ -132,30 +132,27 @@ pub async fn codex(http: &Http, token: &str, account: &str) -> Quota {
 }
 
 pub struct ClaudeRead {
+    provider: &'static str,
     identity: String,
     usage: Option<Usage>,
     cooldown: u64,
 }
 
+const MAX_CLAUDE_READS: usize = 32;
+
 pub async fn claude(state: &State, provider: &Provider, auth: &Value) -> Quota {
     let aliases: &[&str] = if provider.id == "claude" { &["anthropic", "claude"] } else { &["claude-code"] };
     let entry = oauth(auth, aliases);
     let access = access(entry).ok_or(MISSING)?;
+    if timestamp(&entry["expires"]).is_some_and(|n| n <= (now_ms() + 120_000) as f64) {
+        return Err(FAILED);
+    }
     let identity = hash(&json!([access, text(&entry["refresh"])]));
     {
-        let mut map = state.claude.lock().unwrap();
-        let slot = map.entry(provider.id).or_insert_with(|| ClaudeRead {
-            identity: identity.clone(),
-            usage: None,
-            cooldown: 0,
-        });
-        if slot.identity != identity {
-            *slot = ClaudeRead { identity: identity.clone(), usage: None, cooldown: 0 };
-        }
-        if timestamp(&entry["expires"]).is_some_and(|n| n <= (now_ms() + 120_000) as f64) {
-            return Err(FAILED);
-        }
-        if slot.cooldown > now_ms() {
+        let cache = state.claude.lock().unwrap();
+        if let Some(slot) = cache.iter().find(|s| s.provider == provider.id && s.identity == identity)
+            && slot.cooldown > now_ms()
+        {
             return slot.usage.clone().ok_or(FAILED);
         }
     }
@@ -176,15 +173,32 @@ pub async fn claude(state: &State, provider: &Provider, auth: &Value) -> Quota {
             .filter(|t| *t > 0.0)
             .map(|t| t * 1000.0)
             .or_else(|| timestamp(&json!(raw)).filter(|t| *t > now as f64).map(|t| t - now as f64));
-        let mut map = state.claude.lock().unwrap();
-        let slot = map.get_mut(provider.id).filter(|s| s.identity == identity).ok_or(FAILED)?;
-        slot.cooldown = now + delay.unwrap_or(300_000.0).min(3_600_000.0) as u64;
-        return slot.usage.clone().ok_or(FAILED);
+        let cooldown = now + delay.unwrap_or(300_000.0).min(3_600_000.0) as u64;
+        let mut cache = state.claude.lock().unwrap();
+        let mut slot = if let Some(pos) = cache.iter().position(|s| s.provider == provider.id && s.identity == identity)
+        {
+            cache.remove(pos).unwrap()
+        } else {
+            if cache.len() >= MAX_CLAUDE_READS {
+                cache.pop_front();
+            }
+            ClaudeRead { provider: provider.id, identity, usage: None, cooldown: 0 }
+        };
+        slot.cooldown = cooldown;
+        let fallback = slot.usage.clone();
+        cache.push_back(slot);
+        return fallback.ok_or(FAILED);
     }
     let p = response.checked_json()?;
     let u = parse_claude_usage(&p)?;
-    if let Some(slot) = state.claude.lock().unwrap().get_mut(provider.id).filter(|s| s.identity == identity) {
-        slot.usage = Some(u.clone());
+    {
+        let mut cache = state.claude.lock().unwrap();
+        if let Some(pos) = cache.iter().position(|s| s.provider == provider.id && s.identity == identity) {
+            cache.remove(pos);
+        } else if cache.len() >= MAX_CLAUDE_READS {
+            cache.pop_front();
+        }
+        cache.push_back(ClaudeRead { provider: provider.id, identity, usage: Some(u.clone()), cooldown: 0 });
     }
     Ok(u)
 }
