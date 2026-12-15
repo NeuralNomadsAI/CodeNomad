@@ -4,7 +4,10 @@ use std::{
     future::poll_fn,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{
+            AtomicUsize,
+            Ordering::{Acquire, Relaxed, Release},
+        },
     },
     task::Poll,
     time::{Duration, Instant},
@@ -88,6 +91,7 @@ pub(super) struct Lanes {
     queues: Lock<HashMap<String, VecDeque<Job>>>,
     jobs: AtomicUsize,
     bytes: AtomicUsize,
+    deliver_lanes: AtomicUsize,
     pub(super) failed: CancellationToken,
     pub(super) receipts: Arc<crate::sessions::receipts::Recovery>,
 }
@@ -208,9 +212,44 @@ impl Lanes {
             queue.push_back(job);
             return true;
         }
+        if matches!(job.work, JobWork::Deliver { .. }) {
+            self.deliver_lanes.fetch_add(1, Release);
+        }
         queues.insert(key.clone(), VecDeque::from([job]));
         tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
         true
+    }
+
+    /// If a `deliver:{workspace_id}:{lane_key}` queue is already draining (for example after
+    /// transitioning from multiple open workspaces down to one), appends `build_job()` to it
+    /// so strict FIFO ordering behind earlier delivery jobs is preserved. Returns `Ok(true)`
+    /// when queued, `Ok(false)` when no active delivery queue exists so the caller can deliver
+    /// inline, or `Err(())` when the job budget is exhausted.
+    pub(super) fn enqueue_deliver_if_active(
+        &self,
+        workspace_id: uuid::Uuid,
+        lane_key: &str,
+        build_job: impl FnOnce() -> Job,
+    ) -> Result<bool, ()> {
+        if self.deliver_lanes.load(Acquire) == 0 {
+            return Ok(false);
+        }
+        let deliver_key = format!("deliver:{workspace_id}:{lane_key}");
+        let mut queues = self.queues.lock().unwrap();
+        let Some(queue) = queues.get_mut(&deliver_key) else {
+            return Ok(false);
+        };
+        if self.jobs.fetch_add(1, Relaxed) >= ROUTING_JOBS {
+            self.jobs.fetch_sub(1, Relaxed);
+            return Err(());
+        }
+        queue.push_back(build_job());
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    pub(super) fn active_deliver_lanes(&self) -> usize {
+        self.deliver_lanes.load(Acquire)
     }
 
     pub(super) async fn run_before_deadline(&self, received_at: Instant, work: impl Future<Output = ()>) -> bool {
@@ -235,7 +274,9 @@ impl Lanes {
             let job = {
                 let mut queues = self.queues.lock().unwrap();
                 let Some(job) = queues.get_mut(&key).and_then(VecDeque::pop_front) else {
-                    queues.remove(&key);
+                    if queues.remove(&key).is_some() && key.starts_with("deliver:") {
+                        self.deliver_lanes.fetch_sub(1, Release);
+                    }
                     return;
                 };
                 job

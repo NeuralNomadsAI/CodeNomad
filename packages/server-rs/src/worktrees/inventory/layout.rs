@@ -222,10 +222,6 @@ impl Physical {
         [(&self.root, &self.root_id), (&self.admin, &self.admin_id), (&self.common, &self.common_id)]
     }
 
-    pub(super) fn shares_verified_common(&self, other: &Self) -> bool {
-        self.common == other.common && self.common_id == other.common_id && self.stamp[0] == other.stamp[0]
-    }
-
     pub(super) fn live_common(&self) -> bool {
         crate::fs_util::paths::canonicalize(&self.common).ok().as_deref() == Some(self.common.as_path())
             && fs_util::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)
@@ -272,6 +268,35 @@ impl Physical {
         self.live()
             && crate::fs_util::paths::canonicalize(opened).ok().as_deref() == Some(opened)
             && ancestor_markers(opened, &self.root).as_ref() == Some(&self.ancestors)
+    }
+
+    fn same_live_layout(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.admin == other.admin
+            && self.common == other.common
+            && self.root_id == other.root_id
+            && self.admin_id == other.admin_id
+            && self.common_id == other.common_id
+            && self.stamp == other.stamp
+            && self.marker == other.marker
+            && self.backlink == other.backlink
+            && self.common_marker == other.common_marker
+    }
+
+    pub(super) fn shares_common(&self, other: &Self) -> bool {
+        self.common == other.common && self.common_id == other.common_id && self.stamp[0] == other.stamp[0]
+    }
+
+    /// Re-verifies `self` for `opened` plus `main` without re-checking the identical checkout
+    /// on main-worktree workspaces or re-checking a shared `common` directory twice.
+    pub(in crate::worktrees) fn live_with_main_for(&self, opened: &Path, main: &Self) -> bool {
+        if !self.live_for(opened) {
+            return false;
+        }
+        if self.same_live_layout(main) {
+            return true;
+        }
+        if self.shares_common(main) { main.live_with_verified_common() } else { main.live() }
     }
 }
 
@@ -370,14 +395,13 @@ fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, MarkerError> {
 }
 
 pub(crate) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
-    let (_root, common, admin, stamps) = pre_config_stamps_with_root(path, exact_root)?;
-    Some((common, admin, stamps))
+    let (_root, common, admin) = locate_git_layout(path, exact_root)?;
+    let s0 = config_stamp(&common.join("config"))?;
+    let s1 = config_stamp(&admin.join("config.worktree"))?;
+    Some((common, admin, [s0, s1]))
 }
 
-pub(crate) fn pre_config_stamps_with_root(
-    path: &Path,
-    exact_root: bool,
-) -> Option<(PathBuf, PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
+pub(crate) fn locate_git_layout(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let mut cur = crate::fs_util::paths::canonicalize(crate::bench::checked_fixture_path(path).ok()?).ok()?;
     if exact_root && cur != path {
         return None;
@@ -389,9 +413,7 @@ pub(crate) fn pre_config_stamps_with_root(
         match std::fs::symlink_metadata(&marker) {
             Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() && std::fs::metadata(&marker).ok()?.is_dir() => {
                 let common = crate::fs_util::paths::canonicalize(&marker).ok()?;
-                let s0 = config_stamp(&common.join("config"))?;
-                let s1 = config_stamp(&common.join("config.worktree"))?;
-                return Some((cur, common.clone(), common, [s0, s1]));
+                return Some((cur, common.clone(), common));
             }
             Ok(meta) if meta.is_file() => {
                 let bytes = small(&marker)?;
@@ -421,9 +443,7 @@ pub(crate) fn pre_config_stamps_with_root(
                 } else {
                     admin.clone()
                 };
-                let s0 = config_stamp(&common.join("config"))?;
-                let s1 = config_stamp(&admin.join("config.worktree"))?;
-                return Some((cur, common, admin, [s0, s1]));
+                return Some((cur, common, admin));
             }
             _ => {}
         }

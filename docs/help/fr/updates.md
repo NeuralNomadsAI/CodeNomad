@@ -19,7 +19,7 @@ Le canal stable sélectionne la dernière version finale avec `latest-rune.json`
 
 | Installation | Comportement de mise à jour dans l’application |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Vérifie la signature de l’installateur et le SHA-256 s’il est fourni, puis lance l’installation pour remplacer et relancer l’application. |
+| Windows x64 (`CodeNomad-windows-x64-<version>-setup.exe`) | Vérifie la signature de l’installateur et le SHA-256 s’il est fourni, puis lance l’installation pour remplacer et relancer l’application. |
 | macOS Apple Silicon / Intel (paquet `.app`) | Télécharge et vérifie l’archive `.app.tar.gz` signée, remplace de manière atomique le paquet `.app` accessible en écriture et relance. |
 | AppImage Linux x64 / arm64 | Nécessite une clé de mise à jour intégrée et un fichier ordinaire désigné par `$APPIMAGE` dans un répertoire parent accessible en écriture. Le fichier et son répertoire parent doivent être des entrées réelles, sans lien symbolique. L’outil télécharge et vérifie l’`.AppImage` signé, le remplace de façon atomique et relance l’application. |
 | APK Android `arm64` | Vérifie `latest-rune.json` et sa signature Ed25519 minisign (`latest-rune.json.sig`), puis propose **Installer et redémarrer** : l’application télécharge l’APK, vérifie sa signature et son SHA-256, puis l’installe par-dessus elle-même. |
@@ -44,6 +44,6 @@ Sur une installation autonome compatible, `codenomad-rs --upgrade` remplace le b
 
 La mise à jour de CodeNomad, celle de la CLI OpenCode, le redémarrage du service partagé et le rechargement de la configuration native sont des opérations distinctes. Le rechargement affecte les emplacements et les demandes en cours.
 
-Les builds de bureau intègrent `codenomad-rune`, le backend natif `codenomad-rs` et le paquet d’interface WebAssembly ; aucun environnement Node.js ou npm n’est embarqué ni requis. Les outils système, la WebView de plateforme (WebView2, WKWebView ou WebKitGTK) et le service OpenCode sont gérés indépendamment.
+Les builds de bureau intègrent `CodeNomad`, le backend natif `codenomad-rs` et le paquet d’interface WebAssembly ; aucun environnement Node.js ou npm n’est embarqué ni requis. Les outils système, la WebView de plateforme (WebView2, WKWebView ou WebKitGTK) et le service OpenCode sont gérés indépendamment.
 
 Utilisez **Paramètres → OpenCode** pour sélectionner l’environnement d’exécution, installer/mettre à jour et commander explicitement le service. Consultez [Configuration d’OpenCode](opencode.md) avant de redémarrer ou recharger, surtout si d’autres fenêtres/utilisateurs ou Missions partagent le démon. Ne répétez jamais un prompt ou une modification incertaine simplement parce qu’une mise à jour/reconnexion s’est terminée.

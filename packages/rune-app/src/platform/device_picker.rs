@@ -108,6 +108,7 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();
+        s.composer.device.owner = std::rc::Rc::new(());
         let owner = s.composer.device.owner.clone();
         tx.pick_files(
             rune::file_dialog::FileDialogOptions {
@@ -231,6 +232,34 @@ mod tests {
         let current = s.composer.device.owner.clone();
         let scope = s.input_scope.clone();
         finish_choose::<()>(&mut s, &scope, &current, Ok(None));
+        assert!(!s.composer.device.busy());
+    }
+
+    #[test]
+    fn late_dialog_cannot_release_subsequent_dialog_in_same_composer() {
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        s.composer.picker.set_attachments_supported(true);
+        let mut tx = rune::Tx::default();
+        let scope = s.input_scope.clone();
+        choose(&mut s, &mut tx);
+        let first_owner = s.composer.device.owner.clone();
+        assert!(s.composer.device.choosing);
+
+        // First dialog ends without replacing the composer, and a second dialog opens.
+        s.composer.device.choosing = false;
+        choose(&mut s, &mut tx);
+        let second_owner = s.composer.device.owner.clone();
+        assert!(!std::rc::Rc::ptr_eq(&first_owner, &second_owner));
+        assert!(s.composer.device.choosing);
+
+        // Late completion from the first dialog must not clear the second dialog's hold.
+        finish_choose::<()>(&mut s, &scope, &first_owner, Ok(None));
+        assert!(s.composer.device.choosing);
+        assert!(s.composer.device.busy());
+
+        finish_choose::<()>(&mut s, &scope, &second_owner, Ok(None));
+        assert!(!s.composer.device.choosing);
         assert!(!s.composer.device.busy());
     }
 

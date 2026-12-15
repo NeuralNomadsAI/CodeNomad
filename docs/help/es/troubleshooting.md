@@ -7,10 +7,10 @@
 macOS puede bloquear el primer inicio de una compilación en cuarentena, por ejemplo si Apple no la ha notarizado. Verifica el archivo con la versión oficial antes de permitir que se ejecute.
 
 1. Comprueba el origen de la descarga y la ruta de la aplicación instalada.
-2. Si la aplicación está instalada en `/Applications/CodeNomad Rune.app`, retira su atributo de cuarentena:
+2. Si la aplicación está instalada en `/Applications/CodeNomad.app`, retira su atributo de cuarentena:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. Vuelve a iniciar. Con el mensaje **Not Opened** también puedes, tras el inicio bloqueado, elegir **Open Anyway** para CodeNomad en **System Settings → Privacy & Security** y confirmar con tu contraseña de administrador.
@@ -22,13 +22,13 @@ Esto cambia el atributo de cuarentena de macOS en esa aplicación. No repara una
 Si la AppImage no puede montarse porque FUSE no está disponible, usa el modo de extracción y ejecución (sustituye `x64` por `arm64` en equipos ARM64); consulta [Instalación en Linux](install.md#linux-install):
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Si la ventana de Linux no se abre o queda en blanco, comprueba los controladores gráficos. En Debian o Ubuntu, instala el cargador Vulkan y los controladores Mesa adecuados (`libvulkan1`, `mesa-vulkan-drivers`). Para diagnosticar el arranque de la GPU, inicia Rune con prioridad a la CPU:
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Las ventanas opacas aptas siguen usando la CPU hasta que un fotograma requiera una función de GPU. Las ventanas transparentes aún pueden usar la GPU. Si `codenomad-rs` no arranca, ejecuta el AppImage en un terminal para leer los errores y comprobar la arquitectura y la versión de glibc.

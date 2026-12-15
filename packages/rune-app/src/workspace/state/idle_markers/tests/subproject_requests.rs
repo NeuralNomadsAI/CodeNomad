@@ -84,6 +84,7 @@ fn queue_pending_hydration(tab: &mut Entry, snapshot: FormsSnapshot) {
     let (_cancel, _hold) = bounded(1);
     tab.idle_markers.pending_hydration = Some(PendingHydration {
         workspace_id: tab.project.as_ref().unwrap().id.clone(),
+        backend: tab.binding.clone(),
         generation: 0,
         started_at: pending_observation(),
         reply,

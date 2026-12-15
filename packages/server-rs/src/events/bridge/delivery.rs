@@ -50,7 +50,7 @@ async fn resolve_session_location(
     session: &str,
 ) -> SessionLocationLookup {
     let to_loc = |found: Option<String>| match found {
-        Some(dir) => CachedLocation::Directory(dir),
+        Some(dir) => CachedLocation::Directory(Arc::from(dir)),
         None => CachedLocation::ForeignWorkspace,
     };
     let read = || crate::diagnostics::suppress(crate::opencode::session_location_at(app, endpoint, session));
@@ -68,6 +68,59 @@ async fn resolve_session_location(
             }
         }
     }
+}
+
+fn workspace_matches(live: &crate::Workspace, captured: &crate::Workspace) -> bool {
+    live.id == captured.id
+        && live.path == captured.path
+        && live.location == captured.location
+        && live.created_at == captured.created_at
+}
+
+fn stream_live_in_store(
+    status: &str,
+    store_generation: u64,
+    app: &App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    app_generation: u64,
+) -> bool {
+    status == "connected" && store_generation == app_generation && app.native.guard_current(endpoint).is_some()
+}
+
+fn workspace_live_in_store(
+    status: &str,
+    store_generation: u64,
+    workspaces: &[crate::Workspace],
+    app: &App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    workspace: &crate::Workspace,
+    app_generation: u64,
+) -> bool {
+    stream_live_in_store(status, store_generation, app, endpoint, app_generation)
+        && workspaces.iter().any(|w| workspace_matches(w, workspace))
+}
+
+fn stream_live(app: &App, endpoint: &Arc<crate::opencode::Endpoint>, app_generation: u64) -> bool {
+    let store = app.inner.lock().unwrap();
+    stream_live_in_store(store.status, store.generation, app, endpoint, app_generation)
+}
+
+fn workspace_live(
+    app: &App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    workspace: &crate::Workspace,
+    app_generation: u64,
+) -> bool {
+    let store = app.inner.lock().unwrap();
+    workspace_live_in_store(
+        store.status,
+        store.generation,
+        &store.workspaces,
+        app,
+        endpoint,
+        workspace,
+        app_generation,
+    )
 }
 
 async fn check_event_ownership(
@@ -141,8 +194,14 @@ pub(super) async fn route_with_raw(
     if resolved.is_none()
         && let Some(session) = session
     {
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
         let started = crate::bench::fixture_route_tracing().then(Instant::now);
         let lookup = resolve_session_location(app, &endpoint, session).await;
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
         if let Some(started) = started.filter(|started| started.elapsed().as_millis() >= 100) {
             crate::bench::route_trace(format_args!(
                 "lane-lookup session={session} kind={kind} ms={}",
@@ -155,7 +214,7 @@ pub(super) async fn route_with_raw(
                     routes.learn(generation, session, loc.clone());
                 }
                 if let Some(fid) = form {
-                    routes.learn_form(generation, kind, fid, loc.clone());
+                    routes.learn_form(generation, kind, fid, Some(session), loc.clone());
                 }
                 resolved = Some(loc);
             }
@@ -167,12 +226,17 @@ pub(super) async fn route_with_raw(
     }
     let foreign_workspace = matches!(resolved, Some(CachedLocation::ForeignWorkspace));
     let directory: Option<Arc<str>> = match resolved {
-        Some(CachedLocation::Directory(dir)) => Some(Arc::from(dir)),
+        Some(CachedLocation::Directory(dir)) => Some(dir),
         _ => None,
     };
     let session_id: Option<Arc<str>> = session.map(Arc::from);
-    crate::sessions::favorites::deleted(app, &event);
-    crate::sessions::cleanup::deleted(app, &event);
+    if kind == "session.deleted" {
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
+        crate::sessions::favorites::deleted(app, &event);
+        crate::sessions::cleanup::deleted(app, &event);
+    }
     let is_moved = kind == "session.moved"
         && session_id.is_some()
         && event["data"]["location"]["directory"]
@@ -186,6 +250,9 @@ pub(super) async fn route_with_raw(
     let foreign_held_resync =
         !eligible && session_id.is_some() && (foreign_workspace || event["location"].get("workspaceID").is_some());
     if !eligible && !foreign_held_resync {
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
         if unresolved_session
             && let Some(sid) = session_id.as_deref()
             && app.native.current(&endpoint)
@@ -204,12 +271,70 @@ pub(super) async fn route_with_raw(
         }
         return;
     }
-    // Fan out onto per-(workspace, lane) delivery queues (matching TS `instance-events.ts:288-311`)
-    // so a slow ownership check on one workspace never stalls subsequent deltas for another, and
-    // foreign-workspace refusals stay strictly FIFO-ordered behind earlier local events of the lane.
-    let workspaces = app.inner.lock().unwrap().workspaces.clone();
-    let resolved_directory: Option<Arc<std::path::Path>> = if workspaces.len() > 1
-        && !foreign_workspace
+    // Snapshot live stream authority and open workspaces under one lock.
+    let workspaces = {
+        let store = app.inner.lock().unwrap();
+        if !stream_live_in_store(store.status, store.generation, app, &endpoint, app_generation) {
+            return;
+        }
+        store.workspaces.clone()
+    };
+    if workspaces.is_empty() {
+        return;
+    }
+    // Single-workspace fast path: deliver directly inline on the `Route` lane (avoiding a second
+    // `tokio::spawn`, queue lock, and timeout registration per event) unless a prior `deliver:`
+    // queue for this workspace and lane is still draining from a multi-workspace fan-out.
+    if workspaces.len() == 1 {
+        let workspace = workspaces.into_iter().next().unwrap();
+        let workspace_id = workspace.id;
+        match lanes.enqueue_deliver_if_active(workspace_id, &lane_key, || Job {
+            received_at: received.0,
+            lease: Arc::clone(&lease),
+            work: JobWork::Deliver {
+                workspace: workspace.clone(),
+                event: Arc::clone(&event),
+                raw_event: raw_event.clone(),
+                endpoint: Arc::clone(&endpoint),
+                received,
+                directory: directory.clone(),
+                resolved_directory: None,
+                foreign_workspace,
+                session_id: session_id.clone(),
+                app_generation,
+            },
+        }) {
+            Ok(true) => return,
+            Ok(false) => {
+                let _lease = lease;
+                deliver_with_resolved(
+                    app,
+                    routes,
+                    workspace,
+                    event,
+                    raw_event,
+                    endpoint,
+                    received,
+                    directory,
+                    None,
+                    foreign_workspace,
+                    session_id,
+                    app_generation,
+                )
+                .await;
+                return;
+            }
+            Err(()) => {
+                lanes.failed.cancel();
+                return;
+            }
+        }
+    }
+    // Multi-workspace fan-out onto per-(workspace, lane) delivery queues (matching TS
+    // `instance-events.ts:288-311`) so a slow ownership check on one workspace never stalls
+    // subsequent deltas for another, and foreign-workspace refusals stay strictly FIFO-ordered
+    // behind earlier local events of the lane.
+    let resolved_directory: Option<Arc<std::path::Path>> = if !foreign_workspace
         && !kind.starts_with("session.inbox.")
         && let Some(dir) = directory.as_deref()
     {
@@ -317,7 +442,7 @@ pub(super) async fn deliver_with_resolved(
             .map(str::to_owned)
     {
         loop {
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
+            if !workspace_live(app, &endpoint, &workspace, app_generation) {
                 break;
             }
             let rev = crate::worktrees::event_inventory_revision(app, workspace.id);
@@ -356,15 +481,17 @@ pub(super) async fn deliver_with_resolved(
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
             }
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
-                break;
-            }
             let send = {
                 let store = app.inner.lock().unwrap();
-                if store.status != "connected"
-                    || store.generation != app_generation
-                    || !store.workspaces.iter().any(|w| w.id == workspace.id)
-                {
+                if !workspace_live_in_store(
+                    store.status,
+                    store.generation,
+                    &store.workspaces,
+                    app,
+                    &endpoint,
+                    &workspace,
+                    app_generation,
+                ) {
                     break;
                 }
                 let send = {
@@ -387,7 +514,7 @@ pub(super) async fn deliver_with_resolved(
                 }
                 send
             };
-            if !send && lookup_failed {
+            if !send && lookup_failed && workspace_live(app, &endpoint, &workspace, app_generation) {
                 routes.request_routing_resync(app, workspace.id, app_generation);
             }
             break;
@@ -397,7 +524,7 @@ pub(super) async fn deliver_with_resolved(
         && (directory.is_some() || is_global(kind) || kind == "session.deleted")
     {
         loop {
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
+            if !workspace_live(app, &endpoint, &workspace, app_generation) {
                 break;
             }
             let rev = crate::worktrees::event_inventory_revision(app, workspace.id);
@@ -468,10 +595,10 @@ pub(super) async fn deliver_with_resolved(
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
             }
-            if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
-                break;
-            }
             if !owned {
+                if !workspace_live(app, &endpoint, &workspace, app_generation) {
+                    break;
+                }
                 if lookup_failed
                     || (directory.is_some()
                         && session_id.as_deref().is_some_and(|sid| routes.held.lock().unwrap().has(sid, workspace.id)))
@@ -481,6 +608,9 @@ pub(super) async fn deliver_with_resolved(
                 break;
             }
             if inbox {
+                if !workspace_live(app, &endpoint, &workspace, app_generation) {
+                    break;
+                }
                 let Some((physical, identity, proof)) = inbox_proof else { break };
                 let scope = app.scope.clone();
                 let workspace_path = workspace.path.clone();
@@ -495,28 +625,26 @@ pub(super) async fn deliver_with_resolved(
                 if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                     continue;
                 }
-                if !still_live
-                    || !crate::sessions::permission_mode::workspace_current(app, &workspace)
-                    || !app.native.current(&endpoint)
-                {
-                    if !still_live
-                        && crate::sessions::permission_mode::workspace_current(app, &workspace)
-                        && app.native.current(&endpoint)
+                if !still_live {
+                    if workspace_live(app, &endpoint, &workspace, app_generation)
                         && session_id.as_deref().is_some_and(|sid| routes.held.lock().unwrap().has(sid, workspace.id))
                     {
                         routes.request_routing_resync(app, workspace.id, app_generation);
                     }
                     break;
                 }
-            } else if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
-                break;
             }
             {
                 let store = app.inner.lock().unwrap();
-                if store.status != "connected"
-                    || store.generation != app_generation
-                    || !store.workspaces.iter().any(|w| w.id == workspace.id)
-                {
+                if !workspace_live_in_store(
+                    store.status,
+                    store.generation,
+                    &store.workspaces,
+                    app,
+                    &endpoint,
+                    &workspace,
+                    app_generation,
+                ) {
                     break;
                 }
                 if let Some(sid) = session_id.as_deref() {
@@ -534,8 +662,7 @@ pub(super) async fn deliver_with_resolved(
         }
     } else if (foreign_workspace || event["location"].get("workspaceID").is_some())
         && let Some(sid) = session_id.as_deref()
-        && app.native.current(&endpoint)
-        && app.workspace(&workspace.id.to_string()).is_ok()
+        && workspace_live(app, &endpoint, &workspace, app_generation)
     {
         if routes.held.lock().unwrap().has(sid, workspace.id) {
             routes.request_routing_resync(app, workspace.id, app_generation);

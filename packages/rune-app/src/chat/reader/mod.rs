@@ -308,7 +308,8 @@ mod reconcile;
 mod sync;
 
 pub(crate) use lifecycle::{
-    invalidate, latest, reconnecting, refresh_for_filter_change, resume, retry, suspend,
+    invalidate, latest, latest_local, reconnecting, refresh_for_filter_change, resume, retry,
+    suspend,
 };
 pub(super) use lifecycle::{refresh_after_message_action, refresh_window};
 pub(crate) use pages::install_page;

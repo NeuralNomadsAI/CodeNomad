@@ -1,6 +1,7 @@
 use super::super::catalogue::families::{exact_key, path_strictly_within};
 use super::super::strip::{entry_stopped, matches_launcher_host, same_tab_host};
-use super::super::{Entry, State, Tab, Tx, Ui};
+use super::super::{Entry, State, Tx, Ui};
+use super::authority::{attested_server, fetch_still_current};
 use super::hints::{
     apply_hints, entry_knows_root, observe_bound_tab, spawn_active_hydration,
     spawn_owned_dirs_fetch, spawn_parent_lookup, spawn_pending_hydration,
@@ -13,18 +14,6 @@ use super::{
 use crate::settings;
 use codenomad_client::TryRecvError;
 use std::collections::HashSet;
-
-pub(super) fn attested_server(entry: &Entry) -> Option<&str> {
-    let Tab::Workspace(saved) = &entry.saved else {
-        return None;
-    };
-    let client = &entry.binding.as_ref()?.client;
-    let server = client.server_identity()?;
-    (!client.attestation_revoked()
-        && !client.server_identity_mismatch()
-        && saved.server_id.as_deref().is_none_or(|id| id == server))
-    .then_some(server)
-}
 
 fn tracks_viewed(active: &Entry, other: &Entry, session: &str) -> bool {
     other.idle_markers.tracks(session)
@@ -109,10 +98,12 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             tx.wake_at(deadline);
         }
 
+        let on_launcher_host = matches_launcher_host(&ui.entries[index], s);
         let entry_backend = ui.entries[index]
             .binding
             .clone()
-            .or_else(|| shared_conn.clone());
+            .or_else(|| on_launcher_host.then(|| shared_conn.clone()).flatten());
+        let entry_auth_blocked = on_launcher_host && (auth_required || pairing_blocked);
         let entry_project = ui.entries[index].project.clone();
         refresh_parents |= entry_project.as_ref().is_some_and(|p| {
             ui.entries[index]
@@ -124,193 +115,175 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
 
         // Drain `/api/session/active` hydration and launch initial/reconnect hydration when needed.
         if let Some(hydration) = ui.entries[index].idle_markers.active_hydration.take() {
+            let still_current = fetch_still_current(
+                entry_project.as_ref(),
+                entry_backend.as_ref(),
+                entry_auth_blocked,
+                &hydration.workspace_id,
+                hydration.backend.as_ref(),
+                ui.entries[index].idle_markers.watch_generation == hydration.generation,
+            );
             match hydration.reply.try_recv() {
-                Ok(ActiveHydrationReply::Snapshot(snapshot)) => {
-                    let still_current = entry_project
+                Ok(ActiveHydrationReply::Snapshot(snapshot)) if still_current => {
+                    let prior_continuation =
+                        ui.entries[index].idle_markers.active_continuation.take();
+                    let next_steps = prior_continuation
                         .as_ref()
-                        .is_some_and(|p| p.id == hydration.workspace_id)
-                        && ui.entries[index].idle_markers.watch_generation == hydration.generation;
-                    if still_current {
-                        let prior_continuation =
-                            ui.entries[index].idle_markers.active_continuation.take();
-                        let next_steps = prior_continuation
+                        .map_or(1, |c| c.steps.saturating_add(1));
+                    let continue_cursor = snapshot
+                        .next_cursor
+                        .as_ref()
+                        .filter(|_| next_steps <= MAX_ACTIVE_CONTINUATIONS)
+                        .cloned();
+                    let applied_snapshot = if let Some(cursor) = continue_cursor {
+                        let mut merged_ids = prior_continuation
                             .as_ref()
-                            .map_or(1, |c| c.steps.saturating_add(1));
-                        let continue_cursor = snapshot
-                            .next_cursor
+                            .map_or_else(HashSet::new, |c| c.ids.clone());
+                        let mut merged_unresolved = prior_continuation
                             .as_ref()
-                            .filter(|_| next_steps <= MAX_ACTIVE_CONTINUATIONS)
-                            .cloned();
-                        let applied_snapshot = if let Some(cursor) = continue_cursor {
-                            let mut merged_ids = prior_continuation
-                                .as_ref()
-                                .map_or_else(HashSet::new, |c| c.ids.clone());
-                            let mut merged_unresolved = prior_continuation
-                                .as_ref()
-                                .is_some_and(|c| c.had_unresolved)
-                                || snapshot.had_unresolved;
-                            for id in &snapshot.ids {
-                                if !merged_ids.contains(id)
-                                    && merged_ids.len() >= MAX_TRACKED_SESSIONS
-                                {
-                                    merged_unresolved = true;
-                                    break;
-                                }
-                                merged_ids.insert(id.clone());
+                            .is_some_and(|c| c.had_unresolved)
+                            || snapshot.had_unresolved;
+                        for id in &snapshot.ids {
+                            if !merged_ids.contains(id) && merged_ids.len() >= MAX_TRACKED_SESSIONS
+                            {
+                                merged_unresolved = true;
+                                break;
                             }
-                            ui.entries[index].idle_markers.active_continuation =
-                                Some(ActiveContinuation {
-                                    started_at: hydration.started_at,
-                                    ids: merged_ids,
-                                    had_unresolved: merged_unresolved,
-                                    next_cursor: cursor,
-                                    steps: next_steps,
-                                    retries: 0,
-                                });
-                            codenomad_client::catalog::ActiveSessions {
-                                ids: snapshot.ids,
-                                complete: false,
-                                next_cursor: snapshot.next_cursor,
-                                had_unresolved: merged_unresolved,
-                            }
-                        } else if let Some(mut cont) = prior_continuation {
-                            for id in snapshot.ids {
-                                if !cont.ids.contains(&id) && cont.ids.len() >= MAX_TRACKED_SESSIONS
-                                {
-                                    cont.had_unresolved = true;
-                                    break;
-                                }
-                                cont.ids.insert(id);
-                            }
-                            let merged_unresolved = cont.had_unresolved || snapshot.had_unresolved;
-                            let merged_complete = snapshot.next_cursor.is_none()
-                                && snapshot.complete
-                                && !merged_unresolved;
-                            codenomad_client::catalog::ActiveSessions {
-                                ids: cont.ids,
-                                complete: merged_complete,
-                                next_cursor: None,
-                                had_unresolved: merged_unresolved,
-                            }
-                        } else {
-                            snapshot
-                        };
-                        let mut roots = HashSet::new();
-                        for id in &applied_snapshot.ids {
-                            if entry_knows_root(&ui.entries[index], is_active, s, id) {
-                                roots.insert(id.clone());
-                            }
+                            merged_ids.insert(id.clone());
                         }
-                        let proj_ref = entry_project.as_ref();
-                        let conn_ref = entry_backend.as_ref();
-                        let entry = &mut ui.entries[index];
-                        changed |= entry.idle_markers.apply_active_snapshot(
-                            &applied_snapshot,
-                            hydration.started_at,
-                            now,
-                            keep_unseen,
-                            |sid| {
-                                if roots.contains(sid) {
-                                    Some(None)
-                                } else if let (Some(conn), Some(proj)) = (conn_ref, proj_ref)
-                                    && conn.client.session_directory(&proj.id, sid).is_some()
-                                {
-                                    conn.session_parent_id(proj, sid).map(Some)
-                                } else {
-                                    None
-                                }
-                            },
-                        );
-                        // Active pages contain IDs only. Tab scope reads cached directories as
-                        // a fallback, keeping placement from live events authoritative.
-                        entry.idle_markers.active_hydration_workspace =
-                            Some(hydration.workspace_id);
-                        if applied_snapshot.complete {
-                            entry.idle_markers.active_hydration_needed = false;
-                            entry.idle_markers.active_retry_after = None;
-                            entry.idle_markers.active_retry_backoff = 0.0;
-                        } else if entry.idle_markers.active_continuation.is_some() {
-                            // Forward cursor progress: continue promptly without backoff.
-                            entry.idle_markers.active_hydration_needed = true;
-                            entry.idle_markers.active_retry_after = None;
-                            entry.idle_markers.active_retry_backoff = 0.0;
-                        } else {
-                            entry.idle_markers.active_hydration_needed = true;
-                            let next_backoff = if entry.idle_markers.active_retry_backoff <= 0.0 {
-                                ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
-                            } else {
-                                (entry.idle_markers.active_retry_backoff * 2.0)
-                                    .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
-                            };
-                            entry.idle_markers.active_retry_backoff = next_backoff;
-                            let retry_at = now + next_backoff;
-                            entry.idle_markers.active_retry_after = Some(retry_at);
-                            tx.wake_at(retry_at);
+                        ui.entries[index].idle_markers.active_continuation =
+                            Some(ActiveContinuation {
+                                started_at: hydration.started_at,
+                                ids: merged_ids,
+                                had_unresolved: merged_unresolved,
+                                next_cursor: cursor,
+                                steps: next_steps,
+                                retries: 0,
+                            });
+                        codenomad_client::catalog::ActiveSessions {
+                            ids: snapshot.ids,
+                            complete: false,
+                            next_cursor: snapshot.next_cursor,
+                            had_unresolved: merged_unresolved,
+                        }
+                    } else if let Some(mut cont) = prior_continuation {
+                        for id in snapshot.ids {
+                            if !cont.ids.contains(&id) && cont.ids.len() >= MAX_TRACKED_SESSIONS {
+                                cont.had_unresolved = true;
+                                break;
+                            }
+                            cont.ids.insert(id);
+                        }
+                        let merged_unresolved = cont.had_unresolved || snapshot.had_unresolved;
+                        let merged_complete = snapshot.next_cursor.is_none()
+                            && snapshot.complete
+                            && !merged_unresolved;
+                        codenomad_client::catalog::ActiveSessions {
+                            ids: cont.ids,
+                            complete: merged_complete,
+                            next_cursor: None,
+                            had_unresolved: merged_unresolved,
+                        }
+                    } else {
+                        snapshot
+                    };
+                    let mut roots = HashSet::new();
+                    for id in &applied_snapshot.ids {
+                        if entry_knows_root(&ui.entries[index], is_active, s, id) {
+                            roots.insert(id.clone());
                         }
                     }
-                }
-                Ok(ActiveHydrationReply::CursorRejected) => {
-                    let tracker = &mut ui.entries[index].idle_markers;
-                    if entry_project
-                        .as_ref()
-                        .is_some_and(|p| p.id == hydration.workspace_id)
-                        && tracker.watch_generation == hydration.generation
-                    {
-                        tracker.active_continuation = None;
-                        tracker.active_hydration_needed = true;
-                        let next_backoff = if tracker.active_retry_backoff <= 0.0 {
+                    let proj_ref = entry_project.as_ref();
+                    let conn_ref = entry_backend.as_ref();
+                    let entry = &mut ui.entries[index];
+                    changed |= entry.idle_markers.apply_active_snapshot(
+                        &applied_snapshot,
+                        hydration.started_at,
+                        now,
+                        keep_unseen,
+                        |sid| {
+                            if roots.contains(sid) {
+                                Some(None)
+                            } else if let (Some(conn), Some(proj)) = (conn_ref, proj_ref)
+                                && conn.client.session_directory(&proj.id, sid).is_some()
+                            {
+                                conn.session_parent_id(proj, sid).map(Some)
+                            } else {
+                                None
+                            }
+                        },
+                    );
+                    // Active pages contain IDs only. Tab scope reads cached directories as
+                    // a fallback, keeping placement from live events authoritative.
+                    entry.idle_markers.active_hydration_workspace = Some(hydration.workspace_id);
+                    if applied_snapshot.complete {
+                        entry.idle_markers.active_hydration_needed = false;
+                        entry.idle_markers.active_retry_after = None;
+                        entry.idle_markers.active_retry_backoff = 0.0;
+                    } else if entry.idle_markers.active_continuation.is_some() {
+                        // Forward cursor progress: continue promptly without backoff.
+                        entry.idle_markers.active_hydration_needed = true;
+                        entry.idle_markers.active_retry_after = None;
+                        entry.idle_markers.active_retry_backoff = 0.0;
+                    } else {
+                        entry.idle_markers.active_hydration_needed = true;
+                        let next_backoff = if entry.idle_markers.active_retry_backoff <= 0.0 {
                             ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
                         } else {
-                            (tracker.active_retry_backoff * 2.0)
+                            (entry.idle_markers.active_retry_backoff * 2.0)
                                 .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
                         };
-                        tracker.active_retry_backoff = next_backoff;
+                        entry.idle_markers.active_retry_backoff = next_backoff;
                         let retry_at = now + next_backoff;
-                        tracker.active_retry_after = Some(retry_at);
+                        entry.idle_markers.active_retry_after = Some(retry_at);
                         tx.wake_at(retry_at);
                     }
                 }
-                Ok(ActiveHydrationReply::TransientFailure) | Err(TryRecvError::Closed) => {
+                Ok(ActiveHydrationReply::CursorRejected) if still_current => {
                     let tracker = &mut ui.entries[index].idle_markers;
-                    if entry_project
-                        .as_ref()
-                        .is_some_and(|p| p.id == hydration.workspace_id)
-                        && tracker.watch_generation == hydration.generation
-                    {
-                        // Retain an active cursor across bounded transient retries so a single
-                        // 503 on a resumed page does not restart from page 1.
-                        if let Some(cont) = tracker.active_continuation.as_mut() {
-                            if cont.retries < MAX_ACTIVE_CONTINUATION_RETRIES {
-                                cont.retries = cont.retries.saturating_add(1);
-                            } else {
-                                tracker.active_continuation = None;
-                            }
-                        }
-                        tracker.active_hydration_needed = true;
-                        let next_backoff = if tracker.active_retry_backoff <= 0.0 {
-                            ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                    tracker.active_continuation = None;
+                    tracker.active_hydration_needed = true;
+                    let next_backoff = if tracker.active_retry_backoff <= 0.0 {
+                        ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                    } else {
+                        (tracker.active_retry_backoff * 2.0).min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                    };
+                    tracker.active_retry_backoff = next_backoff;
+                    let retry_at = now + next_backoff;
+                    tracker.active_retry_after = Some(retry_at);
+                    tx.wake_at(retry_at);
+                }
+                Ok(ActiveHydrationReply::TransientFailure) | Err(TryRecvError::Closed)
+                    if still_current =>
+                {
+                    let tracker = &mut ui.entries[index].idle_markers;
+                    // Retain an active cursor across bounded transient retries so a single
+                    // 503 on a resumed page does not restart from page 1.
+                    if let Some(cont) = tracker.active_continuation.as_mut() {
+                        if cont.retries < MAX_ACTIVE_CONTINUATION_RETRIES {
+                            cont.retries = cont.retries.saturating_add(1);
                         } else {
-                            (tracker.active_retry_backoff * 2.0)
-                                .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
-                        };
-                        tracker.active_retry_backoff = next_backoff;
-                        let retry_at = now + next_backoff;
-                        tracker.active_retry_after = Some(retry_at);
-                        tx.wake_at(retry_at);
+                            tracker.active_continuation = None;
+                        }
                     }
+                    tracker.active_hydration_needed = true;
+                    let next_backoff = if tracker.active_retry_backoff <= 0.0 {
+                        ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                    } else {
+                        (tracker.active_retry_backoff * 2.0).min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                    };
+                    tracker.active_retry_backoff = next_backoff;
+                    let retry_at = now + next_backoff;
+                    tracker.active_retry_after = Some(retry_at);
+                    tx.wake_at(retry_at);
                 }
-                Err(TryRecvError::Empty) => {
-                    let still_current = entry_project
-                        .as_ref()
-                        .is_some_and(|p| p.id == hydration.workspace_id)
-                        && ui.entries[index].idle_markers.watch_generation == hydration.generation;
-                    if still_current {
-                        ui.entries[index].idle_markers.active_hydration = Some(hydration);
-                    }
+                Err(TryRecvError::Empty) if still_current => {
+                    ui.entries[index].idle_markers.active_hydration = Some(hydration);
                 }
+                _ => {}
             }
         }
-        if !auth_required
+        if !entry_auth_blocked
             && let (Some(backend), Some(project)) = (entry_backend.clone(), entry_project.clone())
         {
             let tracker = &mut ui.entries[index].idle_markers;
@@ -368,10 +341,14 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         } else {
             if let Some(hydration) = ui.entries[index].idle_markers.pending_hydration.take() {
                 let tracker = &mut ui.entries[index].idle_markers;
-                let still_current = entry_project
-                    .as_ref()
-                    .is_some_and(|p| p.id == hydration.workspace_id)
-                    && tracker.watch_generation == hydration.generation;
+                let still_current = fetch_still_current(
+                    entry_project.as_ref(),
+                    entry_backend.as_ref(),
+                    entry_auth_blocked,
+                    &hydration.workspace_id,
+                    hydration.backend.as_ref(),
+                    tracker.watch_generation == hydration.generation,
+                );
                 match hydration.reply.try_recv() {
                     Ok(snapshot) => {
                         if still_current {
@@ -427,7 +404,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                     }
                 }
             }
-            if !auth_required
+            if !entry_auth_blocked
                 && let (Some(backend), Some(project)) =
                     (entry_backend.clone(), entry_project.clone())
             {
@@ -461,33 +438,21 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
 
-        let auth_blocked = auth_required || pairing_blocked;
-
         // Drain parent lookup completion and launch next queued lookup if needed.
         if let Some(lookup) = ui.entries[index].idle_markers.parent_lookup.take() {
-            let still_current = !auth_blocked
-                && entry_project
-                    .as_ref()
-                    .is_some_and(|p| p.id == lookup.workspace_id)
-                && entry_backend.as_ref().is_some_and(|b| {
-                    b.base == lookup.backend.base
-                        && b.client.same_connection(&lookup.backend.client)
-                });
+            let still_current = fetch_still_current(
+                entry_project.as_ref(),
+                entry_backend.as_ref(),
+                entry_auth_blocked,
+                &lookup.workspace_id,
+                Some(&lookup.backend),
+                true,
+            );
             match lookup.reply.try_recv() {
                 Ok(reply) => {
                     let newer = ui.entries[index]
                         .idle_markers
-                        .sessions
-                        .get(&lookup.session_id)
-                        .is_some_and(|marker| {
-                            marker.activity_observed > lookup.started_at
-                                || marker.directory_observed > lookup.started_at
-                                || marker
-                                    .pending_forms
-                                    .values()
-                                    .chain(marker.pending_permissions.values())
-                                    .any(|&observed| observed > lookup.started_at)
-                        });
+                        .has_newer_observation(&lookup.session_id, lookup.started_at);
                     if still_current
                         && !(newer
                             && matches!(
@@ -524,11 +489,14 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                                 lookup.started_at,
                             );
                         }
-                        if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
-                            &lookup.session_id,
-                            reply.outcome,
-                            now,
-                        ) {
+                        if let Some(retry_at) =
+                            ui.entries[index].idle_markers.apply_parent_outcome_at(
+                                &lookup.session_id,
+                                reply.outcome,
+                                lookup.started_at,
+                                now,
+                            )
+                        {
                             tx.wake_at(retry_at);
                         }
                         changed |= keep_changed;
@@ -552,7 +520,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 }
             }
         }
-        if !auth_blocked
+        if !entry_auth_blocked
             && ui.entries[index].idle_markers.parent_lookup.is_none()
             && let (Some(backend), Some(project)) = (entry_backend.as_ref(), entry_project.as_ref())
         {
@@ -603,10 +571,14 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         // (active, inactive, collapsed sidebar, or wasm32/mobile) that participates in a nested
         // tab pair or observes a session outside its own root directory.
         if let Some(fetch) = ui.entries[index].idle_markers.owned_dirs_fetch.take() {
-            let still_current = entry_project
-                .as_ref()
-                .is_some_and(|p| p.id == fetch.workspace_id)
-                && ui.entries[index].idle_markers.owned_dirs_generation == fetch.generation;
+            let still_current = fetch_still_current(
+                entry_project.as_ref(),
+                entry_backend.as_ref(),
+                entry_auth_blocked,
+                &fetch.workspace_id,
+                fetch.backend.as_ref(),
+                ui.entries[index].idle_markers.owned_dirs_generation == fetch.generation,
+            );
             match fetch.reply.try_recv() {
                 Ok(Some(dirs)) if still_current => {
                     refresh_parents = true;
@@ -639,18 +611,12 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 .as_ref()
                 .is_some_and(|(id, _)| id == &p.id)
         });
-        let on_launcher_host = matches_launcher_host(&ui.entries[index], s);
-        let owned_dirs_backend = ui.entries[index]
-            .binding
-            .clone()
-            .or_else(|| on_launcher_host.then(|| shared_conn.clone()).flatten());
         if !has_current_owned
             && ui.entries[index].idle_markers.owned_dirs_fetch.is_none()
             && !(is_active && ui.entries[index].catalogue.request.is_some())
-            && !(on_launcher_host && (auth_required || pairing_blocked))
+            && !entry_auth_blocked
             && !entry_stopped(&ui.entries[index], is_active, s)
-            && let (Some(backend), Some(project)) =
-                (owned_dirs_backend.as_ref(), entry_project.as_ref())
+            && let (Some(backend), Some(project)) = (entry_backend.as_ref(), entry_project.as_ref())
             && (in_nested_pair[index]
                 || !ui.entries[index].idle_markers.deferred_requests.is_empty()
                 || ui.entries[index].idle_markers.has_foreign_directory_marker(

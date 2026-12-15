@@ -283,10 +283,23 @@ fn extract_inner(
 /// Replaces `target` directory with `staged_new` using a sibling backup and atomic renames,
 /// rolling back to the original directory if swapping in the new bundle fails.
 pub fn swap_directory_atomically(staged_new: &Path, target: &Path) -> Result<(), UpdateError> {
+    swap_or_rename_directory_atomically(staged_new, target, target).map(|_| ())
+}
+
+/// Replaces `current` with `staged_new`, moving the final bundle to `final_target` when it is
+/// a free sibling in the same parent directory (for example migrating `CodeNomad Rune.app` to
+/// `CodeNomad.app`). Falls back to replacing `current` in place if `final_target` already exists.
+/// Returns the final activated bundle path.
+pub fn swap_or_rename_directory_atomically(
+    staged_new: &Path,
+    current: &Path,
+    final_target: &Path,
+) -> Result<PathBuf, UpdateError> {
     validate_plain_absolute_path(staged_new, "staged_new")?;
-    validate_plain_absolute_path(target, "target")?;
+    validate_plain_absolute_path(current, "target")?;
+    validate_plain_absolute_path(final_target, "final_target")?;
     let target_meta =
-        fs::symlink_metadata(target).map_err(|err| UpdateError::InvalidInstallOption {
+        fs::symlink_metadata(current).map_err(|err| UpdateError::InvalidInstallOption {
             reason: format!("target directory unavailable: {err}"),
         })?;
     if target_meta.file_type().is_symlink() || !target_meta.file_type().is_dir() {
@@ -294,15 +307,23 @@ pub fn swap_directory_atomically(staged_new: &Path, target: &Path) -> Result<(),
             reason: "target must be a real directory, not a symlink".into(),
         });
     }
-    let Some(parent) = target.parent() else {
+    let Some(parent) = current.parent() else {
         return Err(UpdateError::InvalidInstallOption {
             reason: "target directory must have a parent".into(),
         });
     };
+    let activate_at = if final_target != current
+        && final_target.parent() == Some(parent)
+        && fs::symlink_metadata(final_target).is_err()
+    {
+        final_target
+    } else {
+        current
+    };
     let sibling_next = unique_sibling_path(parent, ".codenomad-rune-next", ".app");
     let sibling_prev = unique_sibling_path(parent, ".codenomad-rune-prev", ".app");
 
-    // Place the extracted bundle on the same filesystem as `target` so the final swap is atomic.
+    // Place the extracted bundle on the same filesystem as `current` so the final swap is atomic.
     if fs::rename(staged_new, &sibling_next).is_err() {
         if let Err(err) = copy_dir_recursive(staged_new, &sibling_next) {
             let _ = fs::remove_dir_all(&sibling_next);
@@ -310,15 +331,15 @@ pub fn swap_directory_atomically(staged_new: &Path, target: &Path) -> Result<(),
         }
     }
 
-    if let Err(err) = fs::rename(target, &sibling_prev) {
+    if let Err(err) = fs::rename(current, &sibling_prev) {
         let _ = fs::remove_dir_all(&sibling_next);
         return Err(UpdateError::Io {
             reason: format!("failed to move current bundle aside: {err}"),
         });
     }
 
-    if let Err(err) = fs::rename(&sibling_next, target) {
-        let _ = fs::rename(&sibling_prev, target);
+    if let Err(err) = fs::rename(&sibling_next, activate_at) {
+        let _ = fs::rename(&sibling_prev, current);
         let _ = fs::remove_dir_all(&sibling_next);
         return Err(UpdateError::Io {
             reason: format!("failed to activate updated bundle (rolled back): {err}"),
@@ -326,7 +347,7 @@ pub fn swap_directory_atomically(staged_new: &Path, target: &Path) -> Result<(),
     }
 
     let _ = fs::remove_dir_all(&sibling_prev);
-    Ok(())
+    Ok(activate_at.to_path_buf())
 }
 
 /// Copies and fsyncs `staged_file` into a unique sibling temp file beside `target_file`

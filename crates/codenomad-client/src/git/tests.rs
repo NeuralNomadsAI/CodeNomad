@@ -251,6 +251,105 @@ fn a_gateway_timeout_cannot_settle_worktree_placement() {
 }
 
 #[test]
+fn git_status_accepts_real_8192_limit_flags_truncation_and_rejects_8193_rows() {
+    let make_body = |count: usize| -> String {
+        let mut out = String::with_capacity(count * 96 + 2);
+        out.push('[');
+        for i in 0..count {
+            if i != 0 {
+                out.push(',');
+            }
+            use std::fmt::Write as _;
+            let _ = write!(
+                out,
+                r#"{{"path":"f{i:04}.txt","stagedStatus":"added","stagedAdditions":1,"stagedDeletions":0}}"#
+            );
+        }
+        out.push(']');
+        out
+    };
+    let ok_8192 = make_body(8192);
+    let over_8193 = make_body(8193);
+
+    for (relay_prefix, expected_prefix) in [("", ""), ("api/backends/build", "/api/backends/build")]
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let expected_route =
+            format!("GET {expected_prefix}/api/workspaces/w/worktrees/root/git-status");
+        let bodies = [
+            (false, ok_8192.clone()),
+            (true, ok_8192.clone()),
+            (true, over_8193.clone()),
+        ];
+        let server = std::thread::spawn(move || {
+            for (truncated, body) in bodies {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.split(" HTTP/").next(), Some(expected_route.as_str()));
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let extra = if truncated {
+                    "x-codenomad-git-status-truncated: 1\r\nx-codenomad-git-status-limit: 8192\r\n"
+                } else {
+                    ""
+                };
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+                if !relay_prefix.is_empty() {
+                    backend.base = format!("http://{addr}/{relay_prefix}");
+                }
+                backend.workspace = "w".into();
+                let tree = Worktree {
+                    slug: "root".into(),
+                    label: None,
+                    directory: "D:/repo".into(),
+                    service_directory: None,
+                    branch: Some("main".into()),
+                    head: None,
+                    missing: false,
+                };
+                let complete = backend.git_status(&tree, false).await.unwrap();
+                assert_eq!(complete.rows.len(), 8192);
+                assert!(!complete.truncated);
+
+                let truncated = backend.git_status(&tree, false).await.unwrap();
+                assert_eq!(truncated.rows.len(), 8192);
+                assert!(truncated.truncated);
+
+                let err = backend.git_status(&tree, false).await.unwrap_err();
+                assert_eq!(
+                    err.downcast_ref::<GitError>(),
+                    Some(&GitError::UnexpectedResponse)
+                );
+            });
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn client_git_errors_are_typed_and_refusals_preserve_structured_messages() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/", listener.local_addr().unwrap());

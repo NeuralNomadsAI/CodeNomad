@@ -12,14 +12,16 @@ impl Reading {
             Bookmark::Latest => self.reset_to_latest(revision),
             Bookmark::Message { id, offset } => {
                 self.discard_passage();
+                self.jump_in_flight = None;
                 let prev_height = self
                     .top
                     .as_ref()
                     .filter(|(top_id, _, height)| top_id == id && *height > 0.0)
                     .map(|(_, _, height)| *height);
+                let cur = self.scroll_state.get();
                 self.following = false;
                 self.top = Some((id.clone(), *offset, prev_height.unwrap_or(0.0)));
-                self.top_manual_seq = self.scroll_state.get().manual_seq;
+                self.top_manual_seq = cur.manual_seq;
                 self.min_record_revision = self.min_record_revision.max(revision);
                 self.frame_restore = None;
                 self.note_programmatic_scroll();
@@ -32,7 +34,8 @@ impl Reading {
                     clamped: false,
                     settling: true,
                     observed: None,
-                    settle_seq: Some(self.scroll_state.get().seq + 1),
+                    settle_seq: Some(cur.seq + 1),
+                    manual_seq: cur.manual_seq,
                 });
             }
         }
@@ -46,6 +49,15 @@ impl Reading {
         history_bounds: [f32; 4],
     ) -> Option<Bookmark> {
         if !(history_bounds[3] > 0.0 && history_bounds[1].is_finite()) {
+            return None;
+        }
+        let manual_seq = self.scroll_state.get().manual_seq;
+        if self
+            .resize_anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.manual_seq != manual_seq)
+        {
+            self.resize_anchor = None;
             return None;
         }
         let anchor = self.resize_anchor.as_mut()?;
@@ -103,7 +115,15 @@ impl Reading {
     }
 
     pub(super) fn on_at_bottom(&mut self, at_bottom: bool, pending_resize: bool, gap: bool) {
-        let seq = self.scroll_state.get().seq;
+        let cur = self.scroll_state.get();
+        if self
+            .resize_anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.manual_seq != cur.manual_seq)
+        {
+            self.resize_anchor = None;
+        }
+        let seq = cur.seq;
         if let Some(anchor) = &mut self.resize_anchor
             && anchor.settling
             && anchor.settle_seq.is_some_and(|limit| seq > limit)
@@ -184,6 +204,7 @@ impl Reading {
                 manual_seq: cur.manual_seq,
             }),
             settle_seq: None,
+            manual_seq: cur.manual_seq,
         });
     }
 
@@ -194,6 +215,13 @@ impl Reading {
     pub(in crate::chat) fn clear_row_guard(&mut self) {
         self.scope = Rc::new(());
         self.discard_passage();
+        self.clear_active_jump();
+        self.lookup = None;
+        self.resize_anchor = None;
+        self.measured_reply = None;
+        self.reply_hold_armed = false;
+        self.paging_key_clock = None;
+        self.reply_input_clock = None;
         self.min_record_revision = 0;
         self.frame_restore = None;
         self.end_wheel_gesture();
@@ -220,8 +248,10 @@ impl Reading {
     ) -> Option<(String, f32)> {
         let cur = self.scroll_state.get();
         if let Some(anchor) = &self.resize_anchor
-            && let Some(observed) = anchor.observed
-            && cur.user_scrolled_from(observed)
+            && (cur.manual_seq != anchor.manual_seq
+                || anchor
+                    .observed
+                    .is_some_and(|observed| cur.user_scrolled_from(observed)))
         {
             self.resize_anchor = None;
         }
@@ -337,6 +367,15 @@ impl Reading {
             && rect[1] > top + 0.5
             && rect[1] < bottom
         {
+            let cur = self.scroll_state.get();
+            if let Some(anchor) = &self.resize_anchor
+                && (cur.manual_seq != anchor.manual_seq
+                    || anchor
+                        .observed
+                        .is_some_and(|observed| cur.user_scrolled_from(observed)))
+            {
+                self.resize_anchor = None;
+            }
             let let_down = self.let_down_by_resize();
             if let Some(anchor) = &mut self.resize_anchor {
                 anchor.settling = false;
@@ -346,12 +385,14 @@ impl Reading {
                 }
             }
             self.resize_anchor = None;
+            self.jump_in_flight = None;
             self.top = Some((id.into(), rect[1] - top, rect[3]));
             self.top_manual_seq = self.scroll_state.get().manual_seq;
         }
     }
 
     pub(super) fn record(&mut self, id: &str, top: f32, [_, y, _, height]: [f32; 4]) {
+        self.jump_in_flight = None;
         if Self::hits_probe(top, [0.0, y, 0.0, height]) {
             self.top = Some((id.into(), y - top, height));
             self.top_manual_seq = self.scroll_state.get().manual_seq;
@@ -384,6 +425,7 @@ pub(crate) fn preserve_on_resize(
     if s.reader
         .as_ref()
         .is_some_and(|reader| reader.defers_scroll())
+        || s.transcript_display.timeline.has_pending_alignment()
     {
         return;
     }
@@ -406,11 +448,12 @@ pub(crate) fn preserve_on_resize(
                 && (reading.at_bottom || reading.let_down_by_resize())
             {
                 let cur = reading.scroll_state.get();
-                let user_scrolled = reading
-                    .resize_anchor
-                    .as_ref()
-                    .and_then(|anchor| anchor.observed)
-                    .is_some_and(|observed| cur.user_scrolled_from(observed));
+                let user_scrolled = reading.resize_anchor.as_ref().is_some_and(|anchor| {
+                    cur.manual_seq != anchor.manual_seq
+                        || anchor
+                            .observed
+                            .is_some_and(|observed| cur.user_scrolled_from(observed))
+                });
                 if user_scrolled {
                     reading.resize_anchor = None;
                     reading.frame_restore = None;

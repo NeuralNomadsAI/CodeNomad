@@ -515,11 +515,11 @@ pub(super) fn recover_missing_session_draft_with_uuid_impl(
         let message = crate::strings::with_locale(crate::settings::app_locale(s), || {
             crate::strings::t("sessionState.cleanup.draftRecovered")
         });
-        crate::shell::notifications::emit(
+        crate::workspace::hooks::emit_notification(
             s,
-            crate::shell::notifications::Category::Projects,
+            crate::settings::notification_routing::Category::Projects,
             None,
-            message,
+            message.to_owned(),
         );
     }
     RecoveryOutcome {

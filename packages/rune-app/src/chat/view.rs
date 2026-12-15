@@ -333,6 +333,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             ))
             .children(chat::reading::wheel_restore_probe(s, cx))
             .children(chat::reading::long_reply_probe(s))
+            .children(chat::reading::jump_commit_probe(s))
             .children(controls)
             .children(restore)
             .child(shell::reader(s, layout, compact_preview, || {

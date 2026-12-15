@@ -7,10 +7,10 @@
 macOS peut bloquer le premier lancement d’une version en quarantaine, par exemple si Apple ne l’a pas notariée. Vérifiez l’archive auprès de la publication officielle avant d’autoriser son exécution.
 
 1. Vérifiez l’origine du téléchargement et le chemin de l’application installée.
-2. Si l’application est installée dans `/Applications/CodeNomad Rune.app`, retirez son attribut de quarantaine :
+2. Si l’application est installée dans `/Applications/CodeNomad.app`, retirez son attribut de quarantaine :
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. Relancez. Pour le message **Not Opened**, vous pouvez aussi, après le lancement bloqué, choisir **Open Anyway** pour CodeNomad dans **System Settings → Privacy & Security**, puis confirmer avec votre mot de passe administrateur.
@@ -22,13 +22,13 @@ Cela change l’attribut de quarantaine macOS de cette application. Cela ne rép
 Si l’AppImage ne peut pas être montée faute de FUSE, utilisez le mode extraction et exécution (remplacez `x64` par `arm64` sur les hôtes ARM64) ; voir [Installation Linux](install.md#linux-install) :
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Si la fenêtre Linux ne s’ouvre pas ou reste vide, vérifiez les pilotes graphiques. Sous Debian ou Ubuntu, installez le chargeur Vulkan et les pilotes Mesa adaptés (`libvulkan1`, `mesa-vulkan-drivers`). Pour diagnostiquer le démarrage du GPU, lancez Rune en mode CPU prioritaire :
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Les fenêtres opaques compatibles restent sur le rendu CPU jusqu’à ce qu’une image exige une fonction GPU. Les fenêtres transparentes peuvent encore utiliser le GPU. Si le serveur local `codenomad-rs` ne démarre pas, lancez l’AppImage dans un terminal pour lire les erreurs et vérifier l’architecture et la version de glibc.

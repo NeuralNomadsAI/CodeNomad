@@ -182,12 +182,12 @@ pub(crate) fn apply_web_tab_title() {
     }
 }
 
-/// Distinct desktop window title while Tauri ("CodeNomad") and Rune coexist so Task Manager
-/// and Alt+Tab clearly separate the two applications; web titles its browser tab with the host.
+/// Desktop window title shown in the taskbar, Task Manager and Alt+Tab; web titles its browser
+/// tab with the host.
 pub(crate) fn desktop_window_title() -> &'static str {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        "CodeNomad Rune"
+        "CodeNomad"
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -415,7 +415,13 @@ pub fn preferences_window<S: 'static>(
     let spec = spec
         .titlebar(rune_theme_codenomad::settings::caption::spec())
         .on_window_event(|_, event, tx| {
-            crate::settings::shortcuts::dead_key_shortcut(None, event, tx)
+            let Some((key, repeat)) = keyboard::dead_key_event(event) else {
+                return false;
+            };
+            if !repeat {
+                tx.send_key(key);
+            }
+            true
         });
     preferences_placement::open(spec, owner)
 }

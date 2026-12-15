@@ -7,6 +7,7 @@ import { CODENOMAD_TOOL_NAMESPACE_INFO } from "../codenomad-namespace"
 import { createDeveloperToolTransform } from "../automation-plugin"
 import { registerBrowserGuide } from "../automation/desktop-plugin"
 import {
+  bundleSha256FromModuleUrl,
   followPresence,
   observeAgentsRequest,
   observeAutomationRequest,
@@ -20,6 +21,8 @@ import { registerPendingSnapshot } from "../session-pruning/pending-snapshot"
 import pruningPlugin from "../session-pruning/plugin"
 
 import { missionsV3Plugin } from "../../missions-v3/plugin"
+
+const BUNDLE_SHA256 = bundleSha256FromModuleUrl(import.meta.url)
 
 export function missionsPlugin(presenceDirectory?: string | readonly string[]) {
   const inner = missionsV3Plugin()
@@ -53,6 +56,7 @@ export function missionsPlugin(presenceDirectory?: string | readonly string[]) {
           async () => true,
           undefined,
           () => true,
+          BUNDLE_SHA256,
         )),
         (stop) => Effect.promise(stop),
       )
@@ -198,7 +202,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]) {
           throw error
         }
         return close
-      }, undefined, undefined, ctx.location.directory)), (stop) => Effect.promise(stop))
+      }, undefined, undefined, ctx.location.directory, undefined, BUNDLE_SHA256)), (stop) => Effect.promise(stop))
     }),
   })
 }

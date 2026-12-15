@@ -92,6 +92,8 @@ impl State {
         self.composer.agent_search = TextEdit::new("");
         self.composer.thinking_picker = None;
         self.composer.model_picker_active = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.composer.device.cancel_clipboard();
         if let Some(a) = self.agent.as_mut() {
             a.close_picker();
         }
@@ -185,8 +187,14 @@ impl State {
                 }),
             Editor::Agent => Some(&mut self.composer.agent_search),
             Editor::Model => self.agent.as_mut().map(|a| &mut *a.search),
-            Editor::Composer => (self.composer_active() && !self.composer_editing_locked())
-                .then_some(&mut self.draft),
+            Editor::Composer => {
+                if self.composer_active() && !self.composer_editing_locked() {
+                    self.composer.sync_draft_epoch(&self.draft);
+                    Some(&mut self.draft)
+                } else {
+                    None
+                }
+            }
             Editor::Reason(id) => self.agent.as_mut().and_then(|a| a.reasons.get_mut(&id)),
             Editor::Form(id) => self
                 .agent

@@ -36,10 +36,10 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon(&icon.to_string_lossy())
             .set_manifest_file(&manifest.to_string_lossy())
-            .set("FileDescription", "CodeNomad Rune Setup")
-            .set("ProductName", "CodeNomad Rune")
+            .set("FileDescription", "CodeNomad Setup")
+            .set("ProductName", "CodeNomad")
             .set("CompanyName", "neuralnomads")
-            .set("OriginalFilename", "codenomad-rune-setup.exe")
+            .set("OriginalFilename", "CodeNomad-setup.exe")
             .set("FileVersion", &version)
             .set("ProductVersion", &version);
         res.compile()

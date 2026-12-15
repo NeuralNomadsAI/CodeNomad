@@ -19,7 +19,7 @@ Kararlı akış `latest-rune.json` içeren son nihai sürümü seçer ve daha d�
 
 | Kurulum | Uygulama içi güncelleme davranışı |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Yükleyici imzasını ve verilmişse SHA-256 özetini doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan yükleyiciyi çalıştırır. |
+| Windows x64 (`CodeNomad-windows-x64-<version>-setup.exe`) | Yükleyici imzasını ve verilmişse SHA-256 özetini doğrular, ardından uygulamayı değiştirmek ve yeniden başlatmak için hazırlanan yükleyiciyi çalıştırır. |
 | macOS Apple Silicon / Intel (`.app` paketi) | İmzalı `.app.tar.gz` paketini indirip doğrular, yazılabilir `.app` paketini atomik olarak değiştirir ve yeniden başlatır. |
 | Linux x64 / arm64 AppImage | Yerleşik bir güncelleme anahtarı ve yazılabilir bir üst dizindeki normal dosyayı gösteren `$APPIMAGE` gerekir. Dosya da üst dizini de sembolik bağlantı olamaz. Güncelleyici imzalı `.AppImage` dosyasını indirip doğrular, dosyayı atomik olarak değiştirir ve uygulamayı yeniden başlatır. |
 | Android `arm64` APK | `latest-rune.json` dosyasını ve Ed25519 minisign imzasını (`latest-rune.json.sig`) doğrular, ardından **Yükle ve yeniden başlat** seçeneğini sunar: uygulama APK'yı indirir, imzasını ve SHA-256 değerini denetler ve kendi üzerine yükler. |
@@ -44,6 +44,6 @@ Desteklenen bağımsız kurulumlarda `codenomad-rs --upgrade` yürütülebilir d
 
 CodeNomad güncellemesi, OpenCode CLI güncellemesi, ortak hizmeti yeniden başlatma ve yerel yapılandırmayı yeniden yükleme ayrı işlemlerdir. Yapılandırmayı yeniden yüklemek, yüklenmiş konumları ve istekleri etkiler.
 
-Masaüstü derlemeleri `codenomad-rune`, yerel `codenomad-rs` arka ucu ve WebAssembly arayüz paketini birlikte içerir; yerleşik bir Node.js veya npm çalışma zamanı gönderilmez ve gerekmez. Sistem araçları, platform WebView bileşeni (WebView2, WKWebView veya WebKitGTK) ve OpenCode hizmeti bağımsız yönetilir.
+Masaüstü derlemeleri `CodeNomad`, yerel `codenomad-rs` arka ucu ve WebAssembly arayüz paketini birlikte içerir; yerleşik bir Node.js veya npm çalışma zamanı gönderilmez ve gerekmez. Sistem araçları, platform WebView bileşeni (WebView2, WKWebView veya WebKitGTK) ve OpenCode hizmeti bağımsız yönetilir.
 
 Çalışma zamanı seçimi, kurulum/güncelleme ve açık hizmet kontrolleri için **Ayarlar → OpenCode** öğesini kullanın. Özellikle diğer pencereler/kullanıcılar veya Görevler arka plan programını paylaştığında, yeniden başlatmadan veya yeniden yüklemeden önce [OpenCode kurulumu](opencode.md) sayfasını kontrol edin. Bir güncelleme/yeniden bağlanma bitti diye belirsiz bir istemi veya değişiklik işlemini asla tekrarlamayın.

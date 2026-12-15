@@ -2,6 +2,7 @@
 //! HTTP discovery, registered-only HTTP admission and SSE/receipt reads have separate flights
 //! and share one invalidation serial and lock order (`app.inner` before `app.linked_events`).
 mod http;
+mod http_scan;
 mod sse;
 
 use super::Catalogue;
@@ -129,6 +130,68 @@ type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>, u64
 type HttpFlightResult = Option<Result<HttpFlightSuccess, HttpFlightError>>;
 type HttpRead = SharedFuture<BoxFuture<'static, HttpFlightResult>>;
 
+#[derive(Clone)]
+pub(super) struct CachedRootProof {
+    pub(super) local: Arc<super::Physical>,
+    pub(super) main: Arc<super::Physical>,
+    pub(super) config: Arc<super::config::EffectiveConfig>,
+    ceiling: Option<std::ffi::OsString>,
+    path_env: Option<std::ffi::OsString>,
+    #[cfg(test)]
+    dubious_root: Option<std::ffi::OsString>,
+}
+
+impl CachedRootProof {
+    pub(super) fn capture(
+        local: super::Physical,
+        main: super::Physical,
+        config: super::config::EffectiveConfig,
+    ) -> Option<Self> {
+        if crate::worktrees::exact_root_cache::has_override_env() || !config.root_proof_reusable(&local, &main) {
+            return None;
+        }
+        Some(Self {
+            local: Arc::new(local),
+            main: Arc::new(main),
+            config: Arc::new(config),
+            ceiling: crate::worktrees::exact_root_cache::ceiling_env(),
+            path_env: std::env::var_os("PATH"),
+            #[cfg(test)]
+            dubious_root: std::env::var_os("CNRS_TEST_DUBIOUS_CHECKOUT_ROOT"),
+        })
+    }
+
+    pub(super) fn env_matches(&self, ceiling: &Option<std::ffi::OsString>) -> bool {
+        if crate::worktrees::exact_root_cache::has_override_env()
+            || &self.ceiling != ceiling
+            || self.path_env != std::env::var_os("PATH")
+        {
+            return false;
+        }
+        #[cfg(test)]
+        if self.dubious_root != std::env::var_os("CNRS_TEST_DUBIOUS_CHECKOUT_ROOT") {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn verify_live_sync(&self, opened: &std::path::Path) -> bool {
+        self.local.live_with_main_for(opened, &self.main)
+            && super::scan::default_owner(&self.local)
+            && (self.local.root == self.main.root || super::scan::default_owner(&self.main))
+            && self.config.is_unchanged_sync()
+    }
+}
+
+pub(super) struct HttpScanSuccess {
+    pub(super) snapshot: HttpSnapshot,
+    pub(super) endpoint: Option<Arc<crate::opencode::Endpoint>>,
+    pub(super) observation: u64,
+    pub(super) observed_epoch: u64,
+    pub(super) git_probed: Option<bool>,
+    pub(super) root_proof: Option<CachedRootProof>,
+}
+
 struct SseFlight {
     id: Uuid,
     epoch: u64,
@@ -159,9 +222,42 @@ struct HttpEntry {
     require_validation: bool,
     refreshed_on_miss: bool,
     pending_refreshed_on_miss: bool,
+    /// `Some(val)` records `GIT_CEILING_DIRECTORIES` observed consistently across the scan.
+    ceiling: Option<Option<std::ffi::OsString>>,
+    /// Git-proved root/main layouts and config watch reusable on subsequent fresh/expired scans
+    /// after live disk + env re-verification (cleared on blocking invalidation and retirement).
+    root_proof: Option<CachedRootProof>,
     value: Option<HttpSnapshot>,
     endpoint: Option<Arc<crate::opencode::Endpoint>>,
     loading: Option<HttpFlight>,
+}
+
+impl HttpEntry {
+    fn empty(at: Instant) -> Self {
+        Self {
+            at,
+            generation: 0,
+            expired: true,
+            retry_at: None,
+            require_validation: false,
+            refreshed_on_miss: false,
+            pending_refreshed_on_miss: false,
+            ceiling: None,
+            root_proof: None,
+            value: None,
+            endpoint: None,
+            loading: None,
+        }
+    }
+
+    fn reset_retired(&mut self) {
+        self.value = None;
+        self.endpoint = None;
+        self.ceiling = None;
+        self.root_proof = None;
+        self.expired = true;
+        self.retry_at = None;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -399,6 +495,20 @@ impl InventoryCache {
         }
     }
 
+    fn reusable_root_proof(&self, key: HttpKey, ceiling: &Option<std::ffi::OsString>) -> Option<CachedRootProof> {
+        let other = if key.1 == HttpLane::Discovery { HttpLane::Registered } else { HttpLane::Discovery };
+        for lane in [key.1, other] {
+            if let Some(entry) = self.http_entries.get(&(key.0, lane))
+                && !entry.require_validation
+                && let Some(proof) = &entry.root_proof
+                && proof.env_matches(ceiling)
+            {
+                return Some(proof.clone());
+            }
+        }
+        None
+    }
+
     fn evict_http_if_full(&mut self, keep: HttpKey) {
         if self.http_entries.len() < MAX_ENTRIES {
             return;
@@ -438,6 +548,7 @@ fn invalidate_mode(app: &App, blocking: bool) {
         entry.retry_at = None;
         if blocking {
             entry.require_validation = true;
+            entry.root_proof = None;
         }
     }
     drop(cache);
@@ -613,6 +724,9 @@ pub fn forget(app: &App, id: Uuid) {
 #[cfg(test)]
 #[path = "cache_tests.rs"]
 mod cache_tests;
+#[cfg(test)]
+#[path = "fresh_perf_tests.rs"]
+mod fresh_perf_tests;
 
 #[cfg(test)]
 mod tests {

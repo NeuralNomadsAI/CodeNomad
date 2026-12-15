@@ -435,3 +435,56 @@ fn a_filter_changed_during_a_marker_jump_rejects_the_unpublished_page() {
         assert_eq!(s.messages[0].id, "old");
     });
 }
+
+#[test]
+fn filtered_outline_continuation_lands_on_the_native_tail_with_or_without_a_gap() {
+    use codenomad_client::timeline::{WindowPosition, project};
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({"toolCallExpansionDefaults":{"tools":{"read":"hidden"}}}),
+    );
+    let index = [serde_json::from_value(json!({
+        "id":"a","seq":2,"type":"assistant","tools":1,"toolName":"read","text":1000,"reasoning":0,
+        "layout":"T-TX","omitted":{"text":0,"reasoning":0,"continues":true}
+    }))
+    .unwrap()];
+    let raw = project(&index, &[], WindowPosition::Historical).unwrap();
+    let (markers, _) = super::filters::project(&s, raw);
+    let target = markers.iter().find(|m| m.continued).unwrap();
+    for (count, native, fragment) in [
+        (1000, 501, 501),
+        (1000, 1001, 999),
+        (1001, 502, 502),
+        (1002, 503, 503),
+    ] {
+        let mut content = vec![json!({"type":"text","text":"visible"}); count];
+        if fragment == 999 {
+            for part in &mut content[1..999] {
+                part["text"] = json!("");
+            }
+            content[999]["partIndex"] = json!(native);
+        }
+        let page = history::decode(json!({"status":"window","latest":true,"messages":[{
+            "id":"a","type":"assistant","time":{"completed":3},"content":content,
+            "continuationPartIndex":native,"priorTurnUsage":{"tokens":{"input":120}}
+        }]}))
+        .unwrap();
+        let local = crate::chat::anchors::blocks(&page.rows[0], 0, false);
+        assert_eq!(local.len(), if count > 1000 { 2 } else { 1 });
+        if count > 1000 {
+            let marker = super::Marker::from(local[1].marker);
+            let Some((key, 0)) =
+                navigation::locate_visible_key(&s, &page.rows, 0, false, &marker, false)
+            else {
+                panic!("missing local continuation");
+            };
+            assert_eq!(key, format!("fragment-a:{}", count - 500));
+        }
+        let Some((key, 0)) = navigation::locate_visible_key(&s, &page.rows, 0, false, target, true)
+        else {
+            panic!("missing continuation at native part {native}");
+        };
+        assert_eq!(key, format!("fragment-a:{fragment}"));
+    }
+}

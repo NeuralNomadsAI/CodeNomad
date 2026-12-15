@@ -504,6 +504,7 @@ pub fn opened(s: &mut State, project: &Project) {
     let recent_name = (!project.temporary)
         .then(|| crate::launcher::device_tabs::folder_name(s, &project.path))
         .flatten();
+    let temporary_base_name = s.workspace_hooks.temporary_base_name;
     let (Some(ui), Some(l)) = (&mut s.workspace, s.screen.launcher()) else {
         return;
     };
@@ -539,7 +540,7 @@ pub fn opened(s: &mut State, project: &Project) {
         })
         .or_else(|| {
             if project.temporary {
-                let base = crate::shell::temporary::base_name();
+                let base = temporary_base_name();
                 Some(temporary::next_temporary_name(ui, &base))
             } else {
                 None
@@ -548,6 +549,15 @@ pub fn opened(s: &mut State, project: &Project) {
     let item = &mut ui.entries[ui.active];
     if matches!(&item.saved, Tab::Workspace(w) if same_folder(&w.folder, &project.path) && w.backend_id == backend_id && (backend_id.is_none() || w.server_id == l.server_id))
     {
+        if !super::idle_markers::same_server_attachment(
+            item.binding.as_ref(),
+            l.connection.as_ref(),
+            item.project.as_ref().map(|p| p.id.as_str()),
+            &project.id,
+        ) {
+            item.idle_markers.clear();
+            item.invalidate_owned_directories();
+        }
         if let Tab::Workspace(w) = &mut item.saved {
             w.workspace_id = Some(project.id.clone());
             w.temporary = project.temporary;
@@ -638,12 +648,13 @@ pub(crate) fn clear_failed_background_restore(s: &mut State) {
             return None;
         }
         item.background_only = false;
+        item.idle_markers.clear();
         let project = item.project.take();
         let binding = item.binding.take();
         binding.zip(project)
     });
     if let Some((backend, project)) = release {
-        crate::shell::blank_cleanup::abort_for_project(s, &project.id);
+        crate::workspace::hooks::abort_blank_cleanup_for_project(s, &project.id);
         crate::platform::spawn(async move {
             let _ = backend.release_project(&project.id).await;
         });

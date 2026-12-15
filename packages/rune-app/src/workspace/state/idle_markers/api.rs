@@ -246,15 +246,17 @@ pub(crate) fn viewed_session(s: &State) -> Option<&str> {
     viewed_in(s, ui.entries.get(ui.active)?)
 }
 
-/// Publishes the app icon's conversation status, or unread notifications when the option is
-/// off. Runs after Settings polling so a changed preference applies in the same turn.
-pub(crate) fn publish_icon_status(s: &mut State) {
-    let status = settings::icon_session_status(s).then(|| {
-        s.workspace.as_ref().map_or_else(Default::default, |ui| {
-            super::Tracker::icon_status(ui.entries.iter().map(|entry| &entry.idle_markers))
-        })
-    });
-    s.notifications.set_session_status(status);
+/// Computes the app icon's conversation status across open tabs.
+pub(crate) fn icon_session_status(s: &State) -> super::SessionStatus {
+    s.workspace.as_ref().map_or_else(Default::default, |ui| {
+        super::Tracker::icon_status_by_scope(ui.entries.iter().map(|entry| {
+            (
+                super::authority::attested_server(entry),
+                entry.key_str(),
+                &entry.idle_markers,
+            )
+        }))
+    })
 }
 
 pub(crate) fn forget_deleted_session_markers(s: &mut State, ids: &[String]) {

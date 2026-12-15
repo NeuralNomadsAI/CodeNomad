@@ -5,6 +5,16 @@ use super::{
 };
 use std::collections::HashSet;
 
+/// Conversation status the app icon shows when **Show conversation status** is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SessionStatus {
+    /// Conversations waiting for an answer.
+    pub waiting: u32,
+    /// Top-level conversations finished and not yet viewed.
+    pub finished: u32,
+    pub busy: bool,
+}
+
 impl Tracker {
     pub(in crate::workspace::state) fn mark_viewed(
         &mut self,
@@ -55,14 +65,24 @@ impl Tracker {
 
     /// The app icon's session status over every tab: conversations waiting for an answer,
     /// top-level ones finished and not yet viewed, and whether any works. Tabs on the same
-    /// project share sessions, so each counts once, and finished only while no tab has seen it.
-    pub(in crate::workspace::state) fn icon_status<'a>(
-        trackers: impl Iterator<Item = &'a Tracker>,
-    ) -> crate::shell::notifications::SessionStatus {
-        // (waiting in any tab, finished in every tab that tracks it)
-        let mut sessions = std::collections::HashMap::<&str, (bool, bool)>::new();
-        let mut status = crate::shell::notifications::SessionStatus::default();
-        for tracker in trackers {
+    /// attested server share sessions, so each counts once, and finished only while no tab on
+    /// that server has seen it; distinct or unattested servers stay isolated.
+    pub(in crate::workspace::state) fn icon_status_by_scope<'a>(
+        trackers: impl Iterator<Item = (Option<&'a str>, &'a str, &'a Tracker)>,
+    ) -> SessionStatus {
+        #[derive(Clone, Copy, Hash, PartialEq, Eq)]
+        enum Scope<'a> {
+            Server(&'a str),
+            Tab(&'a str),
+        }
+        // (waiting in any tab of scope, finished in every tab of scope that tracks it)
+        let mut sessions = std::collections::HashMap::<(Scope<'a>, &'a str), (bool, bool)>::new();
+        let mut status = SessionStatus::default();
+        for (server, tab_key, tracker) in trackers {
+            let scope = match server {
+                Some(id) => Scope::Server(id),
+                None => Scope::Tab(tab_key),
+            };
             for (id, marker) in &tracker.sessions {
                 if marker.relay_only && !marker.has_live_activity() && !marker.interrupted {
                     continue;
@@ -76,7 +96,9 @@ impl Tracker {
                     && marker.idle_since.is_some()
                     && marker.parent_known
                     && marker.parent_id.is_none();
-                let entry = sessions.entry(id).or_insert((false, true));
+                let entry = sessions
+                    .entry((scope, id.as_str()))
+                    .or_insert((false, true));
                 entry.0 |= waiting;
                 entry.1 &= finished;
             }
@@ -89,6 +111,13 @@ impl Tracker {
             }
         }
         status
+    }
+
+    #[cfg(test)]
+    pub(in crate::workspace::state) fn icon_status<'a>(
+        trackers: impl Iterator<Item = &'a Tracker>,
+    ) -> SessionStatus {
+        Self::icon_status_by_scope(trackers.map(|tracker| (Some("same"), "", tracker)))
     }
 
     #[cfg(test)]
@@ -315,6 +344,80 @@ impl Tracker {
         }
     }
 
+    pub(super) fn has_newer_observation(&self, session_id: &str, started_at: u64) -> bool {
+        self.recent_activity
+            .get(session_id)
+            .is_some_and(|&obs| obs > started_at)
+            || self.sessions.get(session_id).is_some_and(|marker| {
+                marker.activity_observed > started_at
+                    || marker.directory_observed > started_at
+                    || marker
+                        .pending_forms
+                        .values()
+                        .chain(marker.pending_permissions.values())
+                        .any(|&observed| observed > started_at)
+            })
+    }
+
+    pub(in crate::workspace::state) fn observe_moved(&mut self, session_id: &str) {
+        self.remove(session_id);
+        // Cancel pre-move in-flight active and pending hydrations so stale complete replies
+        // cannot clear hydration flags or apply pre-move coverage after a move.
+        self.active_hydration = None;
+        self.active_continuation = None;
+        self.active_hydration_needed = true;
+        self.active_retry_after = None;
+        self.active_retry_backoff = 0.0;
+        self.pending_hydration = None;
+        self.pending_hydration_needed = true;
+        self.pending_retry_after = None;
+        self.pending_retry_backoff = 0.0;
+    }
+
+    pub(super) fn prune_deferred_moved(&mut self, server: &str, moved: &[(&str, u64)]) {
+        self.deferred_requests.retain(|_, request| {
+            request.server != server
+                || !moved
+                    .iter()
+                    .any(|(sid, observed)| request.session == *sid && request.observed <= *observed)
+        });
+    }
+
+    pub(super) fn prune_moved_inherited(&mut self, session_id: &str, observed: u64) -> bool {
+        self.deferred_requests
+            .retain(|_, request| !(request.session == session_id && request.observed <= observed));
+        let request_dirs = &mut self.request_dirs;
+        let Some(marker) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        if !marker.inherited_pending {
+            return false;
+        }
+        let mut removed = false;
+        for (form, pending) in [
+            (true, &mut marker.pending_forms),
+            (false, &mut marker.pending_permissions),
+        ] {
+            pending.retain(|id, stamp| {
+                if *stamp <= observed {
+                    request_dirs.remove(&(form, id.clone()));
+                    removed = true;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let empty =
+            !marker.has_live_activity() && marker.idle_since.is_none() && !marker.interrupted;
+        if empty {
+            self.remove_session_marker(session_id);
+        } else if removed {
+            self.bump_status_version();
+        }
+        removed
+    }
+
     pub(super) fn schedule_reconnect_hydration(&mut self) {
         self.active_hydration = None;
         self.active_continuation = None;
@@ -448,6 +551,21 @@ impl Tracker {
         outcome: ParentLookupOutcome,
         now: f64,
     ) -> Option<f64> {
+        self.apply_parent_outcome_at(
+            session_id,
+            outcome,
+            codenomad_client::stream::pending_observation(),
+            now,
+        )
+    }
+
+    pub(super) fn apply_parent_outcome_at(
+        &mut self,
+        session_id: &str,
+        outcome: ParentLookupOutcome,
+        observed: u64,
+        now: f64,
+    ) -> Option<f64> {
         match outcome {
             ParentLookupOutcome::Resolved(parent_id) => {
                 if self.sessions.contains_key(session_id) {
@@ -460,12 +578,9 @@ impl Tracker {
                 None
             }
             ParentLookupOutcome::ConfirmedAbsent | ParentLookupOutcome::LocatedElsewhere => {
-                // Fence any in-flight `/api/session/active` snapshot started before confirmed
-                // absence so a departed/foreign session cannot be resurrected.
-                self.record_recent_activity(
-                    session_id,
-                    codenomad_client::stream::pending_observation(),
-                );
+                // Fence any in-flight `/api/session/active` snapshot started before this lookup
+                // without stamping past newer post-move reads started while the lookup ran.
+                self.record_recent_activity(session_id, observed);
                 // Event routing serves descendants that a point lookup cannot bind.
                 // Stop querying this placement, but keep both queues until settled.
                 if matches!(outcome, ParentLookupOutcome::LocatedElsewhere)

@@ -2,6 +2,7 @@
 //! `types/session.ts:getIdleSinceForStatusTransition`, `stores/session-status.ts`, and
 //! `stores/session-state.ts:markViewedSessionIdleSeen`.
 mod api;
+mod authority;
 mod hints;
 mod hydration;
 mod poll;
@@ -12,12 +13,14 @@ mod tracker;
 
 pub(crate) use api::{
     active_has_clearable_badges, clear_session_badge, forget_deleted_session_markers,
-    publish_icon_status, session_badge_state, session_children_ids, session_live_ids,
+    icon_session_status, session_badge_state, session_children_ids, session_live_ids,
     session_parent_id, session_parent_version, session_pending_input_ids, session_status_version,
     viewed_session,
 };
 #[cfg(test)]
 pub(crate) use api::{fixture_confirm_session_absent, fixture_session_marker};
+pub(super) use authority::{flush_before_close, same_host_binding, same_server_attachment};
+pub(crate) use hydration::SessionStatus;
 pub(super) use poll::{poll, refresh_idle_presentation, share_pending};
 
 use codenomad_client::{Receiver, Sender};
@@ -143,6 +146,7 @@ pub(in crate::workspace::state) struct TabScope<'a> {
 
 struct OwnedDirectoriesFetch {
     workspace_id: String,
+    backend: Option<crate::backend::Backend>,
     generation: u64,
     reply: Receiver<Option<HashSet<(bool, String)>>>,
     _cancel: Sender<()>,
@@ -165,6 +169,7 @@ enum ActiveHydrationReply {
 
 struct ActiveHydration {
     workspace_id: String,
+    backend: Option<crate::backend::Backend>,
     generation: u64,
     started_at: u64,
     reply: Receiver<ActiveHydrationReply>,
@@ -173,6 +178,7 @@ struct ActiveHydration {
 
 struct PendingHydration {
     workspace_id: String,
+    backend: Option<crate::backend::Backend>,
     generation: u64,
     started_at: u64,
     reply: Receiver<crate::agent_api::FormsSnapshot>,

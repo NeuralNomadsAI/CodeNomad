@@ -140,7 +140,7 @@ test("refuses an application built as a console program, which opens a terminal 
     )
     await assert.rejects(
       () => packageWindowsInstaller({ fromDir, stageOnly: true, stageDir, cleanStage: true }),
-      /codenomad-rune\.exe is not a window program \(PE subsystem 3\)/,
+      /CodeNomad\.exe is not a window program \(PE subsystem 3\)/,
     )
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -209,8 +209,8 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
     assert.deepEqual(
       entries.map((e) => e.name),
       [
+        "CodeNomad.exe",
         "codenomad-rs.exe",
-        "codenomad-rune.exe",
         "plugins/codenomad/plugin.mjs",
         "plugins/missions/provider.mjs",
         "public/app.js",
@@ -399,7 +399,7 @@ test("CLI supports --stage-only, --no-public, and refuses to clobber non-empty s
     const zipBytes = await createDeterministicZip(stageDir)
     const names = listZipEntries(zipBytes).map((e) => e.name)
     assert.equal(names.some((n) => n.startsWith("public/")), false)
-    assert.ok(names.includes("codenomad-rune.exe"))
+    assert.ok(names.includes("CodeNomad.exe"))
     assert.ok(names.includes("codenomad-rs.exe"))
 
     // Symlink check on Unix (and Windows if Developer Mode permits symlink creation).

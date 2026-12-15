@@ -108,7 +108,7 @@ pub fn note_unconfirmed(s: &mut State, attempt_id: &str) {
         note_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
     }
     s.workspace = Some(ui);
-    crate::shell::blank_cleanup::abort_if_protected(s);
+    crate::workspace::hooks::abort_blank_cleanup_if_protected(s);
 }
 
 pub fn has_unconfirmed(s: &State) -> bool {

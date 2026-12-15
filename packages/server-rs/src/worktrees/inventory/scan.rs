@@ -94,7 +94,7 @@ fn filesystem_checkout(root: &Path) -> Result<Physical, Error> {
     physical_checkout(root, root.to_owned(), admin.clone(), common.clone(), Some(pre))
 }
 
-fn default_owner(check: &Physical) -> bool {
+pub(super) fn default_owner(check: &Physical) -> bool {
     let owned = |path: &Path| crate::shared::data_owner::owned_by_current_user(path).unwrap_or(false);
     owned(&check.root) && owned(&check.admin) && (check.marker.is_none() || owned(&check.root.join(".git")))
 }

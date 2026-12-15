@@ -127,13 +127,13 @@ impl ReadHistory {
 // A restored child can close before the parent's worktree inventory arrives.
 // Only retain the request identity and placement, never a visible session marker.
 pub(super) struct DeferredRequest {
-    server: String,
+    pub(super) server: String,
     project: Option<String>,
     parent_root: (bool, String),
     unverified_root: Option<(bool, String)>,
     pub(super) session: String,
     directory: String,
-    observed: u64,
+    pub(super) observed: u64,
 }
 
 pub(super) fn publish_deferred(
@@ -818,7 +818,7 @@ impl Tracker {
 mod tests {
     use super::Tracker;
     use crate::agent_api::{Form, FormOwner, FormsSnapshot};
-    use codenomad_client::stream::pending_observation;
+    use codenomad_client::{bounded, stream::pending_observation};
 
     #[test]
     fn a_settled_relay_is_not_a_viewed_completion() {
@@ -875,10 +875,10 @@ mod tests {
     #[test]
     fn discarded_coverage_cancels_an_older_hydration_and_requests_a_fresh_one() {
         let mut tracker = Tracker::default();
-        let (out, reply) = codenomad_client::bounded(1);
-        let (_cancel, _hold) = codenomad_client::bounded(1);
+        let ((out, reply), (_cancel, _hold)) = (bounded(1), bounded(1));
         tracker.pending_hydration = Some(super::super::PendingHydration {
             workspace_id: "w".into(),
+            backend: None,
             generation: 0,
             started_at: pending_observation(),
             reply,

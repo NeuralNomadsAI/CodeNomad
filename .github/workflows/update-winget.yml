@@ -127,21 +127,22 @@ jobs:
         id: package
         env:
           IS_RUNE: ${{ steps.release_asset.outputs.is_rune }}
+          ASSET_URL: ${{ steps.release_asset.outputs.asset_url }}
           PACKAGE_OVERRIDE: ${{ inputs.package_identifier }}
-          TAURI_PACKAGE: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
-          RUNE_PACKAGE: ${{ vars.WINGET_RUNE_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomadRune' }}
+          MAIN_PACKAGE: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
+          LEGACY_RUNE_PACKAGE: ${{ vars.WINGET_RUNE_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomadRune' }}
         run: |
           set -euo pipefail
-          if [[ "$IS_RUNE" == true ]]; then
-            package="${PACKAGE_OVERRIDE:-$RUNE_PACKAGE}"
-            if [[ "${package,,}" == "${TAURI_PACKAGE,,}" || "${package,,}" == 'neuralnomadsai.codenomad' ]]; then
-              echo "The Rune installer requires a separate WinGet package" >&2
+          if [[ "$IS_RUNE" == true && "$ASSET_URL" == *"/CodeNomad-Rune-"* ]]; then
+            package="${PACKAGE_OVERRIDE:-$LEGACY_RUNE_PACKAGE}"
+            if [[ "${package,,}" == "${MAIN_PACKAGE,,}" || "${package,,}" == 'neuralnomadsai.codenomad' ]]; then
+              echo "The legacy Rune installer requires its dedicated WinGet package" >&2
               exit 1
             fi
           else
-            package="${PACKAGE_OVERRIDE:-$TAURI_PACKAGE}"
-            if [[ "${package,,}" == "${RUNE_PACKAGE,,}" || "${package,,}" == 'neuralnomadsai.codenomadrune' ]]; then
-              echo "The Rune WinGet package requires the Rune installer" >&2
+            package="${PACKAGE_OVERRIDE:-$MAIN_PACKAGE}"
+            if [[ "${package,,}" == "${LEGACY_RUNE_PACKAGE,,}" || "${package,,}" == 'neuralnomadsai.codenomadrune' ]]; then
+              echo "The legacy Rune WinGet package requires a CodeNomad-Rune installer" >&2
               exit 1
             fi
           fi
@@ -152,7 +153,7 @@ jobs:
           echo "identifier=$package" >> "$GITHUB_OUTPUT"
 
   verify-rune-installer:
-    name: Verify the Rune release signature
+    name: Verify the Windows release signature
     needs: resolve-installer
     if: ${{ needs.resolve-installer.outputs.is_rune == 'true' }}
     runs-on: windows-latest
@@ -160,7 +161,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the published Rune installer
+      - name: Verify the published Windows installer
         shell: pwsh
         env:
           ASSET_URL: ${{ needs.resolve-installer.outputs.asset_url }}
@@ -168,12 +169,13 @@ jobs:
           VERSION: ${{ needs.resolve-installer.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $installer = Join-Path $env:RUNNER_TEMP 'Rune-setup.exe'
+          $installer = Join-Path $env:RUNNER_TEMP 'CodeNomad-setup.exe'
           Invoke-WebRequest -Uri $env:ASSET_URL -OutFile $installer
           if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $env:ASSET_SHA256) {
-            throw 'The downloaded Rune installer does not match the resolved release asset'
+            throw 'The downloaded Windows installer does not match the resolved release asset'
           }
-          ./.github/scripts/verify-authenticode.ps1 -Path $installer -ProductName 'CodeNomad Rune' -ProductVersion $env:VERSION -Policy release-signing
+          $productName = if ($env:ASSET_URL -like '*/CodeNomad-Rune-*') { 'CodeNomad Rune' } else { 'CodeNomad' }
+          ./.github/scripts/verify-authenticode.ps1 -Path $installer -ProductName $productName -ProductVersion $env:VERSION -Policy release-signing
 
   update-winget:
     name: Submit Winget manifest update

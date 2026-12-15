@@ -27,7 +27,9 @@ pub(super) use long_reply::{
 };
 pub(crate) use long_reply::{poll as poll_long_reply, probe as long_reply_probe};
 pub(super) use navigation::passage;
-pub(crate) use navigation::{can_jump_user, jump_user, keep_passage, passage_target, poll_jump};
+pub(crate) use navigation::{
+    can_jump_user, jump_commit_probe, jump_user, keep_passage, passage_target, poll_jump,
+};
 pub(crate) use replay::{flush_wheel_replay, rearm_replay_on_layout_change, wheel_restore_probe};
 pub(crate) use viewport::{
     HOVER_COMPOSER, HOVER_MODEL_LIST, HOVER_PENDING_FIELDS, HOVER_RIGHT_PANEL, HOVER_SEARCH_BODY,
@@ -118,6 +120,7 @@ struct ResizeAnchor {
     settling: bool,
     observed: Option<ObservedAnchor>,
     settle_seq: Option<u64>,
+    manual_seq: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,9 +206,19 @@ pub(crate) struct Reading {
     live_rows: Rc<RefCell<HashMap<String, (Weak<()>, DrawnRect)>>>,
     passage: Option<Passage>,
     pub(crate) deferred_passage: Option<(String, f32)>,
+    deferred_passage_manual_seq: Option<u64>,
     jump: Option<String>,
     jump_manual_seq: u64,
+    jump_flight_seq: u64,
+    jump_in_flight: Option<JumpInFlight>,
     lookup: Option<Jump>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct JumpInFlight {
+    id: u64,
+    scroll_seq: u64,
+    manual_seq: u64,
 }
 
 struct Passage {
@@ -255,8 +268,11 @@ impl Default for Reading {
             live_rows: Rc::new(RefCell::new(HashMap::new())),
             passage: None,
             deferred_passage: None,
+            deferred_passage_manual_seq: None,
             jump: None,
             jump_manual_seq: 0,
+            jump_flight_seq: 0,
+            jump_in_flight: None,
             lookup: None,
         }
     }
@@ -275,7 +291,7 @@ impl Reading {
         self.scroll_state.clone()
     }
 
-    pub(super) fn manual_scroll_seq(&self) -> u64 {
+    pub(crate) fn manual_scroll_seq(&self) -> u64 {
         self.scroll_state.get().manual_seq
     }
 
@@ -292,19 +308,73 @@ impl Reading {
     pub(crate) fn discard_passage(&mut self) {
         self.passage = None;
         self.deferred_passage = None;
+        self.deferred_passage_manual_seq = None;
+    }
+
+    pub(crate) fn arm_deferred_passage(&mut self, target: (String, f32)) {
+        self.deferred_passage = Some(target);
+        self.deferred_passage_manual_seq = Some(self.scroll_state.get().manual_seq);
+    }
+
+    pub(crate) fn take_deferred_passage_manual_seq(&mut self) -> Option<u64> {
+        self.deferred_passage_manual_seq.take()
+    }
+
+    pub(crate) fn restore_deferred_passage_manual_seq(&mut self, seq: Option<u64>) {
+        self.deferred_passage_manual_seq = seq;
+    }
+
+    pub(crate) fn has_pending_user_jump(&self) -> bool {
+        let cur = self.scroll_state.get();
+        self.lookup
+            .as_ref()
+            .is_some_and(|jump| jump.manual_seq == cur.manual_seq)
+            || self.jump_in_flight.is_some_and(|flight| {
+                cur.seq == flight.scroll_seq && cur.manual_seq == flight.manual_seq
+            })
+    }
+
+    pub(crate) fn has_paging_key_at(&self, clock: f64) -> bool {
+        self.paging_key_clock == Some(clock)
+    }
+
+    fn resize_anchor_fresh(&self) -> bool {
+        self.resize_anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.manual_seq == self.scroll_state.get().manual_seq)
     }
 
     pub(super) fn set_jump(&mut self, id: String) {
         self.discard_passage();
         self.jump = Some(id);
         self.jump_manual_seq = self.scroll_state.get().manual_seq;
+        self.jump_in_flight = None;
+    }
+
+    pub(super) fn mark_jump_in_flight(&mut self) {
+        let cur = self.scroll_state.get();
+        self.jump_flight_seq = self.jump_flight_seq.wrapping_add(1);
+        self.jump_in_flight = Some(JumpInFlight {
+            id: self.jump_flight_seq,
+            scroll_seq: cur.seq,
+            manual_seq: cur.manual_seq,
+        });
+    }
+
+    pub(crate) fn clear_jump_in_flight(&mut self) {
+        self.jump_in_flight = None;
     }
 
     pub(crate) fn cancel_user_lookup(&mut self) {
         self.lookup = None;
     }
 
-    pub(super) fn active_jump(&self) -> Option<&str> {
+    pub(crate) fn clear_active_jump(&mut self) {
+        self.jump = None;
+        self.jump_in_flight = None;
+    }
+
+    pub(crate) fn active_jump(&self) -> Option<&str> {
         self.jump
             .as_deref()
             .filter(|_| self.jump_manual_seq == self.scroll_state.get().manual_seq)
@@ -416,7 +486,7 @@ impl Reading {
         history_bounds: [f32; 4],
         gap: bool,
     ) -> Option<Bookmark> {
-        if self.top_is_fresh() || self.resize_anchor.is_some() {
+        if self.top_is_fresh() || self.resize_anchor_fresh() {
             let bookmark = self.bookmark(gap);
             if !gap || !matches!(bookmark, Bookmark::Latest) {
                 return Some(bookmark);
@@ -506,6 +576,7 @@ impl Reading {
         self.top = None;
         self.discard_passage();
         self.jump = None;
+        self.jump_in_flight = None;
         self.top_manual_seq = self.scroll_state.get().manual_seq;
         self.min_record_revision = self.min_record_revision.max(min_revision);
         self.resize_anchor = None;
@@ -519,6 +590,7 @@ impl Reading {
         self.top = None;
         self.discard_passage();
         self.jump = None;
+        self.jump_in_flight = None;
         self.resize_anchor = None;
         self.frame_restore = None;
         self.end_wheel_gesture();
@@ -532,6 +604,7 @@ impl Reading {
         self.following = false;
         self.top = Some((message, 0.0, 0.0));
         self.jump = None;
+        self.jump_in_flight = None;
         self.top_manual_seq = self.scroll_state.get().manual_seq;
         self.resize_anchor = None;
         self.frame_restore = None;
@@ -562,13 +635,16 @@ impl Reading {
                 settling: anchor.settling,
                 observed: anchor.observed,
                 settle_seq: anchor.settle_seq,
+                manual_seq: anchor.manual_seq,
             });
         }
     }
 
     pub(crate) fn bookmark(&self, gap: bool) -> Bookmark {
         if gap || !self.following {
-            if let Some(anchor) = &self.resize_anchor {
+            if let Some(anchor) = &self.resize_anchor
+                && anchor.manual_seq == self.scroll_state.get().manual_seq
+            {
                 return Bookmark::Message {
                     id: anchor.id.clone(),
                     offset: anchor.offset,

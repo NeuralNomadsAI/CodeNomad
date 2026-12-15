@@ -19,7 +19,7 @@
 
 | インストール形態 | アプリ内更新の動作 |
 | --- | --- |
-| Windows x64（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | インストーラーの署名と、提供されている場合は SHA-256 を検証します。準備したセットアップを実行してアプリを置き換え、再起動します。 |
+| Windows x64（`CodeNomad-windows-x64-<version>-setup.exe`） | インストーラーの署名と、提供されている場合は SHA-256 を検証します。準備したセットアップを実行してアプリを置き換え、再起動します。 |
 | macOS Apple Silicon / Intel（`.app` バンドル） | 署名済み `.app.tar.gz` ペイロードをダウンロード・検証し、書き込み可能な `.app` バンドルをアトミックに置き換えて再起動します。 |
 | Linux x64 / arm64 AppImage | 内蔵の更新キーと、書き込み可能な親ディレクトリにある通常ファイルを指す `$APPIMAGE` が必要です。ファイルと親ディレクトリはどちらもシンボリックリンクにできません。更新機能が署名済みの `.AppImage` をダウンロードして検証し、アトミックに置き換えて再起動します。 |
 | Android `arm64` APK | `latest-rune.json` とその Ed25519 minisign 署名（`latest-rune.json.sig`）を検証し、**インストールして再起動** を提示します。アプリが APK をダウンロードし、署名と SHA-256 を確認して自身の上にインストールします。 |
@@ -44,6 +44,6 @@
 
 CodeNomad の更新、OpenCode CLI の更新、共有サービスの再起動、ネイティブ設定の再読み込みはそれぞれ別の操作です。設定の再読み込みは読み込まれた Location と要求に影響します。
 
-デスクトップビルドは `codenomad-rune`、ネイティブの `codenomad-rs` バックエンド、WebAssembly UI バンドルを同梱しており、Node.js や npm ランタイムの同梱もインストールも不要です。システムツール、プラットフォームの WebView（WebView2、WKWebView、または WebKitGTK）、OpenCode サービスは個別に管理されます。
+デスクトップビルドは `CodeNomad`、ネイティブの `codenomad-rs` バックエンド、WebAssembly UI バンドルを同梱しており、Node.js や npm ランタイムの同梱もインストールも不要です。システムツール、プラットフォームの WebView（WebView2、WKWebView、または WebKitGTK）、OpenCode サービスは個別に管理されます。
 
 ランタイムの選択、インストール／更新、明示的なサービス制御には **設定 → OpenCode** を使います。特に他ウィンドウ／ユーザーやミッションがデーモンを共有している場合、再起動／再読み込み前に [OpenCode のセットアップ](opencode.md)を確認してください。更新／再接続が終わったという理由だけで、不確かなプロンプトや変更操作を繰り返さないでください。

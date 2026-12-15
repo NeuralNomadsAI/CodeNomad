@@ -116,6 +116,10 @@ impl Requests {
         self.receipts.retain(|r| !r.ticket.ingress);
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.pending.is_none() && self.receipts.is_empty()
+    }
+
     pub(super) fn prune(&mut self, now: Instant) -> bool {
         let expired = self.pending.as_ref().is_some_and(|p| !p.deciding && p.ticket.until <= now);
         if expired {
@@ -288,7 +292,11 @@ async fn create(State(app): State<Shared>, Extension(channel): Extension<Channel
             Err(Refusal::Full)
         } else {
             let saved_server = headers.get("x-codenomad-device-request").is_some_and(|v| v == "saved-server");
-            d.approvals.create(&channel, device_name(agent), saved_server, Instant::now())
+            let created = d.approvals.create(&channel, device_name(agent), saved_server, Instant::now());
+            if created.is_ok() {
+                d.notify_sweep();
+            }
+            created
         }
     });
     match result {

@@ -1,3 +1,5 @@
+mod lanes_load;
+mod owner_and_move;
 mod reconnect;
 mod regression_events;
 mod routing;
@@ -53,7 +55,7 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
     let routes = Routes::default();
     let gen0 = routes.reset_locations();
     let at = |dir: &str| json!({"location":{"directory":dir}});
-    let dir = |s: &str| Some(CachedLocation::Directory(s.to_owned()));
+    let dir = |s: &str| Some(CachedLocation::Directory(Arc::from(s)));
     assert_eq!(routes.location(gen0, "session.execution.started", Some("ses_a"), &json!({})), None);
     assert_eq!(routes.location(gen0, "session.text.delta", Some("ses_a"), &at("/w")), dir("/w"));
     assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), dir("/w"));
@@ -73,7 +75,7 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
         None,
         "a move forgets the location"
     );
-    routes.learn(gen0, "ses_a", CachedLocation::Directory("/v".to_owned()));
+    routes.learn(gen0, "ses_a", CachedLocation::Directory(Arc::from("/v")));
     let learned_until = routes.locations.lock().unwrap().1.sessions["ses_a"].0;
     assert_eq!(LOCATION_TTL, Duration::from_secs(20));
     assert!(
@@ -92,14 +94,14 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
         None,
         "expired after LOCATION_TTL"
     );
-    routes.learn(gen0, "ses_a", CachedLocation::Directory("/v".to_owned()));
+    routes.learn(gen0, "ses_a", CachedLocation::Directory(Arc::from("/v")));
     assert_eq!(routes.location(gen0, "session.deleted", Some("ses_a"), &json!({})), None);
     assert!(
         !routes.locations.lock().unwrap().1.sessions.contains_key("ses_a"),
         "session.deleted immediately evicts cached location"
     );
     let gen1 = routes.reset_locations();
-    routes.learn(gen0, "ses_a", CachedLocation::Directory("/stale".to_owned()));
+    routes.learn(gen0, "ses_a", CachedLocation::Directory(Arc::from("/stale")));
     assert_eq!(
         routes.location(gen1, "session.usage.updated", Some("ses_a"), &json!({})),
         None,
@@ -111,7 +113,7 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
 fn pty_shell_and_form_locationless_events_cache_and_fallback_to_info_cwd() {
     let routes = Routes::default();
     let gen0 = routes.reset_locations();
-    let dir = |s: &str| Some(CachedLocation::Directory(s.to_owned()));
+    let dir = |s: &str| Some(CachedLocation::Directory(Arc::from(s)));
 
     // PTY created without envelope location falls back to data.info.cwd and caches for exited/deleted.
     assert_eq!(

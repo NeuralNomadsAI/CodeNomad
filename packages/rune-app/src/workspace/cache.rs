@@ -30,9 +30,7 @@ pub(crate) struct Cache {
     stream_offline: bool,
     launcher_visible: bool,
     input_scope: std::rc::Rc<()>,
-    status_permissions: Box<crate::shell::status_permissions::Permissions>,
-    status_services: Box<crate::shell::status_services::Services>,
-    status_usage: Box<crate::shell::status_usage::Panel>,
+    shell_panels: Box<dyn super::hooks::ShellTabState>,
     /// The project's panel scripts stay with it: what one project reviews or removes is never
     /// answered in another's.
     panel_scripts: Box<crate::panel_scripts::Host>,
@@ -230,7 +228,7 @@ impl Cache {
             event,
             codenomad_client::transport::WorkspaceEvent::IntegrationCatalogChanged { .. }
         ) {
-            self.status_services.event(event);
+            self.shell_panels.deliver_event(event);
             return true;
         }
         if matches!(
@@ -280,8 +278,8 @@ impl Cache {
             files.event(event.clone());
             delivered = true;
         }
-        if self.status_services.workspace_id() == Some(target) {
-            self.status_services.event(event);
+        if self.shell_panels.workspace_id() == Some(target) {
+            self.shell_panels.deliver_event(event);
             delivered = true;
         }
         if matches!(
@@ -298,7 +296,7 @@ impl Cache {
         self.is_detached()
             && (self.git.owner.is_some()
                 || self.files.is_some()
-                || self.status_services.workspace_id().is_some())
+                || self.shell_panels.workspace_id().is_some())
     }
 
     pub(super) fn collect_detached_workspace_ids(
@@ -314,7 +312,7 @@ impl Cache {
         if let Some(files) = &self.files {
             out.insert(files.workspace_id().to_owned());
         }
-        if let Some(id) = self.status_services.workspace_id() {
+        if let Some(id) = self.shell_panels.workspace_id() {
             out.insert(id.to_owned());
         }
     }
@@ -351,15 +349,16 @@ impl Cache {
                 changed = true;
             }
         }
-        if let Some(id) = self.status_services.workspace_id().map(str::to_owned)
+        if let Some(id) = self.shell_panels.workspace_id().map(str::to_owned)
             && !live.contains(id.as_str())
         {
-            self.status_services
-                .event(&codenomad_client::transport::WorkspaceEvent::Stopped {
+            self.shell_panels.deliver_event(
+                &codenomad_client::transport::WorkspaceEvent::Stopped {
                     workspace_id: id,
                     deleted: false,
                     temporary_retained: false,
-                });
+                },
+            );
             changed = true;
         }
         changed
@@ -420,12 +419,12 @@ impl Cache {
                 None => {}
             }
         }
-        if let Some(id) = self.status_services.workspace_id().map(str::to_owned) {
+        if let Some(id) = self.shell_panels.workspace_id().map(str::to_owned) {
             match live {
                 Some(live)
                     if !opened_after.contains(id.as_str()) && !live.contains(id.as_str()) =>
                 {
-                    self.status_services.event(
+                    self.shell_panels.deliver_event(
                         &codenomad_client::transport::WorkspaceEvent::Stopped {
                             workspace_id: id,
                             deleted: false,
@@ -435,11 +434,11 @@ impl Cache {
                     changed = true;
                 }
                 Some(_) => {
-                    self.status_services.online(true);
+                    self.shell_panels.set_online(true);
                     changed = true;
                 }
                 None if opened_after.contains(id.as_str()) => {
-                    self.status_services.online(true);
+                    self.shell_panels.set_online(true);
                     changed = true;
                 }
                 None => {}
@@ -461,8 +460,8 @@ impl Cache {
             files.online(online);
             changed = true;
         }
-        if self.status_services.workspace_id().is_some() {
-            self.status_services.online(online);
+        if self.shell_panels.workspace_id().is_some() {
+            self.shell_panels.set_online(online);
             changed = true;
         }
         changed
@@ -606,12 +605,7 @@ impl Cache {
         self.conversation_stream_connected = false;
         self.stream_offline = true;
         self.paging = false;
-        #[cfg(target_arch = "wasm32")]
-        self.status_permissions.online(false);
-        #[cfg(not(target_arch = "wasm32"))]
-        self.status_permissions.detach();
-        self.status_services.online(false);
-        self.status_usage.disconnect();
+        self.shell_panels.disconnect_dead_workspace(workspace_id);
         if let Some(agent) = &mut self.agent {
             agent.mark_scope_missing();
         }
@@ -629,9 +623,6 @@ impl Cache {
             && files.workspace_id() == workspace_id
         {
             files.event(stopped.clone());
-        }
-        if self.status_services.workspace_id() == Some(workspace_id) {
-            self.status_services.event(&stopped);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -664,7 +655,7 @@ impl Cache {
         Self::park(s)
     }
     pub fn take(s: &mut State) -> Self {
-        s.status_services.cancel_mcp_oauth();
+        super::hooks::prepare_take_shell_panels(s);
         s.panel_scripts.forget_pending();
         s.panel_scripts.close_detached();
         Self::park(s)
@@ -697,9 +688,7 @@ impl Cache {
             stream_offline: std::mem::take(&mut s.stream_offline),
             launcher_visible: s.screen.is_launcher(),
             input_scope: s.input_scope.clone(),
-            status_permissions: std::mem::take(&mut s.status_permissions),
-            status_services: std::mem::take(&mut s.status_services),
-            status_usage: std::mem::take(&mut s.status_usage),
+            shell_panels: super::hooks::park_shell_panels(s),
             panel_scripts: std::mem::take(&mut s.panel_scripts),
         }
     }
@@ -733,9 +722,7 @@ impl Cache {
             s.screen.show_chat();
         }
         s.input_scope = self.input_scope;
-        s.status_permissions = self.status_permissions;
-        s.status_services = self.status_services;
-        s.status_usage = self.status_usage;
+        self.shell_panels.apply(s);
         s.panel_scripts = self.panel_scripts;
     }
 }

@@ -2,8 +2,8 @@ use super::{
     Backend, Instant, Launcher, Reply, Session, Sessions, State, TextEdit, Tx, bounded,
     selection::{
         ColdHistory, ColdSelection, FastTailPrefetch, MissionNavigation, PendingSelection,
-        PlacementProof, WindowPrefetch, cancel_pending_selection_for_active, cold_from_proof,
-        pending_warm_preview, placement_fence,
+        PlacementProof, WindowPrefetch, cancel_pending_selection_for_active,
+        clear_pending_warm_preview, cold_from_proof, pending_warm_preview, placement_fence,
     },
 };
 use crate::{Phase, catalog::SessionMissing};
@@ -1276,12 +1276,9 @@ fn bind_at(
         l.visits
             .record(&b.session, visit, l.listed_sessions.contains(&b.session));
         let mut sessions_changed = false;
-        if let Some(row) = l.sessions.iter_mut().find(|row| row.id == b.session) {
-            if row.title != title {
-                row.title.clone_from(&title);
-                sessions_changed = true;
-            }
-        } else if let Some(row) = l.linked.rows.iter_mut().find(|row| row.id == b.session) {
+        let found = l.sessions.iter_mut().find(|row| row.id == b.session);
+        let found = found.or_else(|| l.linked.rows.iter_mut().find(|row| row.id == b.session));
+        if let Some(row) = found {
             if row.title != title {
                 row.title.clone_from(&title);
                 sessions_changed = true;
@@ -1309,6 +1306,7 @@ fn bind_at(
     {
         s.saved_form_drafts.save(out_base, out_ws, out_ses, agent);
     }
+    crate::composer::recall::restore(s);
     let picker = same_checkout.then(|| std::mem::take(&mut s.composer.picker));
     if !same_session {
         crate::chat::session_cache::remember(s);

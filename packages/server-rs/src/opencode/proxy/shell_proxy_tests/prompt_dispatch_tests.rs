@@ -830,3 +830,131 @@ async fn overlapped_environment_snapshot_preserves_admission_error_priority_and_
     assert_eq!(body["error"], "session_environment_failed");
     assert!(h.calls().is_empty(), "corrupt config must refuse before PUT /environment or POST /prompt");
 }
+
+#[tokio::test]
+async fn warm_subfolder_prompt_avoids_root_rev_parse_forwards_raw_json_and_fences_moves() {
+    use crate::worktrees::fence_test_trace::{REQUEST, Trace};
+    use axum::{Json, Router, extract::Request, routing::any};
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-subfolder-raw-move").await;
+    let trace = Trace::default();
+    let rev_parses = |label: &str| {
+        trace.lock().unwrap().iter().filter(|line| line.as_str() == format!("{label} git command rev-parse")).count()
+    };
+
+    // 1. First prompt on subfolder session warms HTTP inventory; second warm prompt skips
+    //    both `exact_root_supported` and `capture_directory_in -> root_only` `git rev-parse`.
+    let raw_body = br#"{ "z_extra": 1,  "text": "raw-bytes" }"#;
+    let sub_path = "/api/session/ses_shell_sub/prompt";
+    let res1 = REQUEST
+        .scope(
+            ("sub-1", trace.clone()),
+            proxy::relay(
+                State(h.app.clone()),
+                h.post_req(sub_path, None, Some("application/json"), Some(raw_body.to_vec()), None),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res1.status(), Status::OK);
+
+    h.clear_calls();
+    h.native.location_reads.store(0, Relaxed);
+    let res2 = REQUEST
+        .scope(
+            ("sub-2", trace.clone()),
+            proxy::relay(
+                State(h.app.clone()),
+                h.post_req(sub_path, None, Some("application/json"), Some(raw_body.to_vec()), None),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res2.status(), Status::OK);
+    assert_eq!(rev_parses("sub-2"), 0, "warm subfolder prompt must not spawn git rev-parse");
+    assert_eq!(h.native.location_reads.load(Relaxed), 0, "warm subfolder prompt must not call /api/location");
+    let calls = h.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].path, "/api/session/ses_shell_sub/environment");
+    assert_eq!(calls[1].path, sub_path);
+    assert_eq!(calls[1].content_type.as_deref(), Some("application/json"));
+    assert_eq!(calls[1].body.as_slice(), raw_body.as_slice(), "unchanged prompt body forwards validated raw JSON bytes");
+
+    // 2. Prompt with a `location.directory` alias still translates and re-serializes the body.
+    h.clear_calls();
+    let alias = if cfg!(windows) {
+        let dir = h.root_sub.to_str().unwrap();
+        format!("{}{}", dir[..1].to_ascii_lowercase(), dir[1..].replace('\\', "/"))
+    } else {
+        format!("{}/", h.root_sub.display())
+    };
+    let aliased_body = serde_json::to_vec(&json!({"text": "aliased", "location": {"directory": alias}})).unwrap();
+    let res3 = proxy::relay(
+        State(h.app.clone()),
+        h.post_req(sub_path, None, Some("application/json"), Some(aliased_body), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res3.status(), Status::OK);
+    let forwarded: Value = serde_json::from_slice(&h.calls()[1].body).unwrap();
+    assert_eq!(forwarded["location"]["directory"], h.root_sub.to_str().unwrap());
+
+    // 3. A concurrent move to a foreign directory while PUT /environment is in flight is refused
+    //    before POST /prompt with `x-codenomad-before-dispatch: 1` and zero prompt dispatches.
+    let moved = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let router = Router::new().fallback(any({
+        let native = h.native.clone();
+        let moved = moved.clone();
+        let entered = entered.clone();
+        let release = release.clone();
+        move |request: Request| {
+            let (native, moved, entered, release) = (native.clone(), moved.clone(), entered.clone(), release.clone());
+            async move {
+                let path = request.uri().path().to_owned();
+                if request.method() == Method::GET && path == "/api/session/ses_shell_owned" {
+                    let dir = if moved.load(Relaxed) { &native.foreign } else { &native.root };
+                    return Json(json!({"data": {
+                        "id": "ses_shell_owned",
+                        "projectID": "project_shell_proxy",
+                        "location": {"directory": dir},
+                        "model": {"providerID": "openai", "id": "gpt-5"},
+                        "title": "ses_shell_owned",
+                        "time": {"created": 1, "busy": 2}
+                    }}))
+                    .into_response();
+                }
+                if request.method() == Method::PUT && path == "/api/session/ses_shell_owned/environment" {
+                    entered.notify_one();
+                    release.notified().await;
+                }
+                super::fake_native(State(native), request).await
+            }
+        }
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    h.clear_calls();
+    let app = h.app.clone();
+    let req = h.post_req(
+        "/api/session/ses_shell_owned/prompt",
+        None,
+        Some("application/json"),
+        Some(br#"{"text":"move-race"}"#.to_vec()),
+        None,
+    );
+    let pending = tokio::spawn(async move { proxy::relay(State(app), req).await });
+    tokio::time::timeout(Duration::from_secs(12), entered.notified()).await.unwrap();
+    moved.store(true, Relaxed);
+    release.notify_one();
+    let response = pending.await.unwrap().unwrap();
+    assert_eq!(response.status(), Status::FORBIDDEN);
+    assert_eq!(response.headers().get("x-codenomad-before-dispatch").and_then(|v| v.to_str().ok()), Some("1"));
+    assert_eq!(h.calls().len(), 1, "only PUT /environment ran; POST /prompt must never dispatch");
+    assert_eq!(h.calls()[0].path, "/api/session/ses_shell_owned/environment");
+    server.abort();
+}

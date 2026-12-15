@@ -7,10 +7,10 @@
 macOS может заблокировать первый запуск загруженной сборки на карантине, например без нотариального заверения Apple. Прежде чем разрешать запуск, сверьтесь с официальным выпуском.
 
 1. Проверьте источник загрузки и путь установленного приложения.
-2. Если приложение установлено по пути `/Applications/CodeNomad Rune.app`, удалите его атрибут карантина:
+2. Если приложение установлено по пути `/Applications/CodeNomad.app`, удалите его атрибут карантина:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. Запустите снова. При сообщении **Not Opened** можно вместо этого после заблокированного запуска выбрать **Open Anyway** для CodeNomad в **System Settings → Privacy & Security** и подтвердить паролем администратора.
@@ -22,13 +22,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 Если AppImage не монтируется из-за отсутствия FUSE, используйте режим распаковки и запуска (на системах ARM64 подставьте `arm64`); см. [установку в Linux](install.md#linux-install):
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Если окно Linux не открывается или остаётся пустым, проверьте драйверы графики. В Debian или Ubuntu установите загрузчик Vulkan и подходящие драйверы Mesa (`libvulkan1`, `mesa-vulkan-drivers`). Для диагностики запуска GPU включите в Rune режим с приоритетом CPU:
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Подходящие непрозрачные окна рисуются на CPU, пока кадру не потребуется функция GPU. Прозрачные окна по-прежнему могут использовать GPU. Если локальный `codenomad-rs` не запускается, запустите AppImage из терминала, прочтите ошибки и проверьте архитектуру и версию glibc.

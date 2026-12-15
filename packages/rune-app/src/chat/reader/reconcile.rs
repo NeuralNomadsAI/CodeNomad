@@ -378,6 +378,8 @@ pub(crate) fn preserve_anchor_on_displacement(
     next: &[crate::history::Row],
 ) {
     if previous.is_empty()
+        || s.transcript_display.timeline.has_pending_jump()
+        || s.transcript_display.reading().has_pending_user_jump()
         || s.reader
             .as_ref()
             .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())
@@ -418,6 +420,8 @@ pub(crate) fn preserve_anchor_on_inbox_change(
     next: &[codenomad_client::inbox::QueuedPrompt],
 ) {
     if s.history_detached
+        || s.transcript_display.timeline.has_pending_jump()
+        || s.transcript_display.reading().has_pending_user_jump()
         || s.reader
             .as_ref()
             .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())
@@ -441,9 +445,11 @@ pub(crate) fn preserve_anchor_on_inbox_change(
 }
 
 pub(crate) fn preserve_anchor_in_place(s: &mut State) {
-    if s.reader
-        .as_ref()
-        .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())
+    if s.transcript_display.timeline.has_pending_jump()
+        || s.transcript_display.reading().has_pending_user_jump()
+        || s.reader
+            .as_ref()
+            .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())
     {
         return;
     }

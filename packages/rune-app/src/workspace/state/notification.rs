@@ -1,8 +1,30 @@
 use super::{Backend, Entry, State, Tab};
-use crate::shell::notifications::Target;
 use codenomad_client::settings::servers::{display_name, same_destination};
 use codenomad_client::{Receiver, bounded};
 use rune::Tx;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NotificationTarget {
+    pub tab: Option<String>,
+    pub backend_url: String,
+    pub server: Option<String>,
+    pub occurrence: u64,
+    pub workspace: String,
+    pub session: String,
+}
+
+impl NotificationTarget {
+    pub(crate) fn same_event_scope(&self, other: &Self) -> bool {
+        self.session == other.session
+            && match (&self.server, &other.server) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => self.backend_url == other.backend_url,
+                _ => false,
+            }
+    }
+}
+
+type Target = NotificationTarget;
 
 pub(crate) fn notification_target(s: &State) -> Option<(Target, String)> {
     if let Some(ui) = &s.workspace {

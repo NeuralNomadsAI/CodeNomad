@@ -79,7 +79,7 @@ check_android_progression() {
   codes=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq -r \
     --argjson release "$RELEASE_ID" --arg apk "$APK_NAME" '
       [ .[][] | . as $r | .assets[]
-        | select(.state == "uploaded" and (.name | startswith("CodeNomad-Rune-android-arm64-")))
+        | select(.state == "uploaded" and ((.name | startswith("CodeNomad-android-arm64-")) or (.name | startswith("CodeNomad-Rune-android-arm64-"))))
         | {draft: $r.draft, id: $r.id, name, code: ([(.label // "") | capture(" \\(versionCode (?<code>[1-9][0-9]{0,9})\\)$").code | tonumber][0] // 0)} ]
       | (map(select(.draft and .id == $release))) as $draft_all
       | (map(select(.draft and .id == $release and .name == $apk))) as $matching

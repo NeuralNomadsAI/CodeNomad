@@ -47,9 +47,9 @@ impl Backend {
                     && !restarted
                     && status == StatusCode::SERVICE_UNAVAILABLE
                     && body["code"] == "calendar-unavailable";
-                settle_calendar(status, body)?;
+                let outcome = settle_calendar(status, body)?;
                 if !restart {
-                    return Ok(CalendarOutcome::Unavailable);
+                    return Ok(outcome);
                 }
                 rows.clear();
                 previous = None;

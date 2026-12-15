@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn wizard_pages_use_explicit_english_cancel_and_close_buttons_with_idcancel() {
         let product = Product::release("1.2.0");
-        let root = std::path::Path::new(r"C:\Users\Test\AppData\Local\Programs\CodeNomad Rune");
+        let root = std::path::Path::new(r"C:\Users\Test\AppData\Local\Programs\CodeNomad");
         let mut pages = initial_pages(&product, root);
         pages.push((Stage::Failed, failed_page(&product, "boom")));
 

@@ -21,7 +21,7 @@
 
 ## Аргументы запуска настольного приложения {#desktop-cli}
 
-Укажите эти аргументы после исполняемого файла настольного приложения (`codenomad-rune`), в терминале или в поле **Объект** ярлыка Windows. Замените примеры путей на пути к вашему файлу.
+Укажите эти аргументы после исполняемого файла настольного приложения (`CodeNomad`), в терминале или в поле **Объект** ярлыка Windows. Замените примеры путей на пути к вашему файлу.
 
 | Аргумент | Действие |
 | --- | --- |
@@ -31,10 +31,10 @@
 В **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-В поле **Объект** ярлыка Windows укажите `"C:\path\to\codenomad-rune.exe" --new-window` (`&` относится к PowerShell). В Linux используйте исполняемый файл AppImage, например `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
+В поле **Объект** ярлыка Windows укажите `"C:\path\to\CodeNomad.exe" --new-window` (`&` относится к PowerShell). В Linux используйте исполняемый файл AppImage, например `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
 Чтобы подключиться к другому серверу CodeNomad или открыть локальные и удалённые проекты во вкладках, используйте **Обзор** в пустой вкладке или **Настройки → Серверы**; см. [сохранённые серверы](remote-access.md#saved-servers) и [вкладки удалённых проектов](remote-access.md#remote-project-tabs).
 

@@ -35,6 +35,7 @@ pub(super) fn spawn_active_hydration(
     let reads = s.reads.clone();
     let wake = s.wake.clone();
     let workspace_id = project.id.clone();
+    let captured = backend.clone();
     crate::platform::spawn(async move {
         let work = async {
             let _permit = reads.background(&cancelled).await?;
@@ -61,6 +62,7 @@ pub(super) fn spawn_active_hydration(
     });
     ActiveHydration {
         workspace_id,
+        backend: Some(captured),
         generation,
         started_at,
         reply,
@@ -80,6 +82,7 @@ pub(super) fn spawn_pending_hydration(
     let reads = s.reads.clone();
     let wake = s.wake.clone();
     let workspace_id = project.id.clone();
+    let captured = backend.clone();
     let scoped = Backend {
         workspace: workspace_id.clone(),
         session: String::new(),
@@ -101,6 +104,7 @@ pub(super) fn spawn_pending_hydration(
     });
     PendingHydration {
         workspace_id,
+        backend: Some(captured),
         generation,
         started_at,
         reply,
@@ -193,6 +197,7 @@ pub(super) fn spawn_owned_dirs_fetch(
     let wake = s.wake.clone();
     let workspace_id = project.id.clone();
     let project_path = project.path.clone();
+    let captured = backend.clone();
     crate::platform::spawn(async move {
         let work = async {
             let _permit = reads.background(&cancelled).await?;
@@ -220,6 +225,7 @@ pub(super) fn spawn_owned_dirs_fetch(
     });
     OwnedDirectoriesFetch {
         workspace_id,
+        backend: Some(captured),
         generation,
         reply,
         _cancel: cancel,
@@ -294,13 +300,10 @@ pub(super) fn apply_hints(
         .screen
         .launcher()
         .and_then(|l| l.catalogue_watch.as_ref().and(l.connection.as_ref()))
-        .map(|b| b.client.clone());
-    let server = source
-        .as_ref()
-        .filter(|c| !c.attestation_revoked() && !c.server_identity_mismatch())
-        .and_then(|c| c.server_identity());
-    // Resolutions can arrive after the originating tab has closed. Native request
-    // IDs identify the queue item on the attested server even without that tab.
+        .cloned();
+    let server = source.as_ref().and_then(super::authority::attested_backend);
+    // Resolutions and moves can arrive after the originating tab has closed or without
+    // reaching a parent that only inherited a subproject's pending request.
     let resolutions: Vec<_> = hints
         .iter()
         .filter_map(|hint| match &hint.kind {
@@ -309,35 +312,48 @@ pub(super) fn apply_hints(
             _ => None,
         })
         .collect();
+    let moved_sessions: Vec<(&str, u64)> = hints
+        .iter()
+        .filter_map(|hint| {
+            (matches!(hint.kind, SessionActivityKind::Moved) && !hint.session.is_empty())
+                .then_some((hint.session.as_str(), hint.observed))
+        })
+        .collect();
     for (index, entry) in ui.entries.iter_mut().enumerate() {
+        let matches_source = source
+            .as_ref()
+            .is_none_or(|conn| super::authority::entry_matches_source(entry, conn));
+        let same_server =
+            server.is_some_and(|id| super::authority::attested_server(entry) == Some(id));
+        if !matches_source {
+            if let Some(server) = server
+                && !entry.idle_markers.deferred_requests.is_empty()
+            {
+                if !resolutions.is_empty() {
+                    entry.idle_markers.prune_deferred(server, &resolutions, &[]);
+                }
+                if !moved_sessions.is_empty() {
+                    entry
+                        .idle_markers
+                        .prune_deferred_moved(server, &moved_sessions);
+                }
+            }
+            continue;
+        }
         if entry.idle_markers.watch_generation != generation || activity_overflowed {
             entry.idle_markers.watch_generation = generation;
             entry.invalidate_owned_directories();
             entry.idle_markers.schedule_reconnect_hydration();
             activity_changed = true;
         }
-        let same_server = server.is_some_and(|id| super::poll::attested_server(entry) == Some(id));
-        if let Some(server) = server
-            && !resolutions.is_empty()
-        {
-            if same_server {
-                for (form, id) in &resolutions {
-                    activity_changed |= entry.idle_markers.retire_request(*form, id);
-                }
-            } else if !entry.idle_markers.deferred_requests.is_empty() {
-                entry.idle_markers.prune_deferred(server, &resolutions, &[]);
+        if same_server {
+            for (form, id) in &resolutions {
+                activity_changed |= entry.idle_markers.retire_request(*form, id);
+            }
+            for (sid, observed) in &moved_sessions {
+                activity_changed |= entry.idle_markers.prune_moved_inherited(sid, *observed);
             }
         }
-        let accepts_requests = source.as_ref().is_none_or(|client| {
-            same_server
-                || (client.server_identity().is_none()
-                    && !client.attestation_revoked()
-                    && !client.server_identity_mismatch()
-                    && entry
-                        .binding
-                        .as_ref()
-                        .is_some_and(|b| client.same_connection(&b.client)))
-        });
         let Some(ws_id) = entry
             .project
             .as_ref()
@@ -351,19 +367,14 @@ pub(super) fn apply_hints(
         };
         let ws_id = ws_id.to_owned();
         for hint in hints.iter().filter(|h| h.workspace == ws_id) {
-            match hint.kind {
-                SessionActivityKind::FormResolved(_)
-                | SessionActivityKind::PermissionReplied(_)
-                    if same_server || !accepts_requests =>
-                {
-                    continue;
-                }
-                SessionActivityKind::FormCreated(_) | SessionActivityKind::PermissionAsked(_)
-                    if !accepts_requests =>
-                {
-                    continue;
-                }
-                _ => {}
+            if same_server
+                && matches!(
+                    hint.kind,
+                    SessionActivityKind::FormResolved(_)
+                        | SessionActivityKind::PermissionReplied(_)
+                )
+            {
+                continue;
             }
             activity_changed = true;
             if hint.session.is_empty() {
@@ -402,9 +413,10 @@ pub(super) fn apply_hints(
                         && let Some(l) = s.screen.launcher()
                         && !l.authentication_required
                         && let Some(conn) = l.connection.as_ref()
-                        && entry.binding.as_ref().is_some_and(|b| {
-                            b.base == conn.base && b.client.same_connection(&conn.client)
-                        })
+                        && entry
+                            .binding
+                            .as_ref()
+                            .is_some_and(|b| super::authority::same_backend_authority(b, conn))
                     {
                         conn.client.record_session_children(
                             &ws_id,
@@ -433,9 +445,10 @@ pub(super) fn apply_hints(
                         && let Some(l) = s.screen.launcher_mut()
                         && !l.authentication_required
                         && let Some(conn) = l.connection.as_ref()
-                        && entry.binding.as_ref().is_some_and(|b| {
-                            b.base == conn.base && b.client.same_connection(&conn.client)
-                        })
+                        && entry
+                            .binding
+                            .as_ref()
+                            .is_some_and(|b| super::authority::same_backend_authority(b, conn))
                     {
                         conn.client
                             .rename_session_node(&ws_id, &hint.session, title);
@@ -605,9 +618,10 @@ pub(super) fn apply_hints(
                 }
                 SessionActivityKind::Deleted => {
                     if let Some(source) = s.screen.launcher().and_then(|l| l.connection.clone())
-                        && entry.binding.as_ref().is_some_and(|b| {
-                            b.base == source.base && b.client.same_connection(&source.client)
-                        })
+                        && entry
+                            .binding
+                            .as_ref()
+                            .is_some_and(|b| super::authority::same_backend_authority(b, &source))
                     {
                         crate::preview::on_catalogue_session_deleted(
                             s,
@@ -616,6 +630,9 @@ pub(super) fn apply_hints(
                             &source,
                         );
                     }
+                    entry
+                        .idle_markers
+                        .publish_deleted_queues(&hint.session, hint.observed);
                     entry.idle_markers.remove(&hint.session);
                     if let Tab::Workspace(w) = &mut entry.saved
                         && w.view.seen_interruptions.remove(&hint.session).is_some()
@@ -665,7 +682,11 @@ pub(super) fn apply_hints(
                         .launcher()
                         .is_some_and(|l| l.project.as_ref().is_some_and(|p| p.id == ws_id))
                     {
-                        crate::shell::session_actions::archive_changed(s, &hint.session, archived);
+                        crate::workspace::hooks::on_session_archive_changed(
+                            s,
+                            &hint.session,
+                            archived,
+                        );
                     }
                 }
                 SessionActivityKind::Reconnect | SessionActivityKind::ActivityOverflow => {

@@ -3,7 +3,7 @@ mod batch;
 
 use super::{
     TWO_MIB, bad,
-    preview::{RawChange, Side, read_object, sides},
+    preview::{RawChange, Side, read_object, render_sides},
     repo, run, run_prefix,
 };
 use crate::{Error, Shared, fs_util};
@@ -167,31 +167,24 @@ fn apply_raw_record(
         }
     }
 }
-fn apply_stat_record(
-    map: &mut BTreeMap<String, Entry>,
-    p: &str,
-    old: Option<&str>,
-    (a, d, _): Counts,
-    staged: bool,
-    max_entries: usize,
-    truncated: &mut bool,
-) {
-    if let Some(e) = entry(map, p, max_entries, truncated) {
+fn apply_stat_record(map: &mut BTreeMap<String, Entry>, p: &str, old: Option<&str>, (a, d, _): Counts, staged: bool) {
+    if let Ok(path) = fs_util::git_relative(p)
+        && let Some(e) = map.get_mut(&path)
+        && if staged { e.staged_status.is_some() } else { e.unstaged_status.is_some() }
+    {
         if staged {
-            e.staged_additions = a;
-            e.staged_deletions = d;
+            (e.staged_additions, e.staged_deletions) = (a, d);
         } else {
-            e.unstaged_additions = a;
-            e.unstaged_deletions = d;
+            (e.unstaged_additions, e.unstaged_deletions) = (a, d);
         }
         if let Some(old) = old {
             e.original_path = fs_util::git_relative(old).ok();
         }
     }
 }
-fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
+fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool) {
     for (p, old, stat) in numstats(text) {
-        apply_stat_record(map, p, old, stat, staged, max_entries, truncated);
+        apply_stat_record(map, p, old, stat, staged);
     }
 }
 fn add_raw_only(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
@@ -210,9 +203,7 @@ fn add_raw_and_stats(
 ) {
     parse_raw_and_stats(text, |item| match item {
         RawOrStat::Raw(change) => apply_raw_record(map, change, staged, max_entries, truncated),
-        RawOrStat::Stat { path, old, counts } => {
-            apply_stat_record(map, path, old, counts, staged, max_entries, truncated);
-        }
+        RawOrStat::Stat { path, old, counts } => apply_stat_record(map, path, old, counts, staged),
     });
 }
 enum DiffSide {
@@ -231,7 +222,7 @@ impl DiffSide {
             Self::Combined(text) => add_raw_and_stats(map, &text.text, staged, max_entries, truncated),
             Self::RawAndStats { raw, stats, .. } => {
                 add_raw_only(map, raw, staged, max_entries, truncated);
-                add_stats(map, &stats.text, staged, max_entries, truncated);
+                add_stats(map, &stats.text, staged);
             }
         }
     }
@@ -567,11 +558,14 @@ pub(super) async fn status_with_limits(
 ) -> Result<Response, Error> {
     let w = repo(&app, &id, &slug).await?;
     let w_root = w.clone();
-    tokio::task::spawn_blocking(move || fs_util::root(&w_root))
-        .await
-        .map_err(|_| bad("Selected path is unavailable"))??;
+    let filter_lookup = tokio::task::spawn_blocking(move || -> Result<_, Error> {
+        fs_util::root(&w_root)?;
+        Ok(super::config_guard::lookup_or_prepare(&w_root.path))
+    })
+    .await
+    .map_err(|_| bad("Selected path is unavailable"))??;
     let p = w.path.as_path();
-    let filter_flags = super::config_guard::filter_disables(p).await?;
+    let filter_flags = super::config_guard::finish_lookup(p, filter_lookup).await?;
     let filter_flags = filter_flags.as_slice();
     let s = read_diff_side(p, filter_flags, true, max_bytes);
     let n = status_metadata(p, &["ls-files", "--others", "--exclude-standard", "-z"], max_bytes);
@@ -685,18 +679,19 @@ pub async fn diff(
     };
     let _slot = app.file_reader.acquire().await.unwrap();
     let (w_guard, p_guard, old_guard) = (w.clone(), p.clone(), old.clone());
-    let working_link = tokio::task::spawn_blocking(move || -> Result<bool, Error> {
+    let (working_link, filter_lookup) = tokio::task::spawn_blocking(move || -> Result<_, Error> {
         fs_util::root(&w_guard)?;
         crate::fs_util::links::guard(&w_guard.path, &p_guard)?;
         if let Some(old) = &old_guard {
             crate::fs_util::links::guard(&w_guard.path, old)?;
         }
-        Ok(!stage
-            && std::fs::symlink_metadata(w_guard.path.join(p_guard)).is_ok_and(|meta| meta.file_type().is_symlink()))
+        let link = !stage
+            && std::fs::symlink_metadata(w_guard.path.join(p_guard)).is_ok_and(|meta| meta.file_type().is_symlink());
+        Ok((link, super::config_guard::lookup_or_prepare(&w_guard.path)))
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
-    let filter_flags = super::config_guard::filter_disables(&w.path).await?;
+    let filter_flags = super::config_guard::finish_lookup(&w.path, filter_lookup).await?;
     let mut args = diff_args(
         &filter_flags,
         &["--raw", "--no-abbrev", "--numstat", "-z", "--relative", "--find-renames", "--find-copies"],
@@ -777,12 +772,7 @@ pub async fn diff(
         };
         tokio::try_join!(before, after)?
     };
-    let output = tokio::task::spawn_blocking(move || {
-        sides(&mut output, image, before, after);
-        output
-    })
-    .await
-    .map_err(|_| bad("Selected path is unavailable"))?;
+    let output = render_sides(output, image, before, after).await?;
     app.workspace(&id)?;
     Ok(Json(output))
 }
@@ -1076,6 +1066,15 @@ mod tests {
         assert!(!truncated_ws);
         assert_eq!(map_ws["staged.rs"].unstaged_whitespace_only, Some(false));
         assert_eq!(map_ws["dirty.rs"].unstaged_whitespace_only, Some(true));
+
+        // Truncated `--raw` with longer `--numstat` must never emit status-less phantom rows or cross-side counts.
+        let raw_trunc = DiffSide::RawAndStats {
+            raw: ":100644 100644 a b M\0staged.rs\0".into(),
+            raw_truncated: true,
+            stats: pt("2\t1\tstaged.rs\x004\t0\tphantom.rs\x003\t2\tdirty.rs\0", false),
+        };
+        let (p, t) = assemble_status(&raw_trunc, &unstaged, &pt("", false), None, 16);
+        assert!(t && !p.contains_key("phantom.rs") && p["dirty.rs"].staged_status.is_none() && p["dirty.rs"].staged_additions == 0);
     }
 
     #[test]

@@ -21,7 +21,7 @@ Los menús de la aplicación usan el idioma de la interfaz de CodeNomad en cuant
 
 ## Argumentos de inicio de escritorio {#desktop-cli}
 
-Añade estos argumentos después del ejecutable de escritorio (`codenomad-rune`), en una terminal o en el campo **Destino** de un acceso directo de Windows. Sustituye las rutas de ejemplo por la de tu ejecutable.
+Añade estos argumentos después del ejecutable de escritorio (`CodeNomad`), en una terminal o en el campo **Destino** de un acceso directo de Windows. Sustituye las rutas de ejemplo por la de tu ejecutable.
 
 | Argumento | Efecto |
 | --- | --- |
@@ -31,10 +31,10 @@ Añade estos argumentos después del ejecutable de escritorio (`codenomad-rune`)
 En **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-En el **Destino** del acceso directo de Windows, escribe `"C:\path\to\codenomad-rune.exe" --new-window` (`&` corresponde a PowerShell). En Linux usa el ejecutable AppImage, por ejemplo `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
+En el **Destino** del acceso directo de Windows, escribe `"C:\path\to\CodeNomad.exe" --new-window` (`&` corresponde a PowerShell). En Linux usa el ejecutable AppImage, por ejemplo `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
 Para conectarte a otro servidor de CodeNomad o abrir proyectos locales y remotos en pestañas, usa **Explorar** en una pestaña vacía o **Configuración → Servidores**; consulta [servidores guardados](remote-access.md#saved-servers) y [pestañas de proyectos remotos](remote-access.md#remote-project-tabs).
 

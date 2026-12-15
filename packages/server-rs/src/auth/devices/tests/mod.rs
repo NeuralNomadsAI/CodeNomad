@@ -597,3 +597,50 @@ async fn sync_from_disk_propagates_revocation_and_preview_policy_across_processe
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sweep_interval_backs_off_when_local_idle_and_accelerates_on_active_pairing() {
+    let dir = crate::shared::test_dir("rc-sweep-idle");
+    let local = Devices::open_with_policy(
+        dir.join("remote-control-devices.json"),
+        String::new(),
+        Vec::new(),
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(!local.needs_fast_sweep());
+    assert!(!local.has_remote_surface());
+    assert_eq!(
+        storage::sweep_interval(local.needs_fast_sweep(), local.has_remote_surface()),
+        Duration::from_secs(5),
+        "idle local-only registry must not wake every 250 ms"
+    );
+
+    let origin = "https://phone.example.test".to_owned();
+    let mut remote = Devices::open_with_policy(
+        dir.join("remote-control-devices.json"),
+        origin.clone(),
+        vec![origin.clone()],
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(!remote.needs_fast_sweep());
+    assert!(remote.has_remote_surface());
+    assert_eq!(
+        storage::sweep_interval(remote.needs_fast_sweep(), remote.has_remote_surface()),
+        Duration::from_secs(1),
+        "remote-capable idle registry keeps 1 s cross-process sync without 250 ms polling"
+    );
+
+    remote.issue_with_base(Some(origin.clone()), &origin).unwrap();
+    assert!(remote.needs_fast_sweep());
+    assert_eq!(
+        storage::sweep_interval(remote.needs_fast_sweep(), remote.has_remote_surface()),
+        Duration::from_millis(250),
+        "active pairing immediately restores 250 ms expiry cadence"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

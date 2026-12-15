@@ -21,7 +21,7 @@ Windows と Linux では、メニューを開いたまま別のメニュー名�
 
 ## デスクトップの起動引数 {#desktop-cli}
 
-ターミナル、または Windows ショートカットの **リンク先** で、デスクトップ実行ファイル（`codenomad-rune`）の後に引数を指定します。例の実行ファイルパスは自分の環境に置き換えてください。
+ターミナル、または Windows ショートカットの **リンク先** で、デスクトップ実行ファイル（`CodeNomad`）の後に引数を指定します。例の実行ファイルパスは自分の環境に置き換えてください。
 
 | 引数 | 動作 |
 | --- | --- |
@@ -31,10 +31,10 @@ Windows と Linux では、メニューを開いたまま別のメニュー名�
 **PowerShell** では次のように実行します。
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-Windows ショートカットの **リンク先** には `"C:\path\to\codenomad-rune.exe" --new-window` と記載します（`&` は PowerShell 用です）。Linux では AppImage 実行ファイルを使います（例：`./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`）。
+Windows ショートカットの **リンク先** には `"C:\path\to\CodeNomad.exe" --new-window` と記載します（`&` は PowerShell 用です）。Linux では AppImage 実行ファイルを使います（例：`./CodeNomad-linux-x64-<version>.AppImage --new-window`）。
 
 別の CodeNomad サーバーに接続したり、ローカルおよびリモートのプロジェクトをタブで開いたりするには、空のタブの **参照** または **設定 → サーバー** を使います。[保存済みサーバー](remote-access.md#saved-servers)と[リモートプロジェクトタブ](remote-access.md#remote-project-tabs)を参照してください。
 

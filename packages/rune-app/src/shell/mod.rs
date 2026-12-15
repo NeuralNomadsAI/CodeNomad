@@ -28,9 +28,12 @@ pub(crate) mod status_permissions;
 pub(crate) mod status_services;
 pub(crate) mod status_usage;
 pub(crate) mod tab_rename;
+pub(crate) mod tab_strip;
 pub(crate) mod temporary;
 #[cfg(target_arch = "wasm32")]
 mod web_orientation;
+mod workspace_hooks;
+pub(crate) use workspace_hooks::workspace_hooks;
 pub(crate) mod workspace_open;
 pub(crate) mod worktree_dialogs;
 
@@ -117,7 +120,7 @@ pub fn view(
     }
     if let Some(ui) = &s.workspace {
         root = root.child(
-            workspace::strip(s, touch, skip_tab).on_background_press(Panels::dismiss_outside),
+            tab_strip::strip(s, touch, skip_tab).on_background_press(Panels::dismiss_outside),
         );
         let primary = workspace::status(s);
         let secondary = workspace::file_draft_status(s).filter(|&draft| primary != Some(draft));

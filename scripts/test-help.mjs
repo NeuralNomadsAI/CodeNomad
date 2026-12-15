@@ -504,7 +504,7 @@ test("directive and release-link problems are fatal: unknown, misplaced, duplica
 test("release data is revalidated: exact repository download URLs, positive sizes, valid tag and UTC date", async (ctx) => {
   const { source, output } = await fixture(ctx)
   const base = "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/"
-  const name = "CodeNomad-Rune-windows-x64-1.2.1-setup.exe"
+  const name = "CodeNomad-windows-x64-1.2.1-setup.exe"
   const changed = (change) => { const value = structuredClone(releaseFixture); change(value.assets["rune-windows-x64"], value); return value }
   const invalid = [
     {}, [], "rune-v1.2.1",
@@ -520,7 +520,7 @@ test("release data is revalidated: exact repository download URLs, positive size
       `${base}${name}?download=1`, `${base}${name}#asset`, ` ${base}${name}`,
       `${base}../v0.9.0/${name}`, `${base}..%2Fv0.9.0%2F${name}`, `${base}%43odeNomad-Rune-windows-x64-1.2.1-setup.exe`,
       `https://github.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.2/${name}`,
-      `${base}CodeNomad-Rune-windows-x64-1.2.2-setup.exe`, `${base}${name}.sig`, `${base}CodeNomad-Server-windows-x64-1.2.1.zip`,
+      `${base}CodeNomad-windows-x64-1.2.2-setup.exe`, `${base}${name}.sig`, `${base}CodeNomad-Server-windows-x64-1.2.1.zip`,
       `https://objects.githubusercontent.com/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.2.1/${name}`,
       "javascript:alert(1)", 42,
     ].map((url) => changed((asset) => { asset.url = url })),
@@ -733,7 +733,7 @@ test("the release resolver picks the newest complete stable v* or rune-v* releas
 })
 
 test("the release resolver falls back past an incomplete newest release and reports what it lacks", () => {
-  const runeName = "CodeNomad-Rune-android-arm64-1.2.2.apk"
+  const runeName = "CodeNomad-android-arm64-1.2.2.apk"
   for (const change of [
     (release) => { release.assets = release.assets.filter((asset) => asset.name !== runeName) },
     (release, asset) => { asset(runeName).state = "starter" },
@@ -749,7 +749,7 @@ test("the release resolver falls back past an incomplete newest release and repo
 })
 
 test("the release resolver rejects malformed listings, duplicates and unexpected asset URLs", () => {
-  const runeName = "CodeNomad-Rune-windows-x64-1.2.2-setup.exe"
+  const runeName = "CodeNomad-windows-x64-1.2.2-setup.exe"
   const cases = [
     {}, null, "[]",
     [null], [{ ...stableRune121, tag_name: undefined }], [{ ...stableRune121, draft: "false" }], [{ ...stableRune121, prerelease: null }], [{ ...stableRune121, assets: null }],
@@ -827,7 +827,7 @@ test("the resolver CLI runs only in CI with a token, writes validated release da
   assert.deepEqual(written, releaseFixture)
   validateRelease(written, await readDownloads())
   assert.deepEqual(logs.filter((line) => line.startsWith("::")), [
-    "::notice title=Help release::Download links use rune-v1.2.1: newer stable release rune-v1.2.2 is missing CodeNomad-Rune-android-arm64-1.2.2.apk",
+    "::notice title=Help release::Download links use rune-v1.2.1: newer stable release rune-v1.2.2 is missing CodeNomad-android-arm64-1.2.2.apk",
   ])
   const { source, output: site } = await releaseFixturePages(ctx)
   assert.deepEqual((await buildHelp({ content: source, output: site, release: written })).problems, [], "the builder accepts resolved data")

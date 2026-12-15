@@ -172,6 +172,7 @@ pub struct Devices {
     persist_gate: Arc<tokio::sync::Mutex<()>>,
     preview_flush_gate: Arc<tokio::sync::Mutex<()>>,
     invitation_lookups: Arc<Semaphore>,
+    sweep_wake: Arc<tokio::sync::Notify>,
 }
 fn entropy<const N: usize>() -> Result<[u8; N], Fail> {
     let mut b = [0; N];
@@ -375,7 +376,32 @@ impl Devices {
             persist_gate: Arc::new(tokio::sync::Mutex::new(())),
             preview_flush_gate: Arc::new(tokio::sync::Mutex::new(())),
             invitation_lookups: Arc::new(Semaphore::new(INVITATION_LOOKUP_LIMIT)),
+            sweep_wake: Arc::new(tokio::sync::Notify::new()),
         }
+    }
+    pub(super) fn sweep_wake(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.sweep_wake)
+    }
+    pub(super) fn notify_sweep(&self) {
+        self.sweep_wake.notify_one();
+    }
+    pub(super) fn needs_fast_sweep(&self) -> bool {
+        self.pairing.is_some()
+            || !self.approvals.is_empty()
+            || !self.pending_preview_revocations.is_empty()
+            || self.has_pending_revoke_all_previews()
+            || !self.doc.devices.is_empty()
+            || !self.tokens.is_empty()
+    }
+    pub(super) fn has_pending_preview_revocations(&self) -> bool {
+        self.has_pending_revoke_all_previews() || !self.pending_preview_revocations.is_empty()
+    }
+    pub(super) fn has_remote_surface(&self) -> bool {
+        !self.origin.is_empty()
+            || !self.origins.is_empty()
+            || self.ingress
+            || self.persisted
+            || !self.doc.devices.is_empty()
     }
     fn valid_doc(doc: &Document) -> bool {
         doc.version == 1
@@ -472,6 +498,9 @@ impl Devices {
         }
         if force_revoke_all_previews || (prev_previews_allowed && !self.previews_allowed()) {
             self.request_revoke_all_previews();
+        }
+        if self.needs_fast_sweep() {
+            self.notify_sweep();
         }
     }
     fn apply_disk_sync(&mut self, doc: Document, digest: Option<[u8; 32]>, persisted: bool) {
@@ -605,6 +634,7 @@ impl Devices {
         let id = Uuid::new_v4();
         self.pairing =
             Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id: Some(id) });
+        self.notify_sweep();
         let mut reply = pairing_link(base, &fragment, expires_at);
         reply["id"] = json!(id);
         Ok(reply)

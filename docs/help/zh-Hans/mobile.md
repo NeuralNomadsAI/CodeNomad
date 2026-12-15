@@ -12,7 +12,7 @@
 
 ## iPhone 和 iPad 应用 {#ios-app}
 
-1. 在 CodeNomad Rune 的发布页面下载未签名的 `CodeNomad-Rune-ios-<version>-unsigned.ipa`。
+1. 在 CodeNomad 的发布页面下载未签名的 `CodeNomad-ios-<version>-unsigned.ipa`。
 2. 使用 Sideloadly 等侧载工具安装,该工具会用你的 Apple 帐户签名。使用免费帐户时,每 7 天需要重新签名并安装;新版本也以同样方式安装。 在 iOS 16 及更高版本上,首次打开前请先开启[开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)。
 3. 首次启动时，将主机提供的配对链接粘贴到 **服务器地址或链接**，然后轻点 **连接**。
 

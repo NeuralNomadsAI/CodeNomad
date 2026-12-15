@@ -7,10 +7,10 @@
 macOS עשויה לחסום הפעלה ראשונה של גרסה בהסגר, למשל ללא אישור נוטריון של Apple. אמתו את הארכיון מול הגרסה הרשמית לפני אישור ההפעלה.
 
 1. בדקו את מקור ההורדה ואת נתיב היישום המותקן.
-2. אם היישום מותקן ב־`/Applications/CodeNomad Rune.app`, הסירו את מאפיין ההסגר שלו:
+2. אם היישום מותקן ב־`/Applications/CodeNomad.app`, הסירו את מאפיין ההסגר שלו:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. הפעילו שוב. עבור ההודעה **Not Opened** אפשר במקום זאת, לאחר ההפעלה החסומה, לבחור **Open Anyway** עבור CodeNomad ב־**System Settings → Privacy & Security** ולאשר בסיסמת מנהל המערכת.
@@ -22,13 +22,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 אם לא ניתן לעגן את קובץ ה־AppImage משום ש־FUSE אינו זמין, השתמשו במצב החילוץ וההרצה (החליפו ל־`arm64` במארחי ARM64); ראו [התקנה ב־Linux](install.md#linux-install):
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 אם חלון Linux לא נפתח או נשאר ריק, בדקו את מנהלי ההתקן הגרפיים. ב־Debian או Ubuntu התקינו את טוען Vulkan ואת מנהלי Mesa המתאימים (`libvulkan1`, ‏`mesa-vulkan-drivers`). לאבחון הפעלת ה־GPU, הפעילו את Rune במצב שמעדיף להתחיל ב־CPU:
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 חלונות אטומים מתאימים משתמשים ב־CPU עד שמסגרת דורשת תכונה של GPU. חלונות שקופים עדיין עשויים להשתמש ב־GPU. אם `codenomad-rs` המקומי לא עולה, הפעילו את ה־AppImage במסוף כדי לראות שגיאות הפעלה ולבדוק ארכיטקטורה וגרסת glibc.

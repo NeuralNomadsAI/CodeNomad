@@ -230,7 +230,7 @@ fn project_tab_displays_idle_status_for_subagent_and_expires_after_five_seconds_
 
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );
@@ -492,7 +492,7 @@ fn active_streaming_session_preserves_retrying_and_wake_lock_ignores_external_in
 
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );

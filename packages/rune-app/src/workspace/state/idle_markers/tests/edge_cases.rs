@@ -67,6 +67,7 @@ fn intermediate_continuation_cap_overflow_preserves_omitted_working_markers() {
     .unwrap();
     ui.entries[0].idle_markers.active_hydration = Some(ActiveHydration {
         workspace_id: "ws1".into(),
+        backend: None,
         generation: ui.entries[0].idle_markers.watch_generation,
         started_at,
         reply: rx1,
@@ -76,7 +77,7 @@ fn intermediate_continuation_cap_overflow_preserves_omitted_working_markers() {
     state.workspace = Some(ui);
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );
@@ -108,6 +109,7 @@ fn intermediate_continuation_cap_overflow_preserves_omitted_working_markers() {
         .unwrap();
         ws.entries[0].idle_markers.active_hydration = Some(ActiveHydration {
             workspace_id: "ws1".into(),
+            backend: None,
             generation: ws.entries[0].idle_markers.watch_generation,
             started_at,
             reply: rx2,
@@ -393,6 +395,7 @@ fn move_during_inflight_active_hydration_cancels_stale_read_and_refreshes() {
         .unwrap();
     ui.entries[0].idle_markers.active_hydration = Some(ActiveHydration {
         workspace_id: "ws1".into(),
+        backend: None,
         generation,
         started_at: started_before,
         reply: stale_rx,
@@ -410,7 +413,7 @@ fn move_during_inflight_active_hydration_cancels_stale_read_and_refreshes() {
     state.workspace = Some(ui);
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );
@@ -440,6 +443,7 @@ fn move_during_inflight_active_hydration_cancels_stale_read_and_refreshes() {
             .unwrap();
         ws.entries[0].idle_markers.active_hydration = Some(ActiveHydration {
             workspace_id: "ws1".into(),
+            backend: None,
             generation,
             started_at: started_after,
             reply: fresh_rx,
@@ -507,6 +511,7 @@ fn continuation_retains_cursor_on_transient_failure_and_resets_on_cursor_rejecte
         .unwrap();
     ui.entries[0].idle_markers.active_hydration = Some(ActiveHydration {
         workspace_id: "ws1".into(),
+        backend: None,
         generation,
         started_at: 10,
         reply: rx1,
@@ -516,7 +521,7 @@ fn continuation_retains_cursor_on_transient_failure_and_resets_on_cursor_rejecte
     state.workspace = Some(ui);
     let mut rt = rune::Runtime::new(
         state,
-        |s, cx| crate::workspace::strip(s, cx.touch_controls(), false),
+        |s, cx| crate::shell::tab_strip::strip(s, cx.touch_controls(), false),
         (800.0, 80.0),
         rune::Env::new(false, 1.0),
     );
@@ -539,6 +544,7 @@ fn continuation_retains_cursor_on_transient_failure_and_resets_on_cursor_rejecte
         tx2.try_send(ActiveHydrationReply::CursorRejected).unwrap();
         ws.entries[0].idle_markers.active_hydration = Some(ActiveHydration {
             workspace_id: "ws1".into(),
+            backend: None,
             generation,
             started_at: 10,
             reply: rx2,

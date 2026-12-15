@@ -10,11 +10,11 @@
 
 | प्लेटफर्म | प्याकेज | आर्किटेक्चर | प्लेटफर्म टिप्पणी |
 | --- | --- | --- | --- |
-| Windows | इन्स्टलर (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 वा पछिको; एम्बेडेड पूर्वावलोकनले WebView2 प्रयोग गर्छ। |
-| macOS | अर्काइभ (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड पूर्वावलोकनले WKWebView प्रयोग गर्छ (macOS 14+ मा प्रति-प्रोफाइल स्टोर)। |
-| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) र Ubuntu 24.04 (`arm64`, glibc 2.39+) मा build गरिएको; Vulkan/OpenGL ड्राइभर र एम्बेडेड पूर्वावलोकनका लागि WebKitGTK 4.1 चाहिन्छ। |
-| Android | हस्ताक्षरित APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) वा पछिको; चलिरहेको CodeNomad होस्टसँग जोडिने रिमोट क्लाइन्ट ([मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्)। |
-| iPhone, iPad | हस्ताक्षर नगरिएको एप (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 वा पछिको; तपाईंको Apple खाताले हस्ताक्षर गर्ने साइडलोडिङ उपकरणबाट स्थापना हुन्छ; रिमोट क्लाइन्ट ([मोबाइल पहुँच](mobile.md#ios-app) हेर्नुहोस्)। |
+| Windows | इन्स्टलर (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 वा पछिको; एम्बेडेड पूर्वावलोकनले WebView2 प्रयोग गर्छ। |
+| macOS | अर्काइभ (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad.app` निकाल्छ; एम्बेडेड पूर्वावलोकनले WKWebView प्रयोग गर्छ (macOS 14+ मा प्रति-प्रोफाइल स्टोर)। |
+| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) र Ubuntu 24.04 (`arm64`, glibc 2.39+) मा build गरिएको; Vulkan/OpenGL ड्राइभर र एम्बेडेड पूर्वावलोकनका लागि WebKitGTK 4.1 चाहिन्छ। |
+| Android | हस्ताक्षरित APK (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) वा पछिको; चलिरहेको CodeNomad होस्टसँग जोडिने रिमोट क्लाइन्ट ([मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्)। |
+| iPhone, iPad | हस्ताक्षर नगरिएको एप (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 वा पछिको; तपाईंको Apple खाताले हस्ताक्षर गर्ने साइडलोडिङ उपकरणबाट स्थापना हुन्छ; रिमोट क्लाइन्ट ([मोबाइल पहुँच](mobile.md#ios-app) हेर्नुहोस्)। |
 
 डेस्कटप रिलिजमा नेटिभ डेस्कटप एप, नेटिभ `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल समावेश हुन्छन्, त्यसैले तिनलाई चलाउन Node.js वा npm स्थापना चाहिँदैन। Git समावेश छैन। एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन Windows, macOS र Linux डेस्कटपमा समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit पूर्वावलोकन प्रयोग गर्छन्. Linux मा एम्बेडेड पूर्वावलोकनका लागि X11 सञ्झ्याल चाहिन्छ; नेटिभ Wayland सञ्झ्याल समर्थित छैनन्। [ब्राउजर पूर्वावलोकन](browser-sidecars.md#signins-automation) हेर्नुहोस्।
 
@@ -25,14 +25,14 @@
 डाउनलोड गरिएको AppImage भएको फोल्डरबाट यसको वास्तविक आर्किटेक्चर (`x64` वा `arm64`) र संस्करण राख्नुहोस्:
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 FUSE उपलब्ध नभए AppImage को extraction-and-run मोड प्रयोग गर्नुहोस्:
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Linux ग्राफिक्स ड्राइभर वा FUSE सुरुवात समस्याका लागि [Linux graphics र FUSE](troubleshooting.md#linux-graphics) हेर्नुहोस्।
@@ -65,3 +65,7 @@ CodeNomad ले `PATH` का अनुकूल executable प्राथम�
 होस्टमा Git र OpenCode स्थापना गरी `codenomad-rs` बाइनरी र त्यसको `public/` WebAssembly UI बन्डलका [सर्भर सुरु गर्ने निर्देशन](server.md) पछ्याउनुहोस्। होस्टमा देखाइएको लुपब्याक HTTP URL प्रयोग गर्नुहोस्, र अर्को उपकरणमा टनेल वा प्रत्यक्ष HTTPS को जोडी लिङ्क प्रयोग गर्नुहोस्। प्रयोग गर्दा सर्भर चलिरहनुपर्छ।
 
 पोर्ट, binding र TLS का लागि [प्रत्यक्ष पहुँच](remote-access.md) प्रयोग गर्नुहोस्। inbound पोर्ट नखोली उपकरण जोड्न [Remote Control](remote-control.md) प्रयोग गर्नुहोस्। विकास र प्याकेजिङ आदेशका लागि [स्रोत build](support.md#build-from-source) हेर्नुहोस्।
+
+## CodeNomad 1.x बाट अपग्रेड {#upgrade-v1}
+
+CodeNomad 2.0 ले प्रयोगकर्ता डेटा नहटाई पुराना ट्याब र सेटिङ ल्याउँछ, मिसनहरूलाई स्वतः v3 मा सार्छ, र जडान हुँदा OpenCode प्लगइन अद्यावधिक गर्छ। Windows मा 2.0 स्थापनाकर्ताले पुरानो 1.x स्थापना र सर्टकट सफासँग बदल्छ; 2.0 चलेपछि कुनै पोर्टेबल 1.x अभिलेख भए आफैं हटाउनुहोस्।

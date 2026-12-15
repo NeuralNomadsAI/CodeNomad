@@ -7,10 +7,10 @@
 macOS can block the first launch of a downloaded build under quarantine, for example when it lacks Apple notarization. Verify the archive against the official release before allowing it to run.
 
 1. Check the download's origin and the installed app path.
-2. If the app is installed at `/Applications/CodeNomad Rune.app`, remove its quarantine attribute:
+2. If the app is installed at `/Applications/CodeNomad.app`, remove its quarantine attribute:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. Launch again. For the **Not Opened** message you can instead, after the blocked launch, choose **Open Anyway** for CodeNomad in **System Settings → Privacy & Security** and confirm with your administrator password.
@@ -22,13 +22,13 @@ This changes the macOS quarantine attribute on that application. It does not rep
 If the AppImage cannot mount because FUSE is unavailable, use extraction-and-run mode (substitute `arm64` on ARM64 hosts); see [Linux installation](install.md#linux-install):
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 If the Linux window fails to open or renders blank, check the graphics drivers. On Debian or Ubuntu, install the Vulkan loader and Mesa drivers (`libvulkan1`, `mesa-vulkan-drivers`) as appropriate for the host. To diagnose GPU startup on Linux, launch with Rune's CPU-first override:
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 This keeps eligible opaque windows on the CPU renderer until a frame needs a GPU-only feature. Transparent windows can still use the GPU. If the local `codenomad-rs` backend fails to start, launch the AppImage from a terminal to read startup errors and check that the binary matches the host's architecture and glibc version.

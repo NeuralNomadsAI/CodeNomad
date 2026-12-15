@@ -1,8 +1,8 @@
 use crate::State;
 use rune::{Key, KeyEvent, PhysicalInput, PhysicalKeyCode, Tx};
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
-pub(super) type Read = Rc<Cell<bool>>;
+pub(super) type Read = Rc<()>;
 
 pub fn physical(s: &mut State, event: &PhysicalInput, tx: &mut Tx) -> bool {
     let PhysicalInput::Key {
@@ -31,44 +31,58 @@ pub fn physical(s: &mut State, event: &PhysicalInput, tx: &mut Tx) -> bool {
     true
 }
 
+fn finish_request(
+    s: &mut State,
+    owner: &Read,
+    scope: &Rc<()>,
+    draft_epoch: u64,
+    text: &str,
+    range: (usize, usize),
+    content: &rune::clipboard::ClipboardContent,
+    tx: &mut Tx,
+) {
+    if !s
+        .composer
+        .device
+        .clipboard
+        .as_ref()
+        .is_some_and(|id| Rc::ptr_eq(id, owner))
+    {
+        return;
+    }
+    s.composer.device.clipboard = None;
+    if !s.current_scope(scope)
+        || s.composer.sync_draft_epoch(&s.draft) != draft_epoch
+        || s.draft.text != text
+        || s.draft.range() != range
+    {
+        return;
+    }
+    if super::device::paste(s, content) || content.text().is_empty() {
+        return;
+    }
+    if !super::long_paste::paste(s, content.text(), tx) {
+        let literals: Vec<_> = super::literal::ranges(&s.draft).collect();
+        s.draft.paste(content.text());
+        if s.draft.text != text || !super::literal::ranges(&s.draft).eq(literals) {
+            super::view::changed(s, tx);
+        }
+    }
+}
+
 pub fn request(s: &mut State, tx: &mut Tx) {
     if !s.composer_active() || s.composer_editing_locked() || s.composer.device.clipboard.is_some()
     {
         return;
     }
-    let owner = Rc::new(Cell::new(true));
+    let owner = Rc::new(());
     let scope = s.input_scope.clone();
+    let draft_epoch = s.composer.sync_draft_epoch(&s.draft);
     let text = s.draft.text.clone();
     let range = s.draft.range();
     s.composer.device.clipboard = Some(owner.clone());
     tx.read_clipboard(move |s: &mut State, content, tx| {
-        if !s
-            .composer
-            .device
-            .clipboard
-            .as_ref()
-            .is_some_and(|id| Rc::ptr_eq(id, &owner))
-        {
-            return;
-        }
-        s.composer.device.clipboard = None;
-        if !owner.get()
-            || !s.current_scope(&scope)
-            || s.draft.text != text
-            || s.draft.range() != range
-        {
-            return;
-        }
-        if super::device::paste(s, content) || content.text().is_empty() {
-            return;
-        }
-        if !super::long_paste::paste(s, content.text(), tx) {
-            let literals: Vec<_> = super::literal::ranges(&s.draft).collect();
-            s.draft.paste(content.text());
-            if s.draft.text != text || !super::literal::ranges(&s.draft).eq(literals) {
-                super::view::changed(s, tx);
-            }
-        }
+        finish_request(s, &owner, &scope, draft_epoch, &text, range, content, tx);
     });
 }
 
@@ -106,7 +120,14 @@ pub(crate) fn apply_edit_action(s: &mut State, action: &str, tx: &mut Tx) {
                 }
             }
         }
-        "select-all" => s.draft.set_selection(0, s.draft.text.len()),
+        "select-all" => {
+            let before = s.draft.range();
+            s.draft.set_selection(0, s.draft.text.len());
+            if s.draft.range() != before {
+                s.composer.device.cancel_clipboard();
+                s.composer.sync_draft_epoch(&s.draft);
+            }
+        }
         _ => {}
     }
 }
@@ -373,5 +394,128 @@ mod tests {
         assert_eq!(rt.state.draft.text, "same");
         crate::composer::confirm_unconfirmed_id(&mut rt.state, "msg_same");
         assert!(rt.state.draft.text.is_empty());
+    }
+
+    #[test]
+    fn clipboard_paste_rejects_text_and_selection_aba_returns_and_isolates_replacement_wait() {
+        let mut s = ready_state();
+        let mut tx = Tx::default();
+        s.draft = rune::TextEdit::new("hello");
+        s.draft.set_caret(5);
+
+        // 1. Selection move A -> B -> A observed between requests rejects the stale paste.
+        let owner1 = Rc::new(());
+        let scope1 = s.input_scope.clone();
+        let epoch1 = s.composer.sync_draft_epoch(&s.draft);
+        s.composer.device.clipboard = Some(owner1.clone());
+        s.draft.set_caret(0);
+        let _ = s.composer.sync_draft_epoch(&s.draft);
+        s.draft.set_caret(5);
+        finish_request(
+            &mut s,
+            &owner1,
+            &scope1,
+            epoch1,
+            "hello",
+            (5, 5),
+            &rune::clipboard::ClipboardContent::from("STALE"),
+            &mut tx,
+        );
+        assert_eq!(s.draft.text, "hello");
+        assert!(!s.composer.device.busy());
+
+        // 2. Editing text A -> B -> A immediately releases the old wait so a new paste can start,
+        // and the late callback from the first request cannot release or perturb the second request.
+        let owner_old = Rc::new(());
+        let scope_old = s.input_scope.clone();
+        let epoch_old = s.composer.sync_draft_epoch(&s.draft);
+        s.composer.device.clipboard = Some(owner_old.clone());
+        s.draft.insert("x");
+        crate::composer::view::changed(&mut s, &mut tx);
+        assert!(!s.composer.device.busy());
+        s.draft.set_selection(5, 6);
+        s.draft.insert("");
+        crate::composer::view::changed(&mut s, &mut tx);
+        assert_eq!(s.draft.text, "hello");
+
+        let owner_new = Rc::new(());
+        let scope_new = s.input_scope.clone();
+        let epoch_new = s.composer.sync_draft_epoch(&s.draft);
+        s.composer.device.clipboard = Some(owner_new.clone());
+
+        // Old callback arrives late: must not paste and must not clear owner_new's pending wait.
+        finish_request(
+            &mut s,
+            &owner_old,
+            &scope_old,
+            epoch_old,
+            "hello",
+            (5, 5),
+            &rune::clipboard::ClipboardContent::from("OLD"),
+            &mut tx,
+        );
+        assert_eq!(s.draft.text, "hello");
+        assert!(s.composer.device.busy());
+
+        // Active callback completes cleanly.
+        finish_request(
+            &mut s,
+            &owner_new,
+            &scope_new,
+            epoch_new,
+            "hello",
+            (5, 5),
+            &rune::clipboard::ClipboardContent::from(" world"),
+            &mut tx,
+        );
+        assert_eq!(s.draft.text, "hello world");
+        assert!(!s.composer.device.busy());
+    }
+
+    #[test]
+    fn renew_scope_releases_stale_clipboard_wait_without_perturbing_next_paste() {
+        let mut s = ready_state();
+        let mut tx = Tx::default();
+        s.draft = rune::TextEdit::new("same");
+        s.draft.set_caret(4);
+
+        let owner1 = Rc::new(());
+        let scope1 = s.input_scope.clone();
+        let epoch1 = s.composer.sync_draft_epoch(&s.draft);
+        s.composer.device.clipboard = Some(owner1.clone());
+        s.renew_scope();
+        assert!(!s.composer.device.busy());
+
+        // A new paste in the renewed scope accepts identical content cleanly.
+        let owner2 = Rc::new(());
+        let scope2 = s.input_scope.clone();
+        let epoch2 = s.composer.sync_draft_epoch(&s.draft);
+        s.composer.device.clipboard = Some(owner2.clone());
+
+        finish_request(
+            &mut s,
+            &owner1,
+            &scope1,
+            epoch1,
+            "same",
+            (4, 4),
+            &rune::clipboard::ClipboardContent::from("STALE"),
+            &mut tx,
+        );
+        assert_eq!(s.draft.text, "same");
+        assert!(s.composer.device.busy());
+
+        finish_request(
+            &mut s,
+            &owner2,
+            &scope2,
+            epoch2,
+            "same",
+            (4, 4),
+            &rune::clipboard::ClipboardContent::from("same"),
+            &mut tx,
+        );
+        assert_eq!(s.draft.text, "samesame");
+        assert!(!s.composer.device.busy());
     }
 }

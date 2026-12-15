@@ -12,11 +12,11 @@
 
 | פלטפורמה | קובץ תצוגה מקדימה של 2.0 | יציבה | הערות |
 | --- | --- | --- | --- |
-| Windows 10 ואילך | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [מתקין, x64](release:rune-windows-x64) | מתקין למשתמש יחיד (`setup.exe`); תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
-| macOS 14 ואילך (תצוגות מקדימות לפי פרופיל) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [ארכיון, Apple Silicon](release:rune-macos-arm64) · [ארכיון, Intel](release:rune-macos-x64) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView. |
-| Linux ‏(glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
-| Android 8.0 ‏(API 26) ואילך | `CodeNomad-Rune-android-arm64-<version>.apk` או `CodeNomad-Rune-android-arm64-<version>-debug.apk` | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [גישה מנייד](mobile.md#android-app). |
-| iPhone ו־iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [יציבה](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
+| Windows 10 ואילך | `CodeNomad-windows-x64-<version>-setup.exe` | [מתקין, x64](release:rune-windows-x64) | מתקין למשתמש יחיד (`setup.exe`); תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
+| macOS 14 ואילך (תצוגות מקדימות לפי פרופיל) | `CodeNomad-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [ארכיון, Apple Silicon](release:rune-macos-arm64) · [ארכיון, Intel](release:rune-macos-x64) | מחלץ את `CodeNomad.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView. |
+| Linux ‏(glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
+| Android 8.0 ‏(API 26) ואילך | `CodeNomad-android-arm64-<version>.apk` או `CodeNomad-android-arm64-<version>-debug.apk` | [APK חתום, arm64](release:rune-android-arm64) | לקוח מרוחק למארח CodeNomad פעיל; ראו [גישה מנייד](mobile.md#android-app). |
+| iPhone ו־iPad | `CodeNomad-ios-<version>-unsigned.ipa` | [יציבה](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | ראו [התקנה ב־iPhone וב־iPad](mobile.md#ios-app). |
 
 גרסאות שולחן העבודה כוללות את היישום המקורי, את שרת `codenomad-rs` ואת חבילת הדפדפן WebAssembly, עם עדכונים מתוך היישום וללא צורך ב־Node.js או ב־npm. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת ב־Windows, ב־macOS וב־Linux; ‏macOS ו־Linux משתמשות בתצוגות WebKit עם מגבלות צפיפות וקלט התלויות במנוע. ב־Linux, תצוגות מקדימות מוטמעות דורשות חלון X11; חלונות Wayland מקוריים אינם נתמכים. [פרטי פלטפורמות](install.md#desktop-downloads).
 
@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 
 ## מנהלי חבילות ושרת עצמאי {#package-managers}
 
-WinGet מציע את CodeNomad 1.x בשם `NeuralNomadsAI.CodeNomad`. ל־CodeNomad 2.0 ב־Windows השתמשו ב[מתקין התצוגה המקדימה](#desktop) שלמעלה.
+ב־Windows ניתן להתקין גרסאות יציבות חתומות דרך WinGet באמצעות `winget install NeuralNomadsAI.CodeNomad`, או להשתמש ב[מתקין](#desktop) שלמעלה.
 
 כדי להריץ את CodeNomad כשרת עצמאי ולהשתמש בו בדפדפן, הפעילו את `codenomad-rs` במארח יחד עם חבילת הממשק WebAssembly בתיקיית `public/`:
 
@@ -59,6 +59,6 @@ codenomad-rs serve --generate-token
 הורידו רק מהעמוד הזה או מ־[הגרסאות הרשמיות](https://github.com/NeuralNomadsAI/CodeNomad/releases), ולעולם אל תריצו ארכיון שאינו מהימן רק כדי לעקוף אזהרה.
 
 - **Linux**: הפכו את ה־AppImage לקובץ הרצה (או הריצו עם `--appimage-extract-and-run` אם FUSE אינו זמין); ראו [התקנה ב־Linux](install.md#linux-install).
-- **macOS**: חלצו את `CodeNomad Rune.app`; אם macOS חוסם את ההפעלה הראשונה, ראו [הסגר ב־macOS](troubleshooting.md#macos-quarantine).
+- **macOS**: חלצו את `CodeNomad.app`; אם macOS חוסם את ההפעלה הראשונה, ראו [הסגר ב־macOS](troubleshooting.md#macos-quarantine).
 - **Android**: התקינו את ה־APK וצמדו למארח שלכם. בגרסת תצוגה מקדימה עם הסיומת `-debug.apk`, התקינו עדכונים ידנית. ראו [יישום Android](mobile.md#android-app).
 - **מארח השרת**: התקינו Git ו־CLI תואם של OpenCode לפי [הדרישות](install.md#requirements). בשולחן העבודה, [בחרו OpenCode בהפעלה הראשונה](install.md#first-launch).

@@ -19,7 +19,7 @@
 
 | 安装方式 | 应用内更新行为 |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | 验证安装程序签名和提供的 SHA-256（若有），再运行暂存的安装程序以替换并重启应用。 |
+| Windows x64 (`CodeNomad-windows-x64-<version>-setup.exe`) | 验证安装程序签名和提供的 SHA-256（若有），再运行暂存的安装程序以替换并重启应用。 |
 | macOS Apple Silicon / Intel（`.app` 应用包） | 下载并验证签名的 `.app.tar.gz` 载荷，原子替换可写的 `.app` 应用包并重新启动。 |
 | Linux x64 / arm64 AppImage | 需要内置更新密钥，且 `$APPIMAGE` 必须指向可写父目录中的普通文件。文件及其父目录均不能是符号链接。更新程序会下载并验证已签名的 `.AppImage`，以原子操作替换文件，然后重新启动应用。 |
 | Android `arm64` APK | 验证 `latest-rune.json` 及其 Ed25519 minisign 签名（`latest-rune.json.sig`），然后提供**安装并重启**：应用下载 APK，检查其签名和 SHA-256，并覆盖安装自身。 |
@@ -44,6 +44,6 @@
 
 更新 CodeNomad、更新 OpenCode CLI、重启共享服务和重新加载原生配置是独立的操作。重新加载配置会影响已加载的位置及请求。
 
-桌面构建捆绑了 `codenomad-rune`、原生 `codenomad-rs` 后端和 WebAssembly 界面包；不附带也不需要内置 Node.js 或 npm 运行时。系统工具、平台 WebView（WebView2、WKWebView 或 WebKitGTK）和 OpenCode 服务各自独立管理。
+桌面构建捆绑了 `CodeNomad`、原生 `codenomad-rs` 后端和 WebAssembly 界面包；不附带也不需要内置 Node.js 或 npm 运行时。系统工具、平台 WebView（WebView2、WKWebView 或 WebKitGTK）和 OpenCode 服务各自独立管理。
 
 使用**设置 → OpenCode**选择运行时、安装/更新和显式控制服务。重启或重新加载前请检查 [OpenCode 设置](opencode.md)，尤其当其他窗口/用户或任务共享守护进程时。切勿仅因更新/重连完成而重复不确定的提示词或修改操作。

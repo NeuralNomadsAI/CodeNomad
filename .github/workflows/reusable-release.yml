@@ -181,7 +181,7 @@ jobs:
           ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
           jq -e --argjson pre "$IS_PRERELEASE" '
             all(.[]; .state == "uploaded")
-            and any(.[]; .name | startswith("CodeNomad-Rune-"))
+            and any(.[]; .name | startswith("CodeNomad-windows-") or startswith("CodeNomad-macos-") or startswith("CodeNomad-linux-"))
             and any(.[]; .name | startswith("CodeNomad-Server-"))
             and ($pre or (any(.[]; .name == "latest-rune.json") and any(.[]; .name == "latest-rune.json.sig")))
           ' <<< "$ASSETS_JSON" >/dev/null
@@ -201,7 +201,7 @@ jobs:
             exit 0
           fi
           ANDROID_ENABLED=true
-          APK_NAME=$(jq -er '.[] | .name | select(startswith("CodeNomad-Rune-android-arm64-"))' <<< "$ASSETS_JSON")
+          APK_NAME=$(jq -er '.[] | .name | select(startswith("CodeNomad-android-arm64-"))' <<< "$ASSETS_JSON")
           check_android_progression
           check_tag_binding
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
@@ -225,6 +225,6 @@ jobs:
     with:
       release_tag: ${{ needs.prepare-release.outputs.tag }}
       release_id: ${{ needs.prepare-release.outputs.release_id }}
-      asset_name_template: CodeNomad-Rune-windows-x64-{version}-setup.exe
-      package_identifier: ${{ vars.WINGET_RUNE_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomadRune' }}
+      asset_name_template: CodeNomad-windows-x64-{version}-setup.exe
+      package_identifier: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
     secrets: inherit

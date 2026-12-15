@@ -323,7 +323,10 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                         format!("{}\0{}\0{}\0{}", endpoint.url, endpoint.password, endpoint.pid, endpoint.version);
                     let daemon = match &daemon_source {
                         Some((key, token)) if *key == source_key => token.clone(),
-                        _ => {
+                        previous => {
+                            if previous.is_some() {
+                                routes.clear_held();
+                            }
                             let token = Uuid::new_v4().simple().to_string();
                             daemon_source = Some((source_key, token.clone()));
                             token

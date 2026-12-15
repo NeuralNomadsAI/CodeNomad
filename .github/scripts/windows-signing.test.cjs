@@ -32,7 +32,7 @@ test("every SignPath submission is gated, verified and limited to the Rune Windo
       assert.equal(step.if, "${{ inputs.windows_signing_policy != '' }}", `${id}: ${step.name}`)
       const verify = job.steps[index + 1]
       assert.equal(verify.if, step.if, `${id}: ${step.name} is followed by its verification`)
-      assert.match(verify.run, /verify-authenticode\.ps1 .*-ProductName "CodeNomad Rune" .*-Policy \$env:POLICY/, `${id}: ${step.name}`)
+      assert.match(verify.run, /verify-authenticode\.ps1 .*-ProductName "CodeNomad" .*-Policy \$env:POLICY/, `${id}: ${step.name}`)
     })
   }
 })
@@ -44,7 +44,7 @@ test("every signed binary of a build is restricted to the same product version",
     assert.deepEqual([...xml.matchAll(/<parameter name="([^"]+)"/g)].map((m) => m[1]), ["version"], file)
     const restrictions = [...xml.matchAll(/<pe-file [^>]*>/g)].map(([element]) => element)
     assert.ok(restrictions.length > 0, file)
-    const expectedProductName = file.startsWith("rune-") ? "CodeNomad Rune" : "CodeNomad"
+    const expectedProductName = "CodeNomad"
     for (const element of restrictions) {
       assert.match(element, new RegExp(`product-name="${expectedProductName}"`), file)
       assert.match(element, /product-version="\$\{version\}"/, file)

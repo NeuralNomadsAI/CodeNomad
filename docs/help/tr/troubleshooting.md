@@ -7,10 +7,10 @@
 macOS, örneğin Apple noter onayı olmadığında, karantinadaki bir sürümün ilk çalıştırmasını engelleyebilir. Çalıştırmaya izin vermeden önce arşivi resmî sürümle doğrulayın.
 
 1. İndirmenin kaynağını ve yüklü uygulama yolunu kontrol edin.
-2. Uygulama `/Applications/CodeNomad Rune.app` konumuna yüklendiyse karantina özelliğini kaldırın:
+2. Uygulama `/Applications/CodeNomad.app` konumuna yüklendiyse karantina özelliğini kaldırın:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. Tekrar başlatın. **Not Opened** iletisinde bunun yerine, engellenen açılıştan sonra **System Settings → Privacy & Security** içinde CodeNomad için **Open Anyway** seçeneğini seçip yönetici parolanızla onaylayabilirsiniz.
@@ -22,13 +22,13 @@ Bu, söz konusu uygulamadaki macOS karantina özelliğini değiştirir. Bozuk bi
 FUSE kullanılamadığı için AppImage bağlanamıyorsa çıkarma ve çalıştırma modunu kullanın (ARM64 ana bilgisayarlarda `arm64` yazın); bkz. [Linux kurulumu](install.md#linux-install):
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Linux penceresi açılmıyor veya boş kalıyorsa grafik sürücülerini kontrol edin. Debian ya da Ubuntu’da uygun Vulkan yükleyicisini ve Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) kurun. GPU başlangıcını teşhis etmek için Rune’u CPU önceliğiyle başlatın:
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Uygun opak pencereler, bir kare GPU’ya özgü özellik gerektirene kadar CPU’da çizilir. Saydam pencereler GPU kullanabilir. Yerel `codenomad-rs` başlamıyorsa AppImage’ı terminalden çalıştırın, hataları okuyun ve mimari ile glibc sürümünü kontrol edin.

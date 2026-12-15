@@ -60,14 +60,32 @@ impl Args {
 pub fn run() -> i32 {
     let args = Args::parse();
     let p = product();
-    let Some(root) = folder(args.dir.as_deref(), &p) else {
+    let Some(requested_root) = folder(args.dir.as_deref(), &p) else {
         args.log("no folder to install in: --dir takes an absolute path");
         return 1;
+    };
+    let legacy_rune = windows_install::legacy_rune_root(&p);
+    // Old CodeNomad Rune auto-updaters pass `--dir <Programs>\CodeNomad Rune`.
+    // Redirect that legacy default folder to `<Programs>\CodeNomad` so silent upgrades
+    // complete the rename cleanly while keeping explicit custom folders in place.
+    let migrating_legacy_folder = legacy_rune.as_deref().is_some_and(|old| {
+        windows_install::same_path(&requested_root, old)
+            && old
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(windows_install::LEGACY_RUNE_NAME))
+    });
+    let root = if migrating_legacy_folder {
+        windows_install::default_root(&p).unwrap_or(requested_root)
+    } else {
+        requested_root
     };
     if !args.silent {
         return crate::pages::run(&p, &root, &args);
     }
-    match install(&p, &root, args.desktop_shortcut, &|line| args.log(line)) {
+    let desktop_shortcut = args.desktop_shortcut
+        || windows_install::has_legacy_desktop_shortcut(legacy_rune.as_deref());
+    match install(&p, &root, desktop_shortcut, &|line| args.log(line)) {
         Ok(()) if args.launch => launch(&root, &args),
         Ok(()) => 0,
         Err(e) => {
@@ -142,6 +160,7 @@ fn install_payload(
         p.version,
         root.display()
     ));
+    let legacy_rune = windows_install::legacy_rune_root(p);
     preflight(p, root, desktop_shortcut)?;
     if !windows_install::close_running(root, CLOSE_GRACE) {
         return Err(format!(
@@ -149,6 +168,17 @@ fn install_payload(
             p.name
         ));
     }
+    if let Some(old_root) = legacy_rune
+        .as_deref()
+        .filter(|old| !windows_install::same_path(old, root))
+        && !windows_install::close_running(old_root, CLOSE_GRACE)
+    {
+        return Err(format!(
+            "{} is still running. Close it and try again.",
+            windows_install::LEGACY_RUNE_NAME
+        ));
+    }
+    windows_install::remove_legacy_tauri(CLOSE_GRACE, log);
     place_and_register(payload, root, log, || {
         windows_install::register(p, root, desktop_shortcut)
     })?;
@@ -157,6 +187,29 @@ fn install_payload(
         p.name,
         if desktop_shortcut { ", desktop" } else { "" }
     ));
+    // Clean up legacy `CodeNomad Rune` shortcuts and relocated install folder after registration.
+    for removed in windows_install::remove_legacy_rune_shortcuts(root) {
+        log(&removed);
+    }
+    if let Some(old_root) = legacy_rune
+        .as_deref()
+        .filter(|old| !windows_install::same_path(old, root))
+    {
+        for removed in windows_install::remove_legacy_rune_shortcuts(old_root) {
+            log(&removed);
+        }
+        if windows_install::remove_dir(old_root) {
+            log(&format!(
+                "removed legacy install folder {}",
+                old_root.display()
+            ));
+        } else {
+            log(&format!(
+                "could not remove legacy install folder {}; continuing",
+                old_root.display()
+            ));
+        }
+    }
     Ok(())
 }
 

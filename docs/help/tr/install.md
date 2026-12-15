@@ -10,11 +10,11 @@
 
 | Platform | Paket | Mimariler | Platform notları |
 | --- | --- | --- | --- |
-| Windows | Yükleyici (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 veya sonrası; gömülü önizlemeler WebView2 kullanır. |
-| macOS | Arşiv (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad Rune.app` uygulamasını çıkarır; gömülü önizlemeler WKWebView kullanır (macOS 14+ sürümünde profil başına depolar). |
-| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) ve Ubuntu 24.04 (`arm64`, glibc 2.39+) üzerinde derlenmiştir; gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
-| Android | İmzalı APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil erişim](mobile.md#android-app)). |
-| iPhone, iPad | İmzasız uygulama (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil erişim](mobile.md#ios-app)). |
+| Windows | Yükleyici (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 veya sonrası; gömülü önizlemeler WebView2 kullanır. |
+| macOS | Arşiv (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | `CodeNomad.app` uygulamasını çıkarır; gömülü önizlemeler WKWebView kullanır (macOS 14+ sürümünde profil başına depolar). |
+| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64, arm64 | Ubuntu 22.04 (`x64`, glibc 2.35+) ve Ubuntu 24.04 (`arm64`, glibc 2.39+) üzerinde derlenmiştir; gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
+| Android | İmzalı APK (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) veya sonrası; çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci (bkz. [Mobil erişim](mobile.md#android-app)). |
+| iPhone, iPad | İmzasız uygulama (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 veya sonrası; Apple hesabınızla imzalayan bir yan yükleme aracıyla yüklenir; uzak istemci (bkz. [Mobil erişim](mobile.md#ios-app)). |
 
 Masaüstü sürümleri yerel masaüstü uygulamasını, yerel `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; bu nedenle çalıştırmak için Node.js veya npm kurulumu gerekmez. Git pakete dahil değildir. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux masaüstünde desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. Bkz. [tarayıcı önizlemeleri](browser-sidecars.md#signins-automation).
 
@@ -25,14 +25,14 @@ Başlatma sırasında engellenen doğrulanmış bir indirme için bkz. [platform
 İndirilen AppImage dosyasının bulunduğu klasörde gerçek mimariyi (`x64` veya `arm64`) ve sürümü yazın:
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 FUSE kullanılamıyorsa AppImage'ın çıkarma ve çalıştırma modunu kullanın:
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Linux grafik sürücüsü veya FUSE başlatma sorunları için bkz. [Linux grafikleri ve FUSE](troubleshooting.md#linux-graphics).
@@ -65,3 +65,7 @@ CodeNomad, `PATH` üzerinde uyumlu yürütülebilir dosyaları tercih eder ve a�
 Git ve OpenCode’u ana makineye kurun ve `codenomad-rs` yürütülebilir dosyasıyla `public/` WebAssembly arayüz paketine ilişkin [sunucu başlatma adımlarını](server.md) izleyin. Ana makinede gösterilen döngüsel HTTP adresini, başka cihazda tünel veya doğrudan HTTPS eşleştirme bağlantısını kullanın. Kullanım sırasında sunucuyu açık tutun.
 
 Bağlantı noktaları, bağlamalar ve TLS için [doğrudan erişim](remote-access.md) sayfasını kullanın. Bir cihazı gelen bağlantı noktalarını açmadan eşleştirmek için [Uzaktan Kontrol](remote-control.md) sayfasını kullanın. Geliştirme ve paketleme komutları için bkz. [kaynak derlemeleri](support.md#build-from-source).
+
+## CodeNomad 1.x sürümünden yükseltme {#upgrade-v1}
+
+CodeNomad 2.0, kullanıcı verilerini silmeden mevcut sekmelerinizi ve ayarlarınızı içe aktarır, Görevleri otomatik olarak v3 sürümüne geçirir ve bağlanırken yerleşik OpenCode eklentilerini günceller. Windows’ta 2.0 yükleyicisi mevcut 1.x kurulumunu ve kısayollarını temiz biçimde değiştirir; taşınabilir bir 1.x arşivi varsa 2.0 çalıştıktan sonra elle silin.

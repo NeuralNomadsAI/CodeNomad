@@ -505,8 +505,10 @@ async fn run_check(
     match check_for_update(&cfg).await {
         Ok(UpdateCheckOutcome::Available(info)) => {
             if cfg!(target_os = "android") {
-                match discovered.candidate.android_apk_url(repo) {
-                    Ok(url) if url.as_str() == info.url => offer.apk_url = Some(info.url.clone()),
+                match discovered.candidate.android_apk_urls(repo) {
+                    Ok(urls) if urls.iter().any(|url| url.as_str() == info.url) => {
+                        offer.apk_url = Some(info.url.clone())
+                    }
                     _ => {
                         return CheckResult::Failed(
                             "Android APK does not match the selected release".into(),

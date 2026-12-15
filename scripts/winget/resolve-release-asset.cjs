@@ -72,9 +72,11 @@ function buildMatcher({ tag, version, assetNameTemplate, repositoryTemplate, ass
   }
 
   const runeTag = /^rune-v/i.test(tag)
-  const defaultTemplate = runeTag || Number(version.split(".")[0]) >= 2
+  const defaultTemplate = runeTag
     ? "CodeNomad-Rune-windows-x64-{version}-setup.exe"
-    : "CodeNomad-Tauri-windows-x64-{version}.exe"
+    : Number(version.split(".")[0]) >= 2
+      ? "CodeNomad-windows-x64-{version}-setup.exe"
+      : "CodeNomad-Tauri-windows-x64-{version}.exe"
   const template = assetNameTemplate || (!runeTag && repositoryTemplate) || defaultTemplate
   if (!template.includes("{version}")) {
     throw new Error("asset-name-template must include the {version} placeholder")
@@ -89,11 +91,12 @@ function buildMatcher({ tag, version, assetNameTemplate, repositoryTemplate, ass
 }
 
 function classifyRuneInstaller(tag, name, version) {
-  const isRune = /^CodeNomad-Rune-/i.test(name)
-  if ((isRune || /^rune-v/i.test(tag)) && name !== `CodeNomad-Rune-windows-x64-${version}-setup.exe`) {
+  const isLegacyRune = /^CodeNomad-Rune-/i.test(name)
+  const isV2Setup = name === `CodeNomad-windows-x64-${version}-setup.exe`
+  if ((isLegacyRune || /^rune-v/i.test(tag)) && name !== `CodeNomad-Rune-windows-x64-${version}-setup.exe`) {
     throw new Error("Rune release requires its exact Windows installer name")
   }
-  return isRune
+  return isLegacyRune || isV2Setup
 }
 
 async function githubJson(url, token, fetch, signal) {

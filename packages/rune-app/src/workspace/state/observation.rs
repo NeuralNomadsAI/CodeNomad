@@ -82,7 +82,9 @@ pub(super) fn poll_cached(
                 item.pending_deleted.insert(id);
             }
             changed |= crate::files::poll_notices(s);
-            crate::shell::notifications::collect(s, |s| notification::entry_target(item, s));
+            crate::workspace::hooks::collect_notifications(s, &|s| {
+                notification::entry_target(item, s)
+            });
             let next_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
             let unconfirmed_cleared = prev_unconfirmed.is_some() && next_unconfirmed.is_none();
             if prev_unconfirmed != next_unconfirmed

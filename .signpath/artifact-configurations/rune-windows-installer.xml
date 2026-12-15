@@ -4,7 +4,7 @@
     <parameter name="version" required="true" />
   </parameters>
   <zip-file>
-    <pe-file path="CodeNomad-Rune-windows-x64-${version}-setup.exe" product-name="CodeNomad Rune" product-version="${version}">
+    <pe-file path="CodeNomad-windows-x64-${version}-setup.exe" product-name="CodeNomad" product-version="${version}">
       <authenticode-sign />
     </pe-file>
   </zip-file>

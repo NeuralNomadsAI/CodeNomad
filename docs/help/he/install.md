@@ -10,11 +10,11 @@
 
 | פלטפורמה | חבילה | ארכיטקטורות | הערות לפלטפורמה |
 | --- | --- | --- | --- |
-| Windows | מתקין (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 ואילך; תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
-| macOS | ארכיון (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`),‏ Intel (`x64`) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView (מאגרים לכל פרופיל ב־macOS 14 ואילך). |
-| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64,‏ arm64 | נבנה ב־Ubuntu 22.04 (`x64`,‏ glibc 2.35+) וב־Ubuntu 24.04 (`arm64`,‏ glibc 2.39+); דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
-| Android | APK חתום (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) ואילך; לקוח מרוחק המתחבר למארח CodeNomad פועל (ראו [גישה מנייד](mobile.md#android-app)). |
-| iPhone, iPad | אפליקציה לא חתומה (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 ומעלה; מותקנת בעזרת כלי חיצוני שחותם עליה בחשבון Apple שלכם; לקוח מרוחק (ראו [גישה מנייד](mobile.md#ios-app)). |
+| Windows | מתקין (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 ואילך; תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
+| macOS | ארכיון (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`),‏ Intel (`x64`) | מחלץ את `CodeNomad.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView (מאגרים לכל פרופיל ב־macOS 14 ואילך). |
+| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64,‏ arm64 | נבנה ב־Ubuntu 22.04 (`x64`,‏ glibc 2.35+) וב־Ubuntu 24.04 (`arm64`,‏ glibc 2.39+); דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
+| Android | APK חתום (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) ואילך; לקוח מרוחק המתחבר למארח CodeNomad פועל (ראו [גישה מנייד](mobile.md#android-app)). |
+| iPhone, iPad | אפליקציה לא חתומה (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 ומעלה; מותקנת בעזרת כלי חיצוני שחותם עליה בחשבון Apple שלכם; לקוח מרוחק (ראו [גישה מנייד](mobile.md#ios-app)). |
 
 גרסאות שולחן העבודה כוללות את יישום שולחן העבודה המקורי, את שרת הקצה המקורי `codenomad-rs` ואת חבילת הדפדפן ב־WebAssembly, כך שאין צורך בהתקנת Node.js או npm כדי להריץ אותן. Git אינו כלול. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת בשולחן העבודה ב־Windows, ב־macOS וב־Linux;‏ macOS ו־Linux משתמשים בתצוגות מקדימות של WebKit עם מגבלות צפיפות וקלט התלויות במנוע. ב־Linux, תצוגות מקדימות מוטמעות דורשות חלון X11; חלונות Wayland מקוריים אינם נתמכים. ראו [תצוגות דפדפן](browser-sidecars.md#signins-automation).
 
@@ -25,14 +25,14 @@
 מתוך התיקייה המכילה את ה־AppImage שהורדתם, החליפו בארכיטקטורה (`x64` או `arm64`) ובגרסה בפועל:
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 אם FUSE אינו זמין, השתמשו במצב החילוץ וההרצה של AppImage:
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 לבעיות של מנהל התקן גרפי או הפעלת FUSE ב־Linux, ראו [גרפיקה ו־FUSE ב־Linux](troubleshooting.md#linux-graphics).
@@ -65,3 +65,7 @@ CodeNomad מעדיף קובצי הרצה תואמים ב־`PATH` ותומך בק
 התקינו Git ו־OpenCode במארח ופעלו לפי [מדריך הפעלת השרת](server.md) עבור קובץ ההרצה `codenomad-rs` וחבילת ה־WebAssembly שלו ב־`public/`. במארח השתמשו בכתובת HTTP המקומית המוצגת; ממכשיר אחר השתמשו בקישור צימוד של מנהרה או HTTPS ישיר. השאירו את השרת פועל במהלך השימוש.
 
 ליציאות, האזנה ו־TLS ראו [גישה ישירה](remote-access.md). לצימוד מכשיר בלי לפתוח יציאות נכנסות, השתמשו ב־[שליטה מרחוק](remote-control.md). לפקודות פיתוח ואריזה ראו [בנייה מקוד מקור](support.md#build-from-source).
+
+## שדרוג מ־CodeNomad 1.x {#upgrade-v1}
+
+CodeNomad 2.0 מייבא את הלשוניות וההגדרות הקיימות בלי למחוק נתוני משתמש, מעביר משימות אוטומטית לגרסה v3 ומעדכן את תוספי OpenCode המשולבים בעת החיבור. ב־Windows מתקין 2.0 מחליף בצורה נקייה התקנת 1.x קיימת ואת קיצורי הדרך שלה; מחקו ידנית ארכיון 1.x נייד לאחר ש־2.0 פועל.

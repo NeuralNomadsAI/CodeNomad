@@ -10,11 +10,11 @@ Installieren Sie die Desktop-App mit `codenomad-rs`, nutzen Sie einen [mobilen C
 
 | Plattform | Paket | Architekturen | Plattformhinweise |
 | --- | --- | --- | --- |
-| Windows | Installationsprogramm (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 oder neuer; eingebettete Vorschauen verwenden WebView2. |
-| macOS | Archiv (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Entpackt `CodeNomad Rune.app`; eingebettete Vorschauen verwenden WKWebView (profilbezogene Speicher ab macOS 14+). |
-| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Gebaut auf Ubuntu 22.04 (`x64`, glibc 2.35+) und Ubuntu 24.04 (`arm64`, glibc 2.39+); erfordert Vulkan-/OpenGL-Treiber sowie WebKitGTK 4.1 für eingebettete Vorschauen. |
-| Android | Signierte APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) oder neuer; Remote-Client zur Verbindung mit einem laufenden CodeNomad-Host (siehe [Mobiler Zugriff](mobile.md#android-app)). |
-| iPhone, iPad | Unsignierte App (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 oder neuer; Installation mit einem Sideloading-Werkzeug, das sie mit Ihrem Apple-Konto signiert; Remote-Client (siehe [Mobiler Zugriff](mobile.md#ios-app)). |
+| Windows | Installationsprogramm (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 oder neuer; eingebettete Vorschauen verwenden WebView2. |
+| macOS | Archiv (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Entpackt `CodeNomad.app`; eingebettete Vorschauen verwenden WKWebView (profilbezogene Speicher ab macOS 14+). |
+| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64, arm64 | Gebaut auf Ubuntu 22.04 (`x64`, glibc 2.35+) und Ubuntu 24.04 (`arm64`, glibc 2.39+); erfordert Vulkan-/OpenGL-Treiber sowie WebKitGTK 4.1 für eingebettete Vorschauen. |
+| Android | Signierte APK (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) oder neuer; Remote-Client zur Verbindung mit einem laufenden CodeNomad-Host (siehe [Mobiler Zugriff](mobile.md#android-app)). |
+| iPhone, iPad | Unsignierte App (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 oder neuer; Installation mit einem Sideloading-Werkzeug, das sie mit Ihrem Apple-Konto signiert; Remote-Client (siehe [Mobiler Zugriff](mobile.md#ios-app)). |
 
 Desktop-Releases bündeln die native Desktop-App, das native `codenomad-rs`-Backend und das WebAssembly-Browser-Bundle; für deren Betrieb ist keine Installation von Node.js oder npm erforderlich. Git wird nicht mitgeliefert. Native Browser-Automatisierung durch Agenten wird auf dem Desktop unter Windows, macOS und Linux unterstützt; macOS und Linux verwenden WebKit-Vorschauen mit enginespezifischen Grenzen bei Pixeldichte und Eingabe. Unter Linux brauchen eingebettete Vorschauen ein X11-Fenster; native Wayland-Fenster werden nicht unterstützt. Siehe [Browser-Vorschauen](browser-sidecars.md#signins-automation).
 
@@ -25,14 +25,14 @@ Wird ein überprüfter Download beim Start blockiert, lesen Sie die [plattformbe
 Ersetzen Sie im Ordner Ihres heruntergeladenen AppImage die tatsächliche Architektur (`x64` oder `arm64`) und Version:
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Falls FUSE nicht verfügbar ist, verwenden Sie den Entpacken-und-Ausführen-Modus des AppImage:
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Bei Problemen mit Linux-Grafiktreibern oder FUSE-Startproblemen siehe [Linux-Grafik und FUSE](troubleshooting.md#linux-graphics).
@@ -65,3 +65,7 @@ CodeNomad bevorzugt kompatible Programmdateien im `PATH` und unterstützt eine a
 Installieren Sie Git und OpenCode auf dem Host und folgen Sie der [Serveranleitung](server.md) für `codenomad-rs` und sein WebAssembly-Paket in `public/`. Verwenden Sie am Host die angezeigte Loopback-HTTP-URL und auf anderen Geräten einen Tunnel- oder direkten HTTPS-Kopplungslink. Lassen Sie den Server während der Nutzung laufen.
 
 Ports, Bindungen und TLS beschreibt der [Direktzugriff](remote-access.md). Zum Koppeln eines Geräts ohne eingehende Ports verwenden Sie die [Fernsteuerung](remote-control.md). Entwicklungs- und Paketierungsbefehle finden Sie unter [Quellcode-Builds](support.md#build-from-source).
+
+## Upgrade von CodeNomad 1.x {#upgrade-v1}
+
+CodeNomad 2.0 übernimmt vorhandene Desktop-Tabs und Einstellungen ohne Nutzerdaten zu löschen, migriert Missionen automatisch auf v3 und aktualisiert die gebündelten OpenCode-Plugins beim Verbinden. Unter Windows ersetzt der 2.0-Installer eine bestehende 1.x-Installation samt Verknüpfungen; entfernen Sie ein portables 1.x-Archiv manuell, sobald 2.0 läuft.
