@@ -213,7 +213,7 @@ impl Voice {
 }
 
 #[cfg(test)]
-pub(super) fn fixture_transcribing(
+pub(crate) fn fixture_transcribing(
     s: &mut State,
     replies: Receiver<Result<String, &'static str>>,
 ) -> Receiver<()> {

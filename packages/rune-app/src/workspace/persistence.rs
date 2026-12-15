@@ -77,6 +77,8 @@ pub(super) struct Persistence {
     pub(super) profile_policy: Option<RestorePolicy>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     resetting_profile: Option<Receiver<(bool, Option<ClearOutcome>)>>,
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    cleared_transcripts: Option<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     layout_dir: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -122,6 +124,8 @@ impl Persistence {
             profile_policy: None,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]
             resetting_profile: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            cleared_transcripts: None,
             #[cfg(not(target_arch = "wasm32"))]
             layout_dir: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -610,6 +614,7 @@ impl Persistence {
             if let Some(outcome) = outcome {
                 self.restore_enabled = enabled && outcome.all_ok();
                 self.restore_read_error = !outcome.all_ok();
+                self.cleared_transcripts = Some(outcome.transcripts_ok);
                 self.apply_cleared(outcome, revision, documents, outlines);
             } else {
                 // Keep all writers, including caches, idle until poll_load delivers the saved data.
@@ -647,6 +652,11 @@ impl Persistence {
         });
         true
     }
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    pub(super) fn take_cleared_transcripts(&mut self) -> Option<bool> {
+        self.cleared_transcripts.take()
+    }
+
     pub fn cancel_startup_mutation(&mut self, outlines: &mut super::outlines::Cache) {
         self.mutating = false;
         self.mutation_baseline = None;

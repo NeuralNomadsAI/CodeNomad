@@ -413,7 +413,9 @@ fn drain_chat(
             }
             event => event,
         };
-        crate::timeline::observe(s, &event);
+        if !matches!(&event, Event::AuthenticationRequired(..)) {
+            crate::timeline::observe(s, &event);
+        }
         let stale_activity = matches!(&event, Event::ReaderSync { version, .. } | Event::GuardedReaderSync { version, .. }
             if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
         settings::connection_event(s, &event, affects_preferences);

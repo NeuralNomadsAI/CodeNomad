@@ -89,14 +89,19 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     }
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    {
+    let cleared_transcripts = {
         changed |= ui.persistence.poll_profile_policy(
             ui.revision,
             &s.documents,
             &mut s.saved_outlines,
             s.wake.clone(),
         );
-    }
+        let cleared = ui.persistence.take_cleared_transcripts();
+        if cleared.is_some() {
+            ui.forget_transcript_cache();
+        }
+        cleared
+    };
     ui.persistence.poll_panel_widths(s.wake.clone());
     changed |= ui.persistence.poll_file_draft_retry(&s.documents);
     #[cfg(target_arch = "wasm32")]
@@ -127,6 +132,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         ui.persistence.partial,
     );
     s.workspace = Some(ui);
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    if let Some(erased) = cleared_transcripts {
+        crate::chat::session_cache::forget_saved(s, erased);
+    }
     panel_state::follow_mission_conversation(s, tx);
     changed |= panel_state::drain_mission_goal_errors(s);
     #[cfg(target_arch = "wasm32")]
