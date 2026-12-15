@@ -16,8 +16,7 @@ use rune_theme_codenomad::{
     launcher as launcher_theme, layout, shell::new_instance_launcher as popover_theme,
 };
 
-pub(super) const QUERY_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
-pub(super) const QUERY_AUTOFILL: rune::Autofill = rune::Autofill::Off;
+pub(super) use rune_theme_codenomad::search_field::{QUERY_AUTOFILL, QUERY_INPUT_MODE};
 
 pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     if !is_open(s) || blocked_by_higher_modal(s) {
