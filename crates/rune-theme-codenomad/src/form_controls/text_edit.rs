@@ -435,7 +435,18 @@ fn required_text_field_fallback<S: 'static>(
         }
     }
     let fm = crate::kit::field_metrics(dark);
-    let viewport = rune::auto_grow(input, 1, 1);
+    let content = if compact {
+        // Match `rune_kit::TextInput`'s `{key}/value/input` path so toggling `required` on a field
+        // (e.g. a multiselect custom entry when options arrive) preserves inner editor focus.
+        rune::row()
+            .key("value")
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .child(input.grow(1.0).shrink().min_w(0.0))
+    } else {
+        rune::auto_grow(input, 1, 1)
+    };
     let mut box_el = col()
         .key(key.to_string())
         .w_full()
@@ -443,7 +454,7 @@ fn required_text_field_fallback<S: 'static>(
         .radius(fm.radius)
         .fill(fill)
         .border(1.0, border)
-        .child(viewport);
+        .child(content);
     box_el = if compact {
         box_el.px(fm.padding_x).py(t.space(Space::Xs).px())
     } else {
