@@ -260,9 +260,27 @@ impl App {
         self.inner.lock().unwrap().workspaces.iter().find(|w| w.id.to_string() == id).cloned().ok_or_else(not_found)
     }
     pub fn workspace_current(&self, w: &Workspace) -> bool {
-        self.workspace(&w.id.to_string()).is_ok_and(|fresh| {
+        self.inner.lock().unwrap().workspaces.iter().find(|fresh| fresh.id == w.id).is_some_and(|fresh| {
             fresh.path == w.path && fresh.location == w.location && fresh.created_at == w.created_at
         })
+    }
+    pub async fn wait_workspace_closed(&self, workspace: &Workspace) {
+        loop {
+            let notified = self.workspace_closed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self
+                .inner
+                .lock()
+                .unwrap()
+                .workspaces
+                .iter()
+                .any(|current| current.id == workspace.id && current.path == workspace.path)
+            {
+                return;
+            }
+            notified.await;
+        }
     }
     pub(crate) fn native_connection(&self) -> Arc<dyn crate::opencode_wire::NativeConnection> {
         Arc::new(self.native.clone())

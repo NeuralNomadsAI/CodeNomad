@@ -10,7 +10,7 @@ files and Git state in place.
 
 The composer selector can create a checkout and then move the conversation
 family using the returned worktree identifier
-(`packages/rune-app/src/shell/worktree_dialogs.rs`). The server resolves the
+(`packages/rune-app/src/shell/worktree_dialogs/`). The server resolves the
 selected source worktree and starts a new branch at its committed HEAD; an
 existing unused branch starts at its own commit. The default parent is
 `.codenomad/worktrees` under the local main checkout. External registered
@@ -174,7 +174,7 @@ or `"global"`, a complete fallback directory listing also clears linked rows
 when fresh worktree inventory confirms an uncertain linked checkout is absent
 between two `LocationUnavailable` reads
 (`packages/rune-app/src/workspace/state/catalogue.rs`,
-`packages/rune-app/src/launcher/sessions.rs`). An authoritative departure
+`packages/rune-app/src/launcher/sessions/`). An authoritative departure
 clears the affected conversation's display projection and preserves drafts.
 
 For a move with a payload destination directory and no `workspaceID` in
@@ -250,7 +250,7 @@ the observer detaches (`packages/server-rs/src/worktrees/fence.rs`,
 On observing a move away from the session's bound directory, the client
 cancels the old transport and rejects queued commands. Rune suspends the
 old reader, revokes its prefetch and schedules a rebind if the conversation
-is still selected (`crates/codenomad-client/src/recovery/transport.rs`,
+is still selected (`crates/codenomad-client/src/recovery/transport/`,
 `packages/rune-app/src/chat/events/workspace.rs`).
 
 Rune retains the draft and reading anchor when rebinding a verified move.

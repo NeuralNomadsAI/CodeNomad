@@ -216,3 +216,24 @@ export function beforeArming(mission: MissionDocV3, goal: Goal.State | null, pur
   // A paused snapshot from a previous boot still drives restart recovery.
   return goal.status === "active" && goal.updatedAt < executionStart(mission)
 }
+
+export type GoalRecoveryDecision = "skip" | "settle-or-skip" | "settle-or-arm" | "arm"
+
+/** Pure decision for a running native-Goal pass when `readGoal` returns `null` or `complete`.
+ * A scheduled pass whose own Goal already completed never re-arms even while awaiting `time.idle`. */
+export function decideGoalRecovery(input: {
+  readonly armedInThisProcess: boolean
+  readonly released: boolean
+  readonly unseenBlockedRestart: boolean
+  readonly scheduled: boolean
+  readonly boundGoalID?: string
+  readonly live: Goal.State | null
+}): GoalRecoveryDecision {
+  if (input.armedInThisProcess && !(input.released && input.unseenBlockedRestart)) return "skip"
+  if (!input.released && input.scheduled) {
+    return input.live?.status === "complete" && input.boundGoalID !== undefined && input.boundGoalID === input.live.id
+      ? "settle-or-skip"
+      : "settle-or-arm"
+  }
+  return "arm"
+}

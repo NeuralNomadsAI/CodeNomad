@@ -760,10 +760,11 @@ async function admitTick(
         schedules: cur.schedules.map(s => s.id === scheduleID ? { ...s, lastTickAt: tick.receivedAt, lastOutcome: "waiting" } : s),
       }
     } : undefined)
-    const rule = transitioned.schedules.find(s => s.id === scheduleID)!
-    const outcome = rule.lastOutcome!
+    const rule = transitioned.schedules.find(s => s.id === scheduleID)!, outcome = rule.lastOutcome!
+    const isDeferred = transitioned.deferredTicks?.some(tick => tick.runID === runID)
     try {
       if (!rule.enabled) transitioned = await ctx.native.syncAutomations(transitioned)
+      else if (once && outcome !== "fired" && !isDeferred && rule.automationID) transitioned = await ctx.native.syncAutomations(transitioned).catch(() => transitioned)
       if (outcome === "fired" || isTerminalMissionStatus(transitioned.status)) {
         const summary = outcome === "fired" ? undefined : lastAdmittedRun(transitioned)?.summary
         await ctx.syncParentNode(transitioned, deferred ? transitioned.updatedAt : rule.lastTickAt!, summary)
@@ -776,7 +777,7 @@ async function admitTick(
     }
     if (outcome !== "fired") {
       ctx.emit(transitioned)
-      if (transitioned.deferredTicks?.some(tick => tick.runID === runID)) return { outcome, reason: "calendar-suspended" }
+      if (isDeferred) return { outcome, reason: "calendar-suspended" }
       if (once && outcome !== "skipped" && transitioned.status === "idle") await publishSpentCalendar(ctx, transitioned, ctx.now())
       // Only an already-running tick for the same pass may retry its wake.
       if (changedPass(transitioned)) return { outcome, reason: "pass-ended" }

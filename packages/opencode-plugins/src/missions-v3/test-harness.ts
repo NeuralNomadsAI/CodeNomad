@@ -29,7 +29,7 @@ export interface MockHarness {
   readonly commands: Array<{ sessionID: string; name: string; text: string; delivery?: string }>
   readonly interruptedSessions: string[]
   readonly removedSessions: string[]
-  readonly automations: Map<string, { id: string; sessionID?: string; name: string; trigger: unknown; action: unknown }>
+  readonly automations: Map<string, { id: string; sessionID?: string; name: string; trigger: unknown; action: unknown; status?: "active" | "paused" | "done" }>
   readonly deletedAutomations: string[]
   readonly goals: Map<string, Goal.State | null>
   readonly rpcEvents: Array<{ name: string; data: unknown }>
@@ -86,7 +86,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
   const commands: MockHarness["commands"] = []
   const interruptedSessions: string[] = []
   const removedSessions: string[] = []
-  const automations = new Map<string, { id: string; sessionID?: string; name: string; trigger: unknown; action: unknown }>()
+  const automations = new Map<string, { id: string; sessionID?: string; name: string; trigger: unknown; action: unknown; status?: "active" | "paused" | "done" }>()
   const deletedAutomations: string[] = []
   const goals = options.goals ?? new Map<string, Goal.State | null>()
   const rpcEvents: MockHarness["rpcEvents"] = []

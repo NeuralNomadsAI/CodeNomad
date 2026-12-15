@@ -312,5 +312,5 @@ fn directory(location: &Value) -> Option<&str> {
 }
 
 fn current(app: &Shared, endpoint: &Arc<Endpoint>, workspace: &Workspace) -> bool {
-    app.native.current(endpoint) && crate::sessions::permission_mode::workspace_current(app, workspace)
+    app.native.current(endpoint) && app.workspace_current(workspace)
 }

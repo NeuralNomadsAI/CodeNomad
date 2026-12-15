@@ -38,7 +38,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::{Error, Shared, Workspace};
+use crate::{Error, Shared};
 use guards::{is_account_no_store_route, safe_route};
 use prepare::{PreparedRelay, prepare_relay};
 
@@ -145,16 +145,6 @@ fn is_send_input_request(method: &Method, path: &str) -> bool {
         .is_some_and(|sid| !sid.is_empty() && !sid.contains('/'))
 }
 
-async fn wait_workspace_closed(app: &Shared, id: &str, workspace: &Workspace) {
-    loop {
-        let notified = app.workspace_closed.notified();
-        if !app.workspace(id).is_ok_and(|current| current.id == workspace.id && current.path == workspace.path) {
-            return;
-        }
-        notified.await;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::is_send_input_request;
@@ -220,28 +210,15 @@ mod tests {
 
 pub(crate) fn stream_abort(
     app: crate::Shared,
-    workspace_key: String,
     workspace: crate::Workspace,
     endpoint: std::sync::Arc<crate::opencode::Endpoint>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> crate::shared::AbortFuture {
     Box::pin(async move {
-        let workspace_closed = async {
-            loop {
-                let notified = app.workspace_closed.notified();
-                if !app
-                    .workspace(&workspace_key)
-                    .is_ok_and(|current| current.id == workspace.id && current.path == workspace.path)
-                {
-                    return;
-                }
-                notified.await;
-            }
-        };
         tokio::select! {
             _ = cancel.cancelled() => {}
             _ = app.native.wait_retired(&endpoint) => {}
-            _ = workspace_closed => {}
+            _ = app.wait_workspace_closed(&workspace) => {}
         }
     })
 }

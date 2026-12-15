@@ -347,7 +347,7 @@ export class MissionAutonomy {
     const owner = next ? undefined : deliveryOwner(doc)
     // Scope reentrant capture only to admission and its work check; bound per reader instance.
     const key = `${this.store.projectToken}:${doc.id}`
-    const capture = createIdleCapture(doc, next, initiatingObserved ?? -Infinity, initiator, nextObservation)
+    const capture = createIdleCapture(doc, next, initiatingObserved ?? -Infinity, initiator, nextObservation, owner)
     const ownRead = !idleReads.has(key)
     let admission: Awaited<ReturnType<MissionNativeBridge["autonomousAdmission"]>>
     let renewedWork: number | "unavailable" | "abort" | undefined

@@ -41,7 +41,7 @@ pub(super) async fn verify_account_location_live(
     workspace: &Workspace,
     loc: &VerifiedAccountLocation,
 ) -> bool {
-    if !crate::sessions::permission_mode::workspace_current(app, workspace) {
+    if !app.workspace_current(workspace) {
         return false;
     }
     let Some(latest) = Box::pin(crate::worktrees::ownership::resolve(app, workspace, &loc.raw)).await else {

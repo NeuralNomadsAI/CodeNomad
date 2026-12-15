@@ -414,14 +414,3 @@ pub fn global_task_mode(defaults: &[MissionProfileDefault]) -> MissionTaskMode {
         .and_then(|item| item.task_mode)
         .unwrap_or(MissionTaskMode::Native)
 }
-
-pub fn task_mode_for(
-    defaults: &[MissionProfileDefault],
-    template: MissionTemplate,
-) -> MissionTaskMode {
-    defaults
-        .iter()
-        .find(|item| item.template == MissionDefaultScope::Template(template))
-        .and_then(|item| item.task_mode)
-        .unwrap_or_else(|| global_task_mode(defaults))
-}

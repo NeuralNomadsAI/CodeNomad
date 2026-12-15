@@ -1,6 +1,5 @@
 //! Speech API client contracts: audio transcription (`POST /api/speech/transcribe`),
-//! streaming TTS synthesis (`POST /api/speech/synthesize/stream`), and desktop voice conversation
-//! engine / live-voice consent endpoints.
+//! streaming TTS synthesis (`POST /api/speech/synthesize/stream`), and desktop live-voice consent.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_lite::StreamExt;
 use serde_json::{Map, Value, json};
@@ -8,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     backend::{Backend, read_json},
-    settings::speech::{SpeechCapabilities, SpeechTtsFormat, parse_speech_capabilities},
+    settings::speech::{SpeechTtsFormat, VoiceConversationEngine},
 };
 
 /// Server body limit for `POST /api/speech/transcribe` (1 MiB JSON envelope).
@@ -18,126 +17,6 @@ const MAX_SYNTHESIZED_AUDIO_BYTES: usize = 32 * 1024 * 1024;
 /// TTS synthesis request timeout, aligned above server-side Realtime synthesis (`120s`).
 const SYNTHESIZE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(125);
 pub const LIVE_VOICE_NOTICE_VERSION: u64 = 2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VoiceConversationEngine {
-    Classic,
-    GeminiLive,
-    OpenAiRealtime,
-}
-
-impl VoiceConversationEngine {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Classic => "classic",
-            Self::GeminiLive => "gemini-live",
-            Self::OpenAiRealtime => "openai-realtime",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "classic" => Some(Self::Classic),
-            "gemini-live" => Some(Self::GeminiLive),
-            "openai-realtime" => Some(Self::OpenAiRealtime),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VoiceConversationCapabilities {
-    pub live_supported: bool,
-    pub gemini_live_configured: bool,
-    pub openai_realtime_configured: bool,
-    pub desktop_engine_available: bool,
-    pub consent_gemini_live: Option<u64>,
-    pub consent_openai_realtime: Option<u64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FullSpeechCapabilities {
-    pub speech: SpeechCapabilities,
-    pub conversation: VoiceConversationCapabilities,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FullSpeechCapabilitiesOutcome {
-    Loaded(Box<FullSpeechCapabilities>),
-    Unsupported,
-    Failed,
-}
-
-pub fn parse_voice_conversation_capabilities(value: &Value) -> VoiceConversationCapabilities {
-    let Some(map) = value.as_object() else {
-        return VoiceConversationCapabilities::default();
-    };
-    let vc = map.get("voiceConversation").and_then(Value::as_object);
-    let live_supported = vc.is_some();
-    let gemini_live_configured = vc
-        .and_then(|v| v.get("geminiLive"))
-        .and_then(Value::as_object)
-        .and_then(|p| p.get("configured"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    let openai_realtime_configured = vc
-        .and_then(|v| v.get("openaiRealtime"))
-        .and_then(Value::as_object)
-        .and_then(|p| p.get("configured"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    let desktop_engine_available = map
-        .get("desktopVoiceConversationEngine")
-        .and_then(Value::as_bool)
-        == Some(true);
-    let consent = map
-        .get("desktopLiveVoiceConsent")
-        .and_then(Value::as_object);
-    let consent_gemini_live = consent
-        .and_then(|c| c.get("gemini-live"))
-        .and_then(Value::as_u64);
-    let consent_openai_realtime = consent
-        .and_then(|c| c.get("openai-realtime"))
-        .and_then(Value::as_u64);
-    VoiceConversationCapabilities {
-        live_supported,
-        gemini_live_configured,
-        openai_realtime_configured,
-        desktop_engine_available,
-        consent_gemini_live,
-        consent_openai_realtime,
-    }
-}
-
-pub async fn read_full_speech_capabilities(backend: &Backend) -> FullSpeechCapabilitiesOutcome {
-    let request = backend
-        .client
-        .get(format!("{}api/speech/capabilities", backend.base))
-        .header(reqwest::header::CACHE_CONTROL, "no-store");
-    #[cfg(target_arch = "wasm32")]
-    let request = request.fetch_cache_no_store();
-    let Ok(response) = request.send().await else {
-        return FullSpeechCapabilitiesOutcome::Failed;
-    };
-    let status = response.status();
-    if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::NOT_IMPLEMENTED {
-        return FullSpeechCapabilitiesOutcome::Unsupported;
-    }
-    if !status.is_success() {
-        return FullSpeechCapabilitiesOutcome::Failed;
-    }
-    let Ok(value) = read_json(response).await else {
-        return FullSpeechCapabilitiesOutcome::Failed;
-    };
-    let Some(speech) = parse_speech_capabilities(&value) else {
-        return FullSpeechCapabilitiesOutcome::Failed;
-    };
-    let conversation = parse_voice_conversation_capabilities(&value);
-    FullSpeechCapabilitiesOutcome::Loaded(Box::new(FullSpeechCapabilities {
-        speech,
-        conversation,
-    }))
-}
 
 #[derive(Clone, Debug)]
 pub struct TranscribeAudioRequest {
@@ -409,64 +288,6 @@ pub fn sha256_file_hex_cancellable(
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-pub async fn read_voice_conversation_engine(
-    backend: &Backend,
-) -> Result<Option<VoiceConversationEngine>, SpeechApiError> {
-    let req = backend
-        .client
-        .get(format!("{}api/speech/conversation/engine", backend.base))
-        .header(reqwest::header::CACHE_CONTROL, "no-store");
-    #[cfg(target_arch = "wasm32")]
-    let req = req.fetch_cache_no_store();
-    let response = req.send().await.map_err(|_| SpeechApiError::Failed)?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND
-        || response.status() == reqwest::StatusCode::NOT_IMPLEMENTED
-    {
-        return Ok(None);
-    }
-    if !response.status().is_success() {
-        return Err(SpeechApiError::Failed);
-    }
-    let value = read_json(response)
-        .await
-        .map_err(|_| SpeechApiError::Failed)?;
-    let engine = value
-        .get("engine")
-        .and_then(Value::as_str)
-        .and_then(VoiceConversationEngine::parse)
-        .ok_or(SpeechApiError::Failed)?;
-    Ok(Some(engine))
-}
-
-pub async fn set_voice_conversation_engine(
-    backend: &Backend,
-    engine: VoiceConversationEngine,
-) -> Result<VoiceConversationEngine, SpeechApiError> {
-    let response = backend
-        .client
-        .patch(format!("{}api/speech/conversation/engine", backend.base))
-        .json(&json!({ "engine": engine.as_str() }))
-        .send()
-        .await
-        .map_err(|_| SpeechApiError::Failed)?;
-    match response.status() {
-        s if s.is_success() => {}
-        reqwest::StatusCode::BAD_REQUEST => return Err(SpeechApiError::InvalidRequest),
-        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::NOT_IMPLEMENTED => {
-            return Err(SpeechApiError::Unsupported);
-        }
-        _ => return Err(SpeechApiError::Failed),
-    }
-    let value = read_json(response)
-        .await
-        .map_err(|_| SpeechApiError::Failed)?;
-    value
-        .get("engine")
-        .and_then(Value::as_str)
-        .and_then(VoiceConversationEngine::parse)
-        .ok_or(SpeechApiError::Failed)
-}
-
 pub async fn save_live_voice_consent(
     backend: &Backend,
     engine: VoiceConversationEngine,
@@ -536,30 +357,6 @@ mod tests {
             req
         });
         (format!("http://{addr}/"), task)
-    }
-
-    #[test]
-    fn parses_voice_conversation_capabilities_and_consent() {
-        let parsed = parse_voice_conversation_capabilities(&json!({
-            "desktopVoiceConversationEngine": true,
-            "voiceConversation": {
-                "geminiLive": { "configured": true },
-                "openaiRealtime": { "configured": false }
-            },
-            "desktopLiveVoiceConsent": {
-                "gemini-live": 2
-            }
-        }));
-        assert!(parsed.live_supported);
-        assert!(parsed.gemini_live_configured);
-        assert!(!parsed.openai_realtime_configured);
-        assert!(parsed.desktop_engine_available);
-        assert_eq!(parsed.consent_gemini_live, Some(2));
-        assert_eq!(parsed.consent_openai_realtime, None);
-
-        let absent = parse_voice_conversation_capabilities(&json!({}));
-        assert!(!absent.live_supported);
-        assert!(!absent.desktop_engine_available);
     }
 
     #[test]

@@ -950,9 +950,6 @@ impl Backend {
             .ok()?;
         model_reference(body.get("data").unwrap_or(&body))
     }
-    pub async fn create_session(&self, project: &Project, title: &str) -> Result<Session> {
-        self.create_session_with_model(project, title, None).await
-    }
     pub async fn create_session_with_model(
         &self,
         project: &Project,

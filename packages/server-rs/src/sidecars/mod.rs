@@ -1,6 +1,7 @@
 //! SideCars (`sidecars/manager.ts`, `routes/sidecars.ts`): local services on 127.0.0.1 kept in
 //! `config.yaml` (`server.sidecars`), their port probe
 //! and `sidecar.*` events; the proxy is in `proxy`.
+mod ojson;
 pub mod proxy;
 
 use axum::{

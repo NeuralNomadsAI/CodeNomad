@@ -5,7 +5,7 @@ import { type MissionAutonomy, activeRun } from "./autonomy"
 import {
   canResumeRestartedWait, confirmChildDelivery, matchesChildWait, pendingChildRepair, wakeForChildren,
 } from "./child-wait"
-import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
+import { beforeArming, confirmsCreation, contradictedReadback, decideGoalRecovery, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
   driftedTerminalChildIDs, isRestartResumable, isRunningShellPass, issuedGoal,
@@ -29,6 +29,7 @@ export const DEFAULT_RECONCILE_UNAVAILABLE_RETRIES = 2
 
 export type Reconciliation = "reconciled" | "noop" | "unavailable"
 export type ReleasedPass = { wait: NonNullable<MissionDocV3["goal"]>["childWait"]; restart?: Goal.State }
+export { decideGoalRecovery, type GoalRecoveryDecision } from "./goal-observation"
 
 // A refused command can replace the queued receipt before verification fails.
 // Only advance the repair receipt; keep the original pass, goal and result.
@@ -376,10 +377,15 @@ export class MissionReconciler {
       blockedRestart = { ...pass, boot: live.boot, pausedAt: live.updatedAt }
     }
     if (isDeepStrictEqual(saved.blockedRestart, blockedRestart)) return
-    this.host.emit(await this.host.store.update(mission.id, undefined, cur => {
-      const confirmed = live && !saved.goalID ? { ...goalSnapshot(cur, live, this.host.now()), dispatchedAt: saved.dispatchedAt } : cur.goal!
+    let changed = false
+    const updated = await this.host.store.update(mission.id, undefined, cur => {
+      if (cur.status !== "running" || cur.sessionID !== mission.sessionID || activeRun(cur)?.id !== run.id
+        || !cur.goal || !isDeepStrictEqual(cur.goal, saved)) return cur
+      changed = true
+      const confirmed = live && !saved.goalID ? { ...goalSnapshot(cur, live, this.host.now()), dispatchedAt: saved.dispatchedAt } : cur.goal
       return { ...cur, goal: { ...confirmed, blockedRestart } }
-    }, "retry"))
+    }, "retry")
+    if (changed) this.host.emit(updated)
   }
 
   private async recoverArm(mission: MissionDocV3, live: Goal.State | null) {
@@ -432,10 +438,15 @@ export class MissionReconciler {
       const replaced = current?.id !== mission.goal.goalID
       if (wait && !wait.interrupted && (current === null || replaced || (current.status === "paused"
         && current.reason === "Paused by the user" && current.updatedAt > (wait.pausedAt ?? wait.pauseWindow?.to ?? Infinity)))) {
-        this.host.emit(await this.host.store.update(mission.id, undefined, cur => ({
-          ...cur, goal: { ...cur.goal!, status: replaced ? undefined : current?.status, childWait: { ...wait, interrupted: true } },
-        }), "retry"))
-        if (mission.parentID) await notifyParent(mission.parentID)
+        let changed = false
+        const updated = await this.host.store.update(mission.id, undefined, cur => {
+          if (cur.status !== "running" || cur.sessionID !== sessionID || activeRun(cur)?.id !== activeRun(mission)?.id
+            || !cur.goal || !isDeepStrictEqual(cur.goal.childWait, wait)) return cur
+          changed = true
+          return { ...cur, goal: { ...cur.goal, status: replaced ? undefined : current?.status, childWait: { ...wait, interrupted: true } } }
+        }, "retry")
+        if (changed) this.host.emit(updated)
+        if (changed && mission.parentID) await notifyParent(mission.parentID)
         return "noop"
       }
       if (beforeArming(mission, current)) return "noop"
@@ -468,9 +479,16 @@ export class MissionReconciler {
         // A refusal leaves the native pause in place. Keep its exact receipt
         // for the next tick without charging another restart attempt.
         else if (lostRestartResume(mission, paused) || (mission.goal?.childResult && mission.goal.goalID === paused.id)) {
-          if (mission.goal?.status !== "paused") this.host.emit(await this.host.store.update(mission.id, undefined, cur => ({
-            ...cur, goal: { ...cur.goal!, status: "paused", updatedAt: this.host.now() },
-          }), "retry"))
+          if (mission.goal?.status !== "paused") {
+            let changed = false
+            const updated = await this.host.store.update(mission.id, undefined, cur => {
+              if (cur.status !== "running" || cur.sessionID !== sessionID || activeRun(cur)?.id !== activeRun(mission)?.id
+                || !cur.goal || cur.goal.goalID !== paused.id) return cur
+              changed = true
+              return { ...cur, goal: { ...cur.goal, status: "paused", updatedAt: this.host.now() } }
+            }, "retry")
+            if (changed) this.host.emit(updated)
+          }
         } else if (!mission.goal?.childWait) await this.recordGoalState(mission, paused, activation, notifyParent)
         return result.armed ? "reconciled" : "noop"
       })
@@ -502,7 +520,11 @@ export class MissionReconciler {
       return
     }
     if (this.host.isAborted()) return
+    let changed = false
     const updated = await this.host.store.withReadRetry().update(mission.id, undefined, cur => {
+      if (cur.autonomy || cur.sessionID !== mission.sessionID || observedPassID(cur) !== observedPassID(mission)) return cur
+      changed = true
+      const nextActivatedAt = Math.max(cur.goal?.activatedAt ?? 0, activation?.updatedAt ?? 0, goal?.status === "active" ? goal.updatedAt : 0) || undefined
       // A delayed activation may be the first native identity after a lost readback.
       const newlyBound = activation && confirmsCreation(cur, activation) && issuedGoal(cur, activation, "activation")
       if (newlyBound && cur.goal && readbackRevoked(this.host.store.projectToken, cur.id, activation.id)) {
@@ -517,11 +539,12 @@ export class MissionReconciler {
       const reported = cur.reportedRunID && cur.reportedRunID === pass?.id
       const settled = reported || (cur.goal?.creation?.release && pass?.status === "failed")
       return {
-        ...cur, goal: { ...snapshot, dispatchedAt: cur.goal?.dispatchedAt, activatedAt },
+        ...cur, goal: { ...snapshot, dispatchedAt: cur.goal?.dispatchedAt, activatedAt: nextActivatedAt },
         ...(settled && newlyBound && cur.sessionID && snapshot.issued && !snapshot.openingOnly && goal
           ? { pendingGoalClear: { sessionID: cur.sessionID, goalID: goal.id } } : {}),
       }
     })
+    if (!changed) return
     if (updated.pendingGoalClear && "goalID" in updated.pendingGoalClear
       && !isDeepStrictEqual(updated.pendingGoalClear, mission.pendingGoalClear)) {
       // The first proof after closure is also the first safe opportunity to
@@ -703,8 +726,16 @@ export class MissionReconciler {
         return reconcileDelivery(resumed, released, resumed.outcome === "skipped" ? "noop" : "reconciled")
       }
       if (live === null || live.status === "complete") {
-        // A launch racing startup may already have completed before its idle hook.
-        if (this.host.armedInThisProcess.has(current.id) && !(released && unseen)) return "noop"
+        // A final report accepted during readGoal settles before re-arming or profile switches.
+        const pending = replayPendingReports(this.host.store, current, "wake")
+        if (pending && !(await pending).samePass) return "reconciled"
+        const action = decideGoalRecovery({
+          armedInThisProcess: this.host.armedInThisProcess.has(current.id), released: Boolean(released),
+          unseenBlockedRestart: Boolean(unseen), scheduled: isScheduledPass(current), boundGoalID: current.goal?.goalID, live,
+        })
+        if (action === "skip") return "noop"
+        if (action !== "arm" && await this.settleIdlePass(current, { goal: live, idle: false })) return "reconciled"
+        if (action === "settle-or-skip") return "noop"
         const result = await this.recoverArm(current, live)
         if (!result || result === "unavailable") return result ?? "noop"
         if (result.changed) this.host.emit(result.mission)

@@ -14,7 +14,7 @@ use super::guards::{
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
 #[cfg(test)]
 pub(super) use super::session_list::allow_global_directory_session_list;
-use super::{defer_media, dispatch, mutation, session_list, wait_workspace_closed};
+use super::{defer_media, dispatch, mutation, session_list};
 use crate::opencode::{SESSION_PLACEMENT_HEADER, controls, pre_dispatch_unavailable, prompt, upstream_error};
 use crate::{Error, Shared, error, not_found, unavailable};
 
@@ -177,7 +177,7 @@ pub(super) async fn prepare_relay(
                 biased;
                 _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
                 _ = tokio::time::sleep_until(proof_budget.deadline) => return Err(upstream_error()),
                 proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
                     &app, &workspace, &physical, true,
@@ -333,7 +333,7 @@ pub(super) async fn prepare_relay(
                 _ = app.native.wait_retired(&endpoint) => {
                     return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
                 }
-                _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
                 result = tokio::time::timeout_at(
                     proof_budget.deadline,
                     Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)),
@@ -360,7 +360,7 @@ pub(super) async fn prepare_relay(
                     _ = app.native.wait_retired(&endpoint) => {
                         return Err(upstream_error());
                     }
-                    _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                    _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
                     result = verify_ordinary_session_before(&app, &endpoint, session_id, &directory, None, record, &proof_budget) => result?,
                 }
             }
@@ -456,7 +456,7 @@ pub(super) async fn prepare_relay(
     {
         input_authority.extend(recheck.prompt_proof(Box::pin(prompt::validate(&app, &workspace, input))).await?);
     }
-    if !app.native.current(&endpoint) || !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
+    if !app.native.current(&endpoint) || !app.workspace_current(&workspace) {
         return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
     }
     let mut media_authority = None;

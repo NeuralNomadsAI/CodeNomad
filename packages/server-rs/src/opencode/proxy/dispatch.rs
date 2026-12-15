@@ -113,7 +113,6 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
     let self_invalidated_dispatch = Arc::clone(&self_invalidated);
     let observer_app = app.clone();
     let observer_endpoint = endpoint.clone();
-    let observer_id = id.clone();
     let observer_workspace = workspace.clone();
     let dispatch = move |detached: tokio_util::sync::CancellationToken,
                          gate: crate::opencode::proxy_write::DispatchGate| {
@@ -143,7 +142,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             }
             if detached.is_cancelled()
                 || !app.native.current(&endpoint)
-                || !crate::sessions::permission_mode::workspace_current(&app, &workspace)
+                || !app.workspace_current(&workspace)
             {
                 return if send_input {
                     Ok(super::before_dispatch_error(pre_dispatch_unavailable()))
@@ -174,7 +173,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
                     _ = principal.0.cancelled() => return Ok(crate::auth_types::unauthorized_before_dispatch()),
                     _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
-                    _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
+                    _ = app.wait_workspace_closed(&workspace) => return Ok(super::before_dispatch_error(not_found())),
                     result = Box::pin(recheck.verify()) => result,
                 };
                 let (fresh, mut proof) = match result {
@@ -191,7 +190,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                         _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
                         _ = principal.0.cancelled() => return Ok(crate::auth_types::unauthorized_before_dispatch()),
                         _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
-                        _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
+                        _ = app.wait_workspace_closed(&workspace) => return Ok(super::before_dispatch_error(not_found())),
                         result = Box::pin(crate::sessions::permission_mode::refresh_before_send_with_budget(
                             &app,
                             &endpoint,
@@ -225,7 +224,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                         _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
                         _ = principal.0.cancelled() => return Ok(crate::auth_types::unauthorized_before_dispatch()),
                         _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
-                        _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
+                        _ = app.wait_workspace_closed(&workspace) => return Ok(super::before_dispatch_error(not_found())),
                         result = Box::pin(recheck.verify()) => result,
                     };
                     proof = match result {
@@ -266,18 +265,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             if !gate.try_dispatch() {
                 return Ok(crate::auth_types::unauthorized_before_dispatch());
             }
-            let ws_closed_headers = async {
-                loop {
-                    let notified = app.workspace_closed.notified();
-                    if !app
-                        .workspace(&id)
-                        .is_ok_and(|current| current.id == workspace.id && current.path == workspace.path)
-                    {
-                        return;
-                    }
-                    notified.await;
-                }
-            };
+            let ws_closed_headers = app.wait_workspace_closed(&workspace);
             let active_deadline = active_deadline.or_else(|| {
                 (route == "/api/session/active").then(|| super::active_sessions::start_deadline(workspace.id))
             });
@@ -326,7 +314,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     biased;
                     _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
-                    _ = super::wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                    _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
                     result = tokio::time::timeout_at(headers_deadline, response.json::<Value>()) => {
                         result.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
                     }
@@ -335,14 +323,13 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 if !app.native.current(&endpoint) {
                     return Err(upstream_error());
                 }
-                if !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
+                if !app.workspace_current(&workspace) {
                     return Err(not_found());
                 }
                 let listing = super::without_memory_instruction(listing).ok_or_else(upstream_error)?;
                 let mut out = ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(listing)).into_response();
                 out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::opencode::proxy::stream_abort(
                     app.clone(),
-                    id,
                     workspace,
                     endpoint,
                     principal.0,
@@ -498,7 +485,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     session,
                     &block,
                     false,
-                    || crate::sessions::permission_mode::workspace_current(&app, &workspace),
+                    || app.workspace_current(&workspace),
                 )
                 .await?;
                 return builder
@@ -550,7 +537,6 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             } else {
                 builder.extension(crate::shared::CancelWrite::new(crate::opencode::proxy::stream_abort(
                     app.clone(),
-                    id.clone(),
                     workspace.clone(),
                     endpoint.clone(),
                     principal.0.clone(),
@@ -560,23 +546,13 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             let cancelled = Box::pin(principal.0.clone().cancelled_owned());
             let app_retire = app.clone();
             let endpoint_retire = endpoint.clone();
-            let ws_key = id.clone();
             let ws_snapshot = workspace.clone();
             let ws_app = app.clone();
             let ws_closed = Box::pin(async move {
                 if dispatched_mutation || message_list {
                     std::future::pending::<()>().await;
                 }
-                loop {
-                    let notified = ws_app.workspace_closed.notified();
-                    if !ws_app
-                        .workspace(&ws_key)
-                        .is_ok_and(|current| current.id == ws_snapshot.id && current.path == ws_snapshot.path)
-                    {
-                        return;
-                    }
-                    notified.await;
-                }
+                ws_app.wait_workspace_closed(&ws_snapshot).await;
             });
             struct InvalidateOnDrop {
                 app: Shared,
@@ -713,15 +689,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 }
             }),
             closed: Box::pin(async move {
-                loop {
-                    let notified = observer_app.workspace_closed.notified();
-                    if !observer_app.workspace(&observer_id).is_ok_and(|current| {
-                        current.id == observer_workspace.id && current.path == observer_workspace.path
-                    }) {
-                        return;
-                    }
-                    notified.await;
-                }
+                observer_app.wait_workspace_closed(&observer_workspace).await;
             }),
             kind,
         };
