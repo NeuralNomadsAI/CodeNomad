@@ -826,6 +826,8 @@ impl Panel {
                         .filter(|n| (1.0..=40.0).contains(n))
                         .map_or(3, |n| n as usize);
                     let press = args.press_later("onChange");
+                    let focus_view = view.clone();
+                    let focus_key = key.clone();
                     let (bound, changed) = (
                         (panel.clone(), key.clone(), given.clone()),
                         (panel.clone(), key, given),
@@ -845,6 +847,13 @@ impl Panel {
                             view.borrow_mut().insert(key.clone(), field);
                             if let Some(press) = &press {
                                 press.run(s, tx, vec![("text", Data::String(text))]);
+                            }
+                        },
+                        move |_, focused, _| {
+                            // A redraw can precede sync_fields. A stale focused bit
+                            // would ask Rune to restore the editor we just left.
+                            if let Some(field) = focus_view.borrow_mut().get_mut(&focus_key) {
+                                field.edit.focused = focused;
                             }
                         },
                     ))
@@ -1265,101 +1274,7 @@ mod tests {
         );
     }
 
-    struct Fielded {
-        panel: Panel,
-        fields: Fields,
-    }
-
-    #[test]
-    fn a_field_shows_its_value_reports_each_edit_and_keeps_the_caret_when_echoed() {
-        let panel = Panel::with_fields::<Fielded>(
-            "notes",
-            Sources::single(
-                r#"
-                const ui = require("@rune/ui");
-                let text = "Hi";
-                const seen = [];
-                module.exports = {
-                    render() {
-                        return ui.field({ key: "note", value: text, label: "Note",
-                            onChange(event) { text = event.text; seen.push(event.text); } });
-                    },
-                    seen() { return seen.join("|"); },
-                    replace() { text = "Fresh"; },
-                };
-                "#,
-            ),
-            &[Permission::SessionContext],
-            Context::default(),
-            Rc::new(Lent::default()),
-            |s: &mut Fielded| &mut s.fields,
-        );
-        let mut rt = Runtime::new(
-            Fielded {
-                panel,
-                fields: Fields::default(),
-            },
-            |s: &Fielded, cx: &mut Cx<Fielded>| {
-                rune_theme_codenomad::layout::render(cx, |cx| s.panel.script().view(cx))
-            },
-            (240.0, 200.0),
-            Env::new(true, 1.0),
-        );
-        rt.poll = Some(|s, now, tx| {
-            s.panel.sync_fields(&mut s.fields);
-            s.panel.script().poll(now, tx)
-        });
-        rt.frame(0.0);
-        assert!(rt.accessibility_json().to_string().contains("Hi"));
-        let (x, y) = rt.find("input").expect("the field is drawn");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.0);
-        for typed in ["!", "?"] {
-            rt.key(rune::KeyEvent {
-                key: rune::Key::Text(typed.into()),
-                mods: rune::Mods::default(),
-            });
-            rt.frame(0.0);
-        }
-        let seen = rt.state.panel.script().query("seen", []).unwrap();
-        assert_eq!(
-            seen.as_str(),
-            Some("Hi!|Hi!?"),
-            "each edit reaches the script"
-        );
-        let held = &rt.state.fields.0[&("notes".to_owned(), "note".to_owned())];
-        assert_eq!(
-            (held.edit.text.as_str(), held.edit.focus),
-            ("Hi!?", 4),
-            "the echo keeps the caret"
-        );
-
-        rt.update(|s, _| s.panel.script().call("replace", []).unwrap());
-        rt.frame(0.0);
-        rt.frame(0.0);
-        assert!(
-            rt.accessibility_json().to_string().contains("Fresh"),
-            "a new value replaces the text"
-        );
-        rt.key(rune::KeyEvent {
-            key: rune::Key::Text("s".into()),
-            mods: rune::Mods::default(),
-        });
-        rt.frame(0.0);
-        let held = rt.state.fields.0[&("notes".to_owned(), "note".to_owned())]
-            .edit
-            .text
-            .clone();
-        assert!(held.len() == 6 && held.contains("Fresh"), "{held}");
-        let seen = rt.state.panel.script().query("seen", []).unwrap();
-        let expected = format!("Hi!|Hi!?|{held}");
-        assert_eq!(
-            seen.as_str(),
-            Some(expected.as_str()),
-            "typing goes on after a replacement"
-        );
-    }
+    mod fields;
 
     #[test]
     fn a_script_button_names_its_glyph_with_the_explicit_accessible_label() {
