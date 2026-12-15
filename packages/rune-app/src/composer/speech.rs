@@ -201,7 +201,7 @@ impl Voice {
         caps: SpeechCapabilities,
     ) {
         self.backend_key = Some((backend.base.clone(), backend.client_id.clone()));
-        self.capabilities_epoch = crate::settings::voice_capabilities_change_epoch();
+        self.capabilities_epoch = 0;
         self.fixture_capabilities(caps);
     }
 }
@@ -696,7 +696,7 @@ fn handle_hold(s: &mut State, event: theme_composer::VoiceHoldEvent) -> bool {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let current = backend_identity(s);
-    let epoch = crate::settings::voice_capabilities_change_epoch();
+    let epoch = crate::settings::voice_capabilities_change_epoch(s);
     if s.composer.voice.backend_key != current {
         let _ = s.composer.voice.cancel_dictation();
         s.composer.voice.recovered = None;

@@ -55,6 +55,7 @@ pub(crate) struct Preferences {
     pub(super) announced_update: Option<String>,
     palette_preview: Option<(bool, Option<&'static str>, ColorSchemeColors)>,
     binding_epoch: u64,
+    voice_capabilities_epoch: u64,
     authority: Arc<AtomicU64>,
     config: Document,
     state: Document,
@@ -418,9 +419,17 @@ impl Preferences {
         }
     }
 
+    pub(in crate::settings) fn voice_capabilities_change_epoch(&self) -> u64 {
+        self.voice_capabilities_epoch
+    }
+
+    pub(in crate::settings) fn bump_voice_capabilities_change_epoch(&mut self) {
+        self.voice_capabilities_epoch = self.voice_capabilities_epoch.wrapping_add(1);
+    }
+
     pub fn invalidate_from_sse(&mut self, owner: Owner) {
         if owner == Owner::Server {
-            super::speech::bump_capabilities_change_epoch();
+            self.bump_voice_capabilities_change_epoch();
         }
         let server_active = self.server_active();
         if owner != Owner::Server || server_active {
