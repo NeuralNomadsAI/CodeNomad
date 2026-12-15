@@ -3,6 +3,8 @@
 mod access_request;
 pub(crate) mod clone;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod cold_selection_occurrence_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod cold_switch_tests;
 mod connection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -39,16 +41,17 @@ mod reopen;
 mod reply;
 pub(crate) mod saved_server;
 pub(crate) mod search;
+mod selection;
 pub(crate) mod server_add;
 mod sessions;
 mod stream;
+#[cfg(test)]
+pub(crate) use selection::fixture_pending_selection;
+pub(crate) use selection::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind as bind_for_test;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
-#[cfg(test)]
-pub(crate) use sessions::fixture_pending_selection;
-pub(crate) use sessions::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
 
 pub(crate) fn selection_pending(s: &State) -> bool {
     s.screen.launcher().is_some_and(|launcher| launcher.pending)
@@ -252,11 +255,8 @@ pub struct Launcher {
     resume_after_job: bool,
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
-    selection_ticket: Option<u64>,
-    cold_selection: Option<sessions::ColdSelection>,
-    close_mission_reader_on_bind: bool,
-    mission_navigation: Option<sessions::MissionNavigation>,
-    rebinding_failed: bool,
+    next_selection_occurrence: u64,
+    pending_selection: Option<selection::PendingSelection>,
     boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
     host: Option<crate::platform::LocalHost>,
     managed_renewal: Option<connection::ManagedRenewal>,
@@ -308,13 +308,13 @@ enum Reply {
         String,
         Option<u64>,
         Option<u64>,
-        sessions::PlacementProof,
+        selection::PlacementProof,
     ),
     CreatedUnbound(Session, String),
     CreatePrecheckFailed,
     CreateRejected,
     CreateUncertainLinked(String),
-    Selected(Vec<(String, bool)>, Option<Selection>, Option<u64>),
+    Selected(u64, Vec<(String, bool)>, Option<Selection>, Option<u64>),
     #[cfg(target_arch = "wasm32")]
     Reopened(crate::workspace::opening::Opening, Backend, String, String),
     Placed(Backend, String, String, bool, bool),
@@ -324,7 +324,7 @@ enum Reply {
 type Selection = (Backend, String, Option<usize>, Instant, String);
 enum Restored {
     Empty,
-    Bound(Backend, String, String, sessions::PlacementProof),
+    Bound(Backend, String, String, selection::PlacementProof),
     Missing(String, bool),
 }
 impl Launcher {
@@ -347,7 +347,81 @@ impl Launcher {
         self.pending && !self.listing
     }
     pub(crate) fn can_select_session(&self) -> bool {
-        !self.pending || self.cold_selection.is_some()
+        !self.pending || self.pending_selection.is_some()
+    }
+    pub(super) fn next_selection_occurrence(&mut self) -> u64 {
+        self.next_selection_occurrence = self.next_selection_occurrence.wrapping_add(1);
+        if self.next_selection_occurrence == 0 {
+            self.next_selection_occurrence = 1;
+        }
+        self.next_selection_occurrence
+    }
+    pub(super) fn cancel_pending_selection(&mut self) -> Option<selection::PendingSelection> {
+        let pending = self.pending_selection.take()?;
+        self.result = None;
+        self.pending = false;
+        self.adopt_recovered_for = None;
+        Some(pending)
+    }
+    pub(super) fn has_pending_selection(&self) -> bool {
+        self.pending_selection.is_some()
+    }
+    pub(super) fn has_cold_selection(&self) -> bool {
+        self.pending_selection
+            .as_ref()
+            .is_some_and(|pending| pending.cold.is_some())
+    }
+    #[cfg(test)]
+    pub(crate) fn send_selected_for_test(&mut self, backend: Backend, title: &str) {
+        let (out, input) = bounded(1);
+        let occ = self.replace_selection_result(input);
+        let selection = (backend, title.into(), None, Instant::now(), "root".into());
+        assert!(
+            out.try_send(Ok(Reply::Selected(occ, vec![], Some(selection), None)))
+                .is_ok()
+        );
+    }
+    #[cfg(test)]
+    pub(crate) fn replace_selection_result(&mut self, rx: Receiver<Result<Reply>>) -> u64 {
+        self.result = Some(rx);
+        self.pending_selection
+            .as_ref()
+            .expect("pending selection occurrence")
+            .occurrence
+    }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn replace_selection_result_with_stamp(
+        &mut self,
+        rx: Receiver<Result<Reply>>,
+        stamp: String,
+    ) -> u64 {
+        self.result = Some(rx);
+        let pending = self
+            .pending_selection
+            .as_mut()
+            .expect("pending selection occurrence");
+        if let Some(cold) = pending.cold.as_mut() {
+            let (tx, stamp_rx) = bounded(1);
+            let _ = tx.try_send((stamp, None));
+            cold.stamp = stamp_rx;
+        }
+        pending.occurrence
+    }
+    #[cfg(test)]
+    pub(crate) fn fixture_selection_occurrence(&mut self, ticket: u64) -> u64 {
+        let occurrence = self.next_selection_occurrence();
+        self.pending_selection = Some(selection::PendingSelection {
+            occurrence,
+            ticket,
+            connection_generation: self.connection_generation,
+            cold: None,
+            close_mission_reader: false,
+            mission_navigation: None,
+            rebinding_failed: false,
+        });
+        self.pending_connection_generation = self.connection_generation;
+        self.pending = true;
+        occurrence
     }
     pub(crate) fn is_listing(&self) -> bool {
         self.listing
@@ -392,10 +466,7 @@ pub(crate) fn cancel_pending_restore(s: &mut State) -> bool {
     l.pending = false;
     l.listing = false;
     l.pending_restore_intent = None;
-    l.selection_ticket = None;
-    l.cold_selection = None;
-    l.mission_navigation = None;
-    l.close_mission_reader_on_bind = false;
+    l.pending_selection = None;
     l.resume_after_job = false;
     l.stopped_during_pending.clear();
     l.stopped_during_pending_overflow = false;
@@ -608,11 +679,8 @@ impl Launcher {
             resume_after_job: false,
             connection_generation: 0,
             pending_connection_generation: 0,
-            selection_ticket: None,
-            cold_selection: None,
-            close_mission_reader_on_bind: false,
-            mission_navigation: None,
-            rebinding_failed: false,
+            next_selection_occurrence: 0,
+            pending_selection: None,
             boot,
             host: None,
             managed_renewal: None,
@@ -634,7 +702,7 @@ impl Launcher {
     pub(crate) fn clear_pending_for_test(&mut self) {
         self.pending = false;
         self.result = None;
-        self.cold_selection = None;
+        self.pending_selection = None;
     }
 
     pub(crate) fn bump_sessions_revision(&mut self) {

@@ -478,6 +478,7 @@ fn project_root(s: &State) -> Option<&str> {
 
 pub(crate) fn conversation_shown(s: &State) -> bool {
     !s.screen.is_launcher()
+        && crate::launcher::pending_selection(s).is_none()
         && !crate::preview::has_active_preview(s)
         && !crate::files::has_preview(s)
         && !crate::git::has_preview(s)

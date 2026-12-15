@@ -240,8 +240,8 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
         }
         return false;
     }
-    if let Some(selection) = l.cold_selection.as_mut() {
-        selection.clear_warm();
+    if let Some(pending) = l.pending_selection.as_mut() {
+        pending.clear_warm(None);
     }
     if l.saved_server.is_none() {
         l.home_server = Connection::capture(l);

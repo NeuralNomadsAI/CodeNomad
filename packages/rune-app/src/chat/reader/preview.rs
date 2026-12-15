@@ -94,7 +94,7 @@ impl Reader {
     }
 
     pub(crate) fn suspend_initial_for_selection(&mut self) {
-        if !self.cold_initial || self.hidden {
+        if self.installed || self.hidden {
             return;
         }
         self.stop_content();

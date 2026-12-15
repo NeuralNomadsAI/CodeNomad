@@ -1,7 +1,7 @@
 use super::{
     Reply, VersionMeta, can_change_session, choose_destination, clone, connection, disconnected,
-    linked, menus, meta, reply, search, server_add, sessions::protected_session_ids, stream,
-    visits,
+    linked, menus, meta, reply, search, selection, server_add, sessions::protected_session_ids,
+    stream, visits,
 };
 use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
@@ -183,7 +183,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mission_stale = s
         .screen
         .launcher()
-        .and_then(|l| l.mission_navigation.as_ref())
+        .and_then(|l| l.pending_selection.as_ref())
+        .and_then(|pending| pending.mission_navigation.as_ref())
         .is_some_and(|navigation| {
             !crate::workspace::mission_navigation_still_valid(
                 s,
@@ -192,6 +193,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 navigation.question.as_ref(),
             )
         });
+    let current_ticket = s.notifications.navigation_ticket();
     let Some(l) = s.screen.launcher_mut() else {
         return changed;
     };
@@ -205,19 +207,36 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     l.saved_server_connecting = false;
     let restoring = l.pending_restore_intent.take().is_some();
     let temporary_cleanup = l.pending_temporary_cleanup.take();
-    let stale_connection = l.pending_connection_generation != l.connection_generation;
+    let current_connection_generation = l.connection_generation;
+    let stale_connection = l.pending_connection_generation != current_connection_generation;
     let pending_stream_generation = l.pending_stream_generation;
     let stopped_during_pending = std::mem::take(&mut l.stopped_during_pending);
     let stopped_during_pending_overflow = std::mem::take(&mut l.stopped_during_pending_overflow);
-    let close_mission_reader = std::mem::take(&mut l.close_mission_reader_on_bind);
-    let mission_navigation = l.mission_navigation.take();
-    let rebinding_failed = std::mem::take(&mut l.rebinding_failed);
-    let cold_selection = l.cold_selection.take();
-    let selection_ticket = l.selection_ticket.take();
-    let ticket_stale =
-        selection_ticket.is_some_and(|ticket| ticket != s.notifications.navigation_ticket());
+    let pending_selection = l.pending_selection.take();
+    let selection_admit = match (&result, &pending_selection) {
+        (Ok(Reply::Selected(occurrence, ..)), Some(pending)) => {
+            Some(pending.decide(*occurrence, current_ticket, current_connection_generation))
+        }
+        (Ok(Reply::Selected(..)), None) => Some(selection::SelectionAdmit::Superseded),
+        (_, Some(pending)) if pending.ticket_stale(current_ticket) => {
+            Some(selection::SelectionAdmit::Superseded)
+        }
+        _ => None,
+    };
+    let ticket_stale = matches!(selection_admit, Some(selection::SelectionAdmit::Superseded));
+    let stale_connection = stale_connection
+        || matches!(
+            selection_admit,
+            Some(selection::SelectionAdmit::StaleConnection)
+        );
     if ticket_stale || mission_stale {
         l.adopt_recovered_for = None;
+        let had_warm = pending_selection
+            .as_ref()
+            .is_some_and(selection::PendingSelection::has_warm);
+        let rebinding_failed = pending_selection
+            .as_ref()
+            .is_some_and(|pending| pending.rebinding_failed);
         if rebinding_failed && s.phase == Phase::Reconnecting {
             s.phase = Phase::Failed;
         }
@@ -227,9 +246,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             && !l.authentication_required
             && l.project.is_some())
         .then(|| {
-            let ticket = selection_ticket?;
-            let epoch = mission_navigation.as_ref()?.epoch;
-            Some((epoch, ticket))
+            let pending = pending_selection.as_ref()?;
+            let epoch = pending.mission_navigation.as_ref()?.epoch;
+            Some((epoch, pending.ticket))
         })
         .flatten();
         if std::mem::take(&mut l.resume_after_job)
@@ -245,6 +264,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             crate::workspace::retry_stale_mission_follow(s, epoch, ticket);
         }
         tx.instant();
+        selection::restore_aborted_warm_preview(s, had_warm, tx);
         return true;
     }
     let ctx = reply::ReplyContext {
@@ -259,11 +279,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         pending_stream_generation,
         stopped_during_pending,
         stopped_during_pending_overflow,
-        close_mission_reader,
-        mission_navigation,
-        rebinding_failed,
-        cold_selection,
-        selection_ticket,
+        pending_selection,
     };
     if reply::apply(s, result, ctx, tx) {
         return true;
@@ -388,8 +404,8 @@ pub(super) fn apply_connected_with_meta(
     let job_pending = l.pending;
     l.openings.retry_cleanup(l.connection.as_ref());
     if connection_changed || reauthenticated {
-        if let Some(selection) = l.cold_selection.as_mut() {
-            selection.clear_warm();
+        if let Some(pending) = l.pending_selection.as_mut() {
+            pending.clear_warm(None);
         }
         s.session_snapshots.clear();
     }
