@@ -1305,12 +1305,20 @@ mod tests {
                     None,
                 )
                 .key("composer");
-                container_base("Prompt").child(editor_slot_focusable(
-                    field,
-                    s.draft.focused,
-                    false,
-                    |_, tx| tx.focus("composer", false),
-                ))
+                col()
+                    .w_full()
+                    .child(container_base("Prompt").child(editor_slot_focusable(
+                        field,
+                        s.draft.focused,
+                        false,
+                        |_: &mut EditorDemo, tx| tx.focus("composer", false),
+                    )))
+                    .children(s.active_item.map(|active| {
+                        col()
+                            .role("listbox")
+                            .label("Suggestions")
+                            .child(el().key(active).role("option").label("Item 0"))
+                    }))
             })
         }
 
