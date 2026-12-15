@@ -156,7 +156,7 @@ pub(super) enum Mode {
 }
 
 enum Event {
-    Read(Result<Loaded, &'static str>),
+    Read(Result<Box<Loaded>, &'static str>),
     Saved(String, MissionPatchOutcome),
 }
 
@@ -307,7 +307,7 @@ impl Briefs {
                 .run(load_briefs(&backend, host.as_ref(), source))
                 .await
                 && !signal.is_cancelled()
-                && out.send(Event::Read(result)).await.is_ok()
+                && out.send(Event::Read(result.map(Box::new))).await.is_ok()
             {
                 wake();
             }
@@ -435,12 +435,13 @@ impl Briefs {
         self.read_cancel = None;
         self.saving = false;
         match event {
-            Event::Read(Ok(Loaded {
-                config,
-                models,
-                brief,
-                inherited,
-            })) => {
+            Event::Read(Ok(loaded)) => {
+                let Loaded {
+                    config,
+                    models,
+                    brief,
+                    inherited,
+                } = *loaded;
                 if let Some(Mode::Save(save)) = &self.mode
                     && let Some((id, exact)) = &save.attempted
                     && raw_models(Some(&config))

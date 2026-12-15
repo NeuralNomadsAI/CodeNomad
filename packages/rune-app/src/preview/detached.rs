@@ -397,15 +397,17 @@ pub(super) fn sync(s: &mut State) {
     detached.platform.ensure_hidden_bounds(preset);
 }
 
+struct AuthorityUpdate {
+    backend: Option<Backend>,
+    live: bool,
+    connection: Option<Backend>,
+}
+
 enum Authority {
     Close,
     Suspend,
     Keep,
-    Update {
-        backend: Option<Backend>,
-        live: bool,
-        connection: Option<Backend>,
-    },
+    Update(Box<AuthorityUpdate>),
 }
 
 fn owner_tab_left_project(s: &State, detached: &Detached) -> bool {
@@ -457,11 +459,12 @@ pub(super) fn sync_authority(s: &mut State) {
             };
             detached.hold_live = false;
         }
-        Authority::Update {
-            backend,
-            live,
-            connection,
-        } => {
+        Authority::Update(update) => {
+            let AuthorityUpdate {
+                backend,
+                live,
+                connection,
+            } = *update;
             let Some(detached) = &mut s.preview.detached else {
                 return;
             };
@@ -507,22 +510,24 @@ fn authority(s: &State) -> Authority {
             .is_none_or(|ws_id| conn.workspace == ws_id)
     });
     match native_browser_hold::target(s) {
-        Some(binding) if binding.session == detached.session_id => Authority::Update {
-            backend: Some(binding),
-            live: true,
-            connection: matching_connection,
-        },
+        Some(binding) if binding.session == detached.session_id => {
+            Authority::Update(Box::new(AuthorityUpdate {
+                backend: Some(binding),
+                live: true,
+                connection: matching_connection,
+            }))
+        }
         Some(binding) => {
             let kept = detached.backend.as_ref().is_some_and(|confirmed| {
                 confirmed.client.same_connection(&binding.client)
                     && confirmed.base == binding.base
                     && confirmed.workspace == binding.workspace
             });
-            Authority::Update {
+            Authority::Update(Box::new(AuthorityUpdate {
                 backend: detached.backend.clone(),
                 live: kept,
                 connection: matching_connection,
-            }
+            }))
         }
         None => {
             let live = detached.backend.as_ref().is_some_and(|confirmed| {
@@ -533,11 +538,11 @@ fn authority(s: &State) -> Authority {
                         && backend.client.same_connection(&confirmed.client)
                 })
             });
-            Authority::Update {
+            Authority::Update(Box::new(AuthorityUpdate {
                 backend: detached.backend.clone(),
                 live,
                 connection: matching_connection,
-            }
+            }))
         }
     }
 }
@@ -548,7 +553,7 @@ pub(super) fn hold_target(s: &State) -> Option<Backend> {
     let detached = s.preview.detached.as_ref()?;
     match authority(s) {
         Authority::Close | Authority::Suspend => None,
-        Authority::Update { backend, live, .. } => backend.filter(|_| live),
+        Authority::Update(update) => update.backend.filter(|_| update.live),
         Authority::Keep => detached.backend.clone().filter(|_| detached.hold_live),
     }
 }

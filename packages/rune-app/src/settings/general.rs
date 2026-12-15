@@ -45,7 +45,7 @@ enum SavedTarget {
     },
     Reset {
         key: String,
-        default_colors: ColorSchemeColors,
+        default_colors: Box<ColorSchemeColors>,
     },
     Select {
         key: String,
@@ -319,7 +319,7 @@ impl Controls {
                         default_colors,
                     } => {
                         draft.editing_key = key;
-                        draft.colors = default_colors;
+                        draft.colors = *default_colors;
                     }
                     SavedTarget::Select {
                         key,
@@ -608,7 +608,7 @@ impl Controls {
                     draft.local_error = false;
                     draft.awaiting_save = Some(SavedTarget::Reset {
                         key: editing_key,
-                        default_colors: ColorSchemeColors::default_custom(),
+                        default_colors: Box::new(ColorSchemeColors::default_custom()),
                     });
                     wake_all(prefs);
                 } else {
@@ -625,7 +625,7 @@ impl Controls {
             draft.local_error = false;
             draft.awaiting_save = Some(SavedTarget::Reset {
                 key: option.key.clone(),
-                default_colors: option.original_colors.clone(),
+                default_colors: Box::new(option.original_colors.clone()),
             });
             wake_all(prefs);
         } else {

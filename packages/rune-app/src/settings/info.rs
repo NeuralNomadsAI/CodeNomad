@@ -119,7 +119,7 @@ enum DesktopUpdateStatus {
 #[cfg(not(target_arch = "wasm32"))]
 enum DesktopRelease {
     UpToDate { meta_offer_version: Option<String> },
-    Available(VerifiedOffer),
+    Available(Box<VerifiedOffer>),
 }
 
 #[derive(Default)]
@@ -292,7 +292,7 @@ impl Info {
                             self.updater_status = None;
                         }
                         CheckResult::Available(offer) => {
-                            self.updater_release = Some(DesktopRelease::Available(offer));
+                            self.updater_release = Some(DesktopRelease::Available(Box::new(offer)));
                             self.updater_status = None;
                         }
                         CheckResult::Busy => {
@@ -374,15 +374,15 @@ impl Info {
             #[cfg(all(test, not(mobile)))]
             assert!(!self.simulate_install, "attempted a real install in a test");
             self.updater_install = platform::updater::install_and_restart_async(
-                offer.clone(),
+                offer.as_ref().clone(),
                 backend.cloned(),
                 wake.clone(),
             );
             if self.updater_install.is_some() {
                 self.updater_status = Some(DesktopUpdateStatus::Downloading);
             } else {
-                self.updater_release =
-                    platform::updater::known_offer(offer.feed).map(DesktopRelease::Available);
+                self.updater_release = platform::updater::known_offer(offer.feed)
+                    .map(|offer| DesktopRelease::Available(Box::new(offer)));
                 self.updater_trigger = true;
             }
             changed = true;
@@ -401,7 +401,7 @@ impl Info {
             }
             let feed = resolve_feed(saved_feed);
             if let Some(offer) = platform::updater::known_offer(feed) {
-                self.updater_release = Some(DesktopRelease::Available(offer));
+                self.updater_release = Some(DesktopRelease::Available(Box::new(offer)));
             }
             self.updater_checked_feed = Some(feed);
             self.updater_status = Some(DesktopUpdateStatus::Checking);
