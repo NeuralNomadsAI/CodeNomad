@@ -440,6 +440,8 @@ fn shortcut_capture_exposes_a11y_handles_reserved_escape_tab_and_focus_loss() {
         prefs.fixture();
         prefs.fixture_locale("en");
         prefs.fixture_shortcuts(serde_json::json!({}));
+        prefs.backend =
+            Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
     }
     let mut rt = rune::Runtime::new(
         Harness {
