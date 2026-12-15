@@ -147,16 +147,6 @@ pub fn color_scheme(
         .children(error)
 }
 
-pub fn startup_state_card(
-    title: &str,
-    info: El,
-    switch: El,
-    clear_button: El,
-    feedback: Option<(&str, bool)>,
-) -> El {
-    startup_state_card_with_profiles(title, info, switch, clear_button, feedback, None)
-}
-
 pub fn startup_state_card_with_profiles(
     title: &str,
     info: El,

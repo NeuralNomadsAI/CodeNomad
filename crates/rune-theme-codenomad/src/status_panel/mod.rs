@@ -32,9 +32,7 @@ pub use customize::{
 pub use extensions::{
     extension_note, extension_removal, extension_review, extension_row, extension_toolbar,
 };
-pub use goal::{
-    GoalLine, goal_collapsed_summary, goal_line, goal_line_with_prefix, goal_section_row,
-};
+pub use goal::{GoalLine, goal_collapsed_summary, goal_line_with_prefix, goal_section_row};
 pub use overlays::{Hints, collect_overlays};
 pub use plugins::{
     PluginMenuTrigger, PluginStateTone, compact_icon_action, plugin_action, plugin_actions,
@@ -43,10 +41,11 @@ pub use plugins::{
 use plugins::{compact_ghost_button, compact_ghost_danger_button};
 pub use section_drag::{STATUS_SECTIONS_SCROLL_KEY, SectionDragState, status_sections_viewport};
 pub use sections::{
-    SectionDrag, empty_state_note, mcp_server_card, mcp_status_note, permissions_toggle,
-    status_section_header, status_section_header_with_extra, status_section_item,
-    token_metric_chip, token_metrics_row,
+    SectionDrag, mcp_server_card, mcp_status_note, permissions_toggle, status_section_header,
+    status_section_header_with_extra, status_section_item,
 };
+#[cfg(test)]
+use sections::{token_metric_chip, token_metrics_row};
 
 const SCOPE_COL_WIDTH: f32 = 48.0;
 

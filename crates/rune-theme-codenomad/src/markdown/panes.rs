@@ -54,13 +54,11 @@ pub fn web_renderers() -> (u64, u64) {
     )
 }
 
-pub const STEP_DETACH_THRESHOLD: f32 = 24.0;
-
 pub fn tool_pane(content: El, large: bool) -> El {
     follow_tool_pane(content, large, false)
 }
 
-pub fn follow_tool_pane(content: El, large: bool, stick_bottom: bool) -> El {
+fn follow_tool_pane(content: El, large: bool, stick_bottom: bool) -> El {
     rune::col()
         .w_full()
         .max_h(tool_lines(if large { 30 } else { 15 }))

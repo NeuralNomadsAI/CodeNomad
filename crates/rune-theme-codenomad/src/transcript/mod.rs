@@ -12,17 +12,16 @@ mod typography;
 
 pub use actions::{
     QueuedActionIcon, arguments_button, background_button, copy_action, delete_button,
-    diff_mode_button, error_dialog, fork_action, goto_session_button, icon_action, icon_toggle,
-    prune_action, pruning_menu_trigger, revert_action, speak_action, wrap_button,
+    diff_mode_button, error_dialog, fork_action, goto_session_button, prune_action,
+    pruning_menu_trigger, revert_action, speak_action, wrap_button,
 };
 pub use messages::{
     assistant_content_card, message_block, message_card, message_header,
     message_header_with_status, queued_badge, scroll_button, scroll_controls, system_card,
 };
 pub use rows::{
-    EMPTY_ROW_ESTIMATE_PX, RowEstimateMetrics, inline_actions_fit, message_rows,
-    message_rows_with_estimates, message_rows_with_mode, quantize_row_estimate,
-    queued_inline_actions_fit, row_estimate_metrics,
+    EMPTY_ROW_ESTIMATE_PX, RowEstimateMetrics, inline_actions_fit, message_rows_with_estimates,
+    quantize_row_estimate, queued_inline_actions_fit, row_estimate_metrics,
 };
 pub use sections::{
     code_block_frame, diff_frame, group_header_with_actions, io_section_label, nested_tool_header,
@@ -33,7 +32,5 @@ pub use tool_parts::{
     technical_group, technical_group_parts, todo_empty, todo_item, todo_list, tool_card,
     tool_card_framed, tool_status,
 };
-pub use typography::{
-    duration_row, duration_text, part_header_text, part_header_title, reasoning_text,
-    reasoning_text_style, system_text, system_text_style,
-};
+pub(crate) use typography::part_header_text;
+pub use typography::{duration_row, part_header_title, reasoning_text, system_text};

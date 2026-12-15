@@ -193,7 +193,7 @@ impl ColorSchemeColors {
     }
 }
 
-pub fn is_canonical_hex(value: &str) -> bool {
+fn is_canonical_hex(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 7
         && bytes[0] == b'#'
@@ -393,7 +393,7 @@ pub(crate) fn mix_srgb_color(
 }
 
 /// Applies `HIGH_CONTRAST_CURVE` (`contrast = 1.3`, `pivotShift = 0.3`) to every input color.
-pub fn high_contrast_colors(colors: &ColorSchemeColors, dark: bool) -> ColorSchemeColors {
+fn high_contrast_colors(colors: &ColorSchemeColors, dark: bool) -> ColorSchemeColors {
     let pivot = if dark { 0.2_f64 } else { 0.8_f64 };
     let contrast = 1.3_f64;
     let mut out = colors.0.clone();

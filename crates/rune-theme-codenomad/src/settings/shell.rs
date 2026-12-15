@@ -18,9 +18,9 @@ pub(crate) fn settings_kit(dark: bool) -> rune_kit::Kit {
 }
 
 pub const WINDOW_SIZE: (f32, f32) = (1100.0, 760.0);
-pub const WINDOW_MIN: (f32, f32) = (760.0, 560.0);
-pub const NARROW_BREAKPOINT: f32 = 600.0;
-pub const STACK_BREAKPOINT: f32 = 640.0;
+const WINDOW_MIN: (f32, f32) = (760.0, 560.0);
+const NARROW_BREAKPOINT: f32 = 600.0;
+const STACK_BREAKPOINT: f32 = 640.0;
 const SIDEBAR_WIDTH: f32 = 260.0;
 const PANE_STACK_BREAKPOINT: f32 = 500.0;
 const HEADER_HEIGHT: f32 = 40.0;
@@ -63,7 +63,7 @@ pub fn is_stacked(viewport_width: f32) -> bool {
     !is_narrow(viewport_width) && (viewport_width - SIDEBAR_WIDTH) <= PANE_STACK_BREAKPOINT
 }
 
-pub fn stacked_controls() -> bool {
+pub(super) fn stacked_controls() -> bool {
     STACKED_CONTROLS.with(std::cell::Cell::get)
 }
 
@@ -118,15 +118,6 @@ pub fn save_warning_spec<S: 'static>(
         families: layout::font_families(),
         ..AppSpec::new(title, (460.0, 150.0), init, view)
     }
-}
-
-pub fn authentication_dialog<S: 'static>(
-    title: &str,
-    fields: impl IntoIterator<Item = El>,
-    error: Option<El>,
-    actions: impl IntoIterator<Item = El>,
-) -> El {
-    authentication_dialog_with_dismiss(title, None, fields, error, actions, None::<fn(&mut S)>)
 }
 
 pub fn authentication_dialog_with_dismiss<S: 'static>(

@@ -206,13 +206,13 @@ pub fn app<S: 'static>(
 /// The glyph smoothing CodeNomad's windows draw with, where it differs from Rune's default. The
 /// web app draws its text with `-webkit-font-smoothing: antialiased`, which Rune's `Off`
 /// reproduces; Rune's macOS default (`On`) grows glyph outlines and reads bolder and brighter.
-pub fn text_smoothing() -> Option<rune::FontSmoothing> {
+fn text_smoothing() -> Option<rune::FontSmoothing> {
     (rune::FontSmoothing::default() == rune::FontSmoothing::On).then_some(rune::FontSmoothing::Off)
 }
 
 /// Standard OS titlebar chrome for secondary windows that do not render their own titlebar,
 /// keeping macOS traffic lights above the content view instead of overlapping top-left controls.
-pub fn secondary_chrome() -> rune::Chrome {
+fn secondary_chrome() -> rune::Chrome {
     rune::Chrome {
         full_size_content: false,
         ..rune::Chrome::DEFAULT
@@ -229,7 +229,10 @@ pub fn window<S: 'static>(spec: rune::WindowSpec<S>) -> rune::WindowSpec<S> {
 }
 
 /// A shared secondary window drawing its text as the app's main window does, with standard OS chrome.
-pub fn shared_window<S: 'static>(spec: rune::SharedWindowSpec<S>) -> rune::SharedWindowSpec<S> {
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn shared_window<S: 'static>(
+    spec: rune::SharedWindowSpec<S>,
+) -> rune::SharedWindowSpec<S> {
     let spec = spec.chrome(secondary_chrome());
     match text_smoothing() {
         Some(mode) => spec.font_smoothing(mode),

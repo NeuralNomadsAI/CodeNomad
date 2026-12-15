@@ -13,7 +13,7 @@ use crate::{
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::Placement;
 
-pub const POPOVER_WIDTH: f32 = 288.0;
+const POPOVER_WIDTH: f32 = 288.0;
 const MIN_POPOVER_WIDTH: f32 = 220.0;
 const ROW_BUTTON_SIZE: f32 = 24.0;
 const ROW_ICON_SIZE: f32 = 16.0;
@@ -36,7 +36,7 @@ pub static EYE: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></g>"#,
 };
 
-pub static EYE_OFF: Icon = Icon {
+static EYE_OFF: Icon = Icon {
     name: "lucide-eye-off",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></g>"#,

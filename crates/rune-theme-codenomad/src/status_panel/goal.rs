@@ -22,7 +22,8 @@ pub struct GoalLine<'a> {
     pub busy: bool,
 }
 
-pub fn goal_line<S: 'static>(
+#[cfg(test)]
+fn goal_line<S: 'static>(
     line: GoalLine<'_>,
     toggle: Option<(&'static Icon, &str, impl Fn(&mut S, &mut Tx) + 'static)>,
     clear_label: &str,

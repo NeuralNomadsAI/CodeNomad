@@ -213,7 +213,7 @@ pub fn speak_action<S: 'static>(
     icon_toggle(glyph, label, playing, disabled, press)
 }
 
-pub fn icon_action<S: 'static>(
+fn icon_action<S: 'static>(
     glyph: &'static Icon,
     label: &str,
     disabled: bool,
@@ -222,7 +222,7 @@ pub fn icon_action<S: 'static>(
     bare_action(glyph, label, None, disabled, press)
 }
 
-pub fn icon_toggle<S: 'static>(
+fn icon_toggle<S: 'static>(
     glyph: &'static Icon,
     label: &str,
     active: bool,

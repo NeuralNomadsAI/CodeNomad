@@ -21,12 +21,7 @@ const INLINE_ACTION_COUNT: usize = 6;
 
 /// Minimum docked row width (px) required to show all inline actions beside the full title
 /// without overlapping any title text.
-pub fn inline_actions_budget(
-    title: &str,
-    depth: usize,
-    has_checkbox: bool,
-    has_expander: bool,
-) -> f32 {
+fn inline_actions_budget(title: &str, depth: usize, has_checkbox: bool, has_expander: bool) -> f32 {
     let t = tokens(layout::dark());
     let pad_x = t.space(Space::Sm).px();
     let gap = t.space(Space::Xs).px();
@@ -73,18 +68,6 @@ pub fn compact_desktop_actions(
     !width.is_finite()
         || width <= 0.0
         || inline_actions_budget(title, depth, has_checkbox, has_expander) > width - 0.5
-}
-
-/// Centered session header cluster combining optional status pill (SH3) and heading.
-pub fn header_center(status: Option<El>, heading: El) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .items_center()
-        .shrink()
-        .min_w(0.0)
-        .gap(t.space(Space::Sm).px())
-        .children(status)
-        .child(heading)
 }
 
 pub struct MarkTreeRead<S> {

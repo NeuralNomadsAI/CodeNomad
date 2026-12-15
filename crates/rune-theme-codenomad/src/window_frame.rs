@@ -515,7 +515,8 @@ impl WindowFrame {
 }
 
 /// Full-viewport `overlay-scrim` backdrop centering a modal dialog horizontally and vertically.
-pub fn centered_backdrop(key: impl Into<String>, content: El) -> El {
+#[cfg(test)]
+pub(crate) fn centered_backdrop(key: impl Into<String>, content: El) -> El {
     centered_backdrop_for(key, content, dark())
 }
 
@@ -651,7 +652,8 @@ pub(crate) fn centered_dialog(
 }
 
 /// Full-viewport `overlay-scrim` backdrop using an explicit `is_dark` theme flag.
-pub fn centered_backdrop_for(key: impl Into<String>, content: El, is_dark: bool) -> El {
+#[cfg(test)]
+fn centered_backdrop_for(key: impl Into<String>, content: El, is_dark: bool) -> El {
     let t = tokens(is_dark);
     col()
         .key(key.into())

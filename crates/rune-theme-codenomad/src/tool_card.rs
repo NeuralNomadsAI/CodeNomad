@@ -41,7 +41,7 @@ fn io_language_font() -> TextStyle {
 
 /// Monospace typography matching Solid `.markdown-body pre` / `.tool-call-markdown`
 /// (`--font-size-sm` 12px / `--line-height-normal` 18px).
-pub fn tool_mono_font() -> TextStyle {
+fn tool_mono_font() -> TextStyle {
     let t = tokens(dark());
     let size = t.number("font-size-sm").px();
     let weight = t.number("font-weight-regular").px();
@@ -341,7 +341,7 @@ pub fn search_code(
 }
 
 /// Tokenizes JSON (including truncated prefixes) into Solid's exact Shiki token colors.
-pub fn json_spans(source: &str, dark: bool) -> Vec<Span> {
+fn json_spans(source: &str, dark: bool) -> Vec<Span> {
     let key_color = Color::srgb(if dark { JSON_DARK_KEY } else { JSON_LIGHT_KEY });
     let string_color = Color::srgb(if dark {
         JSON_DARK_STRING

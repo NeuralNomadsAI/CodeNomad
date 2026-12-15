@@ -52,7 +52,7 @@ pub fn strip<S: 'static>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn strip_with_help<S: 'static>(
+fn strip_with_help<S: 'static>(
     touch: bool,
     locale: &str,
     tabs: &[ProjectTab<'_>],
