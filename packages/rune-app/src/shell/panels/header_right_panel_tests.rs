@@ -292,6 +292,7 @@ fn resizing_between_desktop_and_mobile_reanchors_filters_and_drops_overflow_moda
     });
     let s = project_state(model);
     let mut rt = Runtime::new(s, english, (411.0, 914.0), Env::new(true, 1.0));
+    rt.on_key = Some(crate::shell::keys);
     settle(&mut rt);
 
     // Open overflow menu on mobile, then resize to desktop: no invisible modal should stay mounted.
@@ -335,10 +336,12 @@ fn resizing_between_desktop_and_mobile_reanchors_filters_and_drops_overflow_moda
         "Message content popover must remain mounted after mobile->desktop resize"
     );
     assert!(rt.find("filters-preset-trigger").is_some());
-    rt.key(KeyEvent {
+    let escape = KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
-    });
+    };
+    rt.key(escape.clone());
+    rt.key_up(escape);
     settle(&mut rt);
     assert!(
         rt.find("transcript-filters").is_none(),
