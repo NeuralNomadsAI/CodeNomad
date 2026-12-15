@@ -336,6 +336,7 @@ fn request_older(s: &mut State, tx: &mut Tx) {
 fn latest(s: &mut State, tx: &mut Tx) {
     if s.stream_offline || s.phase.reconnecting() {
         timeline::cancel_jump(s);
+        s.transcript_display.reading_mut().discard_passage();
         tx.scroll_to_bottom_instant("history");
         return;
     }

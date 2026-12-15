@@ -410,7 +410,7 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
 }
 
 #[test]
-fn previous_prompt_wins_over_concurrent_rail_reflow() {
+fn directed_jumps_win_over_concurrent_and_deferred_rail_reflow() {
     let mut s = crate::init();
     s.phase = crate::Phase::Ready;
     crate::settings::fixture_transcript(&mut s, json!({"showMessageTimeline":true}));
@@ -435,6 +435,34 @@ fn previous_prompt_wins_over_concurrent_rail_reflow() {
     let history = rt.presented("history").unwrap().0;
     let row = rt.presented("row-9").unwrap().0;
     assert!((row[1] - history[1]).abs() < 3.0, "{row:?} {history:?}");
+
+    for (first, offline) in [(true, false), (false, false), (false, true)] {
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_key_to("row-10", -100.0);
+        });
+        settle(&mut rt);
+        rt.update(|s, tx| {
+            super::defer_keep_passage(s, tx);
+            assert!(s.transcript_display.reading().deferred_passage.is_some());
+            s.stream_offline = offline;
+            if first {
+                assert!(crate::chat::reader::oldest(s, tx));
+            } else {
+                crate::latest(s, tx);
+            }
+        });
+        settle(&mut rt);
+        if first {
+            assert_eq!(rt.scroll_offset_f64("history").unwrap().1, 0.0);
+        } else {
+            assert_eq!(
+                rt.scroll_at_bottom("history"),
+                Some(true),
+                "offline={offline}"
+            );
+        }
+    }
 }
 
 #[test]

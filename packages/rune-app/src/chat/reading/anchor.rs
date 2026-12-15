@@ -11,9 +11,7 @@ impl Reading {
         match bookmark {
             Bookmark::Latest => self.reset_to_latest(revision),
             Bookmark::Message { id, offset } => {
-                if width_grew {
-                    self.passage = None;
-                }
+                self.discard_passage();
                 let prev_height = self
                     .top
                     .as_ref()

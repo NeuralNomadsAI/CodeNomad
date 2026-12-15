@@ -55,12 +55,6 @@ pub(crate) fn keep_passage(s: &State, tx: &mut Tx) {
     }
 }
 
-// A directed jump supersedes both the last drawn passage and any queued rail reflow.
-pub(crate) fn discard_passage(s: &mut State) {
-    s.transcript_display.reading_mut().passage = None;
-    s.transcript_display.timeline.clear_deferred_passage();
-}
-
 pub(in crate::chat) fn passage(
     s: &State,
     body: El,
@@ -218,7 +212,6 @@ fn reveal(s: &mut State, id: String, tx: &mut Tx) {
     crate::chat::reader::cancel_page(s);
     crate::timeline::cancel_jump(s);
     let resident = in_window(s, &id);
-    discard_passage(s);
     let reading = s.transcript_display.reading_mut();
     reading.set_jump(id.clone());
     reading.resize_anchor = None;

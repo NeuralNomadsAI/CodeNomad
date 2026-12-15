@@ -275,12 +275,17 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
     let rel_settled = frag1_settled[1] - hist_settled[1];
     assert!(
         rt.presented("timeline").is_none()
-            && owner(&mut rt.state).keep_passage_deferred.is_none()
+            && rt
+                .state
+                .transcript_display
+                .reading()
+                .deferred_passage
+                .is_none()
             && (offset_pre_narrow - offset_settled) >= 40.0
             && rel_settled >= 40.0,
         "subsequent poll after guarded on_layout_tx rail removal with wheel must keep timeline unmounted and preserve wheel offset: shown={}, deferred={:?}, offset={offset_pre_narrow}->{offset_settled}, rel_settled={rel_settled}",
         rt.presented("timeline").is_some(),
-        owner(&mut rt.state).keep_passage_deferred
+        rt.state.transcript_display.reading().deferred_passage
     );
 
     // Conversely, if input_waiting=true came from non-scroll input (no wheel/transcript scroll),
@@ -304,7 +309,13 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
         mods: rune::Mods::default(),
     });
     rt.frame(0.016);
-    assert!(owner(&mut rt.state).keep_passage_deferred.is_some());
+    assert!(
+        rt.state
+            .transcript_display
+            .reading()
+            .deferred_passage
+            .is_some()
+    );
     // Must replay on the VERY FIRST idle poll (not 20 frames later).
     rt.frame(0.016);
     let hist_idle = rt.presented("history").expect("history presented").0;
@@ -314,9 +325,14 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
         .0;
     let rel_idle = frag1_idle[1] - hist_idle[1];
     assert!(
-        owner(&mut rt.state).keep_passage_deferred.is_none() && rel_idle.abs() <= 2.0,
+        rt.state
+            .transcript_display
+            .reading()
+            .deferred_passage
+            .is_none()
+            && rel_idle.abs() <= 2.0,
         "deferred keep_passage must replay on the very first idle poll: deferred={:?}, rel_idle={rel_idle}",
-        owner(&mut rt.state).keep_passage_deferred
+        rt.state.transcript_display.reading().deferred_passage
     );
     for _ in 0..20 {
         rt.frame(0.016);
@@ -327,7 +343,7 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
     //    cancel the deferred transcript re-anchor.
     // 2. A second rail toggle before the first idle poll must preserve the original pre-reflow
     //    (key, offset) target instead of overwriting it with post-reflow layout.
-    // 3. A resident jump (apply_alignment) while keep_passage_deferred is armed must clear it so
+    // 3. A resident jump (apply_alignment) while deferred_passage is armed must clear it so
     //    the next idle poll does not snap the transcript back to the departed passage.
     rt.set_viewport((500.0, 320.0), 1.0);
     for _ in 0..5 {
@@ -347,8 +363,11 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
         mods: rune::Mods::default(),
     });
     rt.frame(0.016);
-    let original_deferred = owner(&mut rt.state)
-        .keep_passage_deferred
+    let original_deferred = rt
+        .state
+        .transcript_display
+        .reading()
+        .deferred_passage
         .clone()
         .expect("deferred target captured on narrow");
     // Simulate a rail-only wheel and a second toggle before any idle poll runs.
@@ -359,7 +378,7 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
         super::defer_keep_passage(s, tx);
     });
     assert_eq!(
-        owner(&mut rt.state).keep_passage_deferred,
+        rt.state.transcript_display.reading().deferred_passage,
         Some(original_deferred),
         "second toggle before idle poll must preserve the original pre-reflow target"
     );
@@ -370,12 +389,16 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
         .expect("fragment 1 presented after rail-only wheel")
         .0;
     assert!(
-        owner(&mut rt.state).keep_passage_deferred.is_none()
+        rt.state
+            .transcript_display
+            .reading()
+            .deferred_passage
+            .is_none()
             && (frag1_rail_wheel[1] - hist_rail_wheel[1]).abs() <= 2.0,
         "rail-only wheel must not cancel deferred transcript re-anchor: rel={}",
         frag1_rail_wheel[1] - hist_rail_wheel[1]
     );
-    // Resident jump while keep_passage_deferred is armed clears the deferred target immediately.
+    // Resident jump while deferred_passage is armed clears the deferred target immediately.
     rt.set_viewport((500.0, 320.0), 1.0);
     for _ in 0..5 {
         rt.frame(0.016);
@@ -394,11 +417,21 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
         mods: rune::Mods::default(),
     });
     rt.frame(0.016);
-    assert!(owner(&mut rt.state).keep_passage_deferred.is_some());
+    assert!(
+        rt.state
+            .transcript_display
+            .reading()
+            .deferred_passage
+            .is_some()
+    );
     rt.update(|s, tx| navigation::select(s, "head:User:0:false", tx));
     assert!(
-        owner(&mut rt.state).keep_passage_deferred.is_none(),
-        "resident jump must clear keep_passage_deferred immediately"
+        rt.state
+            .transcript_display
+            .reading()
+            .deferred_passage
+            .is_none(),
+        "resident jump must clear deferred_passage immediately"
     );
     for _ in 0..5 {
         rt.frame(0.016);
