@@ -1,5 +1,6 @@
 //! Project occurrence tabs; interaction comes from rune-kit, visuals from CodeNomad tokens.
 mod actions;
+pub(crate) mod interaction;
 mod item;
 #[cfg(test)]
 mod reorder_tests;

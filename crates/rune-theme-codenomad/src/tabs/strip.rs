@@ -193,60 +193,53 @@ pub(super) fn strip_inner<S: 'static>(
     if let Some(ref ix) = interaction {
         ix.state.retain_tabs(&id_refs);
     }
+    let scroll_key = interaction
+        .as_ref()
+        .map_or(scroll::SCROLL_KEY, |ix| ix.state.scroll_key());
     let drag_preview = interaction
         .as_ref()
         .and_then(|ix| ix.state.drag_preview_for(&ids, rtl));
-    let mut items = Vec::with_capacity(tabs.len());
+    let tab_count = tabs.len();
+    let mut items = Vec::with_capacity(tab_count);
     for (i, descriptor) in tabs.iter().enumerate() {
         let (select, close) = (select.clone(), close.clone());
         let selected = active == Some(descriptor.id);
-        let drag_wiring =
-            interaction.as_ref().map(|ix| {
-                let tab_rect = ix.state.tab_rect(descriptor.id);
-                let close_rect = ix.state.close_rect(descriptor.id);
-                let dragging = drag_preview
-                    .as_ref()
-                    .is_some_and(|p| p.tab_id == descriptor.id);
-                let offset_x = drag_preview
-                    .as_ref()
-                    .map_or(0.0, |p| p.offset_for(descriptor.id, i));
-                let on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>> =
-                    (ix.can_reorder && tabs.len() > 1).then(|| {
-                        let state_mut = ix.state_mut;
-                        let on_move = ix.on_move.clone();
-                        let on_activate = raw_select.clone();
-                        let tab_id = descriptor.id.to_owned();
-                        let tab_ids = ids.clone();
-                        Rc::new(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
-                            match (state_mut)(s).handle_tab_drag(&tab_id, &tab_ids, rtl, drag, tx) {
-                                scroll::TabDragOutcome::None => {}
-                                scroll::TabDragOutcome::Activate(id) => {
-                                    on_activate(s, &id, tx);
-                                    tx.scroll_into_view_in(scroll::SCROLL_KEY, format!("t-{id}"));
-                                }
-                                scroll::TabDragOutcome::Reorder {
-                                    from,
-                                    target,
-                                    after,
-                                } => {
-                                    on_move(s, &from, &target, after, tx);
-                                }
-                            }
-                        }) as Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>
-                    });
-                TabDragWiring {
-                    tab_rect,
-                    close_rect,
-                    dragging,
-                    offset_x,
-                    on_drag,
-                }
+        let drag_wiring = interaction.as_ref().map(|ix| {
+            let tab_rect = ix.state.tab_rect(descriptor.id);
+            let close_rect = ix.state.close_rect(descriptor.id);
+            let dragging = drag_preview
+                .as_ref()
+                .is_some_and(|p| p.tab_id == descriptor.id);
+            let offset_x = drag_preview
+                .as_ref()
+                .map_or(0.0, |p| p.offset_for(descriptor.id, i));
+            let on_drag = (ix.can_reorder && tab_count > 1).then(|| {
+                scroll::tab_drag_handler(
+                    ix.state_mut,
+                    descriptor.id.to_owned(),
+                    ids.clone(),
+                    rtl,
+                    scroll_key,
+                    format!("t-{}", descriptor.id),
+                    false,
+                    raw_select.clone(),
+                    ix.on_move.clone(),
+                )
             });
+            TabDragWiring {
+                tab_rect,
+                close_rect,
+                dragging,
+                offset_x,
+                on_drag,
+            }
+        });
         items.push(tab_with_interaction(
             locale,
             descriptor,
+            i,
+            tab_count,
             selected,
-            i == 0,
             if selected {
                 active_close_help
             } else {
@@ -266,65 +259,33 @@ pub(super) fn strip_inner<S: 'static>(
         .iter()
         .position(|tab| Some(tab.id) == active)
         .unwrap_or(0);
-    let key_reorder = interaction
-        .as_ref()
-        .filter(|ix| ix.can_reorder)
-        .map(|ix| (ix.state_mut, ix.on_move.clone()));
-    let key_cancel = interaction.as_ref().map(|ix| ix.state_mut);
-    let key_can_select = interaction.as_ref().map(|ix| ix.can_select);
-    let list = rune::row()
-        .key("project-tabs-list")
-        .role("tablist")
-        .label(word("instanceShell.rightPanel.customize.tabs"))
-        .focus_group()
+    let can_reorder = interaction.as_ref().is_some_and(|ix| ix.can_reorder);
+    let list = scroll::attach_tab_list_keys(
+        rune_kit::headless::tab_strip::aria_tab_list(
+            rune::row().key("project-tabs-list"),
+            word("instanceShell.rightPanel.customize.tabs"),
+            None,
+        )
         .items_center()
-        .children(items)
-        .on_key(move |s, event, tx| {
-            let current_idx = tx
-                .focused()
-                .and_then(|key| key.strip_prefix("t-").or_else(|| key.strip_prefix("c-")))
-                .and_then(|id| ids.iter().position(|entry| entry == id))
-                .unwrap_or(active_index);
-            match scroll::resolve_tab_key(
-                &event,
-                current_idx,
-                ids.len(),
-                rtl,
-                key_reorder.is_some(),
-                false,
-            ) {
-                scroll::TabKeyAction::None => false,
-                scroll::TabKeyAction::CancelDrag => {
-                    key_cancel.is_some_and(|state_mut| (state_mut)(s).cancel_drag())
-                }
-                scroll::TabKeyAction::Consume => true,
-                scroll::TabKeyAction::Move {
-                    from,
-                    target,
-                    after,
-                } => {
-                    if let Some((state_mut, ref on_move)) = key_reorder {
-                        (state_mut)(s).cancel_drag();
-                        let moved_id = ids[from].clone();
-                        on_move(s, &moved_id, &ids[target], after, tx);
-                        let key = format!("t-{moved_id}");
-                        tx.focus(key.clone(), true);
-                        tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
-                    }
-                    true
-                }
-                scroll::TabKeyAction::Select { index, .. } => {
-                    if key_can_select.is_some_and(|can| !can(s)) {
-                        return true;
-                    }
-                    select(s, &ids[index], tx);
-                    let key = format!("t-{}", ids[index]);
-                    tx.focus(key.clone(), true);
-                    tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
-                    true
-                }
-            }
-        });
+        .children(items),
+        scroll::TabKeyConfig {
+            ids,
+            active_index,
+            rtl,
+            scroll_key,
+            key_prefix: "t-",
+            close_prefix: Some("c-"),
+            activate_enter_space: false,
+            state_mut: interaction.as_ref().map(|ix| ix.state_mut),
+            can_reorder,
+            can_select: interaction.as_ref().map(|ix| ix.can_select),
+            on_select: Rc::new(move |s, _, id, tx| select(s, id, tx)),
+            on_move: interaction
+                .as_ref()
+                .filter(|ix| ix.can_reorder)
+                .map(|ix| ix.on_move.clone()),
+        },
+    );
     let baseline = t.metric("tabActive", "borderBottomWidth").px();
     let divider_height = if compact {
         t.length(Length::TouchCompact).px()
@@ -360,7 +321,7 @@ pub(super) fn strip_inner<S: 'static>(
         dark,
         rtl,
         strip_height,
-        scroll::SCROLL_KEY,
+        scroll_key,
         list,
         interaction.as_ref().map(|ix| (ix.state, ix.state_mut)),
     );

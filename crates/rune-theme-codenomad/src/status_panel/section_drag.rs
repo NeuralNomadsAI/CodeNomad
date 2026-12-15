@@ -1,3 +1,13 @@
+//! Vertical drag-reorder viewport for Status panel accordion sections.
+//!
+//! Composes `rune_kit::sortable` layout/hit-testing (`SortableLayout`, `SortableHitPolicy`,
+//! `resolve_pointer_target_with_policy`), Rune's native `DragAutoScroll::on_pointer_drag`, and the
+//! shared sibling-slide transform from `tabs::scroll`. Full `rune_kit::SortableList` (`51bc5b5`) is
+//! not adopted directly because its `Lift` presentation hardcodes rounded `k.radius.sm` corners and
+//! raised opaque fill/shadow (conflicting with CodeNomad's square 0.72-opacity drag look), does not
+//! clamp a tall expanded section's header inside the viewport (`visible_height`), and binds
+//! `Space`/`Enter` lift-move-drop or `Alt+Arrow` rather than direct `ArrowUp`/`ArrowDown` stepping
+//! on the section grip.
 use super::SectionDrag;
 use crate::layout::Layout;
 use rune::{DragAutoScroll, El, ElementInfo, ScrollSpec, col};
@@ -134,12 +144,8 @@ impl SectionDropPreview {
     fn offset(self, index: usize) -> f32 {
         if index == self.from {
             self.dy
-        } else if self.from < index && index <= self.to {
-            -self.height
-        } else if self.to <= index && index < self.from {
-            self.height
         } else {
-            0.0
+            crate::tabs::scroll::sibling_slide_offset(index, self.from, self.to, self.height, false)
         }
     }
 }
@@ -645,5 +651,89 @@ mod tests {
             [1, 2, 0],
             "releasing below the last collapsed section must move Permissions to the end"
         );
+    }
+
+    #[test]
+    fn keyboard_arrows_reorder_sections_and_cancel_resets_drag_state() {
+        use crate::status_panel::{SectionDragState, status_sections_viewport};
+        use rune::{Key, KeyEvent, Mods};
+
+        struct DragState {
+            order: Vec<usize>,
+            drag: SectionDragState,
+        }
+
+        fn view(state: &DragState, _: &mut Cx<DragState>) -> El {
+            let mut items = Vec::with_capacity(state.order.len());
+            for &id in &state.order {
+                let (name, height) = ROWS[id];
+                let dragging = state.drag.is_dragging(name);
+                let header = status_section_header(
+                    name,
+                    name,
+                    true,
+                    None,
+                    None,
+                    None,
+                    "Reorder",
+                    dragging,
+                    |_, _| {},
+                    move |s: &mut DragState, drag, _| {
+                        s.drag.handle(name, drag, |_| {});
+                    },
+                    move |s: &mut DragState, direction, _| {
+                        let index = s.order.iter().position(|&entry| entry == id).unwrap();
+                        if let Some(next) = index.checked_add_signed(isize::from(direction))
+                            && next < s.order.len()
+                        {
+                            s.order.swap(index, next);
+                        }
+                    },
+                );
+                items.push((
+                    name,
+                    status_section_item(name, header, Some(el().h(height))),
+                ));
+            }
+            status_sections_viewport(
+                &state.drag,
+                |s: &mut DragState| &mut s.drag,
+                items,
+                |_, _| {},
+            )
+            .h_full()
+        }
+
+        let mut rt = Runtime::new(
+            DragState {
+                order: vec![0, 1, 2],
+                drag: SectionDragState::default(),
+            },
+            view,
+            (240.0, 360.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("status-grip-Usage", true));
+        rt.frame(0.01);
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: Mods::default(),
+        });
+        rt.frame(0.01);
+        assert_eq!(rt.state.order, [1, 0, 2]);
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        rt.frame(0.01);
+        assert_eq!(rt.state.order, [0, 1, 2]);
+
+        let (px, py) = rt.find("status-grip-Permissions").unwrap();
+        rt.pointer_down(px, py);
+        rt.frame(0.01);
+        assert!(rt.state.drag.is_dragging("Permissions"));
+        rt.state.drag.cancel();
+        assert!(!rt.state.drag.is_dragging("Permissions"));
     }
 }

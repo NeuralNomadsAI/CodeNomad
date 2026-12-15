@@ -111,8 +111,10 @@ pub fn tab<S: 'static>(
     on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
 ) -> El {
     let close_help = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
+    let index = usize::from(!first);
+    let count = index + 1;
     tab_with_interaction(
-        locale, tab, selected, first, close_help, false, None, None, on_select, on_close,
+        locale, tab, index, count, selected, close_help, false, None, None, on_select, on_close,
     )
 }
 
@@ -120,8 +122,9 @@ pub fn tab<S: 'static>(
 pub(super) fn tab_with_interaction<S: 'static>(
     locale: &str,
     tab: &ProjectTab<'_>,
+    index: usize,
+    count: usize,
     selected: bool,
-    first: bool,
     close_help: &str,
     skip_tab: bool,
     drag: Option<TabDragWiring<S>>,
@@ -195,18 +198,12 @@ pub(super) fn tab_with_interaction<S: 'static>(
         .build(&theme)
         .key(key.clone())
         .label(tab.title)
-        .focus_selected(selected)
         .checked(selected)
         .h_full()
         .padding(0.0)
         .shrink()
         .min_w(0.0)
         .no_focus_ring();
-    if tab.closable {
-        let (id, action) = (tab.id.to_owned(), close.clone());
-        select_button =
-            select_button.on_middle_press(move |s: &mut S, tx: &mut rune::Tx| action(s, &id, tx));
-    }
     if tab.kind == TabKind::Temporary {
         select_button =
             select_button.help(catalogue::message(locale, "instanceTab.temporary.title").unwrap());
@@ -244,7 +241,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
     }
     let border = metric("borderTopWidth");
     let end = metric("borderRightWidth");
-    let start = if first {
+    let start = if index == 0 {
         metric("borderLeftWidth")
     } else {
         0.0
@@ -295,10 +292,13 @@ pub(super) fn tab_with_interaction<S: 'static>(
         .role("group")
         .label(tab.title)
         .child(
-            select_button
-                .role("tab")
+            rune_kit::headless::tab_strip::aria_tab(select_button, index, count, selected, true)
                 .tab_index(if skip_tab { -1 } else { 0 }),
         );
+    if tab.closable {
+        let (id, middle_close) = (tab.id.to_owned(), close.clone());
+        slot = slot.on_middle_press(move |s: &mut S, tx: &mut rune::Tx| middle_close(s, &id, tx));
+    }
     if let Some(status) = tab.status {
         let color = t.color(status.color());
         let indicator = match status {
