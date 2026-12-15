@@ -85,7 +85,7 @@ pub(super) struct Persistence {
     saving_panel_widths: Option<Receiver<[Option<u16>; 2]>>,
     loaded: Option<Receiver<Result<Loaded>>>,
     retrying_file_drafts: Option<Receiver<Result<Option<Vec<u8>>>>>,
-    saving: Option<Receiver<(u64, Result<bool>)>>,
+    saving: Option<(u64, Receiver<(u64, Result<bool>)>)>,
     #[cfg(not(target_arch = "wasm32"))]
     saving_file_drafts: Option<(u64, Receiver<(u64, bool)>)>,
     saved: u64,
@@ -346,9 +346,18 @@ impl Persistence {
         self.due = now + 0.25;
     }
     pub fn poll_save_ready(&mut self, revision: u64, now: f64, tx: &mut rune::Tx) -> bool {
-        if let Some(rx) = &self.saving {
+        if let Some((started_seq, rx)) = &self.saving {
             match rx.try_recv() {
-                Ok((saved, Ok(true))) => self.saved = self.saved.max(saved),
+                Ok((saved, Ok(true))) => {
+                    if saved != revision
+                        || self
+                            .store
+                            .as_ref()
+                            .is_none_or(|store| store.stage_seq() == *started_seq)
+                    {
+                        self.saved = self.saved.max(saved);
+                    }
+                }
                 // Stashing a temporary tab can supersede a write at the same revision.
                 Ok((_, Ok(false))) => {}
                 Err(TryRecvError::Empty) => return false,
@@ -392,7 +401,8 @@ impl Persistence {
             }
         };
         let (out, input) = bounded(1);
-        self.saving = Some(input);
+        let started_seq = store.stage_seq();
+        self.saving = Some((started_seq, input));
         let revision = snapshot.revision;
         #[cfg(not(target_arch = "wasm32"))]
         let write = store
@@ -882,6 +892,7 @@ impl Persistence {
             .is_ok();
         #[cfg(target_arch = "wasm32")]
         let ok = store.save_exit(bytes).is_ok();
+        self.saving = None;
         self.write_error = !ok;
         if ok {
             self.saved = snapshot.revision;
@@ -1083,46 +1094,10 @@ impl Persistence {
         true
     }
 }
-pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
-    super::state::settle_prompt_receipts_for_finish(s);
-    super::capture_files_mode(s);
-    super::capture(s);
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    crate::settings::startup_state::wait_for_flight(s, std::time::Duration::from_secs(5));
-    if let Some(mut ui) = s.workspace.take() {
-        ui.openings.close();
-        let stashed = s.temporary.stashed_for_snapshot();
-        let snapshot = ui.snapshot_with_stashed(stashed);
-        #[cfg(not(target_arch = "wasm32"))]
-        ui.persistence.flush_panel_widths(snapshot.panel_widths);
-        let drafts_saved = ui.persistence.flush_file_drafts(&s.documents);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let drafts_persisted = ui.persistence.restore_enabled && drafts_saved;
-            crate::files::document::recovery::show(
-                s.documents.closing_drafts(!drafts_persisted),
-                !drafts_saved,
-            );
-        }
-        if ui.persistence.flush(&snapshot) && drafts_saved && !ui.has_unsaved_large_drafts() {
-            ui.release_all_with_stashed(stashed);
-        } else {
-            #[cfg(target_arch = "wasm32")]
-            if let Some(store) = &ui.persistence.store {
-                store.retain_on_exit();
-            }
-            crate::platform::release_records_on_exit(Vec::new(), ui.openings.clone());
-        }
-        s.workspace = Some(ui);
-    }
-}
-
+mod exit;
+pub(crate) use exit::finish;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn release_window_store(s: &mut crate::State) {
-    if let Some(ui) = s.workspace.as_mut() {
-        ui.persistence.store = None;
-    }
-}
+pub(crate) use exit::release_window_store;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

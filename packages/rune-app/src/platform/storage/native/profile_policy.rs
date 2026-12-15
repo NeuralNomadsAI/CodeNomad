@@ -34,17 +34,22 @@ impl Store {
                 &store.file_drafts_queue,
                 false,
             );
-            let enabled = outcome.all_ok() && policy.enabled;
-            if outcome.all_ok() {
-                store.files.accept_generation(policy.generation)?;
-            }
+            let accepted = if outcome.all_ok() {
+                store.files.accept_generation(policy.generation)
+            } else {
+                Ok(())
+            };
+            let enabled = outcome.all_ok() && accepted.is_ok() && policy.enabled;
             let mut gate = store.gate.lock().map_err(|_| "state store unavailable")?;
-            gate.restore = if enabled {
+            gate.restore = if accepted.is_err() {
+                RestoreMode::Unknown
+            } else if enabled {
                 RestoreMode::Enabled
             } else {
                 RestoreMode::Disabled
             };
             gate.frozen = false;
+            accepted?;
             Ok(Some(outcome))
         })
         .await?

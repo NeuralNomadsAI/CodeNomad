@@ -72,6 +72,7 @@ struct BrowserStage {
     retain_records: std::cell::Cell<bool>,
     frozen: std::cell::Cell<bool>,
     generation: std::cell::Cell<u64>,
+    staged_seq: std::cell::Cell<u64>,
     departing: std::cell::Cell<bool>,
     openings: std::cell::RefCell<Option<crate::workspace::opening::Openings>>,
 }
@@ -87,6 +88,9 @@ impl BrowserStage {
     }
     fn bump_generation(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
+    }
+    fn bump_stage_seq(&self) {
+        self.staged_seq.set(self.staged_seq.get().wrapping_add(1));
     }
     fn depart(&self) {
         if self.departing.replace(true) {
@@ -236,6 +240,7 @@ impl Store {
             retain_records: Default::default(),
             frozen: std::cell::Cell::new(false),
             generation: std::cell::Cell::new(0),
+            staged_seq: std::cell::Cell::new(0),
             departing: Default::default(),
             openings: Default::default(),
         });
@@ -293,6 +298,7 @@ impl Store {
     pub fn begin_startup_mutation(&self) {
         self.staged.frozen.set(true);
         self.staged.bump_generation();
+        self.staged.bump_stage_seq();
         self.staged.payload.borrow_mut().0.clear();
         self.staged.pending_file_drafts.borrow_mut().take();
     }
@@ -338,6 +344,7 @@ impl Store {
     pub async fn clear_startup_state(&self) -> Result<ClearOutcome> {
         self.staged.frozen.set(true);
         self.staged.bump_generation();
+        self.staged.bump_stage_seq();
         self.staged.payload.borrow_mut().0.clear();
         let outcome = self.remove_startup_keys();
         if outcome.state_ok {
@@ -426,10 +433,14 @@ impl Store {
         bytes: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<bool>> + 'static {
         let generation = self.staged.admit();
+        let seq = self.staged.staged_seq.get();
         let store = self.clone();
         async move {
             let generation = generation.ok_or("snapshot store unavailable")?;
-            if !store.staged.allows(generation) || store.staged.payload.borrow().0 != bytes {
+            if !store.staged.allows(generation)
+                || store.staged.staged_seq.get() != seq
+                || store.staged.payload.borrow().0 != bytes
+            {
                 return Ok(false);
             }
             store.save_now(&bytes).map(|()| true)
@@ -438,6 +449,9 @@ impl Store {
     #[cfg(test)]
     pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save(bytes).await.map(drop)
+    }
+    pub(crate) fn stage_seq(&self) -> u64 {
+        self.staged.staged_seq.get()
     }
     fn save_now(&self, bytes: &[u8]) -> Result<()> {
         if self.staged.admit().is_none() {
@@ -462,9 +476,15 @@ impl Store {
         let mut payload = self.staged.payload.borrow_mut();
         payload.1 = records.to_vec();
         if bytes.is_empty() {
-            payload.0.clear();
+            if !payload.0.is_empty() {
+                payload.0.clear();
+                self.staged.bump_stage_seq();
+            }
         } else if !self.staged.frozen.get() && self.staged.restore.get() == RestoreMode::Enabled {
-            payload.0 = bytes.to_vec();
+            if payload.0.as_slice() != bytes {
+                payload.0 = bytes.to_vec();
+                self.staged.bump_stage_seq();
+            }
             self.staged.snapshot_suppressed.set(false);
         }
     }
@@ -493,12 +513,19 @@ impl Store {
             &mut suppressed,
         );
         self.staged.snapshot_suppressed.set(suppressed);
+        if result.is_ok() {
+            self.staged.bump_stage_seq();
+        }
         result
     }
     pub fn retain_on_exit(&self) {
         self.staged.retain_records.set(true);
         // A failed final capture must not let Drop republish an older snapshot.
-        self.staged.payload.borrow_mut().0.clear();
+        let mut payload = self.staged.payload.borrow_mut();
+        if !payload.0.is_empty() {
+            payload.0.clear();
+            self.staged.bump_stage_seq();
+        }
     }
 }
 

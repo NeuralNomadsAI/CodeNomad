@@ -250,6 +250,114 @@ mod diagnostic_storage {
             assert_eq!((outlines, transcripts), (None, None));
         });
     }
+
+    #[test]
+    fn two_window_policy_stamp_detects_same_length_clear_and_restart_preserves_latest() {
+        let p = profile();
+        let main = p.open(Start::Ordinary);
+        let second = p.open(Start::New);
+        let second_id = second.id.clone();
+        block_on(async {
+            let owner = store(&main).await;
+            let sibling = store(&second).await;
+            owner.save(b"main-before-clear".to_vec()).await.unwrap();
+            owner.save_file_drafts(b"main-draft-before-clear").unwrap();
+            sibling.save(b"second-before-clear".to_vec()).await.unwrap();
+            sibling
+                .save_file_drafts(b"second-draft-before-clear")
+                .unwrap();
+
+            let stamp_before = policy_stamp(&p.0);
+            let stale_snapshot = sibling.start_save(b"stale-pre-clear-snapshot".to_vec());
+            let stale_draft = sibling.start_file_drafts_save(b"stale-pre-clear-draft".to_vec());
+
+            assert!(owner.clear_startup_state().await.unwrap().all_ok());
+            let stamp_after = policy_stamp(&p.0);
+            assert_ne!(
+                stamp_before, stamp_after,
+                "policy_stamp must detect a Clear even within the same filesystem mtime tick"
+            );
+            assert!(stale_snapshot.await.is_err());
+            assert!(stale_draft.await.is_err());
+
+            let current = policy(&p.0).unwrap();
+            assert!(sibling.needs_profile_policy(&current));
+            sibling.begin_startup_mutation();
+            assert!(
+                sibling
+                    .apply_profile_policy(current)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .all_ok()
+            );
+            assert_eq!(sibling.load().await.unwrap(), None);
+            assert_eq!(sibling.load_file_drafts().await.unwrap(), None);
+
+            owner.save(b"main-after-clear".to_vec()).await.unwrap();
+            owner.save_file_drafts(b"main-draft-after-clear").unwrap();
+            sibling.save(b"second-after-clear".to_vec()).await.unwrap();
+            sibling
+                .save_file_drafts(b"second-draft-after-clear")
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while sibling.file_draft_worker_running() || sibling.files_refcount() > 1 {
+                assert!(Instant::now() < deadline);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            drop((owner, sibling, main, second));
+
+            let main = p.open(Start::Ordinary);
+            let args = [main.child_arg(&second_id)];
+            let second = p.open(Start::from_args(&args).unwrap());
+            let owner = store(&main).await;
+            let sibling = store(&second).await;
+            assert_eq!(
+                owner.load().await.unwrap().as_deref(),
+                Some(&b"main-after-clear"[..])
+            );
+            assert_eq!(
+                owner.load_file_drafts().await.unwrap().as_deref(),
+                Some(&b"main-draft-after-clear"[..])
+            );
+            assert_eq!(
+                sibling.load().await.unwrap().as_deref(),
+                Some(&b"second-after-clear"[..])
+            );
+            assert_eq!(
+                sibling.load_file_drafts().await.unwrap().as_deref(),
+                Some(&b"second-draft-after-clear"[..])
+            );
+        });
+    }
+
+    #[test]
+    fn failed_accept_generation_in_apply_profile_policy_unfreezes_gate_and_blocks_writes() {
+        let p = profile();
+        let main = p.open(Start::Ordinary);
+        let second = p.open(Start::New);
+        block_on(async {
+            let owner = store(&main).await;
+            let sibling = store(&second).await;
+            assert!(owner.clear_startup_state().await.unwrap().all_ok());
+            let policy_file = second.storage.join("window-policy.json");
+            std::fs::remove_file(&policy_file).unwrap();
+            std::fs::create_dir(&policy_file).unwrap();
+
+            let current = policy(&p.0).unwrap();
+            sibling.begin_startup_mutation();
+            assert!(sibling.apply_profile_policy(current).await.is_err());
+            {
+                let gate = sibling.gate.lock().unwrap();
+                assert!(
+                    !gate.frozen,
+                    "failed apply_profile_policy must not leak gate.frozen"
+                );
+                assert_eq!(gate.restore, crate::platform::storage::RestoreMode::Unknown);
+            }
+            assert!(sibling.start_save(b"blocked".to_vec()).await.is_err());
+        });
+    }
 }
 
 #[test]

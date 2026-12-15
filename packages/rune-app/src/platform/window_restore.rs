@@ -144,7 +144,7 @@ pub(super) fn watch(
                     Err(_) => break,
                 }
                 let sampled = policy_stamp(&profile);
-                if stamp != Some(sampled)
+                if stamp.as_ref() != Some(&sampled)
                     && let Ok(policy) = policy(&profile)
                 {
                     stamp = Some(sampled);

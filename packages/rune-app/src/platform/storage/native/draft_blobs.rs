@@ -4,7 +4,7 @@ use crate::{
         draft::MAX_FILE,
         draft_storage::{MAX_DEVICE_BYTES, MAX_DEVICE_FILES, SavedParts, valid_digest},
     },
-    workspace::{Snapshot, Tab, decode},
+    workspace::{MAX_BYTES, Snapshot, Tab, decode},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -147,9 +147,17 @@ impl Files {
         Ok(snapshot)
     }
 
-    pub(super) fn save_snapshot(&self, bytes: &[u8], payloads: &Payloads) -> Result<()> {
+    pub(in crate::platform::storage) fn save_snapshot_with(
+        &self,
+        bytes: &[u8],
+        payloads: &Payloads,
+        still_current: impl Fn() -> bool,
+    ) -> Result<bool> {
+        if !still_current() {
+            return Ok(false);
+        }
         if payloads.is_empty() && self.blob_dir(false)?.is_none() {
-            return self.save(bytes);
+            return self.save_file_if("state.json", MAX_BYTES, bytes, still_current);
         }
         let next = admitted(&parse(bytes)?, |digest, limit| {
             payloads
@@ -165,9 +173,12 @@ impl Files {
             .map(|blob| blob.digest.as_str())
             .collect();
         self.sweep_blobs(|digest| previous.contains(digest))?;
-        let write = (|| {
+        let write = (|| -> Result<bool> {
             if self.blob_dir(!next.is_empty())?.is_some() {
                 for (digest, payload) in &next {
+                    if !still_current() {
+                        return Ok(false);
+                    }
                     let name = blob_name(digest);
                     if !self
                         .load_file(&name, payload.len())
@@ -178,18 +189,26 @@ impl Files {
                 }
             }
             // The metadata rename commits the snapshot. Until then, keep every blob it can name.
-            self.save(bytes)
+            self.save_file_if("state.json", MAX_BYTES, bytes, &still_current)
         })();
-        if let Err(error) = write {
-            // A directory sync can fail after rename. Keep the union if publication is uncertain.
-            if self
-                .load()
-                .is_ok_and(|current| current.as_deref() != Some(bytes))
-            {
+        match write {
+            Ok(true) => self
+                .sweep_blobs(|digest| next.contains_key(digest))
+                .map(|()| true),
+            Ok(false) => {
                 let _ = self.sweep_blobs(|digest| previous.contains(digest));
+                Ok(false)
             }
-            return Err(error);
+            Err(error) => {
+                // A directory sync can fail after rename. Keep the union if publication is uncertain.
+                if self
+                    .load()
+                    .is_ok_and(|current| current.as_deref() != Some(bytes))
+                {
+                    let _ = self.sweep_blobs(|digest| previous.contains(digest));
+                }
+                Err(error)
+            }
         }
-        self.sweep_blobs(|digest| next.contains_key(digest))
     }
 }

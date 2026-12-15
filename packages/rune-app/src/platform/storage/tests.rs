@@ -670,3 +670,105 @@ fn web_set_restore_enabled_keeps_open_drafts_only_after_disabled_purge_and_prese
         );
     }
 }
+
+#[test]
+fn pre_rename_snapshot_and_blob_supersession_skips_publish_and_keeps_previous_blobs() {
+    let root = Root::new();
+    let files = root.open();
+    let make_snapshot = |rev: u64, digest: &str| {
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "revision": rev,
+            "savedAt": 42,
+            "layout": {},
+            "session": {
+                "activeTabIndex": 0,
+                "tabs": [{
+                    "kind": "workspace",
+                    "folder": "/fixture",
+                    "drafts": { "ses_test": format!("rev-{rev}") },
+                    "attachmentDrafts": ["ses_test"],
+                    "attachmentParts": {
+                        "ses_test": {
+                            "complete": true,
+                            "parts": [{
+                                "type": "device",
+                                "name": "note.txt",
+                                "mime": "text/plain",
+                                "blob": digest,
+                                "token": null
+                            }]
+                        }
+                    }
+                }]
+            }
+        }))
+        .unwrap()
+    };
+    let blob1 = b"blob-one";
+    let digest1 = codenomad_client::speech::sha256_bytes_hex(blob1);
+    let snap1 = make_snapshot(1, &digest1);
+    let payloads1 = [(digest1.clone(), std::sync::Arc::from(blob1.as_slice()))].into();
+    assert!(
+        files
+            .save_snapshot_with(&snap1, &payloads1, || true)
+            .unwrap()
+    );
+
+    let blob2 = b"blob-two";
+    let digest2 = codenomad_client::speech::sha256_bytes_hex(blob2);
+    let snap2 = make_snapshot(2, &digest2);
+    let payloads2 = [(digest2.clone(), std::sync::Arc::from(blob2.as_slice()))].into();
+    // still_current is checked on: (1) save_snapshot_with entry, (2) before blob2 write,
+    // (3) save_file_inner entry for state.json, and (4) pre-rename inside publish.
+    let checks = std::sync::atomic::AtomicUsize::new(0);
+    let published = files
+        .save_snapshot_with(&snap2, &payloads2, || {
+            checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3
+        })
+        .unwrap();
+    assert!(!published);
+    assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 4);
+    assert_eq!(files.load().unwrap().as_deref(), Some(snap1.as_slice()));
+    let blob_dir = root.0.join("rune/composer-draft-blobs");
+    assert_eq!(fs::read(blob_dir.join(&digest1)).unwrap(), blob1);
+    assert!(!blob_dir.join(&digest2).exists());
+    assert!(
+        fs::read_dir(root.0.join("rune"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp"))
+    );
+}
+
+#[test]
+#[allow(clippy::await_holding_lock)]
+fn file_draft_clear_cancels_contended_in_flight_write_and_prevents_resurrection() {
+    let root = Root::new();
+    let path = root.0.join("rune");
+    crate::platform::block_on(async {
+        let store = super::Store::open(path.clone()).await.unwrap();
+        store.save_file_drafts(b"initial").unwrap();
+        let guard = store.lock_file_drafts();
+        let stale = tokio::spawn(store.start_file_drafts_save(b"stale-before-clear".to_vec()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !store.file_draft_worker_running() || store.file_draft_pending() {
+            assert!(std::time::Instant::now() < deadline);
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        store.begin_startup_mutation();
+        drop(guard);
+        assert!(store.clear_startup_state().await.unwrap().all_ok());
+        assert!(!stale.await.unwrap().unwrap());
+        assert_eq!(store.load_file_drafts().await.unwrap(), None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while store.file_draft_worker_running() || store.files_refcount() > 1 {
+            assert!(std::time::Instant::now() < deadline);
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    });
+    crate::platform::block_on(async {
+        let reopened = super::Store::open(path).await.unwrap();
+        assert_eq!(reopened.load_file_drafts().await.unwrap(), None);
+    });
+}
