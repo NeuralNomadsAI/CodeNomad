@@ -157,6 +157,15 @@ pub(crate) struct Timeline {
 }
 
 impl Timeline {
+    pub(crate) fn clear_deferred_passage(&mut self) {
+        self.keep_passage_deferred = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_online(&self) -> bool {
+        self.online
+    }
+
     pub(crate) fn excerpt_scope(&self) -> Option<u64> {
         self.previews.cache_scope()
     }
@@ -268,13 +277,6 @@ impl Timeline {
     }
 }
 
-#[cfg(test)]
-impl Timeline {
-    pub(crate) fn is_online(&self) -> bool {
-        self.online
-    }
-}
-
 pub(crate) fn outline_weight(outline: &Outline) -> usize {
     outline.weight()
 }
@@ -375,7 +377,7 @@ fn suspend_view(s: &mut State, keep_outline: bool) {
     t.visible = false;
     t.live = false;
     t.rail_bounds.0.set([0.0; 4]);
-    t.keep_passage_deferred = None;
+    t.clear_deferred_passage();
     t.previews.hide();
     cancel_scan(t);
     t.refresh = true;
@@ -805,7 +807,7 @@ fn flush_deferred_keep_passage(s: &mut State, tx: &mut rune::Tx, input_waiting: 
     let scrolled =
         scroll.transcript != t.jump.last.transcript || scroll.wheel_last_rail == Some(false);
     if deferring || scrolled || !on_conversation || t.jump.align.is_some() {
-        t.keep_passage_deferred = None;
+        t.clear_deferred_passage();
         return false;
     }
     if input_waiting {

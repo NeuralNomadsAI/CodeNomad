@@ -410,6 +410,34 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
 }
 
 #[test]
+fn previous_prompt_wins_over_concurrent_rail_reflow() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::fixture_transcript(&mut s, json!({"showMessageTimeline":true}));
+    s.messages = (0..20).map(|i| user(&format!("row-{i}"))).collect();
+    owner(&mut s).width = 800.0;
+    let mut rt = Runtime::new(s, view, (800.0, 520.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_key_to("row-10", -100.0);
+    });
+    settle(&mut rt);
+    assert!(rt.presented("timeline").is_some());
+    assert!(crate::chat::reading::passage_target(&rt.state).is_some());
+    rt.update(|s, tx| {
+        assert!(crate::chat::reading::jump_user(s, true, tx));
+        crate::settings::fixture_transcript(s, json!({"showMessageTimeline":false}));
+    });
+    settle(&mut rt);
+    assert!(rt.presented("timeline").is_none());
+    let history = rt.presented("history").unwrap().0;
+    let row = rt.presented("row-9").unwrap().0;
+    assert!((row[1] - history[1]).abs() < 3.0, "{row:?} {history:?}");
+}
+
+#[test]
 fn toggling_rail_at_fixed_width_keeps_inner_passage_anchored() {
     const WIDTH: f32 = 470.0;
     let mut s = crate::init();

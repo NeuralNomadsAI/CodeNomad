@@ -679,7 +679,7 @@ pub(super) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
     };
-    owner(s).keep_passage_deferred = None;
+    crate::chat::reading::discard_passage(s);
     tx.instant();
     tx.scroll_key_to(
         if key == message {
