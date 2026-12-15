@@ -148,25 +148,6 @@ impl Feedback {
         self
     }
 
-    fn callout_message(
-        message: String,
-        text_role: TextRole,
-        color: Color,
-        wrap_anywhere: bool,
-        t: &Tokens,
-    ) -> El {
-        let msg = text(message)
-            .font(t.text(text_role))
-            .color(color)
-            .w_full()
-            .min_w(0.0);
-        if wrap_anywhere {
-            msg.wrap_anywhere()
-        } else {
-            msg.wrap()
-        }
-    }
-
     pub fn build(self) -> El {
         self.build_for(layout::dark())
     }
@@ -213,22 +194,18 @@ impl Feedback {
                         (None, t.color("status-error"), t.color("status-error-fg"))
                     }
                 };
-                // `rune_kit::Callout::description` (51bc5b5, containers/callout.rs:267-269)
-                // hardcodes `k.ty.ui`, `c.text_base`, `.wrap()` (no `wrap_anywhere`), and
-                // `nonblank`, so pass the styled text via `.child(...)`.
-                let msg = Self::callout_message(
-                    self.message,
-                    self.text_role,
-                    self.color_override.unwrap_or(fg),
-                    self.wrap_anywhere,
-                    t,
-                );
-                let mut box_el = Callout::new()
+                let mut callout = Callout::new()
                     .variant(self.tone.callout_variant())
                     .appearance(CalloutAppearance::Card)
                     .hide_icon()
                     .role(self.role)
-                    .child(msg)
+                    .description(self.message)
+                    .description_font(t.text(self.text_role))
+                    .description_color(self.color_override.unwrap_or(fg));
+                if self.wrap_anywhere {
+                    callout = callout.wrap_anywhere();
+                }
+                let mut box_el = callout
                     .build(&k)
                     .min_w(0.0)
                     .px(t.space(Space::Sm).px())
@@ -248,14 +225,18 @@ impl Feedback {
                     .color_override
                     .unwrap_or_else(|| self.tone.inline_ink(t));
                 let border_w = self.bottom_border_width.unwrap_or(1.0);
-                let msg =
-                    Self::callout_message(self.message, self.text_role, ink, self.wrap_anywhere, t);
-                let mut bar = Callout::new()
+                let mut callout = Callout::new()
                     .variant(self.tone.callout_variant())
                     .appearance(CalloutAppearance::Banner)
                     .hide_icon()
                     .role(self.role)
-                    .child(msg)
+                    .description(self.message)
+                    .description_font(t.text(self.text_role))
+                    .description_color(ink);
+                if self.wrap_anywhere {
+                    callout = callout.wrap_anywhere();
+                }
+                let mut bar = callout
                     .build(&k)
                     .min_w(0.0)
                     .px(t.space(Space::Md).px())
