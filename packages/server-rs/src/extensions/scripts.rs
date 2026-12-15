@@ -1044,7 +1044,7 @@ async fn work_items(
         "workItems.open" => crate::git::work_items::open(path, input).await.ok_or(INVALID)?,
         "workItems.list" => crate::git::work_items::list(path, input).await.ok_or(INVALID)?,
         "worktrees.list" => {
-            crate::worktrees::linked::panel_work_item_branches(app, workspace, endpoint, &owned.checkout)
+            super::work_items::panel_work_item_branches(app, workspace, endpoint, &owned.checkout)
                 .await
                 .map_err(|_| UNAVAILABLE)?
         }
@@ -1054,7 +1054,7 @@ async fn work_items(
             if !target.valid() {
                 return Err(INVALID);
             }
-            match crate::worktrees::linked::panel_items::plan(app, workspace, session, &target).await {
+            match super::work_items::plan(app, workspace, session, &target).await {
                 Ok(plan) => json!({"status":"confirm","plan":plan,"target":target}),
                 Err((status, _)) if status == Status::CONFLICT => json!({"status":"conflict"}),
                 Err(_) => return Err(UNAVAILABLE),
@@ -1080,10 +1080,8 @@ async fn confirm_worktree(
     Path(id): Path<String>,
     req: Request,
 ) -> Response {
-    use crate::{
-        git::work_items::Target,
-        worktrees::linked::panel_items::{Plan, apply},
-    };
+    use super::work_items::{Plan, apply};
+    use crate::git::work_items::Target;
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     struct Confirmed {

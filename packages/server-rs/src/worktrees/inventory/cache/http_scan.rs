@@ -9,19 +9,19 @@ use super::{CachedRootProof, HttpLane, HttpScanSuccess, HttpSnapshot, next_obser
 use crate::{Error, Workspace};
 use std::{sync::Arc, time::Instant};
 
-pub(super) type HttpScanOutcome = Result<HttpScanSuccess, (Error, Option<Arc<crate::opencode::Endpoint>>, u64)>;
+pub(super) type HttpScanOutcome = Result<HttpScanSuccess, (Error, Option<Arc<crate::opencode_wire::Endpoint>>, u64)>;
 
 async fn acquire_scan_endpoint<E>(
     ctx: &ScanContext,
-    pinned_endpoint: Option<&Arc<crate::opencode::Endpoint>>,
-    pre_acquired: Option<Result<Arc<crate::opencode::Endpoint>, E>>,
+    pinned_endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
+    pre_acquired: Option<Result<Arc<crate::opencode_wire::Endpoint>, E>>,
     deadline: tokio::time::Instant,
     phases: &mut ScanPhases,
-) -> Result<Arc<crate::opencode::Endpoint>, (Error, Option<Arc<crate::opencode::Endpoint>>, u64)> {
+) -> Result<Arc<crate::opencode_wire::Endpoint>, (Error, Option<Arc<crate::opencode_wire::Endpoint>>, u64)> {
     match pinned_endpoint {
         Some(ep) => {
             if !ctx.native().current(ep) {
-                return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep)), 0));
+                return Err((crate::opencode_wire::upstream_error(), Some(Arc::clone(ep)), 0));
             }
             Ok(Arc::clone(ep))
         }
@@ -35,7 +35,7 @@ async fn acquire_scan_endpoint<E>(
                     res
                 }
             };
-            acquired.map_err(|_| (crate::opencode::upstream_error(), None, 0))
+            acquired.map_err(|_| (crate::opencode_wire::upstream_error(), None, 0))
         }
     }
 }
@@ -43,7 +43,7 @@ async fn acquire_scan_endpoint<E>(
 pub(super) async fn run_http_scan(
     ctx: &ScanContext,
     w: &Workspace,
-    pinned_endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    pinned_endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
     lane: HttpLane,
     prechecked_local: Option<&Arc<Physical>>,
     cached_proof: Option<CachedRootProof>,
@@ -52,7 +52,7 @@ pub(super) async fn run_http_scan(
     let read = if lane == HttpLane::Registered { CatalogueRead::Registered } else { CatalogueRead::Refresh };
     let source = if lane == HttpLane::Registered { "http-registered" } else { "http-discovery" };
     let mut phases = ScanPhases::new(source, read.label(), w.id);
-    let out = crate::git::with_timing(
+    let out = crate::git_exec::with_timing(
         phases.git.clone(),
         Box::pin(async {
             let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
@@ -74,7 +74,7 @@ pub(super) async fn run_http_scan(
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         phases.timed_out = true;
-                        return Err((crate::opencode::upstream_error(), Some(endpoint), 0));
+                        return Err((crate::opencode_wire::upstream_error(), Some(endpoint), 0));
                     }
                     match Box::pin(catalogue_in_at_timed_with_prefetch(
                         ctx,
@@ -99,7 +99,7 @@ pub(super) async fn run_http_scan(
                                 root_proof,
                             });
                         }
-                        Err(err) if crate::git::is_missing_git(&err) => {}
+                        Err(err) if crate::git_exec::is_missing_git(&err) => {}
                         Err(err) => return Err((err, Some(endpoint), ctx.observed_epoch())),
                     }
                 }
@@ -134,7 +134,7 @@ pub(super) async fn run_http_scan(
                     Err(_) => {
                         phases.leave();
                         phases.timed_out = true;
-                        return Err((crate::opencode::upstream_error(), None, 0));
+                        return Err((crate::opencode_wire::upstream_error(), None, 0));
                     }
                 };
                 if let Some(ep) = pinned_endpoint
@@ -173,7 +173,7 @@ pub(super) async fn run_http_scan(
                     let can_prefetch_location = pre.is_some();
                     let mut probe_fut =
                         Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout_with_pre(w, pre)));
-                    let mut acquire_fut = Box::pin(ctx.native().acquire(deadline));
+                    let mut acquire_fut = ctx.native().acquire(deadline);
                     enum Stage1<P, A> {
                         Probed(P),
                         Acquired(A),
@@ -261,7 +261,7 @@ pub(super) async fn run_http_scan(
                 Ok(res) => res,
                 Err(_) => {
                     phases.timed_out = true;
-                    return Err((crate::opencode::upstream_error(), None, 0));
+                    return Err((crate::opencode_wire::upstream_error(), None, 0));
                 }
             };
             let non_git = |snapshot, git_probed| {
@@ -277,7 +277,7 @@ pub(super) async fn run_http_scan(
             match probed {
                 Err(err) => Err((err, None, 0)),
                 Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
-                    Err((crate::opencode::upstream_error(), None, 0))
+                    Err((crate::opencode_wire::upstream_error(), None, 0))
                 }
                 Ok(RootCheckout::NonGit) => non_git(HttpSnapshot::NonGit, Some(true)),
                 Ok(RootCheckout::FallbackNonGit) => non_git(HttpSnapshot::NonGit, None),
@@ -289,7 +289,7 @@ pub(super) async fn run_http_scan(
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         phases.timed_out = true;
-                        return Err((crate::opencode::upstream_error(), Some(endpoint), 0));
+                        return Err((crate::opencode_wire::upstream_error(), Some(endpoint), 0));
                     }
                     match Box::pin(catalogue_in_at_timed_with_prefetch(
                         ctx,

@@ -20,7 +20,7 @@ pub async fn event_catalogue(app: &Shared, w: &Workspace) -> Option<Arc<Catalogu
 pub async fn event_catalogue_at(
     app: &Shared,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
 ) -> Option<Arc<Catalogue>> {
     sse_catalogue(app, w, endpoint, true).await
 }
@@ -28,7 +28,7 @@ pub async fn event_catalogue_at(
 pub(in crate::worktrees) async fn receipt_catalogue(
     app: &Shared,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
 ) -> Option<Arc<Catalogue>> {
     sse_catalogue(app, w, endpoint, false).await
 }
@@ -36,7 +36,7 @@ pub(in crate::worktrees) async fn receipt_catalogue(
 async fn sse_catalogue(
     app: &Shared,
     w: &Workspace,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode_wire::Endpoint>,
     for_event: bool,
 ) -> Option<Arc<Catalogue>> {
     let mut restarts = 0usize;
@@ -138,7 +138,7 @@ async fn sse_catalogue(
                         async move {
                             let ctx = ScanContext::from_app(app, w.id);
                             let mut phases = ScanPhases::new(source, CatalogueRead::Listed.label(), w.id);
-                            let res = crate::git::with_timing(
+                            let res = crate::git_exec::with_timing(
                                 phases.git.clone(),
                                 crate::diagnostics::suppress(catalogue_in_at_timed(
                                     &ctx,

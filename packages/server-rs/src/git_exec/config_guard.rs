@@ -3,15 +3,15 @@
 //! alternates) with 403, passive working-tree reads (`status`, `diff`, worktree clean
 //! checks) neutralize every effective `filter.<name>.*` driver across all scopes
 //! (system, `~/.gitconfig`, XDG global, repo-local, `config.worktree`, and includes)
-//! via `-c filter.<name>.{clean=,smudge=,process=,required=false}`, while `git::command`
+//! via `-c filter.<name>.{clean=,smudge=,process=,required=false}`, while `git_exec::command`
 //! keeps `core.hooksPath`, `core.fsmonitor=false`, `diff.external=`, `submodule.recurse=false`,
 //! and `GIT_NO_LAZY_FETCH=1`.
-use super::{bad, run};
-use crate::Error;
-use crate::worktrees::config_watch::{
+use super::config_watch::{
     ConfigEnvSnapshot, ConfigStamp, candidate_config_paths, include_if_condition_is_watch_safe, is_null_device,
     locate_git_layout, resolve_include_target, resolve_origin_path, stamp_all, stamps_match,
 };
+use super::{bad, run};
+use crate::Error;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::OsString,
@@ -63,7 +63,7 @@ struct CachedFilters {
     flags: Option<Vec<String>>,
 }
 
-pub(super) struct MissContext {
+pub(crate) struct MissContext {
     canonical: PathBuf,
     repo_root: PathBuf,
     env: GuardEnv,
@@ -73,7 +73,7 @@ pub(super) struct MissContext {
     pre_stamps: Option<BTreeMap<PathBuf, Option<ConfigStamp>>>,
 }
 
-pub(super) enum Lookup {
+pub(crate) enum Lookup {
     Hit(Vec<String>),
     Miss(Option<MissContext>),
 }
@@ -82,11 +82,11 @@ static FILTER_CACHE: LazyLock<Mutex<VecDeque<(PathBuf, CachedFilters)>>> =
     LazyLock::new(|| Mutex::new(VecDeque::new()));
 
 #[cfg(test)]
-pub(super) fn clear_filter_cache() {
+pub(crate) fn clear_filter_cache() {
     FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-pub(super) fn lookup_or_prepare(dir: &Path) -> Lookup {
+pub(crate) fn lookup_or_prepare(dir: &Path) -> Lookup {
     let Ok(canonical) = crate::fs_util::paths::canonicalize(dir) else {
         return Lookup::Miss(None);
     };
@@ -325,7 +325,7 @@ pub(crate) fn seed_filter_cache_from_listing(
     guard.push_back((canonical_root.to_path_buf(), entry));
 }
 
-pub(super) async fn finish_lookup(dir: &Path, lookup: Lookup) -> Result<Vec<String>, Error> {
+pub(crate) async fn finish_lookup(dir: &Path, lookup: Lookup) -> Result<Vec<String>, Error> {
     let miss = match lookup {
         Lookup::Hit(flags) => return Ok(flags),
         Lookup::Miss(miss) => miss,
@@ -392,7 +392,7 @@ mod tests {
 
     #[tokio::test]
     async fn repository_hooks_never_run() {
-        let _serial = crate::git::test_git_serial().await;
+        let _serial = crate::git_exec::test_git_serial().await;
         let repo = repository("hooks");
         git(&repo, &["config", "user.name", "a"]);
         git(&repo, &["config", "user.email", "a@a"]);
@@ -476,7 +476,7 @@ mod tests {
         use crate::worktrees::fence_test_trace::REQUEST;
         use std::sync::{Arc, Mutex as StdMutex};
 
-        let _serial = crate::git::test_git_serial().await;
+        let _serial = crate::git_exec::test_git_serial().await;
         clear_filter_cache();
         let base = crate::shared::test_dir("config-guard-stamp-cache");
         let repo = base.join("repo");
@@ -553,6 +553,26 @@ mod tests {
         assert_eq!(br_calls2, 1, "onbranch includeIf must fail closed and never serve cached flags");
 
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn seed_filter_cache_from_listing_serves_hit_without_spawning_git() {
+        let _serial = crate::git_exec::test_git_serial().await;
+        clear_filter_cache();
+        let repo = repository("seeded-hit");
+        let canonical = crate::fs_util::paths::canonicalize(&repo).unwrap();
+        let (_, common, admin) = locate_git_layout(&canonical, false).unwrap();
+        let env = capture_guard_env();
+        let paths = candidate_config_paths(&common, &admin, env.config()).unwrap();
+        let verified: Vec<_> = stamp_all(&paths).unwrap().into_iter().collect();
+        let listing = format!("local\0file:{}\0filter.seeded.clean\ncat\0", common.join("config").display());
+
+        seed_filter_cache_from_listing(&canonical, &common, &admin, env, &verified, &listing);
+        match lookup_or_prepare(&canonical) {
+            Lookup::Hit(flags) => assert!(flags.iter().any(|f| f == "filter.seeded.clean=")),
+            Lookup::Miss(_) => panic!("seeded listing must serve a warm FILTER_CACHE hit"),
+        }
+        let _ = std::fs::remove_dir_all(repo);
     }
 
     #[test]

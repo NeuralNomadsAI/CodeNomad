@@ -17,13 +17,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: usize = 64 * 1024;
 const V2_REQUIRED: &str = "opencode_v2_required: Host binary does not support the OpenCode V2 service lifecycle";
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Endpoint {
-    pub url: Url,
-    pub password: String,
-    pub version: String,
-    pub pid: u64,
-}
+pub use crate::opencode_wire::Endpoint;
 
 #[derive(Clone)]
 pub struct Lifecycle {

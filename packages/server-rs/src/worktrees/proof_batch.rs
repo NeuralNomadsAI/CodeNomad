@@ -214,7 +214,7 @@ pub(crate) async fn verify_session_list_batch(
 ) -> Result<std::collections::HashMap<String, bool>, SessionListBatchError> {
     use std::collections::HashMap;
     let is_global = project_id == "global";
-    if !is_global && !crate::opencode::valid_id(project_id) {
+    if !is_global && !crate::opencode_wire::valid_id(project_id) {
         return Err(SessionListBatchError::ForeignProject);
     }
     let mut results = HashMap::with_capacity(unique_dirs.len());
