@@ -238,7 +238,7 @@ fn collapsible_with<S: 'static>(
     let t = tokens(dark);
     let k = &*kit(dark);
     let mut c = Collapsible::new(visible_label, open)
-        .control_size(ControlSize::Small)
+        .control_size(ControlSize::Regular)
         .arrow_start()
         .arrow_always()
         .arrow_size(13.0)
