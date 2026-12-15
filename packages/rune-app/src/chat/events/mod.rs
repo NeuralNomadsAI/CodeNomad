@@ -259,6 +259,7 @@ fn drain_chat(
     defer_reader_sync: bool,
     clock: Option<f64>,
 ) -> (bool, bool, bool) {
+    let visible = visible && crate::launcher::pending_selection(s).is_none();
     let mut changed = false;
     if !crate::launcher::selection_pending(s) {
         if let Some(reader) = &mut s.reader {
@@ -690,15 +691,10 @@ fn drain_chat(
         s.revision += 1;
         changed = true;
     }
-    let upgrading_fast_tail = s
+    let upgrading_preview = s
         .reader
         .as_ref()
-        .is_some_and(chat::reader::Reader::has_fast_tail_preview);
-    let upgrading_unhydrated = s
-        .reader
-        .as_ref()
-        .is_some_and(chat::reader::Reader::has_unhydrated_preview);
-    let upgrading_preview = upgrading_fast_tail || upgrading_unhydrated;
+        .is_some_and(|r| r.has_fast_tail_preview() || r.has_unhydrated_preview());
     if visible
         && (s.messages.is_empty() || upgrading_preview)
         && s.transcript_display.messages.backend().is_some()

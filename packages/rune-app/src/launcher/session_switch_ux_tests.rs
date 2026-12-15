@@ -1247,7 +1247,7 @@ fn choose_after_opens_a_late_result_only_when_nothing_navigated_since() {
             s.notifications.supersede_navigation();
         });
         rt.update(|s, tx| super::choose_after(s, "ses-warm".into(), stale, tx));
-        assert!(rt.state.screen.launcher().unwrap().cold_selection.is_none());
+        assert!(!rt.state.screen.launcher().unwrap().has_pending_selection());
 
         // A selection already under way also wins.
         let (release_placement, placement_gate) = bounded(1);

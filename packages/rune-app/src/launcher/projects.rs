@@ -177,7 +177,7 @@ async fn bind_saved_session(
         .iter()
         .chain(&saved.view.restore_parent_session)
     {
-        let fence = super::sessions::placement_fence(backend, project, id);
+        let fence = super::selection::placement_fence(backend, project, id);
         match backend.bind_history_selection(project, id, false).await {
             Ok((session_backend, session, slug, stamp)) => {
                 bound = Restored::Bound(

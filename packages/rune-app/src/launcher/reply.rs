@@ -31,11 +31,7 @@ pub(super) struct ReplyContext {
     pub(super) pending_stream_generation: u64,
     pub(super) stopped_during_pending: HashMap<String, (bool, bool)>,
     pub(super) stopped_during_pending_overflow: bool,
-    pub(super) close_mission_reader: bool,
-    pub(super) mission_navigation: Option<sessions::MissionNavigation>,
-    pub(super) rebinding_failed: bool,
-    pub(super) cold_selection: Option<sessions::ColdSelection>,
-    pub(super) selection_ticket: Option<u64>,
+    pub(super) pending_selection: Option<super::selection::PendingSelection>,
 }
 
 /// Applies one completed launcher job reply. Returns `true` when it handled an early exit
@@ -53,12 +49,11 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         pending_stream_generation,
         stopped_during_pending,
         stopped_during_pending_overflow,
-        close_mission_reader,
-        mission_navigation,
-        rebinding_failed,
-        cold_selection,
-        selection_ticket,
+        pending_selection,
     } = ctx;
+    let mut sel = pending_selection
+        .map(super::selection::PendingSelection::into_reply_parts)
+        .unwrap_or_default();
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
@@ -140,7 +135,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             clear_saved_pairing,
         }) => {
             l.adopt_recovered_for = None;
-            if rebinding_failed && s.phase == Phase::Reconnecting {
+            if sel.rebinding_failed && s.phase == Phase::Reconnecting {
                 s.phase = Phase::Failed;
             }
             l.error = Some(error);
@@ -159,7 +154,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             let _ = clear_saved_pairing;
         }
         Ok(Reply::AuthenticationExpired(expired)) => {
-            if rebinding_failed && s.phase == Phase::Reconnecting {
+            if sel.rebinding_failed && s.phase == Phase::Reconnecting {
                 s.phase = Phase::Failed;
             }
             crate::settings::authentication_required(s, &expired);
@@ -364,7 +359,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 true,
             );
         }
-        Ok(Reply::Selected(missing, selection, dismiss)) => {
+        Ok(Reply::Selected(_occurrence, missing, selection, dismiss)) => {
             let selection_blocked = blocked;
             let unavailable_ids: Vec<String> = missing.iter().map(|(id, _)| id.clone()).collect();
             l.sessions.retain(|row| !unavailable_ids.contains(&row.id));
@@ -397,7 +392,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 l.adopt_recovered_for = None;
             }
             if let Some(id) = selected.as_deref().filter(|id| {
-                (s.phase == Phase::Failed || rebinding_failed)
+                (s.phase == Phase::Failed || sel.rebinding_failed)
                     && unavailable_ids.iter().any(|m| m == id)
             }) {
                 let is_deleted = missing.iter().any(|(m, deleted)| m == id && *deleted);
@@ -427,7 +422,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     && !stopped_during_pending_overflow
                     && !stopped_during_pending.contains_key(&b.workspace)
                     && (!selection_blocked
-                        || (s.phase == Phase::Failed || rebinding_failed)
+                        || (s.phase == Phase::Failed || sel.rebinding_failed)
                             && selected.as_deref() == Some(b.session.as_str()))
             }) {
                 let retry_ticket = if let Some(l) = s.screen.launcher_mut() {
@@ -447,53 +442,52 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     None
                 };
                 if stale_connection {
-                    if rebinding_failed && s.phase == Phase::Reconnecting {
+                    if sel.rebinding_failed && s.phase == Phase::Reconnecting {
                         s.phase = Phase::Failed;
                     }
                     dismiss_origin_panel(s, dismiss, tx);
-                    if close_mission_reader {
-                        retry_mission_conversation(
-                            s,
-                            b.session,
-                            selection_ticket.or(retry_ticket),
-                            mission_navigation,
-                        );
+                    let ticket = sel.ticket.or(retry_ticket);
+                    if sel.close_mission_reader {
+                        retry_mission_conversation(s, b.session, ticket, sel.mission_navigation);
                     } else {
-                        choose_destination(s, b.session, retry_ticket, tx);
+                        choose_destination(s, b.session, ticket, tx);
                     }
                 } else {
-                    if let Some(selection) = cold_selection.as_ref()
-                        && !selection.placement_current()
-                    {
+                    if sel.cold.as_ref().is_some_and(|c| !c.placement_current()) {
+                        let ticket = sel
+                            .ticket
+                            .unwrap_or_else(|| s.notifications.navigation_ticket());
                         sessions::retry_cold_selection(
                             s,
-                            cold_selection.unwrap(),
+                            sel.cold.take().unwrap(),
                             dismiss,
-                            selection_ticket,
-                            close_mission_reader,
-                            mission_navigation,
+                            ticket,
+                            sel.close_mission_reader,
+                            sel.mission_navigation.take(),
+                            sel.rebinding_failed,
                         );
                         tx.instant();
                         return true;
                     }
-                    let cold = cold_selection.and_then(|pending| pending.confirmed(&b));
+                    let cold = sel.cold.and_then(|pending| pending.confirmed(&b));
                     dismiss_origin_panel(s, dismiss, tx);
-                    if close_mission_reader {
+                    if sel.close_mission_reader {
                         crate::workspace::close_mission_reader(s);
                     }
                     sessions::bind_selected(s, b, title, visit, &slug, cold, tx);
                     sessions::reveal_mission_question(
                         s,
-                        mission_navigation.and_then(|nav| nav.question),
+                        sel.mission_navigation.and_then(|nav| nav.question),
                     );
                 }
             } else {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.adopt_recovered_for = None;
                 }
-                if rebinding_failed && s.phase == Phase::Reconnecting {
+                if sel.rebinding_failed && s.phase == Phase::Reconnecting {
                     s.phase = Phase::Failed;
                 }
+                super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
                 if !selection_blocked {
                     if let Some(l) = s.screen.launcher_mut() {
                         l.error = Some("sessionList.reload.error");
@@ -620,9 +614,10 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         }
         Err(error) => {
             l.adopt_recovered_for = None;
-            if rebinding_failed && s.phase == Phase::Reconnecting {
+            if sel.rebinding_failed && s.phase == Phase::Reconnecting {
                 s.phase = Phase::Failed;
             }
+            super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
             if stale_connection && l.resume_after_job {
                 l.error = None;
             } else {

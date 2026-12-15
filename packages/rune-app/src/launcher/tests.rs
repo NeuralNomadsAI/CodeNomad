@@ -185,11 +185,11 @@ fn a_new_navigation_intent_invalidates_an_admitted_notification_selection() {
     let ticket = s.notifications.navigation_ticket();
     let launcher = s.screen.launcher_mut().unwrap();
     launcher.result = Some(input);
-    launcher.selection_ticket = Some(ticket);
-    launcher.pending = true;
+    let occurrence = launcher.fixture_selection_occurrence(ticket);
     let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     assert!(
         out.try_send(Ok(Reply::Selected(
+            occurrence,
             vec![],
             Some((backend, "Stale".into(), None, Instant::now(), "root".into())),
             None,
@@ -226,9 +226,10 @@ fn a_selection_reply_replaces_a_session_that_resumed_streaming() {
     crate::workspace::bound(&mut state, &current);
     state.draft = TextEdit::new("unsent streaming draft");
     let (out, input) = bounded(1);
+    let ticket = state.notifications.navigation_ticket();
     let launcher = state.screen.launcher_mut().unwrap();
     launcher.result = Some(input);
-    launcher.pending = true;
+    let occurrence = launcher.fixture_selection_occurrence(ticket);
     let (events, incoming) = bounded(1);
     state.incoming = Some(incoming);
     assert!(
@@ -253,6 +254,7 @@ fn a_selection_reply_replaces_a_session_that_resumed_streaming() {
     };
     assert!(
         out.try_send(Ok(Reply::Selected(
+            occurrence,
             vec![],
             Some((
                 backend,
@@ -570,22 +572,16 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
         assert!(!rt.state.screen.launcher().unwrap().authentication_required);
         assert!(rt.state.screen.launcher().unwrap().pending);
         // Settle the rebind reply on the renewed connection and verify the new commands channel allows sending.
-        let (rebind_out, rebind_in) = bounded(1);
-        rt.state.screen.launcher_mut().unwrap().result = Some(rebind_in);
         let rebound = Backend {
             workspace: project.id.clone(),
             session: "ses-1".into(),
             ..renewed
         };
-        assert!(
-            rebind_out
-                .try_send(Ok(Reply::Selected(
-                    vec![],
-                    Some((rebound, "Chat".into(), None, Instant::now(), "root".into())),
-                    None,
-                )))
-                .is_ok()
-        );
+        rt.state
+            .screen
+            .launcher_mut()
+            .unwrap()
+            .send_selected_for_test(rebound, "Chat");
         rt.update(|s, tx| {
             assert!(poll(s, tx));
         });
@@ -694,14 +690,16 @@ fn failed_session_selection_reply_cannot_hide_authentication_required() {
     s.phase = Phase::Failed;
     s.show_launcher();
     let (out, input) = bounded(1);
-    {
+    let ticket = s.notifications.navigation_ticket();
+    let occurrence = {
         let l = s.screen.launcher_mut().unwrap();
         l.authentication_required = true;
         l.result = Some(input);
-        l.pending = true;
-    }
+        l.fixture_selection_occurrence(ticket)
+    };
     assert!(
         out.try_send(Ok(Reply::Selected(
+            occurrence,
             vec![],
             Some((
                 bound.clone(),
@@ -1852,23 +1850,11 @@ fn reauthentication_hydrates_unbound_restored_attachment_draft() {
     assert!(rt.state.screen.is_launcher());
     assert!(rt.state.screen.launcher().unwrap().pending);
 
-    let (sel_out, sel_in) = bounded(1);
-    rt.state.screen.launcher_mut().unwrap().result = Some(sel_in);
-    assert!(
-        sel_out
-            .try_send(Ok(Reply::Selected(
-                vec![],
-                Some((
-                    bound_backend,
-                    "Title".into(),
-                    None,
-                    Instant::now(),
-                    "root".into()
-                )),
-                None,
-            )))
-            .is_ok()
-    );
+    rt.state
+        .screen
+        .launcher_mut()
+        .unwrap()
+        .send_selected_for_test(bound_backend, "Title");
     rt.update(|s, tx| {
         assert!(poll(s, tx));
     });
@@ -1934,23 +1920,11 @@ fn failed_session_retry_stays_reconnecting_until_sync_and_reverts_on_error() {
     // A succeeding retry keeps Phase::Reconnecting through Reply::Selected -> bind_at until sync.
     rt.update(crate::retry_connection);
     assert!(rt.state.phase == Phase::Reconnecting);
-    let (sel_out, sel_in) = bounded(1);
-    rt.state.screen.launcher_mut().unwrap().result = Some(sel_in);
-    assert!(
-        sel_out
-            .try_send(Ok(Reply::Selected(
-                vec![],
-                Some((
-                    backend,
-                    "Fixture conversation".into(),
-                    None,
-                    Instant::now(),
-                    "root".into()
-                )),
-                None,
-            )))
-            .is_ok()
-    );
+    rt.state
+        .screen
+        .launcher_mut()
+        .unwrap()
+        .send_selected_for_test(backend, "Fixture conversation");
     rt.update(|s, tx| {
         assert!(poll(s, tx));
     });
