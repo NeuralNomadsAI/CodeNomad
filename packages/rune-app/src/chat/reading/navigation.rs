@@ -3,7 +3,9 @@ use crate::State;
 use rune::{El, Tx};
 pub(crate) fn passage_target(s: &State) -> Option<(String, f32)> {
     let reading = s.transcript_display.reading();
+    // Scroll observers can run before the newly visible row reports its passage.
     if !reading.following
+        && reading.top_is_fresh()
         && let (Some((message, _, _)), Some(passage)) = (&reading.top, &reading.passage)
         && *message == passage.message
         && passage

@@ -249,7 +249,11 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
         .on_at_bottom_if(move |s: &mut State, following| {
             if !s.screen.is_launcher() && s.transcript_display.reading().same_scope(&reading_scope)
             {
+                // Rune can report a clamped bottom before publishing the new drawn bounds.
+                let at = s.transcript_display.reading().scroll_state.get();
                 let pending_resize = s.tool_diff_preferences.has_pending_resize()
+                    || s.tool_diff_preferences
+                        .history_resized(at.viewport_w, at.viewport_h)
                     || s.reader
                         .as_ref()
                         .is_some_and(crate::chat::reader::Reader::awaiting_manual_probe);
