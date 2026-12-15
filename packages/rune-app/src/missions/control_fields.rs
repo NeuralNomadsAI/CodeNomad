@@ -13,8 +13,9 @@ use codenomad_client::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
-    git_panel::{self as theme, ButtonLook::Flat},
+    Space, TextRole,
+    button::Button,
+    catalogue, feedback,
     layout::{self, Layout},
     markdown,
     section_header::{self, HeaderScale},
@@ -200,11 +201,14 @@ pub(super) fn view<S: 'static>(
 ) -> El {
     let button = |label: String, part, offset, key| {
         let source = source.clone();
-        theme::button(label, Flat, !ready, move |state: &mut S, tx| {
-            act(state, &source, Gesture::ReadField(part, offset));
-            tx.instant();
-        })
-        .key(key)
+        Button::ghost(label)
+            .disabled(!ready)
+            .on_press_tx(move |state: &mut S, tx| {
+                act(state, &source, Gesture::ReadField(part, offset));
+                tx.instant();
+            })
+            .key(key)
+            .build()
     };
     let mut toggles = layout::action_row();
     for (part, key, label_key, count) in [
@@ -345,10 +349,10 @@ pub(super) fn view<S: 'static>(
             }
         }
         if fields.flight.is_some() {
-            out = out.child(theme::note(t("missions.control.loading"), "status"));
+            out = out.child(feedback::status_note(t("missions.control.loading")));
         } else if let Some(offset) = fields.failed {
             out = out
-                .child(theme::note(t("missionsPanel.pages.failed"), "alert"))
+                .child(feedback::error_note(t("missionsPanel.pages.failed")))
                 .child(button(
                     t("missions.control.retry").into(),
                     part,

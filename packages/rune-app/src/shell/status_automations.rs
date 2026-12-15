@@ -18,9 +18,8 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    Space, layout,
+    Space, layout, primitives,
     section_header::{self, HeaderScale},
-    settings,
     status_panel::{self, AutomationBadgeTone},
     window_frame::InlineConfirm,
 };
@@ -972,7 +971,7 @@ fn detail_card(s: &State, item: &SessionAutomation) -> El {
         .role("region")
         .label(item.name.as_str())
         .child(section_header::heading(&item.name, HeaderScale::Service))
-        .child(settings::stats::caption(rows.join("\n")))
+        .child(primitives::caption(rows.join("\n")))
         .child(
             layout::action_row().child(
                 layout::button(

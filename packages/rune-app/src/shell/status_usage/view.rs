@@ -6,9 +6,9 @@ use crate::{
 use codenomad_client::provider_usage::{Consumption, Usage, Window};
 use rune::El;
 use rune_theme_codenomad::{
-    git_panel, info_trigger, provider_usage as chrome,
+    feedback, info_trigger, primitives, provider_usage as chrome,
     section_header::{self, HeaderScale},
-    settings as theme_settings, shell,
+    shell,
     usage::numbers,
 };
 
@@ -116,7 +116,7 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
             )
         );
         return chrome::card(
-            [theme_settings::stats::caption(message)
+            [primitives::caption(message)
                 .role("status")
                 .key("status-usage-unavailable")]
             .into_iter()
@@ -136,16 +136,13 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
         || !usage.ok
         || usage.console.is_none() && windows.is_empty()
     {
-        return git_panel::note(
-            t(if !usage.supported {
-                "providerUsage.unsupported"
-            } else if !usage.configured {
-                "providerUsage.notConfigured"
-            } else {
-                "providerUsage.unavailable"
-            }),
-            "status",
-        )
+        return feedback::status_note(t(if !usage.supported {
+            "providerUsage.unsupported"
+        } else if !usage.configured {
+            "providerUsage.notConfigured"
+        } else {
+            "providerUsage.unavailable"
+        }))
         .key("status-usage-empty");
     }
     let mut rows = Vec::new();
@@ -180,10 +177,7 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
             HeaderScale::Panel,
         ));
         if console.models.is_empty() {
-            rows.push(
-                theme_settings::stats::caption(t("providerUsage.console.noRequests"))
-                    .role("status"),
-            );
+            rows.push(primitives::caption(t("providerUsage.console.noRequests")).role("status"));
         }
         for model in &console.models {
             let label = format!("{} · {}", model.model, model.provider);
@@ -198,7 +192,7 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
             ));
             if console.budgets.status != "available" {
                 rows.push(
-                    theme_settings::stats::caption(t("providerUsage.console.budgetsUnavailable"))
+                    primitives::caption(t("providerUsage.console.budgetsUnavailable"))
                         .role("status"),
                 );
             } else {

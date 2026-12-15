@@ -16,8 +16,9 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::{Status, Summary};
 use rune::{El, Tx, edit::TextEdit, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
-    git_panel::{self as theme, ButtonLook::Flat},
+    Space, TextRole,
+    button::Button,
+    catalogue, feedback,
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
     search_field::{FieldSize, SearchField},
@@ -326,21 +327,19 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             let retry_item = (**cleanup).clone();
             row = row.child(
                 layout::action_row().child(
-                    theme::button(
-                        t("missionsPanel.reader.retry"),
-                        Flat,
-                        ui.one_time.busy,
-                        move |state, tx| {
+                    Button::ghost(t("missionsPanel.reader.retry"))
+                        .disabled(ui.one_time.busy)
+                        .on_press_tx(move |state, tx| {
                             if let Some(panel) = retry_owner.get(state).0 {
                                 panel.retry_cleanup(&retry_item);
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key(format!(
-                        "mission-cleanup-retry-{}-{}",
-                        cleanup.mission_id, cleanup.deletion_id
-                    )),
+                        })
+                        .key(format!(
+                            "mission-cleanup-retry-{}-{}",
+                            cleanup.mission_id, cleanup.deletion_id
+                        ))
+                        .build(),
                 ),
             );
             cleanups = cleanups.child(row);
@@ -357,11 +356,9 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         }
         body = body.child(
             layout::action_row().pad(Space::Sm).child(
-                theme::button(
-                    t("missionsPanel.reader.retry"),
-                    Flat,
-                    reading,
-                    move |s, tx| {
+                Button::ghost(t("missionsPanel.reader.retry"))
+                    .disabled(reading)
+                    .on_press_tx(move |s, tx| {
                         if let Some(panel) = retry.get(s).0 {
                             if directory_failed {
                                 panel.refresh();
@@ -370,15 +367,15 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                             }
                             tx.instant();
                         }
-                    },
-                )
-                .key("mission-inventory-retry")
-                .description(reason)
-                .help(reason),
+                    })
+                    .key("mission-inventory-retry")
+                    .build()
+                    .description(reason)
+                    .help(reason),
             ),
         );
     } else if !shown && (ui.busy(Kind::Summaries) || partial) {
-        body = body.child(theme::note(t("missions.control.loading"), "status"));
+        body = body.child(feedback::status_note(t("missions.control.loading")));
     }
     let refresh = scoped.clone();
     let toolbar_scoped = scoped.clone();

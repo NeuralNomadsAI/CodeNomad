@@ -4,9 +4,8 @@ use super::icons::{
 use crate::{
     Length, Space, TextRole,
     file_row_actions::icons as file_icons,
-    git_panel,
     icon_button::{IconButton, IconButtonProfile, IconButtonTemplate},
-    kit,
+    icons, kit,
     layout::{Layout, dark},
     shell::icons as shell_icons,
     tokens,
@@ -241,15 +240,9 @@ pub fn wrap_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    icon_toggle(
-        &git_panel::WRAP_TEXT,
-        label,
-        active,
-        disabled,
-        move |s, _| {
-            press(s);
-        },
-    )
+    icon_toggle(&icons::WRAP_TEXT, label, active, disabled, move |s, _| {
+        press(s);
+    })
 }
 
 pub fn diff_mode_button<S: 'static>(
@@ -257,11 +250,7 @@ pub fn diff_mode_button<S: 'static>(
     split: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let glyph = if split {
-        &git_panel::ROWS
-    } else {
-        &git_panel::COLUMNS
-    };
+    let glyph = if split { &icons::ROWS } else { &icons::COLUMNS };
     icon_toggle(glyph, label, split, false, move |s, _| press(s))
 }
 

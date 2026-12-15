@@ -14,12 +14,8 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::Template;
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    button, catalogue, field_kit,
-    git_panel::{
-        self as theme,
-        ButtonLook::{Neutral, Submit},
-    },
-    layout,
+    button::{self, Button},
+    catalogue, feedback, field_kit, layout,
     missions::{self as mtheme, ActionTone, CalloutTone},
     settings as chrome,
 };
@@ -70,7 +66,7 @@ pub(crate) fn delete_confirmation<S: 'static>(
     );
     let mut extra = Vec::new();
     if let Some(err_key) = ui.one_time.error {
-        extra.push(theme::note(t(err_key), "alert").key("mission-delete-error"));
+        extra.push(feedback::error_note(t(err_key)).key("mission-delete-error"));
     }
     extra.push(
         rune_theme_codenomad::selection_controls::Checkbox::new(
@@ -311,7 +307,7 @@ fn form_view<S: 'static>(
     ));
     if let Some(edit) = edit {
         if edit.loading_bodies {
-            body = body.child(theme::note(t("missions.control.reader.loading"), "status"));
+            body = body.child(feedback::status_note(t("missions.control.reader.loading")));
         } else if edit.load_failed {
             let key = if edit.load_changed {
                 "missions.control.reader.changed"
@@ -366,18 +362,16 @@ fn form_view<S: 'static>(
             .child(mtheme::editor_field_label(t("missions.scheduling.when")))
             .child(
                 mtheme::action_bar().child(
-                    theme::button(
-                        t("missions.scheduling.once"),
-                        Neutral,
-                        locked,
-                        move |state, tx| {
+                    Button::secondary(t("missions.scheduling.once"))
+                        .disabled(locked)
+                        .on_press_tx(move |state, tx| {
                             if let Some(panel) = unschedule_owner.get(state).0 {
                                 panel.unschedule_new_mission();
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key("mission-create-unschedule"),
+                        })
+                        .key("mission-create-unschedule")
+                        .build(),
                 ),
             )
             .child(super::calendars::schedule_view(
@@ -399,21 +393,21 @@ fn form_view<S: 'static>(
             .child(mtheme::editor_field_label(t("missions.scheduling.when")))
             .child(
                 mtheme::action_bar().child(
-                    theme::button(
-                        t("missions.scheduling.group.schedule"),
-                        Neutral,
-                        locked
-                            || ui.calendars.busy_mutation()
-                            || ui.calendars.unavailable
-                            || edit.is_some_and(|e| e.initial.is_none()),
-                        move |state, tx| {
+                    Button::secondary(t("missions.scheduling.group.schedule"))
+                        .disabled(
+                            locked
+                                || ui.calendars.busy_mutation()
+                                || ui.calendars.unavailable
+                                || edit.is_some_and(|e| e.initial.is_none()),
+                        )
+                        .on_press_tx(move |state, tx| {
                             if let Some(panel) = schedule_owner.get(state).0 {
                                 panel.schedule_new_mission();
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key("mission-create-schedule"),
+                        })
+                        .key("mission-create-schedule")
+                        .build(),
                 ),
             );
     }
@@ -438,35 +432,31 @@ fn form_view<S: 'static>(
     }
 
     let cancel_owner = owner.clone();
-    let cancel_btn = theme::button(
-        t("missions.control.cancel"),
-        Neutral,
-        busy,
-        move |state: &mut S, tx| {
+    let cancel_btn = Button::secondary(t("missions.control.cancel"))
+        .disabled(busy)
+        .on_press_tx(move |state: &mut S, tx| {
             if let Some(panel) = cancel_owner.get(state).0 {
                 panel.one_time.close();
                 panel.briefs.close();
                 tx.instant();
             }
-        },
-    )
-    .key("mission-one-time-cancel");
+        })
+        .key("mission-one-time-cancel")
+        .build();
     let mut footer_actions = vec![cancel_btn];
     if draft.uncertain_request.is_some() {
         let rec_owner = owner.clone();
         footer_actions.push(
-            theme::button(
-                t("missionsPanel.action.checkStatus"),
-                Submit,
-                busy,
-                move |state: &mut S, tx| {
+            Button::primary(t("missionsPanel.action.checkStatus"))
+                .disabled(busy)
+                .on_press_tx(move |state: &mut S, tx| {
                     if let Some(panel) = rec_owner.get(state).0 {
                         panel.reconcile_one_time_creation();
                         tx.instant();
                     }
-                },
-            )
-            .key("mission-one-time-reconcile"),
+                })
+                .key("mission-one-time-reconcile")
+                .build(),
         );
     } else {
         footer_actions.push(briefs_view::save_button(
@@ -477,18 +467,16 @@ fn form_view<S: 'static>(
         if edit.is_some_and(|e| (e.load_failed || e.conflict) && !e.loading_bodies) {
             let retry = owner.clone();
             footer_actions.push(
-                theme::button(
-                    t("missionsPanel.reader.retry"),
-                    Neutral,
-                    busy,
-                    move |state: &mut S, tx| {
+                Button::secondary(t("missionsPanel.reader.retry"))
+                    .disabled(busy)
+                    .on_press_tx(move |state: &mut S, tx| {
                         if let Some(panel) = retry.get(state).0 {
                             panel.reload_edit_mission();
                             tx.instant();
                         }
-                    },
-                )
-                .key("mission-one-time-edit-retry"),
+                    })
+                    .key("mission-one-time-edit-retry")
+                    .build(),
             );
         }
         let submit_disabled = busy
@@ -498,24 +486,22 @@ fn form_view<S: 'static>(
                 && (draft.objective.text.trim().is_empty() || draft.compare_error().is_some());
         let submit_owner = owner.clone();
         footer_actions.push(
-            theme::button(
-                t(if calendar_held {
-                    "missionsPanel.reader.retry"
-                } else if edit.is_some() {
-                    "missions.control.save"
-                } else {
-                    "missions.create.submit"
-                }),
-                Submit,
-                submit_disabled,
-                move |state: &mut S, tx| {
-                    if let Some(panel) = submit_owner.get(state).0 {
-                        panel.submit_one_time();
-                        tx.instant();
-                    }
-                },
-            )
-            .key("mission-one-time-submit"),
+            Button::primary(t(if calendar_held {
+                "missionsPanel.reader.retry"
+            } else if edit.is_some() {
+                "missions.control.save"
+            } else {
+                "missions.create.submit"
+            }))
+            .disabled(submit_disabled)
+            .on_press_tx(move |state: &mut S, tx| {
+                if let Some(panel) = submit_owner.get(state).0 {
+                    panel.submit_one_time();
+                    tx.instant();
+                }
+            })
+            .key("mission-one-time-submit")
+            .build(),
         );
     }
     let footer = button::modal_footer(footer_actions);

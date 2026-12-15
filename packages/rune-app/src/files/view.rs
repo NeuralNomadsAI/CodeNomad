@@ -2,7 +2,7 @@ use super::{document::Format, presentation::Kind};
 use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
-    Space, button, document_reader as theme, git_panel,
+    Space, button, document_reader as theme, feedback,
     layout::{self, Layout},
 };
 
@@ -341,10 +341,10 @@ fn reader_content(s: &State) -> El {
     let kind = ui.document_kind();
     if let Some(kind) = kind {
         content_view = match kind {
-            Kind::Binary => git_panel::note(t("filesPanel.binary"), "status"),
+            Kind::Binary => feedback::status_note(t("filesPanel.binary")),
             Kind::Image => match ui.presentation.image.as_ref() {
                 Some(image) if image.error().is_some() => {
-                    git_panel::note(t("toolCall.image.unavailable"), "alert")
+                    feedback::error_note(t("toolCall.image.unavailable"))
                 }
                 Some(image) if image.is_ready() => {
                     let id = image.id();
@@ -371,7 +371,7 @@ fn reader_content(s: &State) -> El {
                         },
                     )
                 }
-                _ => git_panel::note(t("instanceInfo.loading"), "status"),
+                _ => feedback::status_note(t("instanceInfo.loading")),
             },
             Kind::Text(format) => {
                 let text = ui.document.edit().text.as_str();
@@ -768,7 +768,7 @@ fn reader_content(s: &State) -> El {
         .children(error.map(|message| {
             rune::col()
                 .full_width()
-                .child(git_panel::note(message, "alert"))
+                .child(feedback::error_note(message))
                 .child(layout::action_row().pad(Space::Md).child(reader_action(
                     s,
                     "file-error-refresh",
@@ -780,11 +780,11 @@ fn reader_content(s: &State) -> El {
         .children(
             ui.document
                 .not_retained()
-                .then(|| git_panel::note(t("filesPanel.draftLimit"), "alert")),
+                .then(|| feedback::error_note(t("filesPanel.draftLimit"))),
         )
         .children(
             (ui.reader.busy() && ui.reader.preview().is_none())
-                .then(|| git_panel::note(t("instanceInfo.loading"), "status")),
+                .then(|| feedback::status_note(t("instanceInfo.loading"))),
         )
         .child(content_view.remaining())
         .children(editor::decision(s, ui))

@@ -14,10 +14,12 @@ use super::{
 use crate::strings::{locale, t};
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
-    Space, catalogue,
-    git_panel::{self as theme, ButtonLook::Flat},
+    Space,
+    button::Button,
+    catalogue, feedback,
     layout::{self, Layout},
     missions::{self as mtheme, StatusTone},
+    primitives,
 };
 
 type PanelOwner<S> = fn(&mut S) -> Option<&mut Panel>;
@@ -154,22 +156,19 @@ pub(crate) fn view_with_open<S: 'static>(
                 } else if panel.reader.lookup_failed().is_some() {
                     let retry_owner = scoped.clone();
                     content = content
-                        .child(theme::note(t("missionsPanel.pages.failed"), "alert"))
+                        .child(feedback::error_note(t("missionsPanel.pages.failed")))
                         .child(
                             layout::action_row().child(
-                                theme::button(
-                                    t("missionsPanel.reader.retry"),
-                                    Flat,
-                                    false,
-                                    move |s: &mut S, tx| {
+                                Button::ghost(t("missionsPanel.reader.retry"))
+                                    .on_press_tx(move |s: &mut S, tx| {
                                         if let Some(p) = retry_owner.get(s) {
                                             p.reader.clear_lookup_error();
                                             p.wake();
                                             tx.instant();
                                         }
-                                    },
-                                )
-                                .key("mission-reader-detail-retry"),
+                                    })
+                                    .key("mission-reader-detail-retry")
+                                    .build(),
                             ),
                         );
                 } else if panel.detail.busy()
@@ -177,12 +176,12 @@ pub(crate) fn view_with_open<S: 'static>(
                         && snapshot.tasks.len() < snapshot.header.tasks.page.total
                         && !panel.detail.lookup_settled(task_id, task_key))
                 {
-                    content = content.child(theme::note(t("missions.control.loading"), "status"));
+                    content = content.child(feedback::status_note(t("missions.control.loading")));
                 } else if panel.detail.failed {
                     retry_detail = true;
                 } else {
                     content =
-                        content.child(theme::note(t("missions.control.reader.missing"), "status"));
+                        content.child(feedback::status_note(t("missions.control.reader.missing")));
                 }
             }
             ReaderTarget::Playbook { .. } => {}
@@ -196,37 +195,34 @@ pub(crate) fn view_with_open<S: 'static>(
             if panel.detail.failed && !panel.detail.busy() {
                 retry_detail = true;
             } else {
-                content = content.child(theme::note(t("missions.control.loading"), "status"));
+                content = content.child(feedback::status_note(t("missions.control.loading")));
             }
         } else if panel.reader.lookup_failed().is_some() && !target_missing_lookup_failed {
-            content = content.child(theme::note(t("missionsPanel.pages.failed"), "alert"));
+            content = content.child(feedback::error_note(t("missionsPanel.pages.failed")));
         } else if panel.reader.lookup_missing().is_some() {
-            content = content.child(theme::note(t("missions.control.reader.missing"), "status"));
+            content = content.child(feedback::status_note(t("missions.control.reader.missing")));
         }
     } else if panel.detail.failed {
         retry_detail = true;
     } else {
-        content = content.child(theme::note(t("missions.control.loading"), "status"));
+        content = content.child(feedback::status_note(t("missions.control.loading")));
     }
     if retry_detail {
         let retry_owner = scoped.clone();
         content = content
-            .child(theme::note(t("missionsPanel.pages.failed"), "alert"))
+            .child(feedback::error_note(t("missionsPanel.pages.failed")))
             .child(
                 layout::action_row().child(
-                    theme::button(
-                        t("missionsPanel.reader.retry"),
-                        Flat,
-                        false,
-                        move |s: &mut S, tx| {
+                    Button::ghost(t("missionsPanel.reader.retry"))
+                        .on_press_tx(move |s: &mut S, tx| {
                             if let Some(p) = retry_owner.get(s) {
                                 p.detail.retry();
                                 p.wake();
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key("mission-reader-detail-retry"),
+                        })
+                        .key("mission-reader-detail-retry")
+                        .build(),
                 ),
             );
     }
@@ -240,7 +236,7 @@ pub(crate) fn view_with_open<S: 'static>(
         .label(heading)
         .child(header)
         .child(
-            theme::scroll()
+            primitives::scroll()
                 .remaining()
                 .child(mtheme::reader_column(content))
                 .hover_scrollbar(),

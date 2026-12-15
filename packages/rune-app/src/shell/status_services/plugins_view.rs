@@ -22,7 +22,7 @@ use rune::{El, Tx, col, row};
 use rune_theme_codenomad::{
     Space,
     button::{Button, ControlSize},
-    git_panel, icons,
+    feedback, icons,
     layout::Layout,
     section_header::{self, HeaderScale},
     shell,
@@ -171,7 +171,7 @@ fn header_row(
     let scope_refresh = s.input_scope.clone();
     let mut actions = row().separate(Space::Xs).child(
         status_panel::compact_icon_action(
-            &git_panel::REFRESH_CW,
+            &icons::REFRESH_CW,
             t("instanceServiceStatus.plugins.refresh"),
             !panel.online || reading || panel.write_active,
             move |s: &mut State, _tx: &mut Tx| {
@@ -203,7 +203,7 @@ fn rows_list(s: &State, panel: &PluginsPanel, snap: &Snapshot, locked: bool) -> 
     let mut sources = snap.unmatched_sources();
     let mut pending = panel.pending_specs_for(snap);
     if controls.is_empty() && unmatched_rt.is_empty() && sources.is_empty() && pending.is_empty() {
-        return git_panel::note(t("instanceServiceStatus.plugins.empty"), "status")
+        return feedback::status_note(t("instanceServiceStatus.plugins.empty"))
             .key("plugins-status");
     }
     let mut list = col().full_width().separate(Space::Xs);

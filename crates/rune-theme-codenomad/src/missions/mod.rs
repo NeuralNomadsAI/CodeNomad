@@ -15,7 +15,7 @@ mod rows;
 mod tests;
 
 pub use crate::file_row_actions::icons::TRASH;
-pub use crate::git_panel::PLUS;
+pub use crate::icons::PLUS;
 pub use crate::shell::icons::{CONVERSATION, PENCIL, SETTINGS};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use badges::{

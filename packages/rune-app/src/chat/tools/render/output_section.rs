@@ -9,12 +9,7 @@ use crate::chat::{
 };
 use crate::{State, screen, strings::t};
 use rune::{El, col, text};
-use rune_theme_codenomad::{
-    Space, ansi,
-    layout::{self, Layout},
-    timeline::search::Query,
-    tool_card, transcript,
-};
+use rune_theme_codenomad::{ansi, layout::Layout, timeline::search::Query, tool_card, transcript};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -337,46 +332,29 @@ pub(super) fn render_output_section(
         }
         if !specialized_task && let Some(expand_key) = tool_expand_key {
             let copy_target = children::CopyKey::ToolSection(expand_key.clone());
-            let mut footer = col().full_width().separate(Space::Xs);
-            let mut has_footer = false;
+            let mut footer = tool_card::CopyFooter::<State>::new()
+                .maybe_feedback(super::super::clipboard::copy_feedback(s, &copy_target));
             if expanded_tool_output.is_none() {
-                has_footer = true;
                 let failed = s
                     .transcript_display
                     .children
                     .expand_tool_failed(&expand_key);
                 let reveal_key = format!("{key}-tool_output");
-                footer = footer.child(
-                    layout::action_row()
-                        .child(text(t("toolCall.output.tooLarge")).role("status"))
-                        .child(
-                            layout::button(
-                                t("messageBlock.hiddenText.showAll"),
-                                false,
-                                screen::action(&s.input_scope, move |s| {
-                                    children::Children::expand_tool_output(s, expand_key.clone());
-                                    Display::reveal_next(s, &reveal_key);
-                                }),
-                            )
-                            .key(format!("expand-{key}-output")),
-                        ),
-                );
-                if failed {
-                    footer = footer.child(text(t("sessionList.loadError.retry")).role("status"));
-                }
+                footer = footer
+                    .notice(t("toolCall.output.tooLarge"))
+                    .expand_action(
+                        format!("expand-{key}-output"),
+                        t("messageBlock.hiddenText.showAll"),
+                        false,
+                        screen::action(&s.input_scope, move |s| {
+                            children::Children::expand_tool_output(s, expand_key.clone());
+                            Display::reveal_next(s, &reveal_key);
+                        }),
+                    )
+                    .maybe_expand_error(failed.then(|| t("sessionList.loadError.retry")));
             }
-            if s.transcript_display.children.copy_failed(&copy_target) {
-                has_footer = true;
-                footer = footer.child(text(t("messageSection.quote.copyFailed")).role("status"));
-            } else if s.transcript_display.children.copy_copied(&copy_target) {
-                has_footer = true;
-                footer = footer.child(text(t("markdown.codeBlock.copy.copied")).role("status"));
-            } else if s.transcript_display.children.copy_ready(&copy_target) {
-                has_footer = true;
-                footer = footer.child(text(t("toolCall.io.copyOutputAriaLabel")).role("status"));
-            }
-            if has_footer {
-                push_section(block, has_body_content, tool_card::padded_block(footer));
+            if let Some(el) = footer.build() {
+                push_section(block, has_body_content, tool_card::padded_block(el));
             }
         }
     }

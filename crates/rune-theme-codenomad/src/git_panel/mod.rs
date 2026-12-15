@@ -10,6 +10,7 @@ mod history;
 #[cfg(test)]
 mod tests;
 
+pub use crate::primitives::{ScrollBookmark, saved_scroll, scroll};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use changes::{
     change_section_button, file_item, file_row, file_row_actions, filter_bar, panel_more_button,
@@ -38,8 +39,7 @@ use crate::{
     layout::{Layout, dark},
     tokens,
 };
-use rune::{El, ScrollSpec, col, text};
-use std::{cell::Cell, rc::Rc};
+use rune::{El, col};
 
 #[rustfmt::skip]
 pub static UNDO_2: rune::Icon = rune::Icon {
@@ -71,19 +71,11 @@ pub fn conversation_column() -> El {
 }
 
 pub fn clipped(value: impl Into<String>, role: TextRole) -> El {
-    text(value.into()).text_role(role).truncate()
+    crate::primitives::clipped(value, role)
 }
 
 pub fn clipped_path(path: impl Into<String>) -> El {
-    let path = path.into();
-    let help = path.clone();
-    text(path)
-        .truncate()
-        .literal_direction()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .help(help)
+    crate::primitives::clipped_path(path)
 }
 
 pub fn header() -> El {
@@ -91,7 +83,7 @@ pub fn header() -> El {
 }
 
 pub fn context() -> El {
-    band("gitContext")
+    crate::primitives::panel_band()
 }
 
 pub fn tools() -> El {
@@ -110,44 +102,6 @@ fn band(component: &str) -> El {
         .separate(Space::Sm)
         .border_sides([0.0, 0.0, border, 0.0], t.color("border-base"))
         .border_layout()
-}
-
-pub fn scroll() -> El {
-    col().full_width().remaining().scroll(ScrollSpec {
-        stick_bottom: false,
-    })
-}
-
-#[derive(Default)]
-pub struct ScrollBookmark(Rc<Cell<(f32, bool)>>);
-
-impl ScrollBookmark {
-    pub fn retain_for_remount(&self) {
-        self.0.set((self.0.get().0, true));
-    }
-
-    pub fn apply<S: 'static>(&self, viewport: El, key: &'static str) -> El {
-        let save = self.0.clone();
-        let restore = self.0.clone();
-        viewport
-            .key(key)
-            .on_scroll_offset(move |position| {
-                if !save.get().1 {
-                    save.set((position.offset[1], false));
-                }
-            })
-            .on_layout_tx(move |_: &mut S, _, tx| {
-                let (offset, queued) = restore.get();
-                if queued {
-                    restore.set((offset, false));
-                    tx.scroll_to_instant(key, 0.0, offset);
-                }
-            })
-    }
-}
-
-pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) -> El {
-    bookmark.apply::<S>(scroll(), key)
 }
 
 pub fn section(last: bool) -> El {

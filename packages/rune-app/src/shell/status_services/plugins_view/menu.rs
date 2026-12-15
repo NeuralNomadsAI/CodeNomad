@@ -6,7 +6,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    action_menu, attachment, git_panel,
+    action_menu, attachment, icons,
     missions::BOOK_OPEN,
     status_panel::{self, PluginMenuTrigger},
 };
@@ -118,7 +118,7 @@ pub(super) fn button(
             if *outdated {
                 &attachment::DOWNLOAD
             } else {
-                &git_panel::REFRESH_CW
+                &icons::REFRESH_CW
             },
             busy,
             Command::Package {
@@ -156,7 +156,7 @@ pub(super) fn button(
         items.push(action(
             &format!("plugin-src-refresh-{key}"),
             t("instanceServiceStatus.plugins.refresh"),
-            &git_panel::REFRESH_CW,
+            &icons::REFRESH_CW,
             !panel.online || panel.write_active || package_busy,
             Command::Refresh,
         ));

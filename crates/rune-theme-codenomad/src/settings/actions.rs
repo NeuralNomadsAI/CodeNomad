@@ -44,7 +44,7 @@ fn build_settings_action<S: 'static>(
         let glyph = match icon {
             ActionIcon::Link => &icons::LINK_2,
             ActionIcon::Unplug => &icons::UNPLUG,
-            ActionIcon::Refresh => &crate::git_panel::REFRESH_CW,
+            ActionIcon::Refresh => &crate::icons::REFRESH_CW,
             ActionIcon::ExternalLink => &icons::EXTERNAL_LINK,
         };
         btn = btn.icon(glyph);

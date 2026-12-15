@@ -732,8 +732,20 @@ pub fn copy_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    copy_button_with_state(label, false, disabled, press)
+}
+
+/// Toolbar-sized copy icon button backed by `rune_kit::CopyButton::deferred()`,
+/// exposing transient copied confirmation (`CHECK` glyph) when `copied` is true.
+pub fn copy_button_with_state<S: 'static>(
+    label: impl Into<String>,
+    copied: bool,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     IconButton::action(&crate::icons::COPY, label)
         .profile(IconButtonProfile::Toolbar)
+        .copied(copied)
         .disabled(disabled)
         .build_copy(layout::dark(), press)
 }

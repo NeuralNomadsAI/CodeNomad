@@ -14,7 +14,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
-    Space, git_panel,
+    Space, feedback,
     layout::Layout,
     shell_output::{self, ShellRowState},
     window_frame::InlineConfirm,
@@ -687,7 +687,7 @@ pub(super) fn view(s: &State) -> Option<El> {
 
         if panel.failed {
             content = content.child(
-                git_panel::note(t("instanceShell.backgroundProcesses.error"), "alert")
+                feedback::error_note(t("instanceShell.backgroundProcesses.error"))
                     .key("background-shells-error"),
             );
         }

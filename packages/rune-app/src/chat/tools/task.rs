@@ -260,13 +260,20 @@ pub(super) fn body(
                 ));
             }
             if truncated && expanded_full.is_none() {
-                let mut status_row =
-                    layout::action_row().child(text(t("toolCall.output.tooLarge")).role("status"));
+                let mut footer =
+                    tool_card::CopyFooter::<State>::new().notice(t("toolCall.output.tooLarge"));
                 if let Some(copy_key) = copy_key {
                     let expand_key = copy_key.clone();
                     let reveal_key = format!("{key}-task-output");
-                    status_row = status_row.child(
-                        layout::button(
+                    let copy_target = CopyKey::Report(copy_key.clone());
+                    let feedback = super::clipboard::copy_feedback(s, &copy_target);
+                    let expand_error =
+                        (!matches!(feedback, Some(tool_card::CopyFeedback::Failed(_)))
+                            && s.transcript_display.children.expand_failed(&copy_key))
+                        .then(|| t("sessionList.loadError.retry"));
+                    footer = footer
+                        .expand_action(
+                            format!("expand-{key}-output"),
                             t("messageBlock.hiddenText.showAll"),
                             false,
                             screen::action(&s.input_scope, move |s| {
@@ -274,25 +281,11 @@ pub(super) fn body(
                                 Display::reveal_next(s, &reveal_key);
                             }),
                         )
-                        .key(format!("expand-{key}-output")),
-                    );
-                    result = result.child(status_row);
-                    let copy_target = CopyKey::Report(copy_key.clone());
-                    if s.transcript_display.children.copy_failed(&copy_target) {
-                        result =
-                            result.child(text(t("messageSection.quote.copyFailed")).role("status"));
-                    } else if s.transcript_display.children.expand_failed(&copy_key) {
-                        result =
-                            result.child(text(t("sessionList.loadError.retry")).role("status"));
-                    } else if s.transcript_display.children.copy_copied(&copy_target) {
-                        result =
-                            result.child(text(t("markdown.codeBlock.copy.copied")).role("status"));
-                    } else if s.transcript_display.children.copy_ready(&copy_target) {
-                        result =
-                            result.child(text(t("toolCall.io.copyOutputAriaLabel")).role("status"));
-                    }
-                } else {
-                    result = result.child(status_row);
+                        .maybe_expand_error(expand_error)
+                        .maybe_feedback(feedback);
+                }
+                if let Some(el) = footer.build() {
+                    result = result.child(el);
                 }
             }
         }

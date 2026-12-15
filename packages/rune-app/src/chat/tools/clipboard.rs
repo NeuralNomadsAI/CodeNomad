@@ -14,6 +14,22 @@ pub(super) enum Section {
     Error,
 }
 
+pub(super) fn copy_feedback(
+    s: &State,
+    target: &CopyKey,
+) -> Option<rune_theme_codenomad::tool_card::CopyFeedback<'static>> {
+    use rune_theme_codenomad::tool_card::CopyFeedback;
+    if s.transcript_display.children.copy_failed(target) {
+        Some(CopyFeedback::Failed(t("messageSection.quote.copyFailed")))
+    } else if s.transcript_display.children.copy_copied(target) {
+        Some(CopyFeedback::Copied(t("markdown.codeBlock.copy.copied")))
+    } else if s.transcript_display.children.copy_ready(target) {
+        Some(CopyFeedback::Ready(t("toolCall.io.copyOutputAriaLabel")))
+    } else {
+        None
+    }
+}
+
 pub(super) fn copy(
     s: &State,
     message: &str,

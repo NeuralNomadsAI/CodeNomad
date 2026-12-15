@@ -23,13 +23,11 @@ pub fn refresh_icon_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    crate::git_panel::icon_button(
-        &crate::git_panel::REFRESH_CW,
-        label,
-        disabled,
-        None,
-        move |s, _| press(s),
-    )
+    crate::icon_button::IconButton::action(&crate::icons::REFRESH_CW, label)
+        .profile(crate::icon_button::IconButtonProfile::Toolbar)
+        .disabled(disabled)
+        .on_press_tx(move |s, _| press(s))
+        .build()
 }
 
 pub fn remote_header(title: &str, subtitle: &str, scope_badge: El, refresh: El) -> El {
@@ -118,7 +116,7 @@ pub fn server_action_icon_button<S: 'static>(
         "external-link" => &icons::EXTERNAL_LINK,
         "pencil" => &icons::PENCIL,
         "trash-2" => &icons::TRASH_2,
-        "refresh-cw" => &crate::git_panel::REFRESH_CW,
+        "refresh-cw" => &crate::icons::REFRESH_CW,
         _ => &icons::SERVER,
     };
     let button = if icon_key == "trash-2" {

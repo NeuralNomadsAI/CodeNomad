@@ -1,7 +1,13 @@
 //! Tool-call card, collapsible IO header, Solid JSON highlighting, thin small mono output pane,
 //! bottom-left wrap rail, and desktop hover/focus-revealed header actions.
-use crate::{Space, git_panel, kit, layout::dark, tokens, transcript};
-use rune::{Color, El, ScrollSpec, Span, TextStyle, col, row, text};
+use crate::{
+    Space,
+    button::Button,
+    icon_button, icons, kit,
+    layout::{self, Layout, dark},
+    tokens, transcript,
+};
+use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, row, text};
 use rune_kit::{ControlSize, syntax};
 
 const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
@@ -273,7 +279,7 @@ pub fn rail_wrap_button<S: 'static>(
     active: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&git_panel::WRAP_TEXT, label, active)
+    icon_button::IconButton::toggle(&icons::WRAP_TEXT, label, active)
         .control_size(ControlSize::Small)
         .activate_on_space(false)
         .on_press_tx(move |s, _| press(s))
@@ -449,6 +455,163 @@ pub fn padded_block(child: El) -> El {
         .child(child)
 }
 
+/// Transient copy feedback announced inside [`CopyFooter`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyFeedback<'a> {
+    Ready(&'a str),
+    Copied(&'a str),
+    Failed(&'a str),
+}
+
+impl<'a> CopyFeedback<'a> {
+    fn message(self) -> &'a str {
+        match self {
+            Self::Ready(msg) | Self::Copied(msg) | Self::Failed(msg) => msg,
+        }
+    }
+
+    fn is_copied(self) -> bool {
+        matches!(self, Self::Copied(_))
+    }
+}
+
+type ExpandAction<'a, S> = (String, &'a str, bool, Box<dyn Fn(&mut S) + 'static>);
+type CopyAction<'a, S> = (
+    String,
+    &'a str,
+    bool,
+    Box<dyn Fn(&mut S, &mut Tx) + 'static>,
+);
+
+/// Shared tool-card copy and truncated-output footer uniting truncation notice,
+/// optional expand action, optional deferred copy button (`CopyButton::deferred()`),
+/// and accessible live status feedback (`role="status"`).
+pub struct CopyFooter<'a, S: 'static> {
+    key: Option<String>,
+    notice: Option<&'a str>,
+    expand: Option<ExpandAction<'a, S>>,
+    expand_error: Option<&'a str>,
+    copy: Option<CopyAction<'a, S>>,
+    feedback: Option<CopyFeedback<'a>>,
+}
+
+impl<'a, S: 'static> Default for CopyFooter<'a, S> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'a, S: 'static> CopyFooter<'a, S> {
+    pub fn new() -> Self {
+        Self {
+            key: None,
+            notice: None,
+            expand: None,
+            expand_error: None,
+            copy: None,
+            feedback: None,
+        }
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn notice(mut self, notice: &'a str) -> Self {
+        self.notice = Some(notice);
+        self
+    }
+
+    pub fn expand_action(
+        mut self,
+        key: impl Into<String>,
+        label: &'a str,
+        disabled: bool,
+        on_press: impl Fn(&mut S) + 'static,
+    ) -> Self {
+        self.expand = Some((key.into(), label, disabled, Box::new(on_press)));
+        self
+    }
+
+    pub fn expand_error(mut self, error: &'a str) -> Self {
+        self.expand_error = Some(error);
+        self
+    }
+
+    pub fn maybe_expand_error(mut self, error: Option<&'a str>) -> Self {
+        self.expand_error = error;
+        self
+    }
+
+    pub fn copy_action(
+        mut self,
+        key: impl Into<String>,
+        label: &'a str,
+        disabled: bool,
+        on_copy: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> Self {
+        self.copy = Some((key.into(), label, disabled, Box::new(on_copy)));
+        self
+    }
+
+    pub fn feedback(mut self, feedback: CopyFeedback<'a>) -> Self {
+        self.feedback = Some(feedback);
+        self
+    }
+
+    pub fn maybe_feedback(mut self, feedback: Option<CopyFeedback<'a>>) -> Self {
+        self.feedback = feedback;
+        self
+    }
+
+    pub fn build(self) -> Option<El> {
+        let mut rows = Vec::new();
+        if self.notice.is_some() || self.expand.is_some() {
+            let mut status_row = layout::action_row();
+            if let Some(notice) = self.notice {
+                status_row = status_row.child(text(notice).role("status"));
+            }
+            if let Some((key, label, disabled, on_press)) = self.expand {
+                status_row = status_row.child(
+                    Button::secondary(label)
+                        .disabled(disabled)
+                        .on_press(move |s| on_press(s))
+                        .key(key)
+                        .build(),
+                );
+            }
+            rows.push(status_row);
+        }
+        if let Some(error) = self.expand_error {
+            rows.push(text(error).role("status"));
+        }
+        if let Some((key, label, disabled, on_copy)) = self.copy {
+            let copied = self.feedback.is_some_and(CopyFeedback::is_copied);
+            let mut copy_row = layout::action_row().child(
+                icon_button::copy_button_with_state(label, copied, disabled, move |s, tx| {
+                    on_copy(s, tx)
+                })
+                .key(key),
+            );
+            if let Some(feedback) = self.feedback {
+                copy_row = copy_row.child(text(feedback.message()).role("status"));
+            }
+            rows.push(copy_row);
+        } else if let Some(feedback) = self.feedback {
+            rows.push(text(feedback.message()).role("status"));
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        let mut footer = col().full_width().separate(Space::Xs).children(rows);
+        if let Some(key) = self.key {
+            footer = footer.key(key);
+        }
+        Some(footer)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,5 +767,188 @@ mod tests {
         rt.frame(0.016);
         assert!(!rt.state.expanded, "Enter on toggle must collapse section");
         assert_eq!(rt.state.copies, 2);
+    }
+
+    #[test]
+    fn copy_footer_unifies_copy_expand_aria_feedback_and_disabled_state() {
+        #[derive(Default)]
+        struct FooterState {
+            copies: usize,
+            disabled_copies: usize,
+            expands: usize,
+            disabled_expands: usize,
+            copied: bool,
+            failed: bool,
+        }
+
+        assert!(CopyFooter::<FooterState>::new().build().is_none());
+
+        let mut rt = Runtime::new(
+            FooterState::default(),
+            |state: &FooterState, cx| {
+                layout::render(cx, |_| {
+                    let feedback = if state.failed {
+                        Some(CopyFeedback::Failed("Copy failed"))
+                    } else if state.copied {
+                        Some(CopyFeedback::Copied("Copied"))
+                    } else {
+                        None
+                    };
+                    let mut root = col().w_full().separate(Space::Sm);
+                    if let Some(el) = CopyFooter::new()
+                        .key("footer-copy")
+                        .copy_action(
+                            "copy-steps",
+                            "Copy tool output",
+                            false,
+                            |s: &mut FooterState, _| {
+                                s.copies += 1;
+                                s.copied = true;
+                            },
+                        )
+                        .maybe_feedback(feedback)
+                        .build()
+                    {
+                        root = root.child(el);
+                    }
+                    if let Some(el) = CopyFooter::new()
+                        .key("footer-copy-disabled")
+                        .copy_action(
+                            "copy-disabled",
+                            "Copy unavailable",
+                            true,
+                            |s: &mut FooterState, _| {
+                                s.disabled_copies += 1;
+                            },
+                        )
+                        .build()
+                    {
+                        root = root.child(el);
+                    }
+                    if let Some(el) = CopyFooter::new()
+                        .key("footer-expand")
+                        .notice("Output too large")
+                        .expand_action("expand-out", "Show all", false, |s: &mut FooterState| {
+                            s.expands += 1;
+                        })
+                        .expand_error("Load failed, retry")
+                        .build()
+                    {
+                        root = root.child(el);
+                    }
+                    if let Some(el) = CopyFooter::new()
+                        .key("footer-expand-disabled")
+                        .expand_action(
+                            "expand-off",
+                            "Show all unavailable",
+                            true,
+                            |s: &mut FooterState| {
+                                s.disabled_expands += 1;
+                            },
+                        )
+                        .build()
+                    {
+                        root = root.child(el);
+                    }
+                    root
+                })
+            },
+            (480.0, 320.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        let els = rt.elements();
+        let copy_btn = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("copy-steps"))
+            .expect("copy button present");
+        assert_eq!(copy_btn.role, "button");
+        assert_eq!(copy_btn.label.as_deref(), Some("Copy tool output"));
+        assert!(copy_btn.focusable);
+
+        let copy_off = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("copy-disabled"))
+            .expect("disabled copy button present");
+        assert_eq!(copy_off.role, "button");
+        assert_eq!(copy_off.label.as_deref(), Some("Copy unavailable"));
+        assert!(!copy_off.focusable);
+        assert!(
+            rt.accessibility_tree()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Copy unavailable") && node.is_disabled()),
+            "disabled copy button must expose disabled accessibility state"
+        );
+
+        let expand_off = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("expand-off"))
+            .expect("disabled expand button present");
+        assert!(!expand_off.focusable);
+        assert!(
+            rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+                node.label() == Some("Show all unavailable") && node.is_disabled()
+            }),
+            "disabled expand button must expose disabled accessibility state"
+        );
+
+        assert!(
+            els.iter()
+                .any(|e| e.role == "status" && e.text.as_deref() == Some("Output too large")),
+            "truncation notice must expose status role"
+        );
+        assert!(
+            els.iter()
+                .any(|e| e.role == "status" && e.text.as_deref() == Some("Load failed, retry")),
+            "expand error must expose status role"
+        );
+
+        let click = |rt: &mut Runtime<FooterState>, key: &str, t: f64| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(t);
+        };
+
+        click(&mut rt, "copy-steps", 0.02);
+        assert_eq!(rt.state.copies, 1);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.role == "status" && e.text.as_deref() == Some("Copied")),
+            "copied feedback must announce status text"
+        );
+
+        rt.update(|_, tx| tx.focus("copy-steps", true));
+        rt.frame(0.04);
+        rt.key(rune::Key::Enter.into());
+        rt.key(rune::Key::Text(" ".into()).into());
+        rt.frame(0.06);
+        assert_eq!(rt.state.copies, 3);
+
+        click(&mut rt, "copy-disabled", 0.08);
+        assert_eq!(rt.state.disabled_copies, 0);
+
+        click(&mut rt, "expand-out", 0.10);
+        rt.update(|_, tx| tx.focus("expand-out", true));
+        rt.frame(0.12);
+        rt.key(rune::Key::Enter.into());
+        rt.frame(0.14);
+        assert_eq!(rt.state.expands, 2);
+
+        click(&mut rt, "expand-off", 0.16);
+        assert_eq!(rt.state.disabled_expands, 0);
+
+        rt.update(|s, _| s.failed = true);
+        rt.frame(0.18);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.role == "status" && e.text.as_deref() == Some("Copy failed")),
+            "failed copy feedback must announce status text"
+        );
     }
 }

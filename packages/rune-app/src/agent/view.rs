@@ -5,7 +5,9 @@ use crate::{
 };
 use rune::{Cx, El, Key, KeyEvent, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, form_controls, git_panel, interruption,
+    Space, TextRole, catalogue, form_controls,
+    icon_button::{IconButton, IconButtonProfile},
+    interruption,
     layout::{self, Layout},
     shell,
 };
@@ -459,18 +461,20 @@ pub fn view(
                 .key("pending-navigation")
                 .separate(Space::Sm)
                 .child(
-                    git_panel::icon_button_mirrored(
-                        &shell::icons::BACK,
-                        t("interruption.previous"),
-                        i == 0,
-                        None,
-                        crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
-                            if let Some(a) = &mut s.agent {
-                                a.step_request(prev.clone());
-                            }
-                        }),
-                    )
-                    .key("pending-prev"),
+                    IconButton::action(&shell::icons::BACK, t("interruption.previous"))
+                        .profile(IconButtonProfile::Toolbar)
+                        .mirror_in_rtl(true)
+                        .disabled(i == 0)
+                        .on_press_tx(crate::screen::action_tx(
+                            &scope,
+                            move |s: &mut State, _tx| {
+                                if let Some(a) = &mut s.agent {
+                                    a.step_request(prev.clone());
+                                }
+                            },
+                        ))
+                        .key("pending-prev")
+                        .build(),
                 )
                 .child(
                     form_controls::field_description(&format!("{} / {}", i + 1, ids.len()))
@@ -478,18 +482,20 @@ pub fn view(
                         .key("pending-position"),
                 )
                 .child(
-                    git_panel::icon_button_mirrored(
-                        &shell::icons::FORWARD,
-                        t("interruption.next"),
-                        i + 1 == ids.len(),
-                        None,
-                        crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
-                            if let Some(a) = &mut s.agent {
-                                a.step_request(next.clone());
-                            }
-                        }),
-                    )
-                    .key("pending-next"),
+                    IconButton::action(&shell::icons::FORWARD, t("interruption.next"))
+                        .profile(IconButtonProfile::Toolbar)
+                        .mirror_in_rtl(true)
+                        .disabled(i + 1 == ids.len())
+                        .on_press_tx(crate::screen::action_tx(
+                            &scope,
+                            move |s: &mut State, _tx| {
+                                if let Some(a) = &mut s.agent {
+                                    a.step_request(next.clone());
+                                }
+                            },
+                        ))
+                        .key("pending-next")
+                        .build(),
                 )
         });
         let parent_label = (!collapsed && is_descendant).then(|| {

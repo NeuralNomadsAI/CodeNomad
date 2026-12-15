@@ -19,7 +19,7 @@ use codenomad_client::missions::{
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, git_panel as theme,
+    Space, TextRole, catalogue, feedback,
     layout::{self, Layout},
     missions as mtheme,
 };
@@ -313,10 +313,9 @@ pub(super) fn task_body<S: 'static>(
             );
         }
         if all_history_open && history_unavailable {
-            body = body.child(theme::note(
-                t("missions.control.reader.unavailable"),
-                "alert",
-            ));
+            body = body.child(feedback::error_note(t(
+                "missions.control.reader.unavailable",
+            )));
         } else if let Some(view) = full_history_view
             && (full_history.is_none() || view.status == BodyStatus::Error)
         {
