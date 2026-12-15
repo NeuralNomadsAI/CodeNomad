@@ -16,7 +16,7 @@ use crate::{
     palettes::{normalize_hex, parse_rgb},
     tokens,
     window_control::CloseKind,
-    window_frame::{HeaderSurface, UtilityHeader, WindowFrame, centered_backdrop},
+    window_frame::{CenteredDialog, HeaderSurface, UtilityHeader, WindowFrame},
 };
 use rune::{Color, El, TextEdit, col, el, row, text};
 use rune_kit::Slider;
@@ -260,10 +260,12 @@ pub fn color_editor<S: 'static>(
         .child(hex_field)
         .children(channels)
         .elevation(crate::window_frame::WindowElevation::Overlay)
+        .build_for(dark);
+    CenteredDialog::dialog("palette-color-editor", dialog)
+        .backdrop_key("palette-color-editor-layer")
+        .click_outside(true)
+        .on_close_tx(move |s, _| close_modal(s))
         .build_for(dark)
-        .modal(true, close_modal)
-        .modal_click_outside(true);
-    centered_backdrop("palette-color-editor-layer", dialog)
 }
 
 pub fn name_editor<S: 'static>(
