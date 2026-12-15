@@ -355,7 +355,8 @@ pub fn session_worktree_bar<S: 'static>(
         let style = TextStyle::new(xs, t.number("font-weight-regular").px())
             .lh((xs * t.number("line-height-tight").px()).ceil());
         let path_style = style.clone().mono();
-        let total_options = props.entries.len() + 1;
+        let entry_count = props.entries.len();
+        let total_options = entry_count + 1;
         let on_create = Rc::new(on_create);
         let create_click = on_create.clone();
         let mut create_row = option_a11y(
