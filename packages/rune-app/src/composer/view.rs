@@ -986,7 +986,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
     } else {
         s.shell.width()
     };
-    let ticket = picker.gate.current();
+    let entries_scope = picker.entries_scope();
     let mut list = col().key("prompt-picker-items").full_width();
     let mut last_section: Option<&'static str> = None;
 
@@ -1007,15 +1007,17 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
         }
         let selected = index == picker.selected;
         let click_scope = scope.clone();
+        let click_entries = entries_scope.clone();
         let move_scope = scope.clone();
+        let move_entries = entries_scope.clone();
         let on_press = move |s: &mut State, tx: &mut Tx| {
-            if s.current_scope(&click_scope) && s.composer.picker.gate.accepts(&ticket) {
+            if s.current_scope(&click_scope) && s.composer.picker.same_entries(&click_entries) {
                 choose(s, tx, index, false, false);
                 tx.focus("composer", false);
             }
         };
         let on_pointer_move = move |s: &mut State, _, tx: &mut Tx| {
-            if !s.current_scope(&move_scope) || !s.composer.picker.activate(index, ticket) {
+            if !s.current_scope(&move_scope) || !s.composer.picker.activate(index, &move_entries) {
                 tx.live_only();
             }
         };

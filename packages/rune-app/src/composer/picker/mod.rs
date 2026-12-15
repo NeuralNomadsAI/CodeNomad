@@ -3,6 +3,8 @@ mod lookup;
 mod mentions;
 pub(super) use commands::{CommandOrigin, parts as command_parts};
 #[cfg(test)]
+mod scope_tests;
+#[cfg(test)]
 mod tests;
 
 use super::{
@@ -10,10 +12,7 @@ use super::{
     tokens::{Query, query},
 };
 use crate::{backend::Backend, platform::reads::Reads};
-use codenomad_client::{
-    prompt_catalogue::{Named, ProjectMatch},
-    scoped_op::{ScopeGate, ScopeTicket},
-};
+use codenomad_client::prompt_catalogue::{Named, ProjectMatch};
 use rune::{Key, KeyEvent, Tx, Waker, edit::TextEdit};
 use rune_theme_codenomad::composer::prompt_picker::{LIST_KEY, ManualScroll, ROW_HEADING_KEY};
 use std::{cell::Cell, ops::Range, rc::Rc, time::Duration};
@@ -52,7 +51,7 @@ pub struct Picker {
     reveal: Rc<Cell<Reveal>>,
     attachments_supported: bool,
     skip_initial_command_refresh: bool,
-    pub gate: ScopeGate<()>,
+    entries_scope: Rc<()>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -201,7 +200,7 @@ impl Picker {
     }
 
     pub fn reset(&mut self) {
-        self.gate.invalidate();
+        self.entries_scope = Rc::new(());
         self.current = None;
         self.completed = None;
         self.dismissed_mention = None;
@@ -336,7 +335,7 @@ impl Picker {
         let Some((token, text)) = &self.current else {
             return;
         };
-        self.gate.invalidate();
+        self.entries_scope = Rc::new(());
         self.entries.clear();
         if matches!(token, Query::Command(_)) {
             let builtins = super::slash_builtin::catalogue_items();
@@ -403,8 +402,16 @@ impl Picker {
         }
     }
 
-    pub fn activate(&mut self, index: usize, ticket: ScopeTicket<()>) -> bool {
-        if self.gate.accepts(&ticket) && index < self.entries.len() {
+    pub fn entries_scope(&self) -> Rc<()> {
+        Rc::clone(&self.entries_scope)
+    }
+
+    pub fn same_entries(&self, scope: &Rc<()>) -> bool {
+        Rc::ptr_eq(&self.entries_scope, scope)
+    }
+
+    pub fn activate(&mut self, index: usize, scope: &Rc<()>) -> bool {
+        if self.same_entries(scope) && index < self.entries.len() {
             self.selection_moved = true;
             if !matches!(self.reveal.get(), Reveal::Manual) {
                 self.reveal.set(Reveal::Idle);
