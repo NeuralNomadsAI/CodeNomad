@@ -216,9 +216,21 @@ fn quota_bars_announce_percentage() {
                         None,
                         Some(("Usage".into(), 64.25)),
                     ))
-                    .child(compact_quota_bar("Compact", 64.25, "64%"))
-                    .child(compact_quota_bar("Overflow", 140.0, "100%"))
-                    .child(compact_quota_bar("NaN", f64::NAN, "0%"))
+                    .child(
+                        col()
+                            .key("bar-compact")
+                            .child(compact_quota_bar("Compact", 64.25, "64%")),
+                    )
+                    .child(
+                        col()
+                            .key("bar-overflow")
+                            .child(compact_quota_bar("Overflow", 140.0, "100%")),
+                    )
+                    .child(
+                        col()
+                            .key("bar-nan")
+                            .child(compact_quota_bar("NaN", f64::NAN, "0%")),
+                    )
             })
         },
         (320.0, 200.0),

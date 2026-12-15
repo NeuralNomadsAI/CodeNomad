@@ -411,13 +411,17 @@ fn checkbox_table_preserves_aria_roles_and_checkbox_toggles_in_wide_and_stacked_
     for stacked in [false, true] {
         #[derive(Default)]
         struct State {
+            stacked: bool,
             checked: bool,
         }
         let mut rt = rune::Runtime::new(
-            State::default(),
-            move |s, cx| {
+            State {
+                stacked,
+                checked: false,
+            },
+            |s, cx| {
                 layout::render(cx, |_| {
-                    with_stacked(stacked, || {
+                    with_stacked(s.stacked, || {
                         checkbox_table_frame(
                             "Notification routing",
                             checkbox_table_header_with_info(
