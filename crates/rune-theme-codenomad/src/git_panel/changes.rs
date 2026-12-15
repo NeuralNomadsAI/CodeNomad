@@ -9,6 +9,14 @@ use crate::{
 use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
+pub fn file_listbox(label: impl Into<String>, multiselectable: bool) -> El {
+    let mut list = col().full_width().role("listbox").label(label);
+    if multiselectable {
+        list = list.multiselectable(true);
+    }
+    list
+}
+
 pub fn file_row(selected: bool) -> El {
     crate::list_row::selectable_row_shell(
         dark(),

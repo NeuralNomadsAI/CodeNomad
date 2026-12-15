@@ -292,15 +292,7 @@ pub(crate) fn inline_icon_trigger<S: 'static>(
     } else {
         t.color("text-primary")
     };
-    let mut cell = row()
-        .key(key)
-        .role("combobox")
-        .has_popup(HasPopup::Listbox)
-        .label(aria_label.clone())
-        .help(aria_label)
-        .expanded(open)
-        .disabled(disabled)
-        .focusable(!disabled)
+    let visual = row()
         .min_w(0.0)
         .h(height)
         .px(t.space(Space::Xs).px())
@@ -309,6 +301,20 @@ pub(crate) fn inline_icon_trigger<S: 'static>(
         .motion(Spring::NONE)
         .child(rune::icon(leading_icon, 13.0).color(ink).a11y_hidden())
         .child(disclosure::selector_chevron(open, 12.0).color(t.color("text-muted")));
+    let mut cell = wire_trigger_aria(
+        visual,
+        TriggerAria {
+            key: key.to_owned(),
+            label: &aria_label,
+            current: None,
+            controls: None,
+            open,
+            disabled,
+            disabled_reason: None,
+            help: Some(&aria_label),
+            description: None,
+        },
+    );
     if disabled {
         cell = cell.opacity(DISABLED_TRIGGER_OPACITY);
     } else {
