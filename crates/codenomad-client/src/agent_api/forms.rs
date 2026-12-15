@@ -54,12 +54,6 @@ impl Backend {
         forms(&session_raw, &self.session).ok()
     }
 
-    /// Runs the workspace-wide global forms/permissions scan and merges it onto `session_forms`.
-    pub async fn global_forms_snapshot(&self, session_forms: Vec<Form>) -> FormsSnapshot {
-        self.merge_global_forms(session_forms, GLOBAL_FORMS_BUDGET)
-            .await
-    }
-
     /// Runs ONLY the workspace-wide global forms/permissions scan without re-reading the active
     /// session's `/form` endpoint (used when session Forms are fetched on their own lane).
     pub async fn global_forms_only_snapshot(&self) -> FormsSnapshot {

@@ -152,7 +152,7 @@ async fn execute(
 ) -> Response {
     let is_current = |displays: &[Arc<AtomicBool>]| {
         app.native.current(endpoint)
-            && super::permission_mode::workspace_current(app, workspace)
+            && app.workspace_current(workspace)
             && displays.iter().all(|d| d.load(Relaxed))
     };
     let remaining = || deadline.saturating_duration_since(Instant::now());
@@ -250,7 +250,7 @@ async fn execute(
             if detached.is_cancelled()
                 || principal_cancel.is_cancelled()
                 || !app_rpc.native.current(&endpoint_rpc)
-                || !super::permission_mode::workspace_current(&app_rpc, &ws_rpc)
+                || !app_rpc.workspace_current(&ws_rpc)
                 || !displays_rpc.iter().all(|d| d.load(Relaxed))
                 || Instant::now() >= deadline
             {
@@ -504,7 +504,7 @@ async fn revalidate(
 ) -> Result<Value, ()> {
     let check_fast = || {
         app.native.current(endpoint)
-            && super::permission_mode::workspace_current(app, workspace)
+            && app.workspace_current(workspace)
             && displays.iter().all(|d| d.load(Relaxed))
     };
     if !check_fast() {

@@ -190,7 +190,7 @@ fn owning_workspaces(
 ) -> Vec<Workspace> {
     let mut targets = Vec::new();
     for workspace in seed {
-        if super::permission_mode::workspace_current(app, workspace)
+        if app.workspace_current(workspace)
             && !targets.iter().any(|existing: &Workspace| existing.id == workspace.id)
         {
             targets.push(workspace.clone());
@@ -203,7 +203,7 @@ fn owning_workspaces(
     let open = app.inner.lock().unwrap().workspaces.clone();
     for peer in open {
         if targets.iter().any(|existing| existing.id == peer.id)
-            || !super::permission_mode::workspace_current(app, &peer)
+            || !app.workspace_current(&peer)
         {
             continue;
         }
@@ -397,7 +397,7 @@ fn invalidate_fallbacks(
     previous: Vec<Workspace>,
 ) {
     for workspace in previous {
-        if !app.native.current(endpoint) || !super::permission_mode::workspace_current(app, &workspace) {
+        if !app.native.current(endpoint) || !app.workspace_current(&workspace) {
             continue;
         }
         let mut change = json!({"type":"permission.receiptsChanged","instanceId":workspace.id,"sessionId":session});
@@ -634,7 +634,7 @@ pub async fn list(
     };
     let live = || {
         app.native.current(&endpoint)
-            && super::permission_mode::workspace_current(&app, &open)
+            && app.workspace_current(&open)
             && same_file::Handle::from_path(&open.path).is_ok_and(|path| path == physical)
     };
     if !live()

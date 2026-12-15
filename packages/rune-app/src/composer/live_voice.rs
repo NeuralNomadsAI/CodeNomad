@@ -676,14 +676,7 @@ fn start_live_inner(
             });
         if use_desktop {
             let b = backend.clone();
-            let conv_engine = match engine {
-                LiveVoiceEngine::GeminiLive => {
-                    codenomad_client::speech::VoiceConversationEngine::GeminiLive
-                }
-                LiveVoiceEngine::OpenAiRealtime => {
-                    codenomad_client::speech::VoiceConversationEngine::OpenAiRealtime
-                }
-            };
+            let conv_engine = engine.as_conversation();
             platform::spawn(async move {
                 let _ = save_live_voice_consent(&b, conv_engine).await;
             });

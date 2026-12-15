@@ -4,7 +4,6 @@ mod paged;
 mod watcher;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
@@ -170,18 +169,6 @@ fn run_proof_hook(workspace_id: uuid::Uuid, directory: &str) {
     }
     #[cfg(not(test))]
     let _ = (workspace_id, directory);
-}
-
-async fn workspace_closed_guard(app: Shared, id: String, ws_id: uuid::Uuid, ws_path: PathBuf) {
-    loop {
-        let notified = app.workspace_closed.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if !app.workspace(&id).is_ok_and(|current| current.id == ws_id && current.path == ws_path) {
-            return;
-        }
-        notified.await;
-    }
 }
 
 #[derive(Clone)]
@@ -413,7 +400,7 @@ pub(super) async fn handle_active_sessions(
     let placement_deadline = deadlines.placement;
     let proof_budget = ProofReadBudget::ending_at(total_deadline);
 
-    let ws_closed = || workspace_closed_guard(app.clone(), id.clone(), workspace.id, workspace.path.clone());
+    let ws_closed = || app.wait_workspace_closed(&workspace);
 
     // 1. Read upstream response within the shared end-to-end filter deadline.
     let mut native: Value = tokio::select! {
@@ -1235,8 +1222,7 @@ pub(super) async fn handle_active_sessions(
         })
     };
 
-    let base_abort =
-        super::stream_abort(app.clone(), id.clone(), workspace.clone(), endpoint.clone(), principal.0.clone());
+    let base_abort = super::stream_abort(app.clone(), workspace.clone(), endpoint.clone(), principal.0.clone());
     let write_abort: crate::shared::AbortFuture = if final_proofs.is_empty() {
         base_abort
     } else {

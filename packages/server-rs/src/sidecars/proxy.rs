@@ -354,7 +354,7 @@ async fn body(method: &Method, headers: &HeaderMap, body: Body) -> Result<Option
     }
     Ok(match fastify::body(headers, &bytes).map_err(IntoResponse::into_response)? {
         Some(fastify::Body::Json(value)) if truthy(&value) => {
-            let text = crate::missions::activity::ojson::parse(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes))
+            let text = super::ojson::parse(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes))
                 .map(|v| v.stringify())
                 .unwrap_or_default();
             Some((text.into_bytes(), "application/json"))

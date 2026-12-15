@@ -20,7 +20,7 @@ use super::guards::{
     is_hop_by_hop_connection_token, is_instruction_entry, is_workspace_location_mutation, parse_location_context,
     safe_route_with_segments, schedule_input, valid_mcp_route_segment, valid_segment,
 };
-use super::{active_sessions, shells, wait_workspace_closed};
+use super::{active_sessions, shells};
 use crate::opencode::{
     Endpoint, PROXY_IDLE, admission as native_admission, controls, pre_dispatch_unavailable, prompt,
     proof_read::ProofReadBudget, proxy_body, upstream_error,
@@ -148,7 +148,7 @@ pub(super) async fn parse_and_acquire(
         tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-            _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
             _ = proxy_body::read(body, body_limit, declared) => {}
         }
         principal.live()?;
@@ -164,7 +164,7 @@ pub(super) async fn parse_and_acquire(
         let bytes = tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-            _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
             res = proxy_body::read(pending_body.take().ok_or_else(|| upstream_error())?, body_limit, declared) => {
                 res?
             }
@@ -222,7 +222,7 @@ pub(super) async fn parse_and_acquire(
                 Err(crate::auth_types::unauthorized())
             };
         }
-        _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
         acquired = app.native.acquire(deadline) => match acquired {
             Ok(endpoint) => endpoint,
             Err(ref refusal @ native_admission::Refusal::Unsupported { ref actual, reason }) => {
@@ -261,7 +261,7 @@ pub(super) async fn parse_and_acquire(
         _ = app.native.wait_retired(&endpoint) => {
             return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
         }
-        _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
         _ = tokio::time::timeout_at(deadline, crate::extensions::lifecycle::prepare(app, &endpoint)) => {}
     }
     if crate::fs_util::paths::canonicalize(&opened).ok().as_ref() != Some(&workspace.path) {

@@ -3,10 +3,9 @@ mod observed;
 pub(super) mod routes;
 mod rules;
 pub(crate) use observed::{RefreshQueue, observe_fork};
-pub(crate) use routes::workspace_current;
 
 use crate::{
-    App, Error, Workspace, error,
+    App, Error, error,
     opencode::{self, Endpoint, proof_read, proof_read::ProofReadBudget},
     settings::Settings,
 };
@@ -408,35 +407,6 @@ async fn refresh_block(
     let intent = recorded(session, known, Some(&replacement), fork);
     target.replace(&original, &updated, || remember(&app.settings, key, prior, Some(intent.clone()))).await?;
     remember(&app.settings, key, Some(&intent), Some(recorded(session, &replacement, None, fork)))
-}
-
-pub(crate) async fn refresh_coordinator(
-    app: &App,
-    workspace: &Workspace,
-    endpoint: &Arc<Endpoint>,
-    coordinator: &Value,
-) -> Result<(), Error> {
-    let id = coordinator["id"].as_str().ok_or_else(unavailable)?;
-    let dir = directory(coordinator).ok_or_else(unavailable)?;
-    let authority = || {
-        current(app, endpoint)
-            && workspace_current(app, workspace)
-            && crate::fs_util::paths::canonicalize(dir).as_ref().ok() == Some(&workspace.path)
-    };
-    let latest = opencode::session_record_at(app, endpoint, id).await?;
-    if !authority()
-        || latest["projectID"] != coordinator["projectID"]
-        || latest["location"] != coordinator["location"]
-        || !latest["parentID"].is_null()
-        || latest["time"]["created"] != coordinator["time"]["created"]
-    {
-        return Err(conflict());
-    }
-    refresh_before_send(app, endpoint, &latest, authority).await?;
-    if !authority() {
-        return Err(conflict());
-    }
-    Ok(())
 }
 
 async fn mode(target: &Target<'_>, requested: Option<routes::Mode>) -> Result<routes::Mode, Error> {

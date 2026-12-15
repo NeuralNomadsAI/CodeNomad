@@ -53,17 +53,6 @@ fn shell_id_from_route(route: &str) -> Option<&str> {
     valid_segment(id).then_some(id)
 }
 
-async fn wait_workspace_closed(app: &Shared, workspace: &Workspace) {
-    loop {
-        let notified = app.workspace_closed.notified();
-        if !app.inner.lock().unwrap().workspaces.iter().any(|cur| cur.id == workspace.id && cur.path == workspace.path)
-        {
-            return;
-        }
-        notified.await;
-    }
-}
-
 async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, Error> {
     use futures_util::StreamExt;
     let mut stream = response.bytes_stream();
@@ -117,7 +106,7 @@ async fn owned_shell_directory(
                         biased;
                         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+                        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                         res = session_record_at(app, endpoint, session_id) => res?,
                     };
                     let dir = if session["location"].get("workspaceID").is_some() {
@@ -151,7 +140,7 @@ async fn owned_shell_directory(
                 biased;
                 _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                 res = crate::worktrees::owns(app, workspace, &directory) => res,
             };
             if let Some(c) = cache.as_deref_mut() {
@@ -181,7 +170,7 @@ async fn fetch_background_shell_ids(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         res = app.native.client
             .get(url)
             .basic_auth("opencode", Some(&endpoint.password))
@@ -230,7 +219,7 @@ async fn fetch_native_shells(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         res = app.native.client
             .get(url)
             .basic_auth("opencode", Some(&endpoint.password))
@@ -281,7 +270,7 @@ pub(crate) async fn workspace_inventory(
     let owned_dir = tokio::select! {
         biased;
         _ = principal.0.cancelled() => return no_store(crate::auth_types::unauthorized().into_response()),
-        _ = wait_workspace_closed(&app, &workspace) => return no_store_error(Status::NOT_FOUND, "Workspace not found"),
+        _ = app.wait_workspace_closed(&workspace) => return no_store_error(Status::NOT_FOUND, "Workspace not found"),
         res = crate::worktrees::owns(&app, &workspace, &directory) => res,
     };
     if !owned_dir {
@@ -291,7 +280,7 @@ pub(crate) async fn workspace_inventory(
     let endpoint = tokio::select! {
         biased;
         _ = principal.0.cancelled() => return no_store(crate::auth_types::unauthorized().into_response()),
-        _ = wait_workspace_closed(&app, &workspace) => return no_store_error(Status::NOT_FOUND, "Workspace not found"),
+        _ = app.wait_workspace_closed(&workspace) => return no_store_error(Status::NOT_FOUND, "Workspace not found"),
         res = app.native.acquire(deadline) => match res {
             Ok(endpoint) => endpoint,
             Err(_) => return no_store_error(Status::SERVICE_UNAVAILABLE, "OpenCode is unavailable"),
@@ -368,7 +357,7 @@ pub(super) async fn handle(
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-            _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
             res = crate::worktrees::owns(app, workspace, dir) => res,
         };
         if !owned {
@@ -380,7 +369,7 @@ pub(super) async fn handle(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         res = crate::worktrees::owns(app, workspace, directory) => res,
     };
     if !owned_dir {
@@ -395,7 +384,7 @@ pub(super) async fn handle(
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-            _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
             res = app.native.client
                 .get(url)
                 .basic_auth("opencode", Some(&endpoint.password))
@@ -424,7 +413,7 @@ pub(super) async fn handle(
                             biased;
                             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                            _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+                            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                             res = crate::worktrees::owns(app, workspace, cwd) => res,
                         };
                         owned_dirs.insert(cwd.to_owned(), owned);
@@ -457,7 +446,7 @@ pub(super) async fn handle(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         res = app.native.client
             .get(inspect_url)
             .basic_auth("opencode", Some(&endpoint.password))
@@ -551,7 +540,7 @@ pub(super) async fn handle(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         res = upstream.send() => res.map_err(|_| upstream_error())?,
     };
     let status = response.status();

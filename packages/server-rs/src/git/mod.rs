@@ -491,7 +491,7 @@ pub async fn init(
     .await
     .map_err(|_| mismatch())?
     .map_err(|_| mismatch())?;
-    if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+    if !app.workspace_current(&w) {
         return Err(crate::not_found());
     }
     if !app.native.current(&endpoint) {
@@ -503,7 +503,7 @@ pub async fn init(
     tokio::spawn(async move {
         let _admitted = _admitted;
         let _init_guard = _init_guard;
-        if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+        if !app.workspace_current(&w) {
             return Err(crate::not_found());
         }
         if !app.native.current(&endpoint) {

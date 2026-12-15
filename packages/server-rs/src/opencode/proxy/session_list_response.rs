@@ -11,7 +11,7 @@ use serde_json::{Value, json, value::RawValue};
 
 use super::{MAX_SESSION_LIST_BYTES, SessionListContinuation, SessionListFilter, continuations, foreign};
 use crate::opencode::{
-    Endpoint, PROXY_IDLE, proxy::wait_workspace_closed, read_bytes, scope::decode_cursor_token, upstream_error,
+    Endpoint, PROXY_IDLE, read_bytes, scope::decode_cursor_token, upstream_error,
 };
 use crate::worktrees::SessionListBatchError;
 use crate::{Error, Shared, Workspace, not_found};
@@ -106,7 +106,7 @@ pub(in crate::opencode::proxy) async fn read_filtered_session_list(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         res = tokio::time::timeout(PROXY_IDLE, read_bytes(response, MAX_SESSION_LIST_BYTES)) => res,
     };
     let Ok(Ok(body)) = body_res else {
@@ -192,7 +192,7 @@ pub(in crate::opencode::proxy) async fn read_filtered_session_list(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         res = crate::worktrees::verify_session_list_batch(app, workspace, &filter.project_id, &unique_dirs) => res,
     };
     let ownership = match ownership {

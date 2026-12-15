@@ -185,7 +185,7 @@ impl Scope<'_> {
     fn current(&self) -> bool {
         self.root.load(Relaxed)
             && self.app.native.current(&self.endpoint)
-            && super::permission_mode::workspace_current(self.app, &self.workspace)
+            && self.app.workspace_current(&self.workspace)
     }
     fn remaining(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
