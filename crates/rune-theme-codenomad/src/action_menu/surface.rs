@@ -1,20 +1,9 @@
 //! Shared menu surface, item rows, and item icons for [`super`].
 //!
 //! Surface chrome, elevation, anchoring, and Escape dismissal reuse [`crate::shell::popover`] and
-//! `rune_kit::headless` (`Listbox::as_menu`, `MenuItem`, `escape_dismiss_tx`).
-//!
-//! Verified `rune-kit` (`51bc5b5`) gaps preventing full styled `rune_kit::Menu` drop-in:
-//! - `rune-headless/src/listbox.rs:139-142` and `overlays/menu/item.rs:458`: `MenuItem::disabled(true)`
-//!   unconditionally sets `focusable(false)` with no opt-in focusable `aria-disabled` mode so
-//!   disabled items with explanatory tooltips/`aria-describedby` stay keyboard-reachable.
-//! - `overlays/menu/item.rs:468-489`: `MenuItem::description` always renders a visible second line
-//!   instead of accessibility/tooltip-only descriptions (`aria-describedby` + `help`).
-//! - `overlays/menu/item.rs:459-461`: `rune_kit::MenuItem` exposes only `.checked(bool)`
-//!   (`menuitemcheckbox`) and omits `.radio(bool)` (`menuitemradio`, present in `headless::MenuItem`).
-//! - `overlays/menu/mod.rs:490-516, 640-648, 720-758`: `rune_kit::Menu` fixes `{key}-menu` /
-//!   `{key}-trigger` keys, omits container `focusable(true).tab_index(-1)` for pointer-opened arrow
-//!   admission, and lacks non-modal touch `element_at_in(&anchor)` trigger-toggle dismissal and
-//!   deferred post-focus-return callback delivery.
+//! `rune_kit::headless` (`Listbox::as_menu`, `MenuItem`, `escape_dismiss_tx`), keeping container
+//! `focusable(true).tab_index(-1)` for pointer-opened arrow admission, non-modal touch
+//! anchor-click dismissal, and deferred post-focus-return callback delivery.
 use super::Item;
 use crate::layout::Layout;
 use crate::shell::popover::{

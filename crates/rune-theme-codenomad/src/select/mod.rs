@@ -13,20 +13,6 @@
 //!   `focus_group()` keyboard navigation (`Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown`,
 //!   type-ahead, `Enter`/`Space` activation, plus optional closed arrow stepping via
 //!   `rune_kit::headless::step_select_option`).
-//!
-//! Verified `rune-kit` (`51bc5b5`) gaps bridged by this module:
-//! - `rune_kit::Select` (`rune-kit-core/src/overlays/select.rs:47-92, 432-503, 536-632`) only
-//!   supports `ControlSize` trigger heights, static chevron swapping (no rotating
-//!   `disclosure::selector_chevron`), hardcoded `368.0` max menu width, `k.popup_row_metrics()`
-//!   row height with `mt(2.0)` gaps, no 1px `border-base` overlay border, no `centered` /
-//!   `trigger_font` / `show_check(false)` / `description`, and no
-//!   `disabled_reason` (focusable-but-inert `aria-disabled` trigger).
-//! - `rune_kit::headless::Select` (`rune-headless/src/select.rs:426-499, 580-636`) derives fixed
-//!   `{key}-trigger`/`{key}-content`/`rows` keys without per-instance or per-option key overrides,
-//!   omits `selected_index` / `on_choose_index` and `tx.key_repeat()` gating on `step_closed`,
-//!   does not call `.press_on_return()` on triggers, and does not mark the selected/first enabled
-//!   option `.autofocus()` (under `Cx::web_focus()`, `modal_focus.rs:348-358` otherwise focuses
-//!   the listbox container itself rather than the selected option).
 
 mod combobox;
 mod keyboard;
