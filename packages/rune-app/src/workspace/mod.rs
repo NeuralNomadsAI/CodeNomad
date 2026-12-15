@@ -27,8 +27,6 @@ pub(crate) use state::active_workspace;
 pub(crate) use state::bound;
 pub(crate) use state::busy;
 pub(crate) use state::contains_project;
-#[cfg(test)]
-pub(crate) use state::conversation_stream_clients;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use state::evict_for_probe;
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,14 +55,13 @@ pub(crate) use state::{
     catalogue_refresh_in_flight, check_restored_draft_sessions, clear_failed_background_restore,
     clear_temporary_mark, close, close_after_keep, close_ordinary, confirm_unconfirmed, connected,
     conversation_stream_clients_for, detach_dead_temporary, detach_stopped_temporary,
-    draft_changed, file_draft_status, file_wrap, files_tab, finish_discarded, finish_saved_command,
+    draft_changed, file_draft_status, file_wrap, finish_discarded, finish_saved_command,
     has_conversation_stream_for, has_saved_command, has_tab_key, has_temporary_tabs,
     has_unconfirmed, hidden_temporary_recent_folders, input_ready, local_temporary_recent_folder,
     matches_saved_command, new_tab, note_restored_draft_sessions_present, note_session_deleted,
-    note_unconfirmed, open_tab_for_folder, open_tab_for_workspace,
-    open_tab_for_workspace_or_unbound_folder, opened, panel_width, pasted_draft_admissible,
-    pending_prompt_ids, poll, poll_file_drafts, prepare_open, prompt_post_pending,
-    prompt_receipts_full, reconcile_saved_shells, reconcile_temporary_folders,
+    note_unconfirmed, open_tab_for_folder, open_tab_for_workspace_or_unbound_folder, opened,
+    panel_width, pasted_draft_admissible, pending_prompt_ids, poll, poll_file_drafts, prepare_open,
+    prompt_post_pending, prompt_receipts_full, reconcile_saved_shells, reconcile_temporary_folders,
     recover_missing_session_draft, release_prompt, remove_cleaned_session, remove_closed_recent,
     rename_folder, rename_tab, renew_connection, restore_files_mode, restore_stashed, resume,
     resume_restored_draft_checks, retry, schedule_blank_cleanup, schedule_catalogue,
@@ -97,6 +94,8 @@ pub(crate) use state::{
     right_panel_tab, set_detached_online, set_right_panel_tab, stop_unlisted_detached,
     suspend_missions,
 };
+#[cfg(test)]
+pub(crate) use state::{conversation_stream_clients, files_tab, open_tab_for_workspace};
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
 

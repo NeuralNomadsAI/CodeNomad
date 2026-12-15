@@ -718,6 +718,7 @@ impl Binding {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn hold_placement(s: &mut State, hold: PlacementHold) {
     if let Some(owner) = &s.git.owner {
         s.git

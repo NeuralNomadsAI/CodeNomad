@@ -35,8 +35,6 @@ pub use disclosure::{
     disclosure, disclosure_with_badges, disclosure_with_meta, profile_entry_row, profile_tag,
 };
 pub use language_picker::{build_language_picker, build_language_picker_in};
-#[cfg(target_os = "windows")]
-use navigation::header_icon_button;
 pub use navigation::{compact_bar, compact_bar_in, nav};
 pub use picker::{SettingsPicker, SettingsSelect};
 pub use providers::{

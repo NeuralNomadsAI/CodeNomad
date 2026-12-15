@@ -29,7 +29,12 @@ pub fn bar<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let button = |icon: &'static Icon, label: &str, action: fn(&mut S, &mut Tx)| {
-        super::header_icon_button(icon, label, label, false, action)
+        crate::icon_button::IconButton::action(icon, label)
+            .help(label)
+            .control_size(rune_kit::ControlSize::Small)
+            .activate_on_space(false)
+            .on_press_tx(action)
+            .build()
     };
     Some(
         WindowTitlebar::from_insets(insets)
