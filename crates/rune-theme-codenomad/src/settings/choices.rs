@@ -44,15 +44,15 @@ pub fn preset_buttons<S: 'static>(
     let subtitle_size = t.number("font-size-xs").px();
     let subtitle_font = rune::TextStyle::new(subtitle_size, t.number("font-weight-regular").px())
         .lh(subtitle_size * t.number("line-height-normal").px());
-    let count = options.len();
-    col()
-        .key("transcript-presets")
-        .role("radiogroup")
-        .label(label)
-        .full_width()
-        .equal_columns(columns.max(1))
-        .separate(Space::Sm)
-        .children(options.iter().enumerate().map(|(index, &option)| {
+    crate::selection_controls::RadioGroup::new("transcript-presets", label)
+        .roving(false)
+        .container(
+            col()
+                .full_width()
+                .equal_columns(columns.max(1))
+                .separate(Space::Sm),
+        )
+        .items(options.iter().enumerate().map(|(index, &option)| {
             let (option, subtitle) = option;
             let active = selected == Some(index);
             let choose = choose.clone();
@@ -112,10 +112,9 @@ pub fn preset_buttons<S: 'static>(
                 .key(key)
                 .description(desc)
                 .disabled(disabled)
-                .position(index + 1, count)
                 .on_select(move |s: &mut S| choose(s, index))
-                .build()
         }))
+        .build()
 }
 
 pub fn segments<S: 'static>(

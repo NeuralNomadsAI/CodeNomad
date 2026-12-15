@@ -38,31 +38,25 @@ pub(crate) fn unchecked_border(dark: bool, color: &dyn Fn(&str) -> Color) -> Col
     )
 }
 
-/// Default square checkbox indicator using `kit.metrics.checkbox` and `kit.radius.sm` (square).
+/// Default square checkbox indicator driven by `kit.metrics.checkbox` ([`rune_kit::CheckboxColors`]).
 pub fn checkbox_indicator(checked: bool, indeterminate: bool, disabled: bool) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
     let on = checked || indeterminate;
-    let checked_colors = k
+    let cb = k
         .metrics
         .checkbox
         .unwrap_or_else(|| rune_kit::CheckboxColors::kit(&k));
     let (fill, border, mark) = if on {
-        (
-            checked_colors.fill,
-            checked_colors.border,
-            checked_colors.mark,
-        )
+        (cb.fill, cb.border, cb.mark)
     } else {
         (
-            checked_colors
-                .unchecked_fill
+            cb.unchecked_fill
                 .unwrap_or_else(|| t.color("surface-field")),
-            checked_colors
-                .unchecked_border
+            cb.unchecked_border
                 .unwrap_or_else(|| unchecked_border(dark, &|key| t.color(key))),
-            checked_colors.mark,
+            cb.mark,
         )
     };
     let glyph = if indeterminate {
@@ -70,14 +64,12 @@ pub fn checkbox_indicator(checked: bool, indeterminate: bool, disabled: bool) ->
     } else {
         k.glyph.check
     };
-    let indicator = el()
+    let mut indicator = el()
         .key("indicator")
-        .size(INDICATOR_SIZE, INDICATOR_SIZE)
+        .size(cb.size, cb.size)
         .center()
-        .radius(k.radius.sm)
+        .radius(cb.radius)
         .fill(fill)
-        .border(1.0, border)
-        .border_layout()
         .motion(Spring::NONE)
         .child(
             icon(glyph, 10.0)
@@ -86,43 +78,66 @@ pub fn checkbox_indicator(checked: bool, indeterminate: bool, disabled: bool) ->
                 .opacity(if on { 1.0 } else { 0.0 }),
         )
         .a11y_hidden();
+    if cb.border_width > 0.0 {
+        indicator = indicator.border(cb.border_width, border).border_layout();
+    }
     k.disabled_dim(indicator, disabled)
 }
 
-/// Default circular radio indicator (`16×16` ring, `8×8` dot).
+/// Resolved flat [`rune_kit::RadioLook`] for CodeNomad (`16×16` ring, `8×8` inner dot, 1px rim).
+pub(crate) fn radio_look(dark: bool, k: &rune_kit::Kit) -> rune_kit::RadioLook {
+    k.metrics.radio_look.unwrap_or_else(|| {
+        let t = tokens(dark);
+        let accent = t.color("accent-primary");
+        rune_kit::RadioLook {
+            size: INDICATOR_SIZE,
+            dot_size: INDICATOR_SIZE * 0.5,
+            border_width: 1.0,
+            unchecked_fill: Some(t.color("surface-field")),
+            unchecked_border: Some(unchecked_border(dark, &|key| t.color(key))),
+            checked_fill: Some(accent),
+            checked_border: Some(accent),
+            dot_fill: Some(k.c.knob_on),
+            ..rune_kit::RadioLook::flat(k)
+        }
+    })
+}
+
+/// Default circular radio indicator driven by [`rune_kit::RadioLook`] (`16×16` ring, `8×8` dot).
 pub fn radio_indicator(selected: bool, disabled: bool) -> El {
     let dark = layout::dark();
-    let t = tokens(dark);
     let k = kit(dark);
-    let accent = t.color("accent-primary");
-    let (fill, border, mark) = if selected {
-        (accent, accent, k.c.knob_on)
+    let look = radio_look(dark, &k);
+    let (fill, border) = if selected {
+        (
+            look.checked_fill.unwrap_or(k.c.bg_accent),
+            look.checked_border.unwrap_or(k.c.border_strong),
+        )
     } else {
         (
-            t.color("surface-field"),
-            unchecked_border(dark, &|key| t.color(key)),
-            k.c.knob_on,
+            look.unchecked_fill.unwrap_or(k.c.surface_base),
+            look.unchecked_border.unwrap_or(k.c.border_strong),
         )
     };
-    let outer_radius = INDICATOR_SIZE * 0.5;
-    let dot_size = INDICATOR_SIZE * 0.5;
-    let indicator = el()
+    let mark = look.dot_fill.unwrap_or(k.c.knob_on);
+    let mut indicator = el()
         .key("indicator")
-        .size(INDICATOR_SIZE, INDICATOR_SIZE)
+        .size(look.size, look.size)
         .center()
-        .radius(outer_radius)
+        .radius(look.size * 0.5)
         .fill(fill)
-        .border(1.0, border)
-        .border_layout()
         .motion(Spring::NONE)
         .child(
             el().key("mark")
-                .size(dot_size, dot_size)
-                .radius(dot_size * 0.5)
+                .size(look.dot_size, look.dot_size)
+                .radius(look.dot_size * 0.5)
                 .fill(mark)
                 .opacity(if selected { 1.0 } else { 0.0 }),
         )
         .a11y_hidden();
+    if look.border_width > 0.0 {
+        indicator = indicator.border(look.border_width, border).border_layout();
+    }
     k.disabled_dim(indicator, disabled)
 }
 

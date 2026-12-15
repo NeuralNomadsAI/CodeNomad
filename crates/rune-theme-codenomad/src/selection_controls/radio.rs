@@ -7,8 +7,8 @@ use crate::{
 use rune::{Cursor, El, Orientation, Tx, col, row, text};
 use rune_kit::{Acts, headless};
 
-/// Wire an option card (e.g. interruption Form radio card) onto `headless::RadioItem` with
-/// Space + Enter activation and focus retention on pointer press.
+/// Wire an option card (e.g. interruption Form radio card) onto [`Radio::custom`] with
+/// Space + Enter activation, focus retention on pointer press, and reduced-tab-order opt-in.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wire_radio_card<S: 'static>(
     visual: El,
@@ -21,27 +21,18 @@ pub(crate) fn wire_radio_card<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let focus_key = key.clone();
-    let mut item = headless::RadioItem::new(key.clone(), label)
-        .checked(selected)
+    let mut item = Radio::custom(key.clone(), label, selected, visual)
+        .key(key)
         .disabled(disabled)
-        .visual(visual.key(key));
-    if let Some(desc) = description {
-        item = item.description(desc);
-    }
-    if !disabled {
-        item = item.on_select_tx(move |s: &mut S, tx: &mut Tx| {
+        .position(position.0, position.1)
+        .on_select_tx(move |s: &mut S, tx: &mut Tx| {
             tx.focus(focus_key.clone(), tx.focus_visible());
             press(s);
         });
+    if let Some(desc) = description {
+        item = item.description(desc);
     }
-    item.build()
-        .tab_always(true)
-        .position_in_set(position.0, position.1)
-        .cursor(if disabled {
-            Cursor::Default
-        } else {
-            Cursor::Pointer
-        })
+    item.build().tab_always(true)
 }
 
 enum RadioVisual {
@@ -256,22 +247,39 @@ impl Radio {
     }
 }
 
-/// Unified kit-backed radio group (`role="radiogroup"`, roving arrow + Home/End + Space/Enter).
+/// Unified kit-backed radio group (`role="radiogroup"`, roving arrow + Home/End + Space/Enter,
+/// or explicit-commit list/grid mode via [`Self::roving`]`(false)`).
 pub struct RadioGroup {
     inner: headless::RadioGroup,
+    key: String,
+    label: String,
+    description: Option<String>,
     horizontal: bool,
+    roving: bool,
     disabled: bool,
+    required: Option<bool>,
+    invalid: Option<bool>,
     items: Vec<Radio>,
+    raw_children: Vec<El>,
     custom_container: Option<El>,
 }
 
 impl RadioGroup {
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        let key = key.into();
+        let label = label.into();
         Self {
-            inner: headless::RadioGroup::new(key).label(label),
+            inner: headless::RadioGroup::new(key.clone()).label(label.clone()),
+            key,
+            label,
+            description: None,
             horizontal: false,
+            roving: true,
             disabled: false,
+            required: None,
+            invalid: None,
             items: Vec::new(),
+            raw_children: Vec::new(),
             custom_container: None,
         }
     }
@@ -282,8 +290,17 @@ impl RadioGroup {
         self
     }
 
+    /// Toggle roving focus (`focus_group()`). Set `false` for explicit-commit radio grids or
+    /// radio lists whose rows contain sibling action buttons (e.g. Delete/Remove).
+    pub fn roving(mut self, enabled: bool) -> Self {
+        self.roving = enabled;
+        self
+    }
+
     pub fn description(mut self, desc: impl Into<String>) -> Self {
-        self.inner = self.inner.description(desc);
+        let desc = desc.into();
+        self.inner = self.inner.description(desc.clone());
+        self.description = Some(desc);
         self
     }
 
@@ -292,7 +309,17 @@ impl RadioGroup {
         self
     }
 
-    pub(crate) fn container(mut self, container: El) -> Self {
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = Some(required);
+        self
+    }
+
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = Some(invalid);
+        self
+    }
+
+    pub fn container(mut self, container: El) -> Self {
         self.custom_container = Some(container);
         self
     }
@@ -304,6 +331,12 @@ impl RadioGroup {
 
     pub fn items(mut self, items: impl IntoIterator<Item = Radio>) -> Self {
         self.items.extend(items);
+        self
+    }
+
+    /// Append pre-built child rows or option cards inside the group container.
+    pub fn children(mut self, children: impl IntoIterator<Item = El>) -> Self {
+        self.raw_children.extend(children);
         self
     }
 
@@ -323,17 +356,58 @@ impl RadioGroup {
     pub fn build(self) -> El {
         let t = tokens(layout::dark());
         let disabled = self.disabled;
-        let container = self.custom_container.unwrap_or_else(|| {
+        let mut container = self.custom_container.unwrap_or_else(|| {
             if self.horizontal {
                 row().flex_wrap().center_y().gap(t.space(Space::Sm).px())
             } else {
                 col().gap(t.space(Space::Xs).px())
             }
         });
-        self.inner
-            .disabled(disabled)
-            .items(self.items.into_iter().map(|i| i.into_headless(disabled)))
-            .container(container)
-            .build()
+        if !self.raw_children.is_empty() {
+            container = container.children(self.raw_children);
+        }
+        let mut out = if self.roving {
+            self.inner
+                .disabled(disabled)
+                .items(self.items.into_iter().map(|i| i.into_headless(disabled)))
+                .container(container)
+                .build()
+        } else {
+            let mut root = container;
+            if root.key_ref().is_none() && !self.key.is_empty() {
+                root = root.key(self.key);
+            }
+            root = root.role("radiogroup");
+            if disabled {
+                root = root.disabled(true);
+            }
+            if self.horizontal {
+                root = root.orientation(Orientation::Horizontal);
+            }
+            if !self.label.trim().is_empty() {
+                root = root.label(self.label);
+            }
+            if let Some(desc) = self.description {
+                root = root.description(desc);
+            }
+            let count = self.items.len();
+            if count > 0 {
+                root = root.children(self.items.into_iter().enumerate().map(|(index, item)| {
+                    let mut item = if disabled { item.disabled(true) } else { item };
+                    if item.position.is_none() {
+                        item = item.position(index + 1, count);
+                    }
+                    item.build()
+                }));
+            }
+            root
+        };
+        if let Some(required) = self.required {
+            out = out.required(required);
+        }
+        if let Some(invalid) = self.invalid {
+            out = out.invalid(invalid);
+        }
+        out
     }
 }

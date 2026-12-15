@@ -320,16 +320,11 @@ impl DataProfiles {
             }
         };
 
-        let mut rows = col()
-            .key("data-profiles-list")
-            .role("radiogroup")
-            .label(t("settings.appearance.startup.profiles.nextLaunch"))
-            .full_width()
-            .separate(Space::Xxs);
+        let mut profile_rows = Vec::with_capacity(listing.profiles.len() + 1);
 
         let cur_name = listing.current.name.clone();
         let cur_wake = wake.clone();
-        rows = rows.child(chrome::profile_entry_row::<S>(
+        profile_rows.push(chrome::profile_entry_row::<S>(
             "data-profile-current".into(),
             &current_label,
             &details(
@@ -386,7 +381,7 @@ impl DataProfiles {
                 row_details.push_str(" · ");
                 row_details.push_str(t(key));
             }
-            rows = rows.child(chrome::profile_entry_row::<S>(
+            profile_rows.push(chrome::profile_entry_row::<S>(
                 format!("data-profile-{}", other.id),
                 &other_label,
                 &row_details,
@@ -397,6 +392,15 @@ impl DataProfiles {
                 delete_action,
             ));
         }
+
+        let rows = rune_theme_codenomad::selection_controls::RadioGroup::new(
+            "data-profiles-list",
+            t("settings.appearance.startup.profiles.nextLaunch"),
+        )
+        .roving(false)
+        .container(col().full_width().separate(Space::Xxs))
+        .children(profile_rows)
+        .build();
 
         let mut body = col().full_width().separate(Space::Sm).child(rows);
 

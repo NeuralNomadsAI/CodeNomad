@@ -401,3 +401,88 @@ fn reduced_tab_order_reaches_radios_clear_and_checkboxes_with_full_keyboard_acce
     );
     assert_eq!(focused(&mut rt2).as_deref(), Some("opt-b"));
 }
+
+#[test]
+fn radio_group_and_checkbox_option_forward_invalid_description_and_space_toggle() {
+    #[derive(Default)]
+    struct InvalidDemo {
+        checked: bool,
+    }
+
+    let mut rt = Runtime::new(
+        InvalidDemo::default(),
+        |s, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w_full()
+                    .h_full()
+                    .child(radio_group(
+                        "inv-radio-grp",
+                        "Target",
+                        Some("Pick one target"),
+                        true,
+                        true,
+                        true,
+                        vec![radio_option(
+                            "inv-opt-a",
+                            "Staging",
+                            None,
+                            None,
+                            false,
+                            false,
+                            false,
+                            (1, 1),
+                            |_: &mut InvalidDemo| {},
+                        )],
+                    ))
+                    .child(checkbox_option(
+                        "inv-chk-a",
+                        "Accept terms",
+                        Some("Required before continuing"),
+                        None,
+                        s.checked,
+                        false,
+                        true,
+                        |s: &mut InvalidDemo| s.checked = !s.checked,
+                    ))
+            })
+        },
+        (280.0, 260.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let grp = node(&tree, "inv-radio-grp").expect("inv-radio-grp");
+    assert_eq!(grp["role"], "radio-group");
+    assert_eq!(grp["description"], "Pick one target");
+    assert!(has_state(grp, "required"));
+    assert!(has_state(grp, "invalid"));
+
+    let chk = node(&tree, "inv-chk-a").expect("inv-chk-a");
+    assert_eq!(chk["role"], "check-box");
+    assert!(has_state(chk, "invalid"));
+    assert!(has_state(chk, "unchecked"));
+
+    // Pointer click focuses checkbox_option and toggles it; Space toggles it back.
+    let (cx, cy) = rt.find("inv-chk-a").expect("inv-chk-a");
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.checked, "click must toggle checkbox_option");
+    let mut focused_key = None;
+    rt.update(|_, tx| focused_key = tx.focused().map(str::to_owned));
+    assert_eq!(focused_key.as_deref(), Some("inv-chk-a"));
+
+    let space = KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    };
+    rt.key(space.clone());
+    rt.key_up(space);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.checked,
+        "Space must toggle focused checkbox_option"
+    );
+}
