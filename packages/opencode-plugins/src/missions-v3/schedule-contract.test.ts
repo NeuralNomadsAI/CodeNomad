@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { Effect, type Schema } from "effect"
+import { DateTime, Effect, type Schema } from "effect"
 import { evaluateConditions } from "./events"
 import { MissionRuntimeV3 } from "./runtime"
 import { MISSION_TICK_CODE } from "./runtime-format"
@@ -564,4 +564,82 @@ describe("missions-v3 schedule contracts (D05)", () => {
     assert.equal(result.status, "unread")
     assert.deepEqual(result.checkpoints, prior)
   })
+
+  for (const nativeStatus of ["done", "paused"] as const) {
+    it(`recovered past relative deadline (${nativeStatus}): preserves automationID for in-flight tick and allows retirement without ghost rules`, async () => {
+      let now = 1_760_000_000_000
+      const due = now + 60_000
+      const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now: () => now })
+      try {
+        // 1. Standalone Mission: unpersisted oneShotDueAt + past done/paused native row -> sync recovers oneShotDueAt
+        // while keeping automationID so an in-flight tick still passes assertTickSource and admits once.
+        const standalone: MissionDocV3 = await h.callRpc("create", {
+          ...brief,
+          schedules: [onceRule("sch_rel_solo", "in 1 minute")],
+        })
+        const soloID = standalone.schedules[0]!.automationID!
+        const soloArgs = tickArgs(h, soloID)
+        const soloDoc = storedDoc(h, standalone)
+        writeStoredDoc(h, {
+          ...soloDoc,
+          schedules: [{ ...soloDoc.schedules[0]!, oneShotDueAt: undefined }],
+        })
+
+        // 2. Child Mission: same unpersisted oneShotDueAt + past done/paused native row with no in-flight tick ->
+        // sync keeps automationID so reconcileCalendarLink / retireElapsed retires it cleanly instead of leaving a ghost rule.
+        const parent: MissionDocV3 = await h.callRpc("create", brief)
+        const child: MissionDocV3 = await h.callRpc("create", {
+          ...brief,
+          parentID: parent.id,
+          schedules: [onceRule("sch_rel_child", "in 1 minute")],
+        })
+        const childID = child.schedules[0]!.automationID!
+        const childDoc = storedDoc(h, child)
+        writeStoredDoc(h, {
+          ...childDoc,
+          schedules: [{ ...childDoc.schedules[0]!, oneShotDueAt: undefined }],
+        })
+
+        now = due + 1_000
+        Object.assign(h.automations.get(soloID)!, { status: nativeStatus, nextDueAt: DateTime.makeUnsafe(due) })
+        Object.assign(h.automations.get(childID)!, { status: nativeStatus, nextDueAt: DateTime.makeUnsafe(due) })
+
+        const store = new MissionStoreV3(
+          {
+            get: key => Effect.runPromise(h.ctx.storage.get(key)),
+            set: (key, value) => Effect.runPromise(h.ctx.storage.set(key, value)),
+            remove: key => Effect.runPromise(h.ctx.storage.remove(key)),
+            scan: opts => Effect.runPromise(h.ctx.storage.scan(opts)),
+          },
+          h.ctx.location.project.id,
+          h.ctx.location.project.canonical,
+          () => now,
+        )
+        const runtime = new MissionRuntimeV3(h.ctx, store, { driver: "mission", now: () => now })
+        await runtime.reconcileStartup()
+
+        // Both inactive native rows were withdrawn.
+        assert.equal(h.automations.has(soloID), false)
+        assert.equal(h.automations.has(childID), false)
+
+        // Standalone recovered oneShotDueAt and kept automationID so its in-flight tick authenticates and fires once.
+        const syncedSolo = storedDoc(h, standalone)
+        assert.equal(syncedSolo.status, "idle")
+        assert.equal(syncedSolo.schedules[0]!.oneShotDueAt, due)
+        assert.equal(syncedSolo.schedules[0]!.automationID, soloID)
+        const fired = await h.callTool("codenomad_mission_tick", soloArgs, standalone.sessionID!, soloID)
+        assert.equal(fired.outcome, "fired")
+        assert.equal(storedDoc(h, standalone).launches, 1)
+
+        // Child had no in-flight tick -> retired cleanly with no ghost rule and parent link updated to failed.
+        const retiredChild = storedDoc(h, child)
+        assert.equal(retiredChild.status, "failed")
+        assert.equal(retiredChild.schedules[0]!.enabled, false)
+        assert.equal(retiredChild.schedules[0]!.automationID, undefined)
+        assert.equal(retiredChild.schedules[0]!.oneShotDueAt, due)
+        assert.equal(retiredChild.schedules[0]!.lastOutcome, "skipped")
+        assert.equal(storedDoc(h, parent).nodes[0]!.status, "failed")
+      } finally { await h.dispose() }
+    })
+  }
 })

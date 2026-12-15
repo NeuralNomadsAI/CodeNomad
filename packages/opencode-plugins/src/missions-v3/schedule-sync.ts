@@ -670,7 +670,7 @@ export class MissionScheduleSync {
             missed.add(schedule.id)
             automationUpdates.set(schedule.id, { automationID: undefined })
           } else if (recoveredDue !== undefined) {
-            automationUpdates.set(schedule.id, { automationID: undefined, oneShotDueAt: due })
+            automationUpdates.set(schedule.id, { automationID: schedule.automationID, oneShotDueAt: due })
           }
           continue
         }
