@@ -795,7 +795,7 @@ fn pairing_loss_takes_timeline_offline_cancels_reads_and_blocks_search_poll() {
         false,
     ));
 
-    crate::on_pairing_lost(&mut s);
+    crate::chat::events::connection::on_pairing_lost(&mut s);
 
     assert!(!crate::timeline::owner(&mut s).online);
     assert!(crate::timeline::owner(&mut s).refresh);

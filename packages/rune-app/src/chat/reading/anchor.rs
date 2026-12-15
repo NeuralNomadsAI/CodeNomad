@@ -215,7 +215,7 @@ impl Reading {
     pub(in crate::chat) fn clear_row_guard(&mut self) {
         self.scope = Rc::new(());
         self.discard_passage();
-        self.jump = None;
+        self.clear_active_jump();
         self.lookup = None;
         self.resize_anchor = None;
         self.measured_reply = None;
