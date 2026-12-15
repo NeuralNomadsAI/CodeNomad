@@ -237,13 +237,6 @@ impl SearchField {
         self
     }
 
-    pub fn trailing_opt(mut self, el: Option<El>) -> Self {
-        if let Some(el) = el {
-            self.trailing.push(el);
-        }
-        self
-    }
-
     pub fn bottom_border(mut self, role: &'static str) -> Self {
         self.bottom_border = Some(role);
         self

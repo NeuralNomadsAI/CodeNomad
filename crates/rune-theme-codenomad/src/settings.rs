@@ -34,7 +34,7 @@ pub use choices::{
 pub use disclosure::{
     disclosure, disclosure_with_badges, disclosure_with_meta, profile_entry_row, profile_tag,
 };
-pub use language_picker::{build_language_picker, build_language_picker_in};
+pub use language_picker::build_language_picker_in;
 pub use navigation::{compact_bar, compact_bar_in, nav};
 pub use picker::{SettingsPicker, SettingsSelect};
 pub use providers::{
@@ -44,8 +44,8 @@ pub use providers::{
 pub use remote::{
     refresh_icon_button, remote_address_card, remote_address_disclosure_toggle, remote_card_header,
     remote_device_actions, remote_device_card, remote_direct_pairing_row, remote_header,
-    remote_status_card,
-    remote_summary_row, server_action_icon_button, server_row, server_scope_badge,
+    remote_status_card, remote_summary_row, server_action_icon_button, server_row,
+    server_scope_badge,
 };
 pub(crate) use rows::setting_label_style;
 use rows::stacked_row;

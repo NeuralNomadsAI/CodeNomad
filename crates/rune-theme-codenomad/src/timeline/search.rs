@@ -185,6 +185,7 @@ fn ranked_ranges(text: &str, terms: &[String], limit: usize) -> Vec<Range<usize>
     ranges
 }
 
+#[cfg(test)]
 pub fn normalize_excerpt(text: &str) -> String {
     compact_excerpt(text, &mut [])
 }

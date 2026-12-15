@@ -8,24 +8,6 @@ use rune::El;
 
 /// Centered language dropdown matching Solid `LocaleSelector`: `[Languages icon  Centered Label  Chevron]`.
 #[allow(clippy::too_many_arguments)]
-pub fn build_language_picker<S: 'static>(
-    key: &str,
-    label: &str,
-    options: &[&str],
-    current: Option<&str>,
-    open: bool,
-    disabled: bool,
-    layers: &mut Vec<El>,
-    on_toggle: impl Fn(&mut S) + Clone + 'static,
-    on_close: impl Fn(&mut S) + Clone + 'static,
-    on_choose: impl Fn(&mut S, &'static str) + Clone + 'static,
-) -> El {
-    build_language_picker_in(
-        key, label, options, current, open, disabled, layers, None, on_toggle, on_close, on_choose,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 pub fn build_language_picker_in<S: 'static>(
     key: &str,
     label: &str,

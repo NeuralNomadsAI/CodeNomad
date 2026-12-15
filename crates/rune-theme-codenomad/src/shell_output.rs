@@ -24,22 +24,6 @@ pub enum ShellRowState {
     Killed,
 }
 
-/// Compact refresh toolbar row for the Background Shells Status section.
-pub fn background_shells_toolbar<S: 'static>(
-    refresh_label: &str,
-    refreshing: bool,
-    on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let btn = IconButton::action(&REFRESH_CW, refresh_label)
-        .profile(IconButtonProfile::Compact)
-        .disabled(refreshing)
-        .activate_on_space(false)
-        .key("background-shells-refresh")
-        .on_press_tx(on_refresh)
-        .build();
-    row().full_width().items_center().child(btn)
-}
-
 /// Collapse multi-line or padded commands into one visual line, matching HTML whitespace
 /// collapsing inside Solid `.status-process-label` (`white-space: nowrap; truncate`).
 fn single_line_command(command: &str) -> String {

@@ -244,13 +244,6 @@ impl SectionHeader {
         self
     }
 
-    pub fn maybe_inline_after_title(mut self, item: Option<El>) -> Self {
-        if let Some(item) = item {
-            self.inline_after_title.push(item);
-        }
-        self
-    }
-
     pub fn status(mut self, status: impl Into<String>) -> Self {
         self.status = Some(status.into());
         self

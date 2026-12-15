@@ -70,11 +70,6 @@ pub struct UtilityHeader {
     close_control: Option<El>,
 }
 
-/// Starts a shared single-row utility header with the given title.
-pub fn utility_header(title: impl Into<String>) -> UtilityHeader {
-    UtilityHeader::new(title)
-}
-
 impl UtilityHeader {
     pub fn new(title: impl Into<String>) -> Self {
         Self {

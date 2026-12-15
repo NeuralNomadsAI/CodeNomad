@@ -49,7 +49,6 @@ pub struct InlineConfirm<S: 'static> {
     confirm_variant: ButtonVariant,
     confirm_disabled: bool,
     confirm_action: Option<Action<S>>,
-    dismiss_action: Option<Action<S>>,
 }
 
 impl<S: 'static> InlineConfirm<S> {
@@ -74,7 +73,6 @@ impl<S: 'static> InlineConfirm<S> {
             confirm_variant: ButtonVariant::Danger,
             confirm_disabled: false,
             confirm_action: None,
-            dismiss_action: None,
         }
     }
 
@@ -197,20 +195,13 @@ impl<S: 'static> InlineConfirm<S> {
         self
     }
 
-    /// Overrides the dismissal callback used for Escape and outside clicks. When unset, dismissal
-    /// invokes the cancel callback.
-    pub fn on_dismiss_tx(mut self, on_dismiss: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
-        self.dismiss_action = Some(Rc::new(on_dismiss));
-        self
-    }
-
     pub fn build(self) -> El {
         self.build_for(dark())
     }
 
     pub fn build_for(self, is_dark: bool) -> El {
         let t = tokens(is_dark);
-        let dismiss = self.dismiss_action.or_else(|| self.cancel_action.clone());
+        let dismiss = self.cancel_action.clone();
 
         let mut cancel_btn = Button::<S>::secondary(self.cancel_label)
             .disabled(self.busy || self.cancel_disabled)

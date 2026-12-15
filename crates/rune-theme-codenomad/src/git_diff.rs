@@ -28,6 +28,7 @@ const MAX_WORD_DIFF_FILE_CELLS: usize = 512_000;
 /// `beta`) rather than Monaco's character-level sub-word granularity (`alph` vs
 /// `bet`), and adjacent edits separated only by spaces are bridged into one
 /// cohesive segment.
+#[cfg(test)]
 pub fn word_diff_ranges(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let mut budget = MAX_WORD_DIFF_FILE_CELLS;
     word_diff_ranges_bounded(old, new, &mut budget).unwrap_or_default()
@@ -126,6 +127,7 @@ fn word_diff_ranges_bounded(
 /// `file` with disjoint per-segment word-level ranges for unified and split
 /// views. Pairs that exceed the line or file cell budget keep `rune_kit`'s
 /// existing fallback span rather than dropping highlights altogether.
+#[cfg(test)]
 pub fn refine_word_changes(file: &mut FileDiff) {
     refine_word_changes_with_options(file, false);
 }

@@ -44,11 +44,10 @@ pub(crate) use state::revoke_cached_sessions;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use state::set_files_tab;
 pub(crate) use state::{
-    Activation, MAX_WINDOW_DEVICE_FILES, NotificationTarget, ProjectedTab, SessionRowStatus,
-    SessionStatus, StashedTemporary, TabStripProjection, TemporaryTabInfo, Ui,
-    active_has_clearable_badges, active_project_title, active_session, active_sidecar_tab_key,
-    active_temporary_workspace, allows_active_sidecar, attachment_draft_admissible,
-    auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
+    Activation, MAX_WINDOW_DEVICE_FILES, NotificationTarget, SessionRowStatus, SessionStatus,
+    StashedTemporary, TemporaryTabInfo, Ui, active_has_clearable_badges, active_project_title,
+    active_session, active_sidecar_tab_key, active_temporary_workspace, allows_active_sidecar,
+    attachment_draft_admissible, auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
     auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session, bound_with_adopt,
     can_close_active, can_new, can_switch_for_notification, can_switch_tabs,
     cancel_saved_server_restore, capture, capture_files_mode, catalogue_refresh_in_flight,
