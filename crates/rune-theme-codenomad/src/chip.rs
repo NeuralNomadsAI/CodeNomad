@@ -344,37 +344,50 @@ impl Chip {
         }
     }
 
-    /// Non-interactive chips expressible natively on `rune_kit::Badge` at pinned `51bc5b5`.
+    /// Non-interactive and button chips expressible natively on `rune_kit::Badge`.
     ///
-    /// `rune_kit::Badge` always emits `role("status")` with `a11y_hidden` inner text/slots and
-    /// `k.ty.small_medium`. Chips needing custom typography, text-fit/direction rules, non-live
-    /// visible text, or accessible trailing controls stay on [`Self::build_custom`].
+    /// Chips needing a per-label `max_width` cap (attachment filename chips) or original-case
+    /// `.label(...)` directly on the inner text node stay on [`Self::build_custom`].
     fn can_use_kit_badge(&self) -> bool {
-        let a11y_matches_badge = self.role == Some("status")
-            || (self.hide_inner_text && self.role.is_none() && self.a11y_label.is_none());
-        self.font.is_none()
-            && self.text_role.is_none()
-            && self.fit == TextFit::Natural
-            && !self.auto_direction
-            && !self.label_on_text
-            && self.trailing.is_none()
-            && a11y_matches_badge
+        self.max_width.is_none() && !self.label_on_text
     }
 
     fn build_badge(self, dark: bool) -> El {
         let resolved = self.resolve(dark);
         let k = kit(dark);
-        let has_leading = self.leading.is_some() || self.leading_icon.is_some();
-        let mut badge =
-            KitBadge::new(resolved.display).colors(resolved.bg, resolved.fg, resolved.border);
+        let has_slot =
+            self.leading.is_some() || self.leading_icon.is_some() || self.trailing.is_some();
+        let mut badge = KitBadge::new(resolved.display)
+            .colors(resolved.bg, resolved.fg, resolved.border)
+            .role(self.role);
+        if let Some(font) = self.font {
+            badge = badge.font(font);
+        } else if let Some(role) = self.text_role {
+            badge = badge.font(resolved.t.text(role));
+        }
+        badge = match self.fit {
+            TextFit::Natural => badge,
+            TextFit::Truncate => badge.truncate(),
+            TextFit::WrapAnywhere => badge.wrap_anywhere(),
+        };
+        if self.auto_direction {
+            badge = badge.dir(Direction::Auto);
+        }
+        let has_a11y_label = self.a11y_label.is_some();
+        if let Some(a11y) = self.a11y_label {
+            badge = badge.a11y_label(a11y);
+        }
         if let Some(el) = self.leading {
             badge = badge.leading(el);
         } else if let Some((glyph, size)) = self.leading_icon {
             if (size - k.text_size(12.0)).abs() <= 0.01 {
                 badge = badge.icon(glyph);
             } else {
-                badge = badge.leading(icon(glyph, size).color(resolved.fg));
+                badge = badge.leading(icon(glyph, size).color(resolved.fg).a11y_hidden());
             }
+        }
+        if let Some(trailing) = self.trailing {
+            badge = badge.trailing(trailing).a11y_children(true);
         }
         let mut el = badge
             .build(&k)
@@ -382,7 +395,10 @@ impl Chip {
             .px(resolved.px)
             .py(resolved.py)
             .radius(resolved.radius);
-        if has_leading {
+        if self.fit != TextFit::Natural {
+            el = el.shrink().min_w(0.0);
+        }
+        if has_slot {
             el = el.gap(resolved.t.space(Space::Xs).px());
         }
         if let Some(min_h) = self.min_height {
@@ -400,16 +416,13 @@ impl Chip {
         if let Some(help) = self.help {
             el = el.help(help);
         }
-        if let Some(a11y) = self.a11y_label {
-            el = el.label(a11y);
-        }
-        if self.hide_inner_text && self.role.is_none() {
+        if self.hide_inner_text && self.role.is_none() && !has_a11y_label {
             el = el.a11y_hidden();
         }
         el
     }
 
-    fn build_custom(self, dark: bool) -> (El, &'static Tokens) {
+    fn build_custom(self, dark: bool) -> El {
         let resolved = self.resolve(dark);
         let t = resolved.t;
         let fg = resolved.fg;
@@ -481,11 +494,9 @@ impl Chip {
         if let Some(a11y) = self.a11y_label {
             chip = chip.label(a11y);
         }
-        chip = chip
-            .children(leading)
+        chip.children(leading)
             .child(label_el)
-            .children(self.trailing);
-        (chip, t)
+            .children(self.trailing)
     }
 
     pub fn build(self) -> El {
@@ -496,13 +507,13 @@ impl Chip {
         if self.can_use_kit_badge() {
             self.build_badge(dark)
         } else {
-            self.build_custom(dark).0
+            self.build_custom(dark)
         }
     }
 
     /// Interactive chip button (e.g. clearable status pill, playbook chip, open project badge).
     pub fn build_button<S: 'static>(
-        self,
+        mut self,
         a11y_label: &str,
         disabled: bool,
         hover_fill: Option<Color>,
@@ -510,8 +521,10 @@ impl Chip {
         press: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> El {
         let dark = layout::dark();
-        let (mut chip, t) = self.build_custom(dark);
-        chip = chip.role("button").label(a11y_label).disabled(disabled);
+        let t = tokens(dark);
+        self.role = Some("button");
+        self.a11y_label = Some(a11y_label.to_owned());
+        let mut chip = self.build_for(dark).disabled(disabled);
         if !disabled {
             let action = Rc::new(press);
             let on_press = action.clone();
