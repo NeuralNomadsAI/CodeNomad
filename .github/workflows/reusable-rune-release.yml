@@ -2800,7 +2800,8 @@ jobs:
   # An unsigned iPhone app for sideloading (the user's account signs it), on every channel whose
   # source commit packs it (gate's ios_release).
   build-rune-ios:
-    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
+    # Serialize after build-rune-macos-arm64 so a release never competes for two macos-15 runners at once.
+    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android, build-rune-macos-arm64]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
@@ -2808,6 +2809,7 @@ jobs:
       && needs.prepare-release.result == 'success'
       && needs.build-rune-web.result == 'success'
       && needs.upload-rune-windows.result == 'success'
+      && needs.build-rune-macos-arm64.result == 'success'
       && (needs.upload-rune-android.result == 'success'
           || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
     runs-on: macos-15
