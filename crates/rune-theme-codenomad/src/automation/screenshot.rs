@@ -113,12 +113,7 @@ fn f16_to_f32(bits: u16) -> f32 {
 }
 
 fn linear_to_srgb_u8(linear: f32) -> u8 {
-    let clamped = linear.clamp(0.0, 1.0);
-    let srgb = if clamped <= 0.003_130_8 {
-        clamped * 12.92
-    } else {
-        1.055 * clamped.powf(1.0 / 2.4) - 0.055
-    };
+    let srgb = rune::color::srgb_encode(linear.clamp(0.0, 1.0));
     (srgb.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 

@@ -370,6 +370,28 @@ pub(crate) fn mix_oklab_color(
     }
 }
 
+/// Mix two linear-RGB `rune::Color` values in sRGB space,
+/// matching CSS `color-mix(in srgb, first <first_weight>, second)`.
+pub(crate) fn mix_srgb_color(
+    first: rune::Color,
+    first_weight: f32,
+    second: rune::Color,
+) -> rune::Color {
+    let w1 = first_weight.clamp(0.0, 1.0);
+    let w2 = 1.0 - w1;
+    let mix_channel = |a: f32, b: f32| {
+        let encoded = rune::color::srgb_encode(a.clamp(0.0, 1.0)) * w1
+            + rune::color::srgb_encode(b.clamp(0.0, 1.0)) * w2;
+        rune::color::srgb_decode(encoded.clamp(0.0, 1.0))
+    };
+    rune::Color {
+        r: mix_channel(first.r, second.r),
+        g: mix_channel(first.g, second.g),
+        b: mix_channel(first.b, second.b),
+        a: (first.a * w1 + second.a * w2).clamp(0.0, 1.0),
+    }
+}
+
 /// Applies `HIGH_CONTRAST_CURVE` (`contrast = 1.3`, `pivotShift = 0.3`) to every input color.
 pub fn high_contrast_colors(colors: &ColorSchemeColors, dark: bool) -> ColorSchemeColors {
     let pivot = if dark { 0.2_f64 } else { 0.8_f64 };
@@ -664,6 +686,118 @@ mod tests {
                 "palette={} text-on-accent must stay invariant in high contrast",
                 palette.id
             );
+        }
+    }
+
+    #[test]
+    fn mix_srgb_color_matches_reference_transfer_curve_and_stays_distinct_from_oklab() {
+        let ref_encode = |c: f32| {
+            let c = c.clamp(0.0, 1.0);
+            if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        let ref_decode = |c: f32| {
+            let c = c.clamp(0.0, 1.0);
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let ref_mix = |first: rune::Color, weight: f32, second: rune::Color| {
+            let w1 = weight.clamp(0.0, 1.0);
+            let w2 = 1.0 - w1;
+            rune::Color {
+                r: ref_decode(ref_encode(first.r) * w1 + ref_encode(second.r) * w2),
+                g: ref_decode(ref_encode(first.g) * w1 + ref_encode(second.g) * w2),
+                b: ref_decode(ref_encode(first.b) * w1 + ref_encode(second.b) * w2),
+                a: (first.a * w1 + second.a * w2).clamp(0.0, 1.0),
+            }
+        };
+
+        let samples = [
+            (
+                rune::Color::srgb(0x8FA8FF),
+                rune::Color::srgb(0x202226),
+                0.09,
+            ),
+            (
+                rune::Color::srgb(0x8FA8FF),
+                rune::Color::srgb(0x3B3F46),
+                0.38,
+            ),
+            (
+                rune::Color::srgb(0x0066FF),
+                rune::Color::srgb(0xF8FAFC),
+                0.08,
+            ),
+            // Exercise linear transfer segment (<= 0.0031308 / <= 0.04045) and alpha interpolation.
+            (
+                rune::Color::srgba_u8(2, 5, 10, 128),
+                rune::Color::srgba_u8(4, 1, 250, 255),
+                0.25,
+            ),
+        ];
+
+        for (first, second, weight) in samples {
+            assert_eq!(
+                mix_srgb_color(first, weight, second),
+                ref_mix(first, weight, second)
+            );
+            assert_eq!(
+                mix_srgb_color(first, -0.5, second),
+                ref_mix(first, 0.0, second)
+            );
+            assert_eq!(
+                mix_srgb_color(first, 1.5, second),
+                ref_mix(first, 1.0, second)
+            );
+        }
+
+        // Exact symmetry for dyadic weight 0.5.
+        let red = rune::Color::srgb(0xFF0000);
+        let blue = rune::Color::srgb(0x0000FF);
+        assert_eq!(
+            mix_srgb_color(red, 0.5, blue),
+            mix_srgb_color(blue, 0.5, red)
+        );
+        // sRGB and OKLab interpolation must stay strictly distinct.
+        assert_ne!(
+            mix_srgb_color(red, 0.5, blue),
+            mix_oklab_color(red, 0.5, blue)
+        );
+    }
+
+    #[test]
+    fn rune_srgb_constructors_match_iec_transfer_curve() {
+        let decode_byte = |byte: u8| {
+            let n = f32::from(byte) / 255.0;
+            if n <= 0.04045 {
+                n / 12.92
+            } else {
+                ((n + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        for packed in [
+            0x000000u32,
+            0x024C1A,
+            0x032563,
+            0x79B8FF,
+            0x9ECBFF,
+            0xFFFFFF,
+        ] {
+            let [_, r, g, b] = packed.to_be_bytes();
+            let expected = rune::Color {
+                r: decode_byte(r),
+                g: decode_byte(g),
+                b: decode_byte(b),
+                a: 1.0,
+            };
+            assert_eq!(rune::Color::srgb(packed), expected);
+            assert_eq!(rune::Color::srgb_u8(r, g, b), expected);
         }
     }
 }
