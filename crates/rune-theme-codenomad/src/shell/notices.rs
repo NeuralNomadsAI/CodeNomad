@@ -14,7 +14,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, row, text};
 
 pub const ANCHOR: &str = "notification-history-toggle";
 
@@ -128,22 +128,27 @@ pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx
         })
         .child(card.toolbar);
 
-    let builder = if card.variant == Variant::Error {
+    let mut builder = if card.variant == Variant::Error {
         rune_kit::headless::Toast::alert(card.key)
     } else {
         rune_kit::headless::Toast::new(card.key)
     };
-    let accessible_name = if card.title.trim().is_empty() {
-        card.body
+    if card.title.trim().is_empty() {
+        builder = builder.label(card.body);
     } else {
-        card.title
-    };
+        builder = builder.label(card.title).description(card.body);
+    }
     builder
-        .label(accessible_name)
-        .description(card.body)
-        .on_escape(on_escape)
         .content(content)
         .build()
+        .on_key(move |s: &mut S, event: &KeyEvent, tx: &mut Tx| {
+            if event.key == Key::Escape && event.mods == Mods::default() && !tx.key_repeat() {
+                on_escape(s, tx);
+                true
+            } else {
+                false
+            }
+        })
 }
 
 /// Renders the floating top-right toast landmark region backed by
@@ -174,7 +179,7 @@ pub fn toast_region<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
+    use rune::{Cx, Env, Runtime};
 
     fn find_a11y<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
         if v["key"] == key {
@@ -219,10 +224,22 @@ mod tests {
                 },
                 |_, _| {},
             );
+            let blank = toast::<()>(
+                ToastCard {
+                    key: "notification-blank".into(),
+                    variant: Variant::Info,
+                    title: "   ",
+                    body: "Body only",
+                    toolbar: layout::action_row(),
+                    bubble_height: Some(480.0),
+                    skip_tab: false,
+                },
+                |_, _| {},
+            );
             let region = toast_region::<()>(
                 "notification-bubbles",
                 "Notifications",
-                [info, error],
+                [info, error, blank],
                 640.0,
                 |_, _, _| {},
                 |_, _, _| {},
@@ -251,6 +268,12 @@ mod tests {
         assert_eq!(error["description"], "Disk full");
         assert!(has_state(error, "live-assertive"));
         assert!(!has_state(error, "live-polite"));
+
+        let blank = find_a11y(&tree, "notification-blank").expect("blank-title toast");
+        assert_eq!(blank["role"], "status");
+        assert_eq!(blank["name"], "Body only");
+        assert!(blank["description"].is_null());
+        assert!(has_state(blank, "live-polite"));
     }
 
     #[test]
@@ -352,5 +375,140 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.open);
+    }
+
+    #[test]
+    fn toast_escape_is_focus_scoped_and_dismisses_only_focused_toast() {
+        struct App {
+            older_open: bool,
+            newer_open: bool,
+            outside_escapes: usize,
+        }
+
+        fn view(s: &App, _: &mut Cx<App>) -> El {
+            let mut cards = Vec::new();
+            if s.newer_open {
+                let toolbar = layout::action_row().child(
+                    layout::button_tx("Close", false, |s: &mut App, tx| {
+                        s.newer_open = false;
+                        tx.instant();
+                    })
+                    .key("notification-dismiss-newer"),
+                );
+                cards.push(toast(
+                    ToastCard {
+                        key: "notification-newer".into(),
+                        variant: Variant::Info,
+                        title: "Newer",
+                        body: "Newest notice",
+                        toolbar,
+                        bubble_height: Some(480.0),
+                        skip_tab: false,
+                    },
+                    |s: &mut App, tx| {
+                        s.newer_open = false;
+                        tx.instant();
+                    },
+                ));
+            }
+            if s.older_open {
+                let toolbar = layout::action_row().child(
+                    layout::button_tx("Close", false, |s: &mut App, tx| {
+                        s.older_open = false;
+                        tx.instant();
+                    })
+                    .key("notification-dismiss-older"),
+                );
+                cards.push(toast(
+                    ToastCard {
+                        key: "notification-older".into(),
+                        variant: Variant::Info,
+                        title: "Older",
+                        body: "Older notice",
+                        toolbar,
+                        bubble_height: Some(480.0),
+                        skip_tab: false,
+                    },
+                    |s: &mut App, tx| {
+                        s.older_open = false;
+                        tx.instant();
+                    },
+                ));
+            }
+            let outside = layout::button_tx("Outside", false, |_: &mut App, _| {})
+                .key("outside-button")
+                .on_key(|s: &mut App, event: &KeyEvent, _| {
+                    if event.key == Key::Escape && event.mods == Mods::default() {
+                        s.outside_escapes += 1;
+                        true
+                    } else {
+                        false
+                    }
+                });
+            let overlays = if cards.is_empty() {
+                Vec::new()
+            } else {
+                vec![toast_region::<App>(
+                    "notification-bubbles",
+                    "Notifications",
+                    cards,
+                    640.0,
+                    |_, _, _| {},
+                    |_, _, _| {},
+                )]
+            };
+            layout::with_overlays(col().w_full().h_full().child(outside), overlays)
+        }
+
+        let mut rt = Runtime::new(
+            App {
+                older_open: true,
+                newer_open: true,
+                outside_escapes: 0,
+            },
+            view,
+            (640.0, 480.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        let escape = KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+
+        // Escape with no focus leaves both toasts open.
+        rt.key(escape.clone());
+        rt.key_up(escape.clone());
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.newer_open);
+        assert!(rt.state.older_open);
+
+        // Escape while focused outside the toasts reaches the outside element and leaves both toasts open.
+        rt.update(|_, tx| tx.focus("outside-button", true));
+        rt.frame(1.0 / 60.0);
+        rt.key(escape.clone());
+        rt.key_up(escape.clone());
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.outside_escapes, 1);
+        assert!(rt.state.newer_open);
+        assert!(rt.state.older_open);
+
+        // Escape while focused inside the newest toast dismisses only the newest toast.
+        rt.update(|_, tx| tx.focus("notification-dismiss-newer", true));
+        rt.frame(1.0 / 60.0);
+        rt.key(escape.clone());
+        rt.key_up(escape.clone());
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.newer_open);
+        assert!(rt.state.older_open);
+
+        // Escape while focused on the remaining toast's body text container dismisses it.
+        rt.update(|_, tx| tx.focus("notification-text", true));
+        rt.frame(1.0 / 60.0);
+        rt.key(escape.clone());
+        rt.key_up(escape);
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.older_open);
     }
 }

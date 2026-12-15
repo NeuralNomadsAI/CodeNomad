@@ -881,3 +881,253 @@ fn toast_pauses_auto_dismiss_while_hovered_or_focused_and_dismisses_on_escape() 
     rt.frame(remaining);
     assert!(rt.state.notifications.in_app.toasts.entries().is_empty());
 }
+
+#[test]
+fn escape_only_dismisses_the_focused_toast_and_ignores_outside_focus() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::notification_fixture(&s);
+    let route = Route {
+        screen: true,
+        history: false,
+        system: false,
+    };
+    s.notifications
+        .in_app
+        .push("Project", "Older", None, &route, BubbleOptions::Default);
+    s.notifications
+        .in_app
+        .push("Project", "Newer", None, &route, BubbleOptions::Default);
+    let mut rt = rune::Runtime::new(s, crate::view, (900.0, 650.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.notifications.in_app.toasts.entries().len(), 2);
+
+    let escape = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    };
+
+    // Focusing a control outside the toast region leaves both stacked toasts open on Escape.
+    rt.update(|_, tx| tx.focus(theme::ANCHOR, true));
+    rt.frame(0.02);
+    rt.key(escape.clone());
+    rt.key_up(escape.clone());
+    rt.frame(0.02);
+    assert_eq!(rt.state.notifications.in_app.toasts.entries().len(), 2);
+
+    // Focusing inside the newest toast dismisses only the newest toast on Escape.
+    rt.update(|_, tx| tx.focus("notification-dismiss-1", true));
+    rt.frame(0.02);
+    rt.key(escape.clone());
+    rt.key_up(escape.clone());
+    rt.frame(0.02);
+    assert_eq!(rt.state.notifications.in_app.toasts.entries().len(), 1);
+    assert_eq!(
+        rt.state
+            .notifications
+            .in_app
+            .toasts
+            .front()
+            .expect("older toast stays open")
+            .options
+            .body,
+        "Older"
+    );
+
+    // Focusing inside the remaining older toast dismisses it on Escape.
+    rt.update(|_, tx| tx.focus("notification-dismiss-0", true));
+    rt.frame(0.02);
+    rt.key(escape.clone());
+    rt.key_up(escape);
+    rt.frame(0.02);
+    assert!(rt.state.notifications.in_app.toasts.entries().is_empty());
+}
+
+#[test]
+fn keyed_toast_wake_cancels_on_early_dismiss_history_open_and_hover_leave() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::notification_fixture(&s);
+    let route = Route {
+        screen: true,
+        history: true,
+        system: false,
+    };
+    s.notifications.in_app.push(
+        "Project",
+        "Early dismiss",
+        None,
+        &route,
+        BubbleOptions::Toast(2_000),
+    );
+    let mut rt = rune::Runtime::new(s, crate::view, (900.0, 650.0), rune::Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.0);
+    rt.frame(0.02);
+    assert!(
+        rt.wake_deadline().is_some(),
+        "active toast must arm its keyed wake"
+    );
+
+    // Early dismissal cancels the armed keyed wake immediately.
+    rt.update(|s, tx| s.notifications.in_app.dismiss_record(0, tx.clock(), tx));
+    rt.frame(0.02);
+    assert!(rt.state.notifications.in_app.toasts.entries().is_empty());
+    assert_eq!(
+        rt.wake_deadline(),
+        None,
+        "early dismissal must cancel the armed toast wake"
+    );
+
+    // Opening history (via bell press or open_history) cancels the armed keyed wake.
+    rt.update(|s, _| {
+        s.notifications.in_app.push(
+            "Project",
+            "Pause and hover",
+            None,
+            &route,
+            BubbleOptions::Toast(2_000),
+        );
+    });
+    rt.frame(0.02);
+    let before_history = rt
+        .wake_deadline()
+        .expect("second toast must arm its keyed wake");
+    rt.update(|_, tx| tx.focus(theme::ANCHOR, true));
+    rt.frame(0.02);
+    let enter = rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    };
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.02);
+    assert!(rt.state.notifications.in_app.opened);
+    assert_eq!(
+        rt.wake_deadline(),
+        None,
+        "opening history via bell must cancel the armed toast wake"
+    );
+    rt.frame(0.5);
+    assert_eq!(rt.wake_deadline(), None);
+    rt.update(|s, tx| close(s, tx));
+    rt.frame(0.02);
+    let after_history = rt
+        .wake_deadline()
+        .expect("closing history must re-arm the toast wake");
+    assert!(
+        after_history > before_history + 0.4,
+        "closing history must replace the old deadline: before={before_history}, after={after_history}"
+    );
+
+    rt.update(|s, tx| open_history(s, tx));
+    rt.frame(0.02);
+    assert!(rt.state.notifications.in_app.opened);
+    assert_eq!(
+        rt.wake_deadline(),
+        None,
+        "open_history must cancel the armed toast wake"
+    );
+    rt.update(|s, tx| close(s, tx));
+    rt.frame(0.02);
+    let before_hover = rt
+        .wake_deadline()
+        .expect("toast wake must be armed before short hover");
+
+    // A short hover cancels the old wake and leaving replaces it with the shifted deadline.
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("notification-1"))
+        .expect("second toast card")
+        .rect;
+    rt.pointer_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.25);
+    rt.frame(0.02);
+    assert!(rt.state.notifications.in_app.hovered);
+    assert_eq!(
+        rt.wake_deadline(),
+        None,
+        "hovering toast must cancel the armed wake"
+    );
+    rt.frame(0.5);
+    assert_eq!(rt.wake_deadline(), None);
+
+    rt.pointer_leave();
+    rt.frame(0.02);
+    assert!(!rt.state.notifications.in_app.hovered);
+    let after_hover = rt
+        .wake_deadline()
+        .expect("leaving toast must arm the shifted wake");
+    assert!(
+        after_hover > before_hover + 0.4,
+        "hover-then-leave must replace the earlier deadline: before={before_hover}, after={after_hover}"
+    );
+    let past_old = (before_hover - rt.clock).max(0.0) + 0.05;
+    rt.frame(past_old);
+    assert_eq!(rt.state.notifications.in_app.toasts.entries().len(), 1);
+    let still_after_hover = rt
+        .wake_deadline()
+        .expect("toast must still be scheduled for the shifted deadline");
+    assert!((still_after_hover - after_hover).abs() < 1e-6);
+
+    let remaining = (after_hover - rt.clock).max(0.0) + 0.05;
+    rt.frame(remaining);
+    assert!(rt.state.notifications.in_app.toasts.entries().is_empty());
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.wake_deadline(), None);
+}
+
+#[test]
+fn late_hover_and_focus_callbacks_do_not_latch_when_history_open_or_empty() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::notification_fixture(&s);
+    let mut rt = rune::Runtime::new(s, crate::view, (900.0, 650.0), rune::Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.0);
+
+    // Late hover/focus callbacks while no toast is active cannot latch paused state.
+    rt.update(|s, tx| {
+        s.notifications.in_app.set_hovered(true, tx.clock(), tx);
+        s.notifications
+            .in_app
+            .set_focused_within(true, tx.clock(), tx);
+    });
+    assert!(!rt.state.notifications.in_app.hovered);
+    assert!(!rt.state.notifications.in_app.focused_within);
+    assert!(!rt.state.notifications.in_app.paused());
+
+    // Late hover/focus callbacks while history is open cannot latch paused state after closing.
+    let route = Route {
+        screen: true,
+        history: true,
+        system: false,
+    };
+    rt.update(|s, tx| {
+        s.notifications.in_app.push(
+            "Project",
+            "No latch",
+            None,
+            &route,
+            BubbleOptions::Toast(2_000),
+        );
+        open_history(s, tx);
+        s.notifications.in_app.set_hovered(true, tx.clock(), tx);
+        s.notifications
+            .in_app
+            .set_focused_within(true, tx.clock(), tx);
+    });
+    assert!(!rt.state.notifications.in_app.hovered);
+    assert!(!rt.state.notifications.in_app.focused_within);
+
+    rt.update(|s, tx| close(s, tx));
+    rt.frame(0.02);
+    assert!(!rt.state.notifications.in_app.paused());
+    let wake = rt
+        .wake_deadline()
+        .expect("closing history must resume unlatched toast");
+    let remaining = (wake - rt.clock).max(0.0) + 0.05;
+    rt.frame(remaining);
+    assert!(rt.state.notifications.in_app.toasts.entries().is_empty());
+}

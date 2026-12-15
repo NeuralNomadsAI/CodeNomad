@@ -2,13 +2,14 @@ mod time;
 
 use super::{Target, activate_notice};
 use crate::{State, settings::notification_routing::Route, strings::t};
-use rune::{El, Tx};
+use rune::{El, Tx, WakeKey};
 use rune_theme_codenomad::{layout, shell::notices as theme};
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 
 const HISTORY: usize = 50;
 const BUBBLES: usize = theme::VISIBLE_TOASTS;
 const LIFETIME: Duration = Duration::from_secs(10);
+const TOAST_WAKE_KEY: WakeKey = WakeKey::new(u64::from_be_bytes(*b"cn_toast"));
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn test_update_bubbles(s: &State) -> Vec<(&str, bool)> {
@@ -345,7 +346,6 @@ impl Inbox {
         if self.toasts.entries().is_empty() {
             self.hovered = false;
             self.focused_within = false;
-            self.scheduled_wake = None;
             if self.toasts.stack().expanded() {
                 let _ = self.toasts.step(theme::ToastEvent::PointerLeft { now });
             }
@@ -387,19 +387,20 @@ impl Inbox {
         if let Some(deadline) = self.toasts.next_due() {
             if self.scheduled_wake != Some(deadline) {
                 self.scheduled_wake = Some(deadline);
-                tx.wake_at(deadline);
+                tx.wake_at_key(TOAST_WAKE_KEY, deadline);
             }
-        } else {
-            self.scheduled_wake = None;
+        } else if self.scheduled_wake.take().is_some() {
+            tx.cancel_wake(TOAST_WAKE_KEY);
         }
     }
 
     fn set_hovered(&mut self, over: bool, now: f64, tx: &mut Tx) {
-        if self.hovered == over {
+        let next = over && !self.opened && !self.toasts.entries().is_empty();
+        if self.hovered == next {
             tx.live_only();
             return;
         }
-        self.hovered = over;
+        self.hovered = next;
         if !self.opened && !self.toasts.entries().is_empty() {
             self.reconcile_stack_pause(now);
             self.sync_wake(tx);
@@ -408,11 +409,12 @@ impl Inbox {
     }
 
     fn set_focused_within(&mut self, inside: bool, now: f64, tx: &mut Tx) {
-        if self.focused_within == inside {
+        let next = inside && !self.opened && !self.toasts.entries().is_empty();
+        if self.focused_within == next {
             tx.live_only();
             return;
         }
-        self.focused_within = inside;
+        self.focused_within = next;
         if !self.opened && !self.toasts.entries().is_empty() {
             self.reconcile_stack_pause(now);
             self.sync_wake(tx);
@@ -443,7 +445,6 @@ impl Inbox {
         self.hovered = false;
         self.focused_within = false;
         self.filter = theme::Filter::All;
-        self.scheduled_wake = None;
         let _ = self.toasts.step(theme::ToastEvent::Page {
             page: theme::ToastPage::Hidden,
             now,
@@ -456,7 +457,6 @@ impl Inbox {
     fn resume_bubbles(&mut self, now: f64) {
         if self.opened {
             self.opened = false;
-            self.scheduled_wake = None;
             let _ = self.toasts.step(theme::ToastEvent::Page {
                 page: theme::ToastPage::Shown,
                 now,
@@ -588,6 +588,7 @@ fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
             close(s, tx);
         } else {
             s.notifications.in_app.pause_bubbles(tx.clock());
+            s.notifications.in_app.sync_wake(tx);
             tx.focus_when_shown("notification-history-close", tx.focus_visible());
             tx.instant();
         }
@@ -616,6 +617,7 @@ fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
 pub(crate) fn open_history(s: &mut State, tx: &mut Tx) {
     if !s.notifications.in_app.opened {
         s.notifications.in_app.pause_bubbles(tx.clock());
+        s.notifications.in_app.sync_wake(tx);
         tx.focus_when_shown("notification-history-close", tx.focus_visible());
         tx.instant();
     }
