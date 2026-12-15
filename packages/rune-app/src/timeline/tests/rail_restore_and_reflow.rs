@@ -410,6 +410,16 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
 }
 
 #[test]
+fn returning_to_a_session_does_not_replay_a_deferred_rail_reflow() {
+    let mut s = crate::init();
+    s.transcript_display.bind("server", "workspace", "first");
+    s.transcript_display.reading_mut().deferred_passage = Some(("old-row".into(), -10.0));
+    s.transcript_display.bind("server", "workspace", "second");
+    s.transcript_display.bind("server", "workspace", "first");
+    assert!(s.transcript_display.reading().deferred_passage.is_none());
+}
+
+#[test]
 fn directed_jumps_win_over_concurrent_and_deferred_rail_reflow() {
     let mut s = crate::init();
     s.phase = crate::Phase::Ready;

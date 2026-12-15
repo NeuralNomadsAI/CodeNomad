@@ -423,6 +423,9 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             }
             t.backend = Some(backend.clone());
             t.refresh = true;
+            if !same {
+                s.transcript_display.reading_mut().discard_passage();
+            }
         }
         Event::HistoryInvalidated | Event::SessionDeleted | Event::RevertChanged => {
             invalidate_outline(s);

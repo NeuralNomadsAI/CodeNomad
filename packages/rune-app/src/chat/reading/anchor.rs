@@ -193,6 +193,7 @@ impl Reading {
 
     pub(in crate::chat) fn clear_row_guard(&mut self) {
         self.scope = Rc::new(());
+        self.discard_passage();
         self.min_record_revision = 0;
         self.frame_restore = None;
         self.end_wheel_gesture();
