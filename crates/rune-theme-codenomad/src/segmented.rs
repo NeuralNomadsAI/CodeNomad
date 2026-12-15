@@ -13,7 +13,7 @@
 
 use crate::layout;
 use crate::selection_controls::{Radio, RadioGroup};
-use rune::{Direction, El, Key, KeyHandler, Mods, Orientation, Tx, row};
+use rune::{Direction, El, Tx};
 use rune_kit::SegmentedControl;
 use std::rc::Rc;
 
@@ -61,40 +61,18 @@ pub(crate) fn kit_fit<S: 'static>(
             control = control.segment_state(index, rune_kit::State::Disabled);
         }
     }
-    let availability = if disabled {
-        SegmentedAvailability::Disabled
-    } else {
-        SegmentedAvailability::Enabled
-    };
-    apply_group_behavior(
-        control.build(&crate::kit(layout::dark())),
-        activation,
-        availability,
-        locale,
-    )
+    if activation == SegmentedActivation::ExplicitCommit {
+        control = control.no_focus_follows();
+    }
+    apply_rtl_direction(control.build(&crate::kit(layout::dark())), locale)
 }
 
-fn apply_group_behavior(
-    mut root: El,
-    activation: SegmentedActivation,
-    availability: SegmentedAvailability,
-    locale: Option<&str>,
-) -> El {
+fn apply_rtl_direction(root: El, locale: Option<&str>) -> El {
     if locale.is_some_and(|loc| crate::catalogue::direction(loc) == "rtl") {
-        root = root.dir(Direction::Rtl);
+        root.dir(Direction::Rtl)
+    } else {
+        root
     }
-    if activation == SegmentedActivation::ExplicitCommit {
-        root = root.no_focus_follows();
-    }
-    if availability == SegmentedAvailability::AriaDisabledFocusable {
-        // Items stay focusable without `on_press`; consume plain Enter/Space so an in-flight
-        // write neither commits nor leaks Enter to an enclosing default button.
-        root = root.chain_on_key_handler(KeyHandler::from_erased(|_, event, _| {
-            event.mods == Mods::default()
-                && (event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " "))
-        }));
-    }
-    root
 }
 
 /// One segment inside a [`CustomSegmented`] strip.
@@ -207,65 +185,36 @@ impl CustomSegmented {
     }
 
     pub(crate) fn build(self) -> El {
-        let root = match self.availability {
-            SegmentedAvailability::AriaDisabledFocusable => {
-                let count = self.items.len();
-                let mut group = self.container.unwrap_or_else(row);
-                if group.key_ref().is_none() && !self.key.is_empty() {
-                    group = group.key(self.key);
-                }
-                group = group
-                    .role("radiogroup")
-                    .focus_group()
-                    .orientation(Orientation::Horizontal)
-                    .label(self.label)
-                    .aria_disabled(true);
-                for (index, item) in self.items.into_iter().enumerate() {
-                    let active = self.selected == Some(index);
-                    let mut radio =
-                        Radio::custom(item.key.clone(), item.label, active, item.visual)
-                            .key(item.key)
-                            .position(index + 1, count);
-                    if item.disabled {
-                        radio = radio.disabled(true);
-                    } else {
-                        radio = radio.aria_disabled_focusable(true);
-                    }
-                    group = group.child(radio.build());
-                }
-                group
+        let group_disabled = self.availability == SegmentedAvailability::Disabled;
+        let aria_disabled = self.availability == SegmentedAvailability::AriaDisabledFocusable;
+        let pick = self.pick.as_ref();
+        let items = self.items.into_iter().enumerate().map(|(index, item)| {
+            let active = self.selected == Some(index);
+            let item_disabled = group_disabled || item.disabled;
+            let mut radio = Radio::custom(item.key.clone(), item.label, active, item.visual)
+                .key(item.key)
+                .disabled(item_disabled)
+                .aria_disabled_focusable(!item_disabled && aria_disabled);
+            if !item_disabled
+                && !aria_disabled
+                && let Some(pick) = pick
+            {
+                radio = pick(index, radio);
             }
-            SegmentedAvailability::Enabled | SegmentedAvailability::Disabled => {
-                let group_disabled = self.availability == SegmentedAvailability::Disabled;
-                let pick = self.pick.as_ref();
-                let items = self.items.into_iter().enumerate().map(|(index, item)| {
-                    let active = self.selected == Some(index);
-                    let item_disabled = group_disabled || item.disabled;
-                    let mut radio =
-                        Radio::custom(item.key.clone(), item.label, active, item.visual)
-                            .key(item.key)
-                            .disabled(item_disabled);
-                    if !item_disabled && let Some(pick) = pick {
-                        radio = pick(index, radio);
-                    }
-                    radio
-                });
-                let mut group = RadioGroup::new(self.key, self.label)
-                    .horizontal()
-                    .disabled(group_disabled)
-                    .items(items);
-                if let Some(container) = self.container {
-                    group = group.container(container);
-                }
-                group.build()
-            }
-        };
-        apply_group_behavior(
-            root,
-            self.activation,
-            self.availability,
-            self.locale.as_deref(),
-        )
+            radio
+        });
+        let mut group = RadioGroup::new(self.key, self.label)
+            .horizontal()
+            .disabled(group_disabled)
+            .aria_disabled(aria_disabled)
+            .items(items);
+        if self.activation == SegmentedActivation::ExplicitCommit {
+            group = group.no_focus_follows();
+        }
+        if let Some(container) = self.container {
+            group = group.container(container);
+        }
+        apply_rtl_direction(group.build(), self.locale.as_deref())
     }
 }
 

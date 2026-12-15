@@ -138,14 +138,15 @@ impl Radio {
         self
     }
 
-    fn into_headless(self, group_disabled: bool) -> headless::RadioItem {
+    fn into_headless(self, group_disabled: bool, group_aria_disabled: bool) -> headless::RadioItem {
         let dark = layout::dark();
         let t = tokens(dark);
         let k = kit(dark);
         let touch = layout::touch_controls();
         let touch_side = t.length(Length::TouchTarget).px();
         let disabled = self.disabled || group_disabled;
-        let inactive = disabled || self.aria_disabled_focusable;
+        let aria_disabled = !disabled && (self.aria_disabled_focusable || group_aria_disabled);
+        let inactive = disabled || aria_disabled;
 
         let visual = match self.visual {
             RadioVisual::Standard => {
@@ -223,6 +224,7 @@ impl Radio {
         let mut item = headless::RadioItem::new(self.id, self.label)
             .checked(self.checked)
             .disabled(disabled)
+            .aria_disabled(aria_disabled)
             .visual(visual);
         if let Some(desc) = self.description {
             item = item.description(desc);
@@ -235,13 +237,9 @@ impl Radio {
 
     pub fn build(self) -> El {
         let pos = self.position;
-        let aria_disabled = self.aria_disabled_focusable && !self.disabled;
-        let mut out = self.into_headless(false).build();
+        let mut out = self.into_headless(false, false).build();
         if let Some((index, total)) = pos {
             out = out.position_in_set(index, total);
-        }
-        if aria_disabled {
-            out = out.aria_disabled(true);
         }
         out
     }
@@ -257,6 +255,7 @@ pub struct RadioGroup {
     horizontal: bool,
     roving: bool,
     disabled: bool,
+    aria_disabled: bool,
     required: Option<bool>,
     invalid: Option<bool>,
     items: Vec<Radio>,
@@ -276,6 +275,7 @@ impl RadioGroup {
             horizontal: false,
             roving: true,
             disabled: false,
+            aria_disabled: false,
             required: None,
             invalid: None,
             items: Vec::new(),
@@ -298,6 +298,12 @@ impl RadioGroup {
         self
     }
 
+    /// Disables selection-follows-focus so arrow navigation moves focus without activating items.
+    pub fn no_focus_follows(mut self) -> Self {
+        self.inner = self.inner.no_focus_follows();
+        self
+    }
+
     pub fn description(mut self, desc: impl Into<String>) -> Self {
         let desc = desc.into();
         self.inner = self.inner.description(desc.clone());
@@ -307,6 +313,12 @@ impl RadioGroup {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Marks the group and its non-disabled items `aria-disabled` while keeping items focusable.
+    pub fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.aria_disabled = disabled;
         self
     }
 
@@ -368,9 +380,15 @@ impl RadioGroup {
             container = container.children(self.raw_children);
         }
         let mut out = if self.roving {
+            let group_aria_disabled = self.aria_disabled;
             self.inner
                 .disabled(disabled)
-                .items(self.items.into_iter().map(|i| i.into_headless(disabled)))
+                .aria_disabled(group_aria_disabled)
+                .items(
+                    self.items
+                        .into_iter()
+                        .map(|i| i.into_headless(disabled, group_aria_disabled)),
+                )
                 .container(container)
                 .build()
         } else {
@@ -381,6 +399,8 @@ impl RadioGroup {
             root = root.role("radiogroup");
             if disabled {
                 root = root.disabled(true);
+            } else if self.aria_disabled {
+                root = root.aria_disabled(true);
             }
             if self.horizontal {
                 root = root.orientation(Orientation::Horizontal);
@@ -394,7 +414,13 @@ impl RadioGroup {
             let count = self.items.len();
             if count > 0 {
                 root = root.children(self.items.into_iter().enumerate().map(|(index, item)| {
-                    let mut item = if disabled { item.disabled(true) } else { item };
+                    let mut item = if disabled {
+                        item.disabled(true)
+                    } else if self.aria_disabled {
+                        item.aria_disabled_focusable(true)
+                    } else {
+                        item
+                    };
                     if item.position.is_none() {
                         item = item.position(index + 1, count);
                     }

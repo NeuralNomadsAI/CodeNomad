@@ -1,5 +1,5 @@
 use super::*;
-use rune::{Env, KeyEvent, Runtime, col, el};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, col, el};
 use serde_json::Value;
 
 fn find_a11y<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
