@@ -601,14 +601,9 @@ async fn sync_from_disk_propagates_revocation_and_preview_policy_across_processe
 #[test]
 fn sweep_interval_backs_off_when_local_idle_and_accelerates_on_active_pairing() {
     let dir = crate::shared::test_dir("rc-sweep-idle");
-    let local = Devices::open_with_policy(
-        dir.join("remote-control-devices.json"),
-        String::new(),
-        Vec::new(),
-        false,
-        false,
-    )
-    .unwrap();
+    let local =
+        Devices::open_with_policy(dir.join("remote-control-devices.json"), String::new(), Vec::new(), false, false)
+            .unwrap();
     assert!(!local.needs_fast_sweep());
     assert!(!local.has_remote_surface());
     assert_eq!(

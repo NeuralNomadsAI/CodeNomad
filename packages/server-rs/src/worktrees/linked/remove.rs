@@ -86,7 +86,8 @@ async fn no_blockers_at(
     let projects = projects.as_array().ok_or_else(|| native_error())?;
     let mut project_ids = HashSet::from([catalogue.project.as_str()]);
     for row in projects {
-        project_ids.insert(row["id"].as_str().filter(|r| crate::opencode_wire::valid_id(r)).ok_or_else(|| native_error())?);
+        project_ids
+            .insert(row["id"].as_str().filter(|r| crate::opencode_wire::valid_id(r)).ok_or_else(|| native_error())?);
     }
     let project_list: Vec<&str> = project_ids.into_iter().collect();
     let mut session_ids = Vec::new();
@@ -382,7 +383,9 @@ pub(super) async fn remove_owned(
                 }
                 native_move(&app, &endpoint, id, original).await?;
                 expected.extend(cascade.into_iter().map(|child| (child, original)));
-                if directory(&crate::opencode_wire::session_record_at(&app.native.client, &endpoint, id).await?)? != original {
+                if directory(&crate::opencode_wire::session_record_at(&app.native.client, &endpoint, id).await?)?
+                    != original
+                {
                     return Err(conflict("Evacuation rollback could not be verified"));
                 }
             }

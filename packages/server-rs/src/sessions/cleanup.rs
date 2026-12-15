@@ -145,9 +145,7 @@ fn is_empty_page(value: &Value) -> bool {
 }
 
 fn current(app: &App, workspace: &Workspace, endpoint: &Arc<Endpoint>, principal: &Principal) -> bool {
-    principal.live().is_ok()
-        && app.native.current(endpoint)
-        && app.workspace_current(workspace)
+    principal.live().is_ok() && app.native.current(endpoint) && app.workspace_current(workspace)
 }
 
 async fn native_get(

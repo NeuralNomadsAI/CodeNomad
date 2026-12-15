@@ -280,9 +280,14 @@ mod tests {
         });
         assert_eq!(check_ordinary_session("ses_1", "/repo", None, &carrier_meta).unwrap_err().0, Status::FORBIDDEN);
         assert_eq!(
-            check_ordinary_session("ses_cn_schedule_1", "/repo", None, &json!({"id":"ses_cn_schedule_1","location":{"directory":"/repo"}}))
-                .unwrap_err()
-                .0,
+            check_ordinary_session(
+                "ses_cn_schedule_1",
+                "/repo",
+                None,
+                &json!({"id":"ses_cn_schedule_1","location":{"directory":"/repo"}})
+            )
+            .unwrap_err()
+            .0,
             Status::FORBIDDEN
         );
 

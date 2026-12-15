@@ -3,6 +3,7 @@ use super::proof::confirmed_non_git_root;
 use super::{inventory, linked, ownership};
 use crate::{App, Workspace};
 
+#[derive(Debug)]
 pub(crate) enum SessionListBatchError {
     ForeignProject,
     Upstream,
@@ -33,9 +34,7 @@ fn check_root_dir_sync(dir: &str, expected: &std::path::Path) -> Result<bool, ()
     match crate::fs_util::paths::canonicalize(dir) {
         Ok(path) if path == expected => crate::fs_util::directory_identity(&path).map(|_| true).map_err(|_| ()),
         Ok(_) => Ok(false),
-        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
-            Ok(false)
-        }
+        Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(false),
         Err(_) => Err(()),
     }
 }
@@ -272,7 +271,9 @@ pub(crate) async fn verify_session_list_batch(
                 }
                 match check_non_git_batch(app, workspace, authority, root_dir.as_deref(), &linked_dirs).await? {
                     RefreshedBatch::Retry => continue,
-                    RefreshedBatch::Resolved { root, linked } => return Ok(commit_batch_results(results, root, linked)),
+                    RefreshedBatch::Resolved { root, linked } => {
+                        return Ok(commit_batch_results(results, root, linked));
+                    }
                 }
             }
             inventory::HttpSnapshot::MissingGit => {
@@ -352,7 +353,9 @@ pub(crate) async fn verify_session_list_batch(
                 .await?
                 {
                     RefreshedBatch::Retry => continue,
-                    RefreshedBatch::Resolved { root, linked } => return Ok(commit_batch_results(results, root, linked)),
+                    RefreshedBatch::Resolved { root, linked } => {
+                        return Ok(commit_batch_results(results, root, linked));
+                    }
                 }
             }
         };

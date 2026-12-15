@@ -1043,11 +1043,9 @@ async fn work_items(
     let answer = match method {
         "workItems.open" => crate::git::work_items::open(path, input).await.ok_or(INVALID)?,
         "workItems.list" => crate::git::work_items::list(path, input).await.ok_or(INVALID)?,
-        "worktrees.list" => {
-            super::work_items::panel_work_item_branches(app, workspace, endpoint, &owned.checkout)
-                .await
-                .map_err(|_| UNAVAILABLE)?
-        }
+        "worktrees.list" => super::work_items::panel_work_item_branches(app, workspace, endpoint, &owned.checkout)
+            .await
+            .map_err(|_| UNAVAILABLE)?,
         "worktrees.prepare" => {
             let Some(session) = session else { return Ok(json!({"status":"no-session"})) };
             let target: crate::git::work_items::Target = serde_json::from_value(input).map_err(|_| INVALID)?;

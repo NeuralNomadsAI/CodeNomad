@@ -135,9 +135,7 @@ async fn linked_worktree_remove_fence_blocks_git_discard_and_clean_retry_after_r
                         let requested = reqwest::Url::parse(&format!("http://localhost/?{query}"))
                             .ok()
                             .and_then(|u| {
-                                u.query_pairs()
-                                    .find(|(k, _)| k == "location[directory]")
-                                    .map(|(_, v)| v.into_owned())
+                                u.query_pairs().find(|(k, _)| k == "location[directory]").map(|(_, v)| v.into_owned())
                             })
                             .unwrap_or_else(|| f.root.to_string_lossy().into_owned());
                         Json(json!({
@@ -208,10 +206,8 @@ async fn linked_worktree_remove_fence_blocks_git_discard_and_clean_retry_after_r
                     (Method::DELETE, "/api/worktree") => {
                         let payload: Value = serde_json::from_slice(&body).unwrap();
                         let directory = payload["directory"].as_str().unwrap();
-                        let out = crate::git::command(&f.root, &["worktree", "remove", directory])
-                            .output()
-                            .await
-                            .unwrap();
+                        let out =
+                            crate::git::command(&f.root, &["worktree", "remove", directory]).output().await.unwrap();
                         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
                         Status::NO_CONTENT.into_response()
                     }

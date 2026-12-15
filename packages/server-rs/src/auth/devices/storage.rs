@@ -153,8 +153,7 @@ pub(super) async fn sync_from_disk(app: &Shared, mode: SyncMode) {
         d.apply_disk_sync(doc, digest, next_persisted);
     }
     drop(io);
-    let should_flush =
-        matches!(mode, SyncMode::LocalRead) || devices.lock().unwrap().has_pending_preview_revocations();
+    let should_flush = matches!(mode, SyncMode::LocalRead) || devices.lock().unwrap().has_pending_preview_revocations();
     if should_flush {
         flush_preview_revocations(app, &devices).await;
     }

@@ -151,9 +151,7 @@ async fn execute(
     deadline: Instant,
 ) -> Response {
     let is_current = |displays: &[Arc<AtomicBool>]| {
-        app.native.current(endpoint)
-            && app.workspace_current(workspace)
-            && displays.iter().all(|d| d.load(Relaxed))
+        app.native.current(endpoint) && app.workspace_current(workspace) && displays.iter().all(|d| d.load(Relaxed))
     };
     let remaining = || deadline.saturating_duration_since(Instant::now());
     let forbidden = || error(Status::FORBIDDEN, "Session does not belong to workspace").into_response();
@@ -502,11 +500,8 @@ async fn revalidate(
     displays: &[Arc<AtomicBool>],
     remaining: impl Fn() -> Duration,
 ) -> Result<Value, ()> {
-    let check_fast = || {
-        app.native.current(endpoint)
-            && app.workspace_current(workspace)
-            && displays.iter().all(|d| d.load(Relaxed))
-    };
+    let check_fast =
+        || app.native.current(endpoint) && app.workspace_current(workspace) && displays.iter().all(|d| d.load(Relaxed));
     if !check_fast() {
         return Err(());
     }

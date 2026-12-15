@@ -363,7 +363,10 @@ pub(super) struct ReadFence {
 }
 
 impl ReadFence {
-    pub(super) fn capture(state: &super::State, endpoint: &Arc<Endpoint>) -> (Arc<selection::ConnectionState>, u64, u64) {
+    pub(super) fn capture(
+        state: &super::State,
+        endpoint: &Arc<Endpoint>,
+    ) -> (Arc<selection::ConnectionState>, u64, u64) {
         let conn = state.accounts.connection_state(endpoint);
         let (epoch, watermark) = {
             let inner = conn.inner.lock().unwrap();

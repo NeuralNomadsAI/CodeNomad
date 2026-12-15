@@ -483,8 +483,8 @@ async fn owned_read(
     let (provider, name, reading, stamp) = if let Some((reading, stamp)) = native {
         (resolve("codex"), "Codex", reading, stamp)
     } else if let Some(p) = provider {
-        let fence = (!matches!(p.id, "codex" | "claude-code"))
-            .then(|| accounts::ReadFence::capture(state, &owned.endpoint));
+        let fence =
+            (!matches!(p.id, "codex" | "claude-code")).then(|| accounts::ReadFence::capture(state, &owned.endpoint));
         let mut auth = match p.id {
             "codex" => json!({}),
             "opencode-free" => {

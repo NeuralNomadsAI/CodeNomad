@@ -250,7 +250,9 @@ async fn manual_switch_during_inflight_read_fences_display_and_rotation() {
     let endpoint_s = Arc::clone(&h.endpoint);
     let principal_s = h.principal.clone();
     let send_task =
-        tokio::spawn(async move { before_send(&app_s, &endpoint_s, &principal_s, "ses_test", |_| async { true }).await });
+        tokio::spawn(
+            async move { before_send(&app_s, &endpoint_s, &principal_s, "ses_test", |_| async { true }).await },
+        );
     tokio::time::timeout(Duration::from_secs(5), entered.notified()).await.unwrap();
 
     let guard = h.app.provider_usage.accounts.manual_fence(&h.endpoint).await;

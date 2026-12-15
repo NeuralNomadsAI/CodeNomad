@@ -362,9 +362,10 @@ pub(super) async fn rollback_cascade<T: std::borrow::Borrow<Value>>(
         cascade.insert(id);
     }
     // Child listings cannot confirm that the session we are about to move is still at the source.
-    let current = tokio::time::timeout_at(deadline, opencode_wire::session_record_at(&app.native.client, endpoint, root))
-        .await
-        .map_err(|_| native_error())??;
+    let current =
+        tokio::time::timeout_at(deadline, opencode_wire::session_record_at(&app.native.client, endpoint, root))
+            .await
+            .map_err(|_| native_error())??;
     Ok((current["id"] == root && current["projectID"] == project && directory(&current)? == dir).then_some(cascade))
 }
 

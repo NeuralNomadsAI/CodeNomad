@@ -144,12 +144,8 @@ async fn direct_and_saved_relay_calendar_parity_at_real_50_and_51_limit_and_expi
     std::fs::create_dir_all(&workspace_dir).unwrap();
     let root = dunce::canonicalize(&workspace_dir).unwrap();
 
-    let state = Arc::new(Mutex::new(CalendarRpcState {
-        total: 50,
-        order_char: 'a',
-        paused_index: None,
-        revision_bump: 0,
-    }));
+    let state =
+        Arc::new(Mutex::new(CalendarRpcState { total: 50, order_char: 'a', paused_index: None, revision_bump: 0 }));
     let control_calls = Arc::new(AtomicUsize::new(0));
     let rpc_state = Arc::clone(&state);
     let rpc_controls = Arc::clone(&control_calls);
@@ -184,8 +180,11 @@ async fn direct_and_saved_relay_calendar_parity_at_real_50_and_51_limit_and_expi
                             json!({"order": guard.order(), "total": rows.len(), "missions": rows})
                         } else {
                             let end = (offset + 50).min(guard.total);
-                            let rows: Vec<Value> =
-                                if offset < guard.total { (offset..end).map(|i| guard.doc(&rpc_root, i)).collect() } else { vec![] };
+                            let rows: Vec<Value> = if offset < guard.total {
+                                (offset..end).map(|i| guard.doc(&rpc_root, i)).collect()
+                            } else {
+                                vec![]
+                            };
                             json!({"order": guard.order(), "total": guard.total, "missions": rows})
                         }
                     }
@@ -261,7 +260,9 @@ async fn direct_and_saved_relay_calendar_parity_at_real_50_and_51_limit_and_expi
     let (relay_base, relay_proof) = connect_saved_relay(&client, &format!("http://{host_addr}"), &expected).await;
     let direct_base = format!("http://{upstream_addr}");
 
-    for (label, base, proof_opt) in [("direct", direct_base.as_str(), None), ("saved-relay", relay_base.as_str(), Some(relay_proof.as_str()))] {
+    for (label, base, proof_opt) in
+        [("direct", direct_base.as_str(), None), ("saved-relay", relay_base.as_str(), Some(relay_proof.as_str()))]
+    {
         let calendars_path = format!("{base}/api/workspaces/{wid}/missions/calendars");
         let send_get = |url: String| {
             let mut req = client.get(url);
@@ -330,7 +331,12 @@ async fn direct_and_saved_relay_calendar_parity_at_real_50_and_51_limit_and_expi
         let order_b = "b".repeat(43);
         let r1 = send_get(calendars_path.clone()).await.unwrap().json::<Value>().await.unwrap();
         assert_eq!(r1["window"], json!({"order": order_b, "offset": 0, "end": 50, "total": 51}));
-        let r2 = send_get(format!("{calendars_path}?offset=50&order={order_b}")).await.unwrap().json::<Value>().await.unwrap();
+        let r2 = send_get(format!("{calendars_path}?offset=50&order={order_b}"))
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
         assert_eq!(r2["calendars"][0]["id"], "cal_50");
         assert_eq!(r2["calendars"][0]["paused"], true);
         assert_eq!(control_calls.load(Ordering::SeqCst), before_controls + 1, "{label} no double mutation on restart");
@@ -379,7 +385,9 @@ async fn direct_and_saved_relay_git_status_parity_at_real_8192_and_8193_limit() 
             "/api/location",
             get(move || {
                 let loc = loc_root.clone();
-                async move { Json(json!({"directory": loc, "project": {"id": "proj_git", "directory": loc, "canonical": loc}})) }
+                async move {
+                    Json(json!({"directory": loc, "project": {"id": "proj_git", "directory": loc, "canonical": loc}}))
+                }
             }),
         )
         .route(

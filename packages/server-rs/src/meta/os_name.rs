@@ -132,13 +132,12 @@ pub fn sanitize_hostname(raw: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
         return None;
     }
-    let stripped = if trimmed.as_bytes().len() > 6
-        && trimmed.as_bytes()[trimmed.len() - 6..].eq_ignore_ascii_case(b".local")
-    {
-        trimmed[..trimmed.len() - 6].trim()
-    } else {
-        trimmed
-    };
+    let stripped =
+        if trimmed.as_bytes().len() > 6 && trimmed.as_bytes()[trimmed.len() - 6..].eq_ignore_ascii_case(b".local") {
+            trimmed[..trimmed.len() - 6].trim()
+        } else {
+            trimmed
+        };
     if stripped.is_empty()
         || stripped.eq_ignore_ascii_case("localhost")
         || stripped.eq_ignore_ascii_case("localhost.localdomain")

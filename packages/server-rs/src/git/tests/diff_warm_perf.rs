@@ -1,7 +1,7 @@
 //! Deterministic tests for warm `git-diff` / cold `git-status` filter-cache seeding and
 //! target live-verification across root, subfolder, linked worktree, config edit, and removed HEAD.
-use super::{FixtureGuard, raw_git, response_json};
 use super::super::{GitTiming, config_guard, status_read, test_git_serial, with_timing};
+use super::{FixtureGuard, raw_git, response_json};
 use crate::{
     App, Workspace, auth, opencode, settings,
     worktrees::fence_test_trace::{REQUEST, Trace},
@@ -123,9 +123,7 @@ async fn cold_status_reuses_inventory_config_and_warm_diff_verifies_root_subfold
     })
     .unwrap();
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
-    let cfg = settings::Settings::new(settings::document::Location::resolve(
-        dir.join("config.yaml").to_str().unwrap(),
-    ));
+    let cfg = settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
     let app = Arc::new(App::new(
         auth,
         0,

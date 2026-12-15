@@ -119,11 +119,7 @@ impl PrecheckedScan {
     }
 
     pub(super) fn from_proof(proof: &cache::CachedRootProof) -> Self {
-        Self {
-            local: (*proof.local).clone(),
-            main: Some((*proof.main).clone()),
-            config: Some((*proof.config).clone()),
-        }
+        Self { local: (*proof.local).clone(), main: Some((*proof.main).clone()), config: Some((*proof.config).clone()) }
     }
 }
 
@@ -563,7 +559,8 @@ async fn refresh_native_worktrees(
 
 async fn git_worktree_list(main_root: &Path) -> Result<(String, Duration), Error> {
     let started = std::time::Instant::now();
-    let text = crate::git_exec::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+    let text =
+        crate::git_exec::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
     Ok((text, started.elapsed()))
 }
 
@@ -826,8 +823,7 @@ async fn fetch_worktree_candidates(
     let ((entries, native_elapsed), (annotations, git_elapsed)) = match prefetched_git_list {
         Some(git_list) => (native_list_fut.await?, git_list),
         None => {
-            let git_list_fut =
-                ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, git_worktree_list(main_root));
+            let git_list_fut = ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, git_worktree_list(main_root));
             tokio::try_join!(Box::pin(native_list_fut), Box::pin(git_list_fut))?
         }
     };
@@ -855,7 +851,10 @@ async fn fetch_worktree_candidates(
         // `git worktree list` started, refresh `git worktree list` once to close the causal gap.
         phases.enter(Phase::GitWorktreeList);
         let retry_annotations =
-            crate::git_exec::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+            crate::git_exec::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20)
+                .await?
+                .ok()?
+                .text();
         phases.enter(Phase::Resolve);
         let scope_for_resolve = ctx.scope.clone();
         let local_root_owned = local_root.to_path_buf();
@@ -923,15 +922,7 @@ async fn catalogue_in_at_timed_with_prefetch(
         deadline,
         Box::pin(async {
             let (Root { project, local, main }, config, prefetched_git_list) = Box::pin(resolve_root_and_config(
-                ctx,
-                w,
-                read,
-                scoped,
-                endpoint,
-                deadline,
-                prechecked,
-                prefetched,
-                phases,
+                ctx, w, read, scoped, endpoint, deadline, prechecked, prefetched, phases,
             ))
             .await?;
             #[cfg(test)]

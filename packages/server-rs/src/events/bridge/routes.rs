@@ -417,7 +417,14 @@ impl Routes {
             Self::cache(&mut guard.1.sessions, session, loc, Instant::now());
         }
     }
-    pub(super) fn learn_form(&self, generation: u64, kind: &str, form: &str, session: Option<&str>, loc: CachedLocation) {
+    pub(super) fn learn_form(
+        &self,
+        generation: u64,
+        kind: &str,
+        form: &str,
+        session: Option<&str>,
+        loc: CachedLocation,
+    ) {
         let mut guard = self.locations.lock().unwrap();
         if guard.0 == generation {
             if matches!(kind, "form.cancelled" | "form.replied") {

@@ -27,10 +27,10 @@ pub(crate) mod shells;
 #[cfg(test)]
 mod stack_tests;
 
+pub(crate) use crate::git_exec::host_git::invalidate_host_git_cache;
 pub use guards::verify_mutation;
 pub(crate) use guards::verify_ordinary_session_at;
 pub(crate) use guards::verify_ordinary_session_before;
-pub(crate) use crate::git_exec::host_git::invalidate_host_git_cache;
 
 use axum::{
     extract::{Request, State},

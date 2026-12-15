@@ -36,6 +36,7 @@ pub fn routes() -> axum::Router<Shared> {
 }
 
 use crate::git_exec::config_guard;
+pub(crate) use crate::git_exec::hooks;
 #[cfg(test)]
 pub(crate) use crate::git_exec::test_git_serial;
 use crate::git_exec::{
@@ -43,7 +44,6 @@ use crate::git_exec::{
 };
 #[cfg(test)]
 pub(crate) use crate::git_exec::{GitTiming, is_missing_git, with_timing};
-pub(crate) use crate::git_exec::hooks;
 pub use crate::git_exec::{Output, bad, command, empty_hooks, filter_disables, run, run_with_stdin, sha};
 
 use crate::{Error, Shared, Workspace, error, fs_util, worktrees};
@@ -159,10 +159,7 @@ pub(super) async fn repo_target(
                             if slug_owned == "root" {
                                 t.path_identity_live()
                             } else {
-                                cat_clone
-                                    .get("root")
-                                    .ok()
-                                    .is_some_and(|root| t.contains_live_with_verified_root(root))
+                                cat_clone.get("root").ok().is_some_and(|root| t.contains_live_with_verified_root(root))
                             }
                         })
                     })

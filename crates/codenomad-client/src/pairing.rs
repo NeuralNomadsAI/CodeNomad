@@ -367,8 +367,7 @@ fn read_linux_hostname() -> Option<String> {
 pub fn native_device_name() -> Option<String> {
     #[cfg(target_os = "android")]
     {
-        read_android_prop("ro.product.marketname")
-            .or_else(|| read_android_prop("ro.product.model"))
+        read_android_prop("ro.product.marketname").or_else(|| read_android_prop("ro.product.model"))
     }
     #[cfg(target_os = "linux")]
     {
@@ -676,7 +675,10 @@ mod tests {
 
     #[test]
     fn device_name_validation_and_utf8_host_labels_are_safe() {
-        assert_eq!(sanitize_host_label("Café12345").as_deref(), Some("Café12345"));
+        assert_eq!(
+            sanitize_host_label("Café12345").as_deref(),
+            Some("Café12345")
+        );
         assert_eq!(sanitize_host_label("Café.LOCAL").as_deref(), Some("Café"));
         assert_eq!(sanitize_host_label("localhost.local"), None);
 
@@ -689,7 +691,10 @@ mod tests {
             validate_device_name("  Xiaomi   14  ").as_deref(),
             Some("Xiaomi 14")
         );
-        assert_eq!(validate_device_name(&"a".repeat(80)).map(|s| s.len()), Some(80));
+        assert_eq!(
+            validate_device_name(&"a".repeat(80)).map(|s| s.len()),
+            Some(80)
+        );
         assert_eq!(validate_device_name(&"a".repeat(81)), None);
         assert_eq!(validate_device_name("bad\nname"), None);
     }

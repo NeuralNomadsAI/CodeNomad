@@ -314,8 +314,19 @@ async fn moving_session_evicts_cached_form_location_and_routes_settlement_to_new
         async move {
             let key = lane(&event);
             let lease = Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 });
-            route(&app, &routes, &lanes, key, Arc::new(event), endpoint, (Instant::now(), seq), generation, app_gen, lease)
-                .await;
+            route(
+                &app,
+                &routes,
+                &lanes,
+                key,
+                Arc::new(event),
+                endpoint,
+                (Instant::now(), seq),
+                generation,
+                app_gen,
+                lease,
+            )
+            .await;
         }
     };
 
@@ -506,12 +517,10 @@ async fn daemon_replacement_clears_held_recipients_and_retires_in_flight_deliver
     let bridge = tokio::spawn(bridge_with_routes(app.clone(), shutdown.clone(), Arc::clone(&routes)));
 
     // 1. Daemon 1 connects and delivers an interruption -> routes.held records (ses_same, ws.id).
-    let first_connected = timeout(
-        Duration::from_secs(5),
-        next_frame(&app, &sub, |f| f["event"]["type"] == "server.connected"),
-    )
-    .await
-    .unwrap();
+    let first_connected =
+        timeout(Duration::from_secs(5), next_frame(&app, &sub, |f| f["event"]["type"] == "server.connected"))
+            .await
+            .unwrap();
     let first_daemon = first_connected["event"]["data"]["daemon"].as_str().unwrap().to_owned();
     let first_endpoint = app.native.endpoint().unwrap();
     let first_gen = app.inner.lock().unwrap().generation;

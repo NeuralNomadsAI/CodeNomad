@@ -6,8 +6,8 @@ pub(crate) mod config_watch;
 pub(crate) mod host_git;
 
 pub(crate) use checkout_probe::CheckoutProbe;
-pub(crate) use config_guard::{capture_guard_env, seed_filter_cache_from_listing};
 pub use config_guard::filter_disables;
+pub(crate) use config_guard::{capture_guard_env, seed_filter_cache_from_listing};
 
 use crate::{Error, error, shared::read_capped};
 use axum::{Json, http::StatusCode as Status};
