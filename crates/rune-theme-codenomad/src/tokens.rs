@@ -208,6 +208,16 @@ impl Tokens {
             style
         }
     }
+    /// Replaces `style.weight` with a named theme weight token (e.g. `"font-weight-medium"`).
+    pub(crate) fn with_weight(&self, mut style: TextStyle, weight_token: &str) -> TextStyle {
+        style.weight = self.number(weight_token).px();
+        style
+    }
+    /// `TextStyle` for `role` with its ceiled tight line height (`ceil(size * line-height-tight)`).
+    pub(crate) fn text_tight(&self, role: TextRole) -> TextStyle {
+        let style = self.text(role);
+        style.lh((style.size * self.number("line-height-tight").px()).ceil())
+    }
     pub(crate) fn shadow_css(&self, name: &str) -> &'static str {
         self.scoped_value("shadows", name)
             .and_then(Value::as_str)

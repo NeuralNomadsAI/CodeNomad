@@ -173,13 +173,13 @@ pub(crate) fn enter_action<S: 'static>(
     }
 }
 pub fn input(edit: &TextEdit) -> El {
-    base_editor(edit).fill(tokens(dark()).color("surface-field"))
+    base_editor(edit).field_surface()
 }
 fn base_editor(edit: &TextEdit) -> El {
     // Rune's low-level editor retains the application's edit accessor and submit contract.
     rune::text_input(edit, tokens(dark()).text(TextRole::Body))
         .w_full()
-        .padding(tokens(dark()).space(Space::Sm).px())
+        .pad(Space::Sm)
         .dir(rune::Direction::Auto)
 }
 pub fn field(edit: &TextEdit) -> rune_kit::TextInput {
@@ -488,7 +488,7 @@ pub fn safe_area<S>(cx: &rune::Cx<S>, body: El) -> El {
         .pr(right)
         .pb(bottom)
         .pl(left)
-        .fill(tokens(dark()).color("surface-secondary"))
+        .secondary_surface()
         .child(
             rune::col()
                 .key(SAFE_AREA_CONTENT)
@@ -505,7 +505,7 @@ pub fn action_row() -> El {
         .w_full()
         .flex_wrap()
         .items_center()
-        .gap(tokens(dark()).space(Space::Sm).px())
+        .separate(Space::Sm)
 }
 pub fn font_families() -> (&'static str, &'static str) {
     let t = tokens(dark());

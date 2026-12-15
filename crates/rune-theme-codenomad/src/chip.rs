@@ -522,7 +522,7 @@ impl Chip {
             if focus_ring {
                 chip = chip.focusable(true).focus_ring(
                     t.metric("windowIconFocus", "outlineWidth").px(),
-                    -1.0,
+                    t.metric("windowIconFocus", "outlineOffset").px(),
                     t.color("accent-primary"),
                 );
             }
@@ -554,11 +554,9 @@ pub fn status_badge(label: &str) -> El {
 /// Neutral pill metadata chip (non-live roles, templates, agent/model tags).
 pub fn metadata(label: &str) -> El {
     let t = tokens(layout::dark());
-    let size = t.number("font-size-xs").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
     Chip::new(label)
         .tone(ChipTone::Metadata)
-        .font(TextStyle::new(size, t.number("font-weight-medium").px()).lh(lh))
+        .font(t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium"))
         .truncate()
         .build()
 }
@@ -596,7 +594,7 @@ pub fn metric(label: &str, value: &str, full: &str) -> El {
         .items_center()
         .gap(5.0)
         .px(t.space(Space::Sm).px())
-        .py(2.0)
+        .py(t.space(Space::Xxs).px())
         .radius(t.length(Length::ChipRadius).px())
         .border(1.0, t.color("border-base"))
         .border_layout()

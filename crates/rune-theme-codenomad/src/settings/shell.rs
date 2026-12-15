@@ -9,15 +9,16 @@ use crate::{
 use rune::{AppSpec, Cx, El, ScrollSpec, col, el, row, text};
 
 pub(crate) fn settings_kit(dark: bool) -> rune_kit::Kit {
+    let t = tokens(dark);
     let mut kit = crate::kit(dark).clone();
     if legacy_scale() {
-        kit.ty.ui = rune::TextStyle::new(14.0, 400.0).lh(20.0);
-        kit.ty.ui_medium = rune::TextStyle::new(14.0, 500.0).lh(20.0);
-        kit.ty.ui_compact = rune::TextStyle::new(14.0, 400.0).lh(20.0);
+        kit.ty.ui = rune::TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0);
+        kit.ty.ui_medium = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
+        kit.ty.ui_compact = kit.ty.ui;
     } else {
-        kit.ty.ui = rune::TextStyle::new(13.0, 400.0).lh(18.0);
-        kit.ty.ui_medium = rune::TextStyle::new(13.0, 500.0).lh(18.0);
-        kit.ty.ui_compact = rune::TextStyle::new(12.0, 400.0).lh(17.0);
+        kit.ty.ui = t.text(TextRole::Body).lh(18.0);
+        kit.ty.ui_medium = t.with_weight(kit.ty.ui, "font-weight-medium");
+        kit.ty.ui_compact = t.text(TextRole::UiSmall).lh(17.0);
     }
     kit
 }
@@ -28,6 +29,20 @@ pub const NARROW_BREAKPOINT: f32 = 600.0;
 pub const STACK_BREAKPOINT: f32 = 640.0;
 const SIDEBAR_WIDTH: f32 = 260.0;
 const PANE_STACK_BREAKPOINT: f32 = 500.0;
+const HEADER_HEIGHT: f32 = 40.0;
+const LEGACY_HEADER_HEIGHT: f32 = 44.0;
+
+fn header_metrics(t: &crate::Tokens) -> (rune::TextStyle, f32) {
+    if legacy_scale() {
+        (t.text(TextRole::Heading).lh(22.0), LEGACY_HEADER_HEIGHT)
+    } else {
+        (
+            t.with_weight(t.text(TextRole::Body), "font-weight-semibold")
+                .lh(18.0),
+            HEADER_HEIGHT,
+        )
+    }
+}
 
 thread_local! {
     static STACKED_CONTROLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -133,21 +148,7 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
     let (vw, vh) = crate::theme_context::window_size();
     let width = crate::window_frame::clamped_modal_width(vw, 460.0, 1280.0);
     let inset = t.space(Space::Md).px();
-    let (title_style, header_h) = if legacy_scale() {
-        (
-            rune::TextStyle::new(16.0, t.number("font-weight-semibold").px()).lh(22.0),
-            44.0,
-        )
-    } else {
-        (
-            rune::TextStyle::new(
-                t.number("font-size-base").px(),
-                t.number("font-weight-semibold").px(),
-            )
-            .lh(18.0),
-            40.0,
-        )
-    };
+    let (title_style, header_h) = header_metrics(t);
     let max_body_h = if vh > 0.0 {
         (vh - inset * 2.0 - header_h - 2.0).max(160.0)
     } else {
@@ -327,11 +328,10 @@ pub fn placed_window<S: 'static>(
 }
 
 pub fn narrow_frame(content: El, overlays: Vec<El>) -> El {
-    let t = tokens(layout::dark());
     el().full_width()
         .full_height()
         .min_w(0.0)
-        .fill(t.color("surface-secondary"))
+        .secondary_surface()
         .child(content)
         .children(overlays)
 }
@@ -352,7 +352,6 @@ pub fn embedded_narrow_frame<S: 'static>(
 }
 
 pub fn narrow_pane(section: &str, header: El, children: impl IntoIterator<Item = El>) -> El {
-    let t = tokens(layout::dark());
     col()
         .full_width()
         .full_height()
@@ -367,8 +366,7 @@ pub fn narrow_pane(section: &str, header: El, children: impl IntoIterator<Item =
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .px(t.space(Space::Md).px())
-                .py(t.space(Space::Md).px())
+                .pad(Space::Md)
                 .children(children)
                 .hover_scrollbar(),
         )
@@ -387,14 +385,14 @@ pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
     let t = tokens(layout::dark());
     el().full_width()
         .full_height()
-        .fill(t.color("surface-secondary"))
+        .secondary_surface()
         .child(
             row()
                 .full_width()
                 .full_height()
                 .child(
                     col()
-                        .w(260.0)
+                        .w(SIDEBAR_WIDTH)
                         .full_height()
                         .border_sides([0.0, 1.0, 0.0, 0.0], t.color("border-divider"))
                         .child(sidebar),
@@ -406,21 +404,7 @@ pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
 
 pub fn heading(title: &str) -> El {
     let t = tokens(layout::dark());
-    let (title_style, h) = if legacy_scale() {
-        (
-            rune::TextStyle::new(16.0, t.number("font-weight-semibold").px()).lh(22.0),
-            44.0,
-        )
-    } else {
-        (
-            rune::TextStyle::new(
-                t.number("font-size-base").px(),
-                t.number("font-weight-semibold").px(),
-            )
-            .lh(18.0),
-            40.0,
-        )
-    };
+    let (title_style, h) = header_metrics(t);
     UtilityHeader::new(title)
         .surface(HeaderSurface::Chrome)
         .height_px(h)

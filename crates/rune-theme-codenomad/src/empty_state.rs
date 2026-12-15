@@ -14,7 +14,6 @@ const BRAND_TITLE_LINE: f32 = 36.0;
 const BRAND_TITLE_SIZE_NARROW: f32 = 24.0;
 const BRAND_TITLE_LINE_NARROW: f32 = 32.0;
 const CONTENT_MAX_WIDTH: f32 = 384.0;
-const CODE_FONT_SIZE: f32 = 13.0;
 
 // Translated from packages/ui/src/images/CodeNomad-Logo-OnDark.svg (-100 -115.47 200 230.94).
 static LOGO_ON_DARK: Icon = Icon {
@@ -67,9 +66,8 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool, viewport_height: Option<f
     let regular = t.number("font-weight-regular").px();
     let primary = t.color("text-primary");
     let muted = t.color("text-muted");
-    let base_size = t.number("font-size-base").px();
-    let base_line = (base_size * t.number("line-height-normal").px()).ceil();
-    let base_style = TextStyle::new(base_size, regular).lh(base_line);
+    let body = t.text(TextRole::Body);
+    let base_style = body.lh(body.line_px().ceil());
     let title_size = t.number("font-size-xl").px();
     let title_line = (title_size * t.number("line-height-tight").px()).ceil();
     let title_style = TextStyle::new(title_size, regular).lh(title_line);
@@ -85,8 +83,7 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool, viewport_height: Option<f
         (LOGO_SIZE, BRAND_TITLE_SIZE, BRAND_TITLE_LINE)
     };
     let brand_style = TextStyle::new(brand_size, semibold).lh(brand_line);
-    let code_line = (CODE_FONT_SIZE * t.number("line-height-tight").px()).ceil();
-    let code_style = TextStyle::new(CODE_FONT_SIZE, regular).lh(code_line).mono();
+    let code_style = t.text_tight(TextRole::Mono);
 
     let header_pb = if compact_height { Space::Md } else { Space::Xl };
     let title_pb = if compact_height { Space::Sm } else { Space::Md };
@@ -131,8 +128,7 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool, viewport_height: Option<f
                 .key("branded-empty-tip-at")
                 .fill(t.color("surface-code"))
                 .px(6.0)
-                .py(2.0)
-                .radius(0.0)
+                .py(t.space(Space::Xxs).px())
                 .child(text("@").font(code_style).color(muted)),
         );
 
@@ -353,9 +349,7 @@ impl EmptyState {
                 box_el
             }
             EmptyVariant::Note => {
-                let size = t.number("font-size-sm").px();
-                let font = TextStyle::new(size, t.number("font-weight-regular").px())
-                    .lh(size * t.number("line-height-normal").px());
+                let font = t.text(TextRole::UiSmall);
                 let len = self.title.len();
                 let mut el = rich(self.title, vec![Span::new(0, len).italic()])
                     .font(font)
@@ -402,14 +396,9 @@ impl EmptyState {
                 container.child(msg)
             }
             EmptyVariant::Panel => {
-                let title_size = t.number("font-size-sm").px();
                 let default_title_style =
-                    TextStyle::new(title_size, t.number("font-weight-medium").px())
-                        .lh(title_size * t.number("line-height-normal").px());
-                let detail_size = t.number("font-size-xs").px();
-                let detail_style =
-                    TextStyle::new(detail_size, t.number("font-weight-regular").px())
-                        .lh(detail_size * t.number("line-height-normal").px());
+                    t.with_weight(t.text(TextRole::UiSmall), "font-weight-medium");
+                let detail_style = t.text(TextRole::Small);
                 let has_detail_or_primary = self.detail.is_some() || self.icon.is_some();
                 let mut block = col()
                     .full_width()
