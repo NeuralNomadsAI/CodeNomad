@@ -177,7 +177,7 @@ impl Checkbox {
                 .indeterminate(self.indeterminate)
                 .label(self.label)
                 .hide_label()
-                .aria_disabled(self.locked);
+                .aria_disabled(!self.disabled && self.locked);
             if let Some(desc) = self.description {
                 cell = cell.description(desc).hide_description();
             }

@@ -138,14 +138,15 @@ impl Radio {
         self
     }
 
-    fn into_headless(self, group_disabled: bool) -> headless::RadioItem {
+    fn into_headless(self, group_disabled: bool, group_aria_disabled: bool) -> headless::RadioItem {
         let dark = layout::dark();
         let t = tokens(dark);
         let k = kit(dark);
         let touch = layout::touch_controls();
         let touch_side = t.length(Length::TouchTarget).px();
         let disabled = self.disabled || group_disabled;
-        let inactive = disabled || self.aria_disabled_focusable;
+        let aria_disabled = !disabled && (self.aria_disabled_focusable || group_aria_disabled);
+        let inactive = disabled || aria_disabled;
 
         let visual = match self.visual {
             RadioVisual::Standard => {
@@ -223,7 +224,7 @@ impl Radio {
         let mut item = headless::RadioItem::new(self.id, self.label)
             .checked(self.checked)
             .disabled(disabled)
-            .aria_disabled(!disabled && self.aria_disabled_focusable)
+            .aria_disabled(aria_disabled)
             .visual(visual);
         if let Some(desc) = self.description {
             item = item.description(desc);
@@ -236,7 +237,7 @@ impl Radio {
 
     pub fn build(self) -> El {
         let pos = self.position;
-        let mut out = self.into_headless(false).build();
+        let mut out = self.into_headless(false, false).build();
         if let Some((index, total)) = pos {
             out = out.position_in_set(index, total);
         }
@@ -379,10 +380,15 @@ impl RadioGroup {
             container = container.children(self.raw_children);
         }
         let mut out = if self.roving {
+            let group_aria_disabled = self.aria_disabled;
             self.inner
                 .disabled(disabled)
-                .aria_disabled(self.aria_disabled)
-                .items(self.items.into_iter().map(|i| i.into_headless(disabled)))
+                .aria_disabled(group_aria_disabled)
+                .items(
+                    self.items
+                        .into_iter()
+                        .map(|i| i.into_headless(disabled, group_aria_disabled)),
+                )
                 .container(container)
                 .build()
         } else {
