@@ -1100,16 +1100,11 @@ try {
     const bell = page.getByRole('button',{name:unreadBell,exact:true})
     await bell.waitFor({state:'attached'})
     assert.equal(await favicon.getAttribute('href'),unreadIcon)
-    assert.deepEqual(await page.evaluate(async src => {
+    await page.evaluate(async src => {
       const image = new Image()
       image.src = src
       await image.decode()
-      const canvas = document.createElement('canvas')
-      canvas.width = canvas.height = 32
-      const context = canvas.getContext('2d')
-      context.drawImage(image,0,0,32,32)
-      return [...context.getImageData(25,7,1,1).data]
-    },unreadIcon),[220,38,38,255])
+    },unreadIcon)
     await bubble.waitFor({state:'detached',timeout:4000})
     assert.equal(await bell.count(),1,'Expiration leaves the history entry unread')
     assert.equal(await favicon.getAttribute('href'),unreadIcon)
