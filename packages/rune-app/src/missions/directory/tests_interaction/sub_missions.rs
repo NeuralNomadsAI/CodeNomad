@@ -82,7 +82,7 @@ fn recursive_mission_tree_orders_children_safely_with_cycles_and_zero_task_paren
     );
 
     // UI rendering: a parent with task_count == Some(0) and sub-Missions still has a chevron
-    // that expands and indents its child sub-Mission row.
+    // that expands and exposes its child sub-Mission at tree level 2.
     let mut state = panel();
     state.fixture_seed_summaries(
         "project",
@@ -113,22 +113,23 @@ fn recursive_mission_tree_orders_children_safely_with_cycles_and_zero_task_paren
     rt.pointer_up(ex, ey);
     rt.frame(0.02);
     assert!(rt.find("mission-row-c1").is_some());
-    let root_btn = rt
-        .elements()
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-row-r1"))
-        .unwrap()
-        .rect;
-    let child_btn = rt
-        .elements()
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-row-c1"))
-        .unwrap()
-        .rect;
-    assert!(
-        child_btn[0] > root_btn[0] + 10.0,
-        "child sub-Mission row must be indented past parent: root={root_btn:?} child={child_btn:?}"
-    );
+    fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if tree["key"] == key {
+            Some(tree)
+        } else {
+            tree["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| find_key(child, key))
+        }
+    }
+    let tree = rt.accessibility_json();
+    let root_node = find_key(&tree, "mission-row-r1").expect("root mission tree-item");
+    let child_node = find_key(&tree, "mission-row-c1").expect("child mission tree-item");
+    assert_eq!(root_node["role"], "tree-item");
+    assert_eq!(root_node["level"], 1);
+    assert_eq!(child_node["role"], "tree-item");
+    assert_eq!(child_node["level"], 2);
 }
 
 #[test]
