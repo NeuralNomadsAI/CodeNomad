@@ -280,7 +280,6 @@ impl Display {
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
     }
-    #[cfg(test)]
     pub(crate) fn reading(&self) -> &super::reading::Reading {
         &self.active.reading
     }
@@ -299,11 +298,6 @@ impl Display {
             self.tool_clock.shown_count(),
         )
     }
-    #[cfg(not(test))]
-    pub(super) fn reading(&self) -> &super::reading::Reading {
-        &self.active.reading
-    }
-
     pub(crate) fn scope(&self) -> Option<(&str, &str, &str)> {
         self.workspace
             .as_ref()

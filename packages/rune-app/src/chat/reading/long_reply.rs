@@ -187,6 +187,7 @@ pub(crate) fn probe(s: &State) -> Option<El> {
                         reading.released_reply = Some(measured.message);
                         reading.following = false;
                         reading.note_programmatic_scroll();
+                        reading.discard_passage();
                         tx.release_stick_bottom("history");
                         tx.scroll_key_to(measured.target, 0.0);
                     }

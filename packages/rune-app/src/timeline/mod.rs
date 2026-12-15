@@ -128,7 +128,6 @@ pub(crate) struct Timeline {
     visible: bool,
     rail_shown: bool,
     poll_input_waiting: bool,
-    keep_passage_deferred: Option<(String, f32)>,
     live: bool,
     width: f32,
     width_probe: WidthProbe,
@@ -371,11 +370,11 @@ fn suspend_view(s: &mut State, keep_outline: bool) {
     }
     cancel_jump(s);
     navigation::clear_browse(s);
+    s.transcript_display.reading_mut().deferred_passage = None;
     let t = owner(s);
     t.visible = false;
     t.live = false;
     t.rail_bounds.0.set([0.0; 4]);
-    t.keep_passage_deferred = None;
     t.previews.hide();
     cancel_scan(t);
     t.refresh = true;
@@ -424,6 +423,9 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             }
             t.backend = Some(backend.clone());
             t.refresh = true;
+            if !same {
+                s.transcript_display.reading_mut().discard_passage();
+            }
         }
         Event::HistoryInvalidated | Event::SessionDeleted | Event::RevertChanged => {
             invalidate_outline(s);
@@ -781,46 +783,39 @@ pub(super) fn defer_keep_passage(s: &mut State, tx: &mut rune::Tx) {
     {
         return;
     }
-    if owner(s).keep_passage_deferred.is_none()
-        && let Some(target) = crate::chat::reading::passage_target(s)
-    {
-        owner(s).keep_passage_deferred = Some(target);
+    if s.transcript_display.reading().deferred_passage.is_none() {
+        s.transcript_display.reading_mut().deferred_passage =
+            crate::chat::reading::passage_target(s);
     }
-    if owner(s).keep_passage_deferred.is_some() {
+    if s.transcript_display.reading().deferred_passage.is_some() {
         tx.wake_after(std::time::Duration::ZERO);
     }
 }
 
 fn flush_deferred_keep_passage(s: &mut State, tx: &mut rune::Tx, input_waiting: bool) -> bool {
+    let Some((key, offset)) = s.transcript_display.reading_mut().deferred_passage.take() else {
+        return false;
+    };
     let on_conversation = conversation_shown(s);
     let deferring = s
         .reader
         .as_ref()
         .is_some_and(crate::chat::reader::Reader::defers_scroll);
     let t = owner(s);
-    if t.keep_passage_deferred.is_none() {
-        return false;
-    }
     let scroll = t.scroll.get();
     let scrolled =
         scroll.transcript != t.jump.last.transcript || scroll.wheel_last_rail == Some(false);
     if deferring || scrolled || !on_conversation || t.jump.align.is_some() {
-        t.keep_passage_deferred = None;
         return false;
     }
     if input_waiting {
+        s.transcript_display.reading_mut().deferred_passage = Some((key, offset));
         tx.wake_after(std::time::Duration::ZERO);
         return false;
     }
-    if let Some((key, offset)) = t.keep_passage_deferred.take() {
-        s.transcript_display
-            .reading_mut()
-            .note_programmatic_scroll();
-        tx.scroll_key_to(key, offset);
-        true
-    } else {
-        false
-    }
+    s.transcript_display.reading().note_programmatic_scroll();
+    tx.scroll_key_to(key, offset);
+    true
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {

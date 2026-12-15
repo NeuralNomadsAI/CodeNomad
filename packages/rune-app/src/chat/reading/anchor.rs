@@ -11,9 +11,7 @@ impl Reading {
         match bookmark {
             Bookmark::Latest => self.reset_to_latest(revision),
             Bookmark::Message { id, offset } => {
-                if width_grew {
-                    self.passage = None;
-                }
+                self.discard_passage();
                 let prev_height = self
                     .top
                     .as_ref()
@@ -195,6 +193,7 @@ impl Reading {
 
     pub(in crate::chat) fn clear_row_guard(&mut self) {
         self.scope = Rc::new(());
+        self.discard_passage();
         self.min_record_revision = 0;
         self.frame_restore = None;
         self.end_wheel_gesture();

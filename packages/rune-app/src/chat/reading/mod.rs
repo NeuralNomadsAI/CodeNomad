@@ -202,6 +202,7 @@ pub(crate) struct Reading {
     scroll_state: Rc<Cell<ScrollObserved>>,
     live_rows: Rc<RefCell<HashMap<String, (Weak<()>, DrawnRect)>>>,
     passage: Option<Passage>,
+    pub(crate) deferred_passage: Option<(String, f32)>,
     jump: Option<String>,
     jump_manual_seq: u64,
     lookup: Option<Jump>,
@@ -253,6 +254,7 @@ impl Default for Reading {
             scroll_state: Rc::new(Cell::new(ScrollObserved::default())),
             live_rows: Rc::new(RefCell::new(HashMap::new())),
             passage: None,
+            deferred_passage: None,
             jump: None,
             jump_manual_seq: 0,
             lookup: None,
@@ -286,7 +288,14 @@ impl Reading {
         (cur.seq, cur.offset, cur.max)
     }
 
+    // A directed jump supersedes the last drawn passage and any queued rail reflow.
+    pub(crate) fn discard_passage(&mut self) {
+        self.passage = None;
+        self.deferred_passage = None;
+    }
+
     pub(super) fn set_jump(&mut self, id: String) {
+        self.discard_passage();
         self.jump = Some(id);
         self.jump_manual_seq = self.scroll_state.get().manual_seq;
     }
@@ -495,7 +504,7 @@ impl Reading {
         self.following = true;
         self.at_bottom = true;
         self.top = None;
-        self.passage = None;
+        self.discard_passage();
         self.jump = None;
         self.top_manual_seq = self.scroll_state.get().manual_seq;
         self.min_record_revision = self.min_record_revision.max(min_revision);
@@ -508,7 +517,7 @@ impl Reading {
     pub(super) fn go_to_top(&mut self) {
         self.following = false;
         self.top = None;
-        self.passage = None;
+        self.discard_passage();
         self.jump = None;
         self.resize_anchor = None;
         self.frame_restore = None;
@@ -519,6 +528,7 @@ impl Reading {
     }
 
     pub(super) fn hold(&mut self, message: String) {
+        self.discard_passage();
         self.following = false;
         self.top = Some((message, 0.0, 0.0));
         self.jump = None;

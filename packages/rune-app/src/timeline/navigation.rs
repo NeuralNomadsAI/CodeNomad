@@ -673,13 +673,12 @@ pub(super) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
                 "history",
                 &format!("{}/history-search-match", target.message),
             );
-            s.transcript_display
-                .reading_mut()
-                .note_programmatic_scroll();
+            let reading = s.transcript_display.reading_mut();
+            reading.discard_passage();
+            reading.note_programmatic_scroll();
             return true;
         }
     };
-    owner(s).keep_passage_deferred = None;
     tx.instant();
     tx.scroll_key_to(
         if key == message {

@@ -410,6 +410,72 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
 }
 
 #[test]
+fn returning_to_a_session_does_not_replay_a_deferred_rail_reflow() {
+    let mut s = crate::init();
+    s.transcript_display.bind("server", "workspace", "first");
+    s.transcript_display.reading_mut().deferred_passage = Some(("old-row".into(), -10.0));
+    s.transcript_display.bind("server", "workspace", "second");
+    s.transcript_display.bind("server", "workspace", "first");
+    assert!(s.transcript_display.reading().deferred_passage.is_none());
+}
+
+#[test]
+fn directed_jumps_win_over_concurrent_and_deferred_rail_reflow() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::fixture_transcript(&mut s, json!({"showMessageTimeline":true}));
+    s.messages = (0..20).map(|i| user(&format!("row-{i}"))).collect();
+    owner(&mut s).width = 800.0;
+    let mut rt = Runtime::new(s, view, (800.0, 520.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_key_to("row-10", -100.0);
+    });
+    settle(&mut rt);
+    assert!(rt.presented("timeline").is_some());
+    assert!(crate::chat::reading::passage_target(&rt.state).is_some());
+    rt.update(|s, tx| {
+        assert!(crate::chat::reading::jump_user(s, true, tx));
+        crate::settings::fixture_transcript(s, json!({"showMessageTimeline":false}));
+    });
+    settle(&mut rt);
+    assert!(rt.presented("timeline").is_none());
+    let history = rt.presented("history").unwrap().0;
+    let row = rt.presented("row-9").unwrap().0;
+    assert!((row[1] - history[1]).abs() < 3.0, "{row:?} {history:?}");
+
+    for (first, offline) in [(true, false), (false, false), (false, true)] {
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_key_to("row-10", -100.0);
+        });
+        settle(&mut rt);
+        rt.update(|s, tx| {
+            super::defer_keep_passage(s, tx);
+            assert!(s.transcript_display.reading().deferred_passage.is_some());
+            s.stream_offline = offline;
+            if first {
+                assert!(crate::chat::reader::oldest(s, tx));
+            } else {
+                crate::latest(s, tx);
+            }
+        });
+        settle(&mut rt);
+        if first {
+            assert_eq!(rt.scroll_offset_f64("history").unwrap().1, 0.0);
+        } else {
+            assert_eq!(
+                rt.scroll_at_bottom("history"),
+                Some(true),
+                "offline={offline}"
+            );
+        }
+    }
+}
+
+#[test]
 fn toggling_rail_at_fixed_width_keeps_inner_passage_anchored() {
     const WIDTH: f32 = 470.0;
     let mut s = crate::init();
