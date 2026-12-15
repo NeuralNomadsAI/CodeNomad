@@ -54,11 +54,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    sync::LazyLock,
-    time::Duration,
-};
+use std::{path::Path, sync::LazyLock, time::Duration};
 use tokio::process::Command;
 
 const TWO_MIB: usize = 2 * 1024 * 1024;
@@ -78,7 +74,7 @@ pub(super) async fn repo_target(
     app: &crate::App,
     id: &str,
     slug: &str,
-) -> Result<(Workspace, crate::worktrees::linked::Tree, PathBuf), Error> {
+) -> Result<(Workspace, crate::worktrees::linked::Tree, Workspace), Error> {
     let w = app.workspace(id)?;
     let hit = crate::worktrees::linked::http_read(app, &w, crate::worktrees::linked::ReadMode::Validated).await?;
     let hit = if hit.from_cache && matches!(hit.snapshot, crate::worktrees::linked::HttpSnapshot::NonGit) {
@@ -191,8 +187,8 @@ pub(super) async fn repo_target(
     if !tree.direct_folder() {
         return Err(error(Status::NOT_FOUND, "Worktree folder is missing"));
     }
-    let opened = w.path.clone();
-    Ok((crate::worktrees::linked::scope(w, tree), tree.clone(), opened))
+    let origin = w.clone();
+    Ok((crate::worktrees::linked::scope(w, tree), tree.clone(), origin))
 }
 fn notify(app: &crate::App, opened: &Path, directory: &Path, registered: &Path) {
     worktrees::emit_git_changed(app, opened, directory, registered);
@@ -242,9 +238,11 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
     if items.is_empty() {
         return Err(bad("Invalid path count"));
     }
-    let (w, tree, opened) = repo_target(&app, &id, &slug).await?;
+    let (w, tree, origin) = repo_target(&app, &id, &slug).await?;
     let admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(tree.registered())])?;
-    app.workspace(&id)?;
+    if !app.workspace_current(&origin) {
+        return Err(crate::not_found());
+    }
     let w_check = w.clone();
     let (validated, dir_candidates) = tokio::task::spawn_blocking(move || -> Result<_, Error> {
         fs_util::root(&w_check)?;
@@ -276,7 +274,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
             || !crate::fs_util::paths::admits_for(Path::new(""), &w.path, root_text.as_ref())
             || crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
-            || app.workspace(&id).is_err()
+            || !app.workspace_current(&origin)
         {
             return Err(conflict("Worktree changed"));
         }
@@ -286,7 +284,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
             stage,
             &validated,
             || {
-                if !tree.contains_live(&w.path) || app.workspace(&id).is_err() {
+                if !tree.contains_live(&w.path) || !app.workspace_current(&origin) {
                     return Err(conflict("Worktree changed"));
                 }
                 Ok(())
@@ -294,7 +292,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
             |_| {},
         )
         .await?;
-        notify(&app, &opened, &w.path, tree.registered());
+        notify(&app, &origin.path, &w.path, tree.registered());
         Ok(Json(json!({"ok":true})))
     })
     .await
@@ -347,9 +345,11 @@ async fn commit_inner(
     if message.is_empty() || message.len() > 16384 || message.contains('\0') {
         return Err(bad("Invalid commit message"));
     }
-    let (w, tree, opened) = repo_target(&app, &id, &slug).await?;
+    let (w, tree, origin) = repo_target(&app, &id, &slug).await?;
     let admitted = crate::worktrees::fence::admit(&[crate::worktrees::fence::identity(tree.registered())])?;
-    app.workspace(&id)?;
+    if !app.workspace_current(&origin) {
+        return Err(crate::not_found());
+    }
     if !tree.contains_live(&w.path) {
         return Err(error(Status::CONFLICT, "Worktree changed"));
     }
@@ -362,7 +362,7 @@ async fn commit_inner(
         if !crate::fs_util::paths::admits_for(Path::new(""), &w.path, root_text.as_ref())
             || crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
-            || app.workspace(&id).is_err()
+            || !app.workspace_current(&origin)
         {
             return Err(conflict("Worktree changed"));
         }
@@ -379,7 +379,7 @@ async fn commit_inner(
             user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
             None
         };
-        notify(&app, &opened, &w.path, tree.registered());
+        notify(&app, &origin.path, &w.path, tree.registered());
         let mut ack = json!({"ok":true});
         if let Some(head) = published {
             ack["commitSha"] = json!(head);

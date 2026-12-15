@@ -577,5 +577,6 @@ async fn build_git_fixture(label: &str, repo_dir: &Path) -> (Shared, String, Fix
     (app, id.to_string(), guard)
 }
 
+mod cross_lot_c07_c08_tests;
 mod diff_warm_perf;
 mod status_and_staging;

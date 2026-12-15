@@ -325,6 +325,7 @@ export class MissionWakeCoordinator {
       if (parent.goal?.childResult !== current.goal?.childResult) return false
       const resumed = await this.wakeParentLocked(current, retries)
       if (!resumed.emitted && resumed.mission.revision !== current.revision) this.host.emit(resumed.mission)
+      if (resumed.outcome === "active" && resumed.mission.pendingInstruction) this.recheckInstruction(resumed.mission)
       return resumed.outcome === "queued" || resumed.outcome === "active"
     }, { replay: recovery, duringControl: async () => {
       deferForTree(projectToken, parent.id, replay => this.wakeParent(parent, replay, retries))

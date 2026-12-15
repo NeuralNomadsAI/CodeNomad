@@ -51,6 +51,7 @@ pub(super) async fn restore(
         pause.reached.add_permits(1);
         pause.release.acquire().await.unwrap().forget();
     }
+    verify_live()?;
     lock.publish()
 }
 
