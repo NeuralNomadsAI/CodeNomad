@@ -16,6 +16,7 @@ use axum::{
 };
 use hyper_util::rt::TokioIo;
 use reqwest::Url;
+use rustls_pki_types::{CertificateDer, pem::PemObject};
 use serde_json::json;
 use tokio::net::TcpStream;
 use tokio_util::either::Either;
@@ -275,8 +276,8 @@ fn own_listener(app: &crate::App, target: &Url) -> Option<Response> {
 /// the extra file can make an HTTPS SideCar verify, as for the reference.
 static TLS: LazyLock<tokio_rustls::TlsConnector> = LazyLock::new(|| {
     let mut roots = rustls::RootCertStore::empty();
-    if let Some(file) = std::env::var_os("NODE_EXTRA_CA_CERTS").and_then(|p| std::fs::File::open(p).ok()) {
-        for cert in rustls_pemfile::certs(&mut std::io::BufReader::new(file)).flatten() {
+    if let Some(certs) = std::env::var_os("NODE_EXTRA_CA_CERTS").and_then(|p| CertificateDer::pem_file_iter(p).ok()) {
+        for cert in certs.flatten() {
             let _ = roots.add(cert);
         }
     }
