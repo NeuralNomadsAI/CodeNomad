@@ -2,7 +2,7 @@ use super::super::AutomationsPanel;
 use super::{active_shell_list, sample_shell, settle_list_at};
 use crate::{
     State,
-    files::test_http::{Http, wait},
+    files::test_http::{Http, settle_until, wait, wake_signal},
     platform,
 };
 use codenomad_client::automations::{Action, AutomationOutcome, AutomationStatus};
@@ -228,7 +228,7 @@ fn shell_exited_filters_relevant_automations_and_coalesces_settle_bursts() {
         panel.shell_settle_at_ms = None;
         panel.items = vec![active_row];
         let reads = crate::platform::reads::Reads::default();
-        let wake: rune::Waker = std::sync::Arc::new(|| {});
+        let (wake, wake_notify) = wake_signal();
         let mut tx = Tx::default();
 
         panel.note_shell_exited();
@@ -241,12 +241,10 @@ fn shell_exited_filters_relevant_automations_and_coalesces_settle_bursts() {
         assert!(!panel.dirty);
 
         // Wait for immediate read to complete with unchanged signature -> arms 1.5s settle timer.
-        for _ in 0..50 {
-            if panel.poll_at(10_050.0, false, &reads, &wake, &mut tx) && panel.read.is_none() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        settle_until(&wake_notify, "immediate shell automation read", || {
+            panel.poll_at(10_050.0, false, &reads, &wake, &mut tx) && panel.read.is_none()
+        })
+        .await;
         assert!(panel.read.is_none());
         assert_eq!(panel.shell_settle_at_ms, Some(11_550.0));
 
@@ -267,12 +265,12 @@ fn shell_exited_filters_relevant_automations_and_coalesces_settle_bursts() {
         );
         assert!(panel.shell_settle_at_ms.is_none());
 
-        for _ in 0..50 {
-            if panel.poll_at(11_600.0, false, &reads, &wake, &mut tx) && panel.read.is_none() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        settle_until(
+            &wake_notify,
+            "coalesced follow-up shell automation read",
+            || panel.poll_at(11_600.0, false, &reads, &wake, &mut tx) && panel.read.is_none(),
+        )
+        .await;
         assert!(panel.read.is_none());
         assert!(
             panel.shell_settle_at_ms.is_none(),

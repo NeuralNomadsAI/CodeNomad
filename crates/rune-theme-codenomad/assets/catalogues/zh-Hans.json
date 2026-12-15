@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "尚未配对任何设备。",
   "remoteControl.devices.lastSeen": "上次活动：{time}",
+  "remoteControl.devices.rename": "重命名",
   "remoteControl.devices.revocationPending": "撤销待保存",
   "remoteControl.devices.revoke": "撤销",
   "remoteControl.devices.title": "已配对设备",

@@ -1,16 +1,39 @@
 use super::*;
-use crate::{Phase, catalog::Project};
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
+use crate::{
+    Phase,
+    catalog::Project,
+    files::test_http::{settle_until, wake_signal},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
+
+fn launcher_with_wake() -> (Launcher, Arc<tokio::sync::Notify>) {
+    let (wake, notify) = wake_signal();
+    let mut l = Launcher::fixture();
+    l.wake = wake;
+    (l, notify)
+}
+
+async fn wait_launcher(
+    rt: &mut rune::Runtime<crate::State>,
+    notify: &tokio::sync::Notify,
+    label: &str,
+    mut pending: impl FnMut(&Launcher) -> bool,
+) {
+    settle_until(notify, label, || {
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+        !pending(rt.state.screen.launcher().unwrap())
+    })
+    .await;
+}
 
 async fn spawn_renewal_server(
     server_id: &'static str,
@@ -87,7 +110,7 @@ fn managed_local_host_renews_expired_session_without_showing_login() {
         });
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-managed".into());
         l.host = Some(host);
@@ -127,24 +150,10 @@ fn managed_local_host_renews_expired_session_without_showing_login() {
         assert!(!rt.state.screen.is_launcher());
         assert!(!crate::shell::launcher_replaces_project(&rt.state));
 
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "managed renewal timed out"
-            );
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "managed renewal", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let l = rt.state.screen.launcher().unwrap();
         assert!(!l.authentication_required);
@@ -175,7 +184,7 @@ fn failed_managed_renewal_falls_back_to_login_once_without_looping() {
         });
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-managed".into());
         l.host = Some(host);
@@ -189,24 +198,10 @@ fn failed_managed_renewal_falls_back_to_login_once_without_looping() {
             &mut rt.state,
             &expired
         ));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "managed renewal timed out"
-            );
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "managed renewal", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(rt.state.screen.is_launcher());
         assert!(rt.state.screen.launcher().unwrap().authentication_required);
@@ -253,7 +248,7 @@ fn managed_renewal_rejects_server_identity_mismatch_and_shows_login() {
             );
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-expected".into());
         l.host = Some(host);
@@ -267,24 +262,10 @@ fn managed_renewal_rejects_server_identity_mismatch_and_shows_login() {
             &mut rt.state,
             &expired
         ));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "managed renewal timed out"
-            );
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "managed renewal", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         assert!(rt.state.screen.is_launcher());
         assert!(crate::shell::launcher_replaces_project(&rt.state));
         let l = rt.state.screen.launcher().unwrap();
@@ -370,7 +351,7 @@ fn attested_managed_renewal_keeps_new_cookie_when_projects_list_fails() {
             );
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-ok".into());
         l.host = Some(host);
@@ -384,24 +365,10 @@ fn attested_managed_renewal_keeps_new_cookie_when_projects_list_fails() {
             &mut rt.state,
             &expired
         ));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "managed renewal timed out"
-            );
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "managed renewal", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         let l = rt.state.screen.launcher().unwrap();
         assert!(!l.authentication_required, "attested cookie must be kept");
         assert!(
@@ -420,24 +387,10 @@ fn attested_managed_renewal_keeps_new_cookie_when_projects_list_fails() {
         // Dedicated project inventory retry recovers the project list with the kept cookie.
         fail_workspaces.store(false, Ordering::SeqCst);
         refresh_projects(&mut rt.state);
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .projects_refresh
-            .is_some()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "projects refresh timed out"
-            );
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "projects refresh", |l| {
+            l.projects_refresh.is_some()
+        })
+        .await;
         let l = rt.state.screen.launcher().unwrap();
         assert!(!l.projects_stale);
         assert_eq!(l.error, None);
@@ -485,7 +438,7 @@ fn launcher_job_proxied_401_does_not_expire_live_codenomad_session() {
         let base = format!("http://127.0.0.1:{port}/");
         let backend = Backend::unauthenticated(&base).unwrap();
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(backend.clone());
         let check_backend = backend.clone();
         l.job("sessionList.reload.error", async move {
@@ -502,17 +455,7 @@ fn launcher_job_proxied_401_does_not_expire_live_codenomad_session() {
         };
         let mut rt =
             rune::Runtime::new(s, crate::view, (1000.0, 800.0), rune::Env::new(false, 1.0));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt.state.screen.launcher().unwrap().pending {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "launcher job timed out"
-            );
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "launcher job", |l| l.pending).await;
         let l = rt.state.screen.launcher().unwrap();
         assert!(!l.authentication_required);
         assert_eq!(l.error, Some("sessionList.reload.error"));
@@ -575,7 +518,7 @@ fn renewed_cookie_revoked_on_workspaces_401_is_rejected_and_shows_login() {
             );
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-ok".into());
         l.host = Some(host);
@@ -589,21 +532,10 @@ fn renewed_cookie_revoked_on_workspaces_401_is_rejected_and_shows_login() {
             &mut rt.state,
             &expired
         ));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(std::time::Instant::now() < deadline, "renewal timed out");
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "renewal", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         assert!(rt.state.screen.is_launcher());
         let l = rt.state.screen.launcher().unwrap();
         assert!(
@@ -649,7 +581,7 @@ fn stale_created_reply_after_renewal_preserves_session_without_binding_expired_b
             );
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-managed".into());
         l.host = Some(host);
@@ -681,21 +613,10 @@ fn stale_created_reply_after_renewal_preserves_session_without_binding_expired_b
         assert!(rt.state.phase == Phase::Reconnecting);
 
         // Wait for managed renewal to settle while the old Created job is still pending.
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(std::time::Instant::now() < deadline, "renewal timed out");
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "renewal", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         let renewed_client = rt
             .state
             .screen
@@ -771,7 +692,7 @@ fn transient_managed_renewal_retries_once_and_recovers() {
         });
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-managed".into());
         l.host = Some(host);
@@ -785,24 +706,10 @@ fn transient_managed_renewal_retries_once_and_recovers() {
             &mut rt.state,
             &expired
         ));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "transient retry timed out"
-            );
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "transient retry", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         let l = rt.state.screen.launcher().unwrap();
         assert!(!l.authentication_required);
@@ -843,7 +750,7 @@ fn stale_connected_reply_after_renewal_does_not_reinstall_expired_backend() {
             );
 
         let mut s = crate::init();
-        let mut l = Launcher::fixture();
+        let (mut l, wake_notify) = launcher_with_wake();
         l.connection = Some(expired.clone());
         l.server_id = Some("srv-managed".into());
         l.host = Some(host);
@@ -861,21 +768,10 @@ fn stale_connected_reply_after_renewal_does_not_reinstall_expired_backend() {
             &mut rt.state,
             &expired
         ));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while rt
-            .state
-            .screen
-            .launcher()
-            .unwrap()
-            .managed_renewal
-            .is_some()
-        {
-            assert!(std::time::Instant::now() < deadline, "renewal timed out");
-            rt.update(|s, tx| {
-                let _ = poll(s, tx);
-            });
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_launcher(&mut rt, &wake_notify, "renewal", |l| {
+            l.managed_renewal.is_some()
+        })
+        .await;
         let renewed_client = rt
             .state
             .screen

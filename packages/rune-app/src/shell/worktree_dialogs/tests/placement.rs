@@ -21,6 +21,7 @@ fn create_worktree_while_agent_running_does_not_move_session() {
         16,
     );
     let mut s = ready_state_with_server(&base, sample_trees());
+    let woken = wire_wake(&mut s);
     s.agent.as_mut().unwrap().running = true;
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
@@ -31,12 +32,7 @@ fn create_worktree_while_agent_running_does_not_move_session() {
         s.shell.worktree_dialogs.create.as_mut().unwrap().input = TextEdit::new("wt-busy");
         submit_create(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while is_open(&rt.state) {
-        assert!(Instant::now() < deadline, "create dialog did not settle");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "create dialog", |s| !is_open(s));
     let requests = seen.lock().unwrap().clone();
     assert!(
         requests
@@ -102,15 +98,15 @@ fn review_window_rebound_family_stays_blocked_through_move_and_reconciliation() 
             ))
             .unwrap();
         assert!(crate::chat::events::poll_chat(&mut s, 1));
+        let (l_wake, l_notify) = crate::files::test_http::wake_signal();
+        s.screen.launcher_mut().unwrap().wake = l_wake;
         launcher::poll(&mut s, &mut tx);
         let rebind = wait(serve_until(&http, &moved, "/instance/api/session/ses-1 ")).await;
         let bound = creation_reply(&rebind.header, &moved);
         rebind.reply(200, bound).await;
-        wait(async {
-            while s.screen.launcher().unwrap().pending {
-                launcher::poll(&mut s, &mut tx);
-                crate::platform::sleep(Duration::from_millis(5)).await;
-            }
+        crate::files::test_http::settle_until(&l_notify, "launcher rebind", || {
+            launcher::poll(&mut s, &mut tx);
+            !s.screen.launcher().unwrap().pending
         })
         .await;
         assert_eq!(crate::git::placement(&s), Some("wt-new"));
@@ -229,6 +225,7 @@ fn ordinary_move_across_outage(drop_first: bool) {
     let mut trees = sample_trees();
     trees[1].slug = "wt-new".into();
     let mut s = ready_state_with_server(&base, trees);
+    let woken = wire_wake(&mut s);
     let (original, _, _) = active_scope(&s).unwrap();
     platform::block_on(original.attest_server()).unwrap();
     if drop_first {
@@ -260,13 +257,11 @@ fn ordinary_move_across_outage(drop_first: bool) {
     other.workspace = original.workspace.clone();
     other.session = original.session.clone();
     crate::git::connected(&mut s, &other);
-    let deadline = Instant::now() + Duration::from_secs(5);
     let mut tx = Tx::default();
-    while s.screen.launcher().unwrap().pending {
-        assert!(Instant::now() < deadline);
+    crate::files::test_http::wait_woken(&woken, Duration::from_secs(5), "placement move", || {
         launcher::poll(&mut s, &mut tx);
-        thread::sleep(Duration::from_millis(5));
-    }
+        !s.screen.launcher().unwrap().pending
+    });
     assert!(!crate::git::placement_unconfirmed(&s));
     crate::git::connected(&mut s, &original);
     let protected_before_reattestation = crate::git::placement_unconfirmed(&s);
@@ -511,6 +506,8 @@ fn check_uncertain_move(rebind: bool) {
         16,
     );
     let mut s = ready_state_with_server(&base, sample_trees());
+    let (l_wake, l_woken) = crate::files::test_http::wake_channel();
+    s.screen.launcher_mut().unwrap().wake = l_wake;
     let mut tx = Tx::default();
     assert!(crate::git::can_place(&s));
     assert!(open_create(&mut s, None, &mut tx));
@@ -524,7 +521,6 @@ fn check_uncertain_move(rebind: bool) {
     );
     submit_create(&mut s, &mut tx);
     s.wake = wake;
-    let deadline = Instant::now() + Duration::from_secs(5);
     if rebind {
         moving.recv_timeout(Duration::from_secs(5)).unwrap();
         let original = s.screen.launcher().unwrap().connection.clone().unwrap();
@@ -547,11 +543,10 @@ fn check_uncertain_move(rebind: bool) {
         launcher::poll(&mut s, &mut tx);
         assert!(s.screen.launcher().unwrap().pending);
         release.send(()).unwrap();
-        while s.screen.launcher().unwrap().pending {
-            assert!(Instant::now() < deadline, "rebind did not settle");
+        crate::files::test_http::wait_woken(&l_woken, Duration::from_secs(5), "rebind", || {
             launcher::poll(&mut s, &mut tx);
-            thread::sleep(Duration::from_millis(5));
-        }
+            !s.screen.launcher().unwrap().pending
+        });
         assert!(!s.current_scope(&scope));
         assert_eq!(crate::git::placement(&s), Some("wt-new"));
         // The launcher has rebound before the dialog consumes the move receipt.
@@ -569,20 +564,19 @@ fn check_uncertain_move(rebind: bool) {
         s.screen.launcher_mut().unwrap().connection = Some(original.clone());
         crate::git::connected_placed(&mut s, &original, "wt-new");
     }
-    while s
-        .shell
-        .worktree_dialogs
-        .create
-        .as_ref()
-        .is_some_and(|d| d.submitting)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "worktree creation did not settle"
-        );
-        poll(&mut s, &mut tx);
-        thread::sleep(Duration::from_millis(5));
-    }
+    crate::files::test_http::wait_woken(
+        &reply,
+        Duration::from_secs(5),
+        "worktree creation",
+        || {
+            poll(&mut s, &mut tx);
+            !s.shell
+                .worktree_dialogs
+                .create
+                .as_ref()
+                .is_some_and(|d| d.submitting)
+        },
+    );
     assert!(
         seen.lock()
             .unwrap()

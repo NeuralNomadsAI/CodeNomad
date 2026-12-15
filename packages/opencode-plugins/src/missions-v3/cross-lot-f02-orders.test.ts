@@ -95,11 +95,13 @@ describe("missions-v3 cross-lot F02 opposite orders and verification interruptio
         })
         const runningParent = storedDoc(h, parent)
         const run = activeRun(runningParent)!
+        const parentAutonomy = runningParent.autonomy
+        assert.ok(parentAutonomy)
 
         // Inject unconfirmed opening alongside child wait (as happens when coordinator delegates before ack lands).
         writeStoredDoc(h, {
           ...runningParent,
-          autonomy: { ...runningParent.autonomy!, phase: "children", waiting: [child.id], turns: 0, since: run.startedAt },
+          autonomy: { ...parentAutonomy, phase: "children", waiting: [child.id], turns: 0, since: run.startedAt },
           pendingInstruction: {
             sessionID: runningParent.sessionID!,
             runID: run.id,

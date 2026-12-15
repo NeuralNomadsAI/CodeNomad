@@ -4,10 +4,10 @@ use codenomad_client::{
     Receiver, Sender, bounded,
     settings::remote::{self, Device, Pairing, Status, TunnelState},
 };
-use rune::{El, Waker, col};
+use rune::{El, Waker, col, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, info_trigger,
-    layout::{self, Layout},
+    Space, form_controls, info_trigger,
+    layout::{self, Layout, literal_field},
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -77,6 +77,7 @@ pub(super) struct Remote {
     disabled_info_open: bool,
     previews_info_open: bool,
     approval_draft: approval::Draft,
+    rename_draft: Option<(String, TextEdit)>,
     direct_origin: Option<String>,
     direct_origin_open: bool,
     copy: pairing_view::Copy,
@@ -115,6 +116,7 @@ enum Action {
     PairTunnel,
     PairDirect,
     Revoke(String),
+    Rename(String, String),
 }
 
 fn can_stop(status: &Status) -> bool {
@@ -130,6 +132,7 @@ enum MutationOutcome {
     SetPreviews(bool),
     Pair,
     Revoke(String),
+    Rename(String, String),
 }
 
 impl MutationOutcome {
@@ -142,6 +145,11 @@ impl MutationOutcome {
             Self::Revoke(id) => {
                 !devices_error && devices.is_some_and(|list| !list.iter().any(|d| d.id == *id))
             }
+            Self::Rename(id, expected) => {
+                !devices_error
+                    && devices
+                        .is_some_and(|list| list.iter().any(|d| d.id == *id && d.name == *expected))
+            }
         }
     }
 }
@@ -152,6 +160,7 @@ enum Mutation {
     SetPreviews(bool),
     Pair,
     Revoke(String, Option<ErrorText>),
+    Rename(String, String, Option<ErrorText>),
 }
 
 impl Mutation {
@@ -162,6 +171,7 @@ impl Mutation {
             Self::SetPreviews(desired) => MutationOutcome::SetPreviews(*desired),
             Self::Pair => MutationOutcome::Pair,
             Self::Revoke(id, _) => MutationOutcome::Revoke(id.clone()),
+            Self::Rename(id, expected, _) => MutationOutcome::Rename(id.clone(), expected.clone()),
         }
     }
 }
@@ -223,6 +233,15 @@ impl Remote {
             suspended_unconfirmed,
             ..Self::default()
         };
+    }
+
+    fn cancel_rename(&mut self) {
+        if let Some((id, _)) = self.rename_draft.take()
+            && matches!(&self.mutation_error, Some((MutationOutcome::Rename(err_id, _), _)) if *err_id == id)
+        {
+            self.mutation_error = None;
+            self.error = None;
+        }
     }
 
     fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
@@ -371,6 +390,7 @@ impl Remote {
             changed = true;
         }
         if !self.direct_origin_open
+            && self.rename_draft.is_none()
             && let Some((_, timer)) = &self.recheck
             && timer.try_recv().is_ok()
         {
@@ -439,12 +459,23 @@ impl Remote {
                     return true;
                 }
                 self.consecutive_poll_errors = 0;
-                if let Some(Mutation::Revoke(id, stored)) = self.unconfirmed.as_mut()
-                    && let Some(err) = revoke_err
-                {
-                    let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
-                    *stored = Some(err_text.clone());
-                    self.mutation_error = Some((MutationOutcome::Revoke(id.clone()), err_text));
+                match self.unconfirmed.as_mut() {
+                    Some(Mutation::Revoke(id, stored)) if revoke_err.is_some() => {
+                        let err = revoke_err.unwrap();
+                        let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                        *stored = Some(err_text.clone());
+                        self.mutation_error = Some((MutationOutcome::Revoke(id.clone()), err_text));
+                    }
+                    Some(Mutation::Rename(id, expected, stored)) if revoke_err.is_some() => {
+                        let err = revoke_err.unwrap();
+                        let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                        *stored = Some(err_text.clone());
+                        self.mutation_error = Some((
+                            MutationOutcome::Rename(id.clone(), expected.clone()),
+                            err_text,
+                        ));
+                    }
+                    _ => {}
                 }
                 let status = read.status;
                 let devices = if !status.manageable {
@@ -458,8 +489,10 @@ impl Remote {
                 };
                 self.devices_verified =
                     !status.manageable || (read.devices_error.is_none() && devices.is_some());
-                self.needs_read = matches!(self.unconfirmed, Some(Mutation::Revoke(_, _)))
-                    && (read.devices_error.is_some() || devices.is_none());
+                self.needs_read = matches!(
+                    self.unconfirmed,
+                    Some(Mutation::Revoke(_, _) | Mutation::Rename(_, _, _))
+                ) && (read.devices_error.is_some() || devices.is_none());
                 self.snapshot_verified = !self.needs_read;
                 #[cfg(mobile)]
                 if self.snapshot_verified && self.devices_verified {
@@ -472,7 +505,9 @@ impl Remote {
                         .as_ref()
                         .map(|(_, e)| e.clone())
                         .or_else(|| match &self.unconfirmed {
-                            Some(Mutation::Revoke(_, err)) => err.clone(),
+                            Some(Mutation::Revoke(_, err) | Mutation::Rename(_, _, err)) => {
+                                err.clone()
+                            }
                             _ => None,
                         });
                     self.error = stored
@@ -487,14 +522,23 @@ impl Remote {
                 } else {
                     if let Some(mutation) = self.unconfirmed.take() {
                         let outcome = mutation.outcome();
-                        if !outcome.confirmed(
+                        if outcome.confirmed(
                             &status,
                             devices.as_deref(),
                             read.devices_error.is_some(),
-                        ) && self.mutation_error.is_none()
-                        {
+                        ) {
+                            if let Mutation::Rename(id, _, _) = &mutation
+                                && self
+                                    .rename_draft
+                                    .as_ref()
+                                    .is_some_and(|(draft_id, _)| draft_id == id)
+                            {
+                                self.rename_draft = None;
+                            }
+                        } else if self.mutation_error.is_none() {
                             let err_text = match mutation {
-                                Mutation::Revoke(_, Some(err)) => err,
+                                Mutation::Revoke(_, Some(err))
+                                | Mutation::Rename(_, _, Some(err)) => err,
                                 _ => ErrorText::Key("remoteControl.state.error"),
                             };
                             self.mutation_error = Some((outcome, err_text));
@@ -502,11 +546,13 @@ impl Remote {
                     }
                     if let Some((outcome, err)) = &self.mutation_error
                         && (self.explicit_refresh || !matches!(err, ErrorText::Raw(_)))
-                        && outcome.confirmed(
+                        && (outcome.confirmed(
                             &status,
                             devices.as_deref(),
                             read.devices_error.is_some(),
-                        )
+                        ) || (self.explicit_refresh
+                            && read.devices_error.is_none()
+                            && matches!(outcome, MutationOutcome::Rename(_, _))))
                     {
                         self.mutation_error = None;
                     }
@@ -547,12 +593,24 @@ impl Remote {
                     self.clear_pairing();
                     self.error = Some(ErrorText::Key("remoteControl.state.error"));
                 } else {
-                    if let Some(Mutation::Revoke(id, stored)) = self.unconfirmed.as_mut()
-                        && let Some(err) = revoke_err
-                    {
-                        let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
-                        *stored = Some(err_text.clone());
-                        self.mutation_error = Some((MutationOutcome::Revoke(id.clone()), err_text));
+                    match self.unconfirmed.as_mut() {
+                        Some(Mutation::Revoke(id, stored)) if revoke_err.is_some() => {
+                            let err = revoke_err.unwrap();
+                            let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                            *stored = Some(err_text.clone());
+                            self.mutation_error =
+                                Some((MutationOutcome::Revoke(id.clone()), err_text));
+                        }
+                        Some(Mutation::Rename(id, expected, stored)) if revoke_err.is_some() => {
+                            let err = revoke_err.unwrap();
+                            let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                            *stored = Some(err_text.clone());
+                            self.mutation_error = Some((
+                                MutationOutcome::Rename(id.clone(), expected.clone()),
+                                err_text,
+                            ));
+                        }
+                        _ => {}
                     }
                     let stored = self.mutation_error.as_ref().map(|(_, err)| err.clone());
                     self.error = stored
@@ -738,6 +796,16 @@ impl Remote {
         {
             self.direct_origin = None;
         }
+        if self.rename_draft.as_ref().is_some_and(|(id, _)| {
+            !status.manageable
+                || devices.as_ref().is_none_or(|list| {
+                    list.iter()
+                        .find(|d| d.id == *id)
+                        .is_none_or(|d| d.revocation_pending)
+                })
+        }) {
+            self.rename_draft = None;
+        }
         self.snapshot = Some((status, devices));
     }
 
@@ -844,6 +912,18 @@ impl Remote {
                             })
                     })
             }
+            Action::Rename(id, name) => {
+                self.devices_verified
+                    && codenomad_client::pairing::validate_device_name(name).is_some()
+                    && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                        status.manageable
+                            && devices.as_ref().is_some_and(|devices| {
+                                devices
+                                    .iter()
+                                    .any(|device| device.id == *id && !device.revocation_pending)
+                            })
+                    })
+            }
         };
         if !eligible {
             return;
@@ -899,6 +979,11 @@ impl Remote {
                 self.unconfirmed = Some(Mutation::Pair);
             }
             Action::Revoke(id) => self.unconfirmed = Some(Mutation::Revoke(id.clone(), None)),
+            Action::Rename(id, name) => {
+                let expected = codenomad_client::pairing::validate_device_name(name)
+                    .unwrap_or_else(|| name.trim().to_owned());
+                self.unconfirmed = Some(Mutation::Rename(id.clone(), expected, None));
+            }
             Action::Refresh { .. } => {}
         }
         #[cfg(mobile)]
@@ -946,7 +1031,7 @@ impl Remote {
                     Action::PairTunnel | Action::PairDirect => {
                         Reply::Pairing(Err(remote::Error::Transport))
                     }
-                    Action::Revoke(_) | Action::Refresh { .. } => {
+                    Action::Revoke(_) | Action::Rename(_, _) | Action::Refresh { .. } => {
                         Reply::Snapshot(Err(remote::Error::Transport), None)
                     }
                 }
@@ -1072,6 +1157,34 @@ impl Remote {
                             Reply::Snapshot(snap, revoke_err)
                         }
                     }
+                    Action::Rename(id, name) => {
+                        if !attest().await {
+                            Reply::Snapshot(Err(remote::Error::Transport), None)
+                        } else {
+                            let rename_err = match remote::rename_device(&backend, &id, &name).await
+                            {
+                                Ok(_) => None,
+                                Err(err) => Some(sanitize_err(err).await),
+                            };
+                            let snap = if attest().await {
+                                match snapshot(&backend).await {
+                                    Ok(mut read) => {
+                                        read.verified = attest().await;
+                                        if !read.verified {
+                                            read.devices_error = read
+                                                .devices_error
+                                                .map(|_| remote::Error::Transport);
+                                        }
+                                        Ok(read)
+                                    }
+                                    Err(err) => Err(sanitize_err(err).await),
+                                }
+                            } else {
+                                Err(remote::Error::Transport)
+                            };
+                            Reply::Snapshot(snap, rename_err)
+                        }
+                    }
                 }
             };
             let expiry = match &result {
@@ -1123,7 +1236,7 @@ impl Remote {
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);
-            let needs_devices = matches!(action, Action::Revoke(_));
+            let needs_devices = matches!(action, Action::Revoke(_) | Action::Rename(_, _));
             let disabled = !available
                 || extra_disabled
                 || (!cancel_start
@@ -1408,19 +1521,127 @@ impl Remote {
                             .replace("{time}", &pairing_view::last_seen(&device.last_seen_at))
                     };
                     let revoke = t("remoteControl.devices.revoke");
+                    let rename_label = t("remoteControl.devices.rename");
                     let approved = device
                         .approved_by
                         .as_ref()
                         .map(|name| approval::approved_by(name));
+                    let can_edit_device = available
+                        && !busy
+                        && !starting
+                        && !self.needs_read
+                        && self.snapshot_verified
+                        && self.devices_verified
+                        && !uncertain;
+                    let actions = if let Some((_, draft)) = self
+                        .rename_draft
+                        .as_ref()
+                        .filter(|(id, _)| *id == device.id)
+                    {
+                        let valid_name =
+                            codenomad_client::pairing::validate_device_name(&draft.text)
+                                .filter(|clean| clean != &device.name);
+                        let edit_id = device.id.clone();
+                        let submit_id = device.id.clone();
+                        let submit_name = valid_name.clone();
+                        let submit_shared = shared.clone();
+                        let submit_allowed = can_edit_device && valid_name.is_some();
+                        let input = form_controls::build_text_input(
+                            literal_field(draft)
+                                .label(rename_label)
+                                .disabled(!can_edit_device)
+                                .on_edit(move |s: &mut S| {
+                                    let remote = edit(s);
+                                    if remote
+                                        .rename_draft
+                                        .as_ref()
+                                        .is_none_or(|(id, _)| *id != edit_id)
+                                    {
+                                        remote.rename_draft =
+                                            Some((edit_id.clone(), TextEdit::default()));
+                                    }
+                                    &mut remote.rename_draft.as_mut().unwrap().1
+                                })
+                                .on_submit(move |s: &mut S, _| {
+                                    let Some(name) = submit_name.clone().filter(|_| submit_allowed)
+                                    else {
+                                        return;
+                                    };
+                                    let Some(state) = access(s) else { return };
+                                    let prefs = submit_shared.borrow();
+                                    if let Some(backend) =
+                                        prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                        && let Some(wake) =
+                                            prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                                    {
+                                        state.start(
+                                            &prefs,
+                                            backend,
+                                            wake,
+                                            Action::Rename(submit_id.clone(), name),
+                                        );
+                                    }
+                                }),
+                        )
+                        .on_key(move |s: &mut S, event, tx| {
+                            if event.key == rune::Key::Escape
+                                && event.mods == rune::Mods::default()
+                                && !tx.key_repeat()
+                                && let Some(state) = access(s)
+                            {
+                                state.cancel_rename();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .key(&format!("remote-device-rename-input-{}", device.id));
+                        let save_btn = control(
+                            t("settings.memory.save"),
+                            true,
+                            valid_name.is_none(),
+                            Action::Rename(device.id.clone(), valid_name.unwrap_or_default()),
+                        )
+                        .key(&format!("remote-device-rename-save-{}", device.id));
+                        let cancel_btn = chrome::secondary_action(
+                            t("settings.memory.cancel"),
+                            false,
+                            move |s: &mut S| {
+                                if let Some(state) = access(s) {
+                                    state.cancel_rename();
+                                }
+                            },
+                        )
+                        .key(&format!("remote-device-rename-cancel-{}", device.id));
+                        chrome::input_with_actions(input, [save_btn, cancel_btn])
+                    } else {
+                        let start_id = device.id.clone();
+                        let start_name = device.name.clone();
+                        let rename_btn = chrome::secondary_action(
+                            rename_label,
+                            !can_edit_device,
+                            move |s: &mut S| {
+                                if let Some(state) = access(s) {
+                                    state.rename_draft =
+                                        Some((start_id.clone(), TextEdit::new(&start_name)));
+                                }
+                            },
+                        )
+                        .label(&format!("{rename_label} · {}", device.name))
+                        .key(&format!("remote-device-rename-{}", device.id));
+                        let revoke_btn =
+                            control(revoke, false, false, Action::Revoke(device.id.clone()))
+                                .label(&format!("{revoke} · {} · {origin} · {detail}", device.name))
+                                .key(&format!("remote-device-revoke-{}", device.id));
+                        chrome::remote_device_actions([rename_btn, revoke_btn])
+                    };
                     list = list.child(chrome::remote_device_card(
                         &device.name,
                         &origin,
                         approved.as_deref(),
                         &detail,
                         uncertain,
-                        control(revoke, false, false, Action::Revoke(device.id.clone()))
-                            .label(&format!("{revoke} · {} · {origin} · {detail}", device.name))
-                            .key(&format!("remote-device-revoke-{}", device.id)),
+                        actions,
                     ));
                 }
                 devices_card = Some(chrome::card(list));

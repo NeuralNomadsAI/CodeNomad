@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "Todavía no hay dispositivos emparejados.",
   "remoteControl.devices.lastSeen": "Última actividad: {time}",
+  "remoteControl.devices.rename": "Renombrar",
   "remoteControl.devices.revocationPending": "Revocación pendiente",
   "remoteControl.devices.revoke": "Revocar",
   "remoteControl.devices.title": "Dispositivos emparejados",

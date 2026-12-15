@@ -242,6 +242,160 @@ pub fn extract_device_cookie(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+/// Sanitize a candidate native device display name to match the server's paired-device contract
+/// (trimmed, collapsed whitespace, no control characters, at most 80 UTF-16 code units).
+pub fn sanitize_device_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in collapsed.chars() {
+        let len = ch.len_utf16();
+        if units + len > 80 {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
+    let out = out.trim().to_owned();
+    (!out.is_empty()).then_some(out)
+}
+
+/// Validate a user-entered device name without silently truncating values longer than 80 UTF-16
+/// code units, matching the server's `PATCH /api/remote-control/devices/{id}` validation contract.
+pub fn validate_device_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() || collapsed.encode_utf16().count() > 80 {
+        return None;
+    }
+    Some(collapsed)
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+fn sanitize_host_label(raw: &str) -> Option<String> {
+    let clean = sanitize_device_name(raw)?;
+    let stripped = if clean.as_bytes().len() > 6
+        && clean.as_bytes()[clean.len() - 6..].eq_ignore_ascii_case(b".local")
+    {
+        clean[..clean.len() - 6].trim()
+    } else {
+        clean.as_str()
+    };
+    if stripped.is_empty()
+        || stripped.eq_ignore_ascii_case("localhost")
+        || stripped.eq_ignore_ascii_case("localhost.localdomain")
+        || stripped == "127.0.0.1"
+        || stripped == "::1"
+    {
+        return None;
+    }
+    Some(stripped.to_owned())
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+fn format_host_device_name(host: &str) -> Option<String> {
+    const SUFFIX: &str = " · CodeNomad";
+    let max_host = 80 - SUFFIX.encode_utf16().count();
+    let mut clipped = String::new();
+    let mut units = 0usize;
+    for ch in host.chars() {
+        let len = ch.len_utf16();
+        if units + len > max_host {
+            break;
+        }
+        clipped.push(ch);
+        units += len;
+    }
+    let clipped = clipped.trim();
+    if clipped.is_empty() {
+        return None;
+    }
+    sanitize_device_name(&format!("{clipped}{SUFFIX}"))
+}
+
+#[cfg(target_os = "android")]
+fn read_android_prop(name: &str) -> Option<String> {
+    let out = std::process::Command::new("/system/bin/getprop")
+        .arg(name)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = std::str::from_utf8(&out.stdout).ok()?;
+    sanitize_device_name(text)
+}
+
+#[cfg(target_os = "macos")]
+fn read_macos_name() -> Option<String> {
+    for key in ["ComputerName", "LocalHostName"] {
+        if let Ok(out) = std::process::Command::new("/usr/sbin/scutil")
+            .args(["--get", key])
+            .output()
+            && out.status.success()
+            && let Ok(text) = std::str::from_utf8(&out.stdout)
+            && let Some(clean) = sanitize_host_label(text)
+        {
+            return Some(clean);
+        }
+    }
+    std::env::var("HOSTNAME")
+        .ok()
+        .and_then(|host| sanitize_host_label(&host))
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_hostname() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .and_then(|host| sanitize_host_label(&host))
+}
+
+/// Human-readable device name sent during native Remote Control pairing and access requests so
+/// paired phones and computers appear by their real name instead of a generic User-Agent label.
+pub fn native_device_name() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        read_android_prop("ro.product.marketname")
+            .or_else(|| read_android_prop("ro.product.model"))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        read_linux_hostname().and_then(|host| format_host_device_name(&host))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        read_macos_name().and_then(|host| format_host_device_name(&host))
+    }
+    #[cfg(windows)]
+    {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .and_then(|host| sanitize_host_label(&host))
+            .and_then(|host| format_host_device_name(&host))
+    }
+    #[cfg(not(any(
+        windows,
+        target_os = "android",
+        target_os = "linux",
+        target_os = "macos"
+    )))]
+    {
+        None
+    }
+}
+
 /// User-Agent sent during native Remote Control pairing and device requests so the host's
 /// paired-device inventory identifies the client's platform cleanly.
 pub fn native_user_agent() -> &'static str {
@@ -364,6 +518,21 @@ mod tests {
         ));
         assert!(!looks_like_pairing_link("https://host.example/"));
         assert!(!looks_like_pairing_link("http://127.0.0.1:3000/"));
+    }
+
+    #[test]
+    fn sanitize_device_name_cleans_whitespace_rejects_control_chars_and_clamps() {
+        assert_eq!(
+            sanitize_device_name("  Xiaomi   14  ").as_deref(),
+            Some("Xiaomi 14")
+        );
+        assert_eq!(sanitize_device_name("   "), None);
+        assert_eq!(sanitize_device_name("bad\nname"), None);
+        let long = "a".repeat(120);
+        assert_eq!(
+            sanitize_device_name(&long).unwrap().encode_utf16().count(),
+            80
+        );
     }
 
     #[test]
@@ -503,5 +672,25 @@ mod tests {
             let captured = server.join().unwrap();
             assert_eq!(captured.len(), 4);
         });
+    }
+
+    #[test]
+    fn device_name_validation_and_utf8_host_labels_are_safe() {
+        assert_eq!(sanitize_host_label("Café12345").as_deref(), Some("Café12345"));
+        assert_eq!(sanitize_host_label("Café.LOCAL").as_deref(), Some("Café"));
+        assert_eq!(sanitize_host_label("localhost.local"), None);
+
+        let long_host = "x".repeat(100);
+        let formatted = format_host_device_name(&long_host).unwrap();
+        assert!(formatted.ends_with(" · CodeNomad"));
+        assert!(formatted.encode_utf16().count() <= 80);
+
+        assert_eq!(
+            validate_device_name("  Xiaomi   14  ").as_deref(),
+            Some("Xiaomi 14")
+        );
+        assert_eq!(validate_device_name(&"a".repeat(80)).map(|s| s.len()), Some(80));
+        assert_eq!(validate_device_name(&"a".repeat(81)), None);
+        assert_eq!(validate_device_name("bad\nname"), None);
     }
 }

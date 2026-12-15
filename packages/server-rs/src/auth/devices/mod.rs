@@ -29,8 +29,8 @@ mod tests;
 
 use invitations::{Attribution, Invitation};
 pub(super) use routes::pairing_page;
-use routes::{device_cookie, device_name, log_pairing_refusal};
-pub use routes::{exchange, issue, list, page, revoke, set_previews, status};
+use routes::{device_cookie, device_name, log_pairing_refusal, sanitize_device_name};
+pub use routes::{exchange, issue, list, page, rename, revoke, set_previews, status};
 use storage::{
     DiskRead, access_persisted_async, lock_registry_file, make_device, mutate_persisted_async, persist_doc_with,
 };
@@ -239,6 +239,10 @@ pub(crate) fn open_ingress_for_test(data: &Path, origin: String) -> Arc<Lock<Dev
     Arc::new(Lock::new(
         Devices::open(data.join("remote-control-devices.json"), origin.clone(), vec![origin], true).unwrap(),
     ))
+}
+
+pub(super) fn is_reserved_server_prefix(name: &str) -> bool {
+    name.starts_with("CodeNomad ·")
 }
 
 impl Devices {
@@ -618,7 +622,7 @@ impl Devices {
         Some((id, self.principal_token(id, is_tunnel)))
     }
     pub fn is_server_device(&self, id: Uuid) -> bool {
-        self.doc.devices.iter().any(|d| d.id == id && (d.server || d.name.starts_with("CodeNomad ·")))
+        self.doc.devices.iter().any(|d| d.id == id && (d.server || is_reserved_server_prefix(&d.name)))
     }
 
     fn issue_with_base(&mut self, origin: Option<String>, base: &str) -> Result<Value, Fail> {

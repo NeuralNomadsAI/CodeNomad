@@ -39,7 +39,7 @@ export interface MockHarness {
   readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }>; tools?: Record<string, unknown> }) => Effect.Effect<void, unknown>>
   readonly idleHooks: Array<(event: { sessionID: string; background: ReadonlyArray<unknown> }) => Effect.Effect<void, unknown>>
   emitGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void>
-  emitSessionEvent(type: string, data: { sessionID: string; [key: string]: unknown }, directory?: string): Promise<void>
+  emitSessionEvent(type: string, data: { sessionID: string; [key: string]: unknown }, directory?: string, meta?: { id?: string; created?: number; durable?: { aggregateID: string; seq: number; version?: number } }): Promise<void>
   emitSessionIdle(sessionID: string, outcome?: NonNullable<MockSession["outcome"]>): Promise<void>
   emitUserInterrupt(sessionID: string): Promise<void>
   emitToolSuccess(sessionID: string): Promise<void>
@@ -349,8 +349,12 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     sessions,
     contextHooks,
     idleHooks,
-    async emitSessionEvent(type, data, directory) {
-      await Effect.runPromise(Queue.offer(idleEvents, { type, data, created: getNow(), location: directory ? { directory } : undefined }))
+    async emitSessionEvent(type, data, directory, meta) {
+      await Effect.runPromise(Queue.offer(idleEvents, {
+        ...(meta?.id !== undefined ? { id: meta.id } : {}),
+        ...(meta?.durable !== undefined ? { durable: meta.durable } : {}),
+        type, data, created: meta?.created ?? getNow(), location: directory ? { directory } : undefined,
+      }))
     },
     async emitSessionIdle(sessionID, outcome = "succeeded") {
       await Effect.runPromise(Queue.offer(idleEvents, { type: `session.execution.${outcome}`, created: getNow(), data: { sessionID } }))

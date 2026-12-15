@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "ペアリング済み端末はありません。",
   "remoteControl.devices.lastSeen": "最終アクセス: {time}",
+  "remoteControl.devices.rename": "名前を変更",
   "remoteControl.devices.revocationPending": "アクセス取り消し保留中",
   "remoteControl.devices.revoke": "取り消す",
   "remoteControl.devices.title": "ペアリング済み端末",

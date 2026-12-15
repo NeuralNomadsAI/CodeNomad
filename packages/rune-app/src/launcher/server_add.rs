@@ -352,7 +352,7 @@ fn add(s: &mut State, request_access: bool) {
                 extra: Default::default(),
             };
             let result = if let Some(entry_url) = pairing_entry.as_deref() {
-                servers::save_paired_profile(&backend, None, &profile, entry_url)
+                servers::save_paired_profile_auto_named(&backend, None, &profile, entry_url)
                     .await
                     .map(|()| None)
             } else {

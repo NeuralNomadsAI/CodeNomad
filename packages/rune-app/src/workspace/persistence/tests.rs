@@ -8,14 +8,22 @@ use std::{
     time::Duration,
 };
 
-fn completion_signal() -> (rune::Waker, std::sync::mpsc::Receiver<()>) {
-    let (done, completion) = std::sync::mpsc::sync_channel(1);
+fn counted_wake_signal() -> (rune::Waker, Arc<AtomicUsize>, std::sync::mpsc::Receiver<()>) {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    let (done, rx) = std::sync::mpsc::sync_channel(4);
     (
         Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
             let _ = done.try_send(());
         }),
-        completion,
+        wakes,
+        rx,
     )
+}
+
+fn completion_signal() -> (rune::Waker, std::sync::mpsc::Receiver<()>) {
+    crate::files::test_http::wake_channel()
 }
 
 fn start_and_wait(state: &mut Persistence, root: PathBuf, documents: &Documents) {
@@ -185,25 +193,23 @@ fn write_failure_stays_dirty_without_automatic_retries() {
     store.stage(&super::super::encode(&snapshot).unwrap(), &[]);
     let mut persistence = Persistence::new();
     persistence.store = Some(store);
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let count = wakes.clone();
-    let wake: rune::Waker = Arc::new(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-    });
+    let (wake, wakes, woken) = counted_wake_signal();
     let mut rt = rune::Runtime::new(
         (persistence, snapshot),
         |_, _| rune::el(),
         (100.0, 100.0),
         rune::Env::new(false, 1.0),
     );
-    for _ in 0..100 {
-        let wake = wake.clone();
-        rt.update(move |(p, snapshot), tx| p.poll_save(snapshot, 1.0, tx, wake));
-        if rt.state.0.write_error && wakes.load(Ordering::SeqCst) == 1 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "save write failure",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, snapshot), tx| p.poll_save(snapshot, 1.0, tx, wake));
+            rt.state.0.write_error && wakes.load(Ordering::SeqCst) == 1
+        },
+    );
     assert!(rt.state.0.write_error);
     assert_eq!(rt.state.0.saved, 0);
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
@@ -215,14 +221,11 @@ fn write_failure_stays_dirty_without_automatic_retries() {
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
     fs::remove_dir(root.join("rune/state.json")).unwrap();
     rt.state.0.retry();
-    for _ in 0..100 {
+    crate::files::test_http::wait_woken(&woken, Duration::from_secs(5), "save retry", || {
         let wake = wake.clone();
         rt.update(move |(p, snapshot), tx| p.poll_save(snapshot, 3.0, tx, wake));
-        if rt.state.0.saved == 1 && wakes.load(Ordering::SeqCst) == 2 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        rt.state.0.saved == 1 && wakes.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(rt.state.0.saved, 1);
     assert_eq!(wakes.load(Ordering::SeqCst), 2);
     drop(rt);
@@ -341,11 +344,7 @@ fn native_file_drafts_persist_asynchronously_without_exit_flush() {
     let expected = documents.file_draft_snapshot(0).unwrap().1;
     let mut persistence = Persistence::new();
     persistence.store = Some(store);
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let count = wakes.clone();
-    let wake: rune::Waker = Arc::new(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-    });
+    let (wake, wakes, woken) = counted_wake_signal();
     let mut rt = rune::Runtime::new(
         (persistence, documents),
         |_, _| rune::el(),
@@ -357,13 +356,16 @@ fn native_file_drafts_persist_asynchronously_without_exit_flush() {
     assert!(rt.state.0.saving_file_drafts.is_none());
     assert_eq!(rt.state.0.saved_file_drafts, 0);
     assert!(!root.0.join("rune/workspace-file-drafts.json").exists());
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !(rt.state.0.saved_file_drafts == 1 && wakes.load(Ordering::SeqCst) == 1) {
-        let wake = wake.clone();
-        rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 1.25, tx, wake));
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "initial file draft save",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 1.25, tx, wake));
+            rt.state.0.saved_file_drafts == 1 && wakes.load(Ordering::SeqCst) == 1
+        },
+    );
     assert_eq!(rt.state.0.saved_file_drafts, 1);
     assert!(!rt.state.0.file_draft_error);
     // Continuous edits every 0.1s still checkpoint at the 2.0s max-wait bound.
@@ -379,13 +381,16 @@ fn native_file_drafts_persist_asynchronously_without_exit_flush() {
         assert!(rt.state.0.saving_file_drafts.is_none());
     }
     let max_wait_expected = rt.state.1.file_draft_snapshot(1).unwrap().1;
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !(rt.state.0.saved_file_drafts == revision && wakes.load(Ordering::SeqCst) == 2) {
-        let wake = wake.clone();
-        rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 7.0, tx, wake));
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "max-wait file draft checkpoint",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 7.0, tx, wake));
+            rt.state.0.saved_file_drafts == revision && wakes.load(Ordering::SeqCst) == 2
+        },
+    );
     // Wait for the background worker to drop its Arc<Files> (releasing state.lock) before reopen.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while rt
@@ -420,11 +425,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     let expected = documents.file_draft_snapshot(0).unwrap().1;
     let mut persistence = Persistence::new();
     persistence.store = Some(store);
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let count = wakes.clone();
-    let wake: rune::Waker = Arc::new(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-    });
+    let (wake, wakes, woken) = counted_wake_signal();
     let mut rt = rune::Runtime::new(
         (persistence, documents),
         |_, _| rune::el(),
@@ -433,13 +434,16 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     );
     let first_wake = wake.clone();
     rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 1.0, tx, first_wake));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !(rt.state.0.file_draft_error && wakes.load(Ordering::SeqCst) == 1) {
-        let wake = wake.clone();
-        rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 1.25, tx, wake));
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "first file draft write failure",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 1.25, tx, wake));
+            rt.state.0.file_draft_error && wakes.load(Ordering::SeqCst) == 1
+        },
+    );
     assert!(rt.state.0.file_draft_error);
     assert_eq!(rt.state.0.saved_file_drafts, 0);
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
@@ -447,13 +451,16 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     fs::remove_dir(root.0.join("rune/workspace-file-drafts.json")).unwrap();
     rt.state.0.retry();
     assert!(rt.state.0.file_draft_error);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !(rt.state.0.saved_file_drafts == 1 && wakes.load(Ordering::SeqCst) == 2) {
-        let wake = wake.clone();
-        rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 2.0, tx, wake));
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "first file draft retry",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 2.0, tx, wake));
+            rt.state.0.saved_file_drafts == 1 && wakes.load(Ordering::SeqCst) == 2
+        },
+    );
     assert!(!rt.state.0.file_draft_error);
     assert_eq!(rt.state.0.saved_file_drafts, 1);
     // A second failure followed by a new edit past both debounce and max-wait does not
@@ -465,13 +472,16 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
         .insert_test_file_draft("src/main.rs", "blocked second revision");
     let second_wake = wake.clone();
     rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 3.0, tx, second_wake));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !(rt.state.0.file_draft_error && wakes.load(Ordering::SeqCst) == 3) {
-        let wake = wake.clone();
-        rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 3.25, tx, wake));
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "second file draft write failure",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 3.25, tx, wake));
+            rt.state.0.file_draft_error && wakes.load(Ordering::SeqCst) == 3
+        },
+    );
     rt.state
         .1
         .insert_test_file_draft("src/main.rs", "edited after failure");
@@ -486,13 +496,16 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     fs::remove_dir(root.0.join("rune/workspace-file-drafts.json")).unwrap();
     rt.state.0.retry();
     assert!(rt.state.0.file_draft_error);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !(rt.state.0.saved_file_drafts == 3 && wakes.load(Ordering::SeqCst) == 4) {
-        let wake = wake.clone();
-        rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 7.0, tx, wake));
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "second file draft retry",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 7.0, tx, wake));
+            rt.state.0.saved_file_drafts == 3 && wakes.load(Ordering::SeqCst) == 4
+        },
+    );
     assert!(!rt.state.0.file_draft_error);
     assert_eq!(rt.state.0.saved_file_drafts, 3);
     // A Retry clicked while a failing write is still queued triggers a fresh write on the next poll.
@@ -503,13 +516,16 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
         .1
         .insert_test_file_draft("src/main.rs", "retried after in-flight failure");
     rt.state.0.retry();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !(rt.state.0.saved_file_drafts == 4 && wakes.load(Ordering::SeqCst) == 5) {
-        let wake = wake.clone();
-        rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 8.0, tx, wake));
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::files::test_http::wait_woken(
+        &woken,
+        Duration::from_secs(5),
+        "file draft retry after queued failure",
+        || {
+            let wake = wake.clone();
+            rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 8.0, tx, wake));
+            rt.state.0.saved_file_drafts == 4 && wakes.load(Ordering::SeqCst) == 5
+        },
+    );
     assert!(!rt.state.0.file_draft_error);
     // Fifth edit flushed synchronously on exit.
     rt.state

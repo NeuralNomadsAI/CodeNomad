@@ -1182,7 +1182,7 @@ export class MissionStoreV3 {
         const held = this.normalizeAndValidate({
           ...next, revision: next.revision + 1, updatedAt: Math.max(next.updatedAt, this.now()),
           pendingInstruction: current.pendingInstruction, acknowledgedOpeningID: current.pendingInstruction.messageID,
-          autonomy: { ...current.autonomy, openingSince: next.autonomy!.openingSince },
+          autonomy: { ...current.autonomy, ...(next.autonomy?.openingSince !== undefined ? { openingSince: next.autonomy.openingSince } : {}) },
         })
         await this.commit(new Map(), [{ before: next, after: held }], "retry")
         return { doc: held, changedDocs: [held], waiting: [] }

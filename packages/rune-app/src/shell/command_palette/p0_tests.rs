@@ -10,7 +10,7 @@ use std::{
     net::TcpListener,
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
@@ -21,6 +21,18 @@ fn settle(rt: &mut Runtime<State>) {
     for _ in 0..6 {
         rt.frame(1.0 / 60.0);
     }
+}
+
+fn wait_frame(
+    rt: &mut Runtime<State>,
+    woken: &std::sync::mpsc::Receiver<()>,
+    label: &str,
+    mut done: impl FnMut(&State) -> bool,
+) {
+    crate::files::test_http::wait_woken(woken, Duration::from_secs(3), label, || {
+        rt.frame(1.0 / 60.0);
+        done(&rt.state)
+    });
 }
 
 fn primary_mods(shift: bool) -> Mods {
@@ -352,6 +364,8 @@ fn execute_session_commands(shortcuts: bool) {
         16,
     );
     let mut s = active_session_state(&base);
+    let (wake, woken) = crate::files::test_http::wake_channel();
+    s.wake = wake;
     if shortcuts {
         crate::settings::fixture_shortcuts(
             &s,
@@ -398,43 +412,26 @@ fn execute_session_commands(shortcuts: bool) {
 
     // 1. Compact
     invoke(&mut rt, "/compact", 7);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "compact timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "compact", |s| {
+        !s.command_palette.actions.busy()
+    });
 
     // 2. Undo restores user prompt into composer draft
     invoke(&mut rt, "/undo", 8);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "undo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "undo", |s| {
+        !s.command_palette.actions.busy()
+    });
     assert_eq!(rt.state.draft.text, "Please summarize the diff");
 
     // 3. Redo clears staged revert
     invoke(&mut rt, "/redo", 9);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "redo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "redo", |s| {
+        !s.command_palette.actions.busy()
+    });
 
     // 4. Remove Session Tools and Reasoning opens confirm modal, then prunes on Confirm
     invoke(&mut rt, "Remove Session Tools", 10);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !prune_confirm_open(&rt.state) {
-        assert!(
-            Instant::now() < deadline,
-            "prune confirm modal did not open"
-        );
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "prune confirm modal", prune_confirm_open);
     settle(&mut rt);
     assert!(rt.find(theme::PRUNE_DIALOG).is_some());
     click(&mut rt, "prune-reasoning");
@@ -451,12 +448,9 @@ fn execute_session_commands(shortcuts: bool) {
     click(&mut rt, "prune-reasoning");
     click(&mut rt, "prune-tools");
     click(&mut rt, theme::PRUNE_CONFIRM);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() || prune_confirm_open(&rt.state) {
-        assert!(Instant::now() < deadline, "prune execution timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "prune execution", |s| {
+        !s.command_palette.actions.busy() && !prune_confirm_open(s)
+    });
 
     let reqs = seen.lock().unwrap().clone();
     assert!(reqs.iter().any(|r| r.contains("/compact ")));
@@ -484,6 +478,8 @@ fn prune_scan_error_surfaces_failure_instead_of_empty() {
         8,
     );
     let mut s = active_session_state(&base);
+    let (wake, woken) = crate::files::test_http::wake_channel();
+    s.wake = wake;
     crate::settings::fixture_appearance(&mut s, "codenomad-light", "codenomad-dark", "auto");
     s.workspace = None;
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
@@ -504,12 +500,9 @@ fn prune_scan_error_surfaces_failure_instead_of_empty() {
             run_remove_technical_parts(s, Some("command-palette-toggle".into()), tx);
         });
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "prune scan error timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "prune scan error", |s| {
+        !s.command_palette.actions.busy()
+    });
     settle(&mut rt);
     assert!(!prune_confirm_open(&rt.state));
     let failed_title = strings::with_locale("en", || {
@@ -734,6 +727,8 @@ fn palette_undo_prefill_preserves_stashed_recall_and_syncs_draft_was_empty() {
         8,
     );
     let mut s = active_session_state(&base);
+    let (wake, woken) = crate::files::test_http::wake_channel();
+    s.wake = wake;
     s.workspace = None;
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
@@ -753,12 +748,9 @@ fn palette_undo_prefill_preserves_stashed_recall_and_syncs_draft_was_empty() {
         assert!(s.composer.recall.is_some());
         actions::run_undo(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "undo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "undo", |s| {
+        !s.command_palette.actions.busy()
+    });
     assert_eq!(
         rt.state.transcript_display.messages.confirmed_revert(),
         Some("msg-1")
@@ -776,12 +768,9 @@ fn palette_undo_prefill_preserves_stashed_recall_and_syncs_draft_was_empty() {
         s.composer.draft_was_empty.set(true);
         actions::run_undo(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "second undo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "second undo", |s| {
+        !s.command_palette.actions.busy()
+    });
     assert_eq!(rt.state.draft.text, "Please summarize the diff");
     assert!(!rt.state.composer.draft_was_empty.get());
 }
@@ -814,6 +803,8 @@ fn palette_redo_clears_undo_prefill_unless_edited() {
         16,
     );
     let mut s = active_session_state(&base);
+    let (wake, woken) = crate::files::test_http::wake_channel();
+    s.wake = wake;
     s.workspace = None;
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
@@ -821,32 +812,23 @@ fn palette_redo_clears_undo_prefill_unless_edited() {
 
     // 1. Undo prefills draft; Redo clears untouched prefill.
     rt.update(|s, tx| actions::run_undo(s, tx));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "undo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "undo", |s| {
+        !s.command_palette.actions.busy()
+    });
     assert_eq!(rt.state.draft.text, "Please summarize the diff");
 
     rt.update(|s, tx| actions::run_redo(s, tx));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "redo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "redo", |s| {
+        !s.command_palette.actions.busy()
+    });
     assert_eq!(rt.state.draft.text, "");
     assert!(rt.state.composer.draft_was_empty.get());
 
     // 2. Undo prefills draft; user edits it; Redo preserves the user's edited draft.
     rt.update(|s, tx| actions::run_undo(s, tx));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "second undo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "second undo", |s| {
+        !s.command_palette.actions.busy()
+    });
     assert_eq!(rt.state.draft.text, "Please summarize the diff");
 
     rt.update(|s, tx| {
@@ -854,11 +836,8 @@ fn palette_redo_clears_undo_prefill_unless_edited() {
         crate::composer::view::changed(s, tx);
         actions::run_redo(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.command_palette.actions.busy() {
-        assert!(Instant::now() < deadline, "second redo timed out");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "second redo", |s| {
+        !s.command_palette.actions.busy()
+    });
     assert_eq!(rt.state.draft.text, "Custom follow-up");
 }

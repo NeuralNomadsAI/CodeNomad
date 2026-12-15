@@ -542,7 +542,7 @@ async fn create_fixture(case: CreateCase) {
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let mut announced = false;
-    while tokio::time::Instant::now() < deadline {
+    loop {
         while let crate::events::Next::Frame(frame) = app.events.pop(&sub) {
             if let Ok(event) = serde_json::from_str::<Value>(&frame)
                 && event["type"] == "workspace.worktreesChanged"
@@ -554,7 +554,9 @@ async fn create_fixture(case: CreateCase) {
         if announced {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::timeout_at(deadline, sub.ready.notified())
+            .await
+            .expect("detached create must still finish and announce workspace.worktreesChanged");
     }
     assert!(announced, "detached create must still finish and announce workspace.worktreesChanged");
     assert_eq!(

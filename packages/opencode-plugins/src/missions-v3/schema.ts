@@ -191,6 +191,8 @@ const StoredAutonomy = Schema.Struct({
   openingSince: Schema.optionalKey(Schema.Number),
   // A text-only opening admitted by the idle hook shares this execution.
   sharedBusyAt: Schema.optionalKey(Schema.Number),
+  // Bounded step event keys already charged to this pass for cross-reload idempotence.
+  usageKeys: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type Autonomy = typeof StoredAutonomy.Type
 
@@ -445,7 +447,7 @@ export function publicMission(doc: MissionDocV3) {
     nativeParentSessionID: _parent, adoptedMarkerID: _marker, coordinatorReportID: _report, reportedRunID: _run, ...mission } = doc
   mission.schedules = mission.schedules.map(({ generation: _, ...schedule }) => schedule)
   if (mission.autonomy) {
-    const { openingSince: _opening, sharedBusyAt: _shared, ...autonomy } = mission.autonomy
+    const { openingSince: _opening, sharedBusyAt: _shared, usageKeys: _usageKeys, ...autonomy } = mission.autonomy
     mission.autonomy = autonomy
   }
   if (mission.goal) {
@@ -536,6 +538,17 @@ export function validateMissionDocInvariants(doc: MissionDocV3): void {
   if (doc.nodes.length > MISSION_MAX_NODES) throw new Error(`Mission exceeds ${MISSION_MAX_NODES} nodes`)
   if (doc.schedules.length > MISSION_MAX_SCHEDULES) throw new Error(`Mission exceeds ${MISSION_MAX_SCHEDULES} schedules`)
   if (!Number.isInteger(doc.revision) || doc.revision < 1) throw new Error("Mission revision must be a positive integer")
+  if (doc.autonomy) {
+    const { tokens, cost, tokenBudget, budgetBase } = doc.autonomy
+    if (!Number.isFinite(tokens) || tokens < 0) throw new Error("Mission autonomy tokens must be a non-negative finite number")
+    if (!Number.isFinite(cost) || cost < 0) throw new Error("Mission autonomy cost must be a non-negative finite number")
+    if (tokenBudget !== undefined && (!Number.isSafeInteger(tokenBudget) || tokenBudget <= 0)) {
+      throw new Error("Mission autonomy tokenBudget must be a positive safe integer")
+    }
+    if (budgetBase !== undefined && (!Number.isFinite(budgetBase) || budgetBase < 0)) {
+      throw new Error("Mission autonomy budgetBase must be a non-negative finite number")
+    }
+  }
   const keys = new Set<string>()
   for (const node of doc.nodes) {
     if (!node.key.trim()) throw new Error("Mission node key cannot be empty")

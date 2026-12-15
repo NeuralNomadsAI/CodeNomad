@@ -644,31 +644,22 @@ fn stale_responses_are_fenced_and_auth_or_failed_open_handled() {
     let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
     let entered_tx = Arc::new(std::sync::Mutex::new(entered_tx));
     let base = spawn_filesystem_server(move |path| match path {
-        Some("/work/slow") => {
-            let _ = entered_tx.lock().unwrap().send(());
-            let _ = release_rx
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(3));
-            fs_reply(
-                "/work/slow",
-                Some("/work"),
-                Some("/work"),
-                "absolute",
-                json!([]),
-            )
+        Some(p @ ("/work/slow" | "/work/fast")) => {
+            if p == "/work/slow" {
+                let _ = entered_tx.lock().unwrap().send(());
+                let _ = release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(3));
+            }
+            fs_reply(p, Some("/work"), Some("/work"), "absolute", json!([]))
         }
-        Some("/work/fast") => fs_reply(
-            "/work/fast",
-            Some("/work"),
-            Some("/work"),
-            "absolute",
-            json!([]),
-        ),
         _ => fs_reply("/work", Some("/"), Some("/work"), "absolute", json!([])),
     });
 
     let mut rt = state_with_backend(&base, english);
+    let (slow_wake, slow_done) = crate::files::test_http::wake_channel();
+    rt.state.wake = slow_wake;
     rt.update(|s, tx| {
         assert!(open_with_return_focus(
             s,
@@ -682,16 +673,17 @@ fn stale_responses_are_fenced_and_auth_or_failed_open_handled() {
         .expect("slow request started");
 
     // Supersede `/work/slow` with `/work/fast`.
-    rt.update(|s, tx| {
-        navigate(s, Some("/work/fast".into()), tx);
-    });
+    rt.state.wake = Arc::new(|| {});
+    rt.update(|s, tx| navigate(s, Some("/work/fast".into()), tx));
     wait_until(&mut rt, |rt| {
         !rt.state.shell.directory_browser.is_loading()
             && current_path_for_test(&rt.state) == "/work/fast"
     });
     // Release the older `/work/slow` response and confirm it cannot overwrite `/work/fast`.
     let _ = release_tx.send(());
-    thread::sleep(Duration::from_millis(50));
+    slow_done
+        .recv_timeout(Duration::from_secs(3))
+        .expect("stale slow response");
     settle(&mut rt);
     assert_eq!(current_path_for_test(&rt.state), "/work/fast");
 

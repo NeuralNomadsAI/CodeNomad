@@ -59,7 +59,7 @@ Consulta las [funciones disponibles](#remote-surface), incluida la excepción de
 ## Gestionar dispositivos emparejados {#paired-devices}
 
 1. En el equipo anfitrión, vuelve a **Configuración → Acceso remoto → Control remoto**.
-2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Cada dispositivo recibe el nombre de la plataforma y el navegador que lo emparejaron, como `iPhone · Safari`.
+2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Las aplicaciones nativas envían el nombre del dispositivo o del equipo, los navegadores usan la plataforma y el navegador como `iPhone · Safari`, y **Renombrar** permite cambiar cualquier nombre.
 3. Elige **Revocar** para un dispositivo que ya no deba conectarse. Si aparece **Revocación pendiente**, vuelve a seleccionar **Revocar** antes de reiniciar el anfitrión.
 
 La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un enlace de emparejamiento normal sustituye al dispositivo con actividad más antigua y cierra sus conexiones. Revoca el acceso de un dispositivo antes de usar una invitación o aprobar un dispositivo nuevo.

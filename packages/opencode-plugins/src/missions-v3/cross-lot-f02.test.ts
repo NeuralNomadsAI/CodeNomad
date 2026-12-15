@@ -359,10 +359,12 @@ describe("missions-v3 cross-lot F02 integration (D02-D05)", () => {
       const child: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "Child", objective: "Finish" })
       const rootDoc = storedDoc(h, parent)
       const rootRun = activeRun(rootDoc)!
+      const rootAutonomy = rootDoc.autonomy
+      assert.ok(rootAutonomy)
       // Put parent in unconfirmed opening + waiting on child, then complete child first.
       writeStoredDoc(h, {
         ...rootDoc,
-        autonomy: { ...rootDoc.autonomy!, phase: "children", waiting: [child.id], turns: 0, since: rootRun.startedAt },
+        autonomy: { ...rootAutonomy, phase: "children", waiting: [child.id], turns: 0, since: rootRun.startedAt },
         pendingInstruction: {
           sessionID: rootDoc.sessionID!,
           runID: rootRun.id,
@@ -618,6 +620,113 @@ describe("missions-v3 cross-lot F02 integration (D02-D05)", () => {
       } finally {
         await h.dispose()
       }
+    }
+  })
+
+  it("resumeTree partial failure on an earlier paused sibling never wakes a stopped sibling or its running child in finally", async () => {
+    const clock = makeClock()
+    let failBranchAInventory = false
+    let recordGoalProbes = false
+    let branchASessionID: string | undefined
+    const probedGoalSessions: string[] = []
+    const h = await createMockPluginHarness({
+      autonomous: false,
+      skipStartupReconcile: true,
+      now: clock.now,
+      beforeGoalRead: async sid => {
+        if (recordGoalProbes) probedGoalSessions.push(sid)
+      },
+    })
+    try {
+      const root: MissionDocV3 = await h.callRpc("create", {
+        title: "Root",
+        objective: "Coordinate siblings",
+        schedules: [everyRule("sch_root_stop", "30 minutes")],
+        start: true,
+      })
+      const branchA: MissionDocV3 = await h.callRpc("create", {
+        parentID: root.id,
+        title: "Branch A",
+        objective: "Fails inventory on resume",
+        schedules: [everyRule("sch_branch_a", "15 minutes")],
+      })
+      const branchB: MissionDocV3 = await h.callRpc("create", {
+        parentID: root.id,
+        title: "Branch B",
+        objective: "Stopped sibling",
+      })
+      const childB: MissionDocV3 = await h.callRpc("create", {
+        parentID: branchB.id,
+        title: "Child B",
+        objective: "Running descendant under stopped branchB",
+      })
+      const grandchildB: MissionDocV3 = await h.callRpc("create", {
+        parentID: childB.id,
+        title: "Grandchild B",
+        objective: "Completed leaf",
+      })
+      branchASessionID = branchA.sessionID
+
+      // Put childB into a wakeable childWait on grandchildB, then pause root and stop branchB.
+      assert.equal((await h.callTool("mission_report", waitReport, childB.sessionID!)).waitingForChildren, true)
+      const childBWaitingDoc = storedDoc(h, childB)
+      const childBGoal = childBWaitingDoc.goal
+      const childBPausedGoal = h.goals.get(childB.sessionID!)
+      assert.ok(childBGoal)
+      assert.equal(childBPausedGoal?.status, "paused")
+
+      await h.callRpc("control", { missionID: root.id, action: "pause" })
+      await h.callRpc("control", { missionID: branchB.id, action: "stop" })
+
+      // Persist the exact tree shape:
+      // [root (paused), branchA (paused), branchB (stopped), childB (running, parent = branchB)].
+      const stoppedBranchB = storedDoc(h, branchB)
+      assert.equal(stoppedBranchB.status, "stopped")
+      const gcDoc = storedDoc(h, grandchildB)
+      writeStoredDoc(h, {
+        ...gcDoc,
+        status: "completed",
+        runs: gcDoc.runs.map(r => r.status === "running" ? { ...r, status: "completed", endedAt: clock.peek() } : r),
+      })
+      writeStoredDoc(h, {
+        ...childBWaitingDoc,
+        status: "running",
+        goal: {
+          ...childBGoal,
+          status: "paused",
+          childResult: grandchildB.id,
+        },
+      })
+      h.goals.set(childB.sessionID!, childBPausedGoal)
+
+      const originalList = h.ctx.experimental.automation.list
+      ;(h.ctx.experimental.automation as any).list = (input: { sessionID: string }) =>
+        failBranchAInventory && input.sessionID === branchASessionID
+          ? Effect.fail(new Error("transient inventory failure on branchA"))
+          : originalList(input as any)
+
+      const promptsBefore = h.prompts.length
+      recordGoalProbes = true
+      failBranchAInventory = true
+      await assert.rejects(
+        () => h.callRpc("control", { missionID: root.id, action: "resume" }),
+        /Could not verify native schedules/i,
+      )
+      await flushMicrotasks(12)
+
+      // root resumed; branchA stayed paused; branchB stayed stopped; neither branchB nor childB was woken or probed in finally.
+      assert.equal((await readDoc(h, root.id)).status, "running")
+      assert.equal((await readDoc(h, branchA.id)).status, "paused")
+      assert.equal((await readDoc(h, branchB.id)).status, "stopped")
+      assert.equal(h.prompts.length, promptsBefore)
+      assert.equal(goalResumes(h, branchB.sessionID!), 0)
+      assert.equal(goalResumes(h, childB.sessionID!), 0)
+      assert.equal(probedGoalSessions.includes(branchB.sessionID!), false, "stopped branchB must not be probed in finally")
+      assert.equal(probedGoalSessions.includes(childB.sessionID!), false, "childB under stopped branchB must not be probed or woken in finally")
+      assert.ok((await readDoc(h, childB.id)).goal?.childWait)
+      assert.equal(h.goals.get(childB.sessionID!)?.status, "paused")
+    } finally {
+      await h.dispose()
     }
   })
 })

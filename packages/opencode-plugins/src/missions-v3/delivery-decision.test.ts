@@ -18,6 +18,8 @@ import {
   hasActiveAutonomyPass,
   hasResumableAutonomousOpening,
   hasSettledWork,
+  heldResumeNodes,
+  initResumeGuards,
 } from "./delivery-decision"
 import { isRestartResumable } from "./goal-bridge"
 import { MissionNativeBridge } from "./runtime-helpers"
@@ -309,6 +311,18 @@ describe("D02 pure delivery & autonomy decisions", () => {
     }), {
       ancestorStopped: false, inOpenings: false, hasReplay: false, isRunningShell: true,
     }), { action: "resume", nextStatus: "running", waking: false, driver: "none" })
+
+    const rootPaused = makeDoc({ id: "msn_r", rootID: "msn_r", status: "paused" })
+    const branchPaused = makeDoc({ id: "msn_a", rootID: "msn_r", parentID: "msn_r", status: "paused" })
+    const branchStopped = makeDoc({ id: "msn_b", rootID: "msn_r", parentID: "msn_r", status: "stopped" })
+    const childUnderStopped = makeDoc({ id: "msn_cb", rootID: "msn_r", parentID: "msn_b", status: "running" })
+    const guards = initResumeGuards([rootPaused, branchPaused, branchStopped, childUnderStopped], new Set())
+    guards.blocked.delete(rootPaused.id)
+    const held = heldResumeNodes([rootPaused, branchPaused, branchStopped, childUnderStopped], guards.stopped, guards.blocked)
+    assert.equal(held.has(rootPaused.id), false)
+    assert.equal(held.has(branchPaused.id), true)
+    assert.equal(held.has(branchStopped.id), true)
+    assert.equal(held.has(childUnderStopped.id), true)
   })
 
   it("decides autonomy idle, wake outcome, and reconcile purely across all modes and terminal states", () => {

@@ -59,7 +59,7 @@ See [available surfaces](#remote-surface), including the direct HTTPS exception 
 ## Manage paired devices {#paired-devices}
 
 1. On the host, return to **Settings → Remote Access → Remote Control**.
-2. Review **Paired devices** and their **Last seen** time. Each device is named after the platform and browser that paired it, such as `iPhone · Safari`.
+2. Review **Paired devices** and their **Last seen** time. Native apps report the device or computer name, browsers use the platform and browser such as `iPhone · Safari`, and **Rename** edits any paired device name.
 3. Choose **Revoke** for a device that should no longer connect. If it shows **Revocation pending**, retry **Revoke** before restarting the host.
 
 Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. Revoke a device before using an invitation or approving a new device.

@@ -3,9 +3,10 @@ import type { Goal } from "@opencode/schema/goal"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
-import { MissionAutonomy, activeRun, newPass, openingInstruction } from "./autonomy"
+import { MissionAutonomy, activeRun, newPass, openingInstruction, withPendingUsage } from "./autonomy"
+import { preserveAccounting } from "./budget-attribution"
 import { canCheckChildWake, childWaitBoundToPass, matchesChildWait, pendingChildRepair } from "./child-wait"
-import { collectResumeOpenings, decideResumeNode } from "./delivery-decision"
+import { collectResumeOpenings, decideResumeNode, heldResumeNodes, initResumeGuards } from "./delivery-decision"
 import type { EventEvaluatorDeps } from "./events"
 import { beforeArming } from "./goal-observation"
 import { IdlePublication } from "./idle-publication"
@@ -576,8 +577,7 @@ export class MissionRuntimeV3 {
   }
 
   private async resumeTree(tree: MissionDocV3[], missionID: string, ts: number, openings: Set<string>, replay?: TreeReplay) {
-    const stopped = new Set<string>()
-    const blocked = new Set(tree.filter(doc => doc.status === "paused" || openings.has(doc.id)).map(doc => doc.id))
+    const { stopped, blocked } = initResumeGuards(tree, openings)
     try {
       for (const latest of tree) {
         if (this.isAborted()) return
@@ -613,20 +613,24 @@ export class MissionRuntimeV3 {
           }
           this.armedInThisProcess.add(updated.id)
         }
-        updated = await this.store.update(latest.id, undefined, cur => ({
-          ...cur, status: nextStatus, schedules: reactivatedSchedules(cur, liveRules),
-          pendingInstruction: waking ? openingInstruction(cur) : cur.pendingInstruction,
-          ...(waking && cur.autonomy ? { autonomy: {
-            ...newPass(ts, cur.autonomy.tokenBudget), turns: cur.autonomy.turns,
-            ...(cur.pendingInstruction ? {
-              openingSince: cur.autonomy.openingSince ?? cur.autonomy.since,
-              backgroundAt: cur.autonomy.backgroundAt,
-              ...(cur.autonomy.waiting?.length ? { phase: "children" as const, waiting: cur.autonomy.waiting } : {}),
-            } : {}),
-            cost: cur.autonomy.cost, tokens: cur.autonomy.tokens,
-            budgetBase: cur.autonomy.phase === "budget" ? cur.autonomy.tokens : cur.autonomy.budgetBase ?? 0,
-          } } : {}),
-        }))
+        updated = await this.store.update(latest.id, undefined, raw => {
+          const cur = withPendingUsage(this.store.projectToken, raw)
+          return {
+            ...cur, status: nextStatus, schedules: reactivatedSchedules(cur, liveRules),
+            pendingInstruction: waking ? openingInstruction(cur) : cur.pendingInstruction,
+            ...(waking && cur.autonomy ? { autonomy: {
+              ...newPass(ts, cur.autonomy.tokenBudget), turns: cur.autonomy.turns,
+              ...(cur.pendingInstruction ? {
+                openingSince: cur.autonomy.openingSince ?? cur.autonomy.since,
+                backgroundAt: cur.autonomy.backgroundAt,
+                ...(cur.autonomy.waiting?.length ? { phase: "children" as const, waiting: cur.autonomy.waiting } : {}),
+              } : {}),
+              cost: cur.autonomy.cost, tokens: cur.autonomy.tokens,
+              ...(cur.autonomy.usageKeys?.length ? { usageKeys: cur.autonomy.usageKeys } : {}),
+              budgetBase: cur.autonomy.phase === "budget" ? cur.autonomy.tokens : cur.autonomy.budgetBase ?? 0,
+            } } : {}),
+          }
+        })
         if (decision.driver === "autonomy" && updated.autonomy) {
           this.autonomy.track(updated)
           // A revoked opening has its own message identity and original text.
@@ -637,8 +641,11 @@ export class MissionRuntimeV3 {
               if (cur.status !== "running" || cur.sessionID !== updated.sessionID
                 || activeRun(cur)?.id !== activeRun(updated)?.id
                 || !cur.autonomy || cur.autonomy.since !== updated.autonomy?.since) return cur
+              const restored = this.isAborted() && latest.autonomy
+                ? preserveAccounting(cur.autonomy, latest.autonomy)
+                : { ...cur.autonomy, phase: "error" as const }
               return {
-                ...cur, status: "paused", autonomy: this.isAborted() ? latest.autonomy : { ...cur.autonomy, phase: "error" },
+                ...cur, status: "paused", autonomy: restored,
                 calendarSuspended: latest.calendarSuspended, gracefulPause: latest.gracefulPause,
               }
             }, "retry")
@@ -658,12 +665,7 @@ export class MissionRuntimeV3 {
       }
     } finally {
       if (!this.isAborted()) {
-        const held = new Set<string>([...stopped, ...blocked])
-        for (const doc of tree) {
-          if (doc.parentID && held.has(doc.parentID)) held.add(doc.id)
-        }
-        // An earlier attempt may already have reactivated the calendar
-        // before a sibling failed. Inspect every branch whose ancestors released.
+        const held = heldResumeNodes(tree, stopped, blocked)
         for (const doc of releasedWork(tree, openings)) {
           if (!held.has(doc.id)) this.wake.recheckBranch(doc, missionID)
         }
@@ -699,7 +701,7 @@ export class MissionRuntimeV3 {
         return {
           ...cur,
           ...(cur.schedules.some(s => s.enabled) ? nextPassPlan(cur) : {}),
-          status: "running", sessionID,
+          status: "running", sessionID, reportedRunID: undefined,
           ...(cur.autonomy ? { autonomy: begin(runID, startedAt, cur.autonomy.tokenBudget) } : {}),
           schedules: launchBudgetSpent(cur, startedAt, 1) ? cur.schedules.map(s => ({ ...s, enabled: false }))
             : liveRules ? reactivatedSchedules(cur, liveRules) : cur.schedules,

@@ -521,7 +521,8 @@ export class MissionCrudHandler {
         throw new MissionStoreError("invalid", "Resolve open tasks and sub-Missions before completing the Mission")
       }
     }
-    const append = (cur: MissionDocV3) => recovery ? cur : { ...cur, reports: [...cur.reports, reportEntry] }
+    const append = (cur: MissionDocV3) =>
+      recovery || cur.reports.some(r => r.id === reportEntry.id) ? cur : { ...cur, reports: [...cur.reports, reportEntry] }
     const samePass = (doc: MissionDocV3) => doc.sessionID === target.coordinator && passID(doc) === target.runID
     const assigned = (doc: MissionDocV3) => doc.nodes.find(n => n.kind === "task" && n.key === taskKey
       && n.id === target.task?.id && n.sessionID === target.task.sessionID)
@@ -586,31 +587,46 @@ export class MissionCrudHandler {
       const fresh = requireRevision(id, await this.host.store.get(id, !!recovery))
       // Keep late evidence without settling another pass or overriding a control action.
       if (fresh.status !== "running" || isShellPass(fresh) || !samePass(fresh)) {
+        if (fresh.autonomy && !recovery && (fresh.status !== "running" || !samePass(fresh))) {
+          throw new MissionStoreError("invalid", "Mission is not running")
+        }
         const updated = recovery ? fresh : await this.host.store.update(fresh.id, undefined, append, "confirm")
         this.host.emit(updated)
         return { updated, parent: undefined }
       }
       if (!this.host.autonomy.terminalDecision(fresh)) throw new MissionStoreError("conflict", "Mission token budget exhausted")
-      const hasSchedules = fresh.schedules.some(s => s.enabled)
-      // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
-      const nextStatus: MissionStatus = !isFinal ? fresh.status : hasSchedules ? "idle" : outcome
       const pendingGoalClear = !fresh.autonomy && isFinal && recovery && this.host.native.pendingGoalClear(fresh, recovery)
       const requested = target.waitRevision === fresh.revision && !recovery
       const wait = requested && !fresh.autonomy ? await reserveChildWait(this.host.passContext, fresh) : undefined
 
       let reserved = false
+      let lateOnly = false
+      let budgetExhausted: MissionDocV3 | undefined
       let next = await this.host.store.update(fresh.id, undefined, cur => {
         reserved = false
+        if (cur.status !== "running" || isShellPass(cur) || !samePass(cur)) {
+          if (cur.autonomy && !recovery && (cur.status !== "running" || !samePass(cur))) {
+            throw new MissionStoreError("invalid", "Mission is not running")
+          }
+          lateOnly = true
+          return append(cur)
+        }
         cur = withPendingUsage(projectToken, cur)
+        if (cur.autonomy?.phase === "budget") {
+          budgetExhausted = cur
+          throw new MissionStoreError("conflict", "Mission token budget exhausted")
+        }
         checkCompletion(cur)
-        const reserve = !!wait && cur.revision === fresh.revision
+        // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
+        const nextStatus: MissionStatus = !isFinal ? cur.status : cur.schedules.some(s => s.enabled) ? "idle" : outcome
+        const reserve = !!wait && cur.revision === fresh.revision && !!cur.goal
         reserved = reserve
         return {
           ...append(cur), status: nextStatus, summary: reportEntry.summary, coordinatorReportID: reportEntry.id,
           ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
           ...(cur.autonomy && outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
           ...(isFinal ? { reportedRunID: target.runID } : {}),
-          ...(reserve ? { goal: { ...cur.goal!, childWait: wait, childResult: undefined } } : {}),
+          ...(reserve && cur.goal ? { goal: { ...cur.goal, childWait: wait, childResult: undefined } } : {}),
           ...(isFinal && (cur.goal?.childWait || cur.goal?.childResult) ? { goal: { ...cur.goal, childWait: undefined, childResult: undefined } } : {}),
           ...(pendingGoalClear ? { pendingGoalClear } : {}),
           runs: isFinal ? cur.runs.map(run =>
@@ -619,7 +635,14 @@ export class MissionCrudHandler {
               : run,
           ) : cur.runs,
         }
-      }, recovery ? "retry" : "confirm")
+      }, recovery ? "retry" : "confirm").catch(error => {
+        if (budgetExhausted) this.host.autonomy.terminalDecision(budgetExhausted)
+        throw error
+      })
+      if (lateOnly) {
+        this.host.emit(next)
+        return { updated: next, parent: undefined }
+      }
       if (next.status === "paused" && next.autonomy?.phase === "blocked") blocked = next
       if (next.autonomy && next.status === "paused") {
         next = await this.host.autonomy.pauseWorkers(next)

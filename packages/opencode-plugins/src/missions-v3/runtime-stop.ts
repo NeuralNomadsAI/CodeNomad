@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { withPendingUsage } from "./autonomy"
 import { assertAvailable, assertNotPausing, withMissionTreeControl } from "./runtime-locks"
 import { branchCancellation, type TreeControlContext } from "./runtime-pause"
 import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
@@ -16,11 +17,12 @@ async function beginStop(ctx: TreeControlContext, doc: MissionDocV3, live: LiveG
   const goal = await native.controlGoal(doc, live, { action: "stop" })
   // Capture the remaining assignments and revoke them together, merging reports received during goal control.
   const updated = await store.update(doc.id, undefined, cur => {
-    const sessions = runningWorkers(cur)
-    if (cur.sessionID) sessions.add(cur.sessionID)
+    const current = withPendingUsage(store.projectToken, cur)
+    const sessions = runningWorkers(current)
+    if (current.sessionID) sessions.add(current.sessionID)
     return {
-      ...cur, status: "paused", gracefulPause: undefined, goal, pendingStopSessionIDs: [...sessions],
-      nodes: cur.nodes.map(n => n.kind === "task" && n.status === "running"
+      ...current, status: "paused", gracefulPause: undefined, goal, pendingStopSessionIDs: [...sessions],
+      nodes: current.nodes.map(n => n.kind === "task" && n.status === "running"
         ? { ...n, status: "cancelled", updatedAt: Math.max(n.updatedAt, ts) } : n),
     }
   }).catch(async error => {

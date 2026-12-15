@@ -59,7 +59,7 @@ Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS dire
 ## Gérer les appareils appairés {#paired-devices}
 
 1. Sur l’hôte, revenez à **Paramètres → Accès distant → Contrôle à distance**.
-2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Chaque appareil porte le nom de la plateforme et du navigateur qui l’ont appairé, par exemple `iPhone · Safari`.
+2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Les applications natives transmettent le nom de l’appareil ou de l’ordinateur, les navigateurs utilisent la plateforme et le navigateur comme `iPhone · Safari`, et **Renommer** permet de modifier le nom de n’importe quel appareil appairé.
 3. Choisissez **Révoquer** pour un appareil qui ne doit plus se connecter. Si **Révocation en attente** s’affiche, choisissez de nouveau **Révoquer** avant de redémarrer l’hôte.
 
 La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Révoquez l’accès d’un appareil avant d’utiliser une invitation ou d’approuver un nouvel appareil.
