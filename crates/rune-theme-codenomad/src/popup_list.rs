@@ -14,8 +14,9 @@
 //!   block sibling interactive buttons such as favorite stars and worktree row actions.
 //! - `rune-headless/src/listbox.rs` (`anomalyco/rune#7910`): `Listbox::build` keys items as
 //!   `{key}-item-{id}`, makes every item focusable, and moves keyboard focus onto items on arrows
-//!   (incompatible with external composer/search inputs), and `aria_option` has no standalone
-//!   non-positioned option builder (always emitting `position_in_set`).
+//!   (incompatible with external composer/search inputs), and `ListboxItem` has no standalone
+//!   non-positioned option builder (`build_virtual_option` / `build_virtual_option_selected`
+//!   always emit `position_in_set`).
 
 use crate::{
     Length, Space, TextRole,

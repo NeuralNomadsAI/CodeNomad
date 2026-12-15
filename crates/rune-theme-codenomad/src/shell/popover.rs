@@ -9,8 +9,8 @@
 //!   the anchor so trigger clicks toggle cleanly.
 //! - `rune_kit::Popover` hardcodes `{key}-content`, `Kit::elevation.md`, and `Kit::popover_escape`
 //!   without per-instance focusable/key hooks or a distinct focus-return target.
-//! - `rune_kit::headless::{Popover, Tooltip, HoverCard}` and `rune_kit::{Tooltip, HoverCard}`
-//!   have no split `build_overlay`/`anchor_key` mode for externally mounted anchors, and
+//! - `rune_kit::headless::Popover` and `rune_kit::Tooltip` still lack a split
+//!   `build_overlay`/`anchor_key` mode for externally mounted anchors, and
 //!   `TooltipStyle::from_kit(..., Compact)` hardcodes `radius: 4.0` and `layer_01` fill.
 
 use crate::{kit, layout, tokens};

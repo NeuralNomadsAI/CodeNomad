@@ -485,6 +485,7 @@ fn menu_separator(key: String) -> El {
     crate::primitives::horizontal_divider()
         .key(key)
         .my(t.space(Space::Xxs).px())
+        .a11y_hidden()
 }
 
 #[allow(clippy::too_many_arguments)]
