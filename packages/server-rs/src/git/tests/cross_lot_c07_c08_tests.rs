@@ -94,6 +94,7 @@ async fn linked_worktree_remove_fence_blocks_git_discard_and_clean_retry_after_r
 
     let wt_linked = dir.join("wt-linked");
     raw_git(&main_repo, &["worktree", "add", "-q", "-b", "linked", wt_linked.to_str().unwrap()]);
+    let dir_canon = dunce::canonicalize(&dir).unwrap();
     let main_canon = dunce::canonicalize(&main_repo).unwrap();
     let linked_canon = dunce::canonicalize(&wt_linked).unwrap();
 
@@ -236,12 +237,12 @@ async fn linked_worktree_remove_fence_blocks_git_discard_and_clean_retry_after_r
     .unwrap();
     let (tx, _rx) = tokio::sync::mpsc::channel(4);
     let settings =
-        settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+        settings::Settings::new(settings::document::Location::resolve(dir_canon.join("config.yaml").to_str().unwrap()));
     let app = Arc::new(App::new(
         auth,
         0,
-        dir.clone(),
-        main_canon.clone(),
+        dir_canon.clone(),
+        dir_canon,
         false,
         settings,
         Value::Null,

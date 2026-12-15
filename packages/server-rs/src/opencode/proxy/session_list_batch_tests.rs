@@ -50,6 +50,19 @@ async fn fake_opencode(State(state): State<Arc<MockBatch>>, request: Request) ->
     let linked = state.linked.to_string_lossy().into_owned();
     let foreign = state.foreign.to_string_lossy().into_owned();
     match (request.method().clone(), path.as_str()) {
+        (Method::GET, "/api/location") => {
+            let requested = reqwest::Url::parse(&format!("http://localhost{}", request.uri()))
+                .ok()
+                .and_then(|url| {
+                    url.query_pairs().find(|(k, _)| k == "location[directory]").map(|(_, v)| v.into_owned())
+                })
+                .unwrap_or_else(|| root.clone());
+            Json(json!({
+                "directory": requested,
+                "project": {"id": state.project_id, "directory": state.root, "canonical": state.root}
+            }))
+            .into_response()
+        }
         (Method::GET, "/api/project") => Json(json!([
             {"id": "global", "directory": state.root, "canonical": state.root, "sandboxes": []},
             {"id": state.project_id, "directory": state.root, "canonical": state.root, "sandboxes": [state.linked]},
