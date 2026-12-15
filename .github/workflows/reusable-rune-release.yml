@@ -1430,7 +1430,7 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           signing-policy: ${{ inputs.windows_signing_policy }}
-          artifact-configuration: rune-windows-installer
+          artifact-configuration: windows-installer
           artifact-name: signpath-${{ github.run_id }}-${{ github.run_attempt }}-rune-windows
           path: target/rune-release/CodeNomad-windows-x64-${{ env.VERSION }}-setup.exe
           parameters: |

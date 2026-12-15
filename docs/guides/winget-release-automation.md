@@ -26,7 +26,7 @@ CodeNomad publishes WinGet updates from the stable GitHub release pipeline. `.gi
 - `WINGET_ASSET_WAIT_TIMEOUT_SECONDS` (optional, default fallback: `900`)
 - `WINGET_ASSET_POLL_INTERVAL_SECONDS` (optional, default fallback: `15`)
 
-`{version}` is the release tag without `v` or `rune-v`. By default, `v1.x` uses `CodeNomad-Tauri-windows-x64-{version}.exe`. Stable `v2.0.0` and later versions and all `rune-v` tags use `CodeNomad-Rune-windows-x64-{version}-setup.exe` and the separate Rune package. Register the [Rune installer artifact configuration](../../.signpath/artifact-configurations/rune-windows-installer.xml) in SignPath before enabling `SIGNPATH_RELEASE_SIGNING`.
+`{version}` is the release tag without `v` or `rune-v`. By default, `v1.x` uses `CodeNomad-Tauri-windows-x64-{version}.exe`. Stable `v2.0.0` and later versions use `CodeNomad-windows-x64-{version}-setup.exe` and the main `NeuralNomadsAI.CodeNomad` package. Register the [Windows installer artifact configuration](../../.signpath/artifact-configurations/windows-installer.xml) in SignPath before enabling `SIGNPATH_RELEASE_SIGNING`.
 
 ## Runtime flow
 
