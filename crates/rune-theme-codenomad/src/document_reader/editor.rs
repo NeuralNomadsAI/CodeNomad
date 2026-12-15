@@ -1,7 +1,7 @@
 use super::*;
 use crate::button::{Button, ButtonVariant, confirm_footer};
 use rune::{TextEdit, Tx};
-use rune_kit::TextArea;
+use rune_kit::CodeEditor;
 pub use rune_kit::code_editor::{FoldByteMap, FoldMap, FoldRange};
 use std::sync::OnceLock;
 
@@ -65,7 +65,7 @@ fn field_with_highlights(
     wrap: bool,
     viewport_width: Option<f32>,
     highlights: Option<SearchHighlights<'_>>,
-) -> TextArea {
+) -> CodeEditor {
     let m = metrics(dark);
     let viewport_width = viewport_width.map(|width| drawing_width(dark, &edit.text, width));
     let available = if wrap {
@@ -78,14 +78,24 @@ fn field_with_highlights(
             .fold(0.0, f32::max);
         Some((span.ceil() + 2.0 * m.padding + 1.0).max(viewport_width.unwrap_or_default()))
     };
-    // Keep Kit's TextArea until CodeEditor can opt out of built-in code key
-    // interception (unconditional Key::Enter and per-key full-buffer hashing)
-    // and share the reader's external viewport and projected-fold keys.
-    TextArea::new(edit)
+    // The reader owns both scroll axes, its external line/fold gutter, and Enter/Tab shortcuts,
+    // so CodeEditor runs without internal scrolling, built-in gutter, or code-key interception.
+    CodeEditor::new(edit)
         .label(label)
         .width(available)
+        .rows(3)
+        .line_numbers(false)
+        .internal_scroll(false)
+        .padding(m.padding, m.padding)
+        .wrap(wrap)
+        .wrap_anywhere(wrap)
+        .handle_enter(false)
+        .indent_with_tab(false)
+        .auto_indent(false)
+        .auto_close_pairs(false)
+        .highlight_active_line(false)
+        .highlight_matching_brackets(false)
         .spellcheck(false)
-        .wrap_anywhere()
         .spans(source_spans(dark, path, &edit.text, highlights))
 }
 
