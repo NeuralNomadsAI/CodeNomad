@@ -1,9 +1,28 @@
 //! Shared menu surface, item rows, and item icons for [`super`].
+//!
+//! Surface chrome, elevation, anchoring, and Escape dismissal reuse [`crate::shell::popover`] and
+//! `rune_kit::headless` (`Listbox::as_menu`, `MenuItem`, `escape_dismiss_tx`).
+//!
+//! Verified `rune-kit` (`51bc5b5`) gaps preventing full styled `rune_kit::Menu` drop-in:
+//! - `rune-headless/src/listbox.rs:139-142` and `overlays/menu/item.rs:458`: `MenuItem::disabled(true)`
+//!   unconditionally sets `focusable(false)` with no opt-in focusable `aria-disabled` mode so
+//!   disabled items with explanatory tooltips/`aria-describedby` stay keyboard-reachable.
+//! - `overlays/menu/item.rs:468-489`: `MenuItem::description` always renders a visible second line
+//!   instead of accessibility/tooltip-only descriptions (`aria-describedby` + `help`).
+//! - `overlays/menu/item.rs:459-461`: `rune_kit::MenuItem` exposes only `.checked(bool)`
+//!   (`menuitemcheckbox`) and omits `.radio(bool)` (`menuitemradio`, present in `headless::MenuItem`).
+//! - `overlays/menu/mod.rs:490-516, 640-648, 720-758`: `rune_kit::Menu` fixes `{key}-menu` /
+//!   `{key}-trigger` keys, omits container `focusable(true).tab_index(-1)` for pointer-opened arrow
+//!   admission, and lacks non-modal touch `element_at_in(&anchor)` trigger-toggle dismissal and
+//!   deferred post-focus-return callback delivery.
 use super::Item;
 use crate::layout::Layout;
-use crate::{Length, kit, layout, tokens};
+use crate::shell::popover::{
+    PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
+};
+use crate::{Length, layout, tokens};
 use rune::{El, Icon, Tx};
-use rune_kit::{Placement, popover};
+use rune_kit::{Placement, headless::escape_dismiss_tx, popover};
 use std::rc::Rc;
 
 /// Minimum width for wide single-line action menus (e.g. Home launcher recent projects).
@@ -105,7 +124,11 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
     // Explanations must stay reachable by keyboard, even on inert commands.
     let mut entry = rune_kit::headless::MenuItem::new(&key, &item.label).visual(visual);
     if let Some(checked) = item.checked {
-        entry = entry.checked(checked);
+        entry = if item.radio {
+            entry.radio(checked)
+        } else {
+            entry.checked(checked)
+        };
     }
     if let Some(description) = &item.description {
         entry = entry.description(description).help(description);
@@ -146,8 +169,8 @@ pub fn surface<S: 'static>(
     rows: impl IntoIterator<Item = El>,
     dismiss: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let k = kit(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
     let default_min = t.metric("actionMenu", "minWidth").px();
     let max_w = options
         .viewport_width
@@ -156,22 +179,20 @@ pub fn surface<S: 'static>(
     let min_w = max_w.map_or(min_w, |max_w| min_w.min(max_w));
     let pad_x = t.metric("actionMenu", "paddingLeft").px();
     let pad_y = t.metric("actionMenu", "paddingTop").px().max(5.0);
-    let mut content = rune::col()
-        .focusable(true)
-        .tab_index(-1)
-        .focus_return(trigger_key)
-        .min_w(min_w)
-        .min_h(0.0)
-        .px(pad_x)
-        .py(pad_y)
-        .border(
-            t.metric("actionMenu", "borderTopWidth").px(),
-            t.color("border-base"),
-        )
-        .border_layout()
-        .radius(t.metric("actionMenu", "borderRadius").px())
-        .fill(t.color("surface-overlay"))
-        .child(popover::fit_scroll(rune::col().children(rows)).hover_scrollbar());
+    let mut content = overlay_chrome(
+        rune::col()
+            .focusable(true)
+            .tab_index(-1)
+            .focus_return(trigger_key)
+            .min_w(min_w)
+            .min_h(0.0)
+            .px(pad_x)
+            .py(pad_y)
+            .child(popover::fit_scroll(rune::col().children(rows)).hover_scrollbar()),
+        dark,
+        PopoverBorder::Base,
+        true,
+    );
     if let Some(max_w) = max_w {
         content = content.max_w(max_w);
     }
@@ -185,45 +206,38 @@ pub fn surface<S: 'static>(
         let dismiss = Rc::new(dismiss);
         let outside = dismiss.clone();
         let anchor = trigger_key.to_owned();
-        content
-            .autofocus()
-            .on_any_press(move |_: &mut S, _, point, tx| {
-                if !(0.0..point.w).contains(&point.x) || !(0.0..point.h).contains(&point.y) {
-                    let outside = outside.clone();
-                    tx.element_at_in(
-                        &anchor,
-                        point.window_x,
-                        point.window_y,
-                        move |s: &mut S, hit, tx| {
-                            if hit.is_none() {
-                                outside(s, tx);
-                            }
-                        },
-                    );
-                }
-            })
-            .on_key(move |s, event, tx| {
-                if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
-                    dismiss(s, tx);
-                    return true;
-                }
-                false
-            })
+        escape_dismiss_tx(
+            content
+                .autofocus()
+                .on_any_press(move |_: &mut S, _, point, tx| {
+                    if !(0.0..point.w).contains(&point.x) || !(0.0..point.h).contains(&point.y) {
+                        let outside = outside.clone();
+                        tx.element_at_in(
+                            &anchor,
+                            point.window_x,
+                            point.window_y,
+                            move |s: &mut S, hit, tx| {
+                                if hit.is_none() {
+                                    outside(s, tx);
+                                }
+                            },
+                        );
+                    }
+                }),
+            move |s, tx| dismiss(s, tx),
+        )
     } else {
         content
             .modal_tx(true, dismiss)
             .modal_wheel_outside(options.viewport_width.is_none())
     };
-    let mut anchored = popover::anchored(
-        &k,
-        k.elevate(content, &k.elevation.floating),
+    anchor_surface(
+        content,
         trigger_key,
         options.placement,
         t.popover_gap(),
+        options.bounds,
+        PopoverElevation::Floating,
+        PopoverTransition::Identity,
     )
-    .transition(rune::Transition::identity());
-    if let Some(bounds) = options.bounds {
-        anchored = anchored.anchored_in(bounds);
-    }
-    anchored
 }

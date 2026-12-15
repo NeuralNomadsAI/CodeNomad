@@ -1,6 +1,24 @@
-//! In-window dropdown menus for the Windows desktop titlebar.
+//! In-window dropdown menus for the desktop titlebar (`role="menubar"` / `role="menu"`).
 //!
-//! Rune Kit's non-modal menu keeps adjacent triggers hoverable and consumes outside presses.
+//! Rune Kit's non-modal [`rune_kit::Menu`] keeps adjacent triggers hoverable and consumes outside
+//! presses; triggers use `rune_kit::headless::{Listbox::as_menubar, MenuItem, anchor_trigger}` and
+//! submenus share [`super::popover`] plus `rune_kit::headless::escape_dismiss_tx`.
+//!
+//! Verified `rune-kit` (`51bc5b5`) gaps preventing full styled `rune_kit::Menubar` / `MenuItem`
+//! drop-in:
+//! - `overlays/menu/menubar.rs:542-575`: `Menubar::compact_trigger` opens the first top-level menu
+//!   directly instead of CodeNomad's narrow-viewport top-level menu picker (`OpenMenu::Compact`).
+//! - `overlays/menu/menubar.rs:534-540, 608-616` and `overlays/menu/menubar/input.rs:118, 197`:
+//!   `Menubar` has no `skip_tab` (`tab_index(-1)`) mode for triggers when floating drawers cover
+//!   the shell, and `press_on_down()` conflicts with `titlebar.rs` snapshotting focused editor
+//!   state before focus moves into the menu.
+//! - `overlays/menu/menubar.rs:678-680, 709`: `Menubar` keys each open menu `{menu_key}-menu`
+//!   instead of the single stable `"titlebar-menu-popover"` surface key expected by shell callers.
+//! - `overlays/menu/mod.rs:602`: `MenuEntry::Separator` renders a bare `el().h(1.0)` without
+//!   `role="separator"` (unlike `rune_kit::Divider` / `primitives::horizontal_divider`).
+//! - `overlays/menu/item.rs:516-533`: `MenuItem::shortcut` renders plain `text` instead of
+//!   `rune_kit::Keybind` (`role="group"`), and leading check slots disappear when no item in the
+//!   current menu is checkable (breaking cross-menu label alignment across File/Edit/View).
 use super::popover::{
     PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
 };
@@ -14,7 +32,7 @@ use crate::{
 use rune::{El, Key, KeyEvent, Mods, Tx, el, row, text};
 use rune_kit::{
     Placement,
-    headless::{Listbox, MenuItem, anchor_trigger, trigger_key},
+    headless::{Listbox, MenuItem, anchor_trigger, escape_dismiss_tx, trigger_key},
 };
 use std::rc::Rc;
 
@@ -25,6 +43,12 @@ const CHECK_SLOT_WIDTH: f32 = 16.0;
 
 pub type MenuAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 pub type SubmenuToggle<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
+type OpenSubmenu<S> = (
+    &'static str,
+    String,
+    SubmenuToggle<S>,
+    Vec<TitlebarMenuEntry<S>>,
+);
 
 pub fn focused_titlebar_editor(elements: &[rune::ElementInfo]) -> Option<(String, String)> {
     let field = elements
@@ -76,12 +100,27 @@ pub enum TitlebarMenuEntry<S> {
 }
 
 pub fn titlebar_menubar(label: &str) -> El {
-    // The host chooses each trigger's tab index, including the compact button.
+    // Roving focus group handles Left/Right/Home/End across closed triggers while `tab_index(-1)`
+    // from `skip_tab` still keeps triggers out of Tab order when floating surfaces cover the shell.
     Listbox::new("titlebar-menubar")
         .as_menubar()
-        .focus_group(false)
         .label(label)
         .build()
+}
+
+fn wire_menubar_trigger_keys<S: 'static>(button: El, active: bool, activate: MenuAction<S>) -> El {
+    if active {
+        return button;
+    }
+    button.chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+        if ev.mods != Mods::default() || !matches!(ev.key, Key::Down | Key::Up) {
+            return false;
+        }
+        if !tx.key_repeat() {
+            activate(s, tx);
+        }
+        true
+    })
 }
 
 fn menu_trigger(key: &str, label: &str, active: bool, skip_tab: bool, button: El) -> El {
@@ -93,9 +132,11 @@ fn menu_trigger(key: &str, label: &str, active: bool, skip_tab: bool, button: El
         item = item.controls("titlebar-menu-popover");
     }
     let button = item
-        .build_menu_item_unkeyed(false)
+        .build_menu_item_unkeyed(active)
         .tab_index(if skip_tab { -1 } else { 0 });
-    anchor_trigger(trigger_key(key), Some(button))
+    // `role("none")` keeps `role="menuitem"` triggers direct accessible children of `role="menubar"`
+    // while preserving `{key}-trigger` for anchoring and focus return.
+    anchor_trigger(trigger_key(key), Some(button)).role("none")
 }
 
 /// Top-level titlebar menu trigger button with active state and optional hover-switch.
@@ -109,6 +150,8 @@ pub fn titlebar_menu_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let activate: MenuAction<S> = Rc::new(activate);
+    let press_activate = Rc::clone(&activate);
     let mut btn = Button::ghost(label)
         .muted(true)
         .control_size(ControlSize::Small);
@@ -121,16 +164,19 @@ pub fn titlebar_menu_button<S: 'static>(
                 .hover(rune::Color::TRANSPARENT),
         );
     }
-    let btn = btn
-        .key(key)
-        .on_press_tx(activate)
-        .build()
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            t.metric("windowIconFocus", "outlineOffset").px(),
-            t.color("focus-ring-color"),
-        )
-        .on_hover_change(on_hover);
+    let btn = wire_menubar_trigger_keys(
+        btn.key(key)
+            .on_press_tx(move |s, tx| press_activate(s, tx))
+            .build()
+            .focus_ring(
+                t.metric("windowIconFocus", "outlineWidth").px(),
+                t.metric("windowIconFocus", "outlineOffset").px(),
+                t.color("focus-ring-color"),
+            )
+            .on_hover_change(on_hover),
+        active,
+        activate,
+    );
     menu_trigger(key, label, active, skip_tab, btn)
 }
 
@@ -144,48 +190,71 @@ pub fn titlebar_menu_compact_button<S: 'static>(
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let size = tokens(layout::dark()).length(Length::ControlSmall).px();
-    let button = crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
-        .profile(crate::icon_button::IconButtonProfile::Compact)
-        .size(size)
-        .key(key)
-        .no_help()
-        .on_press_tx(activate)
-        .build();
+    let activate: MenuAction<S> = Rc::new(activate);
+    let press_activate = Rc::clone(&activate);
+    let button = wire_menubar_trigger_keys(
+        crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
+            .profile(crate::icon_button::IconButtonProfile::Compact)
+            .size(size)
+            .key(key)
+            .no_help()
+            .on_press_tx(move |s, tx| press_activate(s, tx))
+            .build(),
+        active,
+        activate,
+    );
     menu_trigger(key, label, active, skip_tab, button)
 }
 
-/// Anchored in-window titlebar dropdown menu with optional nested submenu support.
-#[allow(clippy::too_many_arguments)]
-pub fn titlebar_menu_popover<S: 'static>(
-    anchor: &'static str,
-    return_focus: &str,
-    label: &str,
-    entries: Vec<TitlebarMenuEntry<S>>,
-    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
-    on_nav: impl Fn(&mut S, bool, &mut Tx) + 'static,
-    layer: &mut Vec<El>,
-) {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    let mut rows = Vec::with_capacity(entries.len());
-    let mut submenus: Vec<(
-        &'static str,
-        String,
-        SubmenuToggle<S>,
-        Vec<TitlebarMenuEntry<S>>,
-    )> = Vec::new();
-    let close_sub: Option<SubmenuToggle<S>> = entries.iter().find_map(|entry| {
-        if let TitlebarMenuEntry::Submenu { on_open, .. } = entry {
-            Some(on_open.clone())
-        } else {
-            None
+fn first_enabled_id<S>(entries: &[TitlebarMenuEntry<S>]) -> Option<&'static str> {
+    entries.iter().find_map(|entry| match entry {
+        TitlebarMenuEntry::Item {
+            id, enabled: true, ..
         }
-    });
+        | TitlebarMenuEntry::Submenu {
+            id, enabled: true, ..
+        } => Some(*id),
+        _ => None,
+    })
+}
+
+fn close_other_submenus<S>(
+    closers: &[(&'static str, SubmenuToggle<S>)],
+    keep: Option<&'static str>,
+    s: &mut S,
+    tx: &mut Tx,
+) {
+    for (id, close) in closers {
+        if keep != Some(*id) {
+            close(s, false, tx);
+        }
+    }
+}
+
+fn build_menu_rows<S: 'static>(
+    entries: Vec<TitlebarMenuEntry<S>>,
+    sep_prefix: &str,
+) -> (Vec<El>, Vec<OpenSubmenu<S>>) {
+    let mut rows = Vec::with_capacity(entries.len());
+    let mut submenus = Vec::new();
+    let open_closers: Rc<[(&'static str, SubmenuToggle<S>)]> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            TitlebarMenuEntry::Submenu {
+                id,
+                enabled: true,
+                open: true,
+                on_open,
+                ..
+            } => Some((*id, Rc::clone(on_open))),
+            _ => None,
+        })
+        .collect();
+
     for (idx, entry) in entries.into_iter().enumerate() {
         match entry {
             TitlebarMenuEntry::Separator => {
-                rows.push(menu_separator(format!("titlebar-sep-{idx}")));
+                rows.push(menu_separator(format!("{sep_prefix}{idx}")));
             }
             TitlebarMenuEntry::Item {
                 id,
@@ -195,7 +264,7 @@ pub fn titlebar_menu_popover<S: 'static>(
                 shortcut,
                 on_select,
             } => {
-                let close_other = close_sub.clone();
+                let closers = Rc::clone(&open_closers);
                 rows.push(build_item_row(
                     id,
                     &label,
@@ -206,8 +275,8 @@ pub fn titlebar_menu_popover<S: 'static>(
                     false,
                     Some(on_select),
                     move |s: &mut S, inside: bool, tx: &mut Tx| {
-                        if inside && let Some(close) = &close_other {
-                            close(s, false, tx);
+                        if inside {
+                            close_other_submenus(&closers, None, s, tx);
                         }
                     },
                 ));
@@ -220,15 +289,11 @@ pub fn titlebar_menu_popover<S: 'static>(
                 on_open,
                 items,
             } => {
-                let hover_open = on_open.clone();
-                let click_open = on_open.clone();
-                let key_open = on_open.clone();
-                let first_sub_id = items.iter().find_map(|sub| match sub {
-                    TitlebarMenuEntry::Item {
-                        id, enabled: true, ..
-                    } => Some(*id),
-                    _ => None,
-                });
+                let hover_open = Rc::clone(&on_open);
+                let click_open = Rc::clone(&on_open);
+                let key_open = Rc::clone(&on_open);
+                let hover_closers = Rc::clone(&open_closers);
+                let first_sub_id = first_enabled_id(&items);
                 let click_first = first_sub_id;
                 let mut item = build_item_row(
                     id,
@@ -241,13 +306,19 @@ pub fn titlebar_menu_popover<S: 'static>(
                     None,
                     move |s: &mut S, inside: bool, tx: &mut Tx| {
                         if inside && enabled {
-                            hover_open(s, true, tx);
+                            close_other_submenus(&hover_closers, Some(id), s, tx);
+                            if !open {
+                                hover_open(s, true, tx);
+                            }
                         }
                     },
                 );
                 if enabled {
+                    let click_closers = Rc::clone(&open_closers);
+                    let key_closers = Rc::clone(&open_closers);
                     item = item
                         .on_press(move |s: &mut S, tx: &mut Tx| {
+                            close_other_submenus(&click_closers, Some(id), s, tx);
                             click_open(s, true, tx);
                             if let Some(first) = click_first {
                                 tx.focus(first, false);
@@ -264,6 +335,7 @@ pub fn titlebar_menu_popover<S: 'static>(
                                 || matches!(&ev.key, Key::Text(ch) if ch == " ");
                             if ev.key == open_key || activate {
                                 if !tx.key_repeat() {
+                                    close_other_submenus(&key_closers, Some(id), s, tx);
                                     key_open(s, true, tx);
                                     if let Some(first) = first_sub_id {
                                         tx.focus(first, true);
@@ -287,6 +359,80 @@ pub fn titlebar_menu_popover<S: 'static>(
             }
         }
     }
+    (rows, submenus)
+}
+
+fn mount_submenus<S: 'static>(submenus: Vec<OpenSubmenu<S>>, dark: bool, layer: &mut Vec<El>) {
+    let t = tokens(dark);
+    for (sub_anchor, sub_label, sub_toggle, sub_items) in submenus {
+        let sep_prefix = format!("titlebar-sub-{sub_anchor}-sep-");
+        let (sub_rows, nested) = build_menu_rows(sub_items, &sep_prefix);
+        let esc_toggle = Rc::clone(&sub_toggle);
+        let key_toggle = sub_toggle;
+        let sub_surface = escape_dismiss_tx(
+            overlay_chrome(
+                Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
+                    .as_menu()
+                    .label(sub_label)
+                    .build()
+                    .focus_return(sub_anchor)
+                    .min_w(SUBMENU_MIN_WIDTH)
+                    .py(t.space(Space::Xxs).px())
+                    .on_press(|_: &mut S| {})
+                    .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                        if ev.mods != Mods::default() {
+                            return false;
+                        }
+                        let rtl = tx.key_direction() == rune::Direction::Rtl;
+                        let close_key = if rtl { Key::Right } else { Key::Left };
+                        if ev.key == close_key {
+                            if !tx.key_repeat() {
+                                key_toggle(s, false, tx);
+                                tx.focus(sub_anchor, true);
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .children(sub_rows),
+                dark,
+                PopoverBorder::Base,
+                false,
+            ),
+            move |s: &mut S, tx: &mut Tx| {
+                esc_toggle(s, false, tx);
+                tx.focus(sub_anchor, true);
+            },
+        );
+        layer.push(anchor_surface(
+            sub_surface,
+            sub_anchor,
+            Placement::RightStart,
+            crate::tokens::POPOVER_ATTACHED_GAP,
+            None,
+            PopoverElevation::Panel,
+            PopoverTransition::FadeOut,
+        ));
+        mount_submenus(nested, dark, layer);
+    }
+}
+
+/// Anchored in-window titlebar dropdown menu with recursive nested submenu support.
+#[allow(clippy::too_many_arguments)]
+pub fn titlebar_menu_popover<S: 'static>(
+    anchor: &'static str,
+    return_focus: &str,
+    label: &str,
+    entries: Vec<TitlebarMenuEntry<S>>,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    on_nav: impl Fn(&mut S, bool, &mut Tx) + 'static,
+    layer: &mut Vec<El>,
+) {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let (rows, submenus) = build_menu_rows(entries, "titlebar-sep-");
 
     rune_kit::Menu::new(anchor)
         .open(true)
@@ -331,71 +477,7 @@ pub fn titlebar_menu_popover<S: 'static>(
         });
     layer.push(surface);
 
-    for (sub_anchor, sub_label, sub_toggle, sub_items) in submenus {
-        let mut sub_rows = Vec::with_capacity(sub_items.len());
-        for (idx, entry) in sub_items.into_iter().enumerate() {
-            if let TitlebarMenuEntry::Item {
-                id,
-                label,
-                enabled,
-                checked,
-                shortcut,
-                on_select,
-            } = entry
-            {
-                sub_rows.push(build_item_row(
-                    id,
-                    &label,
-                    enabled,
-                    checked,
-                    shortcut,
-                    false,
-                    false,
-                    Some(on_select),
-                    |_: &mut S, _, _| {},
-                ));
-            } else if matches!(entry, TitlebarMenuEntry::Separator) {
-                sub_rows.push(menu_separator(format!("titlebar-sub-sep-{idx}")));
-            }
-        }
-        let sub_surface = overlay_chrome(
-            Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
-                .as_menu()
-                .label(sub_label)
-                .build()
-                .focus_return(sub_anchor)
-                .min_w(SUBMENU_MIN_WIDTH)
-                .py(t.space(Space::Xxs).px())
-                .on_press(|_: &mut S| {})
-                .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                    if ev.mods != Mods::default() {
-                        return false;
-                    }
-                    let rtl = tx.key_direction() == rune::Direction::Rtl;
-                    let close_key = if rtl { Key::Right } else { Key::Left };
-                    if ev.key == close_key || ev.key == Key::Escape {
-                        sub_toggle(s, false, tx);
-                        tx.focus(sub_anchor, true);
-                        true
-                    } else {
-                        false
-                    }
-                })
-                .children(sub_rows),
-            dark,
-            PopoverBorder::Base,
-            false,
-        );
-        layer.push(anchor_surface(
-            sub_surface,
-            sub_anchor,
-            Placement::RightStart,
-            crate::tokens::POPOVER_ATTACHED_GAP,
-            None,
-            PopoverElevation::Panel,
-            PopoverTransition::FadeOut,
-        ));
-    }
+    mount_submenus(submenus, dark, layer);
 }
 
 fn menu_separator(key: String) -> El {
@@ -499,354 +581,5 @@ fn build_item_row<S: 'static>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rune::{Direction, Env, Runtime, col};
-
-    #[derive(Default)]
-    struct MenuApp {
-        sub_open: bool,
-        selected: usize,
-        nav_dirs: Vec<bool>,
-    }
-
-    #[test]
-    fn titlebar_menu_rtl_arrows_and_space_activation() {
-        let mut rt = Runtime::new(
-            MenuApp::default(),
-            |s, cx| {
-                layout::render(cx, |_| {
-                    let mut layers = Vec::new();
-                    let entries = vec![
-                        TitlebarMenuEntry::Item {
-                            id: "item-act",
-                            label: "Action".into(),
-                            enabled: true,
-                            checked: None,
-                            shortcut: None,
-                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
-                        },
-                        TitlebarMenuEntry::Submenu {
-                            id: "item-sub",
-                            label: "More".into(),
-                            enabled: true,
-                            open: s.sub_open,
-                            on_open: Rc::new(|s: &mut MenuApp, open, _| s.sub_open = open),
-                            items: vec![TitlebarMenuEntry::Item {
-                                id: "sub-first",
-                                label: "Nested".into(),
-                                enabled: true,
-                                checked: None,
-                                shortcut: None,
-                                on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 10),
-                            }],
-                        },
-                    ];
-                    titlebar_menu_popover(
-                        "menu-anchor",
-                        "menu-anchor",
-                        "File",
-                        entries,
-                        |_: &mut MenuApp, _| {},
-                        |s: &mut MenuApp, forward, _| s.nav_dirs.push(forward),
-                        &mut layers,
-                    );
-                    let mut root =
-                        col()
-                            .w(400.0)
-                            .h(300.0)
-                            .dir(Direction::Rtl)
-                            .child(anchor_trigger(
-                                trigger_key("menu-anchor"),
-                                Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
-                            ));
-                    for layer in layers {
-                        root = root.child(layer);
-                    }
-                    root
-                })
-            },
-            (400.0, 300.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-
-        // Space activates regular menu item.
-        rt.update(|_, tx| tx.focus("item-act", true));
-        rt.frame(0.016);
-        rt.key(KeyEvent {
-            key: Key::Text(" ".into()),
-            mods: Mods::default(),
-        });
-        rt.frame(0.016);
-        assert_eq!(rt.state.selected, 1, "Space must activate menu item");
-
-        // In RTL, Left on a non-submenu item navigates to next menu (forward = true).
-        rt.key(KeyEvent {
-            key: Key::Left,
-            mods: Mods::default(),
-        });
-        rt.frame(0.016);
-        assert_eq!(rt.state.nav_dirs, vec![true]);
-
-        let focused_key = |rt: &mut Runtime<MenuApp>| -> Option<String> {
-            let mut out = None;
-            rt.update(|_, tx| out = tx.focused().map(str::to_owned));
-            out
-        };
-
-        // In RTL, Left on submenu item opens the submenu and focuses first child; Right closes it.
-        rt.update(|_, tx| tx.focus("item-sub", true));
-        rt.frame(0.016);
-        rt.key(KeyEvent {
-            key: Key::Left,
-            mods: Mods::default(),
-        });
-        rt.frame(0.016);
-        assert!(rt.state.sub_open, "Left in RTL must open submenu");
-        assert_eq!(focused_key(&mut rt).as_deref(), Some("sub-first"));
-
-        rt.key(KeyEvent {
-            key: Key::Right,
-            mods: Mods::default(),
-        });
-        rt.frame(0.016);
-        assert!(!rt.state.sub_open, "Right in RTL must close submenu");
-        assert_eq!(focused_key(&mut rt).as_deref(), Some("item-sub"));
-    }
-
-    #[test]
-    fn titlebar_submenu_enter_and_space_open_with_visible_keyboard_focus() {
-        let mut rt = Runtime::new(
-            MenuApp::default(),
-            |s, cx| {
-                layout::render(cx, |_| {
-                    let mut layers = Vec::new();
-                    let entries = vec![TitlebarMenuEntry::Submenu {
-                        id: "item-sub",
-                        label: "More".into(),
-                        enabled: true,
-                        open: s.sub_open,
-                        on_open: Rc::new(|s: &mut MenuApp, open, _| s.sub_open = open),
-                        items: vec![TitlebarMenuEntry::Item {
-                            id: "sub-first",
-                            label: "Nested".into(),
-                            enabled: true,
-                            checked: None,
-                            shortcut: None,
-                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
-                        }],
-                    }];
-                    titlebar_menu_popover(
-                        "menu-anchor",
-                        "menu-anchor",
-                        "File",
-                        entries,
-                        |_: &mut MenuApp, _| {},
-                        |s: &mut MenuApp, forward, _| s.nav_dirs.push(forward),
-                        &mut layers,
-                    );
-                    let mut root = col().w(400.0).h(300.0).child(anchor_trigger(
-                        trigger_key("menu-anchor"),
-                        Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
-                    ));
-                    for layer in layers {
-                        root = root.child(layer);
-                    }
-                    root
-                })
-            },
-            (400.0, 300.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-
-        let focus_state = |rt: &mut Runtime<MenuApp>| -> (Option<String>, bool) {
-            let mut key = None;
-            let mut visible = false;
-            rt.update(|_, tx| {
-                key = tx.focused().map(str::to_owned);
-                visible = tx.focus_visible();
-            });
-            (key, visible)
-        };
-
-        for (initial_visible, trigger_key, label) in [
-            (false, Key::Enter, "Enter after pointer focus"),
-            (true, Key::Enter, "Enter after keyboard focus"),
-            (false, Key::Text(" ".into()), "Space after pointer focus"),
-            (true, Key::Text(" ".into()), "Space after keyboard focus"),
-        ] {
-            rt.update(|s, tx| {
-                s.sub_open = false;
-                tx.focus("item-sub", initial_visible);
-            });
-            rt.frame(0.016);
-            let ev = KeyEvent {
-                key: trigger_key,
-                mods: Mods::default(),
-            };
-            rt.key(ev.clone());
-            rt.key_up(ev);
-            rt.frame(0.016);
-            rt.frame(0.016);
-            assert!(rt.state.sub_open, "{label} must open submenu");
-            let (focused, visible) = focus_state(&mut rt);
-            assert_eq!(
-                focused.as_deref(),
-                Some("sub-first"),
-                "{label} must focus first submenu item"
-            );
-            assert!(
-                visible,
-                "{label} must show visible keyboard focus highlight on first submenu item"
-            );
-        }
-    }
-
-    #[test]
-    fn titlebar_menu_adopts_kit_divider_and_keybind_shortcut_semantics() {
-        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
-                return Some(node);
-            }
-            node.get("children")
-                .and_then(serde_json::Value::as_array)?
-                .iter()
-                .find_map(|child| find_a11y(child, key))
-        }
-
-        let mut rt = Runtime::new(
-            MenuApp::default(),
-            |_, cx| {
-                layout::render(cx, |_| {
-                    let mut layers = Vec::new();
-                    let entries = vec![
-                        TitlebarMenuEntry::Item {
-                            id: "item-cmd",
-                            label: "Command Palette".into(),
-                            enabled: true,
-                            checked: None,
-                            shortcut: Some("Ctrl+Shift+P".into()),
-                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
-                        },
-                        TitlebarMenuEntry::Separator,
-                        TitlebarMenuEntry::Item {
-                            id: "item-quit",
-                            label: "Quit".into(),
-                            enabled: true,
-                            checked: None,
-                            shortcut: None,
-                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
-                        },
-                    ];
-                    titlebar_menu_popover(
-                        "menu-anchor",
-                        "menu-anchor",
-                        "File",
-                        entries,
-                        |_: &mut MenuApp, _| {},
-                        |_: &mut MenuApp, _, _| {},
-                        &mut layers,
-                    );
-                    let mut root = col().w(400.0).h(300.0).child(anchor_trigger(
-                        trigger_key("menu-anchor"),
-                        Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
-                    ));
-                    for layer in layers {
-                        root = root.child(layer);
-                    }
-                    root
-                })
-            },
-            (400.0, 300.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        let elements = rt.elements();
-
-        let sep = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("titlebar-sep-1"))
-            .expect("menu separator present");
-        assert_eq!(sep.role, "separator");
-
-        let shortcut = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("shortcut"))
-            .expect("keybind shortcut child present");
-        assert_eq!(shortcut.role, "group");
-        assert_eq!(shortcut.label.as_deref(), Some("Ctrl+Shift+P"));
-
-        let a11y = rt.accessibility_json();
-        assert!(
-            find_a11y(&a11y, "titlebar-sep-1").is_none(),
-            "decorative menu separator must stay hidden from AT"
-        );
-        let item_node = find_a11y(&a11y, "item-cmd").expect("menu item in AT tree");
-        assert_eq!(
-            item_node
-                .get("shortcut")
-                .and_then(serde_json::Value::as_str),
-            Some("Ctrl+Shift+P")
-        );
-    }
-
-    #[test]
-    fn titlebar_submenu_returns_focus_to_parent_item_on_unmount() {
-        let mut rt = Runtime::new(
-            MenuApp {
-                sub_open: true,
-                ..MenuApp::default()
-            },
-            |s, cx| {
-                layout::render(cx, |_| {
-                    let mut layers = Vec::new();
-                    let entries = vec![TitlebarMenuEntry::Submenu {
-                        id: "item-sub",
-                        label: "More".into(),
-                        enabled: true,
-                        open: s.sub_open,
-                        on_open: Rc::new(|s: &mut MenuApp, open, _| s.sub_open = open),
-                        items: vec![TitlebarMenuEntry::Item {
-                            id: "sub-first",
-                            label: "Nested".into(),
-                            enabled: true,
-                            checked: None,
-                            shortcut: None,
-                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
-                        }],
-                    }];
-                    titlebar_menu_popover(
-                        "menu-anchor",
-                        "menu-anchor",
-                        "File",
-                        entries,
-                        |_: &mut MenuApp, _| {},
-                        |_: &mut MenuApp, _, _| {},
-                        &mut layers,
-                    );
-                    let mut root = col().w(400.0).h(300.0).child(anchor_trigger(
-                        trigger_key("menu-anchor"),
-                        Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
-                    ));
-                    for layer in layers {
-                        root = root.child(layer);
-                    }
-                    root
-                })
-            },
-            (400.0, 300.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        rt.update(|_, tx| tx.focus("sub-first", true));
-        rt.frame(0.016);
-
-        rt.update(|s, _| s.sub_open = false);
-        rt.frame(0.016);
-        let mut focused = None;
-        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
-        assert_eq!(focused.as_deref(), Some("item-sub"));
-    }
-}
+#[path = "titlebar_menu_tests.rs"]
+mod tests;
