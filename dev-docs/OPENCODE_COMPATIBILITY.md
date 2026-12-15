@@ -24,7 +24,7 @@ Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text 
 
 ### Session automations (`/automation`)
 
-`packages/server-rs/src/sessions/automations.rs` serves the session list and pause/resume/run/delete controls, including **Clear done**. It filters the 4 MiB native list by session, project and saved-directory ownership, including a moved session's automation in an owned checkout. Upstream list responses with HTTP 404, 405 or 501 report `unsupported`; transport or decode failures report `unavailable`. Mutations check the exact automation and current session authority before dispatch in the automation's verified directory. Rune's Status section is in `packages/rune-app/src/shell/status_automations.rs`.
+`packages/server-rs/src/sessions/automations.rs` serves the session list and pause/resume/run/delete controls, including **Clear done**. It filters the 4 MiB native list by session, project and saved-directory ownership, including a moved session's automation in an owned checkout. Upstream list responses with HTTP 404, 405 or 501 report `unsupported`; transport or decode failures report `unavailable`. Mutations check the exact automation and current session authority before dispatch in the automation's verified directory. Rune's Status section is in `packages/rune-app/src/shell/status_automations/`.
 
 The route refuses session IDs starting with `ses_cn_schedule_`. Its session-record check matches the presence of `codenomad.schedule-carrier`, model provider `codenomad-missions-local` or the title **Mission schedule carrier**.
 
