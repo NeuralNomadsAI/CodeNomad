@@ -425,7 +425,7 @@ pub async fn rename_device(backend: &Backend, id: &str, name: &str) -> Result<De
     if !device_id(id) {
         return Err(Error::InvalidResponse);
     }
-    let Some(clean) = crate::pairing::sanitize_device_name(name) else {
+    let Some(clean) = crate::pairing::validate_device_name(name) else {
         return Err(Error::SaveFailed);
     };
     let response = check_response(

@@ -235,6 +235,15 @@ impl Remote {
         };
     }
 
+    fn cancel_rename(&mut self) {
+        if let Some((id, _)) = self.rename_draft.take()
+            && matches!(&self.mutation_error, Some((MutationOutcome::Rename(err_id, _), _)) if *err_id == id)
+        {
+            self.mutation_error = None;
+            self.error = None;
+        }
+    }
+
     fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
         (
             backend.client_id.clone(),
@@ -542,8 +551,8 @@ impl Remote {
                             devices.as_deref(),
                             read.devices_error.is_some(),
                         ) || (self.explicit_refresh
-                            && matches!(outcome, MutationOutcome::Rename(id, _) if read.devices_error.is_none()
-                                && devices.as_ref().is_some_and(|list| !list.iter().any(|d| d.id == *id)))))
+                            && read.devices_error.is_none()
+                            && matches!(outcome, MutationOutcome::Rename(_, _))))
                     {
                         self.mutation_error = None;
                     }
@@ -905,7 +914,7 @@ impl Remote {
             }
             Action::Rename(id, name) => {
                 self.devices_verified
-                    && codenomad_client::pairing::sanitize_device_name(name).is_some()
+                    && codenomad_client::pairing::validate_device_name(name).is_some()
                     && self.snapshot.as_ref().is_some_and(|(status, devices)| {
                         status.manageable
                             && devices.as_ref().is_some_and(|devices| {
@@ -1529,7 +1538,14 @@ impl Remote {
                         .as_ref()
                         .filter(|(id, _)| *id == device.id)
                     {
+                        let valid_name =
+                            codenomad_client::pairing::validate_device_name(&draft.text)
+                                .filter(|clean| clean != &device.name);
                         let edit_id = device.id.clone();
+                        let submit_id = device.id.clone();
+                        let submit_name = valid_name.clone();
+                        let submit_shared = shared.clone();
+                        let submit_allowed = can_edit_device && valid_name.is_some();
                         let input = form_controls::build_text_input(
                             literal_field(draft)
                                 .label(rename_label)
@@ -1545,12 +1561,41 @@ impl Remote {
                                             Some((edit_id.clone(), TextEdit::default()));
                                     }
                                     &mut remote.rename_draft.as_mut().unwrap().1
+                                })
+                                .on_submit(move |s: &mut S, _| {
+                                    let Some(name) = submit_name.clone().filter(|_| submit_allowed)
+                                    else {
+                                        return;
+                                    };
+                                    let Some(state) = access(s) else { return };
+                                    let prefs = submit_shared.borrow();
+                                    if let Some(backend) =
+                                        prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                        && let Some(wake) =
+                                            prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                                    {
+                                        state.start(
+                                            &prefs,
+                                            backend,
+                                            wake,
+                                            Action::Rename(submit_id.clone(), name),
+                                        );
+                                    }
                                 }),
                         )
+                        .on_key(move |s: &mut S, event, tx| {
+                            if event.key == rune::Key::Escape
+                                && event.mods == rune::Mods::default()
+                                && !tx.key_repeat()
+                                && let Some(state) = access(s)
+                            {
+                                state.cancel_rename();
+                                true
+                            } else {
+                                false
+                            }
+                        })
                         .key(&format!("remote-device-rename-input-{}", device.id));
-                        let valid_name =
-                            codenomad_client::pairing::validate_device_name(&draft.text)
-                                .filter(|clean| clean != &device.name);
                         let save_btn = control(
                             t("settings.memory.save"),
                             true,
@@ -1563,12 +1608,12 @@ impl Remote {
                             false,
                             move |s: &mut S| {
                                 if let Some(state) = access(s) {
-                                    state.rename_draft = None;
+                                    state.cancel_rename();
                                 }
                             },
                         )
                         .key(&format!("remote-device-rename-cancel-{}", device.id));
-                        chrome::remote_device_actions([input, save_btn, cancel_btn])
+                        chrome::input_with_actions(input, [save_btn, cancel_btn])
                     } else {
                         let start_id = device.id.clone();
                         let start_name = device.name.clone();

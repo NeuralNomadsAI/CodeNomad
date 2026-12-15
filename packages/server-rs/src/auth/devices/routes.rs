@@ -195,7 +195,10 @@ pub async fn rename(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
     })
     .await
     {
-        Ok(Ok(device)) => Json(json!({ "device": device })).into_response(),
+        Ok(Ok(device)) => {
+            approval::changed(&app);
+            Json(json!({ "device": device })).into_response()
+        }
         Ok(Err("not_found")) => reply(Status::NOT_FOUND, "Remote device not found"),
         Ok(Err(reason)) => reply(Status::BAD_REQUEST, reason),
         Err(_) => reply(Status::SERVICE_UNAVAILABLE, "Device rename could not be saved"),
