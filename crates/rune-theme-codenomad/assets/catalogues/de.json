@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "Noch keine Geräte gekoppelt.",
   "remoteControl.devices.lastSeen": "Zuletzt gesehen: {time}",
+  "remoteControl.devices.rename": "Umbenennen",
   "remoteControl.devices.revocationPending": "Widerruf ausstehend",
   "remoteControl.devices.revoke": "Widerrufen",
   "remoteControl.devices.title": "Gekoppelte Geräte",

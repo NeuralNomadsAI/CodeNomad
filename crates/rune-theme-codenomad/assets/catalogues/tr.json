@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "Henüz eşleştirilmiş cihaz yok.",
   "remoteControl.devices.lastSeen": "Son görülme: {time}",
+  "remoteControl.devices.rename": "Yeniden adlandır",
   "remoteControl.devices.revocationPending": "İptal beklemede",
   "remoteControl.devices.revoke": "İptal et",
   "remoteControl.devices.title": "Eşleştirilmiş cihazlar",

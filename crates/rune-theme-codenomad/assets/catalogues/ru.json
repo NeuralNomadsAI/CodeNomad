@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "Сопряжённых устройств пока нет.",
   "remoteControl.devices.lastSeen": "Последняя активность: {time}",
+  "remoteControl.devices.rename": "Переименовать",
   "remoteControl.devices.revocationPending": "Отзыв доступа ожидает сохранения",
   "remoteControl.devices.revoke": "Отозвать",
   "remoteControl.devices.title": "Сопряжённые устройства",

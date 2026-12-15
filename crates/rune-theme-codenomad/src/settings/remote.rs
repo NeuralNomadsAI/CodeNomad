@@ -290,6 +290,15 @@ pub fn remote_device_card(
         .build()
 }
 
+/// Intrinsic-width row of actions aligned to the right of a paired device card.
+pub fn remote_device_actions(actions: impl IntoIterator<Item = El>) -> El {
+    row()
+        .center_y()
+        .flex_wrap()
+        .separate(Space::Xs)
+        .children(actions)
+}
+
 /// Summary row pairing stacked copy lines on the left with an intrinsic-width action on the right
 /// (matching Solid `.settings-password-summary-row`).
 pub fn remote_summary_row(lines: impl IntoIterator<Item = El>, action: Option<El>) -> El {

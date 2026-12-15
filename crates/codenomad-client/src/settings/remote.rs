@@ -421,6 +421,34 @@ pub async fn revoke(backend: &Backend, id: &str) -> Result<()> {
     Ok(())
 }
 
+pub async fn rename_device(backend: &Backend, id: &str, name: &str) -> Result<Device> {
+    if !device_id(id) {
+        return Err(Error::InvalidResponse);
+    }
+    let Some(clean) = crate::pairing::validate_device_name(name) else {
+        return Err(Error::SaveFailed);
+    };
+    let response = check_response(
+        backend
+            .client
+            .patch(format!("{}api/remote-control/devices/{id}", backend.base))
+            .json(&json!({ "name": clean }))
+            .send()
+            .await
+            .map_err(|_| Error::Transport)?,
+    )
+    .await?;
+    let mut value = read_json_limited(response, 4096)
+        .await
+        .map_err(|_| Error::InvalidResponse)?;
+    let device: Device =
+        serde_json::from_value(value["device"].take()).map_err(|_| Error::InvalidResponse)?;
+    if !device_id(&device.id) || device.name.trim().is_empty() {
+        return Err(Error::InvalidResponse);
+    }
+    Ok(device)
+}
+
 pub async fn auth_status(backend: &Backend) -> Result<AuthStatus> {
     let request = backend
         .client

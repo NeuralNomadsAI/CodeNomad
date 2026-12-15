@@ -1,5 +1,5 @@
 //! `GET /api/meta`: the server identity, its listeners and capabilities.
-mod os_name;
+pub(crate) mod os_name;
 pub(crate) mod releases;
 use std::path::Path;
 
@@ -118,6 +118,9 @@ pub fn document(
     });
     if let Some(name) = os_name::read() {
         meta["system"]["name"] = json!(name);
+    }
+    if let Some(hostname) = os_name::hostname() {
+        meta["system"]["hostname"] = json!(hostname);
     }
     if let Some(server_id) = server_id {
         meta["serverId"] = json!(server_id);
