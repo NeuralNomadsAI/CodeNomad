@@ -141,7 +141,7 @@ pub(super) fn dispatch_missions_activation(s: &mut State, enabled: bool) {
     }
 }
 
-fn missions_save_error_message() -> String {
+pub(super) fn missions_save_error_message() -> String {
     catalogue::format(
         crate::strings::locale(),
         "instanceServiceStatus.plugins.errors.save",

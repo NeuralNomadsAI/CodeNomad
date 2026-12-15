@@ -16,12 +16,10 @@ pub(crate) use model::{
     SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS,
     SECTION_PROVIDER_USAGE, SECTION_TOKENS, tab_id,
 };
-#[cfg(any(target_arch = "wasm32", not(test)))]
-pub(crate) use persistence::STORAGE_KEY;
 #[cfg(test)]
 pub(crate) use persistence::set_for_test;
 pub(crate) use persistence::{current, mutate, reset};
 pub(crate) use state::CustomizationState;
 pub(super) use state::poll;
 pub(super) use view::popover_view;
-pub(crate) use view::{section_label, tab_label};
+pub(crate) use view::tab_label;
