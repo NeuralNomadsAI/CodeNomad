@@ -6,7 +6,7 @@ use codenomad_client::settings::provider_auth::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, form_controls,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -246,42 +246,36 @@ pub(super) fn view<S: 'static>(
                 if semantics.secure {
                     builder = builder.secure();
                 }
-                let input = builder
-                    .build(&field_kit(layout::dark()))
+                let input = form_controls::build_text_input(builder)
                     .literal_direction()
                     .key(format!("provider-form-text-{}", field.key));
-                let mut block = col()
-                    .full_width()
-                    .separate(Space::Xs)
-                    .child(text(&field.title).text_role(TextRole::Label))
-                    .child(input);
-                if let Some(desc) = &field.description {
-                    block = block.child(text(desc).wrap().text_role(TextRole::Small));
-                }
-                stack = stack.child(block);
+                stack = stack.child(form_controls::labeled_field_with(
+                    &field.title,
+                    input,
+                    field.description.as_deref(),
+                    None,
+                ));
             }
             FormFieldKind::Number { integer, .. } => {
                 let edit_model = catalog.manager.form_text_edit(&field.key);
                 let (input_mode, autofill) = number_field_semantics(*integer);
                 let fk = field_key.clone();
-                let input = layout::literal_field(edit_model)
-                    .label(&field.title)
-                    .input_mode(input_mode)
-                    .autofill(autofill)
-                    .disabled(disabled)
-                    .on_edit(move |s: &mut S| access(s).manager.form_text_edit_mut(&fk))
-                    .build(&field_kit(layout::dark()))
-                    .literal_direction()
-                    .key(format!("provider-form-num-{}", field.key));
-                let mut block = col()
-                    .full_width()
-                    .separate(Space::Xs)
-                    .child(text(&field.title).text_role(TextRole::Label))
-                    .child(input);
-                if let Some(desc) = &field.description {
-                    block = block.child(text(desc).wrap().text_role(TextRole::Small));
-                }
-                stack = stack.child(block);
+                let input = form_controls::build_text_input(
+                    layout::literal_field(edit_model)
+                        .label(&field.title)
+                        .input_mode(input_mode)
+                        .autofill(autofill)
+                        .disabled(disabled)
+                        .on_edit(move |s: &mut S| access(s).manager.form_text_edit_mut(&fk)),
+                )
+                .literal_direction()
+                .key(format!("provider-form-num-{}", field.key));
+                stack = stack.child(form_controls::labeled_field_with(
+                    &field.title,
+                    input,
+                    field.description.as_deref(),
+                    None,
+                ));
             }
             FormFieldKind::Multiselect {
                 options, custom, ..
@@ -321,15 +315,16 @@ pub(super) fn view<S: 'static>(
                 if *custom {
                     let edit_model = catalog.manager.form_text_edit(&field.key);
                     let fk = field_key.clone();
-                    let input = layout::hinted_field(
-                        edit_model,
-                        t("settings.providers.prompt.customValuesPlaceholder"),
+                    let input = form_controls::build_text_input(
+                        layout::hinted_field(
+                            edit_model,
+                            t("settings.providers.prompt.customValuesPlaceholder"),
+                        )
+                        .label(&field.title)
+                        .autofill(CUSTOM_VALUES_AUTOFILL)
+                        .disabled(disabled)
+                        .on_edit(move |s: &mut S| access(s).manager.form_text_edit_mut(&fk)),
                     )
-                    .label(&field.title)
-                    .autofill(CUSTOM_VALUES_AUTOFILL)
-                    .disabled(disabled)
-                    .on_edit(move |s: &mut S| access(s).manager.form_text_edit_mut(&fk))
-                    .build(&field_kit(layout::dark()))
                     .literal_direction()
                     .key(format!("provider-form-custom-{}", field.key));
                     block = block.child(input);

@@ -63,12 +63,7 @@ pub(in crate::shell) fn rename_dialog_card<S: 'static>(
                 .color(t.color("text-secondary"))
                 .wrap(),
         )
-        .child(
-            text(field_label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        )
-        .child(input)
+        .child(crate::form_controls::labeled_field(field_label, input))
         .child(confirm_footer(cancel_btn, confirm_btn));
     let dialog = WindowFrame::new(title)
         .key(RENAME_DIALOG)

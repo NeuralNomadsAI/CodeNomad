@@ -145,3 +145,32 @@ pub fn field_description(description: &str) -> El {
         .color(t.color("text-secondary"))
         .wrap_anywhere()
 }
+
+/// Labelled form field built on `rune_kit::Field` and CodeNomad's `field_kit`.
+///
+/// Renders a visible label (hidden from assistive technology so the control's own label is not
+/// double-announced) and wraps the control in an accessible `role="group"`.
+pub fn labeled_field(label: impl Into<String>, control: El) -> El {
+    labeled_field_with(label, control, None, None)
+}
+
+/// Labelled form field with optional suffix help text and assertive validation error built on
+/// `rune_kit::Field` and CodeNomad's `field_kit`.
+///
+/// When `error` is non-empty, `rune_kit::Field` replaces `suffix` with the danger-styled error
+/// live region (`key("error")`) and appends the message to the inner control's accessible
+/// description.
+pub fn labeled_field_with(
+    label: impl Into<String>,
+    control: El,
+    suffix: Option<&str>,
+    error: Option<&str>,
+) -> El {
+    let mut field = rune_kit::Field::new().label(label).control(control);
+    if let Some(suffix) = non_empty(suffix) {
+        field = field.suffix(suffix);
+    }
+    field
+        .error_opt(error)
+        .build(&crate::field_kit(layout::dark()))
+}

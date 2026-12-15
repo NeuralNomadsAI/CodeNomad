@@ -2,12 +2,11 @@ use crate::{
     Space, TextRole,
     button::{Button, confirm_footer},
     layout::{self, Layout},
-    tokens,
     window_frame::{
         HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, clamped_modal_width,
     },
 };
-use rune::{El, KeyEvent, Tx, col, text};
+use rune::{El, KeyEvent, Tx, col};
 use std::rc::Rc;
 
 pub const TRIGGER: &str = "rename-project-tab";
@@ -43,7 +42,6 @@ pub fn dialog<S: 'static>(
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
-    let t = tokens(dark);
     let width = clamped_modal_width(viewport.0, 420.0, 1400.0);
     let on_cancel = Rc::new(on_cancel);
     let cancel_btn_action = on_cancel.clone();
@@ -66,12 +64,7 @@ pub fn dialog<S: 'static>(
         .full_width()
         .pad(Space::Md)
         .separate(Space::Sm)
-        .child(
-            text(field_label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        )
-        .child(input)
+        .child(crate::form_controls::labeled_field(field_label, input))
         .child(confirm_footer(cancel_btn, confirm_btn));
     let card = WindowFrame::new(title)
         .key(DIALOG)

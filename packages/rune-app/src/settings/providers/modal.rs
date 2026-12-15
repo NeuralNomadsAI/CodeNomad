@@ -7,7 +7,7 @@ use crate::strings::t;
 use codenomad_client::settings::provider_auth::{AuthMethod, is_http_url};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, form_controls,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -94,28 +94,21 @@ pub(super) fn view<S: 'static>(
     ) {
         match &method {
             AuthMethod::Key { .. } => {
-                let input =
+                let api_key_label = t("settings.providers.apiKey.label");
+                let input = form_controls::build_text_input(
                     layout::hinted_field(&flow.api_key, t("settings.providers.apiKey.placeholder"))
-                        .label(t("settings.providers.apiKey.label"))
+                        .label(api_key_label)
                         .secure()
                         .autofill(API_KEY_AUTOFILL)
                         .disabled(prompts_disabled)
                         .on_edit(move |s: &mut S| access(s).manager.connect_api_key_mut())
                         .on_submit(move |s: &mut S, _| {
                             access(s).manager.request_submit_auth();
-                        })
-                        .build(&field_kit(layout::dark()))
-                        .literal_direction()
-                        .key("provider-auth-apikey");
-                body = body.child(
-                    col()
-                        .full_width()
-                        .separate(Space::Xs)
-                        .child(
-                            text(t("settings.providers.apiKey.label")).text_role(TextRole::Label),
-                        )
-                        .child(input),
-                );
+                        }),
+                )
+                .literal_direction()
+                .key("provider-auth-apikey");
+                body = body.child(form_controls::labeled_field(api_key_label, input));
             }
             AuthMethod::Command { command, .. } => {
                 let preview = command.join(" ");
@@ -173,27 +166,23 @@ pub(super) fn view<S: 'static>(
                 access,
             ));
         }
-        let code_input = layout::hinted_field(
-            &flow.oauth_code,
-            t("settings.providers.oauth.codePlaceholder"),
+        let code_label = t("settings.providers.oauth.codeLabel");
+        let code_input = form_controls::build_text_input(
+            layout::hinted_field(
+                &flow.oauth_code,
+                t("settings.providers.oauth.codePlaceholder"),
+            )
+            .label(code_label)
+            .autofill(OAUTH_CODE_AUTOFILL)
+            .on_edit(move |s: &mut S| access(s).manager.connect_oauth_code_mut())
+            .on_submit(move |s: &mut S, _| {
+                access(s).manager.request_submit_oauth_code();
+            }),
         )
-        .label(t("settings.providers.oauth.codeLabel"))
-        .autofill(OAUTH_CODE_AUTOFILL)
-        .on_edit(move |s: &mut S| access(s).manager.connect_oauth_code_mut())
-        .on_submit(move |s: &mut S, _| {
-            access(s).manager.request_submit_oauth_code();
-        })
-        .build(&field_kit(layout::dark()))
         .literal_direction()
         .autofocus()
         .key("provider-auth-oauth-code");
-        body = body.child(
-            col()
-                .full_width()
-                .separate(Space::Xs)
-                .child(text(t("settings.providers.oauth.codeLabel")).text_role(TextRole::Label))
-                .child(code_input),
-        );
+        body = body.child(form_controls::labeled_field(code_label, code_input));
     }
 
     if flow.stage == AuthStage::Waiting {

@@ -5,7 +5,7 @@ use codenomad_client::settings::websearch::{
 };
 use rune::{El, Key, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit, info_trigger,
+    Space, TextRole, form_controls, info_trigger,
     layout::{self, Layout},
     section_header::{self, HeaderScale},
     select::SelectOption,
@@ -259,18 +259,12 @@ fn connect_panel<S: 'static>(
                 )
                 .key("websearch-connect-close"),
             ))
-            .child(
-                col()
-                    .full_width()
-                    .separate(Space::Xs)
-                    .child(text(t("settings.providers.apiKey.label")).text_role(TextRole::Label))
-                    .child(
-                        input
-                            .build(&field_kit(layout::dark()))
-                            .literal_direction()
-                            .key("websearch-api-key"),
-                    ),
-            )
+            .child(form_controls::labeled_field(
+                t("settings.providers.apiKey.label"),
+                form_controls::build_text_input(input)
+                    .literal_direction()
+                    .key("websearch-api-key"),
+            ))
             .child(
                 layout::action_row().child(
                     chrome::primary_action(

@@ -1,7 +1,7 @@
 use super::{Preferences, t};
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit, info_trigger,
+    Space, TextRole, form_controls, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -173,32 +173,21 @@ impl Editor {
                 .on_change(move |s, _| edit(s).submitted = false);
             let mask_title = t("advancedSettings.environmentVariables.maskValue");
             body = body
-                .child(
-                    col()
-                        .full_width()
-                        .separate(Space::Xs)
-                        .child(text(name_label).text_role(TextRole::Label))
-                        .child(
-                            layout::hinted_field(&self.name, name)
-                                .label(name_label)
-                                .disabled(!ready || self.selected.is_some())
-                                .on_edit(move |s| &mut edit(s).name)
-                                .on_change(move |s, _| edit(s).submitted = false)
-                                .build(&field_kit(layout::dark()))
-                                .key("environment-name"),
-                        ),
-                )
-                .child(
-                    col()
-                        .full_width()
-                        .separate(Space::Xs)
-                        .child(text(value).text_role(TextRole::Label))
-                        .child(
-                            field
-                                .build(&field_kit(layout::dark()))
-                                .key("environment-value"),
-                        ),
-                )
+                .child(form_controls::labeled_field(
+                    name_label,
+                    form_controls::build_text_input(
+                        layout::hinted_field(&self.name, name)
+                            .label(name_label)
+                            .disabled(!ready || self.selected.is_some())
+                            .on_edit(move |s| &mut edit(s).name)
+                            .on_change(move |s, _| edit(s).submitted = false),
+                    )
+                    .key("environment-name"),
+                ))
+                .child(form_controls::labeled_field(
+                    value,
+                    form_controls::build_text_input(field).key("environment-value"),
+                ))
                 .child(chrome::setting_row(
                     mask_title,
                     rune_theme_codenomad::selection_controls::Switch::new(

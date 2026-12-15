@@ -168,12 +168,10 @@ pub fn overlay<S: 'static>(
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(
-            text(props.question_label)
-                .font(label_style())
-                .color(t.color("text-secondary")),
-        )
-        .child(question_field)
+        .child(form_controls::labeled_field(
+            props.question_label,
+            question_field,
+        ))
         .child(actions);
 
     if let Some(error) = props.error {

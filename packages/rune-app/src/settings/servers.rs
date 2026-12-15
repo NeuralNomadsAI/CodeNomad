@@ -11,7 +11,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, info_trigger,
+    Space, TextRole, form_controls, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -794,13 +794,14 @@ impl Servers {
             let can_submit = can_mutate && !self.add_input.text.trim().is_empty();
             let label = t("folderSelection.browseMenu.addField");
             let mut add_bar = chrome::input_with_actions(
-                layout::hinted_literal_field(&self.add_input, label)
-                    .label(label)
-                    .disabled(!can_mutate)
-                    .on_edit(move |s: &mut S| &mut access(s).add_input)
-                    .on_change(move |s, _| access(s).clear_add_error())
-                    .build(&rune_theme_codenomad::field_kit(layout::dark()))
-                    .key("servers-add-input"),
+                form_controls::build_text_input(
+                    layout::hinted_literal_field(&self.add_input, label)
+                        .label(label)
+                        .disabled(!can_mutate)
+                        .on_edit(move |s: &mut S| &mut access(s).add_input)
+                        .on_change(move |s, _| access(s).clear_add_error()),
+                )
+                .key("servers-add-input"),
                 [
                     chrome::server_action_icon_button(
                         "plus",
@@ -1046,33 +1047,31 @@ impl Servers {
                             ),
                         ))
                         .child(
-                            layout::hinted_literal_field(
-                                &editor.base_url,
-                                t("folderSelection.servers.dialog.urlPlaceholder"),
+                            form_controls::build_text_input(
+                                layout::hinted_literal_field(
+                                    &editor.base_url,
+                                    t("folderSelection.servers.dialog.urlPlaceholder"),
+                                )
+                                .label(t("settings.servers.dialog.url"))
+                                .disabled(!interactive || self.busy)
+                                .on_edit(move |s: &mut S| &mut access(s).editor.base_url)
+                                .on_change(move |s, _| access(s).editor.target_edited()),
                             )
-                            .label(t("settings.servers.dialog.url"))
-                            .disabled(!interactive || self.busy)
-                            .on_edit(move |s: &mut S| &mut access(s).editor.base_url)
-                            .on_change(move |s, _| access(s).editor.target_edited())
-                            .build(&rune_theme_codenomad::field_kit(layout::dark()))
                             .key("server-editor-url"),
                         ),
                 )
-                .child(
-                    col()
-                        .full_width()
-                        .separate(Space::Xxs)
-                        .child(text(t("settings.servers.dialog.name")).text_role(TextRole::Label))
-                        .child(chrome::text_field(
-                            &editor.name,
-                            "server-editor-name",
-                            t("settings.servers.dialog.name"),
-                            t("folderSelection.servers.dialog.namePlaceholder"),
-                            false,
-                            !interactive || self.busy,
-                            move |s: &mut S| &mut access(s).editor.name,
-                        )),
-                )
+                .child(form_controls::labeled_field(
+                    t("settings.servers.dialog.name"),
+                    chrome::text_field(
+                        &editor.name,
+                        "server-editor-name",
+                        t("settings.servers.dialog.name"),
+                        t("folderSelection.servers.dialog.namePlaceholder"),
+                        false,
+                        !interactive || self.busy,
+                        move |s: &mut S| &mut access(s).editor.name,
+                    ),
+                ))
                 .child(
                     col()
                         .full_width()
@@ -1096,15 +1095,16 @@ impl Servers {
                             ),
                         ))
                         .child(
-                            layout::hinted_literal_field(
-                                &editor.ssh_host,
-                                t("folderSelection.servers.dialog.sshHost"),
+                            form_controls::build_text_input(
+                                layout::hinted_literal_field(
+                                    &editor.ssh_host,
+                                    t("folderSelection.servers.dialog.sshHost"),
+                                )
+                                .label(t("folderSelection.servers.dialog.sshHost"))
+                                .disabled(!interactive || self.busy)
+                                .on_edit(move |s: &mut S| &mut access(s).editor.ssh_host)
+                                .on_change(move |s, _| access(s).editor.target_edited()),
                             )
-                            .label(t("folderSelection.servers.dialog.sshHost"))
-                            .disabled(!interactive || self.busy)
-                            .on_edit(move |s: &mut S| &mut access(s).editor.ssh_host)
-                            .on_change(move |s, _| access(s).editor.target_edited())
-                            .build(&rune_theme_codenomad::field_kit(layout::dark()))
                             .key("server-editor-ssh"),
                         )
                         .children(aliases),
