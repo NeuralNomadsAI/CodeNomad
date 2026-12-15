@@ -548,7 +548,11 @@ pub fn selector_trigger<S: 'static>(
 ) -> El {
     let action: Action<S> = Rc::new(toggle);
     let click = action.clone();
-    selector_trigger_with_keys(props, move |s, tx| click(s, tx), icon_action_key(action))
+    selector_trigger_with_keys(
+        props,
+        move |s, tx| click(s, tx),
+        crate::primitives::enter_or_space_action(action),
+    )
 }
 
 /// Flush `…` overflow trigger for the composer footer (32×28, transparent, hover overlay).
@@ -606,65 +610,42 @@ pub fn voice_button<S: 'static>(
     state: VoiceButtonState,
     action: VoiceButtonAction<S>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let h = bar_height();
     let disabled = matches!(action, VoiceButtonAction::Disabled);
     let recording = state == VoiceButtonState::Recording;
     let transcribing = state == VoiceButtonState::Transcribing;
-    let mut button = if !recording {
-        let mut builder = IconButton::<S>::action(
-            if transcribing {
-                &icons::LOADER
-            } else {
-                &icons::MIC
-            },
-            label,
-        )
-        .key("composer-voice")
-        .help(help)
-        .size(h)
-        .icon_size(15.0)
-        .disabled(disabled)
-        .focusable_when_disabled(true)
-        .disabled_opacity(disabled_opacity());
-        if transcribing {
-            builder = builder.custom_glyph(
-                crate::loading::LoadingIndicator::spinner()
-                    .size(crate::loading::LoaderSize::Control)
-                    .key("composer-voice-spinner")
-                    .build(),
-            );
-        }
-        builder
-            .build()
-            .aria_disabled(disabled)
-            .motion(rune::Spring::NONE)
+    let mut builder = if recording {
+        IconButton::<S>::toggle(&icons::MIC, label, true).neutral_treatment()
     } else {
-        let (fill, ink) = (t.color("status-error-bg"), t.color("status-error-fg"));
-        let glyph = rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden();
-        let mut custom = el()
-            .key("composer-voice")
-            .role("button")
-            .label(label)
-            .checked(true)
-            .help(help)
-            .disabled(disabled)
-            .aria_disabled(disabled)
-            .focusable(!disabled)
-            .w(h)
-            .h(h)
-            .center()
-            .fill(fill)
-            .motion(rune::Spring::NONE)
-            .child(glyph)
-            .focus_ring(1.0, -1.0, kit.c.border_focus);
-        if disabled {
-            custom = custom.opacity(disabled_opacity());
-        }
-        custom
-    };
+        IconButton::action(&icons::MIC, label)
+    }
+    .key("composer-voice")
+    .help(help)
+    .size(bar_height())
+    .icon_size(15.0)
+    .disabled(disabled)
+    .focusable_when_disabled(!recording)
+    .disabled_opacity(disabled_opacity());
+    if transcribing {
+        builder = builder.custom_glyph(
+            crate::loading::LoadingIndicator::spinner()
+                .size(crate::loading::LoaderSize::Control)
+                .key("composer-voice-spinner")
+                .build(),
+        );
+    }
+    let mut button = if recording {
+        let dark = layout::dark();
+        let t = tokens(dark);
+        builder.build_filled(
+            t.color("status-error-bg"),
+            rune::Color::TRANSPARENT,
+            t.color("status-error-fg"),
+            (1.0, crate::kit(dark).c.border_focus),
+        )
+    } else {
+        builder.build().motion(rune::Spring::NONE)
+    }
+    .aria_disabled(disabled);
     match action {
         VoiceButtonAction::Disabled => {}
         VoiceButtonAction::Press(press) => {
@@ -801,12 +782,6 @@ pub fn trailing_actions(
     actions
 }
 
-fn icon_action_key<S: 'static>(
-    action: Action<S>,
-) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
-    crate::primitives::enter_or_space_action(action)
-}
-
 /// Disabled opacity for the Stop button (Solid visual parity; distinct from neutral 0.5 and submit 0.4).
 const STOP_DISABLED_OPACITY: f32 = 0.6;
 
@@ -925,7 +900,7 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
             open,
             disabled,
             move |s, tx| click(s, tx),
-            icon_action_key(toggle_action),
+            crate::primitives::enter_or_space_action(toggle_action),
         )
     } else {
         selector_trigger(

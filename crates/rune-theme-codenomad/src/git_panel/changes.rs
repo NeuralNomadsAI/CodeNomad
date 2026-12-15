@@ -60,11 +60,12 @@ pub fn change_section_button<S: 'static>(
         .build()
 }
 
-pub fn panel_more_button<S: 'static>(
-    label: impl Into<String>,
+fn panel_action<S: 'static>(
+    label: String,
     help: Option<String>,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
+    content: impl FnOnce(rune::TextStyle, rune::Color) -> El + 'static,
 ) -> El {
     let dark_mode = dark();
     let t = tokens(dark_mode);
@@ -74,19 +75,11 @@ pub fn panel_more_button<S: 'static>(
         rune_kit::ButtonSkin::for_variant(&kit(dark_mode), rune_kit::ButtonVariant::GhostMuted)
             .hover(hover)
             .pressed(hover);
-    let label = label.into();
-    let text_label = label.clone();
     let mut btn = Button::ghost(label)
         .muted(true)
         .control_size(ControlSize::Small)
         .skin(skin)
-        .label_with(move |style, ink| {
-            text(text_label)
-                .font(style)
-                .color(ink)
-                .truncate()
-                .content_direction()
-        })
+        .label_with(content)
         .disabled(disabled)
         .on_press_tx(press);
     if let Some(help) = help {
@@ -99,6 +92,22 @@ pub fn panel_more_button<S: 'static>(
         .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
 }
 
+pub fn panel_more_button<S: 'static>(
+    label: impl Into<String>,
+    help: Option<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let label = label.into();
+    panel_action(label.clone(), help, disabled, press, move |style, ink| {
+        text(label)
+            .font(style)
+            .color(ink)
+            .truncate()
+            .content_direction()
+    })
+}
+
 pub fn stage_action_button<S: 'static>(
     action: impl Into<String>,
     path: Option<&str>,
@@ -106,65 +115,43 @@ pub fn stage_action_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark_mode = dark();
-    let t = tokens(dark_mode);
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
-    let hover = t.color("surface-hover");
-    let skin =
-        rune_kit::ButtonSkin::for_variant(&kit(dark_mode), rune_kit::ButtonVariant::GhostMuted)
-            .hover(hover)
-            .pressed(hover);
     let action = action.into();
     let path = path.map(str::to_owned);
     let accessible = match path.as_deref() {
         Some(path) => format!("{action} · {path}"),
         None => action.clone(),
     };
-    let mut btn = Button::ghost(accessible)
-        .muted(true)
-        .control_size(ControlSize::Small)
-        .skin(skin)
-        .label_with(move |style, ink| {
-            let mut verb = text(action)
-                .key("git-stage-action-verb")
-                .font(style)
-                .color(ink)
-                .truncate()
-                .content_direction();
-            if path.is_none() {
-                verb = verb.shrink().min_w(0.0);
-            }
-            let mut content = row()
-                .items_center()
-                .justify_center()
-                .w_full()
-                .shrink()
-                .min_w(0.0)
-                .child(verb);
-            if let Some(path) = path {
-                content = content.child(text(" · ").font(style).color(ink)).child(
-                    text(path)
-                        .key("git-stage-action-path")
-                        .font(style)
-                        .color(ink)
-                        .truncate()
-                        .shrink()
-                        .min_w(0.0)
-                        .literal_direction(),
-                );
-            }
-            content
-        })
-        .disabled(disabled)
-        .on_press_tx(press);
-    if let Some(help) = help {
-        btn = btn.help(help);
-    }
-    btn.build_for(dark_mode)
-        .full_width()
-        .h(t.length(crate::Length::Control).px())
-        .px(t.space(Space::Sm).px())
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
+    panel_action(accessible, help, disabled, press, move |style, ink| {
+        let mut verb = text(action)
+            .key("git-stage-action-verb")
+            .font(style)
+            .color(ink)
+            .truncate()
+            .content_direction();
+        if path.is_none() {
+            verb = verb.shrink().min_w(0.0);
+        }
+        let mut content = row()
+            .items_center()
+            .justify_center()
+            .w_full()
+            .shrink()
+            .min_w(0.0)
+            .child(verb);
+        if let Some(path) = path {
+            content = content.child(text(" · ").font(style).color(ink)).child(
+                text(path)
+                    .key("git-stage-action-path")
+                    .font(style)
+                    .color(ink)
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .literal_direction(),
+            );
+        }
+        content
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
