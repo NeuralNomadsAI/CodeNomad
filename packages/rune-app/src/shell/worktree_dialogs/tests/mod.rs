@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
@@ -32,6 +32,27 @@ fn click(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(rt);
+}
+
+fn wire_wake(s: &mut State) -> std::sync::mpsc::Receiver<()> {
+    let (wake, rx) = crate::files::test_http::wake_channel();
+    if let Some(l) = s.screen.launcher_mut() {
+        l.wake = wake.clone();
+    }
+    s.wake = wake;
+    rx
+}
+
+fn wait_frame(
+    rt: &mut Runtime<State>,
+    woken: &std::sync::mpsc::Receiver<()>,
+    label: &str,
+    mut done: impl FnMut(&State) -> bool,
+) {
+    crate::files::test_http::wait_woken(woken, Duration::from_secs(3), label, || {
+        rt.frame(1.0 / 60.0);
+        done(&rt.state)
+    });
 }
 
 struct MockRouterGuard {
@@ -172,14 +193,13 @@ fn fresh_inventory_never_changes_the_confirmed_delete_target() {
         5,
     );
     let mut s = ready_state_with_server(&base, sample_trees());
+    let woken = wire_wake(&mut s);
     let mut tx = Tx::default();
     assert!(open_delete(&mut s, "feat-wt".into(), None, &mut tx));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while s.shell.worktree_dialogs.inventory_read.is_some() {
-        assert!(Instant::now() < deadline);
+    crate::files::test_http::wait_woken(&woken, Duration::from_secs(3), "inventory read", || {
         poll(&mut s, &mut tx);
-        thread::sleep(Duration::from_millis(5));
-    }
+        s.shell.worktree_dialogs.inventory_read.is_none()
+    });
     assert!(s.shell.worktree_dialogs.delete.is_none());
     let removable = s.shell.worktree_dialogs.removable_trees();
     assert_eq!(
@@ -243,7 +263,8 @@ fn create_worktree_from_composer_selector_validates_posts_and_closes() {
         },
         16,
     );
-    let s = ready_state_with_server(&base, sample_trees());
+    let mut s = ready_state_with_server(&base, sample_trees());
+    let woken = wire_wake(&mut s);
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     rt.on_key =
         Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
@@ -293,12 +314,7 @@ fn create_worktree_from_composer_selector_validates_posts_and_closes() {
     settle(&mut rt);
     click(&mut rt, theme::CREATE_CONFIRM);
 
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while is_open(&rt.state) {
-        assert!(Instant::now() < deadline, "create dialog did not complete");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "create dialog completion", |s| !is_open(s));
 
     let requests = seen.lock().unwrap().clone();
     assert!(
@@ -351,7 +367,8 @@ fn delete_worktree_shows_classified_dirty_error_and_copies_raw_and_sanitized() {
         },
         16,
     );
-    let s = ready_state_with_server(&base, sample_trees());
+    let mut s = ready_state_with_server(&base, sample_trees());
+    let woken = wire_wake(&mut s);
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -378,20 +395,14 @@ fn delete_worktree_shows_classified_dirty_error_and_copies_raw_and_sanitized() {
     assert_eq!(dlg.selected_slug, "feat-wt");
 
     click(&mut rt, theme::DELETE_CONFIRM);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt
-        .state
-        .shell
-        .worktree_dialogs
-        .delete
-        .as_ref()
-        .and_then(|d| d.error.as_ref())
-        .is_none()
-    {
-        assert!(Instant::now() < deadline, "delete error did not arrive");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "delete error", |s| {
+        s.shell
+            .worktree_dialogs
+            .delete
+            .as_ref()
+            .and_then(|d| d.error.as_ref())
+            .is_some()
+    });
     settle(&mut rt);
 
     // Request must NOT include force=true when checkbox was unchecked.
@@ -455,7 +466,8 @@ fn force_delete_must_be_confirmed_for_the_selected_checkout() {
         },
         16,
     );
-    let s = ready_state_with_server(&base, sample_trees());
+    let mut s = ready_state_with_server(&base, sample_trees());
+    let woken = wire_wake(&mut s);
     let (backend, project, _) = active_scope(&s).unwrap();
     platform::block_on(backend.attest_server()).unwrap();
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
@@ -476,15 +488,12 @@ fn force_delete_must_be_confirmed_for_the_selected_checkout() {
 
     replaced.store(true, Ordering::SeqCst);
     rt.update(move |s, _| on_worktrees_changed(s, &project.id));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while is_open(&rt.state) {
-        assert!(
-            Instant::now() < deadline,
-            "confirmation stayed open after its target disappeared"
-        );
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(
+        &mut rt,
+        &woken,
+        "confirmation close after target disappeared",
+        |s| !is_open(s),
+    );
     assert!(
         !seen
             .lock()
@@ -499,12 +508,7 @@ fn force_delete_must_be_confirmed_for_the_selected_checkout() {
     settle(&mut rt);
     click(&mut rt, theme::DELETE_FORCE);
     click(&mut rt, theme::DELETE_CONFIRM);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while is_open(&rt.state) {
-        assert!(Instant::now() < deadline, "forced deletion did not settle");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "forced deletion", |s| !is_open(s));
     let requests = seen.lock().unwrap();
     let mut deletes = requests.iter().filter(|req| req.starts_with("DELETE "));
     assert!(
@@ -541,7 +545,8 @@ fn worktrees_changed_event_during_open_conversation_refreshes_inventory_and_enab
         head: None,
         missing: false,
     }];
-    let s = ready_state_with_server(&base, root_only);
+    let mut s = ready_state_with_server(&base, root_only);
+    let woken = wire_wake(&mut s);
     let ws_id = s
         .screen
         .launcher()
@@ -568,15 +573,12 @@ fn worktrees_changed_event_during_open_conversation_refreshes_inventory_and_enab
         );
     });
 
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !can_delete(&rt.state) {
-        assert!(
-            Instant::now() < deadline,
-            "WorktreesChanged during open conversation did not refresh inventory"
-        );
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(
+        &mut rt,
+        &woken,
+        "WorktreesChanged inventory refresh",
+        can_delete,
+    );
     assert!(can_delete(&rt.state));
 }
 
@@ -609,6 +611,7 @@ fn worktrees_changed_uses_cached_read_and_skips_fencing_when_git_matches() {
         missing: false,
     }];
     let mut s = ready_state_with_server(&base, root_only);
+    let woken = wire_wake(&mut s);
     let ws_id = s
         .screen
         .launcher()
@@ -632,12 +635,9 @@ fn worktrees_changed_uses_cached_read_and_skips_fencing_when_git_matches() {
     // 1. Identical inventory: cached GET /worktrees (no ?fresh=true) and no redundant git::Ui fence.
     let ws_id_first = ws_id.clone();
     rt.update(move |s, _| on_worktrees_changed(s, &ws_id_first));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.shell.worktree_dialogs.inventory_read.is_some() {
-        assert!(Instant::now() < deadline, "inventory read did not finish");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "inventory read", |s| {
+        s.shell.worktree_dialogs.inventory_read.is_none()
+    });
 
     {
         let requests = seen.lock().unwrap();
@@ -665,15 +665,9 @@ fn worktrees_changed_uses_cached_read_and_skips_fencing_when_git_matches() {
     // 2. Changed inventory: fences git::Ui with cached mode (dirty=true, fresh=false).
     changed.store(true, Ordering::SeqCst);
     rt.update(move |s, _| on_worktrees_changed(s, &ws_id));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt.state.shell.worktree_dialogs.inventory_read.is_some() {
-        assert!(
-            Instant::now() < deadline,
-            "second inventory read did not finish"
-        );
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_frame(&mut rt, &woken, "second inventory read", |s| {
+        s.shell.worktree_dialogs.inventory_read.is_none()
+    });
     let owner = rt.state.git.owner.as_ref().unwrap();
     assert!(
         owner.worktrees_dirty_for_test(),
@@ -780,7 +774,8 @@ fn vanished_delete_target_preserves_error_card_for_reading_and_copying() {
         },
         16,
     );
-    let s = ready_state_with_server(&base, sample_trees());
+    let mut s = ready_state_with_server(&base, sample_trees());
+    let woken = wire_wake(&mut s);
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
     settle(&mut rt);
@@ -789,44 +784,32 @@ fn vanished_delete_target_preserves_error_card_for_reading_and_copying() {
         assert!(open_delete(s, "feat-wt".into(), None, tx));
         confirm_delete(s, "feat-wt", tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while rt
-        .state
-        .shell
-        .worktree_dialogs
-        .delete
-        .as_ref()
-        .is_some_and(|d| d.submitting || d.error.is_none())
-    {
-        assert!(Instant::now() < deadline, "delete error did not settle");
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
-    // Wait deterministically for the post-error inventory refresh (which drops `feat-wt`)
-    // to mark `target_gone` while keeping the dialog and error card open.
-    let refresh_deadline = Instant::now() + Duration::from_secs(3);
-    while !rt
-        .state
-        .shell
-        .worktree_dialogs
-        .inventory
-        .as_ref()
-        .is_some_and(|inv| !inv.trees.iter().any(|t| t.slug == "feat-wt"))
-        || !rt
-            .state
-            .shell
+    wait_frame(&mut rt, &woken, "delete error", |s| {
+        !s.shell
             .worktree_dialogs
             .delete
             .as_ref()
-            .is_some_and(|d| d.target_gone)
-    {
-        assert!(
-            Instant::now() < refresh_deadline,
-            "post-error inventory refresh did not mark vanished delete target as target_gone"
-        );
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(5));
-    }
+            .is_some_and(|d| d.submitting || d.error.is_none())
+    });
+    // Wait deterministically for the post-error inventory refresh (which drops `feat-wt`)
+    // to mark `target_gone` while keeping the dialog and error card open.
+    wait_frame(
+        &mut rt,
+        &woken,
+        "post-error inventory refresh marking target_gone",
+        |s| {
+            s.shell
+                .worktree_dialogs
+                .inventory
+                .as_ref()
+                .is_some_and(|inv| !inv.trees.iter().any(|t| t.slug == "feat-wt"))
+                && s.shell
+                    .worktree_dialogs
+                    .delete
+                    .as_ref()
+                    .is_some_and(|d| d.target_gone)
+        },
+    );
     let dialog = rt
         .state
         .shell

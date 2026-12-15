@@ -1,5 +1,5 @@
 use super::*;
-use crate::files::test_http::Http;
+use crate::files::test_http::{Http, settle_until, wake_signal};
 use rune::{Env, Runtime};
 use rune_theme_codenomad::layout;
 use serde_json::{Value, json};
@@ -162,6 +162,8 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
         backend.session_directory = Some("/repo".into());
 
         let mut s = crate::init();
+        let (wake, wake_notify) = wake_signal();
+        s.wake = wake;
         s.show_chat();
         s.status_services.bind(&backend);
         s.status_services.online(true);
@@ -209,16 +211,13 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
         )
         .await;
 
-        for _ in 0..50 {
-            if s.status_services
+        settle_until(&wake_notify, "background shells inventory", || {
+            s.status_services
                 .background_shells
                 .poll(0.1, false, None, &s.reads, &s.wake, &mut tx)
                 && !s.status_services.background_shells.items.is_empty()
-            {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         assert_eq!(s.status_services.background_shells.items.len(), 1);
         assert_eq!(s.status_services.background_shells.items[0].id, "sh_live");
 
@@ -248,8 +247,8 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
                 }),
             )
             .await;
-        for _ in 0..50 {
-            if s.status_services
+        settle_until(&wake_notify, "background shell output dialog", || {
+            s.status_services
                 .background_shells
                 .poll(0.3, false, None, &s.reads, &s.wake, &mut tx)
                 && s.status_services
@@ -257,11 +256,8 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
                     .output_dialog
                     .as_ref()
                     .is_some_and(|d| !d.loading)
-            {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         let dialog = s
             .status_services
             .background_shells
@@ -299,7 +295,7 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
         );
         del_req.reply(204, json!({})).await;
 
-        for _ in 0..50 {
+        settle_until(&wake_notify, "background shell termination", || {
             let mut tx2 = Tx::default();
             rt.state.status_services.background_shells.poll(
                 1.5,
@@ -309,18 +305,15 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
                 &rt.state.wake,
                 &mut tx2,
             );
-            if rt.state.status_services.background_shells.items.is_empty()
+            rt.state.status_services.background_shells.items.is_empty()
                 && rt
                     .state
                     .status_services
                     .background_shells
                     .output_dialog
                     .is_none()
-            {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         assert!(rt.state.status_services.background_shells.items.is_empty());
         assert!(
             rt.state
@@ -341,6 +334,8 @@ fn output_dialog_recovers_after_offline_drop_and_resumes_polling_on_reconnect() 
         backend.session_directory = Some("/repo".into());
 
         let mut s = crate::init();
+        let (wake, wake_notify) = wake_signal();
+        s.wake = wake;
         s.show_chat();
         s.status_services.bind(&backend);
         s.status_services.online(true);
@@ -400,8 +395,8 @@ fn output_dialog_recovers_after_offline_drop_and_resumes_polling_on_reconnect() 
             )
             .await;
 
-        for _ in 0..50 {
-            if s.status_services
+        settle_until(&wake_notify, "resumed output dialog read", || {
+            s.status_services
                 .background_shells
                 .poll(0.6, false, None, &s.reads, &s.wake, &mut tx)
                 && s.status_services
@@ -409,11 +404,8 @@ fn output_dialog_recovers_after_offline_drop_and_resumes_polling_on_reconnect() 
                     .output_dialog
                     .as_ref()
                     .is_some_and(|d| d.cursor == 13)
-            {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         let dialog = s
             .status_services
             .background_shells
@@ -575,6 +567,8 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
         backend.session_directory = Some("/repo".into());
 
         let mut s = crate::init();
+        let (wake, wake_notify) = wake_signal();
+        s.wake = wake;
         s.show_chat();
         s.status_services.bind(&backend);
         s.status_services.online(true);
@@ -597,7 +591,7 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
             json!({"data": {"output": "all green\n", "cursor": 10, "size": 10, "truncated": false}}),
         )
         .await;
-        for _ in 0..50 {
+        settle_until(&wake_notify, "terminal shell initial output", || {
             let mut step_tx = Tx::default();
             s.status_services.background_shells.poll(
                 1.1,
@@ -607,16 +601,13 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
                 &s.wake,
                 &mut step_tx,
             );
-            if s.status_services
+            s.status_services
                 .background_shells
                 .output_dialog
                 .as_ref()
                 .is_some_and(|d| d.cursor == 10)
-            {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         for t in [2.5, 5.0, 30.0] {
             let mut step_tx = Tx::default();
             assert!(!s.status_services.background_shells.poll(
@@ -646,20 +637,18 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
             json!({"data": {"output": "", "cursor": 10, "size": 10, "truncated": false}}),
         )
         .await;
-        for _ in 0..50 {
+        settle_until(&wake_notify, "manual output refresh", || {
             let mut step_tx = Tx::default();
-            if s.status_services.background_shells.poll(
+            s.status_services.background_shells.poll(
                 31.1,
                 false,
                 None,
                 &s.reads,
                 &s.wake,
                 &mut step_tx,
-            ) {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+            )
+        })
+        .await;
         s.status_services
             .background_shells
             .poll(35.0, false, None, &s.reads, &s.wake, &mut tx);
@@ -673,9 +662,9 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
             .background_shells
             .poll(40.0, false, None, &s.reads, &s.wake, &mut tx);
         http.accept().await.reply(500, json!({})).await;
-        for _ in 0..50 {
+        settle_until(&wake_notify, "first output backoff error", || {
             let mut step_tx = Tx::default();
-            if s.status_services.background_shells.poll(
+            s.status_services.background_shells.poll(
                 40.0,
                 false,
                 None,
@@ -688,11 +677,8 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
                 .output_dialog
                 .as_ref()
                 .is_some_and(|d| d.error)
-            {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         // At +1.0s (ordinary 1 Hz cadence), backoff (2s) must hold off the retry.
         s.status_services
             .background_shells
@@ -703,20 +689,18 @@ fn output_dialog_stops_polling_terminal_shells_and_backs_off_on_running_errors()
             .background_shells
             .poll(42.0, false, None, &s.reads, &s.wake, &mut tx);
         http.accept().await.reply(500, json!({})).await;
-        for _ in 0..50 {
+        settle_until(&wake_notify, "second output backoff error", || {
             let mut step_tx = Tx::default();
-            if s.status_services.background_shells.poll(
+            s.status_services.background_shells.poll(
                 42.0,
                 false,
                 None,
                 &s.reads,
                 &s.wake,
                 &mut step_tx,
-            ) {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+            )
+        })
+        .await;
         s.status_services
             .background_shells
             .poll(44.5, false, None, &s.reads, &s.wake, &mut tx);
@@ -743,6 +727,8 @@ fn filters_shells_to_active_session_and_hides_empty_section() {
         backend.session_directory = Some("/repo".into());
 
         let mut s = crate::init();
+        let (wake, wake_notify) = wake_signal();
+        s.wake = wake;
         s.show_chat();
         s.status_services.bind(&backend);
         s.status_services.online(true);
@@ -782,16 +768,13 @@ fn filters_shells_to_active_session_and_hides_empty_section() {
             }),
         )
         .await;
-        for _ in 0..50 {
-            if s.status_services
+        settle_until(&wake_notify, "filtered background shells inventory", || {
+            s.status_services
                 .background_shells
                 .poll(0.1, false, None, &s.reads, &s.wake, &mut tx)
                 && !s.status_services.background_shells.loading
-            {
-                break;
-            }
-            platform::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         assert_eq!(s.status_services.background_shells.items.len(), 1);
         assert_eq!(s.status_services.background_shells.items[0].id, "sh_a");
         assert!(crate::strings::with_locale("en", || view(&s)).is_some());
@@ -819,6 +802,8 @@ fn location_moved_clears_stale_shells_and_watches_new_location_for_wake_lock_whi
         backend.session_directory = Some("/repo".into());
 
         let mut s = crate::init();
+        let (wake, wake_notify) = wake_signal();
+        s.wake = wake;
         s.show_chat();
         s.status_services.bind(&backend);
         s.status_services.online(true);
@@ -826,17 +811,20 @@ fn location_moved_clears_stale_shells_and_watches_new_location_for_wake_lock_whi
         s.status_services.show(false);
 
         let mut tx = Tx::default();
-        async fn drain_poll(s: &mut State, now: f64, fallback: Option<&str>, tx: &mut Tx) {
-            for _ in 0..50 {
-                if s.status_services
+        async fn drain_poll(
+            s: &mut State,
+            wake_notify: &tokio::sync::Notify,
+            now: f64,
+            fallback: Option<&str>,
+            tx: &mut Tx,
+        ) {
+            settle_until(wake_notify, "hidden background shells refresh", || {
+                s.status_services
                     .background_shells
                     .poll(now, false, fallback, &s.reads, &s.wake, tx)
                     && !s.status_services.background_shells.loading
-                {
-                    break;
-                }
-                platform::sleep(std::time::Duration::from_millis(5)).await;
-            }
+            })
+            .await;
         }
 
         // Initial hidden bind check finds no running shells in /repo.
@@ -855,7 +843,7 @@ fn location_moved_clears_stale_shells_and_watches_new_location_for_wake_lock_whi
                 json!({ "location": { "directory": "/repo" }, "data": [] }),
             )
             .await;
-        drain_poll(&mut s, 0.1, Some("/repo"), &mut tx).await;
+        drain_poll(&mut s, &wake_notify, 0.1, Some("/repo"), &mut tx).await;
         assert!(!s.status_services.background_shells.keeps_awake());
 
         // Move the conversation to a new Location that already has a running background shell.
@@ -906,7 +894,7 @@ fn location_moved_clears_stale_shells_and_watches_new_location_for_wake_lock_whi
                 }),
             )
             .await;
-        drain_poll(&mut s, 1.1, Some("/repo"), &mut tx).await;
+        drain_poll(&mut s, &wake_notify, 1.1, Some("/repo"), &mut tx).await;
         assert!(s.status_services.background_shells.has_running());
         assert!(s.status_services.background_shells.keeps_awake());
         assert_eq!(s.status_services.background_shells.items.len(), 1);
@@ -942,7 +930,7 @@ fn location_moved_clears_stale_shells_and_watches_new_location_for_wake_lock_whi
                 json!({ "location": { "directory": "/wt-empty" }, "data": [] }),
             )
             .await;
-        drain_poll(&mut s, 2.1, Some("/repo"), &mut tx).await;
+        drain_poll(&mut s, &wake_notify, 2.1, Some("/repo"), &mut tx).await;
         assert!(!s.status_services.background_shells.keeps_awake());
     });
 }

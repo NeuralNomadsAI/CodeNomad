@@ -840,22 +840,19 @@ async fn refreshed_on_miss_is_atomic_and_passive_refresh_retries_after_invalidat
     // Wait for the background follow-up scan to publish the 3-worktree snapshot with no caller.
     // Acquire `app.inner` before `app.linked_events` so observing the published snapshot also
     // orders strictly after `finish_http_scan`'s `workspace.worktreesChanged` emission.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let ready = {
-            let _workspaces = h.app.inner.lock().unwrap();
-            let cache = h.app.linked_events.lock().unwrap();
-            cache.http_entries.get(&(h.id, HttpLane::Discovery)).is_some_and(|e| {
-                e.loading.is_none()
-                    && !e.expired
-                    && matches!(&e.value, Some(HttpSnapshot::Git(cat)) if cat.trees.len() == 3)
-            })
-        };
-        if ready {
-            break;
-        }
-        assert!(Instant::now() < deadline, "passive refresh did not follow up after mid-flight invalidation");
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !{
+        let _workspaces = h.app.inner.lock().unwrap();
+        let cache = h.app.linked_events.lock().unwrap();
+        cache.http_entries.get(&(h.id, HttpLane::Discovery)).is_some_and(|e| {
+            e.loading.is_none()
+                && !e.expired
+                && matches!(&e.value, Some(HttpSnapshot::Git(cat)) if cat.trees.len() == 3)
+        })
+    } {
+        tokio::time::timeout_at(deadline, h.events.ready.notified())
+            .await
+            .expect("passive refresh did not follow up after mid-flight invalidation");
     }
     assert_eq!(h.gets(), gets_before_passive + 2, "must execute both the overtaken scan and the follow-up scan");
     assert_eq!(h.drain_worktrees_changed(), 1);
