@@ -15,10 +15,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
             time::Duration,
         };
 
-        // (a) Background permits are saturated when catalogue refresh spawns BEFORE probe starts;
-        //     probe starts while permits are held (stamping started_epoch = 1); then permits are
-        //     released so backend.sessions acquires a permit and stamps read_epoch = 2 > 1. Both
-        //     results are awaited on their client channels and drained in ONE workspace::poll.
+        // (a) The catalogue is scheduled first but starts its read after the probe.
         {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -141,16 +138,22 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
             let conn = s.screen.launcher().unwrap().connection.clone().unwrap();
             let empty = std::collections::HashSet::new();
             crate::platform::block_on(async {
-                // 1. Saturate BOTH background permits BEFORE spawning the catalogue refresh so
-                //    the refresh task blocks on `reads.background()` with zero permits available.
+                // Park only the catalogue: both requests normally share the same FIFO budget.
+                let reads = std::mem::replace(
+                    &mut s.reads,
+                    crate::platform::reads::Reads::with_shared_limit(1),
+                );
                 let (_keep_permits, alive) = codenomad_client::bounded(1);
-                let permit_1 = s.reads.background(&alive).await.unwrap();
-                let permit_2 = s.reads.background(&alive).await.unwrap();
+                let permit = s.reads.background(&alive).await.unwrap();
                 crate::workspace::schedule_catalogue_refresh(&mut s);
                 let _ = crate::workspace::poll(&mut s, 1.0, &mut tx);
-                for _ in 0..8 {
-                    tokio::task::yield_now().await;
-                }
+                assert!(
+                    s.workspace.as_ref().unwrap().entries[0]
+                        .catalogue
+                        .request
+                        .is_some()
+                );
+                s.reads = reads;
                 assert_eq!(
                     s.workspace
                         .as_ref()
@@ -160,24 +163,16 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                     0,
                     "catalogue refresh must NOT stamp read_epoch while waiting for background permits"
                 );
-                // 2. Start probe while catalogue is parked on reads.background().
                 crate::workspace::check_restored_draft_sessions(&mut s, &conn, &proj, &empty);
-                assert!(
-                    tokio::time::timeout(Duration::from_secs(5), probe_entered_rx)
-                        .await
-                        .is_ok(),
-                    "probe must stamp started_epoch and enter handler while permits are saturated"
-                );
-                // 3. Release background permits so catalogue acquires its permit and stamps
-                //    read_epoch > started_epoch right before backend.sessions.
-                drop(permit_1);
-                drop(permit_2);
-                assert!(
-                    tokio::time::timeout(Duration::from_secs(5), sessions_done_rx)
-                        .await
-                        .is_ok(),
-                    "passive sessions GET must complete after probe started"
-                );
+                tokio::time::timeout(Duration::from_secs(5), probe_entered_rx)
+                    .await
+                    .expect("probe must enter the handler before catalogue admission")
+                    .expect("probe handler closed");
+                drop(permit);
+                tokio::time::timeout(Duration::from_secs(5), sessions_done_rx)
+                    .await
+                    .expect("passive sessions GET must complete after probe started")
+                    .expect("sessions handler closed");
                 let (cat_g, conn_g, cat_rx) = s.workspace.as_mut().unwrap().entries[0]
                     .catalogue
                     .request
@@ -198,7 +193,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                 assert!(cat_re_tx.try_send(cat_item).is_ok());
                 s.workspace.as_mut().unwrap().entries[0].catalogue.request =
                     Some((cat_g, conn_g, cat_re_rx));
-                // 4. Release the blocked probe, await its exact NotFound result on the client
+                // Release the blocked probe, await its exact NotFound result on the client
                 //    channel, verify read_epoch > started_epoch, re-enqueue, and run ONE poll.
                 let _ = release_probe_tx.send(());
                 let probe_res = tokio::time::timeout(
