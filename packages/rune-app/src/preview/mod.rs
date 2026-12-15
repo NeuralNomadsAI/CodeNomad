@@ -20,6 +20,7 @@ mod bridge;
 pub(crate) mod comment;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod detached;
+mod host_common;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -58,7 +59,7 @@ pub(crate) mod viewport_picker;
 mod web;
 
 #[cfg(target_os = "android")]
-use android::{PlatformHost, event_init_error_key};
+use android::PlatformHost;
 #[cfg(any(
     target_os = "windows",
     target_os = "macos",
@@ -66,8 +67,16 @@ use android::{PlatformHost, event_init_error_key};
     target_os = "android"
 ))]
 use codenomad_desktop_webview::{ViewKind, WebViewEvent};
+use host_common::event_init_error_key;
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+)))]
+use host_common::{ViewKind, WebViewEvent};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use native::{PlatformHost, event_init_error_key};
+use native::PlatformHost;
 #[cfg(all(
     not(any(
         target_os = "windows",
@@ -77,9 +86,9 @@ use native::{PlatformHost, event_init_error_key};
     )),
     not(target_arch = "wasm32")
 ))]
-use stub::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
+use stub::PlatformHost;
 #[cfg(target_arch = "wasm32")]
-use web::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
+use web::PlatformHost;
 
 use crate::{State, backend::Backend, platform, strings, workspace};
 use codenomad_client::{

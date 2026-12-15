@@ -2,13 +2,14 @@
 //! (Windows WebView2, macOS `WKWebView`, Linux `WebKitGTK`).
 use super::{
     bridge::{self, Element},
+    host_common::{error_to_i18n_key, sidecar_cookie_seeds},
     native_browser_bridge::Document,
     viewport_picker::Preset,
 };
 use crate::backend::Backend;
 use codenomad_desktop_webview::{
-    Bounds, CookieSeed, CreateConfig, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind,
-    WebViewError, WebViewEvent,
+    Bounds, CreateConfig, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind, WebViewError,
+    WebViewEvent,
 };
 use rune::WindowHandle;
 use std::{cell::RefCell, rc::Rc};
@@ -62,18 +63,6 @@ pub(super) struct PlatformHost {
     pub(super) history_for_test: Option<serde_json::Value>,
 }
 
-fn error_to_i18n_key(err: WebViewError) -> &'static str {
-    match err {
-        WebViewError::InvalidUrl => "sessionPreview.open.invalidUrl",
-        WebViewError::UnsupportedPlatform => "sessionPreview.embeddedUnavailable",
-        WebViewError::InvalidWindowHandle
-        | WebViewError::InvalidBounds
-        | WebViewError::StorageInitFailed
-        | WebViewError::RuntimeInitFailed
-        | WebViewError::NavigationFailed => "rune.open_error",
-    }
-}
-
 pub(crate) fn parent_window(window: &WindowHandle) -> Result<ParentWindow, WebViewError> {
     #[cfg(target_os = "windows")]
     {
@@ -96,41 +85,6 @@ pub(crate) fn parent_window(window: &WindowHandle) -> Result<ParentWindow, WebVi
             Err(_) => Err(WebViewError::InvalidWindowHandle),
         }
     }
-}
-
-fn sidecar_cookie_seeds(backend: &Backend, url: &str) -> Vec<CookieSeed> {
-    let cookies = backend.client.cookies_for(url);
-    if cookies.is_empty() {
-        return Vec::new();
-    }
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return Vec::new();
-    };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let domain = if authority.starts_with('[') {
-        authority
-            .split_once(']')
-            .map(|(host, _)| format!("{host}]"))
-            .unwrap_or_else(|| authority.to_owned())
-    } else {
-        authority
-            .split_once(':')
-            .map(|(host, _)| host.to_owned())
-            .unwrap_or_else(|| authority.to_owned())
-    };
-    let secure = scheme.eq_ignore_ascii_case("https");
-    cookies
-        .into_iter()
-        .map(|(name, value)| CookieSeed {
-            name,
-            value,
-            domain: domain.clone(),
-            path: "/".to_owned(),
-            secure,
-            http_only: true,
-        })
-        .collect()
 }
 
 pub(crate) fn storage_for_kind(kind: ViewKind) -> Result<ResolvedStorage, WebViewError> {
@@ -229,29 +183,20 @@ impl PlatformHost {
         }
         self.close();
         let Some(window) = window else {
-            self.active_key = Some(key.clone());
-            self.active_restricted = restricted;
-            self.failed_key = Some(key);
-            self.unavailable_key = Some("rune.open_error");
+            self.record_failure(key, restricted, "rune.open_error");
             return;
         };
         let parent = match parent_window(window) {
             Ok(parent) => parent,
             Err(err) => {
-                self.active_key = Some(key.clone());
-                self.active_restricted = restricted;
-                self.failed_key = Some(key);
-                self.unavailable_key = Some(error_to_i18n_key(err));
+                self.record_failure(key, restricted, error_to_i18n_key(err));
                 return;
             }
         };
         let storage = match storage_for_kind(key.0) {
             Ok(storage) => storage,
             Err(err) => {
-                self.active_key = Some(key.clone());
-                self.active_restricted = restricted;
-                self.failed_key = Some(key);
-                self.unavailable_key = Some(error_to_i18n_key(err));
+                self.record_failure(key, restricted, error_to_i18n_key(err));
                 return;
             }
         };
@@ -281,14 +226,21 @@ impl PlatformHost {
                 self.view = Some(view);
                 self.unavailable_key = None;
             }
-            Err(err) => {
-                self.active_key = Some(key.clone());
-                self.active_restricted = restricted;
-                self.failed_key = Some(key);
-                self.view = None;
-                self.unavailable_key = Some(error_to_i18n_key(err));
-            }
+            Err(err) => self.record_failure(key, restricted, error_to_i18n_key(err)),
         }
+    }
+
+    fn record_failure(
+        &mut self,
+        key: (ViewKind, String),
+        restricted: bool,
+        unavailable_key: &'static str,
+    ) {
+        self.active_key = Some(key.clone());
+        self.active_restricted = restricted;
+        self.failed_key = Some(key);
+        self.view = None;
+        self.unavailable_key = Some(unavailable_key);
     }
 
     pub(super) fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
@@ -754,10 +706,6 @@ fn parse_selection(current: &str, result: &str) -> Option<Element> {
     let mut target = bridge::element(&data)?;
     target.path = location[url::Position::BeforePath..].to_owned();
     Some(target)
-}
-
-pub(super) fn event_init_error_key(err: WebViewError) -> &'static str {
-    error_to_i18n_key(err)
 }
 
 impl Drop for PlatformHost {
