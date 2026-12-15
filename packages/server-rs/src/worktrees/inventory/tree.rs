@@ -125,6 +125,36 @@ impl Tree {
         !self.nested_missing && self.identity.is_some() && self.projected_link.is_none()
     }
 
+    /// `true` when this tree is the checkout root itself (`path == layout.root`) and its
+    /// directory identity equals `layout.root_id`, meaning `layout.live_for` already verified it.
+    pub(crate) fn identity_verified_by_root_layout(&self) -> bool {
+        self.direct_folder()
+            && self.path == self.layout.root
+            && self.identity.as_deref() == Some(self.layout.root_id.as_str())
+    }
+
+    /// Re-verifies only `self.path`'s directory identity when `self.layout.live_for` already ran.
+    pub(crate) fn path_identity_live(&self) -> bool {
+        self.direct_folder() && crate::fs_util::directory_identity(&self.path).ok() == self.identity
+    }
+
+    /// Re-verifies a sibling checkout's `contains_live(&self.path)` without re-checking the
+    /// shared `common` directory when `root` was just verified live.
+    pub(crate) fn contains_live_with_verified_root(&self, root: &Tree) -> bool {
+        if !self.direct_folder() {
+            return false;
+        }
+        let layout_ok = if self.layout.shares_common(&root.layout) {
+            self.layout.live_with_verified_common()
+        } else {
+            self.layout.live()
+        };
+        layout_ok
+            && self.link_live()
+            && (self.identity_verified_by_root_layout()
+                || crate::fs_util::directory_identity(&self.path).ok() == self.identity)
+    }
+
     /// Worktree creation source (`native-worktrees.ts:209-218`): accepts both direct project
     /// folders and sibling checkouts whose projected subfolder symlinks within the same repo.
     pub fn creatable_source(&self) -> bool {

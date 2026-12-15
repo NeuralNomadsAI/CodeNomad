@@ -279,6 +279,10 @@ impl Physical {
             && self.common_marker == other.common_marker
     }
 
+    pub(super) fn shares_common(&self, other: &Self) -> bool {
+        self.common == other.common && self.common_id == other.common_id && self.stamp[0] == other.stamp[0]
+    }
+
     /// Re-verifies `self` for `opened` plus `main` without re-checking the identical checkout
     /// on main-worktree workspaces or re-checking a shared `common` directory twice.
     pub(in crate::worktrees) fn live_with_main_for(&self, opened: &Path, main: &Self) -> bool {
@@ -288,11 +292,7 @@ impl Physical {
         if self.same_live_layout(main) {
             return true;
         }
-        if self.common == main.common && self.common_id == main.common_id && self.stamp[0] == main.stamp[0] {
-            main.live_with_verified_common()
-        } else {
-            main.live()
-        }
+        if self.shares_common(main) { main.live_with_verified_common() } else { main.live() }
     }
 }
 
@@ -391,14 +391,13 @@ fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, MarkerError> {
 }
 
 pub(crate) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
-    let (_root, common, admin, stamps) = pre_config_stamps_with_root(path, exact_root)?;
-    Some((common, admin, stamps))
+    let (_root, common, admin) = locate_git_layout(path, exact_root)?;
+    let s0 = config_stamp(&common.join("config"))?;
+    let s1 = config_stamp(&admin.join("config.worktree"))?;
+    Some((common, admin, [s0, s1]))
 }
 
-pub(crate) fn pre_config_stamps_with_root(
-    path: &Path,
-    exact_root: bool,
-) -> Option<(PathBuf, PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
+pub(crate) fn locate_git_layout(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let mut cur = crate::fs_util::paths::canonicalize(crate::bench::checked_fixture_path(path).ok()?).ok()?;
     if exact_root && cur != path {
         return None;
@@ -410,9 +409,7 @@ pub(crate) fn pre_config_stamps_with_root(
         match std::fs::symlink_metadata(&marker) {
             Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() && std::fs::metadata(&marker).ok()?.is_dir() => {
                 let common = crate::fs_util::paths::canonicalize(&marker).ok()?;
-                let s0 = config_stamp(&common.join("config"))?;
-                let s1 = config_stamp(&common.join("config.worktree"))?;
-                return Some((cur, common.clone(), common, [s0, s1]));
+                return Some((cur, common.clone(), common));
             }
             Ok(meta) if meta.is_file() => {
                 let bytes = small(&marker)?;
@@ -442,9 +439,7 @@ pub(crate) fn pre_config_stamps_with_root(
                 } else {
                     admin.clone()
                 };
-                let s0 = config_stamp(&common.join("config"))?;
-                let s1 = config_stamp(&admin.join("config.worktree"))?;
-                return Some((cur, common, admin, [s0, s1]));
+                return Some((cur, common, admin));
             }
             _ => {}
         }

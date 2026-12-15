@@ -72,6 +72,27 @@ pub(super) async fn read_object(dir: &Path, mode: &str, oid: &str, image: bool) 
     Ok(Side { bytes, special })
 }
 
+const INLINE_SIDES_MAX_BYTES: usize = 64 * 1024;
+
+pub(super) async fn render_sides(
+    mut out: Value,
+    image: Option<&'static str>,
+    before: Option<Side>,
+    after: Option<Side>,
+) -> Result<Value, Error> {
+    let total = before.as_ref().map_or(0, |s| s.bytes.len()) + after.as_ref().map_or(0, |s| s.bytes.len());
+    if image.is_none() && total <= INLINE_SIDES_MAX_BYTES {
+        sides(&mut out, image, before, after);
+        return Ok(out);
+    }
+    tokio::task::spawn_blocking(move || {
+        sides(&mut out, image, before, after);
+        out
+    })
+    .await
+    .map_err(|_| bad("Selected path is unavailable"))
+}
+
 pub(super) fn sides(out: &mut Value, image: Option<&str>, before: Option<Side>, after: Option<Side>) {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let special = before.iter().chain(&after).any(|s| s.special);

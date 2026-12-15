@@ -10,7 +10,7 @@ use super::{bad, run};
 use crate::Error;
 use crate::worktrees::config_watch::{
     ConfigEnvSnapshot, ConfigStamp, candidate_config_paths, include_if_condition_is_watch_safe, is_null_device,
-    pre_config_stamps_with_root, resolve_include_target, resolve_origin_path, stamp_all, stamps_match,
+    locate_git_layout, resolve_include_target, resolve_origin_path, stamp_all, stamps_match,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -23,7 +23,7 @@ const FILTER_CACHE_CAP: usize = 32;
 const MAX_FILTER_CONFIG_BYTES: usize = 4 << 20;
 
 #[derive(Clone, PartialEq, Eq)]
-struct GuardEnv {
+pub(crate) struct GuardEnv {
     config: ConfigEnvSnapshot,
     ceiling: Option<OsString>,
     path: Option<OsString>,
@@ -41,6 +41,14 @@ impl GuardEnv {
             dubious_root: std::env::var_os("CNRS_TEST_DUBIOUS_CHECKOUT_ROOT"),
         }
     }
+
+    pub(crate) fn config(&self) -> &ConfigEnvSnapshot {
+        &self.config
+    }
+}
+
+pub(crate) fn capture_guard_env() -> GuardEnv {
+    GuardEnv::current()
 }
 
 #[derive(Clone)]
@@ -55,7 +63,7 @@ struct CachedFilters {
     flags: Option<Vec<String>>,
 }
 
-struct MissContext {
+pub(super) struct MissContext {
     canonical: PathBuf,
     repo_root: PathBuf,
     env: GuardEnv,
@@ -65,7 +73,7 @@ struct MissContext {
     pre_stamps: Option<BTreeMap<PathBuf, Option<ConfigStamp>>>,
 }
 
-enum Lookup {
+pub(super) enum Lookup {
     Hit(Vec<String>),
     Miss(Option<MissContext>),
 }
@@ -74,16 +82,16 @@ static FILTER_CACHE: LazyLock<Mutex<VecDeque<(PathBuf, CachedFilters)>>> =
     LazyLock::new(|| Mutex::new(VecDeque::new()));
 
 #[cfg(test)]
-fn clear_filter_cache() {
+pub(super) fn clear_filter_cache() {
     FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-fn lookup_or_prepare(dir: &Path) -> Lookup {
+pub(super) fn lookup_or_prepare(dir: &Path) -> Lookup {
     let Ok(canonical) = crate::fs_util::paths::canonicalize(dir) else {
         return Lookup::Miss(None);
     };
     let env = GuardEnv::current();
-    let Some((repo_root, common, admin, _)) = pre_config_stamps_with_root(&canonical, false) else {
+    let Some((repo_root, common, admin)) = locate_git_layout(&canonical, false) else {
         return Lookup::Miss(None);
     };
     let existing = {
@@ -276,6 +284,60 @@ fn finish_config_read(listing: &str, miss: Option<MissContext>) -> Result<Vec<St
     Ok(flags)
 }
 
+/// Seed `FILTER_CACHE` from a verified `EffectiveConfig::load` listing whose `verified_files`
+/// were pre-stamped before `git config` ran and confirmed unchanged afterward.
+pub(crate) fn seed_filter_cache_from_listing(
+    canonical_root: &Path,
+    common: &Path,
+    admin: &Path,
+    env: GuardEnv,
+    verified_files: &[(PathBuf, Option<ConfigStamp>)],
+    listing: &str,
+) {
+    if GuardEnv::current() != env {
+        return;
+    }
+    let mut watched_paths: BTreeSet<PathBuf> = verified_files.iter().map(|(p, _)| p.clone()).collect();
+    let mut names = BTreeSet::new();
+    let Ok(watch_ok) =
+        parse_origin_listing(listing, Some(canonical_root), Some(&env.config), &mut watched_paths, &mut names)
+    else {
+        return;
+    };
+    if !watch_ok || watched_paths.len() != verified_files.len() {
+        return;
+    }
+    let flags = build_filter_flags(names);
+    let entry = CachedFilters {
+        env,
+        common: common.to_path_buf(),
+        admin: admin.to_path_buf(),
+        files: verified_files.to_vec(),
+        flags: Some(flags),
+    };
+    let mut guard = FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = guard.iter().position(|(k, _)| k == canonical_root) {
+        guard.remove(pos);
+    }
+    while guard.len() >= FILTER_CACHE_CAP {
+        guard.pop_front();
+    }
+    guard.push_back((canonical_root.to_path_buf(), entry));
+}
+
+pub(super) async fn finish_lookup(dir: &Path, lookup: Lookup) -> Result<Vec<String>, Error> {
+    let miss = match lookup {
+        Lookup::Hit(flags) => return Ok(flags),
+        Lookup::Miss(miss) => miss,
+    };
+    let args = ["config", "--show-origin", "--show-scope", "--includes", "--null", "--list"];
+    let out = run(dir, &args, MAX_FILTER_CONFIG_BYTES).await?.ok()?;
+    let listing = out.text();
+    tokio::task::spawn_blocking(move || finish_config_read(&listing, miss))
+        .await
+        .map_err(|_| bad("Git configuration could not be read"))?
+}
+
 /// Collect `-c filter.<name>.{clean,smudge,process,required}` overrides disabling every
 /// filter driver defined in effective Git configuration across all scopes (system,
 /// `~/.gitconfig`, XDG global, local, `config.worktree`, and includes) so passive
@@ -284,17 +346,11 @@ fn finish_config_read(listing: &str, miss: Option<MissContext>) -> Result<Vec<St
 /// `text`/`eol`/`binary` semantics; upgrade to a native flag if Git adds one.
 pub async fn filter_disables(dir: &Path) -> Result<Vec<String>, Error> {
     let dir_owned = dir.to_path_buf();
-    let miss = match tokio::task::spawn_blocking(move || lookup_or_prepare(&dir_owned)).await {
-        Ok(Lookup::Hit(flags)) => return Ok(flags),
-        Ok(Lookup::Miss(miss)) => miss,
-        Err(_) => None,
+    let lookup = match tokio::task::spawn_blocking(move || lookup_or_prepare(&dir_owned)).await {
+        Ok(lookup) => lookup,
+        Err(_) => Lookup::Miss(None),
     };
-    let args = ["config", "--show-origin", "--show-scope", "--includes", "--null", "--list"];
-    let out = run(dir, &args, MAX_FILTER_CONFIG_BYTES).await?.ok()?;
-    let listing = out.text();
-    tokio::task::spawn_blocking(move || finish_config_read(&listing, miss))
-        .await
-        .map_err(|_| bad("Git configuration could not be read"))?
+    finish_lookup(dir, lookup).await
 }
 
 #[cfg(test)]
