@@ -138,7 +138,7 @@ async fn preview_keeps_rune_offer_when_a_newer_legacy_release_is_listed() {
         })
         .await
         .unwrap();
-        let Json(meta) = super::super::read(State(app.clone()), None, None, None).await;
+        let Json(meta) = super::super::read(State(app.clone()), None, None, None, None).await;
         assert_eq!(meta["updateFeed"], "preview");
         if mixed {
             assert_eq!(meta["update"]["version"], "9.9.9");

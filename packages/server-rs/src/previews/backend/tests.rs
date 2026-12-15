@@ -858,7 +858,8 @@ async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
         .await
         .unwrap();
     assert_eq!(hold.text().await.unwrap(), "held");
-    let refused_admin = client.get(format!("{relay}/opencode/logs")).header(PROOF, proof.clone()).send().await.unwrap();
+    let refused_admin =
+        client.post(format!("{relay}/remote-control/start")).header(PROOF, proof.clone()).send().await.unwrap();
     assert_eq!(refused_admin.status(), Status::NOT_FOUND);
     forward.until.cancel();
     forward.closed().await;

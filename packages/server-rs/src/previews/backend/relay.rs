@@ -301,15 +301,15 @@ pub(super) async fn business(
     let tail = req.uri().path().strip_prefix("/api/backends/").and_then(|part| part.split_once('/'));
     let Some((raw_id, path)) = tail.filter(|(raw_id, _)| *raw_id == id) else { return refused() };
     let path = format!("/{path}");
-    // The live voice WebSocket is the one upgrade a saved server's session relays.
+    let remote = crate::auth::tls::https_only(&req).is_some();
     let voice = req.headers().contains_key(header::UPGRADE);
     if !id_ok(raw_id)
-        || !allowed(req.method(), &path)
+        || !(allowed(req.method(), &path)
+            || super::relay_admin::is_local_server_admin_relay(req.method(), &path, remote))
         || (voice && (req.method() != Method::GET || path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
     {
         return refused();
     }
-    let remote = crate::auth::tls::https_only(&req).is_some();
     let workspace_route = path
         .strip_prefix("/workspaces/")
         .and_then(|tail| tail.split_once("/instance"))
@@ -320,6 +320,8 @@ pub(super) async fn business(
     let project_instructions = remote
         && workspace_route.is_some_and(|route| crate::opencode::proxy::instruction_collection(route, req.method()));
     let project_config = remote && path == SERVER_CONFIG;
+    let project_remote_status = remote && *req.method() == Method::GET && path == "/api/remote-control/status";
+    let project_remote_meta = remote && *req.method() == Method::GET && path == "/api/meta";
     if instructions_mutation && !super::explicitly_enabled(&app) {
         return refused();
     }
@@ -476,8 +478,14 @@ pub(super) async fn business(
         if (instructions_mutation || memory_config_write) && !super::explicitly_enabled(&app) {
             return Ok(None);
         }
-        let mut request =
-            relay_request(&client, &method, target, &g.server, &parts.headers, project_instructions || project_config);
+        let mut request = relay_request(
+            &client,
+            &method,
+            target,
+            &g.server,
+            &parts.headers,
+            project_instructions || project_config || project_remote_status || project_remote_meta,
+        );
         if let Some(cookie) = g.cookie.lock().unwrap().clone() {
             request = request.header(header::COOKIE, cookie);
         }
@@ -491,11 +499,16 @@ pub(super) async fn business(
         }
         request.send().await.map(Some).map_err(transport_failure)
     };
+    let relay_timeout = if method == Method::POST && path == "/api/server/update" {
+        Duration::from_secs(180)
+    } else {
+        Duration::from_secs(30)
+    };
     let response = tokio::select! {
         biased;
         _ = principal.cancelled() => return deny(),
         _ = g.signal.cancelled() => return refused(),
-        result = tokio::time::timeout(Duration::from_secs(30), call) => match result {
+        result = tokio::time::timeout(relay_timeout, call) => match result {
             Ok(Ok(Some(res))) if g.current(&app) => res,
             Ok(Ok(Some(res))) if project_config && method == Method::PATCH && res.status().is_success() => {
                 return (res.status(), [(header::CACHE_CONTROL, "no-store")]).into_response();
@@ -592,6 +605,18 @@ pub(super) async fn business(
         }
         headers.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
         return super::super::proxy::make(status, headers, Json(value).into_response().into_body());
+    }
+    if (project_remote_status || project_remote_meta) && status.is_success() {
+        return super::relay_admin::project_remote_admin_response(
+            &app,
+            &g,
+            &principal,
+            status,
+            headers,
+            response,
+            project_remote_status,
+        )
+        .await;
     }
     if panel_viewport_call && status.is_success() {
         if headers.contains_key(header::CONTENT_ENCODING) {

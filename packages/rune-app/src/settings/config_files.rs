@@ -7,6 +7,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings as chrome,
 };
+mod server_target;
 mod syntax;
 
 use std::sync::{
@@ -71,6 +72,7 @@ pub(super) struct Editor {
     reverify: bool,
     conflict: bool,
     picker_open: bool,
+    server: super::opencode::remote::State,
 }
 
 type Stamp = (u64, u64, u64);
@@ -146,6 +148,7 @@ impl Editor {
         self.goal = None;
         self.confirm = None;
         self.picker_open = false;
+        self.server.dismiss_picker();
     }
 
     pub fn has_editor(&self) -> bool {
@@ -165,7 +168,7 @@ impl Editor {
             && !self.conflict
             && prefs.can_retry()
             && !prefs.transport_lost()
-            && prefs.backend.as_ref().is_some_and(|backend| {
+            && self.active_backend(prefs).is_some_and(|backend| {
                 self.owner
                     .as_ref()
                     .is_some_and(|owner| owner.verified_for_write(backend))
@@ -178,44 +181,21 @@ impl Editor {
         self.dirty() || self.busy() || self.unconfirmed_baseline
     }
 
-    pub fn poll(&mut self, prefs: &Preferences, wake: &Waker, visible: bool) -> bool {
-        let mut changed = false;
-        if let Some(backend) = prefs.backend.as_ref()
-            && let Some(owner) = self.owner.as_mut()
-        {
-            if owner.same_backend_server(backend) {
-                if owner.adopt_same_server(backend) {
-                    // Re-authenticated to the same server: preserve loaded files and unsaved edits,
-                    // cancelling reads and invalidating the baseline stamp so clean files reload
-                    // and dirty drafts run a non-destructive baseline check before any PUT.
-                    self.authority.fetch_add(1, Ordering::SeqCst);
-                    self.read = None;
-                    self.verified_stamp = None;
-                    self.last_stamp = None;
-                    self.saved_notice = false;
-                    if let Some(index) = self.active {
-                        self.conflict = false;
-                        self.notice = None;
-                        if self.preserve_draft_on_reconnect() {
-                            self.goal = None;
-                            self.reverify = true;
-                        } else {
-                            self.reverify = false;
-                            self.goal = Some(index);
-                        }
-                    }
-                    changed = true;
-                }
-            } else {
-                self.authority.fetch_add(1, Ordering::SeqCst);
-                let authority = self.authority.clone();
-                *self = Self {
-                    authority,
-                    owner: Some(ServerOwner::from_backend(backend)),
-                    ..Self::default()
-                };
-                changed = true;
-            }
+    pub(super) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: super::opencode::remote::ServersSupport,
+        wake: &Waker,
+        visible: bool,
+    ) -> bool {
+        let mut changed = if visible {
+            self.server.sync(prefs, servers_support, wake)
+        } else {
+            false
+        };
+        let target_backend = self.active_backend(prefs).cloned();
+        if let Some(backend) = target_backend.as_ref() {
+            changed |= self.sync_server_owner(backend);
         }
         // Drain in-flight saves even while authentication/transport is down so busy() never
         // locks Preferences open; a foreign owner adoption above already dropped stale writes.
@@ -272,7 +252,7 @@ impl Editor {
                 Err(_) => {}
             }
         }
-        let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
+        let Some(backend) = target_backend.as_ref().filter(|_| prefs.can_retry()) else {
             self.suspend();
             return changed;
         };
@@ -617,7 +597,7 @@ impl Editor {
         if !self.can_write(prefs) {
             return;
         }
-        let Some(backend) = prefs.backend.as_ref() else {
+        let Some(backend) = self.active_backend(prefs) else {
             return;
         };
         let version = self.version.clone();
@@ -769,7 +749,7 @@ impl Editor {
         let prefs = shared.borrow();
         let readable = prefs.can_retry()
             && !prefs.transport_lost()
-            && prefs.backend.as_ref().is_some_and(|backend| {
+            && self.active_backend(&prefs).is_some_and(|backend| {
                 self.owner
                     .as_ref()
                     .is_some_and(|owner| owner.verified_for_write(backend))

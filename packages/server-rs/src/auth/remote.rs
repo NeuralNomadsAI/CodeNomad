@@ -91,41 +91,10 @@ pub(crate) fn in_catalog(method: &Method, path: &str) -> bool {
     CATALOG.iter().any(|(methods, pat)| methods.split(' ').any(|m| m == effective) && pat.is_match(path))
 }
 
-/// Host-only remote gate matching `packages/server/src/remote-control/gate.ts`'s `isHostOnlyPath`.
-fn is_host_only_path(path: &str, method: &Method) -> bool {
-    // Paired browsers can clear their device cookie.
-    if path == "/api/auth/logout" && *method == Method::POST {
-        return false;
-    }
-    // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
-    if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
-        return false;
-    }
-    if matches!(
-        path,
-        "/login"
-            | "/api/auth/login"
-            | "/api/auth/token"
-            | "/api/auth/password"
-            | "/api/auth/logout"
-            | "/api/opencode/logs"
-    ) || (path.starts_with("/api/auth/") && path != "/api/auth/status")
-    {
-        return true;
-    }
-    const LOCAL_ONLY_PREFIXES: &[&str] = &[
-        "/auth/",
-        "/api/backends/",
-        "/api/remote-control/",
-        "/api/remote-proxy/",
-        "/api/remote-servers/",
-        "/api/opencode-plugin/",
-        "/sidecars/",
-        "/previews/",
-        "/api/push/",
-    ];
-    LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
-}
+#[path = "remote_admin.rs"]
+mod admin;
+use admin::is_host_only_path;
+pub(crate) use admin::{ServerAdmin, is_server_admin_route, strip_server_admin_meta};
 
 pub(crate) use crate::auth_types::{BrowserDevice, MemoryOptInRequired};
 
@@ -466,18 +435,19 @@ async fn admit_inner(
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let sidecar_ui = sidecar_path && !has_server_header && owner.is_some() && direct_sidecars_allowed(&app, &channel);
     let catalog_ok = in_catalog(&method, &path);
+    let server_admin = server_authenticated && paired_server && is_server_admin_route(&method, &path);
     let device_approval = direct
         && (!has_server_header || server_authenticated)
         && !h.contains_key("x-codenomad-server-pairing")
         && devices::approval::paired(&path, &method);
-    if (is_host_only_path(&path, &method) && !preview_ui && !sidecar_ui && !device_approval)
+    if (is_host_only_path(&path, &method) && !preview_ui && !sidecar_ui && !device_approval && !server_admin)
         || (memory_path && !memory_ui && !server_memory)
     {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     // Server-device requests are restricted to the reviewed server-device catalog (`TS gate.ts:138, 190`);
     // paired browsers are filtered by `is_host_only_path` above and reach mounted non-host routes directly.
-    if server && !server_memory && !catalog_ok && !device_approval {
+    if server && !server_memory && !catalog_ok && !device_approval && !server_admin {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
@@ -540,7 +510,7 @@ async fn admit_inner(
     // A paired server reaches live voice only as itself, relaying its own window's session.
     if (device_approval && server != paired_server)
         || (paired_server
-            && ((!server_memory && !catalog_ok && !device_approval)
+            && ((!server_memory && !catalog_ok && !device_approval && !server_admin)
                 || remote_logout
                 || (live_voice_upgrade && !server)))
     {
@@ -589,6 +559,9 @@ async fn admit_inner(
     // A paired server relays the Rune window that serves the hold.
     if paired_server && path.starts_with(crate::native_browser::PREFIX) {
         req.extensions_mut().insert(super::BrowserHoldCaller { local: false });
+    }
+    if server_authenticated && paired_server {
+        req.extensions_mut().insert(ServerAdmin);
     }
     if !has_server_header && !paired_server {
         req.extensions_mut().insert(BrowserDevice(id));

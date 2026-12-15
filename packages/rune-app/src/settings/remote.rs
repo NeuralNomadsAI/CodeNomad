@@ -6,16 +6,18 @@ use codenomad_client::{
 };
 use rune::{El, Waker, col, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, form_controls, info_trigger,
-    layout::{self, Layout, literal_field},
+    Space, info_trigger,
+    layout::{self, Layout},
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub(super) mod approval;
+mod device_actions;
 mod direct;
 mod pairing_view;
 mod qr;
+mod server_target;
 #[cfg(test)]
 mod tests;
 
@@ -82,6 +84,7 @@ pub(super) struct Remote {
     direct_origin_open: bool,
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
+    server: super::opencode::remote::State,
 }
 
 type FlightStamp = (String, Option<String>, u64, u64, u64);
@@ -225,8 +228,11 @@ impl Remote {
             || !self.detached_mutations.is_empty();
         self.direct.close();
         let direct = std::mem::take(&mut self.direct);
+        let mut server = std::mem::take(&mut self.server);
+        server.dismiss_picker();
         *self = Self {
             direct,
+            server,
             starting,
             detached_mutations: std::mem::take(&mut self.detached_mutations),
             #[cfg(mobile)]
@@ -303,10 +309,16 @@ impl Remote {
         self.detached_mutations.len() != before
     }
 
-    pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
-        let backend = prefs.backend.as_ref().filter(|b| {
-            prefs.can_retry() && !prefs.transport_lost() && super::ServerOwner::backend_verified(b)
-        });
+    pub(super) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: super::opencode::remote::ServersSupport,
+        wake: &Waker,
+    ) -> bool {
+        let mut changed = self.server.sync(prefs, servers_support, wake);
+        let is_local = self.server.is_local();
+        let backend_owned = self.active_backend(prefs).cloned();
+        let backend = backend_owned.as_ref();
         let owner = backend.map(|backend| backend.client_id.as_str());
         let drop_gen = backend.map(|b| b.client.drop_generation());
         let stream_drop_epoch = backend.map(|b| b.client.stream_drop_epoch());
@@ -332,11 +344,12 @@ impl Remote {
                 });
                 self.drain_detached_mutations();
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
-                self.direct.poll(prefs, Some(backend), wake);
+                if is_local {
+                    self.direct.poll(prefs, Some(backend), wake);
+                }
             }
             return true;
         }
-        let mut changed = false;
         if let Some(backend) = backend
             && (self.owner_drop_gen != drop_gen
                 || self.owner_stream_drop_epoch != stream_drop_epoch
@@ -362,9 +375,13 @@ impl Remote {
             self.owner_drop_gen = drop_gen;
             self.owner_stream_drop_epoch = stream_drop_epoch;
             self.owner_auth_gen = auth_gen;
-            self.direct.on_unverified();
+            if is_local {
+                self.direct.on_unverified();
+            }
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
-            self.direct.refresh(prefs, backend, wake);
+            if is_local {
+                self.direct.refresh(prefs, backend, wake);
+            }
             changed = true;
         }
         if self.drain_detached_mutations() {
@@ -379,7 +396,9 @@ impl Remote {
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
             changed = true;
         }
-        changed |= self.direct.poll(prefs, backend, wake);
+        if is_local {
+            changed |= self.direct.poll(prefs, backend, wake);
+        }
         changed |= self.copy.poll();
         let expired = self
             .pairing
@@ -813,12 +832,16 @@ impl Remote {
         self.direct_origin
             .as_deref()
             .or_else(|| {
-                self.direct.recommended_origin().filter(|origin| {
-                    status
-                        .direct_origins
-                        .iter()
-                        .any(|entry| entry.as_str() == *origin)
-                })
+                self.server
+                    .is_local()
+                    .then(|| self.direct.recommended_origin())
+                    .flatten()
+                    .filter(|origin| {
+                        status
+                            .direct_origins
+                            .iter()
+                            .any(|entry| entry.as_str() == *origin)
+                    })
             })
             .or_else(|| status.direct_origins.first().map(String::as_str))
     }
@@ -877,54 +900,62 @@ impl Remote {
         {
             return;
         }
-        let eligible = match &action {
-            Action::Refresh { .. } => true,
-            Action::CancelStart(..) => true,
-            Action::Start => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                status.manageable && !status.disabled_by_administrator && !status.enabled
-            }),
-            Action::Stop => self
-                .snapshot
-                .as_ref()
-                .is_some_and(|(status, _)| can_stop(status)),
-            Action::SetPreviews(_) => self
-                .snapshot
-                .as_ref()
-                .is_some_and(|(status, _)| status.manageable && !status.disabled_by_administrator),
-            Action::PairTunnel => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                status.manageable
-                    && !status.disabled_by_administrator
-                    && status.enabled
-                    && status.state == TunnelState::Connected
-                    && status.remote_url.is_some()
-            }),
-            Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                status.manageable
-                    && !status.disabled_by_administrator
-                    && self.selected_direct_origin(status).is_some()
-            }),
-            Action::Revoke(id) => {
-                self.devices_verified
-                    && self.snapshot.as_ref().is_some_and(|(status, devices)| {
-                        status.manageable
-                            && devices.as_ref().is_some_and(|devices| {
-                                devices.iter().any(|device| device.id == *id)
-                            })
-                    })
-            }
-            Action::Rename(id, name) => {
-                self.devices_verified
-                    && codenomad_client::pairing::validate_device_name(name).is_some()
-                    && self.snapshot.as_ref().is_some_and(|(status, devices)| {
-                        status.manageable
-                            && devices.as_ref().is_some_and(|devices| {
-                                devices
-                                    .iter()
-                                    .any(|device| device.id == *id && !device.revocation_pending)
-                            })
-                    })
-            }
-        };
+        let eligible =
+            match &action {
+                Action::Refresh { .. } => true,
+                Action::CancelStart(..) => true,
+                Action::Start => {
+                    self.server.is_local()
+                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                            status.manageable
+                                && status.can_manage_tunnel()
+                                && !status.disabled_by_administrator
+                                && !status.enabled
+                        })
+                }
+                Action::Stop => {
+                    self.server.is_local()
+                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                            status.can_manage_tunnel() && can_stop(status)
+                        })
+                }
+                Action::SetPreviews(_) => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable && !status.disabled_by_administrator
+                }),
+                Action::PairTunnel => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable
+                        && !status.disabled_by_administrator
+                        && status.enabled
+                        && status.state == TunnelState::Connected
+                        && status.remote_url.is_some()
+                }),
+                Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable
+                        && !status.disabled_by_administrator
+                        && self.selected_direct_origin(status).is_some()
+                }),
+                Action::Revoke(id) => {
+                    self.devices_verified
+                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                            status.manageable
+                                && devices.as_ref().is_some_and(|devices| {
+                                    devices.iter().any(|device| device.id == *id)
+                                })
+                        })
+                }
+                Action::Rename(id, name) => {
+                    self.devices_verified
+                        && codenomad_client::pairing::validate_device_name(name).is_some()
+                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                            status.manageable
+                                && devices.as_ref().is_some_and(|devices| {
+                                    devices.iter().any(|device| {
+                                        device.id == *id && !device.revocation_pending
+                                    })
+                                })
+                        })
+                }
+            };
         if !eligible {
             return;
         }
@@ -1202,17 +1233,6 @@ impl Remote {
         });
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-    pub fn view<S: 'static>(
-        &self,
-        shared: &Rc<RefCell<Preferences>>,
-        layers: &mut Vec<El>,
-        access: fn(&mut S) -> Option<&mut Self>,
-        edit: fn(&mut S) -> &mut Self,
-    ) -> El {
-        self.view_gated(shared, true, layers, access, access, edit)
-    }
-
     pub fn view_gated<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -1223,16 +1243,18 @@ impl Remote {
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
+        let is_local = self.server.is_local();
         let busy = self.flight.is_some() || !self.detached_mutations.is_empty();
         let starting = self.starting.is_some();
         let available = host_ready
             && prefs.can_retry()
-            && prefs
-                .backend
-                .as_ref()
+            && self
+                .active_backend(&prefs)
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
-        let approval_available =
-            prefs.can_retry() && !prefs.transport_lost() && prefs.device_approval.available();
+        let approval_available = is_local
+            && prefs.can_retry()
+            && !prefs.transport_lost()
+            && prefs.device_approval.available();
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);
@@ -1257,13 +1279,13 @@ impl Remote {
                     return;
                 };
                 let prefs = shared.borrow();
-                let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
+                let Some(backend) = state.active_backend(&prefs).cloned() else {
                     return;
                 };
                 let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref()) else {
                     return;
                 };
-                state.start(&prefs, backend, wake, action.clone());
+                state.start(&prefs, &backend, wake, action.clone());
             };
             match (primary, icon) {
                 (true, Some(icon)) => chrome::primary_action_icon(label, icon, disabled, press),
@@ -1277,26 +1299,24 @@ impl Remote {
             t("remoteControl.refresh"),
             !(available || approval_available) || busy,
             move |s: &mut S| {
-                let can_refresh_approval = approval_access(s).is_some();
-                let mut prefs = refresh_shared.borrow_mut();
-                if can_refresh_approval {
+                if is_local && approval_access(s).is_some() {
+                    let mut prefs = refresh_shared.borrow_mut();
                     prefs.device_approval.invalidate();
                     if let Some(wake) = &prefs.main_wake {
                         wake();
                     }
                 }
-                drop(prefs);
                 let Some(state) = access(s).filter(|_| host_ready) else {
                     return;
                 };
                 let prefs = refresh_shared.borrow();
-                let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
+                let Some(backend) = state.active_backend(&prefs).cloned() else {
                     return;
                 };
                 let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref()) else {
                     return;
                 };
-                state.start(&prefs, backend, wake, Action::Refresh { explicit: true });
+                state.start(&prefs, &backend, wake, Action::Refresh { explicit: true });
             },
         )
         .key("remote-control-refresh");
@@ -1371,7 +1391,9 @@ impl Remote {
             }
 
             if status.manageable && !status.disabled_by_administrator {
+                let can_manage_tunnel = is_local && status.can_manage_tunnel();
                 let mut actions = layout::action_row();
+                let mut has_action = false;
                 if status.enabled || starting {
                     actions = actions.child(
                         control(
@@ -1382,23 +1404,28 @@ impl Remote {
                         )
                         .key("remote-control-new-link"),
                     );
-                } else {
+                    has_action = true;
+                } else if can_manage_tunnel {
                     actions = actions.child(
                         control(t("remoteControl.start"), true, false, Action::Start)
                             .key("remote-control-start"),
                     );
+                    has_action = true;
                 }
-                if starting || can_stop(status) {
+                if can_manage_tunnel && (starting || can_stop(status)) {
                     actions = actions.child(
                         control(t("remoteControl.stop"), false, false, Action::Stop)
                             .key("remote-control-stop"),
                     );
+                    has_action = true;
                 }
-                rc = rc.child(actions);
+                if has_action {
+                    rc = rc.child(actions);
+                }
 
                 let mut origins: Vec<_> =
                     status.direct_origins.iter().map(String::as_str).collect();
-                if let Some(recommended) = self.direct.recommended_origin() {
+                if is_local && let Some(recommended) = self.direct.recommended_origin() {
                     origins.sort_by_key(|origin| *origin != recommended);
                 }
                 if let Some(origin) = self.selected_direct_origin(status) {
@@ -1468,10 +1495,10 @@ impl Remote {
                 .on_toggle(move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = previews_shared.borrow();
-                    if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                    if let Some(backend) = state.active_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
-                        state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
+                        state.start(&prefs, &backend, wake, Action::SetPreviews(previews_next));
                     }
                 })
                 .build()
@@ -1520,8 +1547,6 @@ impl Remote {
                         t("remoteControl.devices.lastSeen")
                             .replace("{time}", &pairing_view::last_seen(&device.last_seen_at))
                     };
-                    let revoke = t("remoteControl.devices.revoke");
-                    let rename_label = t("remoteControl.devices.rename");
                     let approved = device
                         .approved_by
                         .as_ref()
@@ -1533,108 +1558,17 @@ impl Remote {
                         && self.snapshot_verified
                         && self.devices_verified
                         && !uncertain;
-                    let actions = if let Some((_, draft)) = self
-                        .rename_draft
-                        .as_ref()
-                        .filter(|(id, _)| *id == device.id)
-                    {
-                        let valid_name =
-                            codenomad_client::pairing::validate_device_name(&draft.text)
-                                .filter(|clean| clean != &device.name);
-                        let edit_id = device.id.clone();
-                        let submit_id = device.id.clone();
-                        let submit_name = valid_name.clone();
-                        let submit_shared = shared.clone();
-                        let submit_allowed = can_edit_device && valid_name.is_some();
-                        let input = form_controls::build_text_input(
-                            literal_field(draft)
-                                .label(rename_label)
-                                .disabled(!can_edit_device)
-                                .on_edit(move |s: &mut S| {
-                                    let remote = edit(s);
-                                    if remote
-                                        .rename_draft
-                                        .as_ref()
-                                        .is_none_or(|(id, _)| *id != edit_id)
-                                    {
-                                        remote.rename_draft =
-                                            Some((edit_id.clone(), TextEdit::default()));
-                                    }
-                                    &mut remote.rename_draft.as_mut().unwrap().1
-                                })
-                                .on_submit(move |s: &mut S, _| {
-                                    let Some(name) = submit_name.clone().filter(|_| submit_allowed)
-                                    else {
-                                        return;
-                                    };
-                                    let Some(state) = access(s) else { return };
-                                    let prefs = submit_shared.borrow();
-                                    if let Some(backend) =
-                                        prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                                        && let Some(wake) =
-                                            prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                                    {
-                                        state.start(
-                                            &prefs,
-                                            backend,
-                                            wake,
-                                            Action::Rename(submit_id.clone(), name),
-                                        );
-                                    }
-                                }),
-                        )
-                        .on_key(move |s: &mut S, event, tx| {
-                            if event.key == rune::Key::Escape
-                                && event.mods == rune::Mods::default()
-                                && !tx.key_repeat()
-                                && let Some(state) = access(s)
-                            {
-                                state.cancel_rename();
-                                true
-                            } else {
-                                false
-                            }
-                        })
-                        .key(&format!("remote-device-rename-input-{}", device.id));
-                        let save_btn = control(
-                            t("settings.memory.save"),
-                            true,
-                            valid_name.is_none(),
-                            Action::Rename(device.id.clone(), valid_name.unwrap_or_default()),
-                        )
-                        .key(&format!("remote-device-rename-save-{}", device.id));
-                        let cancel_btn = chrome::secondary_action(
-                            t("settings.memory.cancel"),
-                            false,
-                            move |s: &mut S| {
-                                if let Some(state) = access(s) {
-                                    state.cancel_rename();
-                                }
-                            },
-                        )
-                        .key(&format!("remote-device-rename-cancel-{}", device.id));
-                        chrome::input_with_actions(input, [save_btn, cancel_btn])
-                    } else {
-                        let start_id = device.id.clone();
-                        let start_name = device.name.clone();
-                        let rename_btn = chrome::secondary_action(
-                            rename_label,
-                            !can_edit_device,
-                            move |s: &mut S| {
-                                if let Some(state) = access(s) {
-                                    state.rename_draft =
-                                        Some((start_id.clone(), TextEdit::new(&start_name)));
-                                }
-                            },
-                        )
-                        .label(&format!("{rename_label} · {}", device.name))
-                        .key(&format!("remote-device-rename-{}", device.id));
-                        let revoke_btn =
-                            control(revoke, false, false, Action::Revoke(device.id.clone()))
-                                .label(&format!("{revoke} · {} · {origin} · {detail}", device.name))
-                                .key(&format!("remote-device-revoke-{}", device.id));
-                        chrome::remote_device_actions([rename_btn, revoke_btn])
-                    };
+                    let actions = device_actions::view(
+                        self,
+                        device,
+                        &origin,
+                        &detail,
+                        can_edit_device,
+                        shared,
+                        access,
+                        edit,
+                        &control,
+                    );
                     list = list.child(chrome::remote_device_card(
                         &device.name,
                         &origin,
@@ -1654,10 +1588,12 @@ impl Remote {
         } else if host_ready
             && (!prefs.can_retry()
                 || prefs.transport_lost()
-                || prefs
-                    .backend
-                    .as_ref()
-                    .is_some_and(|b| !super::ServerOwner::backend_verified(b)))
+                || if is_local {
+                    prefs.backend.as_ref()
+                } else {
+                    self.server.backend()
+                }
+                .is_some_and(|b| !super::ServerOwner::backend_verified(b)))
         {
             rc = rc.child(rune_theme_codenomad::feedback::inline_error(t(
                 "rune.connect_error",
@@ -1680,7 +1616,13 @@ impl Remote {
                 ))
             }))
             .children(devices_card)
-            .children(approval::view(self, shared, approval_access, edit))
-            .children(available.then(|| self.direct.view(shared, available, access, edit)))
+            .children(
+                is_local
+                    .then(|| approval::view(self, shared, approval_access, edit))
+                    .flatten(),
+            )
+            .children(
+                (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
+            )
     }
 }

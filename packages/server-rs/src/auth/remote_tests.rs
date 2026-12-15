@@ -808,8 +808,7 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
                 .await
                 .unwrap();
         assert_eq!(unallowlisted.status(), Status::FORBIDDEN, "{label} unallowlisted native route");
-        let host_admin =
-            send(Method::POST, format!("{base}/api/remote-control/pairings"), Some(json!({}))).await.unwrap();
+        let host_admin = send(Method::POST, format!("{base}/api/remote-control/start"), Some(json!({}))).await.unwrap();
         assert_eq!(host_admin.status(), Status::NOT_FOUND, "{label} host-only route");
     }
 
@@ -1520,7 +1519,6 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
         // Mount real 200 handlers for host-only paths not already registered by auth/opencode
         // routers so the assertions below prove `auth::remote::admit` rejects them with 404.
         let host_only_probe = axum::Router::new()
-            .route("/api/remote-control/devices", axum::routing::get(|| async { Status::OK }))
             .route("/api/remote-control/start", axum::routing::post(|| async { Status::OK }))
             .route("/api/remote-control", axum::routing::delete(|| async { Status::OK }))
             .route("/api/remote-servers/ssh-hosts", axum::routing::get(|| async { Status::OK }))
@@ -1677,8 +1675,6 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
 
         // 3. Strictly host-only routes remain 404 for both paired browser and paired server device.
         for (method, path) in [
-            (Method::GET, "/api/opencode/logs"),
-            (Method::GET, "/api/remote-control/devices"),
             (Method::POST, "/api/remote-control/start"),
             (Method::DELETE, "/api/remote-control"),
             (Method::POST, "/api/auth/token"),
@@ -1689,10 +1685,12 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             (Method::GET, "/sidecars/sc_1"),
             (Method::POST, "/api/push/register"),
         ] {
-            let b_res = browser_req(method.clone(), path.into(), None).await.unwrap();
-            assert_eq!(b_res.status(), Status::NOT_FOUND, "{mode} browser host-only {method} {path}");
-            let s_res = server_req(method.clone(), path.into(), None, true).await.unwrap();
-            assert_eq!(s_res.status(), Status::NOT_FOUND, "{mode} server host-only {method} {path}");
+            assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
+            assert_eq!(server_req(method.clone(), path.into(), None, true).await.unwrap().status(), Status::NOT_FOUND);
+        }
+        for (method, path) in [(Method::GET, "/api/opencode/logs"), (Method::GET, "/api/remote-control/devices")] {
+            assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
+            assert_eq!(server_req(method.clone(), path.into(), None, false).await.unwrap().status(), Status::NOT_FOUND);
         }
         let aliases = "/api/remote-servers/ssh-hosts";
         assert_eq!(

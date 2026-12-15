@@ -100,6 +100,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     if serve {
+        if !host::native_parent::available() && host::upgrade::restart_requested() {
+            let status = if complete { "complete" } else { "incomplete" };
+            host::log_file::info(
+                "app",
+                &format!("Restart requested (shutdown {status}); exiting with code 75 for service supervisor"),
+            );
+            host::line(&format!("CODENOMAD_SHUTDOWN_STATUS:{status}"));
+            std::process::exit(75);
+        }
         host::finish(complete);
     }
     host::log_file::info("app", "Shutdown complete");
@@ -242,7 +251,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         .merge(previews::routes())
         .merge(native_browser::routes())
         .merge(opencode::routes())
-        .merge(opencode::install::routes());
+        .merge(opencode::install::routes())
+        .merge(host::upgrade::routes(shutdown.clone()));
 
     service::stop_on_terminate(shutdown.clone());
     // One stdin reader serves the stop command and native responses (also under a bench host).

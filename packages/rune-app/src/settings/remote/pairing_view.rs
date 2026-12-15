@@ -142,7 +142,9 @@ pub(super) fn view<S: 'static>(
                 if let Some(active) = state.pairing.as_ref()
                     && prefs.can_retry()
                     && state.owner.as_ref()
-                        == prefs.backend.as_ref().map(|backend| &backend.client_id)
+                        == state
+                            .active_backend(&prefs)
+                            .map(|backend| &backend.client_id)
                     && !active.pairing.remaining().is_zero()
                 {
                     let url = active.pairing.url.clone();

@@ -21,6 +21,7 @@ async fn read(
     channel: Option<Extension<tls::Channel>>,
     browser: Option<Extension<crate::auth::remote::BrowserDevice>>,
     device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
+    server_admin: Option<Extension<crate::auth::remote::ServerAdmin>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
@@ -54,6 +55,9 @@ async fn read(
             (json!(servers), json!(servers), json!(servers));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
+        }
+        if server_admin.is_none() {
+            crate::auth::remote::strip_server_admin_meta(&mut meta);
         }
     }
     if device.is_some()
@@ -106,6 +110,13 @@ pub fn document(
     if config::serve() || bench::missions_run() {
         capabilities.push("missions");
     }
+    let self_update = crate::host::upgrade::capability();
+    if self_update["supported"] == true {
+        capabilities.push("server-self-update");
+    }
+    if crate::host::upgrade::restart_supported() {
+        capabilities.push("server-restart");
+    }
     let mut meta = json!({
         "apiContract": API_CONTRACT, "capabilities": capabilities,
         "localUrl": format!("http://127.0.0.1:{port}"), "localPort": port, "host": "127.0.0.1",
@@ -122,6 +133,7 @@ pub fn document(
     if let Some(hostname) = os_name::hostname() {
         meta["system"]["hostname"] = json!(hostname);
     }
+    meta["serverSelfUpdate"] = self_update;
     if let Some(server_id) = server_id {
         meta["serverId"] = json!(server_id);
     }
@@ -186,6 +198,8 @@ mod tests {
         "opencode-admin",
         "config-files",
         "settings-atomic-patches",
+        "server-self-update",
+        "server-restart",
     ];
 
     fn write_stub_cli(dir: &Path) -> String {

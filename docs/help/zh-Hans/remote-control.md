@@ -98,6 +98,7 @@ codenomad-rs serve --remote-control
 | 密码登录、密码更改、本地令牌初始化 | 仅限主机回环连接。设备通过配对进行身份验证。 |
 | 远程控制状态 | 已配对设备可以查看其隧道或直接 HTTPS 地址的状态、设备列表和待处理的访问请求。启动或停止远程控制、创建配对链接和撤销设备需要主机访问权限。 |
 | 已保存的服务器和后端中继 | 功能已启用且主机支持时，已配对客户端可以使用和管理主机保存的服务器。请参阅[已保存服务器](remote-access.md#saved-servers)。 |
+| 已配对服务器管理 | 在 CodeNomad Desktop 的**设置 → 信息**、**设置 → OpenCode**、**设置 → 远程访问**或**设置 → 配置文件**中选择已配对服务器，即可查看 OpenCode 日志、管理已配对设备（在不停止隧道的情况下创建配对链接、重命名、撤销和切换预览）、编辑 OpenCode 配置文件，或在独立服务器上执行**更新服务器**和**重启服务器**。已配对浏览器仍无法访问这些控制项。 |
 | 桌面远程窗口及窗口代理 | 仅限主机（`/api/remote-proxy/`）。 |
 | SideCar 页面和 WebSocket（`/sidecars/`） | 隧道会阻止两者。如果主机在 **设置 → SideCars** 中开启[**通过 HTTPS 打开 SideCars**](browser-sidecars.md#register-sidecar)，通过直连 HTTPS 配对的浏览器即可使用两者。 |
 | SideCar 注册（`/api/sidecars`） | 已配对设备和本地客户端均可使用。 |

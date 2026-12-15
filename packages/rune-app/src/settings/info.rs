@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
 use rune::{El, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, info_trigger,
+    info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -16,7 +16,10 @@ use std::{cell::RefCell, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 use platform::updater::{CheckResult, UpdateFeed, VerifiedOffer, resolve_feed};
 
+mod connectivity;
 mod diagnostics;
+mod server_admin;
+use connectivity::{addresses, connectivity, listening_mode, server_os};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod update_tests;
 
@@ -134,6 +137,7 @@ pub(super) struct Info {
     support_open: ExternalLink,
     release_open: ExternalLink,
     diagnostics: diagnostics::Diagnostics,
+    server_admin: server_admin::ServerAdmin,
     #[cfg(not(target_arch = "wasm32"))]
     updater_check: Option<Receiver<CheckResult>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -206,7 +210,12 @@ impl Info {
         };
     }
 
-    pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
+    pub(super) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: super::opencode::remote::ServersSupport,
+        wake: &Waker,
+    ) -> bool {
         let backend = prefs.backend.as_ref().filter(|_| prefs.can_retry());
         let owner = backend.map(|backend| backend.client_id.as_str());
         let mut changed = owner != self.owner.as_deref();
@@ -216,6 +225,14 @@ impl Info {
             self.refresh = true;
         }
         changed |= self.diagnostics.poll(backend, wake);
+        let local_meta = self.current(prefs).cloned();
+        changed |= self
+            .server_admin
+            .poll(prefs, servers_support, wake, local_meta.as_ref());
+        if self.server_admin.take_local_refresh() {
+            self.refresh = true;
+            changed = true;
+        }
         if let Some((_, reply)) = &self.flight {
             let value = match reply.try_recv() {
                 Ok(value) => value,
@@ -573,7 +590,7 @@ impl Info {
         }
     }
 
-    pub fn view<S: 'static>(
+    fn local_view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
         layers: &mut Vec<El>,
@@ -846,9 +863,11 @@ impl Info {
                 )
             }))
             .build();
+        let server_controls = self.server_admin.controls_card(value, shared, access);
         col()
             .full_width()
             .children([about, updates, support])
+            .children(server_controls)
             .child(
                 self.diagnostics
                     .view(shared, access, value.as_object().is_some()),
@@ -992,112 +1011,4 @@ fn release_offer_handles_alpha_and_blocks_tauri_preview_and_support_fallback() {
         "support": { "latestServerVersion": "1.2.1", "latestServerUrl": url },
     });
     assert_eq!(release_offer(&tauri_stable_offer), (None, None));
-}
-
-fn connectivity(value: &Value) -> El {
-    let host = value_text(&value["host"]);
-    let addresses = addresses(value);
-    let mut rows = vec![
-        row("settings.info.server.os", server_os(value)),
-        row(
-            "settings.info.server.arch",
-            value_text(&value["system"]["arch"]),
-        ),
-        row(
-            "remoteAccess.sections.listeningMode.label",
-            Some(t(listening_mode(value))),
-        ),
-        row("settings.info.connectivity.host", host),
-        row(
-            "settings.info.connectivity.localListener",
-            value_text(&value["localUrl"]),
-        ),
-    ];
-    if let Some(url) = value_text(&value["remoteUrl"]) {
-        rows.push(row("settings.info.connectivity.remoteListener", Some(url)));
-    }
-    rows.push(row(
-        "settings.info.server.root",
-        value_text(&value["workspaceRoot"]),
-    ));
-    let mut block = col()
-        .full_width()
-        .separate(Space::Sm)
-        .child(chrome::divided_rows(rows))
-        .child(chrome::card_title(t(
-            "remoteAccess.sections.addresses.label",
-        )));
-    if addresses.is_empty() {
-        block = block.child(rune_theme_codenomad::feedback::empty_box(t(
-            "remoteAccess.addresses.none",
-        )));
-    } else {
-        block = block.child(chrome::divided_rows(
-            addresses
-                .into_iter()
-                .map(|(label, url)| chrome::info_row(&label, &url, false)),
-        ));
-    }
-    block.child(
-        text(t("settings.info.connectivity.disclaimer"))
-            .text_role(TextRole::Small)
-            .wrap(),
-    )
-}
-
-fn server_os(value: &Value) -> Option<&str> {
-    value_text(&value["system"]["name"]).or_else(|| match value["system"]["platform"].as_str() {
-        Some("win32") => Some("Windows"),
-        Some("darwin") => Some("macOS"),
-        Some("linux") => Some("Linux"),
-        _ => value_text(&value["system"]["platform"]),
-    })
-}
-
-fn normalize_host(host: &str) -> &str {
-    host.trim().trim_matches(['[', ']'])
-}
-
-fn wildcard(host: &str) -> bool {
-    normalize_host(host)
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| ip.is_unspecified())
-}
-
-fn listening_mode(value: &Value) -> &'static str {
-    if value["host"].as_str().is_some_and(wildcard) {
-        return "settings.info.connectivity.mode.all";
-    }
-    match value["listeningMode"].as_str() {
-        Some("all" | "specific") => "settings.info.connectivity.mode.specific",
-        _ => "settings.info.connectivity.mode.local",
-    }
-}
-
-fn addresses(value: &Value) -> Vec<(String, String)> {
-    let Some(host) = value_text(&value["host"]) else {
-        return Vec::new();
-    };
-    value["addresses"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(128)
-        .filter_map(|address| {
-            let ip = value_text(&address["ip"])?;
-            if !wildcard(host) && !normalize_host(host).eq_ignore_ascii_case(normalize_host(ip)) {
-                return None;
-            }
-            let family = value_text(&address["family"])?;
-            let scope = match address["scope"].as_str() {
-                Some("external") => "remoteAccess.address.scope.network",
-                Some("internal") => "remoteAccess.address.scope.internal",
-                _ => "remoteAccess.address.scope.loopback",
-            };
-            let url = codenomad_client::settings::info::listener_origin(value_text(
-                &address["remoteUrl"],
-            )?)?;
-            Some((format!("{} · {}", family.to_uppercase(), t(scope)), url))
-        })
-        .collect()
 }

@@ -603,10 +603,13 @@ impl Status {
                 .set_service_busy(self.service_flight.is_some());
             let (exec_changed, binary_changed) =
                 self.executable.poll(prefs, wake, self.value.as_ref());
-            let logs_changed = self.logs.poll(prefs, wake);
+            let logs_changed =
+                self.logs
+                    .poll_target(active_backend.as_ref(), prefs.opencode_binary(), wake);
             (busy_changed, exec_changed, binary_changed, logs_changed)
         } else {
-            (false, false, false, false)
+            let logs_changed = self.logs.poll_target(active_backend.as_ref(), None, wake);
+            (false, false, false, logs_changed)
         };
         let login_changed = self
             .login_start
@@ -1156,7 +1159,14 @@ pub(super) fn logs_action_view<S: 'static>(
     layers: &mut Vec<El>,
     access: fn(&mut S) -> &mut Status,
 ) -> El {
-    status.logs.action_view(prefs, shared, wake, layers, access)
+    let target_enabled = if status.is_local() {
+        prefs.opencode_binary_available()
+    } else {
+        status.remote_ready() && status.active_backend(prefs).is_some()
+    };
+    status
+        .logs
+        .action_view(prefs, target_enabled, shared, wake, layers, access)
 }
 
 #[cfg(test)]
