@@ -15,12 +15,12 @@ pub(super) fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
     }
     if a.backend_id.is_some() && a.server_id.is_none() {
         return match (&left.binding, &right.binding) {
-            (Some(ba), Some(bb)) => ba.base == bb.base,
+            (Some(ba), Some(bb)) => super::idle_markers::same_host_binding(ba, bb),
             _ => false,
         };
     }
     match (&left.binding, &right.binding) {
-        (Some(ba), Some(bb)) => ba.base == bb.base,
+        (Some(ba), Some(bb)) => super::idle_markers::same_host_binding(ba, bb),
         _ => true,
     }
 }
@@ -38,7 +38,7 @@ pub(super) fn matches_launcher(
                 .binding
                 .as_ref()
                 .zip(l.connection.as_ref())
-                .is_none_or(|(b, c)| b.base == c.base)
+                .is_none_or(|(b, c)| super::idle_markers::same_host_binding(b, c))
         } else {
             w.backend_id.is_some()
                 && w.server_id.is_none()
@@ -46,7 +46,7 @@ pub(super) fn matches_launcher(
                     .binding
                     .as_ref()
                     .zip(l.connection.as_ref())
-                    .is_some_and(|(b, c)| b.base == c.base)
+                    .is_some_and(|(b, c)| super::idle_markers::same_host_binding(b, c))
         }
     })
 }

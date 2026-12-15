@@ -82,13 +82,15 @@ impl EntityLocations {
         self.entries.get(id).cloned()
     }
 
-    pub(super) fn insert(&mut self, id: &str, loc: CachedLocation) {
+    pub(super) fn insert(&mut self, id: &str, loc: CachedLocation) -> Option<String> {
+        let mut evicted = None;
         if self.entries.contains_key(id) {
             self.order.retain(|k| k != id);
         } else {
             while self.entries.len() >= ENTITY_LOCATION_LIMIT {
                 if let Some(oldest) = self.order.pop_front() {
                     self.entries.remove(&oldest);
+                    evicted = Some(oldest);
                 } else {
                     break;
                 }
@@ -96,6 +98,7 @@ impl EntityLocations {
         }
         self.order.push_back(id.to_owned());
         self.entries.insert(id.to_owned(), loc);
+        evicted
     }
 
     fn remove(&mut self, id: &str) {
@@ -116,6 +119,7 @@ pub(super) struct LocationCaches {
     pty: EntityLocations,
     shell: EntityLocations,
     form: EntityLocations,
+    form_sessions: HashMap<String, String>,
 }
 
 impl LocationCaches {
@@ -124,6 +128,7 @@ impl LocationCaches {
         self.pty.clear();
         self.shell.clear();
         self.form.clear();
+        self.form_sessions.clear();
     }
 }
 
@@ -172,6 +177,12 @@ pub(super) struct Routes {
 }
 
 impl Routes {
+    pub(super) fn clear_held(&self) {
+        let mut held = self.held.lock().unwrap();
+        held.sessions.clear();
+        held.order.clear();
+    }
+
     pub(super) fn prune_closed_workspaces(&self, app: &App) {
         let store = app.inner.lock().unwrap();
         let live: HashSet<_> = store.workspaces.iter().map(|w| w.id).collect();
@@ -331,6 +342,18 @@ impl Routes {
             && terminal_session_change
         {
             caches.sessions.remove(sid);
+            let mut evicted = Vec::new();
+            caches.form_sessions.retain(|fid, owner| {
+                if owner == sid {
+                    evicted.push(fid.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            for fid in evicted {
+                caches.form.remove(&fid);
+            }
         }
         let mut from_session_cache = false;
         let resolved = located
@@ -371,8 +394,16 @@ impl Routes {
             if let Some(id) = form {
                 if matches!(kind, "form.cancelled" | "form.replied") {
                     caches.form.remove(id);
+                    caches.form_sessions.remove(id);
                 } else {
-                    caches.form.insert(id, loc.clone());
+                    if let Some(evicted) = caches.form.insert(id, loc.clone()) {
+                        caches.form_sessions.remove(&evicted);
+                    }
+                    if let Some(sid) = session {
+                        caches.form_sessions.insert(id.to_owned(), sid.to_owned());
+                    } else {
+                        caches.form_sessions.remove(id);
+                    }
                 }
             }
         }
@@ -384,13 +415,21 @@ impl Routes {
             Self::cache(&mut guard.1.sessions, session, loc, Instant::now());
         }
     }
-    pub(super) fn learn_form(&self, generation: u64, kind: &str, form: &str, loc: CachedLocation) {
+    pub(super) fn learn_form(&self, generation: u64, kind: &str, form: &str, session: Option<&str>, loc: CachedLocation) {
         let mut guard = self.locations.lock().unwrap();
         if guard.0 == generation {
             if matches!(kind, "form.cancelled" | "form.replied") {
                 guard.1.form.remove(form);
+                guard.1.form_sessions.remove(form);
             } else {
-                guard.1.form.insert(form, loc);
+                if let Some(evicted) = guard.1.form.insert(form, loc) {
+                    guard.1.form_sessions.remove(&evicted);
+                }
+                if let Some(sid) = session {
+                    guard.1.form_sessions.insert(form.to_owned(), sid.to_owned());
+                } else {
+                    guard.1.form_sessions.remove(form);
+                }
             }
         }
     }

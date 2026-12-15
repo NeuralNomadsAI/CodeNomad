@@ -2,6 +2,7 @@
 //! `types/session.ts:getIdleSinceForStatusTransition`, `stores/session-status.ts`, and
 //! `stores/session-state.ts:markViewedSessionIdleSeen`.
 mod api;
+mod authority;
 mod hints;
 mod hydration;
 mod poll;
@@ -18,6 +19,7 @@ pub(crate) use api::{
 };
 #[cfg(test)]
 pub(crate) use api::{fixture_confirm_session_absent, fixture_session_marker};
+pub(super) use authority::{flush_before_close, same_host_binding, same_server_attachment};
 pub(super) use poll::{poll, refresh_idle_presentation, share_pending};
 
 use codenomad_client::{Receiver, Sender};
@@ -143,6 +145,7 @@ pub(in crate::workspace::state) struct TabScope<'a> {
 
 struct OwnedDirectoriesFetch {
     workspace_id: String,
+    backend: Option<crate::backend::Backend>,
     generation: u64,
     reply: Receiver<Option<HashSet<(bool, String)>>>,
     _cancel: Sender<()>,
@@ -165,6 +168,7 @@ enum ActiveHydrationReply {
 
 struct ActiveHydration {
     workspace_id: String,
+    backend: Option<crate::backend::Backend>,
     generation: u64,
     started_at: u64,
     reply: Receiver<ActiveHydrationReply>,
@@ -173,6 +177,7 @@ struct ActiveHydration {
 
 struct PendingHydration {
     workspace_id: String,
+    backend: Option<crate::backend::Backend>,
     generation: u64,
     started_at: u64,
     reply: Receiver<crate::agent_api::FormsSnapshot>,

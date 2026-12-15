@@ -251,7 +251,13 @@ pub(crate) fn viewed_session(s: &State) -> Option<&str> {
 pub(crate) fn publish_icon_status(s: &mut State) {
     let status = settings::icon_session_status(s).then(|| {
         s.workspace.as_ref().map_or_else(Default::default, |ui| {
-            super::Tracker::icon_status(ui.entries.iter().map(|entry| &entry.idle_markers))
+            super::Tracker::icon_status_by_scope(ui.entries.iter().map(|entry| {
+                (
+                    super::authority::attested_server(entry),
+                    entry.key_str(),
+                    &entry.idle_markers,
+                )
+            }))
         })
     });
     s.notifications.set_session_status(status);

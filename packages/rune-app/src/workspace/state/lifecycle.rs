@@ -548,6 +548,15 @@ pub fn opened(s: &mut State, project: &Project) {
     let item = &mut ui.entries[ui.active];
     if matches!(&item.saved, Tab::Workspace(w) if same_folder(&w.folder, &project.path) && w.backend_id == backend_id && (backend_id.is_none() || w.server_id == l.server_id))
     {
+        if !super::idle_markers::same_server_attachment(
+            item.binding.as_ref(),
+            l.connection.as_ref(),
+            item.project.as_ref().map(|p| p.id.as_str()),
+            &project.id,
+        ) {
+            item.idle_markers.clear();
+            item.invalidate_owned_directories();
+        }
         if let Tab::Workspace(w) = &mut item.saved {
             w.workspace_id = Some(project.id.clone());
             w.temporary = project.temporary;
@@ -638,6 +647,7 @@ pub(crate) fn clear_failed_background_restore(s: &mut State) {
             return None;
         }
         item.background_only = false;
+        item.idle_markers.clear();
         let project = item.project.take();
         let binding = item.binding.take();
         binding.zip(project)
