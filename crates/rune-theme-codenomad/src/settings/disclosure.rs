@@ -2,10 +2,12 @@ use super::{memory_badge, server_action_icon_button, setting_label_style};
 use crate::{
     Space, TextRole,
     chip::{Chip, ChipTone},
+    kit,
     layout::{self, Layout},
     tokens,
 };
 use rune::{El, col, el, row, text};
+use rune_kit::{Collapsible, ControlSize};
 
 /// Compact muted pill tag for profile badges (`Ouvert`, `Suivant`).
 pub fn profile_tag(label: &str, accent: bool) -> El {
@@ -30,34 +32,40 @@ pub fn disclosure_with_badges<S: 'static>(
     body: El,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let label_group = summary(visible_label, open);
-    let mut trigger_inner = row()
-        .shrink()
-        .min_w(0.0)
-        .flex_wrap()
-        .center_y()
-        .separate(Space::Sm)
-        .a11y_hidden()
-        .child(label_group);
-    if !badges.is_empty() {
-        let mut badge_group = row()
-            .shrink()
-            .min_w(0.0)
-            .flex_wrap()
-            .center_y()
-            .separate(Space::Xs);
-        for &(badge_label, warning) in badges {
-            badge_group = badge_group.child(memory_badge(badge_label, warning));
-        }
-        trigger_inner = trigger_inner.child(badge_group);
-    }
-    disclosure_group(
-        a11y_label,
+    let owned_label = visible_label.to_owned();
+    let owned_badges: Vec<(String, bool)> = badges
+        .iter()
+        .map(|&(label, warning)| (label.to_owned(), warning))
+        .collect();
+    collapsible_with(
+        visible_label,
+        Some(a11y_label),
+        None,
         open,
-        trigger_inner,
         body,
         toggle,
-        |header, trigger| header.child(trigger),
+        move || {
+            let mut title = row()
+                .shrink()
+                .min_w(0.0)
+                .flex_wrap()
+                .center_y()
+                .separate(Space::Sm)
+                .child(summary_label(&owned_label));
+            if !owned_badges.is_empty() {
+                let mut badge_group = row()
+                    .shrink()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .center_y()
+                    .separate(Space::Xs);
+                for (badge_label, warning) in &owned_badges {
+                    badge_group = badge_group.child(memory_badge(badge_label, *warning));
+                }
+                title = title.child(badge_group);
+            }
+            title
+        },
     )
 }
 
@@ -147,6 +155,35 @@ pub fn disclosure_with_meta<S: 'static>(
     body: El,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
+    let trigger_label = count.map(|count| format!("{label} {count}"));
+    if info.is_none() {
+        let owned_label = label.to_owned();
+        let owned_count = count.map(str::to_owned);
+        return collapsible_with(
+            label,
+            trigger_label.as_deref(),
+            trailing,
+            open,
+            body,
+            toggle,
+            move || {
+                let mut inner = row()
+                    .shrink()
+                    .min_w(0.0)
+                    .center_y()
+                    .separate(Space::Xs)
+                    .child(summary_label(&owned_label));
+                if let Some(count) = owned_count {
+                    inner = inner.child(
+                        text(count)
+                            .text_role(TextRole::Small)
+                            .color(tokens(layout::dark()).color("text-muted")),
+                    );
+                }
+                inner
+            },
+        );
+    }
     let mut trigger_inner = summary(label, open).a11y_hidden();
     if let Some(count) = count {
         trigger_inner = trigger_inner.child(
@@ -155,7 +192,6 @@ pub fn disclosure_with_meta<S: 'static>(
                 .color(tokens(layout::dark()).color("text-muted")),
         );
     }
-    let trigger_label = count.map(|count| format!("{label} {count}"));
     disclosure_group(
         trigger_label.as_deref().unwrap_or(label),
         open,
@@ -180,6 +216,51 @@ pub fn disclosure_with_meta<S: 'static>(
     )
 }
 
+fn summary_label(label: &str) -> El {
+    let t = tokens(layout::dark());
+    text(label)
+        .text_role(TextRole::Label)
+        .color(t.color("text-secondary"))
+        .shrink()
+        .wrap()
+}
+
+fn collapsible_with<S: 'static>(
+    visible_label: &str,
+    a11y_label: Option<&str>,
+    trailing: Option<El>,
+    open: bool,
+    body: El,
+    toggle: impl Fn(&mut S) + 'static,
+    title: impl FnOnce() -> El + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = &*kit(dark);
+    let mut c = Collapsible::new(visible_label, open)
+        .control_size(ControlSize::Regular)
+        .arrow_start()
+        .arrow_always()
+        .arrow_size(13.0)
+        .grow_header()
+        .title_with(move |_, _| title())
+        .child(
+            col()
+                .full_width()
+                .min_w(0.0)
+                .pt(t.space(Space::Sm).px())
+                .child(body),
+        )
+        .on_toggle(toggle);
+    if let Some(label) = a11y_label {
+        c = c.a11y_label(label);
+    }
+    if let Some(trailing) = trailing {
+        c = c.trailing(trailing);
+    }
+    c.build(k)
+}
+
 fn summary(label: &str, open: bool) -> El {
     let t = tokens(layout::dark());
     let arrow = crate::disclosure::chevron_rtl(open, 13.0).color(t.color("text-muted"));
@@ -189,17 +270,11 @@ fn summary(label: &str, open: bool) -> El {
         .center_y()
         .separate(Space::Xs)
         .child(el().size(16.0, 16.0).center().child(arrow))
-        .child(
-            text(label)
-                .text_role(TextRole::Label)
-                .color(t.color("text-secondary"))
-                .shrink()
-                .wrap(),
-        )
+        .child(summary_label(label))
 }
 
-// Collapsible has a fixed-height header. Keep wrapping summaries and
-// independently focusable actions beside the native disclosure trigger.
+// Keep inline info controls adjacent to the trigger title rather than right-aligned
+// in Collapsible::trailing.
 fn disclosure_group<S: 'static>(
     label: &str,
     open: bool,
