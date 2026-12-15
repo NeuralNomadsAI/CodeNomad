@@ -395,51 +395,53 @@ impl ServerAdmin {
         }
         let busy = self.flight.is_some() || matches!(self.notice, Some(AdminNotice::Restarting));
         let mut rows = col().full_width().separate(Space::Sm);
-        if let Some(version) = meta["serverVersion"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-        {
-            rows = rows.child(chrome::info_row(
-                t("settings.info.version.server"),
-                version,
-                false,
-            ));
-        }
-        if let Some(host) = meta["system"]["hostname"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-        {
-            rows = rows.child(chrome::info_row(
-                t("settings.info.server.hostname"),
-                host,
-                false,
-            ));
-        }
-        if let Some(os) = meta["system"]["name"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-        {
-            rows = rows.child(chrome::info_row(t("settings.info.server.os"), os, false));
-        }
-        if let Some(arch) = meta["system"]["arch"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-        {
-            rows = rows.child(chrome::info_row(
-                t("settings.info.server.arch"),
-                arch,
-                false,
-            ));
-        }
-        if let Some(root) = meta["workspaceRoot"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-        {
-            rows = rows.child(chrome::info_row(
-                t("settings.info.server.root"),
-                root,
-                false,
-            ));
+        if !self.is_local() {
+            if let Some(version) = meta["serverVersion"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                rows = rows.child(chrome::info_row(
+                    t("settings.info.version.server"),
+                    version,
+                    false,
+                ));
+            }
+            if let Some(host) = meta["system"]["hostname"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                rows = rows.child(chrome::info_row(
+                    t("settings.info.server.hostname"),
+                    host,
+                    false,
+                ));
+            }
+            if let Some(os) = meta["system"]["name"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                rows = rows.child(chrome::info_row(t("settings.info.server.os"), os, false));
+            }
+            if let Some(arch) = meta["system"]["arch"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                rows = rows.child(chrome::info_row(
+                    t("settings.info.server.arch"),
+                    arch,
+                    false,
+                ));
+            }
+            if let Some(root) = meta["workspaceRoot"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                rows = rows.child(chrome::info_row(
+                    t("settings.info.server.root"),
+                    root,
+                    false,
+                ));
+            }
         }
         if let Some(notice) = &self.notice {
             let line = match notice {

@@ -2,7 +2,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{
-        LazyLock,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use super::{Context, DEFAULT_REPO, Feed, GITHUB_API_BASE, Outcome, current_server_target, desktop_managed_dir, run};
 use crate::Shared;
 
-static UPDATE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static UPDATE_LOCK: LazyLock<Arc<Mutex<()>>> = LazyLock::new(|| Arc::new(Mutex::new(())));
 static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn restart_requested() -> bool {
@@ -213,7 +213,7 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
             json!({ "error": "Server self-update is unavailable", "code": reason }),
         );
     }
-    let Ok(_guard) = UPDATE_LOCK.try_lock() else {
+    let Ok(guard) = UPDATE_LOCK.clone().try_lock_owned() else {
         return no_store_json(
             Status::CONFLICT,
             json!({ "error": "Server update is already in progress", "code": "update_in_progress" }),
@@ -234,8 +234,29 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
             );
         }
     };
-    match run(&ctx).await {
-        Ok(Outcome::UpToDate(version)) => no_store_json(
+    // Keep the owned lock and post-upgrade restart in a detached task so a client disconnect
+    // or relay timeout mid-swap cannot release UPDATE_LOCK early or skip the restart.
+    let result = tokio::spawn(async move {
+        let _guard = guard;
+        let outcome = run(&ctx).await;
+        match &outcome {
+            Ok(Outcome::Upgraded { from, to, tag }) => {
+                crate::host::log_file::info(
+                    "upgrade",
+                    &format!("Upgraded codenomad-rs {from} -> {to} ({tag}); restarting"),
+                );
+                schedule_restart(shutdown);
+            }
+            Err(err) => {
+                crate::host::log_file::error("upgrade", &format!("Server update failed: {err}"));
+            }
+            Ok(Outcome::UpToDate(_) | Outcome::Available { .. }) => {}
+        }
+        outcome
+    })
+    .await;
+    match result {
+        Ok(Ok(Outcome::UpToDate(version))) => no_store_json(
             Status::OK,
             json!({
                 "outcome": "up_to_date",
@@ -243,24 +264,17 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
                 "restarting": false,
             }),
         ),
-        Ok(Outcome::Upgraded { from, to, tag }) => {
-            crate::host::log_file::info(
-                "upgrade",
-                &format!("Upgraded codenomad-rs {from} -> {to} ({tag}); restarting"),
-            );
-            schedule_restart(shutdown);
-            no_store_json(
-                Status::OK,
-                json!({
-                    "outcome": "upgraded",
-                    "from": from,
-                    "to": to,
-                    "tag": tag,
-                    "restarting": true,
-                }),
-            )
-        }
-        Ok(Outcome::Available { current, next, tag }) => no_store_json(
+        Ok(Ok(Outcome::Upgraded { from, to, tag })) => no_store_json(
+            Status::OK,
+            json!({
+                "outcome": "upgraded",
+                "from": from,
+                "to": to,
+                "tag": tag,
+                "restarting": true,
+            }),
+        ),
+        Ok(Ok(Outcome::Available { current, next, tag })) => no_store_json(
             Status::OK,
             json!({
                 "outcome": "available",
@@ -270,13 +284,10 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
                 "restarting": false,
             }),
         ),
-        Err(err) => {
-            crate::host::log_file::error("upgrade", &format!("Server update failed: {err}"));
-            no_store_json(
-                Status::BAD_GATEWAY,
-                json!({ "error": "Failed to install server update", "code": "update_failed" }),
-            )
-        }
+        Ok(Err(_)) | Err(_) => no_store_json(
+            Status::BAD_GATEWAY,
+            json!({ "error": "Failed to install server update", "code": "update_failed" }),
+        ),
     }
 }
 

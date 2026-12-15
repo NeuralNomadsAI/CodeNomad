@@ -142,7 +142,9 @@ pub(super) fn view<S: 'static>(
                 if let Some(active) = state.pairing.as_ref()
                     && prefs.can_retry()
                     && state.owner.as_ref()
-                        == prefs.backend.as_ref().map(|backend| &backend.client_id)
+                        == state
+                            .active_backend(&prefs)
+                            .map(|backend| &backend.client_id)
                     && !active.pairing.remaining().is_zero()
                 {
                     let url = active.pairing.url.clone();
@@ -292,8 +294,8 @@ mod tests {
             Some(1_795_955_696_000)
         );
         // Multi-byte UTF-8 at byte index 18 or anywhere must return None, never panic.
-        assert_eq!(parse_rfc3339_millis("2026-11-29T12:34:5éZ"), None);
-        assert_eq!(parse_rfc3339_millis("éééééééééééééééééééé"), None);
-        assert_eq!(parse_rfc3339_millis("2026-11-29T12:34:56.1éZ"), None);
+        assert_eq!(parse_rfc3339_millis("2026-11-29T12:34:5├®Z"), None);
+        assert_eq!(parse_rfc3339_millis("├®├®├®├®├®├®├®├®├®├®├®├®├®├®├®├®├®├®├®├®"), None);
+        assert_eq!(parse_rfc3339_millis("2026-11-29T12:34:56.1├®Z"), None);
     }
 }
