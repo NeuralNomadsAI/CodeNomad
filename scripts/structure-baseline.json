@@ -62,7 +62,7 @@
     "packages/opencode-plugins/src/missions-v3/continuity.test.ts": 2435,
     "packages/opencode-plugins/src/missions-v3/coordination.test.ts": 2017,
     "packages/opencode-plugins/src/missions-v3/migrate.test.ts": 1576,
-    "packages/opencode-plugins/src/missions-v3/migrate.ts": 1054,
+    "packages/opencode-plugins/src/missions-v3/migrate.ts": 868,
     "packages/opencode-plugins/src/missions-v3/opening-control.test.ts": 5414,
     "packages/opencode-plugins/src/missions-v3/runtime-lifecycle.test.ts": 2168,
     "packages/opencode-plugins/src/missions-v3/runtime-schedule.ts": 849,
