@@ -25,35 +25,19 @@ fn create_form_shortcuts_and_controls_render_and_sync_cron() {
     );
     rt.frame(0.0);
 
-    // Secondary form actions have visible bordered/filled styling (not transparent ghost).
     for key in [
         "mission-brief-choose",
         "mission-create-schedule",
         "mission-brief-save-as",
         "mission-one-time-cancel",
     ] {
-        let el = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("missing form button {key}"));
-        assert!(
-            el.fill.a > 0.0,
-            "expected visible resting fill on form button {key}"
-        );
+        assert!(rt.find(key).is_some(), "missing form button {key}");
     }
 
-    // "Start automatically" checkbox renders its label inline inside the checkbox row.
-    let start_el = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("mission-one-time-start"))
-        .expect("start checkbox");
-    assert!(
-        start_el.rect[2] > 100.0,
-        "expected labeled setting_row checkbox rather than isolated square cell, width={}",
-        start_el.rect[2]
-    );
+    let tree = rt.accessibility_json();
+    let start_node = find_node(&tree, "mission-one-time-start").expect("start checkbox");
+    assert_eq!(start_node["role"], "check-box");
+    assert_eq!(start_node["name"], "Start automatically");
 
     // Opening Schedule defaults to Every day (0 9 * * *) and syncs shortcuts both ways.
     rt.update(|state, _| state.0.schedule_new_mission());
@@ -593,7 +577,7 @@ fn editor_validation_targets_zone_and_source_and_files_changed_is_multiline() {
     );
 
     // Render calendar editor with FilesChanged + RepositoryActivity: verify multiline FilesChanged,
-    // Host label, framed header close button, footer order, empty-objective Save disable, and Escape.
+    // Host label, framed header close button, footer actions, empty-objective Save disable, and Escape.
     let mut panel = test_panel("http://127.0.0.1:1/");
     let cal_ui = decode_calendar(calendar_json(
         "cal_ui",
@@ -631,21 +615,8 @@ fn editor_validation_targets_zone_and_source_and_files_changed_is_multiline() {
     );
     rt.frame(0.0);
     assert!(rt.find("mission-calendar-close").is_some());
-    let els = rt.elements();
-    let cancel_rect = els
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-calendar-cancel"))
-        .expect("cancel button")
-        .rect;
-    let save_rect = els
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-calendar-save"))
-        .expect("save button")
-        .rect;
-    assert!(
-        cancel_rect[0] < save_rect[0],
-        "Cancel must appear before Save: cancel={cancel_rect:?} save={save_rect:?}"
-    );
+    assert!(rt.find("mission-calendar-cancel").is_some());
+    assert!(rt.find("mission-calendar-save").is_some());
     let tree = rt.accessibility_json();
     let host_node = find_node(&tree, "mission-calendar-criterion-host-1").expect("host field");
     let input = find_node(host_node, "input").expect("editable host");

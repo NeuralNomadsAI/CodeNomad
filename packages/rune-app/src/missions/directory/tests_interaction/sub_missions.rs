@@ -1,5 +1,5 @@
 use super::super::{
-    tests::{page, panel, summary},
+    tests::{find_key, page, panel, summary},
     *,
 };
 
@@ -81,8 +81,6 @@ fn recursive_mission_tree_orders_children_safely_with_cycles_and_zero_task_paren
         vec![("r1", 0), ("c1", 1), ("g1", 2), ("c2", 1)]
     );
 
-    // UI rendering: a parent with task_count == Some(0) and sub-Missions still has a chevron
-    // that expands and indents its child sub-Mission row.
     let mut state = panel();
     state.fixture_seed_summaries(
         "project",
@@ -113,22 +111,13 @@ fn recursive_mission_tree_orders_children_safely_with_cycles_and_zero_task_paren
     rt.pointer_up(ex, ey);
     rt.frame(0.02);
     assert!(rt.find("mission-row-c1").is_some());
-    let root_btn = rt
-        .elements()
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-row-r1"))
-        .unwrap()
-        .rect;
-    let child_btn = rt
-        .elements()
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-row-c1"))
-        .unwrap()
-        .rect;
-    assert!(
-        child_btn[0] > root_btn[0] + 10.0,
-        "child sub-Mission row must be indented past parent: root={root_btn:?} child={child_btn:?}"
-    );
+    let tree = rt.accessibility_json();
+    let root_node = find_key(&tree, "mission-row-r1").expect("root mission tree-item");
+    let child_node = find_key(&tree, "mission-row-c1").expect("child mission tree-item");
+    assert_eq!(root_node["role"], "tree-item");
+    assert_eq!(root_node["level"], 1);
+    assert_eq!(child_node["role"], "tree-item");
+    assert_eq!(child_node["level"], 2);
 }
 
 #[test]
@@ -540,16 +529,6 @@ fn parent_breadcrumb_guards_self_parent_handles_off_page_and_filter_chevron_matc
     );
     rt_filter.frame(0.0);
     assert!(rt_filter.find("mission-row-c1").is_some());
-    fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_key(child, key))
-        }
-    }
     let tree = rt_filter.accessibility_json();
     let expander = find_key(&tree, "mission-row-expand-r1").expect("parent expander button");
     assert!(

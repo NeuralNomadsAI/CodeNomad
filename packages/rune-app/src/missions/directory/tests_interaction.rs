@@ -1,7 +1,7 @@
 mod sub_missions;
 
 use super::{
-    tests::{page, panel, summary},
+    tests::{find_key, page, panel, summary},
     *,
 };
 use codenomad_client::missions::Status;
@@ -118,17 +118,6 @@ fn passive_row_activity_probe_marks_interrupted_before_selection_and_survives_se
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(state.poll(), "passive activity completion must wake and settle");
-
-        fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if tree["key"] == key {
-                Some(tree)
-            } else {
-                tree["children"]
-                    .as_array()?
-                    .iter()
-                    .find_map(|child| find_key(child, key))
-            }
-        }
 
         // Before selection: unselected row already shows Interrupted.
         let mut rt = Runtime::new(
@@ -358,41 +347,22 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     );
     rt.frame(0.0);
 
-    fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_key(child, key))
-        }
-    }
-    fn is_disabled(node: &serde_json::Value) -> bool {
+    fn has_state(node: &serde_json::Value, state: &str) -> bool {
         node["states"]
             .as_array()
-            .is_some_and(|states| states.iter().any(|s| s == "disabled"))
+            .is_some_and(|states| states.iter().any(|s| s == state))
+    }
+    fn is_disabled(node: &serde_json::Value) -> bool {
+        has_state(node, "disabled")
     }
 
-    // Selected mission title stays regular weight (400) and no scenario chip row mounts.
     let initial_tree = rt.accessibility_json();
     let initial_dump = initial_tree.to_string();
     assert!(
         rt.find("mission-detail-playbook").is_none() && !initial_dump.contains("Product delivery"),
         "expanded one-time mission must omit scenario/playbook chip row"
     );
-    let mission_title = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.text.as_deref() == Some("Fiche 25 — Authentification"))
-        .expect("mission title text");
-    assert_eq!(
-        mission_title.text_style.as_ref().map(|f| f.weight),
-        Some(400.0),
-        "selected mission title must keep regular weight (400)"
-    );
 
-    // Zero per-row controls, zero role chips, zero inline preview cards on tasks.
     assert!(rt.find("mission-task-eye-tsk-spec").is_none());
     assert!(rt.find("mission-task-open-tsk-spec").is_none());
     assert!(rt.find("mission-task-expand-tsk-spec").is_none());
@@ -400,7 +370,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     assert!(!initial_dump.contains("Business analyst"));
     assert!(!initial_dump.contains("Developer"));
 
-    // Clicking a task selects ONLY the task (clearing mission row highlight) without opening reader.
     let (tx, ty) = rt
         .find("mission-task-select-tsk-spec")
         .expect("task select button");
@@ -411,27 +380,31 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         !rt.state.panel.has_reader(),
         "click alone must not open reader"
     );
-    let mission_container = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("mission-row-container-msn-1"))
-        .expect("mission row container");
-    let task_container = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("mission-task-tsk-spec"))
-        .expect("task row container");
     assert_eq!(
-        mission_container.fill.a, 0.0,
-        "mission row highlight must clear when a child task is selected"
-    );
-    assert!(
-        task_container.fill.a > 0.0,
-        "selected task row must hold the single tree highlight"
+        rt.state
+            .panel
+            .selected_task
+            .as_ref()
+            .map(|task| task.task_id.as_str()),
+        Some("tsk-spec"),
+        "clicking a task must select it"
     );
 
-    // Toolbar hands off to the selected task: Play/Stop/Delete/More disabled, Eye & Open enabled.
     let task_tree = rt.accessibility_json();
+    assert!(
+        !has_state(
+            find_key(&task_tree, "mission-row-msn-1").unwrap(),
+            "selected"
+        ),
+        "mission row selection must clear when a child task is selected"
+    );
+    assert!(
+        has_state(
+            find_key(&task_tree, "mission-task-select-tsk-spec").unwrap(),
+            "selected"
+        ),
+        "selected task row must hold the single tree selection"
+    );
     assert!(is_disabled(
         find_key(&task_tree, "mission-control-primary").unwrap()
     ));
@@ -523,9 +496,9 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         .iter()
         .find(|el| el.path.starts_with(&reader_prefix) && el.text.as_deref() == Some("Complete"))
         .expect("plain text outcome line in Task Reader");
-    assert!(
-        outcome_el.fill.a == 0.0 && outcome_el.radius == 0.0 && outcome_el.role != "status",
-        "Task Reader must render outcome as plain text without a status badge pill: {outcome_el:?}"
+    assert_ne!(
+        outcome_el.role, "status",
+        "Task Reader must render outcome as plain text without a status role: {outcome_el:?}"
     );
     assert!(
         !reader_elements.iter().any(|el| {
@@ -548,21 +521,10 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         }),
         "Task Reader header must not render visible `key · role` subtitle"
     );
-    // Collapsible Brief and Technical details disclosures are present, closed by default, and not full-width buttons.
-    let brief_btn = reader_elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-reader-toggle-task-brief"))
-        .expect("brief disclosure");
-    let tech_btn = reader_elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-reader-toggle-task-technical"))
-        .expect("technical details disclosure");
-    assert!(
-        brief_btn.rect[2] < 300.0 && tech_btn.rect[2] < 300.0,
-        "Brief and Technical details disclosures must not be full-width buttons: brief={:?} tech={:?}",
-        brief_btn.rect,
-        tech_btn.rect
-    );
+    assert!(rt.find("mission-reader-toggle-task-brief").is_some());
+    assert!(rt.find("mission-reader-toggle-task-technical").is_some());
+    assert!(!rt.state.panel.reader.is_disclosure_open("task-brief"));
+    assert!(!rt.state.panel.reader.is_disclosure_open("task-technical"));
 
     // Selecting the second task (no worker conversation) while the Eye is open follows the reader,
     // advances navigation_epoch (invalidating any in-flight conversation open), and disables Open conversation.

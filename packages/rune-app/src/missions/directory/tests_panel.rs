@@ -1,5 +1,5 @@
 use super::{
-    tests::{page, panel, summary},
+    tests::{find_key, page, panel, summary},
     *,
 };
 use crate::missions::observation::RowActivity;
@@ -312,15 +312,8 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     rt.pointer_up(x, y);
     rt.frame(0.02);
     assert_eq!(rt.state.0.selected.as_deref(), Some("a"));
-    fn row(tree: &serde_json::Value) -> Option<&serde_json::Value> {
-        if tree["key"] == "mission-row-a" {
-            Some(tree)
-        } else {
-            tree["children"].as_array()?.iter().find_map(row)
-        }
-    }
     let tree = rt.accessibility_json();
-    let row = row(&tree).unwrap();
+    let row = find_key(&tree, "mission-row-a").unwrap();
     assert_eq!(row["name"], "Alpha");
     assert_eq!(row["description"], "In progress");
     let tree = tree.to_string();
@@ -334,16 +327,6 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     rt.state.0.lanes[Kind::Summaries as usize].active = Some((1, cancel));
     rt.frame(0.04);
     assert!(rt.state.0.busy(Kind::Summaries));
-    fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_key(child, key))
-        }
-    }
     let busy_tree = rt.accessibility_json();
     let refresh_node = find_key(&busy_tree, "missions-refresh").expect("missions-refresh node");
     assert!(
@@ -561,27 +544,16 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     rt.pointer_down(sx, sy);
     rt.pointer_up(sx, sy);
     rt.frame(0.02);
-    fn find_key_tree<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_key_tree(child, key))
-        }
-    }
     fn is_disabled(node: &serde_json::Value) -> bool {
         node["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|s| s == "disabled"))
     }
     let selected_tree = rt.accessibility_json();
-    let primary_node =
-        find_key_tree(&selected_tree, "mission-control-primary").expect("primary button");
+    let primary_node = find_key(&selected_tree, "mission-control-primary").expect("primary button");
     assert_eq!(primary_node["name"], "Scheduling · Pause");
     assert!(!is_disabled(primary_node));
-    let stop_node = find_key_tree(&selected_tree, "mission-control-stop").expect("stop button");
+    let stop_node = find_key(&selected_tree, "mission-control-stop").expect("stop button");
     assert_eq!(stop_node["name"], "Stop scheduling permanently");
     assert!(!is_disabled(stop_node));
 
@@ -599,10 +571,10 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     rt.pointer_up(mx, my);
     rt.frame(0.02);
     let menu_tree = rt.accessibility_json();
-    assert!(find_key_tree(&menu_tree, "mission-toolbar-more-menu").is_some());
-    assert!(find_key_tree(&menu_tree, "mission-menu-request").is_none());
-    assert!(find_key_tree(&menu_tree, "mission-menu-interrupt").is_some());
-    assert!(find_key_tree(&menu_tree, "mission-menu-edit").is_some());
+    assert!(find_key(&menu_tree, "mission-toolbar-more-menu").is_some());
+    assert!(find_key(&menu_tree, "mission-menu-request").is_none());
+    assert!(find_key(&menu_tree, "mission-menu-interrupt").is_some());
+    assert!(find_key(&menu_tree, "mission-menu-edit").is_some());
 
     // Escape dismisses the modal overflow menu and restores row accessibility.
     rt.key(rune::Key::Escape.into());
@@ -614,10 +586,10 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     rt.frame(0.02);
     let edit_tree = rt.accessibility_json();
     assert!(is_disabled(
-        find_key_tree(&edit_tree, "mission-control-primary").unwrap()
+        find_key(&edit_tree, "mission-control-primary").unwrap()
     ));
     assert!(is_disabled(
-        find_key_tree(&edit_tree, "missions-create").unwrap()
+        find_key(&edit_tree, "missions-create").unwrap()
     ));
     rt.update(|s, _| s.0.select("m-paused"));
     assert!(rt.state.0.calendars.editor.is_none());
@@ -626,20 +598,10 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     rt.update(|s, _| s.0.calendars.failed = true);
     rt.frame(0.02);
     let failed_tree = rt.accessibility_json();
-    assert!(find_key_tree(&failed_tree, "mission-inventory-retry").is_some());
+    assert!(find_key(&failed_tree, "mission-inventory-retry").is_some());
     rt.update(|s, _| s.0.calendars.failed = false);
     rt.frame(0.02);
 
-    fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_key(child, key))
-        }
-    }
     let tree = rt.accessibility_json();
     let sched_desc = find_key(&tree, "mission-row-m-sched").unwrap()["description"]
         .as_str()
@@ -712,17 +674,6 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     struct Harness {
         panel: Panel,
         fallback: TextEdit,
-    }
-
-    fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_key(child, key))
-        }
     }
 
     fn is_disabled(node: &serde_json::Value) -> bool {
@@ -1220,25 +1171,15 @@ fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
     rt.update(|s, _| s.0.briefs.mode = Some(BriefMode::Choose(BriefEditor::Create)));
     rt.frame(0.02);
     assert!(rt.state.0.inline_form_open());
-    fn find_node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if tree["key"] == key {
-            Some(tree)
-        } else {
-            tree["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_node(child, key))
-        }
-    }
     let tree = rt.accessibility_json();
-    let create_node = find_node(&tree, "missions-create").expect("create button");
+    let create_node = find_key(&tree, "missions-create").expect("create button");
     assert!(
         create_node["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|st| st == "disabled")),
         "briefs open must lock Create button: {create_node}"
     );
-    let briefs_node = find_node(&tree, "mission-brief-editor").expect("briefs card");
+    let briefs_node = find_key(&tree, "mission-brief-editor").expect("briefs card");
     assert_eq!(briefs_node["role"], "region");
     assert!(rt.find("mission-brief-cancel").is_some());
     let (cx, cy) = rt.find("mission-brief-cancel").unwrap();
