@@ -384,3 +384,102 @@ fn session_switch_a_b_a_drops_lookup_and_clears_stale_jump_and_resize_anchor() {
     assert!(reading.lookup.is_none());
     assert!(reading.resize_anchor.is_none());
 }
+
+#[test]
+fn bottom_clamped_user_jump_blocks_only_while_in_flight_and_keeps_cursor_for_chaining() {
+    use super::{Jump, Passage, jump_user, keep_passage};
+    use crate::chat::reader::{self, Reader};
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    s.messages = vec![row("u1"), row("u2"), row("u3")];
+    let (mut reader, _lane) = Reader::open();
+    reader.install(false);
+    s.reader = Some(reader);
+    let mut tx = rune::Tx::default();
+
+    // Resident jump_user starts in flight and blocks keep_passage and preserve_anchor_in_place.
+    assert!(jump_user(&mut s, true, &mut tx));
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u3"));
+    assert!(s.transcript_display.reading().has_pending_user_jump());
+    {
+        let reading = s.transcript_display.reading_mut();
+        reading.passage = Some(Passage {
+            message: "u3".into(),
+            key: "fragment-u3:0".into(),
+            offset: 0.0,
+            mode: None,
+        });
+        let mut obs = reading.scroll_state.get();
+        obs.ignore_manual_once = false;
+        reading.scroll_state.set(obs);
+    }
+    keep_passage(&s, &mut tx);
+    assert!(
+        !s.transcript_display
+            .reading()
+            .scroll_state
+            .get()
+            .ignore_manual_once,
+        "keep_passage must stay blocked while jump_user is in flight"
+    );
+    reader::preserve_anchor_in_place(&mut s);
+    assert!(
+        !s.reader.as_ref().unwrap().has_pending_scroll(),
+        "preserve_anchor_in_place must stay blocked while jump_user is in flight"
+    );
+
+    // First layout observation for top row u1 keeps bottom-clamped active_jump u3
+    // while consuming the in-flight state so keep_passage and preserve_anchor_in_place resume.
+    s.transcript_display
+        .reading_mut()
+        .record("u1", 100.0, [0.0, 88.0, 500.0, 80.0]);
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u3"));
+    assert!(!s.transcript_display.reading().has_pending_user_jump());
+
+    s.transcript_display.reading_mut().passage = Some(Passage {
+        message: "u1".into(),
+        key: "fragment-u1:0".into(),
+        offset: -12.0,
+        mode: None,
+    });
+    keep_passage(&s, &mut tx);
+    assert!(
+        s.transcript_display
+            .reading()
+            .scroll_state
+            .get()
+            .ignore_manual_once,
+        "keep_passage must work once bottom-clamped jump_user layout commits"
+    );
+    reader::preserve_anchor_in_place(&mut s);
+    assert!(
+        s.reader.as_ref().unwrap().has_pending_scroll(),
+        "preserve_anchor_in_place must work once bottom-clamped jump_user layout commits"
+    );
+
+    // Follow-up jump_user still chains from the logical cursor u3 -> u2, and scroll_seq
+    // advancement consumes the in-flight state without requiring a manual scroll.
+    assert!(jump_user(&mut s, true, &mut tx));
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u2"));
+    assert!(s.transcript_display.reading().has_pending_user_jump());
+    let mut obs = s.transcript_display.reading().scroll_state.get();
+    obs.seq += 1;
+    s.transcript_display.reading().scroll_state.set(obs);
+    assert_eq!(s.transcript_display.reading().active_jump(), Some("u2"));
+    assert!(!s.transcript_display.reading().has_pending_user_jump());
+
+    // Async outline lookup remains in flight until superseded by a manual scroll.
+    let (_send, recv) = codenomad_client::bounded(1);
+    let manual_seq = s.transcript_display.reading().manual_scroll_seq();
+    s.transcript_display.reading_mut().lookup = Some(Jump {
+        scope: s.input_scope.clone(),
+        position: Some("u2".into()),
+        manual_seq,
+        steps: vec![true],
+        result: recv,
+    });
+    assert!(s.transcript_display.reading().has_pending_user_jump());
+    s.transcript_display.reading().bump_manual_scroll();
+    assert!(!s.transcript_display.reading().has_pending_user_jump());
+}

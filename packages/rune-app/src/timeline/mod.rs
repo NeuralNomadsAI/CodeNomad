@@ -388,6 +388,16 @@ fn suspend_view(s: &mut State, keep_outline: bool) {
     }
 }
 
+pub(crate) fn go_offline(s: &mut State) {
+    let t = owner(s);
+    cancel_scan(t);
+    t.previews = Default::default();
+    t.online = false;
+    t.refresh = true;
+    cancel_jump(s);
+    search::invalidate(s);
+}
+
 pub(crate) fn observe(s: &mut State, event: &Event) {
     if matches!(event, Event::HistoryInvalidated | Event::SessionDeleted)
         && let Some(backend) = s.transcript_display.timeline.backend.clone()
@@ -445,6 +455,7 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
                 }
                 let reading = s.transcript_display.reading_mut();
                 reading.cancel_user_lookup();
+                reading.clear_jump_in_flight();
                 reading.discard_passage();
             }
         }
@@ -459,12 +470,7 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
         | Event::Reconnecting
         | Event::AuthenticationRequired(_)
         | Event::WorkspaceMissing => {
-            cancel_scan(t);
-            t.previews = Default::default();
-            t.online = false;
-            t.refresh = true;
-            cancel_jump(s);
-            search::invalidate(s);
+            go_offline(s);
         }
         Event::AgentHint(true) if detached => {
             t.refresh |= !t.online;

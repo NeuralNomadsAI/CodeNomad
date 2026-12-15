@@ -12,6 +12,7 @@ impl Reading {
             Bookmark::Latest => self.reset_to_latest(revision),
             Bookmark::Message { id, offset } => {
                 self.discard_passage();
+                self.jump_in_flight = None;
                 let prev_height = self
                     .top
                     .as_ref()
@@ -384,12 +385,14 @@ impl Reading {
                 }
             }
             self.resize_anchor = None;
+            self.jump_in_flight = None;
             self.top = Some((id.into(), rect[1] - top, rect[3]));
             self.top_manual_seq = self.scroll_state.get().manual_seq;
         }
     }
 
     pub(super) fn record(&mut self, id: &str, top: f32, [_, y, _, height]: [f32; 4]) {
+        self.jump_in_flight = None;
         if Self::hits_probe(top, [0.0, y, 0.0, height]) {
             self.top = Some((id.into(), y - top, height));
             self.top_manual_seq = self.scroll_state.get().manual_seq;

@@ -563,6 +563,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
     if crate::preview::is_showing_for_active_session(s)
         || s.paging
+        || s.reader
+            .as_ref()
+            .is_some_and(crate::chat::reader::Reader::defers_scroll)
         || s.transcript_display.timeline.has_pending_jump()
         || s.transcript_display.reading().has_pending_user_jump()
     {

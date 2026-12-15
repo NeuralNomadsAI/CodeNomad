@@ -352,6 +352,13 @@ fn latest(s: &mut State, tx: &mut Tx) {
     }
     chat::reader::latest(s, tx);
 }
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn on_pairing_lost(s: &mut State) {
+    timeline::go_offline(s);
+    chat::reader::cancel_page(s);
+    s.transcript_display.reading_mut().discard_passage();
+}
+
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     strings::with_locale(settings::app_locale(s), || poll_window(s, now, tx))
 }
@@ -462,9 +469,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let was_pairing_required = platform::pairing::required(s);
         changed |= platform::pairing::poll(s, tx);
         if !was_pairing_required && platform::pairing::required(s) {
-            timeline::cancel_jump(s);
-            timeline::search::invalidate(s);
-            s.transcript_display.reading_mut().discard_passage();
+            on_pairing_lost(s);
         }
     }
     changed |= launcher::poll(s, tx);

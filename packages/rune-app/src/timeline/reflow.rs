@@ -26,7 +26,7 @@ pub(super) fn on_rail_visibility_change(
 ) {
     if s.paging
         || owner(s).has_pending_jump()
-        || s.transcript_display.reading().active_jump().is_some()
+        || s.transcript_display.reading().has_pending_user_jump()
     {
         return;
     }
@@ -72,7 +72,7 @@ pub(super) fn defer_keep_passage(s: &mut State, tx: &mut rune::Tx) {
             .as_ref()
             .is_some_and(crate::chat::reader::Reader::defers_scroll)
         || s.transcript_display.reading().awaiting_wheel_replay()
-        || s.transcript_display.reading().active_jump().is_some()
+        || s.transcript_display.reading().has_pending_user_jump()
         || owner(s).has_pending_jump()
     {
         return;
@@ -107,7 +107,7 @@ pub(super) fn flush_deferred_keep_passage(
             .as_ref()
             .is_some_and(crate::chat::reader::Reader::defers_scroll)
         || s.transcript_display.reading().awaiting_wheel_replay()
-        || s.transcript_display.reading().active_jump().is_some();
+        || s.transcript_display.reading().has_pending_user_jump();
     let manual_moved = manual_seq
         .is_some_and(|seq| seq != s.transcript_display.reading().manual_scroll_seq())
         || s.transcript_display.reading().has_paging_key_at(tx.clock());

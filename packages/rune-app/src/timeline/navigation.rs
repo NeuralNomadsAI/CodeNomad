@@ -85,7 +85,9 @@ impl Navigation {
 
 pub(crate) fn cancel_jump(s: &mut State) {
     reader::Reader::keep_search_position(s);
-    s.transcript_display.reading_mut().cancel_user_lookup();
+    let reading = s.transcript_display.reading_mut();
+    reading.cancel_user_lookup();
+    reading.clear_jump_in_flight();
     if let Some(hit) = &mut s.transcript_display.search_highlight {
         hit.restore_pending = false;
     }

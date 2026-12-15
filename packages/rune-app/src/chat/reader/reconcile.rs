@@ -379,7 +379,7 @@ pub(crate) fn preserve_anchor_on_displacement(
 ) {
     if previous.is_empty()
         || s.transcript_display.timeline.has_pending_jump()
-        || s.transcript_display.reading().active_jump().is_some()
+        || s.transcript_display.reading().has_pending_user_jump()
         || s.reader
             .as_ref()
             .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())
@@ -421,7 +421,7 @@ pub(crate) fn preserve_anchor_on_inbox_change(
 ) {
     if s.history_detached
         || s.transcript_display.timeline.has_pending_jump()
-        || s.transcript_display.reading().active_jump().is_some()
+        || s.transcript_display.reading().has_pending_user_jump()
         || s.reader
             .as_ref()
             .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())
@@ -446,7 +446,7 @@ pub(crate) fn preserve_anchor_on_inbox_change(
 
 pub(crate) fn preserve_anchor_in_place(s: &mut State) {
     if s.transcript_display.timeline.has_pending_jump()
-        || s.transcript_display.reading().active_jump().is_some()
+        || s.transcript_display.reading().has_pending_user_jump()
         || s.reader
             .as_ref()
             .is_none_or(|reader| reader.is_resuming() || reader.has_pending_scroll())

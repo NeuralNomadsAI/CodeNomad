@@ -48,7 +48,7 @@ pub(crate) fn keep_passage(s: &State, tx: &mut Tx) {
             .as_ref()
             .is_some_and(crate::chat::reader::Reader::defers_scroll)
         || s.transcript_display.reading().awaiting_wheel_replay()
-        || s.transcript_display.reading().active_jump().is_some()
+        || s.transcript_display.reading().has_pending_user_jump()
         || s.transcript_display.reading().has_paging_key_at(tx.clock())
         || s.transcript_display.timeline.blocks_passage_reflow()
     {
@@ -222,6 +222,7 @@ fn reveal(s: &mut State, id: String, tx: &mut Tx) {
     reading.resize_anchor = None;
     reading.frame_restore = None;
     if resident {
+        reading.mark_jump_in_flight();
         reading.following = false;
         reading.top = Some((id.clone(), 0.0, 0.0));
         reading.top_manual_seq = reading.scroll_state.get().manual_seq;
@@ -232,6 +233,31 @@ fn reveal(s: &mut State, id: String, tx: &mut Tx) {
     } else if let Some(reader) = &mut s.reader {
         reader.resume_watching(Bookmark::Message { id, offset: 0.0 }, reading);
     }
+}
+
+pub(crate) fn jump_commit_probe(s: &State) -> Option<El> {
+    let reading = s.transcript_display.reading();
+    let cur = reading.scroll_state.get();
+    let flight = reading
+        .jump_in_flight
+        .filter(|flight| cur.seq == flight.scroll_seq && cur.manual_seq == flight.manual_seq)?;
+    let id = flight.id;
+    let scope = reading.scope();
+    Some(
+        rune_theme_codenomad::layout::layout_probe(format!("reading-jump-commit-{id}")).on_mount(
+            move |s: &mut State, tx| {
+                tx.live_only();
+                let reading = s.transcript_display.reading_mut();
+                if reading.same_scope(&scope)
+                    && reading
+                        .jump_in_flight
+                        .is_some_and(|current| current.id == id)
+                {
+                    reading.jump_in_flight = None;
+                }
+            },
+        ),
+    )
 }
 
 pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
