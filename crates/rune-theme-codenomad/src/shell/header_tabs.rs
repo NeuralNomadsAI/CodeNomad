@@ -308,18 +308,11 @@ pub fn panel_tabs_interactive_with_badges<S: 'static>(
             "tab-inactive-text"
         });
         let activate_click = activate.clone();
-        let activate_key = activate.clone();
         let tab_id = owned_ids[index].clone();
         let key = format!("right-panel-tab-{tab_id}");
         let press_key = key.clone();
         let click_tab_id = tab_id.clone();
-        let key_reorder = interaction
-            .as_ref()
-            .filter(|_| tab_count > 1)
-            .map(|ix| (ix.state_mut, ix.on_move.clone()));
-        let nav_ids = owned_ids.clone();
         let state_mut_click = interaction.as_ref().map(|ix| ix.state_mut);
-        let state_mut_esc = interaction.as_ref().map(|ix| ix.state_mut);
         let badge = badges
             .and_then(|list| list.get(index))
             .copied()
@@ -332,13 +325,9 @@ pub fn panel_tabs_interactive_with_badges<S: 'static>(
         };
         // Pass logical [top, end, bottom, start]; Rune's mirror_visual flips left/right in RTL.
         let mut tab = row()
-            .key(key)
-            .role("tab")
+            .key(key.clone())
             .label(a11y_label)
-            .focusable(true)
-            .focus_selected(active)
             .checked(active)
-            .position_in_set(index + 1, tab_count)
             .h(height)
             .px(pad_x)
             .gap(t.space(Space::Xs).px())
@@ -367,59 +356,6 @@ pub fn panel_tabs_interactive_with_badges<S: 'static>(
                 tx.focus(press_key.clone(), false);
                 tx.scroll_into_view_in(scroll_key, press_key.clone());
             })
-            .on_key(move |s, event, tx| {
-                match scroll::resolve_tab_key(
-                    &event,
-                    index,
-                    tab_count,
-                    rtl,
-                    key_reorder.is_some(),
-                    true,
-                ) {
-                    scroll::TabKeyAction::None => false,
-                    scroll::TabKeyAction::CancelDrag => {
-                        if state_mut_esc.is_some_and(|state_mut| (state_mut)(s).cancel_drag()) {
-                            tx.instant();
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    scroll::TabKeyAction::Consume => {
-                        if let Some((state_mut, _)) = &key_reorder {
-                            (state_mut)(s).cancel_drag();
-                        }
-                        true
-                    }
-                    scroll::TabKeyAction::Move {
-                        from,
-                        target,
-                        after,
-                    } => {
-                        if let Some((state_mut, on_move)) = &key_reorder {
-                            (state_mut)(s).cancel_drag();
-                            let moved_id = &nav_ids[from];
-                            on_move(s, moved_id, &nav_ids[target], after, tx);
-                            let target_key = format!("right-panel-tab-{moved_id}");
-                            tx.focus(target_key.clone(), true);
-                            tx.scroll_into_view_in(scroll_key, target_key);
-                        }
-                        true
-                    }
-                    scroll::TabKeyAction::Select {
-                        index: target,
-                        focus,
-                    } => {
-                        activate_key(s, target, tx);
-                        if focus {
-                            let target_key = format!("right-panel-tab-{}", nav_ids[target]);
-                            tx.focus(target_key.clone(), true);
-                            tx.scroll_into_view_in(scroll_key, target_key);
-                        }
-                        true
-                    }
-                }
-            })
             .child(text(label).font(label_font).color(ink).a11y_hidden());
         if let Some(badge) = badge {
             tab = tab.child(
@@ -439,35 +375,49 @@ pub fn panel_tabs_interactive_with_badges<S: 'static>(
                 .map_or(0.0, |p| p.offset_for(&tab_id, index));
             tab = scroll::apply_drag_transform(tab, dragging, offset_x);
             if ix.can_reorder && tab_count > 1 {
-                let state_mut = ix.state_mut;
-                let on_move = ix.on_move.clone();
                 let activate_drag = activate.clone();
-                let drag_focus_key = format!("right-panel-tab-{tab_id}");
-                let drag_id = tab_id;
-                let all_ids = owned_ids.clone();
-                tab = tab.on_drag(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
-                    match (state_mut)(s).handle_tab_drag(&drag_id, &all_ids, rtl, drag, tx) {
-                        scroll::TabDragOutcome::None => {}
-                        scroll::TabDragOutcome::Activate(_) => {
-                            activate_drag(s, index, tx);
-                            tx.focus(drag_focus_key.clone(), false);
-                            tx.scroll_into_view_in(scroll_key, drag_focus_key.clone());
-                        }
-                        scroll::TabDragOutcome::Reorder {
-                            from,
-                            target,
-                            after,
-                        } => {
-                            on_move(s, &from, &target, after, tx);
-                        }
-                    }
-                });
+                let on_drag = scroll::tab_drag_handler(
+                    ix.state_mut,
+                    tab_id,
+                    owned_ids.clone(),
+                    rtl,
+                    scroll_key,
+                    key,
+                    true,
+                    Rc::new(move |s: &mut S, _, tx| activate_drag(s, index, tx)),
+                    ix.on_move.clone(),
+                );
+                tab = tab.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
             }
         }
+        tab = rune_kit::headless::tab_strip::aria_tab(tab, index, tab_count, active, true);
         items.push(tab);
     }
 
-    let list = row().focus_group().items_end().children(items);
+    let can_reorder = interaction
+        .as_ref()
+        .is_some_and(|ix| ix.can_reorder && tab_count > 1);
+    let activate_key = activate;
+    let list = scroll::attach_tab_list_keys(
+        row().focus_group().items_end().children(items),
+        scroll::TabKeyConfig {
+            ids: owned_ids,
+            active_index: chosen.min(tab_count.saturating_sub(1)),
+            rtl,
+            scroll_key,
+            key_prefix: "right-panel-tab-",
+            close_prefix: None,
+            activate_enter_space: true,
+            state_mut: interaction.as_ref().map(|ix| ix.state_mut),
+            can_reorder,
+            can_select: None,
+            on_select: Rc::new(move |s, index, _, tx| activate_key(s, index, tx)),
+            on_move: interaction
+                .as_ref()
+                .filter(|ix| ix.can_reorder && tab_count > 1)
+                .map(|ix| ix.on_move.clone()),
+        },
+    );
     let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
     let scroller_height = height + scroll::scrollbar_lane(dark);
     let scroller = scroll::horizontal_scroller(
@@ -904,5 +854,159 @@ mod tests {
             narrow.frame(1.0 / 60.0);
         }
         assert!(narrow.state.strip.scroll_offset() > 40.0);
+    }
+
+    #[test]
+    fn panel_tabs_rtl_keyboard_reorder_escape_cancel_and_locked_reorder() {
+        struct TabApp {
+            order: Vec<(&'static str, &'static str)>,
+            chosen: usize,
+            rtl: bool,
+            can_reorder: bool,
+            strip: scroll::TabStripState,
+        }
+
+        fn view(app: &TabApp, _: &mut rune::Cx<TabApp>) -> El {
+            layout::with_appearance(true, || {
+                let ids: Vec<&str> = app.order.iter().map(|(id, _)| *id).collect();
+                let labels: Vec<&str> = app.order.iter().map(|(_, label)| *label).collect();
+                let tabs = panel_tabs_interactive(
+                    "Right panel",
+                    &labels,
+                    app.chosen,
+                    app.rtl,
+                    Some(PanelTabsInteraction {
+                        state: &app.strip,
+                        state_mut: |s: &mut TabApp| &mut s.strip,
+                        ids: &ids,
+                        can_reorder: app.can_reorder,
+                        on_move: Rc::new(|s: &mut TabApp, from, target, after, tx| {
+                            let Some(from_idx) = s.order.iter().position(|(id, _)| *id == from)
+                            else {
+                                return;
+                            };
+                            let item = s.order.remove(from_idx);
+                            let Some(target_idx) = s.order.iter().position(|(id, _)| *id == target)
+                            else {
+                                s.order.insert(from_idx, item);
+                                return;
+                            };
+                            let insert_at = if after { target_idx + 1 } else { target_idx };
+                            s.order.insert(insert_at, item);
+                            tx.instant();
+                        }),
+                    }),
+                    |s: &mut TabApp, i, _| s.chosen = i,
+                );
+                right_panel_header(false, true, false, tabs)
+            })
+        }
+
+        let mut rt = rune::Runtime::new(
+            TabApp {
+                order: vec![
+                    ("status", "Status"),
+                    ("files", "Files"),
+                    ("missions", "Missions"),
+                ],
+                chosen: 0,
+                rtl: true,
+                can_reorder: true,
+                strip: scroll::TabStripState::with_scroll_key(RIGHT_PANEL_TABS_SCROLL_KEY),
+            },
+            view,
+            (380.0, 60.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        // Verify WAI-ARIA tablist, tab roles, and posinset/setsize from aria_tab.
+        let mirror: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+        assert!(
+            mirror
+                .iter()
+                .any(|e| e["o"] == "tablist" && e["t"] == "Right panel")
+        );
+        let tabs: Vec<_> = mirror.iter().filter(|e| e["o"] == "tab").collect();
+        assert_eq!(tabs.len(), 3);
+        assert!(
+            tabs.iter()
+                .any(|e| e["t"] == "Status" && e["n"] == serde_json::json!([1, 3]))
+        );
+        assert!(
+            tabs.iter()
+                .any(|e| e["t"] == "Files" && e["n"] == serde_json::json!([2, 3]))
+        );
+        assert!(
+            tabs.iter()
+                .any(|e| e["t"] == "Missions" && e["n"] == serde_json::json!([3, 3]))
+        );
+
+        // In RTL, ArrowLeft advances to the next tab (Files), and Alt+Shift+Left reorders it forward.
+        rt.update(|_, tx| tx.focus("right-panel-tab-status", true));
+        rt.frame(1.0 / 60.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Left,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.chosen, 1);
+
+        let alt_shift = rune::Mods {
+            alt: true,
+            shift: true,
+            ..rune::Mods::default()
+        };
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Left,
+            mods: alt_shift,
+        });
+        rt.frame(1.0 / 60.0);
+        let ids: Vec<&str> = rt.state.order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["status", "missions", "files"]);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("right-panel-tab-files") && el.focused),
+            "focus must stay on the RTL keyboard-reordered right-panel tab"
+        );
+
+        // Escape cancels an active drag without reordering.
+        let start = rt.find("right-panel-tab-files").unwrap();
+        let end = rt.find("right-panel-tab-status").unwrap();
+        rt.pointer_down(start.0, start.1);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.strip.is_dragging());
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.strip.is_dragging());
+        rt.pointer_up(end.0, end.1);
+        rt.frame(1.0 / 60.0);
+        let ids: Vec<&str> = rt.state.order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["status", "missions", "files"]);
+
+        // With can_reorder = false, both Alt+Shift+Arrow and pointer drag are blocked while arrow selection still works.
+        rt.state.can_reorder = false;
+        rt.frame(1.0 / 60.0);
+        rt.update(|_, tx| tx.focus("right-panel-tab-status", true));
+        rt.frame(1.0 / 60.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Left,
+            mods: alt_shift,
+        });
+        rt.frame(1.0 / 60.0);
+        let ids: Vec<&str> = rt.state.order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["status", "missions", "files"]);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Left,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.chosen, 1);
     }
 }

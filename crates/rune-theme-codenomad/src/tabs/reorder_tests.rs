@@ -609,3 +609,25 @@ fn holding_pointer_near_overflow_edge_keeps_autoscrolling_in_ltr_and_rtl() {
         );
     }
 }
+
+#[test]
+fn escape_cancels_active_tab_drag_without_reordering() {
+    let mut rt = runtime(StripApp::new("en", false, 3), 800.0);
+    rt.update(|_, tx| tx.focus("t-tab-0", true));
+    rt.frame(1.0 / 60.0);
+    let start = center(&rt, "t-tab-0");
+    let end = center(&rt, "t-tab-2");
+    rt.pointer_down(start.0, start.1);
+    rt.pointer_move(end.0, end.1);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.strip.is_dragging());
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.strip.is_dragging());
+    rt.pointer_up(end.0, end.1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.order(), ["tab-0", "tab-1", "tab-2"]);
+}

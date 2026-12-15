@@ -1,11 +1,24 @@
-//! Horizontal tab-strip overlay scrolling, keyboard navigation, and pointer drag-to-reorder state.
+//! Horizontal tab-strip overlay scrolling and pointer drag-to-reorder state.
 //! Shared by both project tabs and right-panel tabs.
+//!
+//! Styled `rune_kit::TabStrip` (`51bc5b5`) hardcodes rounded 6pt pill tabs, LTR-only drag/auto-scroll,
+//! no top overlay scrollbar lane, and no keyboard navigation. Headless `rune_kit::headless::TabStrip`
+//! hardcodes `Alt+Arrow` (rejecting `Alt+Shift+Arrow`), LTR drag delta without mid-drag scroll/RTL
+//! re-measurement, a 4pt drag slop (CodeNomad requires 6pt), and nests an English close button inside
+//! `role="tab"`. This module and [`super::interaction`] compose the usable `rune_kit` primitives
+//! (`RovingFocus`, `landing_slot_along`, `aria_tab_list`, `aria_tab`, `AutoScrollConfig`,
+//! `compute_auto_scroll_axis`, `ScrollBarStyle`) with CodeNomad's square bordered tab strips.
+pub use super::interaction::{DRAGGED_TAB_OPACITY, DRAGGED_TAB_PAINT_ORDER};
+pub(crate) use super::interaction::{
+    TabKeyConfig, apply_drag_transform, attach_tab_list_keys, drag_transform, sibling_slide_offset,
+    tab_drag_handler,
+};
 use crate::{kit, layout::DrawnRect, tokens};
-use rune::{Anim, Curve, Direction, Easing, El, Key, KeyEvent, Mods, Phase, ScrollPos, Tx};
+use rune::{Direction, El, Phase, ScrollPos, Tx};
 use rune_kit::{
-    AutoScrollConfig, RovingFocus, RovingOutcome, ScrollBar,
+    AutoScrollConfig, ScrollBar,
     headless::tab_strip::landing_slot_along,
-    sortable::{can_auto_scroll_axis, compute_auto_scroll_axis},
+    sortable::{MAX_AUTO_SCROLL_DT, can_auto_scroll_axis, compute_auto_scroll_axis},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -14,123 +27,18 @@ use std::{
 };
 
 pub const SCROLL_KEY: &str = "project-tabs-scroll";
-pub const DRAGGED_TAB_OPACITY: f32 = 0.72;
-pub const DRAGGED_TAB_PAINT_ORDER: i16 = 20;
 
 const DRAG_THRESHOLD: f32 = 6.0;
 const SCROLL_EPSILON: f32 = 0.5;
 const EDGE_AUTOSCROLL_ZONE: f32 = 28.0;
 const EDGE_AUTOSCROLL_MIN_SPEED: f32 = 640.0;
 const EDGE_AUTOSCROLL_MAX_SPEED: f32 = 1440.0;
-const MAX_AUTO_SCROLL_DT: f32 = 0.05;
-const SIBLING_SLIDE_SECS: f32 = 0.14;
 
 fn auto_scroll_config() -> AutoScrollConfig {
     AutoScrollConfig::new()
         .edge_zone(EDGE_AUTOSCROLL_ZONE)
         .max_speed(EDGE_AUTOSCROLL_MAX_SPEED)
         .min_speed(EDGE_AUTOSCROLL_MIN_SPEED)
-}
-
-fn sibling_slide_anim() -> Anim {
-    Curve::tween(SIBLING_SLIDE_SECS, Easing::EASE).into()
-}
-
-/// Applies the shared live horizontal drag-reorder offset, opacity, and paint order to a tab.
-pub(crate) fn apply_drag_transform(el: El, dragging: bool, offset_x: f32) -> El {
-    drag_transform(el, dragging, offset_x, 0.0)
-}
-
-pub(crate) fn drag_transform(el: El, dragging: bool, x: f32, y: f32) -> El {
-    let mut el = el.offset(x, y).offset_motion(if dragging {
-        Anim::INSTANT
-    } else {
-        sibling_slide_anim()
-    });
-    if dragging {
-        el = el
-            .opacity(DRAGGED_TAB_OPACITY)
-            .paint_order(DRAGGED_TAB_PAINT_ORDER);
-    }
-    el
-}
-
-/// Shared keyboard action resolved for horizontal tab strips (project tabs and right-panel tabs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TabKeyAction {
-    None,
-    CancelDrag,
-    Consume,
-    Move {
-        from: usize,
-        target: usize,
-        after: bool,
-    },
-    Select {
-        index: usize,
-        focus: bool,
-    },
-}
-
-/// Resolves horizontal tab-strip keyboard navigation (`RovingFocus`), `Escape` drag cancellation,
-/// and `Alt+Shift+Arrow` reordering in both LTR and RTL.
-pub(crate) fn resolve_tab_key(
-    event: &KeyEvent,
-    current: usize,
-    count: usize,
-    rtl: bool,
-    can_reorder: bool,
-    activate_enter_space: bool,
-) -> TabKeyAction {
-    if count == 0 {
-        return TabKeyAction::None;
-    }
-    if event.mods.alt
-        && event.mods.shift
-        && !event.mods.ctrl
-        && !event.mods.cmd
-        && !event.mods.logo
-        && count > 1
-        && can_reorder
-        && matches!(event.key, Key::Left | Key::Right)
-    {
-        let move_forward = (event.key == Key::Right) != rtl;
-        return if move_forward && current + 1 < count {
-            TabKeyAction::Move {
-                from: current,
-                target: current + 1,
-                after: true,
-            }
-        } else if !move_forward && current > 0 {
-            TabKeyAction::Move {
-                from: current,
-                target: current - 1,
-                after: false,
-            }
-        } else {
-            TabKeyAction::Consume
-        };
-    }
-    if event.mods != Mods::default()
-        || matches!(event.key, Key::PageUp | Key::PageDown)
-        || (count <= 1 && matches!(event.key, Key::Left | Key::Right))
-    {
-        return TabKeyAction::None;
-    }
-    let dir = if rtl { Direction::Rtl } else { Direction::Ltr };
-    let mut roving = RovingFocus::horizontal()
-        .active(Some(current))
-        .type_ahead_enabled(false)
-        .space_activates(activate_enter_space);
-    match roving.handle_key(event, dir, 0.0, count, |_| "", |_| false) {
-        RovingOutcome::Escape => TabKeyAction::CancelDrag,
-        RovingOutcome::Moved(index) => TabKeyAction::Select { index, focus: true },
-        RovingOutcome::Activate(index) if activate_enter_space => TabKeyAction::Select {
-            index,
-            focus: false,
-        },
-        _ => TabKeyAction::None,
-    }
 }
 
 /// Shared horizontal tab-strip scroller using Rune's native vertical-to-horizontal wheel
@@ -203,21 +111,7 @@ impl DragPreview {
         let Some(target) = self.target_index else {
             return 0.0;
         };
-        if target > self.from_index && index > self.from_index && index <= target {
-            if self.rtl {
-                self.tab_width
-            } else {
-                -self.tab_width
-            }
-        } else if target < self.from_index && index >= target && index < self.from_index {
-            if self.rtl {
-                -self.tab_width
-            } else {
-                self.tab_width
-            }
-        } else {
-            0.0
-        }
+        sibling_slide_offset(index, self.from_index, target, self.tab_width, self.rtl)
     }
 }
 

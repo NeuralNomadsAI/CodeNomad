@@ -91,7 +91,14 @@ fn web_mirror_keeps_tabs_selected_state_and_sibling_closes() {
         rt.a11y_json()
     );
     assert_eq!(tabs.iter().filter(|e| e["se"] == true).count(), 1);
-    assert!(tabs.iter().any(|e| e["t"] == "Alpha" && e["se"] == true));
+    assert!(
+        tabs.iter()
+            .any(|e| e["t"] == "Alpha" && e["se"] == true && e["n"] == serde_json::json!([1, 2]))
+    );
+    assert!(
+        tabs.iter()
+            .any(|e| e["t"] == "Beta" && e["n"] == serde_json::json!([2, 2]))
+    );
     let close = catalogue::message("fr", "instanceTab.actions.close.ariaLabel").unwrap();
     assert_eq!(
         items
@@ -334,4 +341,63 @@ fn bar_actions_activate_by_pointer_and_enter() {
     });
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.closed, ["settings", "bell", "remote"]);
+}
+
+#[test]
+fn middle_click_closes_closable_tab_and_ignores_non_closable_tab() {
+    fn view_mixed(s: &App, cx: &mut Cx<App>) -> El {
+        layout::render(cx, |_| {
+            strip(
+                false,
+                s.locale,
+                &[
+                    ProjectTab {
+                        id: "locked",
+                        title: "Locked",
+                        help: None,
+                        kind: TabKind::Folder,
+                        status: None,
+                        closable: false,
+                    },
+                    ProjectTab {
+                        id: "closable",
+                        title: "Closable",
+                        help: None,
+                        kind: TabKind::Folder,
+                        status: Some(Status::Idle),
+                        closable: true,
+                    },
+                ],
+                Some(&s.active),
+                |s: &mut App, id, _| s.active = id.into(),
+                |s, id, _| s.closed.push(id.into()),
+                |s, _| s.new += 1,
+                [],
+            )
+        })
+    }
+    let mut rt = rune::Runtime::new(
+        App {
+            active: "locked".into(),
+            closed: vec![],
+            new: 0,
+            locale: "en",
+        },
+        view_mixed,
+        (800.0, 120.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let locked_pt = rt.find("t-locked").unwrap();
+    rt.button_down(locked_pt.0, locked_pt.1, rune::PointerButton::Middle);
+    rt.button_up(locked_pt.0, locked_pt.1, rune::PointerButton::Middle);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.closed.is_empty());
+
+    let closable_pt = rt.find("t-closable").unwrap();
+    rt.button_down(closable_pt.0, closable_pt.1, rune::PointerButton::Middle);
+    rt.button_up(closable_pt.0, closable_pt.1, rune::PointerButton::Middle);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.closed, ["closable"]);
+    assert_eq!(rt.state.active, "locked");
 }
