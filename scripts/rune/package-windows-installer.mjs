@@ -761,15 +761,11 @@ export async function packageWindowsInstaller(opts) {
         profile: opts.profile,
       })
       await assertRegularNonEmptyFile(built.builtExe, "codenomad-rune-setup.exe")
-      if (!built.skipPeCheck) {
-        await assertStaticCrtPe(built.builtExe, "codenomad-rune-setup.exe")
-      }
+      if (!built.skipPeCheck) await assertStaticCrtPe(built.builtExe, "codenomad-rune-setup.exe")
       if (built.setupOut && built.setupOut !== built.builtExe) {
         await atomicWriteFile(built.setupOut, await readFile(built.builtExe))
-        setupExe = built.setupOut
-      } else {
-        setupExe = built.builtExe
       }
+      setupExe = built.setupOut || built.builtExe
     }
     return { ...staged, payloadZip: outZip, payloadBytes: zipBuffer.length, setupExe }
   } finally {

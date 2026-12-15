@@ -2,6 +2,7 @@
 pub mod data_owner;
 pub mod fastify;
 pub(crate) mod json_bounds;
+pub(crate) mod os_name;
 pub mod panic_guard;
 pub mod process_group;
 

@@ -7,6 +7,8 @@
 #[cfg(test)]
 mod alpha_tests;
 mod archive;
+#[cfg(test)]
+mod archive_tests;
 mod github;
 mod manifest;
 mod minisign;

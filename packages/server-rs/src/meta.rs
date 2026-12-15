@@ -1,5 +1,4 @@
 //! `GET /api/meta`: the server identity, its listeners and capabilities.
-pub(crate) mod os_name;
 pub(crate) mod releases;
 use std::path::Path;
 
@@ -127,10 +126,10 @@ pub fn document(
             "arch": if cfg!(target_arch = "x86_64") { "x64" } else { std::env::consts::ARCH } },
         "serverVersion": config::VERSION, "ui": ui
     });
-    if let Some(name) = os_name::read() {
+    if let Some(name) = crate::shared::os_name::read() {
         meta["system"]["name"] = json!(name);
     }
-    if let Some(hostname) = os_name::hostname() {
+    if let Some(hostname) = crate::shared::os_name::hostname() {
         meta["system"]["hostname"] = json!(hostname);
     }
     meta["serverSelfUpdate"] = self_update;

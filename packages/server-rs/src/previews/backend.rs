@@ -26,6 +26,9 @@ mod credentials;
 mod endpoints;
 #[cfg(test)]
 mod limits_tests;
+mod pairing;
+#[cfg(test)]
+mod pairing_tests;
 mod relay;
 mod relay_admin;
 #[cfg(test)]
@@ -427,7 +430,7 @@ impl Owners {
         let enabled = enabled(app);
         for (id, lane) in self.mutations.lock().unwrap().iter() {
             if let Some(lane) = lane.upgrade() {
-                lane.revoke(|original| enabled && endpoints::profile_matches(app, id, original));
+                lane.revoke(|original| enabled && pairing::profile_matches(app, id, original));
             }
         }
         self.generations.lock().unwrap().retain(|_, g| {
