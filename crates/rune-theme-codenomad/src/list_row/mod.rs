@@ -191,8 +191,6 @@ pub enum RowDivider {
     Base,
     /// 1 px `border-base` bottom border painted inside the box (preserves fixed graph row pitch).
     BaseOverlay,
-    /// 1 px `border-row` bottom border taking layout space (`border_layout`).
-    Subtle,
 }
 
 /// Keyboard activation keys for an interactive row.
@@ -222,9 +220,6 @@ pub fn apply_divider(el: El, dark: bool, divider: RowDivider) -> El {
             .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
             .border_layout(),
         RowDivider::BaseOverlay => el.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base")),
-        RowDivider::Subtle => el
-            .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
-            .border_layout(),
     }
 }
 

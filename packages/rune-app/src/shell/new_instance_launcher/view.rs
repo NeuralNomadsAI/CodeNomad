@@ -63,7 +63,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     let clear_label = (!menu.query.text.is_empty()).then(|| t("sessionList.status.clear"));
 
     let now_ms = recent::now_epoch_ms();
-    let source_prefix = format!("{} · ", t("folderSelection.browseMenu.thisComputer"));
+    let source_prefix = format!("{} ·", t("folderSelection.browseMenu.thisComputer"));
     let sidecar_subtitle = t("folderSelection.recent.sidecar");
     let open_elsewhere_label = t("folderSelection.recent.openElsewhere");
 
@@ -84,9 +84,9 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             let (glyph, prefix, subtitle, literal_subtitle, a11y_label) = match entry.kind {
                 RecentKind::Device(ref target) => (
                     if target.sidecar {
-                        &popover_theme::SIDECAR
+                        &launcher_theme::GLOBE
                     } else if target.profile.is_empty() {
-                        &popover_theme::FOLDER
+                        &launcher_theme::FOLDER
                     } else {
                         &launcher_theme::SERVER
                     },
@@ -96,7 +96,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     format!("{} · {}", entry.label, entry.display_path),
                 ),
                 RecentKind::Local => (
-                    &popover_theme::FOLDER,
+                    &launcher_theme::FOLDER,
                     Some(source_prefix.as_str()),
                     entry.display_path.as_str(),
                     true,
@@ -108,21 +108,24 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     ),
                 ),
                 RecentKind::SideCar => (
-                    &popover_theme::SIDECAR,
+                    &launcher_theme::GLOBE,
                     None,
                     sidecar_subtitle,
                     false,
                     entry.label.clone(),
                 ),
             };
-            let trailing = if let Some(tab_index) = entry.open_tab_index {
+            let rel = entry
+                .last_accessed
+                .map(|ts| recent::format_relative_time(ts, now_ms));
+            let open_badge = entry.open_tab_index.map(|tab_index| {
                 let badge_a11y = format!(
                     "{} · {}",
                     t("folderSelection.recent.switchToOpenProject"),
                     a11y_label
                 );
                 let badge_scope = scope.clone();
-                Some(launcher_theme::open_badge_button(
+                launcher_theme::open_badge_button(
                     &open_badge_key(index),
                     t("folderSelection.recent.openBadge"),
                     &badge_a11y,
@@ -133,37 +136,31 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                             with_locale(render_locale, || join_open_tab(s, tab_index, tx));
                         }
                     },
-                ))
-            } else {
-                let rel = entry
-                    .last_accessed
-                    .map(|ts| recent::format_relative_time(ts, now_ms));
-                let elsewhere = entry.open_elsewhere.then_some(open_elsewhere_label);
-                popover_theme::trailing_meta(rel.as_deref(), elsewhere)
-            };
-            let help = if entry.open_elsewhere {
-                open_elsewhere_label
-            } else {
-                a11y_label.as_str()
-            };
+                )
+            });
+            let open_elsewhere = entry.open_elsewhere.then_some(open_elsewhere_label);
             let entry_key = entry.key.clone();
             let hover_key = entry_key.clone();
             let move_key = entry_key.clone();
             let hover_scope = scope.clone();
             let move_scope = scope.clone();
             let select_scope = scope.clone();
-            rows.push(popover_theme::recent_row(
-                item_key(index),
-                glyph,
-                &entry.label,
-                prefix,
-                subtitle,
-                literal_subtitle,
-                &a11y_label,
-                help,
+            let row_key = item_key(index);
+            rows.push(launcher_theme::recent_option_row(
+                launcher_theme::RecentRow {
+                    key: &row_key,
+                    glyph,
+                    display_name: &entry.label,
+                    source_prefix: prefix,
+                    display_path: subtitle,
+                    literal_subtitle,
+                    relative_time: rel.as_deref(),
+                    open_badge,
+                    open_elsewhere,
+                    a11y_label: &a11y_label,
+                    disabled: false,
+                },
                 highlighted == Some(index),
-                false,
-                trailing,
                 move |s: &mut State, hovered, _| {
                     if !s.current_scope(&hover_scope) {
                         return;

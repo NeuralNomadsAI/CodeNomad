@@ -755,13 +755,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         sidecars_supported,
         l.server_add.browse_height_hold(),
     );
-    let browse_toolbar = server_add_supported(s, l).then(|| {
-        theme::section_padding(launcher::server_add::view(
-            s,
-            switch_blocked,
-            stacked_metrics.browse_height,
-        ))
-    });
+    let browse_toolbar = server_add_supported(s, l)
+        .then(|| launcher::server_add::view(s, switch_blocked, stacked_metrics.browse_height));
     let browse_footer = sidecars_supported.then(|| {
         col()
             .full_width()
@@ -846,7 +841,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             l.pending || waiting || l.connection.is_none() || l.authentication_required;
 
         let recent_filter = has_recents.then(|| {
-            let field = SearchField::boxed(
+            SearchField::row(
                 layout::hinted_field(&l.recent_query, t("newInstanceLauncher.searchPlaceholder"))
                     .label(t("newInstanceLauncher.searchLabel"))
                     .input_mode(rune::InputMode::Search)
@@ -893,8 +888,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     tx.focus("recent-filter", tx.focus_visible());
                 }),
             )
-            .build();
-            theme::section_padding(field)
+            .bottom_border("border-row")
+            .build()
         });
         let remote_err = remote
             .and(l.error)
@@ -988,18 +983,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         };
                         let target = target.clone();
                         theme::recent_row(
-                            &primary_key,
-                            glyph,
-                            &entry.display_name,
-                            Some(&prefix),
-                            &entry.display_path,
-                            !target.sidecar,
-                            rel.as_deref(),
-                            open_badge,
-                            open_elsewhere,
-                            trigger,
-                            &label,
-                            open_disabled,
+                            theme::RecentRow {
+                                key: &primary_key,
+                                glyph,
+                                display_name: &entry.display_name,
+                                source_prefix: Some(&prefix),
+                                display_path: &entry.display_path,
+                                literal_subtitle: !target.sidecar,
+                                relative_time: rel.as_deref(),
+                                open_badge,
+                                open_elsewhere,
+                                a11y_label: &label,
+                                disabled: open_disabled,
+                            },
+                            Some(trigger),
                             source_action(&scope, l, move |s, tx| {
                                 if can_open(s) {
                                     super::remote_sidecars::open_device(s, target.clone(), tx);
@@ -1011,22 +1008,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         let a11y_label = format!("{} · {}", entry.display_name, entry.display_path);
                         let open_path = entry.path.clone();
                         theme::recent_row(
-                            &primary_key,
-                            if remote.is_some() {
-                                &theme::SERVER
-                            } else {
-                                &theme::FOLDER
+                            theme::RecentRow {
+                                key: &primary_key,
+                                glyph: if remote.is_some() {
+                                    &theme::SERVER
+                                } else {
+                                    &theme::FOLDER
+                                },
+                                display_name: &entry.display_name,
+                                source_prefix: Some(&source_prefix),
+                                display_path: &entry.display_path,
+                                literal_subtitle: true,
+                                relative_time: rel.as_deref(),
+                                open_badge,
+                                open_elsewhere,
+                                a11y_label: &a11y_label,
+                                disabled: recent_disabled,
                             },
-                            &entry.display_name,
-                            Some(&source_prefix),
-                            &entry.display_path,
-                            true,
-                            rel.as_deref(),
-                            open_badge,
-                            open_elsewhere,
-                            trigger,
-                            &a11y_label,
-                            recent_disabled,
+                            Some(trigger),
                             source_action(&scope, l, move |s, tx| {
                                 launcher::choose_project(s, &open_path, tx);
                             }),
@@ -1041,18 +1040,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         let a11y_label = format!("{} · {}", entry.display_name, subtitle);
                         let id = sidecar.id.clone();
                         theme::recent_row(
-                            &primary_key,
-                            &theme::GLOBE,
-                            &entry.display_name,
-                            None,
-                            &subtitle,
-                            false,
-                            rel.as_deref(),
-                            open_badge,
-                            None,
-                            trigger,
-                            &a11y_label,
-                            open_disabled || !sidecar.status.is_running(),
+                            theme::RecentRow {
+                                key: &primary_key,
+                                glyph: &theme::GLOBE,
+                                display_name: &entry.display_name,
+                                source_prefix: None,
+                                display_path: &subtitle,
+                                literal_subtitle: false,
+                                relative_time: rel.as_deref(),
+                                open_badge,
+                                open_elsewhere: None,
+                                a11y_label: &a11y_label,
+                                disabled: open_disabled || !sidecar.status.is_running(),
+                            },
+                            Some(trigger),
                             source_action(&scope, l, move |s, tx| {
                                 launcher::remote_sidecars::open_recent_by_id(s, &id, tx);
                             }),

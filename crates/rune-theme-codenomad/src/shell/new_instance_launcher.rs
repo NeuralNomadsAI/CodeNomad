@@ -1,14 +1,12 @@
 //! Anchored quick recent-tabs popover opened from the tab-strip `+` button.
-//! Mirrors `packages/ui/src/components/new-instance-launcher.tsx` and `recent-tabs-menu.tsx`.
 use super::popover::{PopoverElevation, PopoverTransition, mount_scrim_popover};
 use crate::{
-    Length, Space, TextRole,
+    Length, Space,
     layout::{self, Layout},
-    list_row::{ListRow, RowDivider, RowSelection, apply_divider},
     search_field::SearchField,
     tokens,
 };
-use rune::{El, Icon, KeyEvent, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, KeyEvent, TextStyle, Tx, row, text};
 use rune_kit::Placement;
 
 const POPOVER_MAX_WIDTH: f32 = 448.0;
@@ -16,9 +14,6 @@ const POPOVER_MIN_WIDTH: f32 = 260.0;
 const LIST_MAX_HEIGHT: f32 = 448.0;
 const POPOVER_GUTTER: f32 = 6.0;
 const HEADER_ACTION_SIZE: f32 = 28.0;
-
-pub use crate::icons::FOLDER;
-pub use crate::icons::GLOBE as SIDECAR;
 
 /// Square bordered Hourglass button in the popover header (Temporary tab).
 pub fn temporary_button<S: 'static>(
@@ -139,178 +134,157 @@ pub fn popover<S: 'static>(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn recent_row<S: 'static>(
-    key: String,
-    glyph: &'static Icon,
-    name: &str,
-    source_prefix: Option<&str>,
-    subtitle: &str,
-    literal_subtitle: bool,
-    a11y_label: &str,
-    help: &str,
-    selected: bool,
-    disabled: bool,
-    trailing: Option<El>,
-    on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
-    on_pointer_move: impl Fn(&mut S, (f32, f32)) + 'static,
-    on_select: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let pad_x = t.space(Space::Md).px();
-    let pad_y = t.space(Space::Sm).px();
-    let icon_size = t.length(Length::Icon).px();
-
-    let name_size = t.number("font-size-sm").px();
-    let name_style = TextStyle::new(name_size, t.number("font-weight-semibold").px())
-        .lh((name_size * t.number("line-height-normal").px()).ceil());
-
-    let mut path_row = row().full_width().center_y().min_w(0.0);
-    if let Some(prefix) = source_prefix {
-        path_row = path_row.child(
-            text(prefix)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .truncate(),
-        );
-    }
-    let mut sub = text(subtitle)
-        .text_role(TextRole::Small)
-        .color(t.color("text-muted"))
-        .truncate()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0);
-    if literal_subtitle {
-        sub = sub.literal_direction();
-    }
-    path_row = path_row.child(sub);
-
-    let details = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .gap(2.0)
-        .child(
-            text(name)
-                .font(name_style)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("text-primary")
-                })
-                .truncate(),
-        )
-        .child(path_row);
-
-    let primary = ListRow::option(a11y_label, selected)
-        .key(key)
-        .selection(RowSelection::Transparent)
-        .help(help)
-        .disabled(disabled)
-        .remaining()
-        .gap(t.space(Space::Sm).px())
-        .padding(pad_x, pad_y)
-        .child(
-            icon(glyph, icon_size)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(details)
-        .on_press_tx(on_select)
-        .build_for(dark);
-
-    // The option and its trailing action share one full-width highlight.
-    let mut line = apply_divider(
-        row().full_width().center_y().child(primary),
-        dark,
-        RowDivider::Subtle,
-    );
-    let (fill, _) = crate::popup_list::option_row_colors(dark, false, selected, disabled);
-    if fill != rune::Color::TRANSPARENT {
-        line = line.fill(fill);
-    }
-    if !disabled {
-        line = line
-            .hover_tracks_bounds()
-            .on_hover_change(on_hover)
-            .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)));
-    }
-    if let Some(trailing) = trailing {
-        line = line
-            .child(trailing)
-            .child(el().w(pad_x).h(1.0).a11y_hidden());
-    }
-    line
-}
-
-pub fn trailing_meta(relative_time: Option<&str>, open_elsewhere: Option<&str>) -> Option<El> {
-    if relative_time.is_none() && open_elsewhere.is_none() {
-        return None;
-    }
-    let t = tokens(layout::dark());
-    let mut meta = row().center_y().separate(Space::Xs);
-    if let Some(rel) = relative_time {
-        meta = meta.child(
-            text(rel)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted")),
-        );
-    }
-    if open_elsewhere.is_some() {
-        meta = meta
-            .child(crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Success).build());
-    }
-    Some(meta)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use crate::launcher::{FOLDER, RecentRow, open_badge_button, recent_option_row};
+    use rune::{Env, Runtime, col};
 
     #[test]
     fn recent_list_exposes_the_highlighted_option() {
+        struct State {
+            selected: &'static str,
+            row_clicks: usize,
+            badge_clicks: usize,
+        }
         let mut rt = Runtime::new(
-            "Alpha",
+            State {
+                selected: "Alpha",
+                row_clicks: 0,
+                badge_clicks: 0,
+            },
             |s, cx| {
                 layout::render(cx, |_| {
                     col()
                         .role("listbox")
                         .children(["Alpha", "Beta"].map(|name| {
-                            recent_row::<&str>(
-                                name.into(),
-                                &FOLDER,
-                                name,
-                                None,
-                                "/tmp",
-                                true,
-                                name,
-                                name,
-                                name == *s,
-                                false,
-                                None,
+                            let badge = (name == "Alpha").then(|| {
+                                open_badge_button(
+                                    "alpha-badge",
+                                    "OPEN",
+                                    "Switch to Alpha",
+                                    "Switch to Alpha",
+                                    false,
+                                    |s: &mut State, _| s.badge_clicks += 1,
+                                )
+                            });
+                            recent_option_row::<State>(
+                                RecentRow {
+                                    key: name,
+                                    glyph: &FOLDER,
+                                    display_name: name,
+                                    source_prefix: Some("This computer ·"),
+                                    display_path: "/tmp",
+                                    literal_subtitle: true,
+                                    relative_time: Some("15h ago"),
+                                    open_badge: badge,
+                                    open_elsewhere: (name == "Beta")
+                                        .then_some("Open in another window"),
+                                    a11y_label: name,
+                                    disabled: false,
+                                },
+                                name == s.selected,
                                 |_, _, _| {},
                                 |_, _| {},
-                                |_, _| {},
+                                |s: &mut State, _| s.row_clicks += 1,
                             )
                         }))
                 })
             },
-            (800.0, 600.0),
+            (400.0, 240.0),
             Env::new(false, 1.0),
         );
         for selected in ["Alpha", "Beta"] {
-            rt.update(|s, _| *s = selected);
+            rt.update(|s, _| s.selected = selected);
             rt.frame(0.016);
             let nodes: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
             for name in ["Alpha", "Beta"] {
-                let item = nodes.iter().find(|e| e["t"] == name).unwrap();
-                assert_eq!(item["o"], "option");
-                assert_eq!(item["se"], name == selected);
+                let matches: Vec<_> = nodes.iter().filter(|e| e["t"] == name).collect();
+                assert_eq!(
+                    matches.len(),
+                    1,
+                    "no duplicate text node for {name}: {nodes:?}"
+                );
+                assert_eq!(matches[0]["o"], "option");
+                assert_eq!(matches[0]["se"], name == selected);
             }
+            assert!(
+                nodes
+                    .iter()
+                    .all(|e| e["t"] != "/tmp" && e["t"] != "15h ago"),
+                "visual-only metadata must stay a11y-hidden: {nodes:?}"
+            );
+            let badge = nodes
+                .iter()
+                .find(|e| e["t"] == "Switch to Alpha")
+                .expect("independent open badge button");
+            assert_eq!(badge["k"], "button");
+
+            // AccessKit must not emit unnamed group nodes or duplicate labels inside listbox.
+            let tree = rt.accessibility_json();
+            fn collect<'a>(node: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+                out.push(node);
+                if let Some(children) = node["children"].as_array() {
+                    for child in children {
+                        collect(child, out);
+                    }
+                }
+            }
+            let mut all = Vec::new();
+            collect(&tree, &mut all);
+            let listbox = all
+                .iter()
+                .find(|n| n["role"] == "listbox")
+                .expect("listbox node");
+            let mut inside = Vec::new();
+            collect(listbox, &mut inside);
+            let roles: Vec<_> = inside
+                .iter()
+                .skip(1)
+                .map(|n| {
+                    (
+                        n["role"].as_str().unwrap_or(""),
+                        n["name"].as_str().unwrap_or(""),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                roles,
+                vec![
+                    ("option", "Alpha"),
+                    ("button", "Switch to Alpha"),
+                    ("option", "Beta"),
+                ],
+                "unexpected AccessKit nodes inside listbox: {listbox}"
+            );
         }
+        // Full-width hit target covers side padding, name, path, and the open-elsewhere dot,
+        // while the inline open badge remains an independent click target.
+        let alpha_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("Alpha"))
+            .expect("Alpha option rect")
+            .rect;
+        for (x, y) in [
+            (alpha_rect[0] + 4.0, alpha_rect[1] + alpha_rect[3] * 0.5),
+            rt.find("Alpha-name").unwrap(),
+            rt.find("Alpha-path").unwrap(),
+            rt.find("Beta-open-elsewhere").unwrap(),
+        ] {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+        }
+        assert_eq!(rt.state.row_clicks, 4);
+        assert_eq!(rt.state.badge_clicks, 0);
+
+        let (bx, by) = rt.find("alpha-badge").unwrap();
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.016);
+        assert_eq!(rt.state.row_clicks, 4);
+        assert_eq!(rt.state.badge_clicks, 1);
     }
 
     #[test]

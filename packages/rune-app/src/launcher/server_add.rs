@@ -665,13 +665,20 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
             )
             .key("browse-cancel-device-access")
         });
+        let extra_block = (waiting.is_some() || cancel.is_some() || action.is_some()).then(|| {
+            theme::section_padding(
+                rune::col()
+                    .full_width()
+                    .separate(Space::Xs)
+                    .children(waiting.map(|view| view.key("browse-device-approval-waiting")))
+                    .children(cancel)
+                    .children(action),
+            )
+        });
         rune::col()
             .full_width()
-            .separate(Space::Xs)
             .child(field.key("browse-server-address-field"))
-            .children(waiting.map(|view| view.key("browse-device-approval-waiting")))
-            .children(cancel)
-            .children(action)
+            .children(extra_block)
     }
     #[cfg(target_arch = "wasm32")]
     field
