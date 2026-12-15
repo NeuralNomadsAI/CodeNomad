@@ -483,7 +483,7 @@ export class MissionRuntimeV3 {
           }
           if (matchesChildWait(doc, live) || (pendingChildRepair(doc, live) && !beforeArming(doc, live))) {
             const resumed = await this.wake.wakeParentLocked(doc)
-            if (resumed.mission.revision !== doc.revision) this.emit(resumed.mission)
+            if (!resumed.emitted && resumed.mission.revision !== doc.revision) this.emit(resumed.mission)
           } else if (live && isRestartResumable(doc, live)) {
             await this.reconciler.applyGoalChangeLocked(doc, live)
           }

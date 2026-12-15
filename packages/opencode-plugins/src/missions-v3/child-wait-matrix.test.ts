@@ -667,3 +667,91 @@ for (const event of ["report", "stop"] as const) {
     } finally { await second.dispose() }
   })
 }
+
+for (const missing of [false, true]) {
+  it(`wakes native parent once when a child with a refused restart is manually paused (lost readback: ${missing})`, async () => {
+    const now = makeClock()
+    let failChildRead = false, refuseChildResume = false
+    const h = await createMockPluginHarness({
+      skipStartupReconcile: true,
+      now,
+      failGoalRead: id => {
+        if (!failChildRead || id !== childSid) return false
+        failChildRead = false
+        return true
+      },
+    })
+    let childSid = ""
+    try {
+      const parent: MissionDocV3 = await h.callRpc("create", { title: "Parent", objective: "Coordinate", start: true })
+      const child: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "Child", objective: "Delegate" })
+      const leaf: MissionDocV3 = await h.callRpc("create", { parentID: child.id, title: "Leaf", objective: "Work" })
+      const parentSid = parent.sessionID!
+      childSid = child.sessionID!
+
+      // Leaf completes during child's wait so child has childResult = leaf.id on its active goal.
+      assert.equal((await h.callTool("mission_report", waitReport, childSid)).waitingForChildren, true)
+      assert.equal((await h.callTool("mission_report", doneReport, leaf.sessionID!)).notifiedParent, true)
+      assert.equal((await read(h, child.id)).goal?.childResult, leaf.id)
+
+      // Parent enters childWait on child.
+      assert.equal((await h.callTool("mission_report", waitReport, parentSid)).waitingForChildren, true)
+      assert.equal(h.goals.get(parentSid)?.status, "paused")
+
+      // Intercept child's resume command to simulate a refused restart (with or without lost readback).
+      const command = h.ctx.session.command
+      Object.assign(h.ctx.session, {
+        command: (i: Parameters<typeof command>[0]) => {
+          if (i.sessionID !== childSid || i.text !== "resume" || !refuseChildResume) return command(i)
+          return Effect.sync(() => { failChildRead = missing }).pipe(Effect.andThen(Effect.fail(new Error("refused"))))
+        },
+      })
+
+      // Simulate daemon restart pause on child and trigger refusal handling.
+      const restartPause = {
+        ...h.goals.get(childSid)!, status: "paused" as const,
+        reason: MISSION_GOAL_RESTART_REASON, boot: "boot_2", updatedAt: now(),
+      }
+      h.goals.set(childSid, restartPause)
+      refuseChildResume = true
+      await h.emitGoalChanged(childSid, restartPause)
+      await flushMicrotasks()
+      refuseChildResume = false
+
+      const midChild = await read(h, child.id)
+      assert.equal(midChild.goal?.status, "paused")
+      assert.equal(midChild.goal?.childResult, leaf.id)
+      if (missing) {
+        assert.ok(midChild.goal?.childWait?.resumeWindow)
+        assert.equal(midChild.goal?.childWait?.pausedAt, undefined)
+        assert.equal(midChild.goal?.childWait?.interrupted, undefined)
+      } else {
+        assert.equal(midChild.goal?.childWait, undefined)
+      }
+      // Child is still waiting to retry its restart: parent must remain paused.
+      assert.equal(h.goals.get(parentSid)?.status, "paused")
+      assert.equal(resumes(h, parentSid), 0)
+
+      // User manually pauses the child's goal: child can no longer advance, so parent must wake once.
+      const manualPause = { ...restartPause, reason: "Paused by the user", updatedAt: now() }
+      h.goals.set(childSid, manualPause)
+      await h.emitGoalChanged(childSid, manualPause)
+      await flushMicrotasks()
+
+      const finalChild = await read(h, child.id)
+      if (missing) {
+        assert.equal(finalChild.goal?.childWait?.interrupted, true)
+      } else {
+        assert.equal(finalChild.goal?.childResult, undefined)
+        assert.equal(finalChild.goal?.status, "paused")
+      }
+      assert.equal(h.goals.get(parentSid)?.status, "active")
+      assert.equal((await read(h, parent.id)).goal?.childWait, undefined)
+      assert.equal(resumes(h, parentSid), 1)
+
+      // Re-requesting wait while only the manually paused child exists must not pause parent again.
+      assert.equal((await h.callTool("mission_report", waitReport, parentSid)).waitingForChildren, false)
+      assert.equal(pauses(h, parentSid), 1)
+    } finally { await h.dispose() }
+  })
+}

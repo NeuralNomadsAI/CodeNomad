@@ -437,7 +437,8 @@ export class MissionReconciler {
       // identity of a replacement Goal; keep the fence against late reports.
       const replaced = current?.id !== mission.goal.goalID
       if (wait && !wait.interrupted && (current === null || replaced || (current.status === "paused"
-        && current.reason === "Paused by the user" && current.updatedAt > (wait.pausedAt ?? wait.pauseWindow?.to ?? Infinity)))) {
+        && current.reason === "Paused by the user"
+        && current.updatedAt > (wait.pausedAt ?? wait.pauseWindow?.to ?? (wait.resumeWindow || wait.resumeAt !== undefined ? -Infinity : Infinity))))) {
         let changed = false
         const updated = await this.host.store.update(mission.id, undefined, cur => {
           if (cur.status !== "running" || cur.sessionID !== sessionID || activeRun(cur)?.id !== activeRun(mission)?.id
@@ -512,6 +513,7 @@ export class MissionReconciler {
     if (
       mission.goal
       && !mission.goal.childWait
+      && !(mission.goal.childResult && goal?.status !== "active")
       && mission.goal.armingAt === undefined && !mission.goal.creation
       && mission.goal.activatedAt === activatedAt
       && mission.goal.goalID === goal?.id
