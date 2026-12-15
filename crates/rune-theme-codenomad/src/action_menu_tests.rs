@@ -606,7 +606,7 @@ fn touch_surface_dismisses_on_escape_and_outside_tap_with_focus_return() {
 
     let mut rt = Runtime::new(
         TouchApp {
-            open: true,
+            open: false,
             picked: 0,
         },
         |s, cx| {
@@ -642,13 +642,17 @@ fn touch_surface_dismisses_on_escape_and_outside_tap_with_focus_return() {
         Env::new(false, 1.0),
     );
     rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("touch-trigger", true));
+    rt.frame(0.016);
+    rt.update(|s, _| s.open = true);
+    rt.frame(0.032);
 
     // Escape via headless::escape_dismiss_tx dismisses touch surface and returns focus to trigger.
     rt.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
     });
-    rt.frame(0.016);
+    rt.frame(0.048);
     assert!(!rt.state.open, "Escape must dismiss touch action menu");
     let focused_key = rt
         .elements()
