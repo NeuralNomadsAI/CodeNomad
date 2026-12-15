@@ -141,9 +141,10 @@ export class MissionSessionBridge {
   }
 
   terminalOutcome(doc: MissionDocV3, activity: { idleAt?: number; busyAt?: number; outcome?: Session.Info["outcome"] }) {
+    if (!doc.autonomy) return
     const start = this.openingStart(doc, activity.busyAt)
     // Resume acknowledges any earlier failure or interruption.
-    if (activity.idleAt === undefined || activity.idleAt <= Math.max(start, doc.autonomy!.since)
+    if (activity.idleAt === undefined || activity.idleAt <= Math.max(start, doc.autonomy.since)
       || (activity.busyAt ?? start) < start || (activity.busyAt ?? start) > activity.idleAt) return
     if (activity.outcome === "failed" || activity.outcome === "interrupted") return activity.outcome
   }

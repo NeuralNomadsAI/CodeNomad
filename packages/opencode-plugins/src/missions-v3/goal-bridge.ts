@@ -4,6 +4,7 @@ import type { Plugin } from "@opencode/plugin/effect"
 import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { DateTime, Effect } from "effect"
+import { canArmMissionGoal, hasSettledWork } from "./delivery-decision"
 import {
   beforeArming, confirmsCreation, currentDispatch, goalReadback, inheritedPause, lostRestartResume, matchesArming, matchesDispatch,
   MISSION_GOAL_RESTART_REASON, observedPass, observedPassID, pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
@@ -26,7 +27,8 @@ type ApplyExecution = (
 const createGoalRpc = (ctx: Plugin.Context) => ctx.rpc(Goal.Definition)
 
 export function isRestartResumable(mission: MissionDocV3, goal: Goal.State | null): boolean {
-  if (mission.status !== "running" || goal?.status !== "paused" || goal.reason !== MISSION_GOAL_RESTART_REASON) return false
+  if (mission.autonomy || mission.status !== "running" || hasSettledWork(mission)
+    || goal?.status !== "paused" || goal.reason !== MISSION_GOAL_RESTART_REASON) return false
   return !beforeArming(mission, goal)
     && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES
     && (mission.goal?.lastResumedBoot !== goal.boot || lostRestartResume(mission, goal))
@@ -141,6 +143,7 @@ export class MissionGoalBridge {
   }
 
   async observeActivation(mission: MissionDocV3, live: Goal.State): Promise<ArmGoalResult> {
+    if (mission.autonomy) return { mission, armed: false, changed: false }
     // updatedAt advances with each round. Restrict the ID now but apply
     // the command window only when the actual activation event arrives.
     const saved = mission.goal
@@ -191,8 +194,8 @@ export class MissionGoalBridge {
     prefetchedLive?: Goal.State | null | "unavailable",
     recovery?: { boot?: string },
   ): Promise<ArmGoalResult> {
-    const { sessionID } = mission
-    if (!sessionID || this.signal?.aborted || mission.autonomy) return { mission, armed: false, changed: false }
+    if (this.signal?.aborted || !canArmMissionGoal(mission)) return { mission, armed: false, changed: false }
+    const sessionID = mission.sessionID!
     const { result, mission: settled } = await withGoalControl(this.store, mission, async () => {
       let live = prefetchedLive !== undefined ? prefetchedLive : await this.readGoal(sessionID)
       if (live === "unavailable" && prefetchedLive === undefined && observedPass(mission)?.trigger === "schedule" && !this.signal?.aborted) {
@@ -242,7 +245,7 @@ export class MissionGoalBridge {
       const pending = replayPendingReports(this.store, mission)
       if (!pending) break
       const { latest, samePass } = await pending
-      if (!samePass) return { mission: latest, armed: false, changed: true, verification: "changed" }
+      if (!samePass || !canArmMissionGoal(latest)) return { mission: latest, armed: false, changed: true, verification: "changed" }
       mission = latest
       verify = true
     }

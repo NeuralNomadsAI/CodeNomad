@@ -94,7 +94,8 @@ export class MissionOpeningTracker {
   }
 
   openingStart(doc: MissionDocV3, busyAt?: number, created?: number) {
-    const state = doc.autonomy!
+    const state = doc.autonomy
+    if (!state) return 0
     const run = activeRun(doc)
     // An unsent opening waits for any ongoing work, even from before the pass.
     if (pendingText(doc) !== undefined) return 0
