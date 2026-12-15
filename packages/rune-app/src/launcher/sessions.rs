@@ -2,8 +2,8 @@ use super::{
     Backend, Instant, Launcher, Reply, Session, Sessions, State, TextEdit, Tx, bounded,
     selection::{
         ColdHistory, ColdSelection, FastTailPrefetch, MissionNavigation, PendingSelection,
-        PlacementProof, WindowPrefetch, cancel_pending_selection_for_active, cold_from_proof,
-        pending_warm_preview, placement_fence,
+        PlacementProof, WindowPrefetch, cancel_pending_selection_for_active,
+        clear_pending_warm_preview, cold_from_proof, pending_warm_preview, placement_fence,
     },
 };
 use crate::{Phase, catalog::SessionMissing};
