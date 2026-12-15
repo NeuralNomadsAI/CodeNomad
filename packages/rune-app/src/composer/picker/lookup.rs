@@ -72,9 +72,21 @@ impl Read {
     }
 
     pub(super) fn take(read: &mut Option<Self>) -> Option<Reply> {
-        let reply = read.as_ref()?.replies.try_recv().ok()?;
-        *read = None;
-        Some(reply)
+        match read.as_ref()?.replies.try_recv() {
+            Ok(reply) => {
+                *read = None;
+                Some(reply)
+            }
+            Err(codenomad_client::TryRecvError::Closed) => {
+                *read = None;
+                Some(Reply {
+                    directory: String::new(),
+                    items: vec![],
+                    error: true,
+                })
+            }
+            Err(codenomad_client::TryRecvError::Empty) => None,
+        }
     }
 }
 

@@ -1148,6 +1148,7 @@ pub(crate) fn enter_shell_mode(s: &mut State, tx: &mut Tx) {
     s.composer.thinking_picker = None;
     s.composer.builtin_slash.notice = None;
     s.composer.mark_edited();
+    s.composer.bump_draft_epoch(&s.draft);
     s.composer.picker.reset();
     layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
     crate::workspace::draft_changed(s, tx);
@@ -1174,13 +1175,12 @@ pub(crate) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) 
 
 pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(read) = &s.composer.device.clipboard {
-        read.set(false);
-    }
+    s.composer.device.cancel_clipboard();
     #[cfg(target_arch = "wasm32")]
     if enter_shell_from_edit(s, tx, super::web_bang::take()) {
         return;
     }
+    s.composer.bump_draft_epoch(&s.draft);
     s.composer.device.clear_notice();
     s.composer.builtin_slash.notice = None;
     s.composer.sync_undo_prefill_after_edit(&s.draft.text);
@@ -1221,6 +1221,9 @@ fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_only: bool) 
         if tab && s.composer.picker.open() {
             changed(s, tx);
         } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            s.composer.device.cancel_clipboard();
+            s.composer.bump_draft_epoch(&s.draft);
             crate::workspace::draft_changed(s, tx);
         }
     }

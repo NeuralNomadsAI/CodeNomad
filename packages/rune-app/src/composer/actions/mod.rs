@@ -74,6 +74,19 @@ pub struct Owner {
     pub(crate) recall: Option<super::recall::Recall>,
     pub(crate) escape_abort_at: Option<codenomad_client::runtime::Instant>,
     undo_prefill: Option<UndoPrefill>,
+    draft_tracker: DraftTracker,
+}
+
+#[derive(Default)]
+struct DraftTracker {
+    epoch: u64,
+    range: (usize, usize),
+    text_len: usize,
+    history_len: (usize, usize),
+    attachments_len: usize,
+    shell_mode: bool,
+    recall_id: Option<i64>,
+    attachments_missing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +132,7 @@ pub(crate) fn clear_undo_prefill(s: &mut State) {
     s.draft.clear();
     s.composer.draft_was_empty.set(true);
     s.composer.mark_edited();
+    s.composer.bump_draft_epoch(&s.draft);
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     crate::workspace::capture(s);
 }
@@ -163,10 +177,53 @@ impl Default for Owner {
             recall: None,
             escape_abort_at: None,
             undo_prefill: None,
+            draft_tracker: DraftTracker::default(),
         }
     }
 }
 impl Owner {
+    pub(crate) fn sync_draft_epoch(&mut self, draft: &TextEdit) -> u64 {
+        let range = draft.range();
+        let text_len = draft.text.len();
+        let history_len = draft.history_len();
+        let attachments_len = self.draft.attachments.len();
+        let shell_mode = self.shell_mode;
+        let recall_id = self.recall.as_ref().map(super::recall::Recall::id);
+        let attachments_missing = self.attachments_missing;
+        let tracker = &mut self.draft_tracker;
+        if tracker.range != range
+            || tracker.text_len != text_len
+            || tracker.history_len != history_len
+            || tracker.attachments_len != attachments_len
+            || tracker.shell_mode != shell_mode
+            || tracker.recall_id != recall_id
+            || tracker.attachments_missing != attachments_missing
+        {
+            tracker.epoch = tracker.epoch.wrapping_add(1);
+            tracker.range = range;
+            tracker.text_len = text_len;
+            tracker.history_len = history_len;
+            tracker.attachments_len = attachments_len;
+            tracker.shell_mode = shell_mode;
+            tracker.recall_id = recall_id;
+            tracker.attachments_missing = attachments_missing;
+        }
+        tracker.epoch
+    }
+
+    pub(crate) fn bump_draft_epoch(&mut self, draft: &TextEdit) -> u64 {
+        let tracker = &mut self.draft_tracker;
+        tracker.epoch = tracker.epoch.wrapping_add(1);
+        tracker.range = draft.range();
+        tracker.text_len = draft.text.len();
+        tracker.history_len = draft.history_len();
+        tracker.attachments_len = self.draft.attachments.len();
+        tracker.shell_mode = self.shell_mode;
+        tracker.recall_id = self.recall.as_ref().map(super::recall::Recall::id);
+        tracker.attachments_missing = self.attachments_missing;
+        tracker.epoch
+    }
+
     pub fn pending(&self) -> bool {
         self.sending.is_some()
     }
@@ -308,6 +365,7 @@ impl Owner {
             self.draft_was_empty.set(true);
             self.shell_mode = false;
             self.announce_unconfirmed = false;
+            self.bump_draft_epoch(edit);
             return true;
         }
         false
@@ -488,6 +546,7 @@ impl Owner {
             draft_edit.clear();
             self.draft = Draft::default();
             self.attachments_missing = false;
+            self.bump_draft_epoch(draft_edit);
             return true;
         }
         false

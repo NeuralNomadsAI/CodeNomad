@@ -1,10 +1,9 @@
 //! Live Voice Conversation controller & UI integration (Gemini Live / OpenAI Realtime),
 //! plus Classic Conversation Mode composer controls, matching `use-live-voice-conversation.ts`,
 //! `live-voice-session.ts`, `live-voice-agent.ts`, and `live-voice-conversation-window.tsx`.
-use std::{
-    collections::{HashSet, VecDeque},
-    rc::{Rc, Weak},
-};
+mod guard;
+
+use std::{collections::HashSet, rc::Rc};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use codenomad_client::{
@@ -20,6 +19,7 @@ use codenomad_client::{
     },
     speech::save_live_voice_consent,
 };
+use guard::{InterruptedResponses, OpenContext};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     catalogue,
@@ -43,35 +43,6 @@ use crate::{
 
 const MAX_TRANSCRIPT_ROWS: usize = 96;
 const MAX_ROW_CHARS: usize = 4096;
-const MAX_INTERRUPTED_RESPONSES: usize = 256;
-
-#[derive(Default)]
-struct InterruptedResponses {
-    set: HashSet<String>,
-    order: VecDeque<String>,
-}
-
-impl InterruptedResponses {
-    fn insert(&mut self, id: String) {
-        if self.set.insert(id.clone()) {
-            self.order.push_back(id);
-            while self.order.len() > MAX_INTERRUPTED_RESPONSES {
-                if let Some(evicted) = self.order.pop_front() {
-                    self.set.remove(&evicted);
-                }
-            }
-        }
-    }
-
-    fn contains(&self, id: &str) -> bool {
-        self.set.contains(id)
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.set.len()
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveActivity {
@@ -180,8 +151,6 @@ pub(crate) enum LivePhase {
 
 struct ActiveRuntime {
     engine: LiveVoiceEngine,
-    scope: Weak<()>,
-    session_key: (String, String),
     socket: LiveVoiceSocket,
     audio: LiveAudioHandle,
     context: LiveVoiceContext,
@@ -206,14 +175,6 @@ struct ActiveRuntime {
     item_order: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
-struct PendingConsent {
-    engine: LiveVoiceEngine,
-    scope: Weak<()>,
-    origin: String,
-    session_key: (String, String),
-}
-
 pub(crate) struct LiveVoice {
     engine: VoiceConversationEngine,
     engine_loaded: bool,
@@ -222,7 +183,7 @@ pub(crate) struct LiveVoice {
     engine_epoch: u64,
     engine_flight: Option<Receiver<Result<Option<VoiceConversationEngine>, ()>>>,
     phase: LivePhase,
-    pending_consent: Option<PendingConsent>,
+    open_context: Option<OpenContext>,
     runtime: Option<ActiveRuntime>,
     transcript: Vec<TranscriptRow>,
     next_row_id: u64,
@@ -240,7 +201,7 @@ impl Default for LiveVoice {
             engine_epoch: 0,
             engine_flight: None,
             phase: LivePhase::Closed,
-            pending_consent: None,
+            open_context: None,
             runtime: None,
             transcript: Vec::new(),
             next_row_id: 1,
@@ -251,6 +212,28 @@ impl Default for LiveVoice {
 }
 
 impl LiveVoice {
+    pub(crate) fn occurrence(&self) -> Option<Rc<()>> {
+        self.open_context
+            .as_ref()
+            .map(|ctx| Rc::clone(&ctx.occurrence))
+    }
+
+    pub(crate) fn same_occurrence(&self, occurrence: &Rc<()>) -> bool {
+        self.open_context
+            .as_ref()
+            .is_some_and(|ctx| Rc::ptr_eq(&ctx.occurrence, occurrence))
+    }
+
+    fn close_runtime(&mut self, send_stop: bool) {
+        if let Some(mut rt) = self.runtime.take() {
+            if send_stop {
+                let _ = rt.socket.send(&LiveVoiceClientMessage::Stop);
+            }
+            rt.socket.close();
+            rt.audio.close();
+        }
+    }
+
     pub(crate) fn is_running(&self) -> bool {
         matches!(
             self.phase,
@@ -294,13 +277,9 @@ impl LiveVoice {
     pub(crate) fn dismiss(&mut self) -> bool {
         let had = self.phase != LivePhase::Closed
             || self.runtime.is_some()
-            || self.pending_consent.is_some();
-        if let Some(mut rt) = self.runtime.take() {
-            let _ = rt.socket.send(&LiveVoiceClientMessage::Stop);
-            rt.socket.close();
-            rt.audio.close();
-        }
-        self.pending_consent = None;
+            || self.open_context.is_some();
+        self.close_runtime(true);
+        self.open_context = None;
         self.phase = LivePhase::Closed;
         self.transcript.clear();
         self.floating.reset();
@@ -454,13 +433,7 @@ impl LiveVoice {
             | LivePhase::Ended(e, _) => e,
             LivePhase::Closed => return,
         };
-        if let Some(mut rt) = self.runtime.take() {
-            if reason == LiveStopReason::Stopped {
-                let _ = rt.socket.send(&LiveVoiceClientMessage::Stop);
-            }
-            rt.socket.close();
-            rt.audio.close();
-        }
+        self.close_runtime(reason == LiveStopReason::Stopped);
         self.phase = LivePhase::Ended(engine, reason);
     }
 }
@@ -658,25 +631,15 @@ fn toggle_conversation_inner(s: &mut State, tx: Option<&mut Tx>) {
 }
 
 fn consent_matches_current(s: &State, engine: LiveVoiceEngine) -> bool {
-    let Some(pending) = &s.composer.live_voice.pending_consent else {
+    let Some(ctx) = &s.composer.live_voice.open_context else {
         return false;
     };
-    if s.screen.is_launcher()
-        || s.composer.live_voice.phase != LivePhase::Consent(engine)
-        || pending.engine != engine
-        || !pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
-        || !s.composer.live_voice.engine_loaded
-        || LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) != Some(engine)
-    {
-        return false;
-    }
-    let Some(backend) = s.composer.picker.backend() else {
-        return false;
-    };
-    let origin = backend.base.trim().trim_end_matches('/');
-    origin == pending.origin
-        && backend.workspace == pending.session_key.0
-        && backend.session == pending.session_key.1
+    s.composer.live_voice.phase == LivePhase::Consent(engine)
+        && s.composer.live_voice.engine_loaded
+        && ctx.engine == engine
+        && ctx.origin.is_some()
+        && ctx.session_key.is_some()
+        && ctx.matches(s)
 }
 
 fn start_live_inner(
@@ -702,9 +665,7 @@ fn start_live_inner(
         return;
     };
     let origin = backend.base.trim().trim_end_matches('/').to_owned();
-    let session_key = (backend.workspace.clone(), backend.session.clone());
     if consent_accepted {
-        s.composer.live_voice.pending_consent = None;
         s.composer
             .live_voice
             .consent_acknowledged_origins
@@ -730,13 +691,9 @@ fn start_live_inner(
             crate::settings::remember_local_live_voice_consent(&origin, engine.as_conversation());
         }
     } else if !has_live_consent(s, engine) {
+        s.composer.live_voice.close_runtime(true);
         s.composer.live_voice.transcript.clear();
-        s.composer.live_voice.pending_consent = Some(PendingConsent {
-            engine,
-            scope: Rc::downgrade(&s.input_scope),
-            origin,
-            session_key,
-        });
+        s.composer.live_voice.open_context = Some(OpenContext::capture(s, engine));
         s.composer.live_voice.phase = LivePhase::Consent(engine);
         if let Some(tx) = tx {
             let visible = tx.focus_visible();
@@ -745,9 +702,11 @@ fn start_live_inner(
         return;
     }
 
-    // Stop dictation and classic TTS before claiming full-duplex live audio.
+    // Stop dictation, classic TTS, and any prior live runtime before claiming full-duplex audio.
     s.composer.voice.cancel_dictation();
     crate::chat::speech::stop(s);
+    s.composer.live_voice.close_runtime(true);
+    s.composer.live_voice.open_context = Some(OpenContext::capture(s, engine));
 
     let send_silence_when_muted = engine == LiveVoiceEngine::OpenAiRealtime;
     let audio = match start_live_audio(
@@ -787,8 +746,6 @@ fn start_live_inner(
     s.composer.live_voice.phase = LivePhase::Starting(engine);
     s.composer.live_voice.runtime = Some(ActiveRuntime {
         engine,
-        scope: Rc::downgrade(&s.input_scope),
-        session_key: (backend.workspace.clone(), backend.session.clone()),
         socket,
         audio,
         context,
@@ -822,18 +779,12 @@ pub(crate) fn start_live_with_test_socket(
     audio: LiveAudioHandle,
 ) {
     let context = build_context(s);
-    let session_key = s
-        .composer
-        .picker
-        .backend()
-        .map(|b| (b.workspace.clone(), b.session.clone()))
-        .unwrap_or_else(|| ("ws".into(), "ses".into()));
+    s.composer.live_voice.close_runtime(true);
     s.composer.live_voice.transcript.clear();
+    s.composer.live_voice.open_context = Some(OpenContext::capture(s, engine));
     s.composer.live_voice.phase = LivePhase::Starting(engine);
     s.composer.live_voice.runtime = Some(ActiveRuntime {
         engine,
-        scope: Rc::downgrade(&s.input_scope),
-        session_key,
         socket,
         audio,
         context,
@@ -1036,6 +987,23 @@ fn execute_tool(s: &mut State, tool: LiveVoiceTool) -> (String, Option<String>) 
 
 fn poll_engine_selection(s: &mut State, caps: Option<&SpeechCapabilities>) -> bool {
     let mut changed = false;
+    let key = s
+        .composer
+        .picker
+        .backend()
+        .map(|b| (b.base.clone(), b.client_id.clone()));
+    let epoch = crate::settings::voice_engine_change_epoch();
+    if key != s.composer.live_voice.engine_backend_key
+        || epoch != s.composer.live_voice.engine_epoch
+    {
+        s.composer.live_voice.engine_backend_key = key;
+        s.composer.live_voice.engine_epoch = epoch;
+        s.composer.live_voice.engine_loaded = false;
+        s.composer.live_voice.engine_read_failed = false;
+        s.composer.live_voice.engine_flight = None;
+        changed = true;
+    }
+
     if let Some(rx) = &s.composer.live_voice.engine_flight {
         match rx.try_recv() {
             Ok(Ok(Some(engine))) => {
@@ -1063,23 +1031,6 @@ fn poll_engine_selection(s: &mut State, caps: Option<&SpeechCapabilities>) -> bo
             }
             Err(TryRecvError::Empty) => {}
         }
-    }
-
-    let key = s
-        .composer
-        .picker
-        .backend()
-        .map(|b| (b.base.clone(), b.client_id.clone()));
-    let epoch = crate::settings::voice_engine_change_epoch();
-    if key != s.composer.live_voice.engine_backend_key
-        || epoch != s.composer.live_voice.engine_epoch
-    {
-        s.composer.live_voice.engine_backend_key = key;
-        s.composer.live_voice.engine_epoch = epoch;
-        s.composer.live_voice.engine_loaded = false;
-        s.composer.live_voice.engine_read_failed = false;
-        s.composer.live_voice.engine_flight = None;
-        changed = true;
     }
 
     let Some(caps) = caps else {
@@ -1137,33 +1088,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .disable_conversation_mode();
     }
 
-    // Dismiss live voice (including pending consent) if target session, engine, or launcher state changed.
-    let current_scope = Rc::downgrade(&s.input_scope);
-    let current_origin = backend_origin(s);
-    let current_session = s
-        .composer
-        .picker
-        .backend()
-        .map(|b| (b.workspace.clone(), b.session.clone()));
-    if let Some(pending) = &s.composer.live_voice.pending_consent
-        && (s.screen.is_launcher()
-            || !pending.scope.ptr_eq(&current_scope)
-            || current_origin.as_deref() != Some(pending.origin.as_str())
-            || current_session.as_ref() != Some(&pending.session_key)
-            || (s.composer.live_voice.engine_loaded
-                && LiveVoiceEngine::from_conversation(s.composer.live_voice.engine)
-                    != Some(pending.engine)))
-    {
-        dismiss_inner(s, Some(tx));
-        return true;
-    }
-    if let Some(rt) = &s.composer.live_voice.runtime
-        && (s.screen.is_launcher()
-            || !rt.scope.ptr_eq(&current_scope)
-            || current_session.as_ref() != Some(&rt.session_key)
-            || (s.composer.live_voice.engine_loaded
-                && LiveVoiceEngine::from_conversation(s.composer.live_voice.engine)
-                    != Some(rt.engine)))
+    // Dismiss live voice (Consent, Starting, Live, or Ended) if target session, binding, engine, or launcher state changed.
+    if s.composer.live_voice.phase != LivePhase::Closed
+        && s.composer
+            .live_voice
+            .open_context
+            .as_ref()
+            .is_none_or(|ctx| !ctx.matches(s))
     {
         dismiss_inner(s, Some(tx));
         return true;
@@ -1457,13 +1388,67 @@ fn drag(s: &mut State, gesture: WindowDrag, tx: &mut Tx) {
     s.composer.live_voice.floating.drag(gesture, tx);
 }
 
+fn occurrence_action(
+    scope: &Rc<()>,
+    occurrence: Option<Rc<()>>,
+    run: impl Fn(&mut State, &mut Tx) + 'static,
+) -> impl Fn(&mut State, &mut Tx) + 'static {
+    screen::action_tx(scope, move |s, tx| {
+        if occurrence
+            .as_ref()
+            .is_some_and(|occ| s.composer.live_voice.same_occurrence(occ))
+        {
+            run(s, tx);
+        }
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn stop_live_for(s: &mut State, occurrence: &Rc<()>) -> bool {
+    if s.composer.live_voice.same_occurrence(occurrence)
+        && matches!(
+            s.composer.live_voice.phase,
+            LivePhase::Starting(_) | LivePhase::Live(_)
+        )
+    {
+        stop_live(s);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn dismiss_for(s: &mut State, occurrence: &Rc<()>) -> bool {
+    s.composer.live_voice.same_occurrence(occurrence) && dismiss(s)
+}
+
+#[cfg(test)]
+pub(crate) fn confirm_consent_for(
+    s: &mut State,
+    engine: LiveVoiceEngine,
+    occurrence: &Rc<()>,
+) -> bool {
+    if !s.composer.live_voice.same_occurrence(occurrence) {
+        return false;
+    }
+    start_live_inner(s, engine, true, None);
+    true
+}
+
 pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
     let compact = crate::shell::breakpoints::is_compact_voice_width(s.shell.width());
     let viewport = s.composer.live_voice.floating.viewport();
     let locale = crate::strings::locale();
+    let occ = s.composer.live_voice.occurrence();
     let drag_scope = s.input_scope.clone();
+    let drag_occ = occ.clone();
     let on_drag = move |s: &mut State, gesture, tx: &mut Tx| {
-        if s.current_scope(&drag_scope) {
+        if s.current_scope(&drag_scope)
+            && drag_occ
+                .as_ref()
+                .is_some_and(|o| s.composer.live_voice.same_occurrence(o))
+        {
             drag(s, gesture, tx);
         }
     };
@@ -1519,10 +1504,10 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
                 },
                 &s.composer.live_voice.floating,
                 on_drag,
-                screen::action_tx(&s.input_scope, |s, tx| {
+                occurrence_action(&s.input_scope, occ.clone(), |s, tx| {
                     dismiss_inner(s, Some(tx));
                 }),
-                screen::action_tx(&s.input_scope, move |s, tx| {
+                occurrence_action(&s.input_scope, occ, move |s, tx| {
                     if is_unavail {
                         dismiss_inner(s, Some(tx));
                         crate::settings::open_voice(s);
@@ -1608,13 +1593,20 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
                 },
                 &s.composer.live_voice.floating,
                 on_drag,
-                screen::action_tx(&s.input_scope, |s, _| stop_live(s)),
-                screen::action_tx(&s.input_scope, |s, tx| {
+                occurrence_action(&s.input_scope, occ.clone(), |s, _| {
+                    if matches!(
+                        s.composer.live_voice.phase,
+                        LivePhase::Starting(_) | LivePhase::Live(_)
+                    ) {
+                        stop_live(s);
+                    }
+                }),
+                occurrence_action(&s.input_scope, occ.clone(), |s, tx| {
                     dismiss_inner(s, Some(tx));
                 }),
-                screen::action_tx(&s.input_scope, |s, _| toggle_mute(s)),
-                screen::action_tx(&s.input_scope, |s, _| interrupt(s)),
-                screen::action_tx(&s.input_scope, |s, _| {
+                occurrence_action(&s.input_scope, occ.clone(), |s, _| toggle_mute(s)),
+                occurrence_action(&s.input_scope, occ.clone(), |s, _| interrupt(s)),
+                occurrence_action(&s.input_scope, occ, |s, _| {
                     crate::settings::open_voice(s);
                 }),
             ));
@@ -1666,33 +1658,4 @@ pub(crate) fn view(s: &State) -> Option<El> {
     }
 
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn interrupted_responses_is_capped_with_fifo_eviction() {
-        let mut interrupted = InterruptedResponses::default();
-        for i in 0..MAX_INTERRUPTED_RESPONSES {
-            interrupted.insert(format!("resp-{i}"));
-        }
-        assert_eq!(interrupted.len(), MAX_INTERRUPTED_RESPONSES);
-
-        // Re-inserting an already-tracked response id does not evict anything.
-        interrupted.insert("resp-0".into());
-        assert_eq!(interrupted.len(), MAX_INTERRUPTED_RESPONSES);
-        assert!(interrupted.contains("resp-0"));
-
-        // Inserting beyond 256 evicts the oldest entries in FIFO order.
-        interrupted.insert("resp-new-1".into());
-        interrupted.insert("resp-new-2".into());
-        assert_eq!(interrupted.len(), MAX_INTERRUPTED_RESPONSES);
-        assert!(!interrupted.contains("resp-0"));
-        assert!(!interrupted.contains("resp-1"));
-        assert!(interrupted.contains("resp-2"));
-        assert!(interrupted.contains("resp-new-1"));
-        assert!(interrupted.contains("resp-new-2"));
-    }
 }
