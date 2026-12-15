@@ -42,9 +42,10 @@ pub(crate) use overlay::{
 };
 pub use rune_kit::headless::{SelectEvent, SelectPhase, SelectState};
 pub(crate) use trigger::{
-    FieldTriggerChrome, InlineTrigger, TriggerAria, field_trigger_el, inline_icon_trigger,
-    inline_trigger_with_keys, wire_trigger_aria,
+    FieldTriggerChrome, InlineTrigger, field_trigger_el, inline_icon_trigger,
+    inline_trigger_with_keys,
 };
+use trigger::{TriggerAria, wire_trigger_aria};
 
 use crate::{
     TextRole, kit,

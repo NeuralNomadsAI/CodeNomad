@@ -383,6 +383,8 @@ static SMARTPHONE: Icon = Icon {
 };
 
 const VIEWPORT_PICKER: &str = "web-preview-viewport-picker";
+#[cfg(test)]
+const VIEWPORT_TRIGGER: &str = "web-preview-viewport-picker-trigger";
 
 #[allow(clippy::too_many_arguments)]
 pub fn viewport_picker<S: 'static>(
