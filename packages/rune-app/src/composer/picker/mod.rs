@@ -52,6 +52,7 @@ pub struct Picker {
     attachments_supported: bool,
     skip_initial_command_refresh: bool,
     entries_scope: Rc<()>,
+    binding_scope: Rc<()>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -91,6 +92,10 @@ impl Picker {
         self.backend.as_ref()
     }
 
+    pub(crate) fn binding_scope(&self) -> Rc<()> {
+        Rc::clone(&self.binding_scope)
+    }
+
     #[cfg(test)]
     pub(crate) fn add_test_command(&mut self, name: &str) {
         self.commands.items.push(Item::Command(Named {
@@ -103,6 +108,13 @@ impl Picker {
     }
 
     pub fn bind(&mut self, backend: Backend) {
+        let switched_session = self.backend.as_ref().is_some_and(|prev| {
+            prev.base != backend.base
+                || prev.workspace != backend.workspace
+                || prev.session != backend.session
+                || prev.session_directory != backend.session_directory
+                || !prev.client.same_connection(&backend.client)
+        });
         if self.skip_initial_command_refresh
             && self
                 .backend
@@ -118,8 +130,14 @@ impl Picker {
             .is_some_and(|prev| prev.same_checkout(&backend));
         let intent = self.commands.intent.take();
         let previous_mentions = same_checkout.then(|| std::mem::take(&mut self.mentions));
+        let binding_scope = if switched_session {
+            Rc::new(())
+        } else {
+            Rc::clone(&self.binding_scope)
+        };
         *self = Self {
             backend: Some(backend),
+            binding_scope,
             ..Self::default()
         };
         if let Some(previous) = previous_mentions {
@@ -207,7 +225,7 @@ impl Picker {
         self.dismissed_command = None;
         self.entries.clear();
         self.selection_moved = false;
-        self.reveal.set(Reveal::Idle);
+        self.reveal = Rc::new(Cell::new(Reveal::Idle));
         self.mentions.reset();
     }
 
@@ -255,7 +273,7 @@ impl Picker {
         self.current = Some((token, draft.to_owned()));
         self.selected = 0;
         self.selection_moved = false;
-        self.reveal.set(Reveal::Reset);
+        self.reveal = Rc::new(Cell::new(Reveal::Reset));
         self.refresh_entries();
     }
 
@@ -429,15 +447,23 @@ impl Picker {
         tab: bool,
         path_only: bool,
     ) -> bool {
-        let Some((token, _)) = self.current.as_ref() else {
+        let Some((token, query)) = self.current.as_ref() else {
             return false;
         };
+        let range = match token {
+            Query::Command(range) | Query::Mention(range) => range,
+        };
+        if self.token(edit).as_ref() != Some(token)
+            || edit.text.get(range.start + 1..range.end) != Some(query.as_str())
+        {
+            return false;
+        }
         let Some(item) = self.entries.get(index) else {
             return false;
         };
         match (token, item) {
             (Query::Command(_), Item::Command(command)) => self.commands.choose(edit, command),
-            (Query::Mention(range), _) if self.token(edit).as_ref() == Some(token) => {
+            (Query::Mention(range), _) => {
                 let mode = if !self.attachments_supported {
                     mentions::Mode::Text
                 } else if path_only {

@@ -7,9 +7,15 @@ use rune::{Tx, edit::TextEdit};
 use std::collections::VecDeque;
 
 mod persistence;
-pub(crate) use persistence::{agent_model_selection, poll, remember_model_pick};
+pub(crate) use persistence::{agent_model_selection, remember_model_pick};
 #[cfg(test)]
 pub(crate) use persistence::{fixture_agent_model_selection, remember_confirmed_model_picks};
+
+pub(crate) fn poll(s: &mut State) -> bool {
+    let mut changed = prune_stale(s);
+    changed |= persistence::poll(s);
+    changed
+}
 
 use codenomad_client::prompt_history::MAX_ENTRIES;
 const MAX_WINDOW_ENTRIES: usize = 3200;
@@ -279,6 +285,9 @@ impl History {
 
 pub(crate) struct Recall {
     id: i64,
+    tab: String,
+    session: String,
+    binding_scope: std::rc::Weak<()>,
     edit: TextEdit,
     command: Option<CommandOrigin>,
     draft: Draft,
@@ -288,6 +297,16 @@ pub(crate) struct Recall {
 }
 
 impl Recall {
+    pub(super) fn matches_binding(&self, picker: &super::picker::Picker) -> bool {
+        let current_binding = std::rc::Rc::downgrade(&picker.binding_scope());
+        self.binding_scope.ptr_eq(&current_binding)
+    }
+
+    fn matches_current(&self, s: &State) -> bool {
+        self.matches_binding(&s.composer.picker)
+            && scope(s).is_some_and(|(_, tab, session)| tab == self.tab && session == self.session)
+    }
+
     pub(crate) fn edit(&self) -> &TextEdit {
         &self.edit
     }
@@ -525,15 +544,41 @@ pub(crate) fn forget_tab(s: &mut State, tab_key: &str) {
     }
 }
 
+pub(crate) fn is_active(s: &State) -> bool {
+    s.composer
+        .recall
+        .as_ref()
+        .is_some_and(|recall| recall.matches_current(s))
+}
+
+pub(crate) fn prune_stale(s: &mut State) -> bool {
+    if s.composer
+        .recall
+        .as_ref()
+        .is_some_and(|recall| !recall.matches_current(s))
+    {
+        s.composer.recall = None;
+        return true;
+    }
+    false
+}
+
 pub(crate) fn fresh(s: &State) -> (&TextEdit, &Draft, bool) {
-    s.composer.recall.as_ref().map_or(
-        (&s.draft, &s.composer.draft, s.composer.attachments_missing),
-        |r| (&r.edit, &r.draft, r.missing),
-    )
+    s.composer
+        .recall
+        .as_ref()
+        .filter(|r| r.matches_current(s))
+        .map_or(
+            (&s.draft, &s.composer.draft, s.composer.attachments_missing),
+            |r| (&r.edit, &r.draft, r.missing),
+        )
 }
 
 pub(crate) fn restore(s: &mut State) {
     if let Some(recall) = s.composer.recall.take() {
+        if !recall.matches_current(s) {
+            return;
+        }
         s.composer
             .picker
             .restore_command(&recall.edit.text, recall.command);
@@ -543,16 +588,20 @@ pub(crate) fn restore(s: &mut State) {
         if recall.fresh_shell_cleared {
             s.composer.shell_mode = false;
         }
+        s.composer.bump_draft_epoch(&s.draft);
     }
 }
 
 pub(super) fn replace_edit(s: &mut State, mut edit: TextEdit) {
     edit.focused = s.draft.focused;
     s.draft = edit;
+    s.composer.draft_was_empty.set(s.draft.text.is_empty());
+    s.composer.bump_draft_epoch(&s.draft);
 }
 
 pub(super) fn clear_recalled(s: &mut State) {
     if let Some(recall) = s.composer.recall.take()
+        && recall.matches_current(s)
         && (s.composer.shell_mode || recall.preserve_attachments)
     {
         for part in recall.draft.attachments {
@@ -579,12 +628,13 @@ pub(super) fn can_browse(s: &State, older: bool) -> bool {
     if s.composer.editing_locked() || s.composer.device.busy() {
         return false;
     }
+    let active_recall = s.composer.recall.as_ref().filter(|r| r.matches_current(s));
     if !older {
-        return s.composer.recall.is_some();
+        return active_recall.is_some();
     }
     scope(s).is_some_and(|(project, tab, session)| {
         s.prompt_history.entries.iter().any(|entry| {
-            s.composer.recall.as_ref().is_none_or(|r| entry.id < r.id)
+            active_recall.is_none_or(|r| entry.id < r.id)
                 && entry.visible_in(&project, &tab, &session)
         })
     })
@@ -597,6 +647,7 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
     {
         return false;
     }
+    prune_stale(s);
     let current = s.composer.recall.as_ref().map(|r| r.id);
     if current.is_none()
         && (!older
@@ -655,11 +706,16 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
             super::literal::paste(&mut edit, &entry.resolved);
             (edit, Draft::default())
         };
+        let entry_id = entry.id;
+        let entry_kind = entry.kind;
         if let Some(recall) = &mut s.composer.recall {
-            recall.id = entry.id;
+            recall.id = entry_id;
         } else {
             s.composer.recall = Some(Recall {
-                id: entry.id,
+                id: entry_id,
+                tab,
+                session,
+                binding_scope: std::rc::Rc::downgrade(&s.composer.picker.binding_scope()),
                 edit: s.draft.clone(),
                 command: s.composer.picker.command_origin(&s.draft.text),
                 draft: s.composer.draft.clone(),
@@ -668,7 +724,7 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
                 fresh_shell_cleared: false,
             });
         }
-        let command = match entry.kind {
+        let command = match entry_kind {
             InputKind::Slash(origin) => Some(origin),
             _ => None,
         };
@@ -697,131 +753,4 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::transport::{Command, PromptOutcome};
-    use rune::{Env, Key, Runtime};
-
-    #[test]
-    fn a_cross_session_command_recall_keeps_the_name_and_compacts_its_arguments() {
-        let mut s = crate::init();
-        let long = "x".repeat(40 * 1024);
-        s.prompt_history
-            .fixture_push("other-tab", "other-session", format!("/inspect {long}"));
-        s.prompt_history.entries.front_mut().unwrap().kind =
-            InputKind::Slash(CommandOrigin::Custom);
-        assert!(step(&mut s, true, true, &mut Tx::default()));
-        assert_eq!(s.draft.text, "/inspect [pasted #1]");
-        let args = s.draft.text.strip_prefix("/inspect ").unwrap();
-        assert_eq!(
-            s.composer.draft.resolve_args(&s.draft, args).as_deref(),
-            Some(long.as_str())
-        );
-    }
-
-    #[test]
-    fn a_slash_like_ordinary_prompt_stays_a_prompt_on_cross_session_recall() {
-        let mut s = crate::init();
-        let long = format!("/btw {}", "x".repeat(40 * 1024));
-        s.prompt_history
-            .fixture_push("other-tab", "other-session", long.clone());
-        assert!(step(&mut s, true, true, &mut Tx::default()));
-        assert_eq!(s.draft.text, "[pasted #1]");
-        assert_eq!(s.composer.draft.resolve_text(&s.draft.text), Some(long));
-    }
-
-    #[test]
-    fn a_refused_attempt_is_recallable_without_overwriting_new_edits() {
-        let (out, commands) = codenomad_client::bounded(1);
-        let mut s = crate::init();
-        s.phase = crate::Phase::Ready;
-        s.commands = Some(out);
-        s.draft = TextEdit::new("attempt");
-        s.composer.picker.set_attachments_supported(true);
-        let file = Attachment::Device {
-            name: "device.txt".into(),
-            mime: "text/plain".into(),
-            bytes: std::sync::Arc::from(b"here".as_slice()),
-            token: None,
-        };
-        assert!(s.composer.draft.attach(file.clone()));
-        let mut rt = Runtime::new(s, crate::view, (900.0, 600.0), Env::new(false, 1.0));
-        rt.update(|s, tx| {
-            tx.focus("composer", false);
-            crate::composer::send(s, tx, false);
-        });
-        let Command::Prompt(first) = commands.try_recv().unwrap() else {
-            panic!("first prompt")
-        };
-        assert!(rt.state.composer.pending());
-        rt.frame(0.0);
-        rt.update(|_, tx| tx.focus("composer", false));
-        rt.frame(0.0);
-        rt.paste("next draft");
-        rt.frame(0.0);
-        assert_eq!(rt.state.draft.text, "next draft");
-        rt.key(Key::Enter.into());
-        rt.frame(0.0);
-        assert!(commands.try_recv().is_err());
-        rt.update(|s, _| {
-            crate::composer::acknowledge(s, &first.id.unwrap(), PromptOutcome::Rejected)
-        });
-        assert_eq!(rt.state.draft.text, "next draft");
-        assert!(rt.state.messages.is_empty());
-
-        rt.update(|s, tx| assert!(step(s, true, true, tx)));
-        assert_eq!(rt.state.draft.text, "attempt");
-        assert_eq!(rt.state.composer.draft.attachments, [file]);
-        rt.paste(" edited");
-        rt.frame(0.0);
-        assert_eq!(fresh(&rt.state).0.text, "next draft");
-        rt.key(Key::Down.into());
-        rt.frame(0.0);
-        assert_eq!(rt.state.draft.text, "next draft");
-        assert!(rt.state.composer.draft.attachments.is_empty());
-        rt.update(|s, tx| assert!(step(s, true, true, tx)));
-        rt.update(|s, tx| crate::composer::send(s, tx, false));
-        let Command::Prompt(recalled) = commands.try_recv().unwrap() else {
-            panic!("recalled prompt")
-        };
-        assert_eq!(recalled.text, "attempt");
-        assert_eq!(recalled.files.len(), 1);
-        assert_eq!(rt.state.draft.text, "next draft");
-    }
-
-    #[test]
-    fn draft_review_removed_paste_does_not_block_keyboard_history() {
-        let mut s = crate::init();
-        let mut tx = Tx::default();
-        s.prompt_history.fixture_push("", "", "previous".into());
-        assert!(crate::composer::long_paste::paste(
-            &mut s,
-            "a\nb\nc\nd",
-            &mut tx
-        ));
-        s.composer.draft.remove(&mut s.draft, 0);
-        assert!(s.draft.text.is_empty());
-        assert!(step(&mut s, true, false, &mut tx));
-        assert_eq!(s.draft.text, "previous");
-        assert!(step(&mut s, false, false, &mut tx));
-        s.draft.undo();
-        assert_eq!(
-            s.composer.draft.resolve_text(&s.draft.text).as_deref(),
-            Some("a\nb\nc\nd")
-        );
-    }
-
-    #[test]
-    fn draft_review_short_cross_session_paste_stays_an_ordinary_prompt() {
-        let mut s = crate::init();
-        s.phase = crate::Phase::Ready;
-        let (out, commands) = codenomad_client::bounded(1);
-        s.commands = Some(out);
-        let text = "/btw one\ntwo\nthree\nfour";
-        s.prompt_history.fixture_push("other", "other", text.into());
-        let mut tx = Tx::default();
-        assert!(step(&mut s, true, true, &mut tx));
-        crate::composer::send(&mut s, &mut tx, false);
-        assert!(matches!(commands.try_recv(), Ok(Command::Prompt(prompt)) if prompt.text == text));
-    }
-}
+mod tests;

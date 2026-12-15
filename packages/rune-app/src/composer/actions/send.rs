@@ -386,7 +386,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 draft: s.composer.draft.clone(),
                 optimistic_running: None,
                 command: Some(attempt),
-                edited: s.composer.recall.is_some(),
+                edited: recall::is_active(s),
                 stashed: false,
                 recallable,
                 received: false,
@@ -447,7 +447,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 draft: s.composer.draft.clone(),
                 optimistic_running: None,
                 command: Some(slash),
-                edited: s.composer.recall.is_some(),
+                edited: recall::is_active(s),
                 stashed: false,
                 recallable,
                 received: false,
@@ -496,7 +496,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         draft: std::mem::take(&mut s.composer.draft),
         optimistic_running: (!was_running).then_some(s.composer.running_revision),
         command: None,
-        edited: s.composer.recall.is_some(),
+        edited: recall::is_active(s),
         stashed: false,
         recallable,
         received: false,
@@ -559,6 +559,7 @@ fn focus_conversation_after_send(s: &mut State, tx: &mut Tx) {
 
 fn renew_editor(s: &mut State, _tx: &mut Tx) {
     s.composer.clear_undo_prefill_marker();
+    s.composer.bump_draft_epoch(&s.draft);
     #[cfg(target_arch = "wasm32")]
     {
         s.rotate_composer_input();

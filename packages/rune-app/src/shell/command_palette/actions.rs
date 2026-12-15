@@ -489,7 +489,7 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
                     if s.draft.text.is_empty()
                         && s.composer.draft.attachments.is_empty()
                         && !s.composer.attachments_missing
-                        && s.composer.recall.is_none()
+                        && !crate::composer::recall::is_active(s)
                         && !s.composer.device.busy()
                         && !s.composer.editing_locked()
                     {

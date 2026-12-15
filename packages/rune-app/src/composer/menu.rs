@@ -162,7 +162,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
         item.description = action.label(s);
         items.push(Rc::new(item));
     }
-    if recall::available(s) || s.composer.recall.is_some() {
+    if recall::available(s) || recall::is_active(s) {
         items.extend([true, false].map(|older| {
             let (key, label) = if older {
                 ("previous", "promptInput.history.previousAriaLabel")
