@@ -741,8 +741,9 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         |s: &mut Window| &mut *s.opencode,
                     );
                     let mut body = col().full_width().children(selector);
-                    if s.opencode.is_local() {
-                        let logs_action = if s.host_support.is_local(&prefs) {
+                    if s.opencode.is_local() || s.opencode.remote_ready() {
+                        let is_local = s.opencode.is_local();
+                        let logs_action = if !is_local || s.host_support.is_local(&prefs) {
                             opencode::logs_action_view(
                                 &s.opencode,
                                 &prefs,
@@ -754,51 +755,23 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         } else {
                             rune::el()
                         };
-                        body = body
-                            .child(opencode::view(
-                                &s.opencode,
-                                &prefs,
-                                Window::start_opencode_install,
-                                |s: &mut Window| s.check_opencode(Some(true)),
-                                |s| &mut *s.opencode,
-                            ))
-                            .child(opencode::executable_view(
+                        body = body.child(opencode::view(
+                            &s.opencode,
+                            &prefs,
+                            Window::start_opencode_install,
+                            |s: &mut Window| s.check_opencode(Some(true)),
+                            |s| &mut *s.opencode,
+                        ));
+                        if is_local {
+                            body = body.child(opencode::executable_view(
                                 &s.opencode,
                                 &prefs,
                                 &s.shared,
                                 wake.clone(),
                                 |s: &mut Window| &mut *s.opencode,
-                            ))
-                            .child(opencode::login_start_view(
-                                &s.opencode,
-                                &prefs,
-                                &s.shared,
-                                wake,
-                                |s: &mut Window| &mut *s.opencode,
-                            ))
-                            .child(s.logging.view(
-                                &s.shared,
-                                &mut layers,
-                                logs_action,
-                                |s: &mut Window| &mut *s.logging,
                             ));
-                    } else if s.opencode.remote_ready() {
-                        let logs_action = opencode::logs_action_view(
-                            &s.opencode,
-                            &prefs,
-                            &s.shared,
-                            wake.clone(),
-                            &mut layers,
-                            |s: &mut Window| &mut *s.opencode,
-                        );
+                        }
                         body = body
-                            .child(opencode::view(
-                                &s.opencode,
-                                &prefs,
-                                Window::start_opencode_install,
-                                |s: &mut Window| s.check_opencode(Some(true)),
-                                |s| &mut *s.opencode,
-                            ))
                             .child(opencode::login_start_view(
                                 &s.opencode,
                                 &prefs,
@@ -806,7 +779,16 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 wake,
                                 |s: &mut Window| &mut *s.opencode,
                             ))
-                            .child(chrome::card(logs_action));
+                            .child(if is_local {
+                                s.logging.view(
+                                    &s.shared,
+                                    &mut layers,
+                                    logs_action,
+                                    |s: &mut Window| &mut *s.logging,
+                                )
+                            } else {
+                                chrome::card(logs_action)
+                            });
                     } else {
                         body = body.child(opencode::remote_status_view(
                             &s.opencode,

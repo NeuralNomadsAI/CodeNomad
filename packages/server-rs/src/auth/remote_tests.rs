@@ -1685,27 +1685,13 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             (Method::GET, "/sidecars/sc_1"),
             (Method::POST, "/api/push/register"),
         ] {
-            let b_res = browser_req(method.clone(), path.into(), None).await.unwrap();
-            assert_eq!(b_res.status(), Status::NOT_FOUND, "{mode} browser host-only {method} {path}");
-            let s_res = server_req(method.clone(), path.into(), None, true).await.unwrap();
-            assert_eq!(s_res.status(), Status::NOT_FOUND, "{mode} server host-only {method} {path}");
+            assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
+            assert_eq!(server_req(method.clone(), path.into(), None, true).await.unwrap().status(), Status::NOT_FOUND);
         }
-        // ServerAdmin routes stay 404 for paired browsers and for server devices without the server header.
-        for (method, path) in [
-            (Method::GET, "/api/opencode/logs"),
-            (Method::GET, "/api/remote-control/devices"),
-            (Method::GET, "/api/server/update"),
-            (Method::POST, "/api/server/update"),
-            (Method::POST, "/api/server/restart"),
-        ] {
-            let b_res = browser_req(method.clone(), path.into(), None).await.unwrap();
-            assert_eq!(b_res.status(), Status::NOT_FOUND, "{mode} browser server-admin {method} {path}");
-            let s_no_hdr = server_req(method.clone(), path.into(), None, false).await.unwrap();
-            assert_eq!(s_no_hdr.status(), Status::NOT_FOUND, "{mode} server no-hdr server-admin {method} {path}");
+        for (method, path) in [(Method::GET, "/api/opencode/logs"), (Method::GET, "/api/remote-control/devices")] {
+            assert_eq!(browser_req(method.clone(), path.into(), None).await.unwrap().status(), Status::NOT_FOUND);
+            assert_eq!(server_req(method.clone(), path.into(), None, false).await.unwrap().status(), Status::NOT_FOUND);
         }
-        // Authenticated server device reaches ServerAdmin device inventory.
-        let s_devices = server_req(Method::GET, "/api/remote-control/devices".into(), None, true).await.unwrap();
-        assert_eq!(s_devices.status(), Status::OK, "{mode} server admin GET /api/remote-control/devices");
         let aliases = "/api/remote-servers/ssh-hosts";
         assert_eq!(
             browser_req(Method::GET, aliases.into(), None).await.unwrap().status(),

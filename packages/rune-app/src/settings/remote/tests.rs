@@ -1933,6 +1933,7 @@ fn connecting_poll_backs_off_on_errors_and_resets_on_verified_ok() {
             starts_on_launch: true,
             state: TunnelState::Connecting,
             manageable: true,
+            tunnel_manageable: None,
             disabled_by_administrator: false,
             previews: false,
             remote_url: None,
@@ -1945,7 +1946,6 @@ fn connecting_poll_backs_off_on_errors_and_resets_on_verified_ok() {
         };
         remote.snapshot = Some((connecting_status.clone(), Some(Vec::new())));
         let stamp = Remote::current_stamp(&prefs, &backend);
-
         for expected in 1..=5 {
             let (tx, rx) = bounded(1);
             tx.try_send(Reply::Snapshot(Err(remote::Error::Transport), None))

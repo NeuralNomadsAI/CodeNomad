@@ -305,7 +305,6 @@ mod tests {
 
     #[test]
     fn poll_clears_flight_and_sets_error_when_channel_closes() {
-        let prefs = Preferences::default();
         let wake: rune::Waker = std::sync::Arc::new(|| {});
         let (cancel, _cancelled) = bounded(1);
         let (out, rx) = bounded(1);
@@ -315,11 +314,11 @@ mod tests {
             flight: Some((cancel, rx)),
             ..State::default()
         };
-        assert!(!state.poll(&prefs, &wake));
+        assert!(!state.poll_target(None, None, &wake));
         assert!(state.loading && state.flight.is_some() && !state.error);
 
         drop(out);
-        assert!(state.poll(&prefs, &wake));
+        assert!(state.poll_target(None, None, &wake));
         assert!(!state.loading && state.flight.is_none() && state.error);
     }
 }

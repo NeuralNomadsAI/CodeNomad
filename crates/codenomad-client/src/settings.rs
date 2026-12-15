@@ -812,7 +812,6 @@ fn config_owner_round_trips_transcript_custom_preset() {
             }
             seen_patch_body.unwrap()
         });
-
         let applied = match Owner::Config.patch(&backend, &doc, false).await {
             PatchOutcome::Applied(value) => value,
             other => panic!("expected Applied, got {other:?}"),

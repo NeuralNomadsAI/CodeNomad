@@ -91,8 +91,11 @@ fn build_context(app: &Shared, check_only: bool) -> Result<Context, &'static str
     if !check_only && !dir_writable(exe_dir) {
         return Err("unwritable");
     }
-    let feed_name = app.settings.with_server_owner_locked(crate::meta::update_feed);
-    let feed = Feed::parse(feed_name).unwrap_or_else(|| Feed::resolve(None, crate::config::VERSION));
+    let configured = app
+        .settings
+        .with_server_owner_locked(|server| server.get("updateFeed").and_then(Value::as_str).map(str::to_owned));
+    let feed =
+        configured.as_deref().and_then(Feed::parse).unwrap_or_else(|| Feed::resolve(None, crate::config::VERSION));
     let repo = std::env::var("CODENOMAD_GITHUB_REPO")
         .ok()
         .map(|s| s.trim().to_owned())

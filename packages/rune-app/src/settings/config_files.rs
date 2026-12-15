@@ -7,6 +7,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings as chrome,
 };
+mod server_target;
 mod syntax;
 
 use std::sync::{
@@ -150,19 +151,6 @@ impl Editor {
         self.server.dismiss_picker();
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-    pub fn dismiss_picker(&mut self) -> bool {
-        self.server.dismiss_picker()
-    }
-
-    fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
-        if self.server.is_local() {
-            prefs.backend.as_ref()
-        } else {
-            self.server.backend()
-        }
-    }
-
     pub fn has_editor(&self) -> bool {
         self.active.is_some() || self.dirty()
     }
@@ -193,16 +181,6 @@ impl Editor {
         self.dirty() || self.busy() || self.unconfirmed_baseline
     }
 
-    #[cfg(any(test, target_arch = "wasm32", mobile))]
-    pub fn poll(&mut self, prefs: &Preferences, wake: &Waker, visible: bool) -> bool {
-        self.poll_with_servers(
-            prefs,
-            super::opencode::remote::ServersSupport::Unsupported,
-            wake,
-            visible,
-        )
-    }
-
     pub(super) fn poll_with_servers(
         &mut self,
         prefs: &Preferences,
@@ -216,44 +194,8 @@ impl Editor {
             false
         };
         let target_backend = self.active_backend(prefs).cloned();
-        if let Some(backend) = target_backend.as_ref()
-            && let Some(owner) = self.owner.as_mut()
-        {
-            if owner.same_backend_server(backend) {
-                if owner.adopt_same_server(backend) {
-                    // Re-authenticated to the same server: preserve loaded files and unsaved edits,
-                    // cancelling reads and invalidating the baseline stamp so clean files reload
-                    // and dirty drafts run a non-destructive baseline check before any PUT.
-                    self.authority.fetch_add(1, Ordering::SeqCst);
-                    self.read = None;
-                    self.verified_stamp = None;
-                    self.last_stamp = None;
-                    self.saved_notice = false;
-                    if let Some(index) = self.active {
-                        self.conflict = false;
-                        self.notice = None;
-                        if self.preserve_draft_on_reconnect() {
-                            self.goal = None;
-                            self.reverify = true;
-                        } else {
-                            self.reverify = false;
-                            self.goal = Some(index);
-                        }
-                    }
-                    changed = true;
-                }
-            } else {
-                self.authority.fetch_add(1, Ordering::SeqCst);
-                let authority = self.authority.clone();
-                let server = std::mem::take(&mut self.server);
-                *self = Self {
-                    authority,
-                    server,
-                    owner: Some(ServerOwner::from_backend(backend)),
-                    ..Self::default()
-                };
-                changed = true;
-            }
+        if let Some(backend) = target_backend.as_ref() {
+            changed |= self.sync_server_owner(backend);
         }
         // Drain in-flight saves even while authentication/transport is down so busy() never
         // locks Preferences open; a foreign owner adoption above already dropped stale writes.
@@ -798,35 +740,6 @@ impl Editor {
         self.notice = Some("filesPanel.draftConflict");
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-    pub(super) fn view_with_servers<S: 'static>(
-        &self,
-        servers_support: super::opencode::remote::ServersSupport,
-        layers: &mut Vec<El>,
-        shared: &std::rc::Rc<std::cell::RefCell<Preferences>>,
-        edit: fn(&mut S) -> &mut Editor,
-    ) -> El {
-        let prefs = shared.borrow();
-        let selector = self
-            .server
-            .selector_view(&prefs, servers_support, shared, layers, edit);
-        let body = if !self.server.is_local() && !self.server.ready() {
-            self.server.status_card_view(&prefs, edit)
-        } else {
-            drop(prefs);
-            self.view(layers, shared, edit)
-        };
-        if let Some(selector) = selector {
-            col()
-                .full_width()
-                .separate(Space::Md)
-                .child(selector)
-                .child(body)
-        } else {
-            body
-        }
-    }
-
     pub fn view<S: 'static>(
         &self,
         layers: &mut Vec<El>,
@@ -1008,36 +921,6 @@ impl Editor {
             }));
         }
         chrome::card(view)
-    }
-}
-
-impl super::opencode::remote::ServerPicker for Editor {
-    const KEY: &'static str = "config-files-server";
-
-    fn picker(&mut self) -> &mut super::opencode::remote::State {
-        &mut self.server
-    }
-
-    fn choose(&mut self, prefs: &mut Preferences, target: super::opencode::remote::Target) {
-        if self.dirty() || self.busy() || !self.unconfirmed_writes.is_empty() {
-            self.server.dismiss_picker();
-            return;
-        }
-        if self.server.preselect(prefs, target) {
-            self.authority.fetch_add(1, Ordering::SeqCst);
-            let authority = self.authority.clone();
-            let server = std::mem::take(&mut self.server);
-            *self = Self {
-                authority,
-                server,
-                ..Self::default()
-            };
-        }
-    }
-
-    fn retry(&mut self) {
-        self.notice = None;
-        self.server.retry();
     }
 }
 

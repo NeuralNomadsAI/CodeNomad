@@ -304,6 +304,7 @@ impl ServerAdmin {
             self.remote_meta.as_ref()
         };
         if self.flight.is_none()
+            && self.restart_wait.is_none()
             && self.update_check.is_none()
             && self.notice.is_none()
             && let Some(meta) = active_meta
@@ -577,6 +578,61 @@ impl ServerAdmin {
             );
         }
         chrome::card(rune_theme_codenomad::loading::status(t("rune.loading")))
+    }
+}
+
+impl super::Info {
+    #[cfg(any(test, target_arch = "wasm32", mobile))]
+    pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
+        self.poll_with_servers(prefs, ServersSupport::Unsupported, wake)
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub fn dismiss_picker(&mut self) -> bool {
+        self.server_admin.picker.dismiss_picker()
+    }
+
+    #[cfg(any(test, target_arch = "wasm32", mobile))]
+    pub fn view<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut super::Info>,
+        remote: Option<fn(&mut S)>,
+    ) -> El {
+        self.local_view(shared, layers, access, remote)
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub(in crate::settings) fn view_with_servers<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        servers_support: ServersSupport,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut super::Info>,
+        edit: fn(&mut S) -> &mut super::Info,
+        remote: Option<fn(&mut S)>,
+    ) -> El {
+        let prefs = shared.borrow();
+        let selector =
+            self.server_admin
+                .picker
+                .selector_view(&prefs, servers_support, shared, layers, edit);
+        let body = if self.server_admin.is_local() {
+            drop(prefs);
+            self.local_view(shared, layers, access, remote)
+        } else {
+            self.server_admin.remote_view(&prefs, shared, access, edit)
+        };
+        if let Some(selector) = selector {
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(selector)
+                .child(body)
+        } else {
+            body
+        }
     }
 }
 

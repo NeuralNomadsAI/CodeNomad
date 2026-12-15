@@ -6,16 +6,18 @@ use codenomad_client::{
 };
 use rune::{El, Waker, col, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, form_controls, info_trigger,
-    layout::{self, Layout, literal_field},
+    Space, info_trigger,
+    layout::{self, Layout},
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub(super) mod approval;
+mod device_actions;
 mod direct;
 mod pairing_view;
 mod qr;
+mod server_target;
 #[cfg(test)]
 mod tests;
 
@@ -248,22 +250,6 @@ impl Remote {
         }
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-    pub fn dismiss_picker(&mut self) -> bool {
-        self.server.dismiss_picker()
-    }
-
-    fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
-        let filter = |b: &&Backend| {
-            prefs.can_retry() && !prefs.transport_lost() && super::ServerOwner::backend_verified(b)
-        };
-        if self.server.is_local() {
-            prefs.backend.as_ref().filter(filter)
-        } else {
-            self.server.backend().filter(filter)
-        }
-    }
-
     fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
         (
             backend.client_id.clone(),
@@ -321,15 +307,6 @@ impl Remote {
         self.detached_mutations
             .retain(|(_, _, rx)| rx.try_recv().is_err() && !rx.is_closed());
         self.detached_mutations.len() != before
-    }
-
-    #[cfg(any(test, target_arch = "wasm32", mobile))]
-    pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
-        self.poll_with_servers(
-            prefs,
-            super::opencode::remote::ServersSupport::Unsupported,
-            wake,
-        )
     }
 
     pub(super) fn poll_with_servers(
@@ -923,54 +900,62 @@ impl Remote {
         {
             return;
         }
-        let eligible = match &action {
-            Action::Refresh { .. } => true,
-            Action::CancelStart(..) => true,
-            Action::Start => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                status.manageable && !status.disabled_by_administrator && !status.enabled
-            }),
-            Action::Stop => self
-                .snapshot
-                .as_ref()
-                .is_some_and(|(status, _)| can_stop(status)),
-            Action::SetPreviews(_) => self
-                .snapshot
-                .as_ref()
-                .is_some_and(|(status, _)| status.manageable && !status.disabled_by_administrator),
-            Action::PairTunnel => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                status.manageable
-                    && !status.disabled_by_administrator
-                    && status.enabled
-                    && status.state == TunnelState::Connected
-                    && status.remote_url.is_some()
-            }),
-            Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                status.manageable
-                    && !status.disabled_by_administrator
-                    && self.selected_direct_origin(status).is_some()
-            }),
-            Action::Revoke(id) => {
-                self.devices_verified
-                    && self.snapshot.as_ref().is_some_and(|(status, devices)| {
-                        status.manageable
-                            && devices.as_ref().is_some_and(|devices| {
-                                devices.iter().any(|device| device.id == *id)
-                            })
-                    })
-            }
-            Action::Rename(id, name) => {
-                self.devices_verified
-                    && codenomad_client::pairing::validate_device_name(name).is_some()
-                    && self.snapshot.as_ref().is_some_and(|(status, devices)| {
-                        status.manageable
-                            && devices.as_ref().is_some_and(|devices| {
-                                devices
-                                    .iter()
-                                    .any(|device| device.id == *id && !device.revocation_pending)
-                            })
-                    })
-            }
-        };
+        let eligible =
+            match &action {
+                Action::Refresh { .. } => true,
+                Action::CancelStart(..) => true,
+                Action::Start => {
+                    self.server.is_local()
+                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                            status.manageable
+                                && status.can_manage_tunnel()
+                                && !status.disabled_by_administrator
+                                && !status.enabled
+                        })
+                }
+                Action::Stop => {
+                    self.server.is_local()
+                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                            status.can_manage_tunnel() && can_stop(status)
+                        })
+                }
+                Action::SetPreviews(_) => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable && !status.disabled_by_administrator
+                }),
+                Action::PairTunnel => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable
+                        && !status.disabled_by_administrator
+                        && status.enabled
+                        && status.state == TunnelState::Connected
+                        && status.remote_url.is_some()
+                }),
+                Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable
+                        && !status.disabled_by_administrator
+                        && self.selected_direct_origin(status).is_some()
+                }),
+                Action::Revoke(id) => {
+                    self.devices_verified
+                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                            status.manageable
+                                && devices.as_ref().is_some_and(|devices| {
+                                    devices.iter().any(|device| device.id == *id)
+                                })
+                        })
+                }
+                Action::Rename(id, name) => {
+                    self.devices_verified
+                        && codenomad_client::pairing::validate_device_name(name).is_some()
+                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                            status.manageable
+                                && devices.as_ref().is_some_and(|devices| {
+                                    devices.iter().any(|device| {
+                                        device.id == *id && !device.revocation_pending
+                                    })
+                                })
+                        })
+                }
+            };
         if !eligible {
             return;
         }
@@ -1248,53 +1233,6 @@ impl Remote {
         });
     }
 
-    #[cfg(test)]
-    pub fn view<S: 'static>(
-        &self,
-        shared: &Rc<RefCell<Preferences>>,
-        layers: &mut Vec<El>,
-        access: fn(&mut S) -> Option<&mut Self>,
-        edit: fn(&mut S) -> &mut Self,
-    ) -> El {
-        self.view_with_servers(
-            shared,
-            super::opencode::remote::ServersSupport::Unsupported,
-            layers,
-            access,
-            edit,
-        )
-    }
-
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-    pub(super) fn view_with_servers<S: 'static>(
-        &self,
-        shared: &Rc<RefCell<Preferences>>,
-        servers_support: super::opencode::remote::ServersSupport,
-        layers: &mut Vec<El>,
-        access: fn(&mut S) -> Option<&mut Self>,
-        edit: fn(&mut S) -> &mut Self,
-    ) -> El {
-        let prefs = shared.borrow();
-        let selector = self
-            .server
-            .selector_view(&prefs, servers_support, shared, layers, edit);
-        let body = if !self.server.is_local() && !self.server.ready() {
-            self.server.status_card_view(&prefs, edit)
-        } else {
-            drop(prefs);
-            self.view_gated(shared, true, layers, access, access, edit)
-        };
-        if let Some(selector) = selector {
-            col()
-                .full_width()
-                .separate(Space::Md)
-                .child(selector)
-                .child(body)
-        } else {
-            body
-        }
-    }
-
     pub fn view_gated<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -1453,7 +1391,7 @@ impl Remote {
             }
 
             if status.manageable && !status.disabled_by_administrator {
-                let can_manage_tunnel = status.can_manage_tunnel();
+                let can_manage_tunnel = is_local && status.can_manage_tunnel();
                 let mut actions = layout::action_row();
                 let mut has_action = false;
                 if status.enabled || starting {
@@ -1609,8 +1547,6 @@ impl Remote {
                         t("remoteControl.devices.lastSeen")
                             .replace("{time}", &pairing_view::last_seen(&device.last_seen_at))
                     };
-                    let revoke = t("remoteControl.devices.revoke");
-                    let rename_label = t("remoteControl.devices.rename");
                     let approved = device
                         .approved_by
                         .as_ref()
@@ -1622,107 +1558,17 @@ impl Remote {
                         && self.snapshot_verified
                         && self.devices_verified
                         && !uncertain;
-                    let actions = if let Some((_, draft)) = self
-                        .rename_draft
-                        .as_ref()
-                        .filter(|(id, _)| *id == device.id)
-                    {
-                        let valid_name =
-                            codenomad_client::pairing::validate_device_name(&draft.text)
-                                .filter(|clean| clean != &device.name);
-                        let edit_id = device.id.clone();
-                        let submit_id = device.id.clone();
-                        let submit_name = valid_name.clone();
-                        let submit_shared = shared.clone();
-                        let submit_allowed = can_edit_device && valid_name.is_some();
-                        let input = form_controls::build_text_input(
-                            literal_field(draft)
-                                .label(rename_label)
-                                .disabled(!can_edit_device)
-                                .on_edit(move |s: &mut S| {
-                                    let remote = edit(s);
-                                    if remote
-                                        .rename_draft
-                                        .as_ref()
-                                        .is_none_or(|(id, _)| *id != edit_id)
-                                    {
-                                        remote.rename_draft =
-                                            Some((edit_id.clone(), TextEdit::default()));
-                                    }
-                                    &mut remote.rename_draft.as_mut().unwrap().1
-                                })
-                                .on_submit(move |s: &mut S, _| {
-                                    let Some(name) = submit_name.clone().filter(|_| submit_allowed)
-                                    else {
-                                        return;
-                                    };
-                                    let Some(state) = access(s) else { return };
-                                    let prefs = submit_shared.borrow();
-                                    if let Some(backend) = state.active_backend(&prefs).cloned()
-                                        && let Some(wake) =
-                                            prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                                    {
-                                        state.start(
-                                            &prefs,
-                                            &backend,
-                                            wake,
-                                            Action::Rename(submit_id.clone(), name),
-                                        );
-                                    }
-                                }),
-                        )
-                        .on_key(move |s: &mut S, event, tx| {
-                            if event.key == rune::Key::Escape
-                                && event.mods == rune::Mods::default()
-                                && !tx.key_repeat()
-                                && let Some(state) = access(s)
-                            {
-                                state.cancel_rename();
-                                true
-                            } else {
-                                false
-                            }
-                        })
-                        .key(&format!("remote-device-rename-input-{}", device.id));
-                        let save_btn = control(
-                            t("settings.memory.save"),
-                            true,
-                            valid_name.is_none(),
-                            Action::Rename(device.id.clone(), valid_name.unwrap_or_default()),
-                        )
-                        .key(&format!("remote-device-rename-save-{}", device.id));
-                        let cancel_btn = chrome::secondary_action(
-                            t("settings.memory.cancel"),
-                            false,
-                            move |s: &mut S| {
-                                if let Some(state) = access(s) {
-                                    state.cancel_rename();
-                                }
-                            },
-                        )
-                        .key(&format!("remote-device-rename-cancel-{}", device.id));
-                        chrome::input_with_actions(input, [save_btn, cancel_btn])
-                    } else {
-                        let start_id = device.id.clone();
-                        let start_name = device.name.clone();
-                        let rename_btn = chrome::secondary_action(
-                            rename_label,
-                            !can_edit_device,
-                            move |s: &mut S| {
-                                if let Some(state) = access(s) {
-                                    state.rename_draft =
-                                        Some((start_id.clone(), TextEdit::new(&start_name)));
-                                }
-                            },
-                        )
-                        .label(&format!("{rename_label} · {}", device.name))
-                        .key(&format!("remote-device-rename-{}", device.id));
-                        let revoke_btn =
-                            control(revoke, false, false, Action::Revoke(device.id.clone()))
-                                .label(&format!("{revoke} · {} · {origin} · {detail}", device.name))
-                                .key(&format!("remote-device-revoke-{}", device.id));
-                        chrome::remote_device_actions([rename_btn, revoke_btn])
-                    };
+                    let actions = device_actions::view(
+                        self,
+                        device,
+                        &origin,
+                        &detail,
+                        can_edit_device,
+                        shared,
+                        access,
+                        edit,
+                        &control,
+                    );
                     list = list.child(chrome::remote_device_card(
                         &device.name,
                         &origin,
@@ -1778,28 +1624,5 @@ impl Remote {
             .children(
                 (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
             )
-    }
-}
-
-impl super::opencode::remote::ServerPicker for Remote {
-    const KEY: &'static str = "remote-server";
-
-    fn picker(&mut self) -> &mut super::opencode::remote::State {
-        &mut self.server
-    }
-
-    fn choose(&mut self, prefs: &mut Preferences, target: super::opencode::remote::Target) {
-        if self.flight.is_some() || self.starting.is_some() || !self.detached_mutations.is_empty() {
-            self.server.dismiss_picker();
-            return;
-        }
-        if self.server.preselect(prefs, target) {
-            self.close();
-        }
-    }
-
-    fn retry(&mut self) {
-        self.close();
-        self.server.retry();
     }
 }

@@ -1,0 +1,104 @@
+//! Server target picker and server-scoped lifecycle wrappers for Settings -> Remote Access.
+use super::Remote;
+use crate::{
+    backend::Backend,
+    settings::{
+        Preferences, ServerOwner,
+        opencode::remote::{ServerPicker, ServersSupport, State as RemotePicker, Target},
+    },
+};
+#[cfg(any(test, target_arch = "wasm32", mobile))]
+use rune::Waker;
+#[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+use rune::{El, col};
+#[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+use rune_theme_codenomad::{Space, layout::Layout};
+#[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+use std::{cell::RefCell, rc::Rc};
+
+impl Remote {
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub fn dismiss_picker(&mut self) -> bool {
+        self.server.dismiss_picker()
+    }
+
+    pub(super) fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        let filter = |b: &&Backend| {
+            prefs.can_retry() && !prefs.transport_lost() && ServerOwner::backend_verified(b)
+        };
+        if self.server.is_local() {
+            prefs.backend.as_ref().filter(filter)
+        } else {
+            self.server.backend().filter(filter)
+        }
+    }
+
+    #[cfg(any(test, target_arch = "wasm32", mobile))]
+    pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
+        self.poll_with_servers(prefs, ServersSupport::Unsupported, wake)
+    }
+
+    #[cfg(test)]
+    pub fn view<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Self>,
+        edit: fn(&mut S) -> &mut Self,
+    ) -> El {
+        self.view_with_servers(shared, ServersSupport::Unsupported, layers, access, edit)
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub(in crate::settings) fn view_with_servers<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        servers_support: ServersSupport,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Self>,
+        edit: fn(&mut S) -> &mut Self,
+    ) -> El {
+        let prefs = shared.borrow();
+        let selector = self
+            .server
+            .selector_view(&prefs, servers_support, shared, layers, edit);
+        let body = if !self.server.is_local() && !self.server.ready() {
+            self.server.status_card_view(&prefs, edit)
+        } else {
+            drop(prefs);
+            self.view_gated(shared, true, layers, access, access, edit)
+        };
+        if let Some(selector) = selector {
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(selector)
+                .child(body)
+        } else {
+            body
+        }
+    }
+}
+
+impl ServerPicker for Remote {
+    const KEY: &'static str = "remote-server";
+
+    fn picker(&mut self) -> &mut RemotePicker {
+        &mut self.server
+    }
+
+    fn choose(&mut self, prefs: &mut Preferences, target: Target) {
+        if self.flight.is_some() || self.starting.is_some() || !self.detached_mutations.is_empty() {
+            self.server.dismiss_picker();
+            return;
+        }
+        if self.server.preselect(prefs, target) {
+            self.close();
+        }
+    }
+
+    fn retry(&mut self) {
+        self.close();
+        self.server.retry();
+    }
+}
