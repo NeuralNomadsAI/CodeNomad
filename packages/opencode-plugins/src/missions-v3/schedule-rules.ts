@@ -175,11 +175,24 @@ export function countdownRegistration(
   return row
 }
 
+export function isActiveRegistration(rule: Automation.Info) {
+  return rule.status !== "done" && rule.status !== "paused"
+}
+
+export function isConsumedOneShot(schedule: MissionScheduleV3) {
+  return schedule.trigger.type === "at" && schedule.lastTickAt !== undefined
+}
+
+export function hasPendingDeferredTick(doc: MissionDocV3, schedule: MissionScheduleV3) {
+  return !!doc.deferredTicks?.some(tick => matchesDeferredTick(doc, schedule, tick))
+}
+
 /** Preserve an intact action, including a native countdown normalized to UTC. */
 export function reactivatedSchedules(doc: MissionDocV3, live: readonly Automation.Info[]) {
   return doc.schedules.map(s => {
     if (!s.enabled || awaitingDeadline(s)) return s
-    const retained = live.some(rule => ownedScheduleID(doc, rule) === s.id && matchesRule(s, rule))
+    if (isConsumedOneShot(s)) return s.automationID ? { ...s, automationID: undefined } : s
+    const retained = live.some(rule => ownedScheduleID(doc, rule) === s.id && isActiveRegistration(rule) && matchesRule(s, rule))
     return retained ? s : { ...s, generation: newScheduleGeneration(), automationID: undefined }
   })
 }
