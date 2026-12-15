@@ -140,7 +140,7 @@ fn scrollable_listbox_exposes_aria_states_and_keeps_focus_in_external_input() {
     let opt0 = find_a11y_by_key(&tree, "opt-0").expect("opt-0");
     let opt1 = find_a11y_by_key(&tree, "opt-1").expect("opt-1");
     let opt2 = find_a11y_by_key(&tree, "opt-2").expect("opt-2");
-    assert_eq!(opt0["role"], "option");
+    assert_eq!(opt0["role"], "list-box-option");
     assert!(has_state(opt0, "selected"));
     assert!(!has_state(opt1, "selected"));
     assert!(has_state(opt2, "disabled"));
@@ -274,7 +274,7 @@ fn prompt_picker_popover_retains_composer_focus_and_handles_loading_and_empty_st
     let tree = rt.accessibility_json();
     assert!(tree.to_string().contains("Searching..."));
     let mut options = Vec::new();
-    collect_roles(&tree, "option", &mut options);
+    collect_roles(&tree, "list-box-option", &mut options);
     assert!(options.is_empty());
 
     // Populated state exposes activeDescendant, option ARIA states, and single-click activation
@@ -297,7 +297,7 @@ fn prompt_picker_popover_retains_composer_focus_and_handles_loading_and_empty_st
     let tree = rt.accessibility_json();
     assert!(tree.to_string().contains("No results"));
     let mut options = Vec::new();
-    collect_roles(&tree, "option", &mut options);
+    collect_roles(&tree, "list-box-option", &mut options);
     assert!(options.is_empty());
 }
 
@@ -489,9 +489,10 @@ fn worktree_delete_listbox_exposes_positions_blocks_disabled_submitting_and_acti
     let tree = rt.accessibility_json();
     let list = find_a11y_by_key(&tree, "worktree-delete-list").expect("worktree delete listbox");
     assert_eq!(list["role"], "list-box");
-    assert_eq!(list["setSize"], 2);
     let opt_a = find_a11y_by_key(&tree, "worktree-delete-option-feat-a").expect("feat-a");
     let opt_b = find_a11y_by_key(&tree, "worktree-delete-option-feat-b").expect("feat-b");
+    assert_eq!(opt_a["setSize"], 2);
+    assert_eq!(opt_b["setSize"], 2);
     assert_eq!(opt_a["position"], 1);
     assert_eq!(opt_b["position"], 2);
     assert!(has_state(opt_a, "selected"));
