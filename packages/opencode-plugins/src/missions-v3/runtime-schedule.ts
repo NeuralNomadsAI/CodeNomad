@@ -3,7 +3,7 @@ import type { Goal } from "@opencode/schema/goal"
 import type { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import type { Tool } from "@opencode/schema/tool"
-import { activeRun, failAutonomousPass, isScheduledPass } from "./autonomy"
+import { activeRun, failAutonomousPass, isScheduledPass, withPendingUsage } from "./autonomy"
 import { matchesChildWait, pendingChildRepair, wakeForChildren } from "./child-wait"
 import { beforeArming, executionStart, inheritedPause } from "./goal-observation"
 import { evaluateConditions, type EventEvaluationResult, type EventEvaluatorDeps } from "./events"
@@ -185,8 +185,8 @@ export async function closeIdlePass(
     await ctx.syncParentNode({ ...closed, status: end.status }, ts, end.summary)
     return closed
   }
-  const settled = await ctx.store.update(mission.id, undefined, cur => {
-    const run = activeRun(cur)
+  const settled = await ctx.store.update(mission.id, undefined, raw => {
+    const cur = withPendingUsage(ctx.store.projectToken, raw), run = activeRun(cur)
     if (cur.status !== "running" || cur.sessionID !== mission.sessionID || run?.id !== activeRun(mission)?.id
       || (mission.autonomy && mission.pendingInstruction && (ctx.native.interrupted(mission)
         || !isDeepStrictEqual(cur.pendingInstruction, mission.pendingInstruction)))) {
@@ -331,12 +331,12 @@ export function settleUndeliveredLaunch(
       // The session may belong to a live independent Goal. Keep the original
       // opening for Resume without touching the execution or its profile.
       if ((!mission.pendingInstruction && !opening) || !current.autonomy) return false
-      const paused = await store.update(current.id, current.revision, cur => {
-        if (ctx.native.interrupted(cur)) throw new MissionStoreError("conflict", "Mission interrupted")
-        return {
-          ...cur, status: "paused", pendingInstruction: opening ?? cur.pendingInstruction,
-          autonomy: { ...cur.autonomy!, phase: "blocked" },
-        }
+      const paused = await store.update(current.id, current.revision, raw => {
+        if (ctx.native.interrupted(raw)) throw new MissionStoreError("conflict", "Mission interrupted")
+        const cur = withPendingUsage(projectToken, raw)
+        if (!cur.autonomy) return cur
+        return { ...cur, status: "paused", pendingInstruction: opening ?? cur.pendingInstruction,
+          autonomy: { ...cur.autonomy, phase: cur.autonomy.phase === "budget" ? "budget" : "blocked" } }
       }, "retry")
       const synced = await ctx.native.syncAutomations(paused)
       ctx.emit(synced)
@@ -737,7 +737,7 @@ async function admitTick(
       }
       return {
         ...cur, schedules, status: "running", runs: [...cur.runs, run],
-        ...(schedule.kind !== "shell" ? nextPassPlan(cur) : {}),
+        ...(schedule.kind !== "shell" ? { ...nextPassPlan(cur), reportedRunID: undefined } : {}),
         ...(cur.autonomy && schedule.kind !== "shell" ? { autonomy: begin(runID, ts, cur.autonomy.tokenBudget) } : {}),
         // The previous ID can exclude a stale activation, but its command
         // and ownership evidence belong exclusively to the settled pass.

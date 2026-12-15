@@ -3,6 +3,7 @@ import { Goal } from "@opencode/schema/goal"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import { Effect, Stream } from "effect"
 import { MissionBudgetExhausted } from "./autonomy"
+import { usageEventKey } from "./budget-attribution"
 import { migrateLegacyMissionsV2ToV3, recoverGlobalProjectMissions } from "./migrate"
 import { emitMissionChanged, registerMissionsV3Rpc } from "./rpc"
 import { MissionRuntimeV3, type MissionChangedEvent, type MissionRuntimeOptions } from "./runtime"
@@ -150,7 +151,7 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
               if (event.type === "session.deleted") runtime.idlePublication.cancel(event.data.sessionID)
               else if (event.type === "session.step.ended") {
                 const { tokens, cost } = event.data
-                void runtime.autonomy.queueUsage(enqueue, sid, event.created, TokenUsage.total(tokens), cost)
+                void runtime.autonomy.queueUsage(enqueue, sid, event.created, TokenUsage.total(tokens), cost, usageEventKey(event))
               } else {
                 runtime.idlePublication.published(event.data.sessionID, event.type !== "session.execution.succeeded", event.created)
                 if (event.type === "session.execution.interrupted") {

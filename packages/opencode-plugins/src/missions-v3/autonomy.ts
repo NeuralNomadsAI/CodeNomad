@@ -5,6 +5,10 @@ import { isDeepStrictEqual } from "node:util"
 import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import {
+  chargedState, decideUsageAttribution, isValidUsageDelta, matchesUsage, preserveAccounting, usageSettled,
+  type UsageReceipt,
+} from "./budget-attribution"
+import {
   decideAutonomyIdle, decideAutonomyReconcileActivity, decideAutonomyReconcilePre, decideAutonomyWakeOutcome,
   deliveryOwner, hasActiveAutonomyPass, pendingText, sameDeliveryOwner, type DeliveryOwner,
 } from "./delivery-decision"
@@ -39,9 +43,7 @@ type IdleObservation = { busyAt?: number; hook?: boolean }
 type Terminal = Pick<Autonomy, "since" | "turns" | "phase" | "attempts"> & {
   event: ExecutionEvent; message?: string; retryAt?: number
 }
-type Usage = Pick<Autonomy, "tokens" | "cost"> & Pick<MissionDocV3, "sessionID" | "revision"> & {
-  runID?: string; terminal?: Terminal
-}
+type Usage = UsageReceipt & { terminal?: Terminal }
 type PendingEvent = {
   project: string; sessionID: string; created: number; done: Promise<void>
   accounts?: ReadonlyMap<string, string | undefined>
@@ -49,20 +51,6 @@ type PendingEvent = {
 const deliveries = hubSlot("autonomy.deliveries", () => new Map<string, DeliveryReceipt>())
 const pendingEvents = hubSlot("autonomy.pendingEvents", () => new Set<PendingEvent>())
 const pendingUsage = hubSlot("autonomy.pendingUsage", () => new Map<string, Usage>())
-
-// Absolute totals make a lost write acknowledgement safe to confirm. A
-// reporting step can arrive after its coordinator has closed the pass.
-function matchesUsage(doc: MissionDocV3, usage: Usage) {
-  const run = doc.autonomy?.phase === "finished" ? doc.runs.find(r => r.id === doc.reportedRunID) : activeRun(doc)
-  return doc.autonomy && doc.status !== "stopped" && doc.sessionID === usage.sessionID
-    && doc.revision >= usage.revision && !run?.shell && run?.status !== "stopped" && run?.id === usage.runID
-}
-
-function chargedState(state: Autonomy, usage: Usage): Autonomy {
-  const tokens = Math.max(state.tokens, usage.tokens)
-  const exhausted = state.phase !== "finished" && state.tokenBudget !== undefined && tokens - (state.budgetBase ?? 0) >= state.tokenBudget
-  return { ...state, tokens, cost: Math.max(state.cost, usage.cost), phase: exhausted ? "budget" : state.phase }
-}
 
 function unconfirmedUsage(project: string, doc: MissionDocV3) {
   const usage = pendingUsage.get(`${project}:${doc.id}`)
@@ -152,17 +140,21 @@ export async function failAutonomousPass(store: MissionStoreV3, native: MissionN
   const { waiting, retryAt, backgroundAt, pendingPrompt, ...state } = doc.autonomy
   const settled = await store.withReadRetry().withControlSessions([doc], async (owns, [current]) => {
     const closed = await store.update(doc.id, undefined, cur => {
-      if (!cur.autonomy || cur.status !== "running" || cur.sessionID !== doc.sessionID || activeRun(cur)?.id !== runID ||
-        (doc.pendingInstruction && (native.interrupted(doc) || !isDeepStrictEqual(cur.pendingInstruction, doc.pendingInstruction)))) {
+      const merged = withPendingUsage(store.projectToken, deliveredTurn(store.projectToken, cur) ?? cur)
+      if (!merged.autonomy || merged.status !== "running" || merged.sessionID !== doc.sessionID || activeRun(merged)?.id !== runID ||
+        (doc.pendingInstruction && (native.interrupted(doc) || !isDeepStrictEqual(merged.pendingInstruction, doc.pendingInstruction)))) {
         throw new Error("Mission pass changed")
       }
+      const { waiting: _w, retryAt: _r, backgroundAt: _b, pendingPrompt: _p, ...fresh } = merged.autonomy
+      const nextState = preserveAccounting(fresh, { ...fresh, stalls: Math.max(fresh.stalls, state.stalls),
+        progress: state.progress ?? fresh.progress, tokens: state.tokens, cost: state.cost, phase, since: ts })
       return {
-        ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : "failed",
-        autonomy: { ...state, phase, since: ts },
-        nodes: cur.nodes.map(n => n.kind === "task" && n.status === "running"
+        ...merged, status: merged.schedules.some(s => s.enabled) ? "idle" : "failed",
+        autonomy: nextState,
+        nodes: merged.nodes.map(n => n.kind === "task" && n.status === "running"
           ? { ...n, status: "cancelled", updatedAt: ts } : n),
-        schedules: cur.schedules.map(s => s.id === failedScheduleID ? { ...s, lastOutcome: "failed" } : s),
-        runs: cur.runs.map(r => r.id === runID ? { ...r, status: "failed", endedAt: ts, summary } : r),
+        schedules: merged.schedules.map(s => s.id === failedScheduleID ? { ...s, lastOutcome: "failed" } : s),
+        runs: merged.runs.map(r => r.id === runID ? { ...r, status: "failed", endedAt: ts, summary } : r),
       }
     }, "retry")
     native.cancelPrompts(doc.id)
@@ -246,7 +238,7 @@ export class MissionAutonomy {
     const key = `${this.store.projectToken}:${doc.id}`
     const usage = pendingUsage.get(key)
     if (usage && doc.revision >= usage.revision && (!matchesUsage(doc, usage)
-      || (doc.autonomy.tokens >= usage.tokens && doc.autonomy.cost >= usage.cost))) pendingUsage.delete(key)
+      || usageSettled(doc.autonomy, usage))) pendingUsage.delete(key)
     const receipt = deliveries.get(key)
     if (receipt && doc.revision >= receipt.revision && !matchesTurn(doc, receipt)) deliveries.delete(key)
   }
@@ -256,6 +248,7 @@ export class MissionAutonomy {
     this.watchedTurns.delete(doc.id)
     this.cancel(doc.id)
     if (doc.sessionID && this.owners.get(doc.sessionID)?.id === doc.id) this.owners.delete(doc.sessionID)
+    if (doc.sessionID && this.accounts.get(doc.sessionID)?.runs.has(doc.id)) this.accounts.delete(doc.sessionID)
     const key = `${this.store.projectToken}:${doc.id}`
     pendingUsage.delete(key)
     deliveries.delete(key)
@@ -274,7 +267,9 @@ export class MissionAutonomy {
         || cur.sessionID !== doc.sessionID || run?.id !== activeRun(doc)?.id) {
         throw new Error("Mission pass changed")
       }
-      const autonomy = typeof change === "function" ? change(deliveredTurn(this.store.projectToken, cur)?.autonomy ?? cur.autonomy) : change
+      const base = withPendingUsage(this.store.projectToken, deliveredTurn(this.store.projectToken, cur) ?? cur).autonomy ?? cur.autonomy
+      const proposed = typeof change === "function" ? change(base) : change
+      const autonomy = preserveAccounting(base, proposed)
       // A verified provider cooldown supersedes the opening receipt, even
       // when the prompt acknowledgement has not returned yet.
       const pendingInstruction = autonomy.phase === "quota" ? undefined
@@ -658,10 +653,11 @@ export class MissionAutonomy {
 
   // Capture the affected passes before yielding to the event FIFO. A child
   // step can exhaust its parent's budget before the child report arrives.
-  queueUsage(enqueue: Enqueue, sid: string, created: number, tokens: number, cost: number) {
+  queueUsage(enqueue: Enqueue, sid: string, created: number, tokens: number, cost: number, eventKey?: string) {
     const owner = this.owners.get(sid)
     const binding = this.accounts.get(sid)
     this.accounts.delete(sid)
+    if (!isValidUsageDelta(tokens, cost)) return
     const accounts = binding?.runs ?? (owner && new Map([[owner.id, owner.runID]]))
     if (!accounts?.size) return
     const done = enqueue(async () => {
@@ -669,60 +665,58 @@ export class MissionAutonomy {
       if (checked && !checked.accepted) return
       const opening = binding?.opening && checked?.busyAt !== undefined
         ? { ...binding.opening, busyAt: checked.busyAt } : undefined
-      const exhausted = await this.charge(sid, accounts, !!binding, created, tokens, cost, opening)
+      const exhausted = await this.charge(sid, accounts, !!binding, created, tokens, cost, opening, eventKey)
       for (const doc of exhausted) await this.pause.budget(doc)
     })
     return this.trackEvent({ project: this.store.projectToken, sessionID: sid, created, accounts, done })
   }
 
   private async charge(
-    sid: string,
-    accounts: ReadonlyMap<string, string | undefined>,
-    bound: boolean,
-    created: number,
-    tokens: number,
-    cost: number,
-    opening?: { owner: MissionDocV3; messageID: string; busyAt: number },
+    sid: string, accounts: ReadonlyMap<string, string | undefined>, bound: boolean,
+    created: number, tokens: number, cost: number,
+    opening?: { owner: MissionDocV3; messageID: string; busyAt: number }, eventKey?: string,
   ) {
     const exhausted: MissionDocV3[] = []
     for (const [id, runID] of accounts) {
       let rejected = false
       await withMissionLifecycleLock(this.store.projectToken, id, async () => {
-        const stored = await this.store.get(id)
-        const doc = stored && (deliveredTurn(this.store.projectToken, stored) ?? stored)
-        const state = doc?.autonomy
-        // Shell passes keep the previous coordinator's accounting. Only its
-        // bound final step can charge it, never a later coordinator pass.
-        const finalStep = bound && state?.phase === "finished"
-        // The report names the coordinator even when a command was appended
-        // later without a shell marker. A subsequent report replaces that ID.
-        const run = finalStep ? doc?.runs.find(r => r.id === doc.reportedRunID)
-          : doc && (activeRun(doc) ?? doc.runs.at(-1))
-        // An opening bound before its message timestamp was published can prove
-        // to predate the refined boundary once confirmation records it.
-        if (opening && id === opening.owner.id && doc && state && !run?.shell
-          && runID === run?.id && this.native.sameCoordinator(opening.owner, doc)
-          && state.turns === 0 && (doc.pendingInstruction?.messageID === opening.messageID || state.openingSince !== undefined)
-          && opening.busyAt < this.native.openingStart(doc, opening.busyAt)) {
-          rejected = true
-          return
+        const readAccount = async () => {
+          const stored = await this.store.get(id)
+          const doc = stored && (deliveredTurn(this.store.projectToken, stored) ?? stored)
+          const pending = doc && unconfirmedUsage(this.store.projectToken, doc)
+          const merged = doc ? withPendingUsage(this.store.projectToken, doc) : undefined
+          const state = merged?.autonomy
+          const run = bound && state?.phase === "finished" ? merged?.runs.find(r => r.id === merged.reportedRunID)
+            : merged && (activeRun(merged) ?? merged.runs.at(-1))
+          const openingRejected = Boolean(opening && id === opening.owner.id && merged && state && !run?.shell
+            && runID === run?.id && this.native.sameCoordinator(opening.owner, merged) && state.turns === 0
+            && (merged.pendingInstruction?.messageID === opening.messageID || state.openingSince !== undefined)
+            && opening.busyAt < this.native.openingStart(merged, opening.busyAt))
+          return { doc, pending, decision: decideUsageAttribution({
+            doc: merged, sid, runID, bound, created, tokens, cost, eventKey, openingRejected, pendingKeys: pending?.eventKeys,
+          }) }
         }
-        if (!doc || !state || run?.shell || created < (run?.startedAt ?? state.since)) return
-        if (runID !== run?.id || (!bound && doc.sessionID !== sid)) return
-        // The reporting tool can finish the pass before its step usage arrives.
-        if (finalStep ? !run || run.status === "stopped" || doc.status === "stopped" : doc.status !== "running") return
+        let { doc, pending, decision } = await readAccount()
+        if (decision.action === "reject") { if (decision.stopAncestors) rejected = true; return }
+        if (decision.action === "dedup") return
         // A Location can see an end without the context hook. Only this
         // fallback needs a live check; a bound final step can arrive late.
-        if (!bound && await this.native.ownsExecution(doc, created) !== true) return
-        const base = withPendingUsage(this.store.projectToken, doc).autonomy ?? state
-        const usage = { runID, sessionID: doc.sessionID, revision: doc.revision, tokens: base.tokens + tokens, cost: base.cost + cost }
+        if (!bound) {
+          if (!doc || await this.native.ownsExecution(doc, created) !== true) return
+          ;({ doc, pending, decision } = await readAccount())
+          if (decision.action !== "charge") return
+        }
+        if (!doc) return
+        const { usage } = decision
+        const key = `${this.store.projectToken}:${id}`
         let charged: MissionDocV3
         try {
           charged = await this.writeUsage(doc, usage, "retry")
+          if (pending && pendingUsage.get(key) === pending) pendingUsage.delete(key)
         } catch {
           // Keep this account only. The next ancestor must still receive its
           // own charge, even if this Location unloads before confirmation.
-          pendingUsage.set(`${this.store.projectToken}:${id}`, usage)
+          pendingUsage.set(key, usage)
           await setImmediate()
           if (this.signal?.aborted) return
           const current = await this.store.get(id).catch(() => undefined)
@@ -762,7 +756,7 @@ export class MissionAutonomy {
     const usage = unconfirmedUsage(this.store.projectToken, doc)
     const state = doc.autonomy
     if (!usage || !state) return doc
-    if (state.tokens >= usage.tokens && state.cost >= usage.cost) {
+    if (usageSettled(state, usage)) {
       this.track(doc)
       return doc
     }

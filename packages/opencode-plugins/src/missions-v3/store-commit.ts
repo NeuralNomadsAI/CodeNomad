@@ -93,7 +93,9 @@ export async function commitMissionWrites(
       const saved = await read(after)
       if (isDeepStrictEqual(saved, before)) continue
       if (!before || !isDeepStrictEqual(saved, after)) break
-      await write(before)
+      await write(before).catch(async rollbackError => {
+        if (!isDeepStrictEqual(await read(before), before)) throw rollbackError
+      })
     }
     throw error
   }
