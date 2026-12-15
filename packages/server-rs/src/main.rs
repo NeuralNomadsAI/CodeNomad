@@ -100,9 +100,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     if serve {
-        if complete && host::upgrade::restart_requested() {
-            host::log_file::info("app", "Restart requested; exiting with code 75 for service supervisor");
-            host::line("CODENOMAD_SHUTDOWN_STATUS:complete");
+        if !host::native_parent::available() && host::upgrade::restart_requested() {
+            let status = if complete { "complete" } else { "incomplete" };
+            host::log_file::info(
+                "app",
+                &format!("Restart requested (shutdown {status}); exiting with code 75 for service supervisor"),
+            );
+            host::line(&format!("CODENOMAD_SHUTDOWN_STATUS:{status}"));
             std::process::exit(75);
         }
         host::finish(complete);

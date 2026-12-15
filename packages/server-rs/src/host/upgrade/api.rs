@@ -198,6 +198,12 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
             json!({ "error": "Server self-update is unavailable", "code": reason }),
         );
     }
+    if restart_requested() {
+        return no_store_json(
+            Status::CONFLICT,
+            json!({ "error": "Server restart is already in progress", "code": "restart_in_progress" }),
+        );
+    }
     let Ok(_guard) = UPDATE_LOCK.try_lock() else {
         return no_store_json(
             Status::CONFLICT,

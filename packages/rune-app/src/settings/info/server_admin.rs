@@ -43,8 +43,10 @@ pub(super) struct ServerAdmin {
     remote_owner: Option<String>,
     remote_meta: Option<Value>,
     remote_meta_flight: Option<(Sender<()>, Receiver<Option<Value>>)>,
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     remote_meta_failed: bool,
     remote_meta_refresh: bool,
+    restart_wait: Option<Receiver<()>>,
     admin_owner: Option<String>,
     update_check: Option<UpdateCheck>,
     flight: Option<AdminFlight>,
@@ -59,6 +61,7 @@ impl ServerAdmin {
     pub(super) fn close(&mut self) {
         self.picker.dismiss_picker();
         self.remote_meta_flight = None;
+        self.restart_wait = None;
         self.flight = None;
     }
 
@@ -66,8 +69,12 @@ impl ServerAdmin {
         self.remote_owner = None;
         self.remote_meta = None;
         self.remote_meta_flight = None;
-        self.remote_meta_failed = false;
+        #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+        {
+            self.remote_meta_failed = false;
+        }
         self.remote_meta_refresh = true;
+        self.restart_wait = None;
         self.admin_owner = None;
         self.update_check = None;
         self.flight = None;
@@ -98,15 +105,41 @@ impl ServerAdmin {
                 self.remote_owner = target_id.map(str::to_owned);
                 self.remote_meta = None;
                 self.remote_meta_flight = None;
-                self.remote_meta_failed = false;
+                #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+                {
+                    self.remote_meta_failed = false;
+                }
                 self.remote_meta_refresh = true;
+                self.restart_wait = None;
                 changed = true;
+            }
+            if let Some(rx) = &self.restart_wait {
+                match rx.try_recv() {
+                    Ok(()) => {
+                        self.restart_wait = None;
+                        self.remote_meta_refresh = true;
+                        self.notice = None;
+                        self.update_check = None;
+                        changed = true;
+                    }
+                    Err(_) if rx.is_closed() => {
+                        self.restart_wait = None;
+                        self.remote_meta_refresh = true;
+                        self.notice = None;
+                        self.update_check = None;
+                        changed = true;
+                    }
+                    Err(_) => {}
+                }
             }
             if let Some((_, rx)) = &self.remote_meta_flight {
                 match rx.try_recv() {
                     Ok(value) => {
                         self.remote_meta_flight = None;
-                        self.remote_meta_failed = value.is_none();
+                        #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+                        {
+                            self.remote_meta_failed = value.is_none();
+                        }
                         if let Some(value) = value {
                             self.remote_meta = Some(value);
                         }
@@ -114,7 +147,10 @@ impl ServerAdmin {
                     }
                     Err(_) if rx.is_closed() => {
                         self.remote_meta_flight = None;
-                        self.remote_meta_failed = true;
+                        #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+                        {
+                            self.remote_meta_failed = true;
+                        }
                         changed = true;
                     }
                     Err(_) => {}
@@ -194,7 +230,8 @@ impl ServerAdmin {
                                 if outcome.restarting {
                                     self.notice = Some(AdminNotice::Restarting);
                                     if !self.is_local() {
-                                        self.remote_meta_refresh = true;
+                                        self.remote_meta = None;
+                                        self.schedule_post_restart_refresh(wake);
                                     }
                                 } else if outcome.outcome == "up_to_date" {
                                     self.notice = Some(AdminNotice::UpToDate);
@@ -232,7 +269,8 @@ impl ServerAdmin {
                             Ok(()) => {
                                 self.notice = Some(AdminNotice::Restarting);
                                 if !self.is_local() {
-                                    self.remote_meta_refresh = true;
+                                    self.remote_meta = None;
+                                    self.schedule_post_restart_refresh(wake);
                                 }
                             }
                             Err(server_admin::Error::Server(msg)) => {
@@ -277,6 +315,18 @@ impl ServerAdmin {
             changed = true;
         }
         changed
+    }
+
+    fn schedule_post_restart_refresh(&mut self, wake: &Waker) {
+        let (out, rx) = bounded(1);
+        self.restart_wait = Some(rx);
+        let wake = wake.clone();
+        platform::spawn(async move {
+            platform::sleep(std::time::Duration::from_secs(3)).await;
+            if out.send(()).await.is_ok() {
+                wake();
+            }
+        });
     }
 
     fn start_check(&mut self, backend: Backend, wake: Waker) {
@@ -337,7 +387,7 @@ impl ServerAdmin {
         if !can_update && !can_restart && self.is_local() {
             return None;
         }
-        let busy = self.flight.is_some();
+        let busy = self.flight.is_some() || matches!(self.notice, Some(AdminNotice::Restarting));
         let mut rows = col().full_width().separate(Space::Sm);
         if let Some(version) = meta["serverVersion"]
             .as_str()
@@ -493,6 +543,13 @@ impl ServerAdmin {
             return self
                 .controls_card(meta, shared, access)
                 .unwrap_or_else(rune::el);
+        }
+        if matches!(self.notice, Some(AdminNotice::Restarting)) {
+            return chrome::card(
+                text(t("settings.info.server.restarting"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+            );
         }
         if self.remote_meta_failed {
             let retry_shared = shared.clone();

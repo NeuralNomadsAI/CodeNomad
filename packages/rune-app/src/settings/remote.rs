@@ -1483,7 +1483,7 @@ impl Remote {
 
                 let mut origins: Vec<_> =
                     status.direct_origins.iter().map(String::as_str).collect();
-                if let Some(recommended) = self.direct.recommended_origin() {
+                if is_local && let Some(recommended) = self.direct.recommended_origin() {
                     origins.sort_by_key(|origin| *origin != recommended);
                 }
                 if let Some(origin) = self.selected_direct_origin(status) {
@@ -1738,9 +1738,8 @@ impl Remote {
         } else if host_ready
             && (!prefs.can_retry()
                 || prefs.transport_lost()
-                || prefs
-                    .backend
-                    .as_ref()
+                || self
+                    .active_backend(&prefs)
                     .is_some_and(|b| !super::ServerOwner::backend_verified(b)))
         {
             rc = rc.child(rune_theme_codenomad::feedback::inline_error(t(

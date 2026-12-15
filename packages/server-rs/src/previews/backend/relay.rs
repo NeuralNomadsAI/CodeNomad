@@ -110,6 +110,16 @@ pub(super) fn allowed(method: &Method, path: &str) -> bool {
     !segment.contains('/') && crate::shared::decode_component(segment).is_some()
 }
 
+fn project_remote_control_status(value: &mut Value) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    obj.insert("manageable".into(), json!(false));
+    for key in ["tunnelManageable", "serverId", "directOrigins", "directPairingId", "tunnelPairingId"] {
+        obj.remove(key);
+    }
+}
+
 pub(super) fn allowed_for(method: &Method, path: &str, remote: bool) -> bool {
     allowed(method, path)
         || (!remote
@@ -192,6 +202,31 @@ fn server_admin_relay_is_local_host_only_and_never_chained_remotely() {
         assert!(!allowed_for(&method, path, false), "tunnel/host-local route {method} {path} must not relay");
         assert!(!allowed_for(&method, path, true), "tunnel/host-local route {method} {path} must not relay remotely");
     }
+
+    let mut status = json!({
+        "enabled": true,
+        "manageable": true,
+        "tunnelManageable": false,
+        "serverId": "srv-1",
+        "directOrigins": ["https://192.168.1.33:9898"],
+        "directPairingId": "pair-1",
+        "tunnelPairingId": "pair-2",
+        "state": "connected"
+    });
+    project_remote_control_status(&mut status);
+    assert_eq!(status["manageable"], false);
+    assert_eq!(status["state"], "connected");
+    for key in ["tunnelManageable", "serverId", "directOrigins", "directPairingId", "tunnelPairingId"] {
+        assert!(status.get(key).is_none(), "{key} must be stripped from remote-relayed status");
+    }
+
+    let mut meta = json!({
+        "serverSelfUpdate": { "supported": true },
+        "capabilities": ["workspaces", "server-self-update", "server-restart", "remote-control"]
+    });
+    crate::meta::strip_server_admin(&mut meta);
+    assert!(meta.get("serverSelfUpdate").is_none());
+    assert_eq!(meta["capabilities"], json!(["workspaces", "remote-control"]));
 }
 
 #[cfg(test)]
@@ -357,6 +392,8 @@ pub(super) async fn business(
     let project_instructions = remote
         && workspace_route.is_some_and(|route| crate::opencode::proxy::instruction_collection(route, req.method()));
     let project_config = remote && path == SERVER_CONFIG;
+    let project_remote_status = remote && *req.method() == Method::GET && path == "/api/remote-control/status";
+    let project_remote_meta = remote && *req.method() == Method::GET && path == "/api/meta";
     if instructions_mutation && !super::explicitly_enabled(&app) {
         return refused();
     }
@@ -513,8 +550,14 @@ pub(super) async fn business(
         if (instructions_mutation || memory_config_write) && !super::explicitly_enabled(&app) {
             return Ok(None);
         }
-        let mut request =
-            relay_request(&client, &method, target, &g.server, &parts.headers, project_instructions || project_config);
+        let mut request = relay_request(
+            &client,
+            &method,
+            target,
+            &g.server,
+            &parts.headers,
+            project_instructions || project_config || project_remote_status || project_remote_meta,
+        );
         if let Some(cookie) = g.cookie.lock().unwrap().clone() {
             request = request.header(header::COOKIE, cookie);
         }
@@ -621,6 +664,42 @@ pub(super) async fn business(
             let Value::Object(mut server) = value else { return unsupported() };
             server.remove("memoryEnabled");
             Value::Object(server)
+        };
+        for name in [
+            header::CONTENT_ENCODING,
+            header::CONTENT_DISPOSITION,
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::ETAG,
+            header::LAST_MODIFIED,
+        ] {
+            headers.remove(name);
+        }
+        headers.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+        return super::super::proxy::make(status, headers, Json(value).into_response().into_body());
+    }
+    if (project_remote_status || project_remote_meta) && status.is_success() {
+        if headers.contains_key(header::CONTENT_ENCODING) {
+            return endpoint_error(Status::BAD_GATEWAY, "unreachable");
+        }
+        let value = tokio::select! {
+            biased;
+            _ = principal.cancelled() => return deny(),
+            _ = g.signal.cancelled() => return refused(),
+            result = tokio::time::timeout(
+                Duration::from_secs(30),
+                crate::extensions::scripts_integration::read_json_bounded(response, 256 * 1024),
+            ) => match result {
+                Ok(Ok(mut value)) if g.current(&app) => {
+                    if project_remote_status {
+                        project_remote_control_status(&mut value);
+                    } else {
+                        crate::meta::strip_server_admin(&mut value);
+                    }
+                    value
+                }
+                _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
+            },
         };
         for name in [
             header::CONTENT_ENCODING,

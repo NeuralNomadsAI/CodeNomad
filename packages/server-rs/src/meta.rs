@@ -16,11 +16,21 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/meta", get(read))
 }
 
+pub(crate) fn strip_server_admin(meta: &mut Value) {
+    if let Some(obj) = meta.as_object_mut() {
+        obj.remove("serverSelfUpdate");
+    }
+    if let Some(caps) = meta.get_mut("capabilities").and_then(Value::as_array_mut) {
+        caps.retain(|c| c != "server-self-update" && c != "server-restart");
+    }
+}
+
 async fn read(
     State(app): State<Shared>,
     channel: Option<Extension<tls::Channel>>,
     browser: Option<Extension<crate::auth::remote::BrowserDevice>>,
     device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
+    server_admin: Option<Extension<crate::auth::remote::ServerAdmin>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
@@ -54,6 +64,9 @@ async fn read(
             (json!(servers), json!(servers), json!(servers));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
+        }
+        if server_admin.is_none() {
+            strip_server_admin(&mut meta);
         }
     }
     if device.is_some()
@@ -194,6 +207,8 @@ mod tests {
         "opencode-admin",
         "config-files",
         "settings-atomic-patches",
+        "server-self-update",
+        "server-restart",
     ];
 
     fn write_stub_cli(dir: &Path) -> String {
