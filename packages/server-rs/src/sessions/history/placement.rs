@@ -228,9 +228,9 @@ impl Placement {
                 let unavailable = || error(Status::SERVICE_UNAVAILABLE, "History placement unavailable");
                 let forbidden = || error(Status::FORBIDDEN, "Session does not belong to workspace");
                 if media
-                    && !ws_expected.as_ref().is_none_or(|expected| {
-                        directory_identity(&ws_anchor).is_ok_and(|current| &current == expected)
-                    })
+                    && !ws_expected
+                        .as_ref()
+                        .is_none_or(|expected| directory_identity(&ws_anchor).is_ok_and(|current| &current == expected))
                 {
                     return Err(error(Status::GONE, "Media operation stale"));
                 }

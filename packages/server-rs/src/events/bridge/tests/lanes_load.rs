@@ -16,11 +16,7 @@ use super::super::{
 };
 use super::{build_bridge_test_app, drain_hub};
 
-async fn collect_until(
-    app: &crate::App,
-    sub: &crate::events::Sub,
-    mut on_frame: impl FnMut(Value) -> bool,
-) {
+async fn collect_until(app: &crate::App, sub: &crate::events::Sub, mut on_frame: impl FnMut(Value) -> bool) {
     loop {
         for frame in drain_hub(app, sub) {
             if on_frame(frame) {
@@ -277,8 +273,19 @@ async fn transition_from_multi_to_single_workspace_preserves_strict_fifo_behind_
         "data": {"sessionID": "ses_fifo", "assistantMessageID": "msg_1", "ordinal": 0, "delta": "first"}
     });
     let lease1 = Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 });
-    route(&app, &routes, &lanes, lane(&e1), Arc::new(e1), Arc::clone(&endpoint), (Instant::now(), 1), generation, app_gen, lease1)
-        .await;
+    route(
+        &app,
+        &routes,
+        &lanes,
+        lane(&e1),
+        Arc::new(e1),
+        Arc::clone(&endpoint),
+        (Instant::now(), 1),
+        generation,
+        app_gen,
+        lease1,
+    )
+    .await;
     timeout(Duration::from_secs(5), owner_entered.notified()).await.unwrap();
     assert!(lanes.active_deliver_lanes() >= 1, "multi-workspace fan-out must hold an active deliver lane");
 
@@ -312,8 +319,19 @@ async fn transition_from_multi_to_single_workspace_preserves_strict_fifo_behind_
         ),
     ] {
         let lease = Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 });
-        route(&app, &routes, &lanes, lane(&ev), Arc::new(ev), Arc::clone(&endpoint), (Instant::now(), seq), generation, app_gen, lease)
-            .await;
+        route(
+            &app,
+            &routes,
+            &lanes,
+            lane(&ev),
+            Arc::new(ev),
+            Arc::clone(&endpoint),
+            (Instant::now(), seq),
+            generation,
+            app_gen,
+            lease,
+        )
+        .await;
     }
 
     assert!(
@@ -361,8 +379,19 @@ async fn transition_from_multi_to_single_workspace_preserves_strict_fifo_behind_
         "data": {"sessionID": "ses_fifo", "assistantMessageID": "msg_2", "ordinal": 0, "delta": "inline"}
     });
     let lease4 = Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 });
-    route(&app, &routes, &lanes, lane(&e4), Arc::new(e4), Arc::clone(&endpoint), (Instant::now(), 4), generation, app_gen, lease4)
-        .await;
+    route(
+        &app,
+        &routes,
+        &lanes,
+        lane(&e4),
+        Arc::new(e4),
+        Arc::clone(&endpoint),
+        (Instant::now(), 4),
+        generation,
+        app_gen,
+        lease4,
+    )
+    .await;
     assert_eq!(lanes.active_deliver_lanes(), 0, "post-drain single-workspace event must execute inline");
     let frames = drain_hub(&app, &sub);
     assert!(

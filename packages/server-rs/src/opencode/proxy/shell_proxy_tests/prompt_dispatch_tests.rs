@@ -880,7 +880,11 @@ async fn warm_subfolder_prompt_avoids_root_rev_parse_forwards_raw_json_and_fence
     assert_eq!(calls[0].path, "/api/session/ses_shell_sub/environment");
     assert_eq!(calls[1].path, sub_path);
     assert_eq!(calls[1].content_type.as_deref(), Some("application/json"));
-    assert_eq!(calls[1].body.as_slice(), raw_body.as_slice(), "unchanged prompt body forwards validated raw JSON bytes");
+    assert_eq!(
+        calls[1].body.as_slice(),
+        raw_body.as_slice(),
+        "unchanged prompt body forwards validated raw JSON bytes"
+    );
 
     // 2. Prompt with a `location.directory` alias still translates and re-serializes the body.
     h.clear_calls();

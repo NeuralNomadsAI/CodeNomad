@@ -10,9 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 
 use super::{MAX_SESSION_LIST_BYTES, SessionListContinuation, SessionListFilter, continuations, foreign};
-use crate::opencode::{
-    Endpoint, PROXY_IDLE, read_bytes, scope::decode_cursor_token, upstream_error,
-};
+use crate::opencode::{Endpoint, PROXY_IDLE, read_bytes, scope::decode_cursor_token, upstream_error};
 use crate::worktrees::SessionListBatchError;
 use crate::{Error, Shared, Workspace, not_found};
 
@@ -240,10 +238,5 @@ pub(in crate::opencode::proxy) async fn read_filtered_session_list(
     out.extend_from_slice(br#"],"cursor":"#);
     out.extend_from_slice(&cursor_bytes);
     out.push(b'}');
-    Ok((
-        status,
-        [(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")],
-        out,
-    )
-        .into_response())
+    Ok((status, [(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], out).into_response())
 }

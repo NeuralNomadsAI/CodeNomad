@@ -126,7 +126,7 @@ struct State {
     /// `shell_frame` when the in-window menu opened; `None` before the first measure.
     popup_fallback_frame: Option<[f32; 4]>,
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
     Loading,
     Ready,

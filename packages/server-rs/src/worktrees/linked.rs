@@ -19,9 +19,9 @@ use axum::http::{Method, StatusCode as Status};
 pub use create::Create;
 pub use create::create;
 pub(crate) use create::create_owned;
-pub use placement::place;
 #[cfg(test)]
 pub use placement::family;
+pub use placement::place;
 pub(crate) use placement::{Move, directory, owner, place_owned};
 pub use remove::remove;
 use serde_json::{Value, json};
@@ -250,8 +250,7 @@ async fn topology(
     #[cfg(test)]
     super::fence_test_trace::record("topology reservation", "wait");
     let guard = super::fence::serialize(format!("worktree\n{}", super::fence::identity(&common))).await;
-    if !app.workspace_current(&workspace)
-        || repo_common(&workspace.path, non_git).await.ok().as_ref() != Some(&common)
+    if !app.workspace_current(&workspace) || repo_common(&workspace.path, non_git).await.ok().as_ref() != Some(&common)
     {
         return Err(conflict("Workspace changed"));
     }

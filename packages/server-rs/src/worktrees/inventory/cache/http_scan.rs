@@ -70,7 +70,8 @@ pub(super) async fn run_http_scan(
                         .unwrap_or(false);
                 phases.leave();
                 if live {
-                    let endpoint = acquire_scan_endpoint::<()>(ctx, pinned_endpoint, None, deadline, &mut phases).await?;
+                    let endpoint =
+                        acquire_scan_endpoint::<()>(ctx, pinned_endpoint, None, deadline, &mut phases).await?;
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         phases.timed_out = true;

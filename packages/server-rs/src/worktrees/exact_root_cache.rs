@@ -87,8 +87,7 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
         (entry.endpoint.clone(), entry.at, entry.local.clone(), entry.main.clone())
     };
     let opened = workspace.path.clone();
-    let live =
-        tokio::task::spawn_blocking(move || local.live_with_main_for(&opened, &main)).await.unwrap_or(false);
+    let live = tokio::task::spawn_blocking(move || local.live_with_main_for(&opened, &main)).await.unwrap_or(false);
     if !live {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         if guard.entries.get(&workspace.id).is_some_and(|entry| entry.revision == revision && entry.at == at) {
@@ -364,7 +363,12 @@ mod tests {
         let (dir, main, _, app, ws, server) = setup_repo_app("exact-root-ceiling", false).await;
         let trace = Trace::default();
         let count = |label: &str| {
-            trace.lock().unwrap().iter().filter(|line| line.as_str() == format!("{label} git command rev-parse")).count()
+            trace
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|line| line.as_str() == format!("{label} git command rev-parse"))
+                .count()
         };
 
         assert!(
@@ -379,7 +383,10 @@ mod tests {
         assert_eq!(count("warm"), 0, "warm exact_root_supported must skip git rev-parse under GIT_CEILING_DIRECTORIES");
 
         std::fs::remove_file(main.join(".git").join("HEAD")).unwrap();
-        assert!(!is_warm(&app, &ws).await, "removing .git/HEAD must invalidate cache even under GIT_CEILING_DIRECTORIES");
+        assert!(
+            !is_warm(&app, &ws).await,
+            "removing .git/HEAD must invalidate cache even under GIT_CEILING_DIRECTORIES"
+        );
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -404,7 +411,12 @@ mod tests {
         let (dir, _, _, app, ws, server) = setup_repo_app("exact-root-override", false).await;
         let trace = Trace::default();
         let count = |label: &str| {
-            trace.lock().unwrap().iter().filter(|line| line.as_str() == format!("{label} git command rev-parse")).count()
+            trace
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|line| line.as_str() == format!("{label} git command rev-parse"))
+                .count()
         };
 
         assert!(

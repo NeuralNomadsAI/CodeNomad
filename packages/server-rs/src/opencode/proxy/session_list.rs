@@ -20,9 +20,9 @@ mod response;
 pub(super) use response::read_filtered_session_list;
 
 use super::request::ParsedRequest;
+use crate::git_exec::host_git::{HOST_GIT_CACHE, HOST_GIT_PROBE_SLOTS, HostGitLookup};
 #[cfg(test)]
 use crate::git_exec::host_git::{HOST_GIT_CACHE_TTL, HostGitCache, invalidate_host_git_cache};
-use crate::git_exec::host_git::{HOST_GIT_CACHE, HOST_GIT_PROBE_SLOTS, HostGitLookup};
 use crate::opencode::{
     Endpoint, PROXY_IDLE, read_json,
     scope::{CursorScope, decode_cursor_token, parse_cursor},

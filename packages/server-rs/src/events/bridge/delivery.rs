@@ -112,15 +112,7 @@ fn workspace_live(
     app_generation: u64,
 ) -> bool {
     let store = app.inner.lock().unwrap();
-    workspace_live_in_store(
-        store.status,
-        store.generation,
-        &store.workspaces,
-        app,
-        endpoint,
-        workspace,
-        app_generation,
-    )
+    workspace_live_in_store(store.status, store.generation, &store.workspaces, app, endpoint, workspace, app_generation)
 }
 
 async fn check_event_ownership(

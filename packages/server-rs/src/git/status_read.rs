@@ -1056,17 +1056,14 @@ mod tests {
         assert_eq!(map["u1.txt"].unstaged_status, Some("untracked"));
 
         // Truncated `--ignore-all-space` output must fail open (never hide real changes).
-        let ws_truncated = pt("", true);
-        let (map_fail_open, _) = assemble_status(&staged, &unstaged, &pt("", false), Some(&ws_truncated), 16);
+        let (map_fail_open, _) = assemble_status(&staged, &unstaged, &pt("", false), Some(&pt("", true)), 16);
         assert_eq!(map_fail_open["dirty.rs"].unstaged_whitespace_only, None);
-
         // Complete `--ignore-all-space` output flags omitted modified files as whitespace-only.
-        let ws_complete = pt("3\t0\tstaged.rs\0", false);
-        let (map_ws, truncated_ws) = assemble_status(&staged, &unstaged, &pt("", false), Some(&ws_complete), 16);
+        let (map_ws, truncated_ws) =
+            assemble_status(&staged, &unstaged, &pt("", false), Some(&pt("3\t0\tstaged.rs\0", false)), 16);
         assert!(!truncated_ws);
         assert_eq!(map_ws["staged.rs"].unstaged_whitespace_only, Some(false));
         assert_eq!(map_ws["dirty.rs"].unstaged_whitespace_only, Some(true));
-
         // Truncated `--raw` with longer `--numstat` must never emit status-less phantom rows or cross-side counts.
         let raw_trunc = DiffSide::RawAndStats {
             raw: ":100644 100644 a b M\0staged.rs\0".into(),
@@ -1074,7 +1071,8 @@ mod tests {
             stats: pt("2\t1\tstaged.rs\x004\t0\tphantom.rs\x003\t2\tdirty.rs\0", false),
         };
         let (p, t) = assemble_status(&raw_trunc, &unstaged, &pt("", false), None, 16);
-        assert!(t && !p.contains_key("phantom.rs") && p["dirty.rs"].staged_status.is_none() && p["dirty.rs"].staged_additions == 0);
+        assert!(t && !p.contains_key("phantom.rs") && p["dirty.rs"].staged_status.is_none());
+        assert_eq!(p["dirty.rs"].staged_additions, 0);
     }
 
     #[test]

@@ -397,7 +397,10 @@ pub(super) async fn shares_common_directory_strict(left: &Path, right: &Path) ->
     .map_err(|_| ())?
 }
 pub(super) async fn repository_root(root: &Path) -> PathBuf {
-    match crate::git_exec::run_probe(root, &["rev-parse", "--show-toplevel"], 16 * 1024).await.ok().and_then(|o| o.ok().ok())
+    match crate::git_exec::run_probe(root, &["rev-parse", "--show-toplevel"], 16 * 1024)
+        .await
+        .ok()
+        .and_then(|o| o.ok().ok())
     {
         Some(o) => {
             let trimmed = crate::fs_util::paths::normalize_git_output(o.text().trim()).into_owned();

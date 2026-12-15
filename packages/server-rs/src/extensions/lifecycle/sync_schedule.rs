@@ -24,10 +24,7 @@ pub(super) fn next_sync_wait(
     if checking_ready { Some(until_renew.min(READY_POLL_INTERVAL)) } else { Some(until_renew) }
 }
 
-pub(super) fn checking_ready<'a>(
-    installations: impl IntoIterator<Item = (Instant, &'a [bool])>,
-    now: Instant,
-) -> bool {
+pub(super) fn checking_ready<'a>(installations: impl IntoIterator<Item = (Instant, &'a [bool])>, now: Instant) -> bool {
     installations
         .into_iter()
         .any(|(since, ready)| now.saturating_duration_since(since) <= READY_WAIT && ready.iter().any(|r| !*r))

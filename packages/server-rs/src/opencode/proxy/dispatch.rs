@@ -140,10 +140,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             if principal.0.is_cancelled() {
                 return Ok(crate::auth_types::unauthorized_before_dispatch());
             }
-            if detached.is_cancelled()
-                || !app.native.current(&endpoint)
-                || !app.workspace_current(&workspace)
-            {
+            if detached.is_cancelled() || !app.native.current(&endpoint) || !app.workspace_current(&workspace) {
                 return if send_input {
                     Ok(super::before_dispatch_error(pre_dispatch_unavailable()))
                 } else {

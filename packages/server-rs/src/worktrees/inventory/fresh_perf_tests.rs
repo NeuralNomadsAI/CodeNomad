@@ -213,9 +213,8 @@ impl Fixture {
         })
         .unwrap();
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
-        let cfg = settings::Settings::new(settings::document::Location::resolve(
-            dir.join("config.yaml").to_str().unwrap(),
-        ));
+        let cfg =
+            settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
         let app = Arc::new(App::new(
             auth,
             0,
@@ -303,9 +302,8 @@ async fn fresh_scan_overlaps_worktree_list_with_refresh_and_reuses_live_root_pro
     let trace = Trace::default();
     f.native.refresh_gate.arm_once();
     let (a1, w1, t1) = (f.app.clone(), f.ws.clone(), trace.clone());
-    let cold_task = tokio::spawn(async move {
-        REQUEST.scope(("cold", t1), http_read(&a1, &w1, ReadMode::Fresh)).await
-    });
+    let cold_task =
+        tokio::spawn(async move { REQUEST.scope(("cold", t1), http_read(&a1, &w1, ReadMode::Fresh)).await });
     f.native.refresh_gate.wait_entered().await;
     wait_for("git worktree list started during cold POST /api/worktree/refresh", || {
         count_cmd(&trace, "cold", "worktree") >= 1
@@ -322,10 +320,8 @@ async fn fresh_scan_overlaps_worktree_list_with_refresh_and_reuses_live_root_pro
     assert_eq!(f.native.gets.load(Ordering::SeqCst), 1);
 
     // EffectiveConfig::load from the cold scan seeded `filter_disables` (0 extra `git config`).
-    let _flags = REQUEST
-        .scope(("seeded-filter", trace.clone()), crate::git::filter_disables(&f.main_root))
-        .await
-        .unwrap();
+    let _flags =
+        REQUEST.scope(("seeded-filter", trace.clone()), crate::git::filter_disables(&f.main_root)).await.unwrap();
     assert_eq!(count_cmd(&trace, "seeded-filter", "config"), 0);
 
     // 2. Subsequent Fresh scan (exact `worktrees?fresh=true` after `git-status`): reuses verified
@@ -333,9 +329,8 @@ async fn fresh_scan_overlaps_worktree_list_with_refresh_and_reuses_live_root_pro
     //    with `POST /api/worktree/refresh`.
     f.native.refresh_gate.arm_once();
     let (a2, w2, t2) = (f.app.clone(), f.ws.clone(), trace.clone());
-    let warm_task = tokio::spawn(async move {
-        REQUEST.scope(("warm-fresh", t2), http_read(&a2, &w2, ReadMode::Fresh)).await
-    });
+    let warm_task =
+        tokio::spawn(async move { REQUEST.scope(("warm-fresh", t2), http_read(&a2, &w2, ReadMode::Fresh)).await });
     f.native.refresh_gate.wait_entered().await;
     wait_for("git worktree list started during warm Fresh POST /api/worktree/refresh", || {
         count_cmd(&trace, "warm-fresh", "worktree") >= 1
@@ -365,26 +360,21 @@ async fn fresh_scan_preserves_linked_subfolder_nested_moved_config_blocking_and_
         let linked_ws = add_workspace(&f.app, linked.clone());
         let trace = Trace::default();
 
-        let first = REQUEST
-            .scope(("linked-1", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh))
-            .await
-            .unwrap();
+        let first =
+            REQUEST.scope(("linked-1", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh)).await.unwrap();
         assert_eq!(first.snapshot.catalogue().unwrap().trees.len(), 2);
         assert_eq!(count_cmd(&trace, "linked-1", "rev-parse"), 2, "linked cold probes local + main");
 
-        let second = REQUEST
-            .scope(("linked-2", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh))
-            .await
-            .unwrap();
+        let second =
+            REQUEST.scope(("linked-2", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh)).await.unwrap();
         assert_eq!(second.snapshot.catalogue().unwrap().trees.len(), 2);
         assert_eq!(count_cmd(&trace, "linked-2", "rev-parse"), 0);
         assert_eq!(count_cmd(&trace, "linked-2", "config"), 0);
         assert_eq!(count_cmd(&trace, "linked-2", "worktree"), 1);
 
         std::fs::remove_file(f.main_root.join(".git").join("HEAD")).unwrap();
-        let after_head_rm = REQUEST
-            .scope(("linked-rm-head", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh))
-            .await;
+        let after_head_rm =
+            REQUEST.scope(("linked-rm-head", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh)).await;
         assert!(
             count_cmd(&trace, "linked-rm-head", "rev-parse") >= 1,
             "removing main .git/HEAD must invalidate cached linked root proof"
@@ -530,10 +520,8 @@ async fn fresh_scan_does_not_reuse_root_proof_when_main_worktree_config_exists()
     assert!(!f.main_root.join(".git").join("worktrees").join("linked").join("config.worktree").exists());
 
     let trace = Trace::default();
-    let first = REQUEST
-        .scope(("wt-main-1", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh))
-        .await
-        .unwrap();
+    let first =
+        REQUEST.scope(("wt-main-1", trace.clone()), http_read(&f.app, &linked_ws, ReadMode::Fresh)).await.unwrap();
     assert_eq!(first.snapshot.catalogue().unwrap().trees.len(), 2);
     assert_eq!(count_cmd(&trace, "wt-main-1", "rev-parse"), 2, "cold linked scan probes local + main");
     assert_eq!(count_cmd(&trace, "wt-main-1", "config"), 1);

@@ -190,9 +190,7 @@ fn owning_workspaces(
 ) -> Vec<Workspace> {
     let mut targets = Vec::new();
     for workspace in seed {
-        if app.workspace_current(workspace)
-            && !targets.iter().any(|existing: &Workspace| existing.id == workspace.id)
-        {
+        if app.workspace_current(workspace) && !targets.iter().any(|existing: &Workspace| existing.id == workspace.id) {
             targets.push(workspace.clone());
         }
     }
@@ -202,9 +200,7 @@ fn owning_workspaces(
     let Some(location) = location else { return targets };
     let open = app.inner.lock().unwrap().workspaces.clone();
     for peer in open {
-        if targets.iter().any(|existing| existing.id == peer.id)
-            || !app.workspace_current(&peer)
-        {
+        if targets.iter().any(|existing| existing.id == peer.id) || !app.workspace_current(&peer) {
             continue;
         }
         let proof = crate::worktrees::ownership::LoadedOwnership::cached(app, &peer, endpoint);
