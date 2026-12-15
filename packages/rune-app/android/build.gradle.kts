@@ -29,7 +29,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ai.neuralnomads.codenomad.rune"
+        applicationId = "ai.neuralnomads.codenomad"
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode

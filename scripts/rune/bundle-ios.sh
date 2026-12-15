@@ -4,7 +4,7 @@
 # The bundle is unsigned; sideloading (Sideloadly) signs it with the user's account.
 set -euo pipefail
 executable="$1" platform="$2" app="$3" version="$4" build="$5"
-bundle_id="${BUNDLE_ID:-ai.neuralnomads.codenomad.rune}"
+bundle_id="${BUNDLE_ID:-ai.neuralnomads.codenomad}"
 minimum="${IPHONEOS_DEPLOYMENT_TARGET:-16.0}"
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 icon_source="${IOS_ICON_SOURCE:-$repo_root/images/CodeNomad-Icon.png}"

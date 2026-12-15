@@ -18,7 +18,7 @@ trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
 
 UNSIGNED_DIR="${RUNNER_TEMP}/rune-macos-unsigned"
 STAGE="${RUNNER_TEMP}/rune-macos-stage-${ARCH_LABEL}"
-APP="${STAGE}/CodeNomad Rune.app"
+APP="${STAGE}/CodeNomad.app"
 RELEASE_DIR="${RUNNER_TEMP}/rune-macos-release"
 KEYCHAIN_PATH="${RUNNER_TEMP}/codenomad-rune-signing.keychain-db"
 CERT_PATH="${RUNNER_TEMP}/codenomad-rune-signing.p12"
@@ -52,7 +52,7 @@ if [[ "sha256:${ZIP_SHA256}" != "$EXPECTED_DIGEST" ]]; then
   exit 1
 fi
 
-EXPECTED_TAR="CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
+EXPECTED_TAR="CodeNomad-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
 UNSIGNED_TAR="${UNSIGNED_DIR}/${EXPECTED_TAR}"
 python3 - "$ZIP_PATH" "$EXPECTED_TAR" "$UNSIGNED_TAR" <<'PY'
 import shutil, stat, sys, zipfile
@@ -85,7 +85,7 @@ with tarfile.open(tar_path, "r|gz") as tf:
         if posixpath.isabs(m.name):
             raise SystemExit(f"Refusing absolute path in macOS tarball: {m.name}")
         parts = [p for p in m.name.split("/") if p not in ("", ".")]
-        if not parts or any(p == ".." for p in parts) or parts[0] != "CodeNomad Rune.app":
+        if not parts or any(p == ".." for p in parts) or parts[0] != "CodeNomad.app":
             raise SystemExit(f"Refusing out-of-bundle path in macOS tarball: {m.name}")
         dest = os.path.join(stage_real, *parts)
         if os.path.commonpath([stage_real, dest]) != stage_real:
@@ -109,13 +109,13 @@ if [[ ! -d "$APP" || -L "$APP" || ! -d "${APP}/Contents/MacOS" || -L "${APP}/Con
 fi
 xattr -cr "$APP"
 MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
-EXPECTED_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
+EXPECTED_ENTRIES="$(printf 'codenomad\ncodenomad-rs')"
 if [[ "$MACOS_ENTRIES" != "$EXPECTED_ENTRIES" ]]; then
   echo "Unexpected entries in Contents/MacOS for ${ARCH_LABEL} (only Mach-O binaries are permitted):" >&2
   printf '%s\n' "$MACOS_ENTRIES" >&2
   exit 1
 fi
-for bin in codenomad-rs codenomad-rune; do
+for bin in codenomad codenomad-rs; do
   if [[ ! -f "${APP}/Contents/MacOS/${bin}" || -L "${APP}/Contents/MacOS/${bin}" ]]; then
     echo "Expected regular executable at Contents/MacOS/${bin} for ${ARCH_LABEL}" >&2
     exit 1
@@ -212,7 +212,7 @@ if [[ "$SIGN_SECRETS" -eq 3 ]]; then
     --entitlements "$ENTITLEMENTS_PATH" \
     --keychain "$KEYCHAIN_PATH" \
     --sign "$APPLE_SIGNING_IDENTITY" \
-    "${APP}/Contents/MacOS/codenomad-rune"
+    "${APP}/Contents/MacOS/codenomad"
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS_PATH" \
     --keychain "$KEYCHAIN_PATH" \
@@ -256,13 +256,13 @@ if [[ "$SIGN_SECRETS" -eq 3 ]]; then
   fi
 else
   codesign --force --sign - "${APP}/Contents/MacOS/codenomad-rs"
-  codesign --force --sign - "${APP}/Contents/MacOS/codenomad-rune"
+  codesign --force --sign - "${APP}/Contents/MacOS/codenomad"
   codesign --force --sign - "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
 fi
 
-ARCHIVE="${RELEASE_DIR}/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+ARCHIVE="${RELEASE_DIR}/CodeNomad-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad.app"
 
 SERVER_STAGE="$(mktemp -d)"
 cp "${APP}/Contents/MacOS/codenomad-rs" "${SERVER_STAGE}/codenomad-rs"
@@ -277,10 +277,10 @@ echo "server_sha256=${SERVER_ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
 
 VERIFY_DIR="$(mktemp -d)"
 tar -xzf "$ARCHIVE" -C "$VERIFY_DIR"
-codesign --verify --deep --strict --verbose=2 "${VERIFY_DIR}/CodeNomad Rune.app"
+codesign --verify --deep --strict --verbose=2 "${VERIFY_DIR}/CodeNomad.app"
 if [[ "$NOTARIZED" == "true" ]]; then
-  xcrun stapler validate "${VERIFY_DIR}/CodeNomad Rune.app"
-  spctl --assess --type execute --verbose=4 "${VERIFY_DIR}/CodeNomad Rune.app"
+  xcrun stapler validate "${VERIFY_DIR}/CodeNomad.app"
+  spctl --assess --type execute --verbose=4 "${VERIFY_DIR}/CodeNomad.app"
 fi
 rm -rf "$VERIFY_DIR" "$STAGE"
 

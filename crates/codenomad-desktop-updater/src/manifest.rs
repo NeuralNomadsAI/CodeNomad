@@ -207,7 +207,7 @@ impl ReleaseCandidate {
 }
 
 pub(crate) fn android_apk_name(version: &str) -> String {
-    format!("CodeNomad-Rune-android-arm64-{version}.apk")
+    format!("CodeNomad-android-arm64-{version}.apk")
 }
 
 pub(crate) fn android_apk_names(version: &str) -> [String; 2] {

@@ -29,7 +29,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-  BUNDLE_ID: ai.neuralnomads.codenomad.rune
+  BUNDLE_ID: ai.neuralnomads.codenomad
 
 jobs:
   ios:
@@ -69,7 +69,7 @@ jobs:
           codesign --force --sign - sim/CodeNomad.app
           bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/release/codenomad-rune iPhoneOS Payload/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
           mkdir -p dist
-          zip -qry "dist/CodeNomad-Rune-ios-unsigned-$version.ipa" Payload
+          zip -qry "dist/CodeNomad-ios-unsigned-$version.ipa" Payload
           ls -la dist
       - name: Boot a simulator
         run: |

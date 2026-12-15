@@ -34,7 +34,7 @@ keep their own signatures (the OpenJS Foundation's `node.exe`).
 
 | Release asset | Signed files |
 | --- | --- |
-| `CodeNomad-Rune-windows-x64-<version>-setup.exe` (installer, WinGet package and in-app update) | The Rune installer |
+| `CodeNomad-windows-x64-<version>-setup.exe` (installer, WinGet package and in-app update) | The Windows installer |
 
 ## Release signing
 
@@ -47,7 +47,7 @@ keep their own signatures (the OpenJS Foundation's `node.exe`).
    which verifies the artifact's origin before signing: one request per release.
 3. The artifact configuration `rune-windows-installer` in
    `.signpath/artifact-configurations/` (kept identical to the one in SignPath)
-   lists the exact file and requires the product name `CodeNomad Rune` and the
+   lists the exact file and requires the product name `CodeNomad` and the
    full release version as its product version.
 4. Pascal André reviews and manually approves each release signing request in
    SignPath. The workflow waits up to two hours for each approval.

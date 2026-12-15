@@ -140,10 +140,10 @@ for (const channel of ["stable", "alpha"]) {
           linux-*) ext=.AppImage; server=.tar.gz ;;
         esac
         mkdir -p rune-release-artifacts/{"$platform","server-$platform"}
-        touch "rune-release-artifacts/$platform/CodeNomad-Rune-$platform-$VERSION$ext"
+        touch "rune-release-artifacts/$platform/CodeNomad-$platform-$VERSION$ext"
         touch "rune-release-artifacts/server-$platform/CodeNomad-Server-$platform-$VERSION$server"
       done
-      apk="CodeNomad-Rune-android-arm64-$VERSION"
+      apk="CodeNomad-android-arm64-$VERSION"
       if [[ $ANDROID_SIGNED == false ]]; then apk+="-debug"; fi
       mkdir rune-release-artifacts/android-arm64
       touch "rune-release-artifacts/android-arm64/$apk.apk" latest-rune.json.sig

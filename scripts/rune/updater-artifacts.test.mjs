@@ -182,7 +182,7 @@ test("stable publication verifies all five signed fragments, payloads and the si
     const assets = []
     const targets = Object.keys(RUNE_TARGETS)
     assert.equal(targets.length, 5)
-    assert.equal(RUNE_TARGETS["linux-aarch64-rune"].assetName(version), "CodeNomad-Rune-linux-arm64-0.22.0.AppImage")
+    assert.equal(RUNE_TARGETS["linux-aarch64-rune"].assetName(version), "CodeNomad-linux-arm64-0.22.0.AppImage")
     const verifyEnv = { ...process.env, TAURI_UPDATER_PUBKEY: keypair.publicKey }
     const signEnv = {
       ...verifyEnv,
@@ -335,7 +335,7 @@ test("stable publication verifies all five signed fragments, payloads and the si
     assert.throws(() => merge(), /signature verification failed/i)
     writeFileSync(armFragment, original)
 
-    const apkName = `CodeNomad-Rune-android-arm64-${version}.apk`
+    const apkName = `CodeNomad-android-arm64-${version}.apk`
     const debugApk = { name: apkName.replace(/\.apk$/, "-debug.apk"), state: "uploaded" }
     assert.deepEqual(merge({ assets: [...assets, debugApk] }), manifest)
     assert.throws(() => merge({ assets: [...assets, { name: apkName }] }), /for each target/i)

@@ -18,23 +18,23 @@ export const RUNE_MANIFEST_FILENAME = "latest-rune.json"
 
 export const RUNE_TARGETS = {
   "windows-x86_64-rune": {
-    assetName: (version) => `CodeNomad-Rune-windows-x64-${version}-setup.exe`,
+    assetName: (version) => `CodeNomad-windows-x64-${version}-setup.exe`,
     extension: ".exe",
   },
   "darwin-aarch64-rune": {
-    assetName: (version) => `CodeNomad-Rune-macos-arm64-${version}.app.tar.gz`,
+    assetName: (version) => `CodeNomad-macos-arm64-${version}.app.tar.gz`,
     extension: ".app.tar.gz",
   },
   "darwin-x86_64-rune": {
-    assetName: (version) => `CodeNomad-Rune-macos-x64-${version}.app.tar.gz`,
+    assetName: (version) => `CodeNomad-macos-x64-${version}.app.tar.gz`,
     extension: ".app.tar.gz",
   },
   "linux-x86_64-rune": {
-    assetName: (version) => `CodeNomad-Rune-linux-x64-${version}.AppImage`,
+    assetName: (version) => `CodeNomad-linux-x64-${version}.AppImage`,
     extension: ".AppImage",
   },
   "linux-aarch64-rune": {
-    assetName: (version) => `CodeNomad-Rune-linux-arm64-${version}.AppImage`,
+    assetName: (version) => `CodeNomad-linux-arm64-${version}.AppImage`,
     extension: ".AppImage",
   },
 }
@@ -64,7 +64,7 @@ export const SERVER_TARGETS = {
 
 const ANDROID_TARGET = "android-arm64"
 const ANDROID_APK = {
-  assetName: (version) => `CodeNomad-Rune-android-arm64-${version}.apk`,
+  assetName: (version) => `CodeNomad-android-arm64-${version}.apk`,
 }
 
 const MASK64 = 0xffffffffffffffffn

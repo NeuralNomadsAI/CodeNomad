@@ -23,7 +23,7 @@ import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profi
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
 
 const UDID = process.env.UDID
-const BUNDLE_ID = process.env.BUNDLE_ID || 'ai.neuralnomads.codenomad.rune'
+const BUNDLE_ID = process.env.BUNDLE_ID || 'ai.neuralnomads.codenomad'
 const APP_PATH = path.resolve(process.env.APP_PATH || 'sim/CodeNomad.app')
 const IOS_FRAME_BIN = path.resolve(process.env.IOS_FRAME_BIN || '')
 const SHOTS_DIR = path.resolve(process.env.SHOTS_DIR || 'shots')
