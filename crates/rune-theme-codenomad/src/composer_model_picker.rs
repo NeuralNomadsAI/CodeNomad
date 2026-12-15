@@ -58,8 +58,8 @@ fn searchable_picker_popover<S: 'static>(
     let search_row = SearchField::boxed(
         layout::hinted_field(search, placeholder)
             .label(placeholder)
-            .input_mode(rune::InputMode::Search)
-            .autofill(rune::Autofill::Off)
+            .input_mode(crate::search_field::QUERY_INPUT_MODE)
+            .autofill(crate::search_field::QUERY_AUTOFILL)
             .active_descendant(active_descendant)
             .on_edit(on_edit),
         search_key,
