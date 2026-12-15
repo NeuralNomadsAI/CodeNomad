@@ -515,14 +515,13 @@ fn reader_content(s: &State) -> El {
                         if format == Format::Mermaid {
                             const BODY: &str = "file-mermaid-preview";
                             theme::mermaid_frame(
-                                dark,
-                                theme::mermaid(dark, text, BODY)
+                                theme::mermaid(text, BODY)
                                     .map(|diagram| diagram.label(t("markdown.mermaid.diagram")))
                                     .unwrap_or_else(|reason| {
                                         let message =
                                             matches!(reason, theme::MermaidFallback::Failed)
                                                 .then(|| t("markdown.mermaid.failed"));
-                                        theme::mermaid_fallback(dark, message, text)
+                                        theme::mermaid_fallback(message, text)
                                     }),
                             )
                             .key(BODY)
