@@ -96,6 +96,7 @@ pub fn automation_row<S: 'static>(
         .role("button")
         .label(&summary_label)
         .description(tooltip)
+        .cursor(rune::Cursor::Pointer)
         .focusable(true)
         .focus_ring(
             t.metric("windowIconFocus", "outlineWidth").px(),

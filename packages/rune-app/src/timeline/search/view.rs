@@ -492,10 +492,14 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                             )
                             .on_press(click)
                             .on_key(move |s, event, tx| {
-                                if event.key != rune::Key::Enter {
+                                let activate = event.key == rune::Key::Enter
+                                    || matches!(&event.key, rune::Key::Text(ch) if ch == " ");
+                                if !activate || event.mods != rune::Mods::default() {
                                     return false;
                                 }
-                                keyboard(s, tx);
+                                if !tx.key_repeat() {
+                                    keyboard(s, tx);
+                                }
                                 true
                             })
                             .key(key);

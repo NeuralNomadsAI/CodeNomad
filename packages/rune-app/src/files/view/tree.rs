@@ -160,7 +160,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let name = codenomad_client::server_path_basename(directory);
     for (path, error) in ui.listing_errors() {
         let message = super::super::errors::format_listing_error(path, name, error);
-        let retry = std::rc::Rc::new(screen::action_tx(&scope, {
+        let press = screen::action_tx(&scope, {
             let path = path.to_owned();
             let directory = directory.to_owned();
             move |s, _| {
@@ -168,20 +168,14 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                     ui.retry_listing(&directory, &path);
                 }
             }
-        }));
-        let press = retry.clone();
+        });
         status.push(feedback::error_note(message));
         let control = layout::button_tx(
             t("instanceShell.rightPanel.actions.refresh"),
             ui.stopped,
-            move |s, tx| press(s, tx),
+            press,
         )
         .key(format!("file-retry-{path}"));
-        let control = if ui.stopped {
-            control
-        } else {
-            super::activate_enter(control, move |s, tx| retry(s, tx))
-        };
         status.push(layout::action_row().pad(Space::Md).child(control));
     }
     if ui.tree.busy(".") {

@@ -143,6 +143,13 @@ pub fn swatch_strip<S: 'static>(
             let key_press = on_pick.clone();
             cell = cell
                 .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .hover(t.color("surface-hover-overlay"))
+                .focus_ring(
+                    t.metric("windowIconFocus", "outlineWidth").px(),
+                    -1.0,
+                    t.color("focus-ring-color"),
+                )
                 .on_press(move |s: &mut S| press(s, index))
                 .on_key(move |s: &mut S, event, tx| {
                     if event.mods != rune::Mods::default() || tx.key_repeat() {
