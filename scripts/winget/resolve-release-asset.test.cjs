@@ -24,10 +24,10 @@ function fixture(tag, names, { options = [], env = {}, latency = 0 } = {}) {
   return { run, polls, elapsed: () => time }
 }
 
-test("manual v2.0.0 resolves the Rune installer and routes it to signature verification", async () => {
-  const rune = "CodeNomad-Rune-windows-x64-2.0.0-setup.exe"
-  const result = await fixture("v2.0.0", ["CodeNomad-Tauri-windows-x64-2.0.0.exe", rune]).run()
-  assert.equal(result.asset_name, rune)
+test("manual v2.0.0 resolves the CodeNomad 2.0 setup installer and routes it to signature verification", async () => {
+  const setup = "CodeNomad-windows-x64-2.0.0-setup.exe"
+  const result = await fixture("v2.0.0", ["CodeNomad-Tauri-windows-x64-2.0.0.exe", setup]).run()
+  assert.equal(result.asset_name, setup)
   assert.equal(result.is_rune, true)
 })
 
@@ -63,7 +63,7 @@ test("polls before the deadline but never at the deadline", async () => {
 })
 
 test("an installer returned at the deadline is too late to download", async () => {
-  const release = fixture("v2.0.0", ["CodeNomad-Rune-windows-x64-2.0.0-setup.exe"], { latency: 1000 })
+  const release = fixture("v2.0.0", ["CodeNomad-windows-x64-2.0.0-setup.exe"], { latency: 1000 })
   await assert.rejects(release.run, /Timed out after 1s/)
   assert.equal(release.elapsed(), 1000)
 })
@@ -92,8 +92,10 @@ test("the Rune tag and override match the exact stable Rune setup executable", (
 test("the Rune relay cannot classify another installer as the Rune release asset", () => {
   const tauri = "CodeNomad-Tauri-windows-x64-1.2.3.exe"
   const rune = "CodeNomad-Rune-windows-x64-1.2.3-setup.exe"
+  const v2 = "CodeNomad-windows-x64-2.0.0-setup.exe"
   assert.equal(classifyRuneInstaller("v1.2.3", tauri, "1.2.3"), false)
   assert.equal(classifyRuneInstaller("rune-v1.2.3", rune, "1.2.3"), true)
   assert.equal(classifyRuneInstaller("v1.2.3", rune, "1.2.3"), true)
+  assert.equal(classifyRuneInstaller("v2.0.0", v2, "2.0.0"), true)
   assert.throws(() => classifyRuneInstaller("rune-v1.2.3", tauri, "1.2.3"), /exact Windows installer name/)
 })
