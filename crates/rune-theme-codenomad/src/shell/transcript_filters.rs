@@ -1,4 +1,8 @@
 //! Conversation header "Message content" icon trigger, anchored popover, and filter rows.
+use super::popover::{
+    PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, non_blocking_surface,
+    overlay_chrome,
+};
 use crate::{
     Length, Space,
     icon_button::IconButton,
@@ -190,46 +194,46 @@ pub fn popup<S: 'static>(
             crate::section_header::heading(label, crate::section_header::HeaderScale::Label)
                 .key("transcript-filters-title"),
         );
-    let body = super::popup_surface(anchor, dismiss)
-        .key("transcript-filters")
-        .role("dialog")
-        .label(label)
-        .description(description)
-        // Apply after `on_background_press`, which sets `focusable(false)`, so the
-        // dialog container can receive programmatic focus when inner controls are disabled.
-        .focusable(true)
-        .tab_index(-1)
-        .w(popup_width)
-        .min_h(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .child(header)
-        .child(top)
-        .child(
-            col()
-                .w_full()
-                .min_h(0.0)
-                .shrink()
-                .max_h(list_max_height)
-                .pad(Space::Xs)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(rows)
-                .hover_scrollbar(),
-        );
-    let pop = rune_kit::popover::anchored(
-        &crate::kit(dark),
+    let body = overlay_chrome(
+        non_blocking_surface(anchor, dismiss)
+            .key("transcript-filters")
+            .role("dialog")
+            .label(label)
+            .description(description)
+            // Apply after `on_background_press`, which sets `focusable(false)`, so the
+            // dialog container can receive programmatic focus when inner controls are disabled.
+            .focusable(true)
+            .tab_index(-1)
+            .w(popup_width)
+            .min_h(0.0)
+            .child(header)
+            .child(top)
+            .child(
+                col()
+                    .w_full()
+                    .min_h(0.0)
+                    .shrink()
+                    .max_h(list_max_height)
+                    .pad(Space::Xs)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(rows)
+                    .hover_scrollbar(),
+            ),
+        dark,
+        PopoverBorder::Subtle,
+        false,
+    );
+    anchor_surface(
         body,
         anchor,
         Placement::BottomEnd,
         t.popover_panel_gap(),
-    );
-    if let Some(container) = bounds {
-        pop.anchored_in(container)
-    } else {
-        pop
-    }
+        bounds,
+        PopoverElevation::None,
+        PopoverTransition::FadeOut,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -379,5 +383,88 @@ mod tests {
             rt.accessibility_json().to_string().contains("expanded"),
             "open trigger must keep expanded state"
         );
+    }
+
+    #[test]
+    fn popup_returns_focus_on_unmount_and_clamps_inside_bounds() {
+        #[derive(Default)]
+        struct State {
+            open: bool,
+            outside_hits: usize,
+        }
+
+        let mut rt = Runtime::new(
+            State {
+                open: true,
+                outside_hits: 0,
+            },
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let mut overlays = Vec::new();
+                    if s.open {
+                        overlays.push(popup(
+                            "filters-trigger",
+                            Some("filters-bounds"),
+                            "Message content",
+                            "Filter transcript rows",
+                            layout::button("Preset", false, |_: &mut State| {})
+                                .key("filters-inner"),
+                            col().w_full(),
+                            POPOVER_WIDTH,
+                            360.0,
+                            |s: &mut State, _| s.open = false,
+                        ));
+                    }
+                    let scene = col()
+                        .key("filters-bounds")
+                        .size(360.0, 360.0)
+                        .child(
+                            trigger("Message content", s.open, false, |s: &mut State, _| {
+                                s.open = !s.open;
+                            })
+                            .key("filters-trigger"),
+                        )
+                        .child(
+                            layout::button("Outside", false, |s: &mut State| s.outside_hits += 1)
+                                .key("outside")
+                                .absolute(240.0, 300.0),
+                        );
+                    layout::with_overlays(scene, overlays)
+                })
+            },
+            (360.0, 360.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        let bounds = rt.presented("filters-bounds").expect("bounds").0;
+        let pop = rt.presented("transcript-filters").expect("popup").0;
+        assert!(
+            pop[0] >= bounds[0] - 0.5 && pop[0] + pop[2] <= bounds[0] + bounds[2] + 0.5,
+            "popup {pop:?} must stay clamped inside {bounds:?}"
+        );
+
+        // Unmounting while inner control is focused returns focus to the trigger anchor.
+        rt.update(|_, tx| tx.focus("filters-inner", true));
+        rt.frame(0.02);
+        rt.update(|s, _| s.open = false);
+        rt.frame(0.02);
+        let mut focused = None;
+        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+        assert_eq!(focused.as_deref(), Some("filters-trigger"));
+
+        // Re-open via trigger, then clicking outside dismisses and passes through.
+        let (tx, ty) = rt.find("filters-trigger").expect("trigger");
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.02);
+        assert!(rt.state.open);
+        let (ox, oy) = rt.find("outside").expect("outside");
+        rt.pointer_down(ox, oy);
+        rt.pointer_up(ox, oy);
+        rt.frame(0.02);
+        assert!(!rt.state.open);
+        assert_eq!(rt.state.outside_hits, 1);
     }
 }

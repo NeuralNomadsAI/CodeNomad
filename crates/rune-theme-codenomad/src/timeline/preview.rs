@@ -3,11 +3,14 @@ use crate::{
     Space, kit,
     layout::{self, Layout},
     markdown::{self, ProseAccent},
+    shell::popover::{
+        PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
+    },
     tokens,
 };
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
-use rune::{Align, El, ScrollSpec, Side};
-use rune_kit::{Markdown, MarkdownRenderers, MissingImage, popover};
+use rune::{El, ScrollSpec};
+use rune_kit::{Markdown, MarkdownRenderers, MissingImage, Placement};
 use std::{cell::RefCell, time::Duration};
 
 pub const KEY: &str = "timeline-peek";
@@ -112,27 +115,34 @@ pub fn surface(
         .tasks_read_only()
         .build(k);
     // Width and maximum height follow timeline-preview.css.
-    Some(
-        popover::raised(
-            k,
-            rune::col()
-                .key(KEY)
-                .role("tooltip")
-                .label(label)
-                .w(w)
-                .max_h(h)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .on_scroll_offset(on_scroll)
-                .pad(Space::Md)
-                .child(content)
-                .hover_scrollbar(),
-            0.0,
-        )
-        .anchored_fit(marker, Side::Left, Align::Center, t.space(Space::Xs).px()),
-    )
+    let surface = overlay_chrome(
+        rune::col()
+            .key(KEY)
+            .role("tooltip")
+            .label(label)
+            .w(w)
+            .max_h(h)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_scroll_offset(on_scroll)
+            .pad(Space::Md)
+            .child(content)
+            .hover_scrollbar(),
+        dark,
+        PopoverBorder::Subtle,
+        false,
+    );
+    Some(anchor_surface(
+        surface,
+        marker,
+        Placement::Left,
+        t.space(Space::Xs).px(),
+        None,
+        PopoverElevation::Panel,
+        PopoverTransition::None,
+    ))
 }
 
 #[cfg(test)]

@@ -1,5 +1,9 @@
 //! Theme primitives for the DirectoryBrowserDialog (single-line address bar with integrated Go
 //! button, compact aligned toolbar, and icon-bearing folder rows).
+use super::popover::{
+    PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, non_blocking_surface,
+    overlay_chrome,
+};
 pub use crate::launcher::{ARROW_RIGHT, ARROW_UP, FOLDER};
 use crate::{
     Length, Space, TextRole,
@@ -36,26 +40,30 @@ pub fn popup<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = crate::kit(dark);
-    let surface = super::popup_surface(anchor, dismiss)
-        .key(key)
-        .role("dialog")
-        .label(title)
-        .w(width)
-        .min_h(0.0)
-        .max_h(height)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .child(body);
-    rune_kit::popover::anchored(
-        &kit,
-        kit.elevate(surface, &kit.elevation.md),
+    let surface = overlay_chrome(
+        non_blocking_surface(anchor, dismiss)
+            .key(key)
+            .role("dialog")
+            .label(title)
+            .w(width)
+            .min_h(0.0)
+            .max_h(height)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(body),
+        dark,
+        PopoverBorder::Base,
+        false,
+    );
+    anchor_surface(
+        surface,
         anchor,
         rune_kit::Placement::BottomStart,
         t.popover_panel_gap(),
+        None,
+        PopoverElevation::Panel,
+        PopoverTransition::FadeOut,
     )
 }
 
@@ -224,4 +232,90 @@ pub fn folder_row<S: 'static>(
         .on_hover_change(on_hover)
         .on_press_tx(on_press)
         .build_for(dark_mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn directory_browser_popup_dismisses_outside_and_returns_focus() {
+        #[derive(Default)]
+        struct State {
+            open: bool,
+            outside_hits: usize,
+        }
+
+        let mut rt = Runtime::new(
+            State {
+                open: true,
+                outside_hits: 0,
+            },
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let mut overlays = Vec::new();
+                    if s.open {
+                        let body =
+                            layout::button("Confirm", false, |_: &mut State| {}).key("dir-inner");
+                        overlays.push(popup(
+                            "dir-anchor",
+                            "dir-dialog",
+                            "Go to folder",
+                            body,
+                            240.0,
+                            200.0,
+                            |s: &mut State, _| s.open = false,
+                        ));
+                    }
+                    let root = col()
+                        .size(480.0, 360.0)
+                        .child(
+                            layout::button("Browse", false, |s: &mut State| s.open = !s.open)
+                                .key("dir-anchor"),
+                        )
+                        .child(
+                            layout::button("Outside", false, |s: &mut State| s.outside_hits += 1)
+                                .key("dir-outside")
+                                .absolute(340.0, 280.0),
+                        );
+                    layout::with_overlays(root, overlays)
+                })
+            },
+            (480.0, 360.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        let dialog = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("dir-dialog"))
+            .expect("directory browser dialog");
+        assert_eq!(dialog.role, "dialog");
+        assert_eq!(dialog.label.as_deref(), Some("Go to folder"));
+
+        // Unmounting while focused inside returns focus to the anchor button.
+        rt.update(|_, tx| tx.focus("dir-inner", true));
+        rt.frame(0.02);
+        rt.update(|s, _| s.open = false);
+        rt.frame(0.02);
+        let mut focused = None;
+        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+        assert_eq!(focused.as_deref(), Some("dir-anchor"));
+
+        // Re-open via anchor click, then clicking outside dismisses and passes through.
+        let (ax, ay) = rt.find("dir-anchor").expect("anchor");
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.02);
+        assert!(rt.state.open);
+        let (ox, oy) = rt.find("dir-outside").expect("outside");
+        rt.pointer_down(ox, oy);
+        rt.pointer_up(ox, oy);
+        rt.frame(0.02);
+        assert!(!rt.state.open);
+        assert_eq!(rt.state.outside_hits, 1);
+    }
 }

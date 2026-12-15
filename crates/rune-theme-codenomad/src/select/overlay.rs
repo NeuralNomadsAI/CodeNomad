@@ -1,8 +1,14 @@
 //! Shared overlay surfaces, scroll viewport, option row styling, and section headers for
 //! CodeNomad selects, comboboxes, and pickers.
 
-use crate::{Space, kit, layout, tokens};
-use rune::{Color, El, TextStyle, Transition, col, el, icon, row, text};
+use crate::{
+    Space, kit, layout,
+    shell::popover::{
+        PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
+    },
+    tokens,
+};
+use rune::{Color, El, TextStyle, col, el, icon, row, text};
 use rune_kit::{Kit, Placement, ScrollBar, popover};
 
 pub(crate) const DISABLED_OPTION_OPACITY: f32 = 0.5;
@@ -28,16 +34,12 @@ pub(crate) fn select_kit(dark: bool) -> Kit {
 
 /// Shared `surface-overlay` listbox container with 1px `border-base` border and square corners.
 pub(crate) fn overlay_surface(key: impl Into<String>, label: &str) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    col()
-        .key(key.into())
-        .role("listbox")
-        .label(label)
-        .radius(k.radius.md)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
+    overlay_chrome(
+        col().key(key.into()).role("listbox").label(label),
+        layout::dark(),
+        PopoverBorder::Base,
+        false,
+    )
 }
 
 /// Shared scrollable viewport for listbox rows (`{key}-scroll-area` with scrollbar & edge fade).
@@ -59,16 +61,19 @@ pub(crate) fn anchor_overlay(
     anchor_bounds: Option<&str>,
     instant: bool,
 ) -> El {
-    let k = kit(layout::dark());
-    let elevated = k.elevate(surface, &k.elevation.floating);
-    let mut anchored = popover::anchored(&k, elevated, anchor_key, placement, gap);
-    if let Some(bounds) = anchor_bounds {
-        anchored = anchored.anchored_in(bounds);
-    }
-    if instant {
-        anchored = anchored.transition(Transition::none());
-    }
-    anchored
+    anchor_surface(
+        surface,
+        anchor_key,
+        placement,
+        gap,
+        anchor_bounds,
+        PopoverElevation::Floating,
+        if instant {
+            PopoverTransition::None
+        } else {
+            PopoverTransition::FadeOut
+        },
+    )
 }
 
 /// Shared rest fill and optional hover fill for picker/select option rows.
