@@ -145,8 +145,7 @@ pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
 }
 
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
-pub(crate) fn shell_fixture(s: &mut crate::State, mut ui: Ui) {
-    crate::gallery::shell::fixture(s);
+pub(crate) fn attach_to_shell_fixture(s: &mut crate::State, mut ui: Ui) {
     let backend = ui.backend.clone();
     let project = crate::catalog::Project {
         id: backend.workspace.clone(),

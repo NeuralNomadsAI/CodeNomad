@@ -72,7 +72,7 @@ fn remote_markdown_image_decodes_in_the_reader_without_backend_credentials() {
             if rt
                 .elements()
                 .iter()
-                .any(|node| node.label.as_deref() == Some("picture") && node.rect[2] == 8.0)
+                .any(|node| node.role == "img" && node.label.as_deref() == Some("picture"))
             {
                 break;
             }

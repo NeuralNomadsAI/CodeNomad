@@ -59,7 +59,8 @@ fn init_scene() -> State {
         let read = files.tree.take_refresh().pop().expect("gallery root read");
         files.tree.complete(read, Ok(entries), Ok);
         files.show(true);
-        crate::files::shell_fixture(&mut state, files);
+        super::shell::fixture(&mut state);
+        crate::files::attach_to_shell_fixture(&mut state, files);
         return state;
     }
     let (name, bytes) = match case.as_str() {

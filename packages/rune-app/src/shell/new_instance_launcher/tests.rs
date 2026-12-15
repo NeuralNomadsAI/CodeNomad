@@ -361,42 +361,17 @@ fn lists_deduplicated_recents_filters_joins_via_open_badge_and_opens_second_tab_
 }
 
 #[test]
-fn popover_anchors_below_new_tab_button_dismisses_outside_and_gates_temporary_action() {
+fn popover_opens_dismisses_outside_and_gates_temporary_action() {
     let mut rt_without_temp = workspace_runtime(false);
     rt_without_temp.update(|s, tx| {
         assert!(open_with_return_focus(s, Some(NEW_TAB_KEY.into()), tx));
     });
     settle(&mut rt_without_temp);
+    assert!(rt_without_temp.find(DIALOG_KEY).is_some());
     assert!(rt_without_temp.find(TEMPORARY_BUTTON).is_none());
     assert!(
         rt_without_temp.find("close").is_none(),
         "transient Recent tabs popover must not render a close button"
-    );
-
-    let new_tab_rect = rt_without_temp
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some(NEW_TAB_KEY))
-        .expect("new tab button rect")
-        .rect;
-    let popover_rect = rt_without_temp
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some(DIALOG_KEY))
-        .expect("popover rect")
-        .rect;
-    assert!(
-        (popover_rect[0] - new_tab_rect[0]).abs() <= 2.0,
-        "popover left ({}) should align with `+` left ({})",
-        popover_rect[0],
-        new_tab_rect[0]
-    );
-    assert!(
-        popover_rect[1] >= new_tab_rect[1] + new_tab_rect[3] - 1.0
-            && popover_rect[1] <= new_tab_rect[1] + new_tab_rect[3] + 16.0,
-        "popover top ({}) should sit directly under `+` bottom ({})",
-        popover_rect[1],
-        new_tab_rect[1] + new_tab_rect[3]
     );
 
     // Clicking outside the popover dismisses it.

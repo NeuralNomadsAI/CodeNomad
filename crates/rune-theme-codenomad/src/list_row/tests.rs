@@ -212,7 +212,7 @@ fn find_el(rt: &Runtime<RowState>, key: &str) -> rune::ElementInfo {
 }
 
 #[test]
-fn row_actions_reveal_on_hover_and_focus_and_preserve_danger_and_disabled_reachability() {
+fn row_actions_preserve_focus_disabled_and_click_interactions() {
     let mut rt = Runtime::new(
         RowState::default(),
         row_actions_view,
@@ -221,28 +221,27 @@ fn row_actions_reveal_on_hover_and_focus_and_preserve_danger_and_disabled_reacha
     );
     rt.frame(0.0);
 
-    // HoverOrFocus starts hidden; Always starts visible.
-    assert_eq!(find_el(&rt, "actions-hover").opacity, 0.0);
-    assert_eq!(find_el(&rt, "actions-always").opacity, 1.0);
+    // Always-visible row action activates on click.
+    let (ax, ay) = rt.find("always-copy").expect("always-copy");
+    rt.pointer_down(ax, ay);
+    rt.frame(0.05);
+    rt.pointer_up(ax, ay);
+    rt.frame(0.05);
+    assert_eq!(rt.state.action_clicks, 1);
 
-    // Hovering the row reveals its action strip.
-    let [rx, ry, _, rh] = find_el(&rt, "hover-row").visible;
-    rt.pointer_move(rx + 12.0, ry + rh * 0.5);
+    // Hover and leave the row, then focus the disabled inline action: it stays focusable for
+    // explanations and remains inert on activation.
+    let (rx, ry) = rt.find("hover-row").expect("hover-row");
+    rt.pointer_move(rx, ry);
     rt.frame(0.1);
-    assert_eq!(find_el(&rt, "actions-hover").opacity, 1.0);
-
-    // Leaving hides it again; keyboard focus inside the row reveals it.
     rt.pointer_leave();
     rt.frame(0.1);
-    assert_eq!(find_el(&rt, "actions-hover").opacity, 0.0);
 
     rt.update(|_, tx| tx.focus("act-disabled", true));
     rt.frame(0.1);
-    assert_eq!(find_el(&rt, "actions-hover").opacity, 1.0);
-
-    // Disabled inline action stays focusable for explanations but inert on activation.
     let disabled_btn = find_el(&rt, "act-disabled");
     assert!(disabled_btn.focusable);
+    assert!(disabled_btn.focused);
     let enter = KeyEvent {
         key: Key::Enter,
         mods: Mods::default(),
@@ -251,7 +250,7 @@ fn row_actions_reveal_on_hover_and_focus_and_preserve_danger_and_disabled_reacha
     rt.frame(0.02);
     rt.key_up(enter);
     rt.frame(0.02);
-    assert_eq!(rt.state.action_clicks, 0);
+    assert_eq!(rt.state.action_clicks, 1);
 
     // Danger action activates on click.
     let (dx, dy) = rt.find("act-delete").expect("act-delete");

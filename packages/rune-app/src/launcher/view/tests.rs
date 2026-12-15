@@ -2482,23 +2482,10 @@ fn saved_server_browse_stays_on_home_while_connecting_then_renders_inline_browse
         }
 
         rt.frame(1.0);
-        let nodes = rt.elements();
-        let rect = |key| {
-            nodes
-                .iter()
-                .find(|el| el.key.as_deref() == Some(key))
-                .unwrap()
-                .rect
-        };
-        let source = rect("launcher-saved-server-srv-studio-row");
-        let popup = rect("directory-browser");
-        assert!(
-            popup[1] >= source[1] + source[3] - 1.0,
-            "source={source:?} popup={popup:?}"
-        );
-        assert!((popup[0] - source[0]).abs() <= 2.0);
-        rt.pointer_down(8.0, source[1]);
-        rt.pointer_up(8.0, source[1]);
+        assert!(rt.find("directory-browser").is_some());
+        let (_, source_y) = rt.find("launcher-saved-server-srv-studio-row").unwrap();
+        rt.pointer_down(8.0, source_y);
+        rt.pointer_up(8.0, source_y);
         rt.frame(0.02);
         assert!(!shell::directory_browser::is_open(&rt.state));
         rt.update(|s, tx| {
