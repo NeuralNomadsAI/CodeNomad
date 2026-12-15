@@ -745,22 +745,21 @@ pub fn recent_row<S: 'static>(
         .child(title_line)
         .child(path_line);
 
-    let mut line = crate::list_row::apply_divider(
-        row()
-            .full_width()
-            .center_y()
-            .separate(Space::Sm)
-            .px(pad_x)
-            .min_w(0.0)
-            .hover_group()
-            .role("listitem")
-            .child(details),
+    let mut line = crate::list_row::selectable_row_shell(
         dark,
+        false,
+        if disabled {
+            crate::list_row::RowSelection::Transparent
+        } else {
+            crate::list_row::RowSelection::Palette
+        },
         crate::list_row::RowDivider::Base,
-    );
-    if !disabled {
-        line = line.hover(t.color("menu-item-hover-bg"));
-    }
+        false,
+    )
+    .separate(Space::Sm)
+    .px(pad_x)
+    .role("listitem")
+    .child(details);
     if open_elsewhere.is_some() {
         line = line.child(
             crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Success)
