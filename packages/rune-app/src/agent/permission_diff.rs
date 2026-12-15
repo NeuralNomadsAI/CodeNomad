@@ -5,7 +5,7 @@ use crate::{
 };
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
-    Space, catalogue, form_controls, git_panel,
+    Space, catalogue, form_controls, git_panel, icon_button,
     layout::{self, Layout},
     shell, tool_card, transcript,
 };
@@ -197,11 +197,9 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
     let mut controls = Vec::new();
     if review.can_copy {
         controls.push(
-            git_panel::icon_button(
-                &shell::icons::COPY,
+            icon_button::copy_button(
                 t("toolCall.diff.copyPatch"),
                 review.copy.get().status == CopyStatus::Copying,
-                None,
                 action(scope, &permission.id, review, |review, text, tx| {
                     copy_patch(review, text, tx)
                 }),

@@ -225,6 +225,7 @@ pub struct IconButton<S: 'static> {
     radius: Option<f32>,
     disabled: bool,
     disabled_opacity: f32,
+    copied: bool,
     rest_ink: Option<Color>,
     fixed_ink: Option<Color>,
     focusable_when_disabled: bool,
@@ -285,6 +286,7 @@ impl<S: 'static> IconButton<S> {
             radius: None,
             disabled: false,
             disabled_opacity: 0.5,
+            copied: false,
             rest_ink: None,
             fixed_ink: None,
             focusable_when_disabled: false,
@@ -450,6 +452,12 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
+    /// Shows transient copied confirmation feedback (`CHECK` glyph in `status-success`) on copy buttons.
+    pub fn copied(mut self, copied: bool) -> Self {
+        self.copied = copied;
+        self
+    }
+
     pub(crate) fn rest_ink(mut self, color: Color) -> Self {
         self.rest_ink = Some(color);
         self
@@ -562,13 +570,18 @@ impl<S: 'static> IconButton<S> {
         };
         let lit = self.fixed_ink.unwrap_or(lit);
         let mirror = self.mirror_in_rtl && self.custom_glyph.is_none();
+        let rest_glyph = if self.copied {
+            &crate::icons::CHECK
+        } else {
+            self.glyph
+        };
         let glyph = || {
             let rest = self.rest_ink.filter(|_| {
                 !active_toggle && !self.disabled && self.template != IconButtonTemplate::Danger
             });
             let glyph = self
                 .custom_glyph
-                .unwrap_or_else(|| icon(self.glyph, icon_size).key("icon"))
+                .unwrap_or_else(|| icon(rest_glyph, icon_size).key("icon"))
                 .color(self.fixed_ink.or(rest).unwrap_or(idle))
                 .a11y_hidden();
             if self.disabled {
@@ -608,7 +621,11 @@ impl<S: 'static> IconButton<S> {
             CopyButton::deferred()
                 .on_copy_handler(click.expect("build_copy supplies a callback"))
                 .label(&self.label)
+                .copied_label(&self.label)
                 .icon(self.glyph)
+                .copied_icon(&crate::icons::CHECK)
+                .copied_color(t.color("status-success"))
+                .copied(self.copied)
                 .control_size(size)
                 .build(&k)
                 .fill(fill)
@@ -616,7 +633,7 @@ impl<S: 'static> IconButton<S> {
                 .press_on_return()
         } else {
             let mut button = if native_glyph {
-                KitIconButton::new(self.glyph)
+                KitIconButton::new(rest_glyph)
             } else {
                 KitIconButton::from_el(glyph())
             }
@@ -707,6 +724,18 @@ impl<S: 'static> IconButton<S> {
         }
         btn
     }
+}
+
+/// Toolbar-sized copy icon button backed by `rune_kit::CopyButton::deferred()`.
+pub fn copy_button<S: 'static>(
+    label: impl Into<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::action(&crate::icons::COPY, label)
+        .profile(IconButtonProfile::Toolbar)
+        .disabled(disabled)
+        .build_copy(layout::dark(), press)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use crate::{
     Space, TextRole,
-    button::{Button as ThemeButton, ButtonSurface},
+    button::{Button as ThemeButton, ControlSize},
     icon_button::{ButtonIntent, IconButton as ThemeIconButton},
     kit,
     layout::{self, Layout, dark},
@@ -11,7 +11,6 @@ use crate::{
 };
 pub use rune::Icon as Glyph;
 use rune::{El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
 use std::rc::Rc;
 
 pub enum ButtonLook {
@@ -86,13 +85,7 @@ pub fn toolbar_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    ThemeButton::secondary(label)
-        .control_size(ControlSize::Small)
-        .muted(true)
-        .surface(ButtonSurface::Canvas)
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build()
+    crate::button::toolbar_button(label, disabled, press)
 }
 
 /// Compact bordered tertiary button for status bars (`Mini` tier, outline surface).
@@ -101,16 +94,7 @@ pub fn tertiary_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let label = label.into();
-    let font = tokens(dark()).text(TextRole::Label);
-    ThemeButton::secondary(label.clone())
-        .control_size(ControlSize::Mini)
-        .muted(true)
-        .surface(ButtonSurface::Outline)
-        .label_with(move |_, ink| text(label).font(font).color(ink))
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build()
+    crate::button::tertiary_button(label, disabled, press)
 }
 
 pub fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
@@ -605,12 +589,12 @@ pub fn file<S: 'static>(
         || format!("{kind} {path}"),
         |(a, d)| format!("{kind} {path} +{a} −{d}"),
     );
-    Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
+    ThemeButton::ghost(label)
+        .muted(true)
         .control_size(ControlSize::Small)
         .help(help)
         .disabled(disabled)
-        .on_press(click)
+        .on_press_tx(click)
         .label_with(move |font, ink| {
             row()
                 .full_width()
@@ -628,7 +612,7 @@ pub fn file<S: 'static>(
                 )
                 .child(counts.map_or_else(rune::el, |(plus, minus)| super::changes(plus, minus)))
         })
-        .build(&kit(dark()))
+        .build()
         .remaining()
         .shrink()
         .role("option")

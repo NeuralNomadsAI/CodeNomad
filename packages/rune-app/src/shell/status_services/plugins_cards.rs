@@ -7,7 +7,9 @@ use codenomad_client::plugins::{
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, field_kit, info_trigger,
+    Space,
+    button::Button,
+    field_kit, info_trigger,
     layout::{self, Layout},
     section_header::{self, HeaderScale},
     settings, shell,
@@ -292,15 +294,14 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
         t("instanceServiceStatus.plugins.sources.submit")
     };
     form = form.child(
-        settings::primary_action(
-            submit_label,
-            !can_submit,
-            screen::action(&s.input_scope, |s| {
+        Button::primary(submit_label)
+            .disabled(!can_submit)
+            .key("plugins-add-submit")
+            .on_press(screen::action(&s.input_scope, |s| {
                 let wake = s.wake.clone();
                 s.status_services.plugins.submit_add(&wake);
-            }),
-        )
-        .key("plugins-add-submit"),
+            }))
+            .build(),
     );
     form.key("plugins-add-card")
 }
