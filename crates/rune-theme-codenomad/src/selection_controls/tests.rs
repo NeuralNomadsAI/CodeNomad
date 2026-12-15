@@ -407,7 +407,7 @@ fn radio_group_explicit_commit_exposes_a11y_without_arrow_auto_select() {
                                         .label("Delete Default")
                                         .focusable(true)
                                         .press_on_return()
-                                        .on_press(|s: &mut App, _| s.delete_hits += 1),
+                                        .on_press(|s: &mut App| s.delete_hits += 1),
                                 )])
                             .build(),
                     )
