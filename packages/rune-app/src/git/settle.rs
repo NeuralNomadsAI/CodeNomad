@@ -30,8 +30,15 @@ impl Ui {
             match done {
                 Completed::Read(lane, Ok(value)) => self.accept(lane, value),
                 Completed::Read(lane, Err(error)) => self.read_failed(lane, error),
-                Completed::Mutation(epoch, tree, source, action, result) => {
-                    self.settle_mutation(epoch, &tree, action, result);
+                Completed::Mutation(completed) => {
+                    let crate::git::request::CompletedMutation {
+                        epoch,
+                        tree,
+                        source,
+                        action,
+                        outcome,
+                    } = *completed;
+                    self.settle_mutation(epoch, &tree, action, outcome);
                     if !self.backend.client.same_connection(&source.client) {
                         self.mutation_notice = None;
                     }

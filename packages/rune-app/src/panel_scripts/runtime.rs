@@ -23,15 +23,9 @@ pub(super) type Modules = std::result::Result<Vec<(String, String)>, ()>;
 /// What a running panel asked that only the window can do.
 pub(super) enum LinkTarget {
     Url(String),
-    File {
-        path: String,
-        line: Option<u32>,
-    },
+    File { path: String, line: Option<u32> },
     Preview(String),
-    Sidecar {
-        sidecar: codenomad_client::sidecars::SideCar,
-        backend: Backend,
-    },
+    Sidecar(Box<(codenomad_client::sidecars::SideCar, Backend)>),
 }
 
 pub(super) enum Request {
@@ -156,7 +150,8 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
                 "unavailable"
             });
         }
-        LinkTarget::Sidecar { sidecar, backend } => {
+        LinkTarget::Sidecar(target) => {
+            let (sidecar, backend) = *target;
             let is_host = s.workspace.is_none()
                 || s.screen
                     .launcher()
@@ -537,7 +532,7 @@ impl Services for Lent {
                             if let Some(sidecar) = found {
                                 if !shared.closed.load(std::sync::atomic::Ordering::SeqCst) {
                                     shared.requests.lock().unwrap().push(Request::OpenLink(
-                                        LinkTarget::Sidecar { sidecar, backend },
+                                        LinkTarget::Sidecar(Box::new((sidecar, backend))),
                                         done,
                                     ));
                                 } else {

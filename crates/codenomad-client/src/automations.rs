@@ -172,7 +172,7 @@ pub enum ListOutcome {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MutationOutcome {
-    Ok(Option<SessionAutomation>),
+    Ok(Option<Box<SessionAutomation>>),
     Error {
         message: Option<String>,
         upstream: bool,
@@ -340,7 +340,7 @@ pub async fn mutate(
         return MutationOutcome::Ok(None);
     };
     match parse_automation(row) {
-        Some(item) if item.id == automation_id => MutationOutcome::Ok(Some(item)),
+        Some(item) if item.id == automation_id => MutationOutcome::Ok(Some(Box::new(item))),
         _ => MutationOutcome::Error {
             message: None,
             upstream: false,
