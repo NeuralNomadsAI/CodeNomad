@@ -1,14 +1,11 @@
 //! What a panel script names instead of style values.
 
-use std::rc::Rc;
-
-use rune::{Color, El, Tx, col, row, text};
+use rune::{Color, El, Tx, col, text};
 
 use crate::{
     Space, TextRole,
     chip::{Chip, ChipTone},
-    disclosure,
-    layout::{self, enter_action},
+    disclosure, layout,
     segmented::{self, SegmentedActivation},
     tokens,
 };
@@ -35,34 +32,19 @@ pub fn section<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
     body: Vec<El>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let toggle = Rc::new(toggle);
-    let click = toggle.clone();
-    let key_toggle = toggle;
-
+    let t = tokens(layout::dark());
     let count = count.map(str::trim).filter(|c| !c.is_empty());
     let a11y_label = match count {
         Some(count) => format!("{title} ({count})"),
         None => title.to_owned(),
     };
 
-    let mut header = row()
-        .role("button")
+    let header = disclosure::DisclosureHeader::<S>::new(open)
+        .key(format!("panel-section-{title}"))
         .label(a11y_label)
-        .expanded(open)
-        .focusable(true)
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xs).px())
         .px(t.space(Space::Xs).px())
         .py(t.space(Space::Xs).px())
-        .radius(0.0)
-        .hover(t.color("surface-hover-overlay"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S, tx: &mut Tx| click(s, tx))
-        .on_key(enter_action(key_toggle))
-        .child(disclosure::chevron_rtl(open, 12.0).color(t.color("text-muted")))
+        .chevron(disclosure::chevron_rtl(open, 12.0).color(t.color("text-muted")))
         .child(
             text(title)
                 .font(t.text(TextRole::Caption))
@@ -71,16 +53,15 @@ pub fn section<S: 'static>(
                 .shrink()
                 .min_w(0.0)
                 .a11y_hidden(),
-        );
-
-    if let Some(count) = count {
-        header = header.child(
+        )
+        .maybe_child(count.map(|count| {
             Chip::new(count)
                 .tone(ChipTone::Metadata)
                 .hide_inner_text()
-                .build(),
-        );
-    }
+                .build()
+        }))
+        .on_toggle_tx(toggle)
+        .build();
 
     let mut container = col().gap(t.space(Space::Xs).px()).child(header);
     if open && !body.is_empty() {

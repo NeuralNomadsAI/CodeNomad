@@ -621,16 +621,9 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
         header = header.child(row);
     }
     if let Some(preview) = spec.external_preview {
-        let press = preview.on_open.clone();
-        let enter = preview.on_open;
-        let enter_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| enter(s));
+        let on_open = preview.on_open;
         let min_h = t.metric("button", "minHeight").px();
-        let banner = rune::row()
-            .key("pending-external-preview")
-            .role("button")
-            .label(preview.aria_label)
-            .expanded(false)
-            .focusable(true)
+        let trigger = rune::row()
             .w_full()
             .min_w(0.0)
             .min_h(min_h)
@@ -643,9 +636,6 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             .hover(t.color("surface-interactive-hover"))
             .border(1.0, t.color("border-base"))
             .border_layout()
-            .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-            .on_press(move |s: &mut S| press(s))
-            .on_key(crate::primitives::enter_or_space_action(enter_action))
             .child(
                 rune::icon(&crate::shell::icons::CHEVRON_UP, 16.0)
                     .color(t.color("text-primary"))
@@ -667,6 +657,13 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
                     .text_role(TextRole::Small)
                     .color(t.color("text-secondary")),
             );
+        let banner = crate::disclosure::Disclosure::<S>::new(false)
+            .key("pending-external-preview")
+            .label(preview.aria_label)
+            .hover(crate::disclosure::HoverFill::None)
+            .trigger(trigger)
+            .on_toggle(move |s: &mut S| on_open(s))
+            .build_trigger();
         header = header.child(banner);
     }
     header
