@@ -175,18 +175,19 @@ fn merge_patch(target: &Value, patch: &Value) -> Value {
     Value::Object(out)
 }
 
+async fn wait_palette_save(prefs: &mut Preferences) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while prefs.palette_saving() {
+        prefs.poll();
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[test]
 fn builtin_override_save_resolves_custom_palette_and_reset_restores_default() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let mist = built_in().iter().find(|p| p.id == "mist").unwrap();
         let edited = mist
             .colors()
@@ -213,12 +214,7 @@ fn builtin_override_save_resolves_custom_palette_and_reset_restores_default() {
         body["appearancePreferences"]["mode"] = json!("system");
         req.reply(200, body).await;
 
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(!prefs.palette_save_failed());
         assert!(prefs.has_saved_override("mist"));
         let slot = prefs.palette_slot(true).expect("dark slot must resolve");
@@ -245,12 +241,7 @@ fn builtin_override_save_resolves_custom_palette_and_reset_restores_default() {
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(!prefs.has_saved_override("mist"));
         assert!(!prefs.palette_save_failed());
         let reset_slot = prefs.palette_slot(true).expect("dark slot after reset");
@@ -266,15 +257,7 @@ fn builtin_override_save_resolves_custom_palette_and_reset_restores_default() {
 #[test]
 fn named_preset_create_delete_and_limit_follow_solid_contract() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let colors = ColorSchemeColors::default_custom()
             .with(ColorField::SurfaceBase, "#101218")
             .unwrap();
@@ -308,12 +291,7 @@ fn named_preset_create_delete_and_limit_follow_solid_contract() {
         });
         create_req.reply(200, created_snapshot.clone()).await;
 
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert_eq!(prefs.preset_count(), 1);
         assert_eq!(
             prefs.palette_slot(true).unwrap().preset_id.as_deref(),
@@ -345,12 +323,7 @@ fn named_preset_create_delete_and_limit_follow_solid_contract() {
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert_eq!(prefs.preset_count(), 0);
         let slot = prefs.palette_slot(true).unwrap();
         assert!(slot.preset_id.is_none());
@@ -383,15 +356,7 @@ fn named_preset_create_delete_and_limit_follow_solid_contract() {
 #[test]
 fn palette_mutation_failure_surfaces_dedicated_error_without_generic_toast() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let colors = ColorSchemeColors::default_custom();
         assert!(prefs.save_palette_override("classic", true, colors));
         let patch = poll_next_request(&mut prefs, &listener).await;
@@ -403,12 +368,7 @@ fn palette_mutation_failure_surfaces_dedicated_error_without_generic_toast() {
             json!({"appearancePreferences": {"mode": "system", "dark": {"scheme": {"id": "classic"}}}}),
         )
         .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(prefs.palette_save_failed());
         assert!(!prefs.take_notification_failure());
 
@@ -436,12 +396,7 @@ fn palette_mutation_failure_surfaces_dedicated_error_without_generic_toast() {
         assert!(retry_patch.body["colorSchemePresets"]["stable-id"].is_object());
         let body = retry_patch.body.clone();
         retry_patch.reply(200, body).await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(!prefs.palette_save_failed());
     });
 }
@@ -482,12 +437,7 @@ fn legacy_auto_and_sibling_slot_are_preserved_when_saving_palette() {
         );
         let body = req.body.clone();
         req.reply(200, body).await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
 
         // Legacy Auto profile (no appearancePreferences.mode, colorScheme = "system") reads fresh
         // before synthesizing mode "system", and preserves a newer mode written by another window.
@@ -501,12 +451,7 @@ fn legacy_auto_and_sibling_slot_are_preserved_when_saving_palette() {
         assert_eq!(req.body["appearancePreferences"]["mode"], "system");
         let body = req.body.clone();
         req.reply(200, body).await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
 
         // Legacy profile without mode: another window confirms "light" before SaveOverride sends ->
         // preflight GET sees "light" and PATCH never overwrites mode.
@@ -533,12 +478,7 @@ fn legacy_auto_and_sibling_slot_are_preserved_when_saving_palette() {
         let mut body = req.body.clone();
         body["appearancePreferences"]["mode"] = json!("light");
         req.reply(200, body).await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
 
         // Explicit Choice::Mode in the same batch wins over legacy light colorScheme migration.
         let legacy_light = json!({ "colorScheme": { "id": "porcelain", "appearance": "light" } });
@@ -559,15 +499,7 @@ fn legacy_auto_and_sibling_slot_are_preserved_when_saving_palette() {
 #[test]
 fn failed_builtin_selection_does_not_override_rendered_slot() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let mist = built_in().iter().find(|p| p.id == "mist").unwrap();
         prefs.set_palette(mist);
         let patch = poll_next_request(&mut prefs, &listener).await;
@@ -594,15 +526,7 @@ fn failed_builtin_selection_does_not_override_rendered_slot() {
 #[test]
 fn concurrent_delete_respects_newer_slot_and_concurrent_create_enforces_limit() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let colors = ColorSchemeColors::default_custom();
         prefs.state.snapshot = Some(json!({
             "appearancePreferences": {
@@ -645,12 +569,7 @@ fn concurrent_delete_respects_newer_slot_and_concurrent_create_enforces_limit() 
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(!prefs.palette_save_failed());
 
         // Concurrent create at 49 local presets: fresh GET reveals 50 presets on server ->
@@ -684,12 +603,7 @@ fn concurrent_delete_respects_newer_slot_and_concurrent_create_enforces_limit() 
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(prefs.palette_save_failed());
     });
 }
@@ -718,15 +632,7 @@ fn legacy_system_light_scheme_infers_light_appearance_from_surface_luminance() {
 #[test]
 fn legacy_inline_custom_scheme_is_materialized_and_edit_never_resurrects_deleted_preset() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let legacy_colors = ColorSchemeColors::default_custom()
             .with(ColorField::AccentPrimary, "#12AB34")
             .unwrap();
@@ -782,12 +688,7 @@ fn legacy_inline_custom_scheme_is_materialized_and_edit_never_resurrects_deleted
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(!prefs.palette_save_failed());
 
         // Editing p1 when another window already deleted it must fail cleanly without resurrecting.
@@ -813,12 +714,7 @@ fn legacy_inline_custom_scheme_is_materialized_and_edit_never_resurrects_deleted
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(prefs.palette_save_failed());
 
         // A failed pre-write GET must settle palette_saving = false instead of wedging navigation.
@@ -830,12 +726,7 @@ fn legacy_inline_custom_scheme_is_materialized_and_edit_never_resurrects_deleted
         let failed_get = poll_next_request(&mut prefs, &listener).await;
         assert!(failed_get.first.starts_with("GET "));
         failed_get.reply(503, json!({"error": "unavailable"})).await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(prefs.palette_save_failed());
     });
 }
@@ -843,15 +734,7 @@ fn legacy_inline_custom_scheme_is_materialized_and_edit_never_resurrects_deleted
 #[test]
 fn switching_from_slot_only_custom_builtin_migrates_override_and_deleted_preset_select_rejects() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let mist = built_in().iter().find(|p| p.id == "mist").unwrap();
         let slate = built_in().iter().find(|p| p.id == "slate").unwrap();
         let custom_mist = mist
@@ -903,12 +786,7 @@ fn switching_from_slot_only_custom_builtin_migrates_override_and_deleted_preset_
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(prefs.has_saved_override("mist"));
 
         // Selecting a preset deleted on server rejects cleanly after fresh GET without PATCHing.
@@ -933,12 +811,7 @@ fn switching_from_slot_only_custom_builtin_migrates_override_and_deleted_preset_
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(prefs.palette_save_failed());
     });
 }
@@ -946,15 +819,7 @@ fn switching_from_slot_only_custom_builtin_migrates_override_and_deleted_preset_
 #[test]
 fn builtin_selection_skips_stale_override_colors_and_migrates_legacy_config_override() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let mist = built_in().iter().find(|p| p.id == "mist").unwrap();
         let edited_mist = mist
             .colors()
@@ -1051,12 +916,7 @@ fn builtin_selection_skips_stale_override_colors_and_migrates_legacy_config_over
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(prefs.has_saved_override("mist"));
 
         // Switching away from a slot-only non-default custom scheme (no customColorScheme)
@@ -1110,12 +970,7 @@ fn builtin_selection_skips_stale_override_colors_and_migrates_legacy_config_over
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         let custom_opt = prefs
             .palette_options(true)
             .into_iter()
@@ -1183,12 +1038,7 @@ fn builtin_selection_skips_stale_override_colors_and_migrates_legacy_config_over
                 }),
             )
             .await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(!prefs.palette_save_failed());
     });
 }
@@ -1196,15 +1046,7 @@ fn builtin_selection_skips_stale_override_colors_and_migrates_legacy_config_over
 #[test]
 fn preset_edit_merges_only_locally_edited_fields_onto_live_preset() {
     platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend = Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-            .await
-            .unwrap();
-        let mut prefs = Preferences {
-            backend: Some(backend),
-            ..Preferences::default()
-        };
-        prefs.fixture();
+        let (listener, mut prefs) = fixture().await;
         let base = ColorSchemeColors::default_custom();
         let local_edit = base.with(ColorField::AccentPrimary, "#FF2266").unwrap();
         let remote_edit = base.with(ColorField::BorderBase, "#33AA99").unwrap();
@@ -1292,12 +1134,7 @@ fn preset_edit_merges_only_locally_edited_fields_onto_live_preset() {
             "#33AA99"
         );
         patch.reply(200, reply).await;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while prefs.palette_saving() {
-            prefs.poll();
-            assert!(std::time::Instant::now() < deadline);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_palette_save(&mut prefs).await;
         assert!(!prefs.palette_save_failed());
     });
 }
