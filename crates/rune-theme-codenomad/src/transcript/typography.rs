@@ -115,7 +115,7 @@ pub fn duration_row(status: El, label: Option<String>) -> El {
 pub fn part_header_title(el: El) -> El {
     let t = tokens(dark());
     el.font(header_title_font())
-        .color(t.color("message-part-header-title"))
+        .color(t.color("text-primary"))
         .truncate()
         .shrink()
         .min_w(0.0)
@@ -125,7 +125,7 @@ pub fn part_header_title(el: El) -> El {
 pub fn part_header_text(tool_type: &str, detail: Option<&str>) -> El {
     let t = tokens(dark());
     let type_color = t.color("message-part-header-type");
-    let title_color = t.color("message-part-header-title");
+    let title_color = t.color("text-primary");
     let type_weight = t.number("font-weight-medium").px();
     let trimmed_detail = detail.map(str::trim).filter(|s| !s.is_empty());
     let full = match trimmed_detail {

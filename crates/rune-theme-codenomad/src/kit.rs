@@ -9,8 +9,8 @@ use rune::{Color, Spring};
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics, IconButtonLook,
     IconButtonMetrics, ImageZoomMetrics, Kit, MenuCheckPlacement, MenuMetrics, Metrics, Motion,
-    Palette, PopoverMetrics, PopupRowMetrics, Radius, SegmentedMetrics, SelectMetrics, StateColors,
-    SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
+    Palette, PopoverMetrics, PopupRowMetrics, RadioLook, Radius, SegmentedMetrics, SelectMetrics,
+    StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
 };
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 
@@ -353,15 +353,29 @@ fn fill_control_metrics(
         style: t.text(TextRole::Body),
         padding: pad_sm,
     });
+    let accent = c("accent-primary");
+    let unchecked_border = crate::selection_controls::unchecked_border(dark, c);
     metrics.checkbox = Some(CheckboxColors {
-        fill: c("accent-primary"),
-        border: c("accent-primary"),
+        fill: accent,
+        border: accent,
         mark: c("text-on-accent"),
         unchecked_fill: Some(c("surface-field")),
-        unchecked_border: Some(crate::selection_controls::unchecked_border(dark, c)),
-        size: 16.0,
+        unchecked_border: Some(unchecked_border),
+        size: crate::selection_controls::INDICATOR_SIZE,
         radius: radius.sm,
         border_width: 1.0,
+    });
+    metrics.radio_look = Some(RadioLook {
+        size: crate::selection_controls::INDICATOR_SIZE,
+        dot_size: crate::selection_controls::INDICATOR_SIZE * 0.5,
+        sheen: false,
+        dot_depth: false,
+        border_width: 1.0,
+        unchecked_fill: Some(c("surface-field")),
+        unchecked_border: Some(unchecked_border),
+        checked_fill: Some(accent),
+        checked_border: Some(accent),
+        dot_fill: Some(c("text-on-accent")),
     });
     metrics.segmented = Some(SegmentedMetrics {
         height: control_height,

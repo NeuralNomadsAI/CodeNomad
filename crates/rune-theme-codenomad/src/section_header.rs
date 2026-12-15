@@ -307,7 +307,9 @@ impl SectionHeader {
         if self.heading_role {
             title_el = title_el.role("heading");
         }
-        title_el = if self.truncate_title {
+        let truncate_title = self.truncate_title
+            || (matches!(self.scale, HeaderScale::Panel) && !self.wrap_anywhere);
+        title_el = if truncate_title {
             title_el.truncate().shrink().min_w(0.0)
         } else if self.wrap_anywhere {
             title_el.wrap_anywhere().shrink().min_w(0.0)
@@ -358,7 +360,7 @@ impl SectionHeader {
                 .separate(Space::Xs)
                 .child(title_el)
                 .children(self.inline_after_title)
-        } else if self.truncate_title && self.icon.is_none() && self.leading.is_none() {
+        } else if truncate_title && self.icon.is_none() && self.leading.is_none() {
             title_el.grow(1.0)
         } else {
             title_el
@@ -497,19 +499,29 @@ mod tests {
             (),
             |_, cx| {
                 layout::render(cx, |_| {
-                    SectionHeader::new("Defaults")
-                        .key("sec-row")
-                        .title_key("sec-title")
-                        .scale(HeaderScale::Title)
-                        .inline_after_title(
-                            el().key("sec-info").role("button").label("Defaults info"),
+                    col()
+                        .w(320.0)
+                        .child(
+                            SectionHeader::new("Defaults")
+                                .key("sec-row")
+                                .title_key("sec-title")
+                                .scale(HeaderScale::Title)
+                                .inline_after_title(
+                                    el().key("sec-info").role("button").label("Defaults info"),
+                                )
+                                .status("Ready")
+                                .counter("2")
+                                .build(),
                         )
-                        .status("Ready")
-                        .counter("2")
-                        .build()
+                        .child(
+                            SectionHeader::new("Models")
+                                .title_key("sec-panel-title")
+                                .scale(HeaderScale::Panel)
+                                .build(),
+                        )
                 })
             },
-            (360.0, 120.0),
+            (360.0, 160.0),
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
@@ -521,6 +533,16 @@ mod tests {
             .expect("section title");
         assert_eq!(title.role, "heading");
         assert_eq!(title.text.as_deref(), Some("Defaults"));
+
+        let panel_title = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("sec-panel-title"))
+            .expect("panel section title");
+        assert_eq!(panel_title.role, "heading");
+        assert!(
+            panel_title.truncate,
+            "HeaderScale::Panel in SectionHeader must truncate like heading()"
+        );
 
         assert!(
             elements

@@ -49,7 +49,7 @@ pub(crate) fn selector_chevron(open: bool, size: f32) -> El {
 /// Hover background treatment for a disclosure trigger or header bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum HoverFill {
-    /// Subtle translucent overlay (`surface-hover-overlay`, identical to `message-part-hover`).
+    /// Subtle translucent overlay (`surface-hover-overlay`).
     #[default]
     Overlay,
     /// Solid surface hover (`surface-hover`).

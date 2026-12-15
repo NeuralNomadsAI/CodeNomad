@@ -16,7 +16,7 @@ pub enum FeedbackTone {
     Info,
     /// Warning callout (`status-warning` / `status-starting-bg`).
     Warning,
-    /// Error/critical feedback (`status-error` / `status-error-bg` / `border-critical`).
+    /// Error/critical feedback (`status-error` / `status-error-bg`).
     Error,
 }
 
@@ -210,7 +210,7 @@ impl Feedback {
                         (None, t.color("status-warning"), t.color("status-warning"))
                     }
                     FeedbackTone::Error => {
-                        (None, t.color("border-critical"), t.color("status-error-fg"))
+                        (None, t.color("status-error"), t.color("status-error-fg"))
                     }
                 };
                 // `rune_kit::Callout::description` (51bc5b5, containers/callout.rs:267-269)

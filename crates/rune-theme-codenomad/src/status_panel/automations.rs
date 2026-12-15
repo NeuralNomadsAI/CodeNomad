@@ -102,7 +102,7 @@ pub fn automation_row<S: 'static>(
             -1.0,
             t.color("focus-ring-color"),
         )
-        .hover(t.color("message-part-hover"))
+        .hover(t.color("surface-hover-overlay"))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| detail_press(s, tx))
         .child(badge)
         .child(
