@@ -177,6 +177,42 @@ impl State {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn is_local_window(s: &State) -> bool {
+    let local = s.screen.launcher().is_some_and(|l| l.local_connection());
+    let backend = settings::bound_backend(s);
+    platform::wake_lock::is_local_window(local, backend.as_ref().map(|b| b.base.as_str()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sync_wake_lock(s: &mut State) {
+    let keep = settings::keep_computer_awake(s);
+    let work = workspace::has_wake_lock_eligible_work(s)
+        || s.status_services.background_shells.keeps_awake();
+    let local = is_local_window(s);
+    platform::wake_lock::sync(&mut s.wake_lock, keep, work, local);
+}
+
+#[cfg(all(not(target_arch = "wasm32"), any(not(mobile), test)))]
+pub(crate) fn should_focus_existing(s: &State) -> bool {
+    let focus = settings::focus_existing_window_on_second_launch(s);
+    platform::launch::should_focus_existing(s, is_local_window(s), focus)
+}
+
+fn titlebar_hooks() -> platform::titlebar::Hooks {
+    platform::titlebar::Hooks {
+        close_request: settings::close_request,
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
+        on_main_window_ready: |s, window| {
+            settings::register_opener(s, window.clone());
+            let focus = should_focus_existing(s);
+            platform::launch::attach(s, window, focus);
+        },
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        menu: settings::titlebar_menu_hooks(),
+    }
+}
+
 fn init() -> State {
     State {
         wake: std::sync::Arc::new(|| {}),
@@ -194,7 +230,7 @@ fn init() -> State {
         rail_filter_revision: 0,
         window_size: [0.0; 2],
         ui_zoom: platform::titlebar::initial_zoom(),
-        titlebar_menu: Default::default(),
+        titlebar_menu: Box::new(platform::titlebar::MenuState::new(titlebar_hooks())),
         tool_diff_preferences: Default::default(),
         screen: Screen::Chat { launcher: None },
         settings: Default::default(),
@@ -559,9 +595,15 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= preview::poll(s, tx);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     preview::native_browser_hold::sync(s);
-    platform::wake_lock::sync(s);
     #[cfg(not(target_arch = "wasm32"))]
-    platform::launch::sync(s);
+    sync_wake_lock(s);
+    #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
+    {
+        let focus = should_focus_existing(s);
+        platform::launch::sync(s, focus);
+    }
+    #[cfg(all(not(target_arch = "wasm32"), mobile))]
+    platform::launch::sync(s, false);
     workspace::capture_files_mode(s);
     // Last, so the native menu bar reflects every dialog and state this poll settled.
     changed |= platform::titlebar::poll(s);
@@ -711,7 +753,7 @@ fn run_app() {
             platform::automation::on_close();
             #[cfg(not(target_arch = "wasm32"))]
             platform::launch::release(s);
-            platform::wake_lock::release(s);
+            platform::wake_lock::release(&mut s.wake_lock);
             files::html_preview::close(s);
             preview::close_all(s);
             settings::close(s);

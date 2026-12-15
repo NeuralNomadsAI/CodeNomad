@@ -344,8 +344,8 @@ pub(crate) use shortcuts::{
 };
 #[cfg(all(feature = "test-support", not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use window::gallery;
-#[cfg(any(windows, target_os = "linux"))]
-pub(crate) use window::request_quit;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) use window::titlebar_menu_hooks;
 #[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
     s.settings.window.as_ref()?;

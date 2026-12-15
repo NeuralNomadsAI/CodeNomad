@@ -38,6 +38,54 @@ pub(crate) fn poll(settings: bool, tx: &mut rune::Tx) -> bool {
     SEEN.with(|seen| seen[usize::from(settings)].replace(id) != id)
 }
 
+pub(crate) fn physical_slot(key: rune::PhysicalKeyCode) -> Option<char> {
+    use rune::PhysicalKeyCode::{
+        BracketLeft, BracketRight, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7,
+        Digit8, Digit9,
+    };
+    match key {
+        BracketLeft => Some('['),
+        BracketRight => Some(']'),
+        _ => [
+            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+        ]
+        .iter()
+        .position(|digit| *digit == key)
+        .and_then(|i| char::from_digit(i as u32, 10)),
+    }
+}
+
+// A dead key can reach the Windows host without producing a logical KeyEvent.
+// Decode modified physical slots so callers can route them through normal shortcut handling.
+#[cfg(windows)]
+pub(crate) fn dead_key_event(event: &rune::WindowEvent) -> Option<(rune::KeyEvent, bool)> {
+    let rune::WindowEvent::Key(raw) = event else {
+        return None;
+    };
+    if !raw.pressed
+        || !raw.mods.ctrl
+        || raw.mods.alt
+        || raw.mods.logo
+        || !matches!(
+            raw.logical_key,
+            rune::LogicalKey::Dead(_) | rune::LogicalKey::Unidentified(_)
+        )
+    {
+        return None;
+    }
+    let rune::PhysicalKey::Code(code) = raw.physical_key else {
+        return None;
+    };
+    let slot = physical_slot(code)?;
+    Some((
+        rune::KeyEvent {
+            key: rune::Key::Command(slot),
+            mods: raw.mods,
+        },
+        raw.repeat,
+    ))
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod native {
@@ -155,5 +203,20 @@ mod native {
     }
     pub(super) fn read() -> super::Layout {
         super::Layout::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::physical_slot;
+    use rune::PhysicalKeyCode;
+
+    #[test]
+    fn physical_slot_maps_digits_and_brackets_only() {
+        assert_eq!(physical_slot(PhysicalKeyCode::BracketLeft), Some('['));
+        assert_eq!(physical_slot(PhysicalKeyCode::BracketRight), Some(']'));
+        assert_eq!(physical_slot(PhysicalKeyCode::Digit0), Some('0'));
+        assert_eq!(physical_slot(PhysicalKeyCode::Digit9), Some('9'));
+        assert_eq!(physical_slot(PhysicalKeyCode::KeyA), None);
     }
 }
