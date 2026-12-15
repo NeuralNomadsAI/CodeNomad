@@ -40,7 +40,7 @@ pub(crate) enum PopoverElevation {
 pub(crate) enum PopoverTransition {
     /// `rune_kit::popover::anchored`'s default instant-in / fade-out transition.
     FadeOut,
-    /// Instant mount/unmount with `Transition::identity()`.
+    /// Unchanged visual mount/unmount with `Transition::identity()` (removal settles silently).
     Identity,
     /// Instant mount/unmount with `Transition::none()`.
     None,

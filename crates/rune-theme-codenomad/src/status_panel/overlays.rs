@@ -185,6 +185,7 @@ fn hint(
                 .child(
                     popover::fit_scroll(paragraphs)
                         .key(format!("{content_key}-scroll"))
+                        .preserve_focus_on_press(true)
                         .hover_scrollbar(),
                 )
                 .on_hover_change_any(move |inside, _| {

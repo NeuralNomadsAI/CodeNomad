@@ -405,13 +405,14 @@ mod tests {
 
         // If the anchor disappears while open, the anchored scrim does not trap outside clicks.
         rt.update(|s, _| s.open = true);
-        rt.frame(0.02);
+        rt.frame(0.04);
         rt.update(|s, _| s.anchor_mounted = false);
-        rt.frame(0.02);
+        rt.frame(0.06);
+        rt.frame(1.0);
         let (ox, oy) = rt.find("outside").expect("outside");
         rt.pointer_down(ox, oy);
         rt.pointer_up(ox, oy);
-        rt.frame(0.02);
+        rt.frame(1.02);
         assert_eq!(rt.state.outside_hits, 1);
     }
 }

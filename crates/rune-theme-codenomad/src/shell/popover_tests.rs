@@ -259,11 +259,13 @@ fn scrim_popover_tracks_anchor_clamps_to_bounds_and_suppresses_when_anchor_vanis
     rt.frame(0.02);
     assert_eq!(focused_key(&mut rt).as_deref(), Some("anchor-btn"));
 
-    // When the anchor disappears while open, both popover and anchored scrim are suppressed.
+    // When the anchor disappears while open, both popover and anchored scrim are suppressed once
+    // the anchor finishes unmounting.
     rt.update(|s, _| s.open = true);
-    rt.frame(0.02);
+    rt.frame(0.04);
     rt.update(|s, _| s.anchor_mounted = false);
-    rt.frame(0.02);
+    rt.frame(0.06);
+    rt.frame(1.0);
     assert!(
         rt.presented("scrim-panel")
             .is_none_or(|(r, _)| r[2] == 0.0 && r[3] == 0.0),
