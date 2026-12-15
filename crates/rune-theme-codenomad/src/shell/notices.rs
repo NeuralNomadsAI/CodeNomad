@@ -135,11 +135,12 @@ pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx
             text(card.body).wrap_anywhere()
         })
         .child(card.toolbar);
+    let accent_key = format!("{}-accent", card.key);
     let mut content = row()
         .full_width()
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
-        .child(rune::el().w(3.0).h_full().fill(accent))
+        .child(rune::el().key(accent_key).w(3.0).fill(accent).a11y_hidden())
         .child(body);
     for sh in t.shadows("scroll-elevation-shadow") {
         content = content.shadow(sh.y, sh.blur, sh.color);
@@ -281,6 +282,12 @@ mod tests {
 
         let error = find_a11y(&tree, "notification-error").expect("error toast");
         assert_eq!(error["role"], "alert");
+
+        let bar = rt
+            .find("notification-error-accent")
+            .expect("toast accent bar");
+        assert!((bar.rect[2] - 3.0).abs() < 0.5);
+        assert!(bar.rect[3] >= 24.0, "accent bar collapsed: {:?}", bar.rect);
         assert_eq!(error["name"], "Write failed");
         assert_eq!(error["description"], "Disk full");
         assert!(has_state(error, "live-assertive"));
