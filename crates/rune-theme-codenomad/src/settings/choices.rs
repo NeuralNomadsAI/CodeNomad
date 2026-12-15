@@ -264,10 +264,7 @@ pub fn full_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
 }
 
 pub fn language_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
-    SettingsSelect::new(key, options)
-        .label(label)
-        .width(LANGUAGE_PICKER_WIDTH)
-        .height(30.0)
+    sized_picker(key, label, options, LANGUAGE_PICKER_WIDTH)
 }
 
 pub fn palette_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
@@ -276,7 +273,6 @@ pub fn palette_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelec
         .width(PALETTE_PICKER_WIDTH)
         .height(28.0)
         .align_start()
-        .open_on_arrows(false)
 }
 
 pub fn stepping_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
@@ -288,10 +284,7 @@ pub fn wide_stepping_picker(key: &str, label: &str, options: &[&str]) -> Setting
 }
 
 pub fn table_picker(key: &str, label: &str, options: &[&str], compact: bool) -> SettingsSelect {
-    SettingsSelect::new(key, options)
-        .label(label)
-        .width(table_width(compact))
-        .height(30.0)
+    sized_picker(key, label, options, table_width(compact))
 }
 
 pub fn build_picker(control: impl SettingsPicker, layers: &mut Vec<El>) -> El {

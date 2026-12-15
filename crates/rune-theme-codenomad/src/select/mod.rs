@@ -3,12 +3,30 @@
 //! All dropdown selects, searchable comboboxes, and anchored pickers share:
 //! - Field trigger chrome (`surface-control` fill, 1px inset `border-base` ring, shared rotating
 //!   `disclosure::selector_chevron`, unified hover/focus/disabled states) or compact inline bar
-//!   trigger chrome (for the composer context strip).
+//!   trigger chrome (for the composer context strip), wired via `rune_kit::headless::Select`.
 //! - Anchored `surface-overlay` listbox surface with `border-base`, elevation, bounded scroll
-//!   viewport, Escape / outside-click dismissal, and focus return.
-//! - Option rows with unified `menu-item-selected-bg` / `menu-item-hover-bg`, disabled opacity,
-//!   leading/trailing slots, and keyboard navigation (`Up`/`Down`/`Home`/`End`/`Enter`/`Space`,
-//!   plus optional closed arrow stepping and `Alt+Down` open).
+//!   viewport, `rune_kit::headless::Dismiss::modal_handler` scrim/Escape dismissal, and focus
+//!   return anchored via `crate::shell::popover::anchor_surface`.
+//! - Option rows wired via `rune_kit::headless::ListboxItem` with unified `menu-item-selected-bg`
+//!   / `menu-item-hover-bg`, disabled opacity, leading/trailing slots, `.autofocus()` on the
+//!   selected (or first enabled) option for `Cx::web_focus()` modal entry, and native Rune
+//!   `focus_group()` keyboard navigation (`Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown`,
+//!   type-ahead, `Enter`/`Space` activation, plus optional closed arrow stepping via
+//!   `rune_kit::headless::step_select_option`).
+//!
+//! Verified `rune-kit` (`51bc5b5`) gaps bridged by this module:
+//! - `rune_kit::Select` (`rune-kit-core/src/overlays/select.rs:47-92, 432-503, 536-632`) only
+//!   supports `ControlSize` trigger heights, static chevron swapping (no rotating
+//!   `disclosure::selector_chevron`), hardcoded `368.0` max menu width, `k.popup_row_metrics()`
+//!   row height with `mt(2.0)` gaps, no 1px `border-base` overlay border, no `centered` /
+//!   `trigger_font` / `option_font` / `show_check(false)` / `description`, and no
+//!   `disabled_reason` (focusable-but-inert `aria-disabled` trigger).
+//! - `rune_kit::headless::Select` (`rune-headless/src/select.rs:426-499, 580-636`) derives fixed
+//!   `{key}-trigger`/`{key}-content`/`rows` keys without per-instance or per-option key overrides,
+//!   omits `selected_index` / `on_choose_index` and `tx.key_repeat()` gating on `step_closed`,
+//!   does not call `.press_on_return()` on triggers, and does not mark the selected/first enabled
+//!   option `.autofocus()` (under `Cx::web_focus()`, `modal_focus.rs:348-358` otherwise focuses
+//!   the listbox container itself rather than the selected option).
 
 mod combobox;
 mod keyboard;
@@ -22,9 +40,10 @@ pub(crate) use overlay::{
     DISABLED_OPTION_OPACITY, anchor_overlay, empty_row, option_check_slot, option_row_colors,
     overlay_surface, section_heading,
 };
+pub use rune_kit::headless::{SelectEvent, SelectPhase, SelectState};
 pub(crate) use trigger::{
-    FieldTriggerChrome, InlineTrigger, field_trigger_el, inline_icon_trigger,
-    inline_trigger_with_keys,
+    FieldTriggerChrome, InlineTrigger, TriggerAria, field_trigger_el, inline_icon_trigger,
+    inline_trigger_with_keys, wire_trigger_aria,
 };
 
 use crate::{
@@ -32,12 +51,13 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use keyboard::{
-    ChooseRowFn, CloseModalFn, CloseNavFn, StepKeyFn, ToggleKeyFn, TogglePressFn,
-    make_choose_handlers, make_close_handlers, make_toggle_handlers,
+use keyboard::{attach_closed_step, compose_state_tx, option_press_handler, pin_lens};
+use rune::{El, TextStyle, Tx, TxHandler, col, row, text};
+use rune_kit::{
+    Placement,
+    headless::{Dismiss, ItemHandler, Lens, ListboxItem, scrim_key},
 };
-use rune::{El, TextStyle, Tx, col, row, text};
-use rune_kit::Placement;
+use std::rc::Rc;
 
 /// One selectable option in [`Select`], with optional custom element key, leading slot, and
 /// disabled flag.
@@ -93,6 +113,7 @@ pub struct Select {
     current_label: Option<String>,
     match_by_id: bool,
     selected_index: Option<usize>,
+    trigger: Option<El>,
     leading: Option<El>,
     width: f32,
     height: f32,
@@ -108,17 +129,14 @@ pub struct Select {
     grow: Option<f32>,
     placement: Placement,
     open: bool,
+    state_lens: Option<Lens<SelectState>>,
     disabled: bool,
     step_closed: bool,
-    open_on_arrows: bool,
     anchor_bounds: Option<String>,
     show_check: bool,
-    toggle_press: Option<TogglePressFn>,
-    toggle_key: Option<ToggleKeyFn>,
-    close_modal: Option<CloseModalFn>,
-    close_nav: Option<CloseNavFn>,
-    choose_row: Option<ChooseRowFn>,
-    step_key: Option<StepKeyFn>,
+    toggle: Option<TxHandler>,
+    close: Option<TxHandler>,
+    choose: Option<ItemHandler>,
 }
 
 impl Select {
@@ -155,6 +173,7 @@ impl Select {
             current_label: None,
             match_by_id,
             selected_index: None,
+            trigger: None,
             leading: None,
             width: 196.0,
             height: 28.0,
@@ -170,17 +189,14 @@ impl Select {
             grow: None,
             placement: Placement::BottomStart,
             open: false,
+            state_lens: None,
             disabled: false,
             step_closed: false,
-            open_on_arrows: true,
             anchor_bounds: None,
             show_check: true,
-            toggle_press: None,
-            toggle_key: None,
-            close_modal: None,
-            close_nav: None,
-            choose_row: None,
-            step_key: None,
+            toggle: None,
+            close: None,
+            choose: None,
         }
     }
 
@@ -228,6 +244,13 @@ impl Select {
     pub fn disabled_reason(mut self, reason: impl AsRef<str>) -> Self {
         self.disabled = true;
         self.disabled_reason = Some(reason.as_ref().to_owned());
+        self
+    }
+
+    /// Replaces the default field trigger chrome with a custom trigger visual (wired with
+    /// combobox ARIA, `expanded`, `controls`, `Return` activation, and press/step handlers).
+    pub fn trigger(mut self, trigger: El) -> Self {
+        self.trigger = Some(trigger);
         self
     }
 
@@ -330,6 +353,19 @@ impl Select {
 
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self.state_lens = None;
+        self
+    }
+
+    /// Binds open/close/choose dismissal directly to an app-owned [`SelectState`] (matching
+    /// `rune_kit::Select::open_state`).
+    pub fn open_state<S: 'static>(
+        mut self,
+        state: &SelectState,
+        access: impl for<'a> Fn(&'a mut S) -> &'a mut SelectState + 'static,
+    ) -> Self {
+        self.open = state.is_open();
+        self.state_lens = Some(Rc::new(pin_lens(move |s| access(s.downcast::<S>()))));
         self
     }
 
@@ -340,11 +376,6 @@ impl Select {
 
     pub fn step_closed(mut self, step_closed: bool) -> Self {
         self.step_closed = step_closed;
-        self
-    }
-
-    pub fn open_on_arrows(mut self, open_on_arrows: bool) -> Self {
-        self.open_on_arrows = open_on_arrows;
         self
     }
 
@@ -370,9 +401,7 @@ impl Select {
     }
 
     pub fn on_toggle_tx<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
-        let (press, key) = make_toggle_handlers(f);
-        self.toggle_press = Some(press);
-        self.toggle_key = Some(key);
+        self.toggle = Some(TxHandler::new(f));
         self
     }
 
@@ -381,9 +410,7 @@ impl Select {
     }
 
     pub fn on_close_tx<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
-        let (modal, nav) = make_close_handlers(f);
-        self.close_modal = Some(modal);
-        self.close_nav = Some(nav);
+        self.close = Some(TxHandler::new(f));
         self
     }
 
@@ -395,17 +422,10 @@ impl Select {
         mut self,
         f: impl Fn(&mut S, usize, &str, &mut Tx) + 'static,
     ) -> Self {
-        let (row_fn, step_fn) = make_choose_handlers(f);
-        self.choose_row = Some(row_fn);
-        self.step_key = Some(step_fn);
+        self.choose = Some(Rc::new(move |s, idx, value, tx| {
+            f(s.downcast::<S>(), idx, value, tx)
+        }));
         self
-    }
-
-    fn option_key(&self, index: usize) -> String {
-        self.options[index]
-            .key
-            .clone()
-            .unwrap_or_else(|| format!("option{index}"))
     }
 
     fn is_selected(&self, index: usize) -> bool {
@@ -443,13 +463,124 @@ impl Select {
         }
     }
 
+    fn resolved_keys(&self) -> (String, String, String, String) {
+        let trigger_key = self
+            .trigger_key
+            .clone()
+            .unwrap_or_else(|| format!("{}-trigger", self.key));
+        let popover_key = self
+            .popover_key
+            .clone()
+            .unwrap_or_else(|| format!("{}-content", self.key));
+        let list_key = self.list_key.clone().unwrap_or_else(|| "rows".to_owned());
+        let name = self
+            .label
+            .clone()
+            .unwrap_or_else(|| self.placeholder.clone());
+        (trigger_key, popover_key, list_key, name)
+    }
+
+    fn build_trigger_inner(
+        &mut self,
+        trigger_key: &str,
+        popover_key: &str,
+        name: &str,
+        open: bool,
+    ) -> El {
+        let dark = layout::dark();
+        let t = tokens(dark);
+        let current_label = self.resolved_current_label();
+        let mut trigger = match self.trigger.take() {
+            Some(visual) => wire_trigger_aria(
+                visual,
+                TriggerAria {
+                    key: trigger_key.to_owned(),
+                    label: name,
+                    current: current_label.as_deref(),
+                    controls: Some(popover_key.to_owned()),
+                    open,
+                    disabled: self.disabled,
+                    disabled_reason: self.disabled_reason.as_deref(),
+                    help: self.help.as_deref(),
+                    description: self.description.as_deref(),
+                },
+            ),
+            None => {
+                let display = current_label
+                    .as_deref()
+                    .unwrap_or(self.placeholder.as_str());
+                let font = self
+                    .trigger_font
+                    .clone()
+                    .unwrap_or_else(|| t.text(TextRole::Body));
+                field_trigger_el(FieldTriggerChrome {
+                    dark,
+                    key: trigger_key.to_owned(),
+                    label: name,
+                    display,
+                    current: current_label.as_deref(),
+                    controls: Some(popover_key.to_owned()),
+                    leading: self.leading.take(),
+                    width: self.width,
+                    height: self.height,
+                    fill: self.fill,
+                    grow: self.grow,
+                    centered: self.centered,
+                    font,
+                    value_role: self.value_role,
+                    open,
+                    disabled: self.disabled,
+                    disabled_reason: self.disabled_reason.as_deref(),
+                    help: self.help.as_deref(),
+                    description: self.description.as_deref(),
+                })
+            }
+        };
+
+        if !self.disabled {
+            if let Some(press) = compose_state_tx(
+                self.state_lens.clone(),
+                self.toggle.take(),
+                SelectEvent::Toggle,
+            ) {
+                trigger = trigger.on_press(press);
+            }
+            if self.step_closed
+                && !open
+                && let Some(choose) = self.choose.clone()
+            {
+                let step_opts = self
+                    .options
+                    .iter()
+                    .map(|o| {
+                        (
+                            if self.match_by_id {
+                                o.id.clone()
+                            } else {
+                                o.label.clone()
+                            },
+                            o.disabled,
+                        )
+                    })
+                    .collect();
+                trigger = attach_closed_step(
+                    trigger,
+                    step_opts,
+                    self.selected_index,
+                    self.current.clone(),
+                    choose,
+                );
+            }
+        }
+        trigger
+    }
+
     fn build_overlay_inner(
         &mut self,
         trigger_key: &str,
         popover_key: &str,
         list_key: &str,
         name: &str,
-        enabled_keys: Vec<String>,
         layers: &mut Vec<El>,
     ) {
         let dark = layout::dark();
@@ -460,6 +591,9 @@ impl Select {
             .clone()
             .unwrap_or_else(|| t.text(TextRole::Body));
         let count = self.options.len();
+        let initial_focus = (0..count)
+            .find(|&i| !self.options[i].disabled && self.is_selected(i))
+            .or_else(|| self.options.iter().position(|o| !o.disabled));
         let mut list = col()
             .key(list_key.to_owned())
             .full_width()
@@ -517,23 +651,30 @@ impl Select {
                     item = item.hover(hover);
                 }
                 item = item.focus_ring(1.0, 0.0, k.c.border_focus);
-                if let Some(choose) = &self.choose_row {
-                    let chosen = if self.match_by_id {
-                        opt.id.clone()
-                    } else {
-                        opt.label.clone()
-                    };
-                    item = choose(i, chosen, trigger_key.to_owned())(item);
-                }
             }
-            // Same row wiring as Kit Select, with app-owned option keys for
-            // focus restoration and independently rendered icon triggers.
-            let option = rune_kit::headless::ListboxItem::new(&opt.id, &opt.label)
+            // Same row wiring as headless::Select / Kit Select, with app-owned option keys
+            // and `.autofocus()` on the selected (or first enabled) option for `Cx::web_focus()`.
+            let mut option = ListboxItem::new(&opt.id, &opt.label)
                 .disabled(opt.disabled)
                 .visual(item)
                 .build_virtual_option(i, count, selected)
                 .key(opt_key)
                 .focusable(!opt.disabled);
+            if !opt.disabled {
+                if initial_focus == Some(i) {
+                    option = option.autofocus();
+                }
+                let chosen = if self.match_by_id {
+                    opt.id.clone()
+                } else {
+                    opt.label.clone()
+                };
+                if let Some(press) =
+                    option_press_handler(self.state_lens.clone(), self.choose.clone(), i, chosen)
+                {
+                    option = option.chain_on_press(press);
+                }
+            }
             list = list.child(option);
         }
 
@@ -552,11 +693,16 @@ impl Select {
             let min_menu_w = self.width.max(160.0);
             popover.min_w(min_menu_w).max_w(min_menu_w.max(384.0))
         };
-        if let Some(close_modal) = self.close_modal.take() {
-            popover = close_modal(popover);
-        }
-        if let Some(close_nav) = self.close_nav.take() {
-            popover = close_nav(popover, trigger_key.to_owned(), enabled_keys);
+        if let Some(close) = compose_state_tx(
+            self.state_lens.clone(),
+            self.close.take(),
+            SelectEvent::Close,
+        ) {
+            popover = Dismiss::modal_handler(scrim_key(&self.key), close).mount_anchored(
+                popover,
+                trigger_key,
+                layers,
+            );
         }
         layers.push(anchor_overlay(
             popover,
@@ -568,150 +714,33 @@ impl Select {
         ));
     }
 
-    /// Pushes only the anchored listbox overlay into `layers` (for custom icon triggers such as
-    /// the web preview viewport selector).
+    /// Builds only the wired trigger element without mounting any overlay (for split rendering
+    /// paired with [`Self::build_overlay`] using the same `key`).
+    pub fn build_trigger(mut self) -> El {
+        let (trigger_key, popover_key, _, name) = self.resolved_keys();
+        let open = self.open && !self.disabled;
+        self.build_trigger_inner(&trigger_key, &popover_key, &name, open)
+    }
+
+    /// Pushes only the anchored listbox overlay into `layers` (for split rendering or externally
+    /// mounted custom triggers).
     pub fn build_overlay(mut self, layers: &mut Vec<El>) {
         if self.disabled || !self.open {
             return;
         }
-        let trigger_key = self
-            .trigger_key
-            .clone()
-            .unwrap_or_else(|| format!("{}-trigger", self.key));
-        let popover_key = self
-            .popover_key
-            .clone()
-            .unwrap_or_else(|| format!("{}-content", self.key));
-        let list_key = self.list_key.clone().unwrap_or_else(|| "rows".to_owned());
-        let name = self
-            .label
-            .clone()
-            .unwrap_or_else(|| self.placeholder.clone());
-        let enabled_keys: Vec<String> = (0..self.options.len())
-            .filter(|&i| !self.options[i].disabled)
-            .map(|i| self.option_key(i))
-            .collect();
-        self.build_overlay_inner(
-            &trigger_key,
-            &popover_key,
-            &list_key,
-            &name,
-            enabled_keys,
-            layers,
-        );
+        let (trigger_key, popover_key, list_key, name) = self.resolved_keys();
+        self.build_overlay_inner(&trigger_key, &popover_key, &list_key, &name, layers);
     }
 
     /// Builds the unified trigger element and, while open and enabled, pushes the anchored
     /// listbox overlay into `layers`.
     pub fn build(mut self, layers: &mut Vec<El>) -> El {
-        let dark = layout::dark();
-        let t = tokens(dark);
-        let trigger_key = self
-            .trigger_key
-            .clone()
-            .unwrap_or_else(|| format!("{}-trigger", self.key));
-        let popover_key = self
-            .popover_key
-            .clone()
-            .unwrap_or_else(|| format!("{}-content", self.key));
-        let list_key = self.list_key.clone().unwrap_or_else(|| "rows".to_owned());
-        let name = self
-            .label
-            .clone()
-            .unwrap_or_else(|| self.placeholder.clone());
+        let (trigger_key, popover_key, list_key, name) = self.resolved_keys();
         let open = self.open && !self.disabled;
-        let current_label = self.resolved_current_label();
-        let display = current_label
-            .as_deref()
-            .unwrap_or(self.placeholder.as_str());
-        let font = self
-            .trigger_font
-            .clone()
-            .unwrap_or_else(|| t.text(TextRole::Body));
-
-        let enabled_keys: Vec<String> = (0..self.options.len())
-            .filter(|&i| !self.options[i].disabled)
-            .map(|i| self.option_key(i))
-            .collect();
-        let selected_key = (0..self.options.len())
-            .find(|&i| !self.options[i].disabled && self.is_selected(i))
-            .map(|i| self.option_key(i))
-            .or_else(|| enabled_keys.first().cloned());
-        let last_key = enabled_keys.last().cloned();
-
-        let mut trigger = field_trigger_el(FieldTriggerChrome {
-            dark,
-            key: trigger_key.clone(),
-            label: &name,
-            display,
-            current: current_label.as_deref(),
-            controls: Some(popover_key.clone()),
-            leading: self.leading.take(),
-            width: self.width,
-            height: self.height,
-            fill: self.fill,
-            grow: self.grow,
-            centered: self.centered,
-            font,
-            value_role: self.value_role,
-            open,
-            disabled: self.disabled,
-            disabled_reason: self.disabled_reason.as_deref(),
-            help: self.help.as_deref(),
-            description: self.description.as_deref(),
-        });
-
-        if !self.disabled {
-            if let Some(press) = self.toggle_press.take() {
-                trigger = press(trigger, open, selected_key.clone());
-            }
-            if let Some(key_fn) = self.toggle_key.take() {
-                trigger = key_fn(
-                    trigger,
-                    open,
-                    self.step_closed || !self.open_on_arrows,
-                    selected_key,
-                    last_key,
-                );
-            }
-            if self.step_closed
-                && !open
-                && let Some(step) = self.step_key.take()
-            {
-                let step_opts = self
-                    .options
-                    .iter()
-                    .map(|o| {
-                        (
-                            if self.match_by_id {
-                                o.id.clone()
-                            } else {
-                                o.label.clone()
-                            },
-                            o.disabled,
-                        )
-                    })
-                    .collect();
-                trigger = step(
-                    trigger,
-                    step_opts,
-                    self.selected_index,
-                    self.current.clone(),
-                );
-            }
-        }
-
+        let trigger = self.build_trigger_inner(&trigger_key, &popover_key, &name, open);
         if open {
-            self.build_overlay_inner(
-                &trigger_key,
-                &popover_key,
-                &list_key,
-                &name,
-                enabled_keys,
-                layers,
-            );
+            self.build_overlay_inner(&trigger_key, &popover_key, &list_key, &name, layers);
         }
-
         trigger
     }
 }

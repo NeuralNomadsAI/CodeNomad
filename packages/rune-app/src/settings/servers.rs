@@ -1020,7 +1020,7 @@ impl Servers {
                     editor.target_edited();
                     tx.focus("server-editor-ssh", true);
                 })
-                .build(&rune_theme_codenomad::kit(layout::dark()), &mut ssh_layers)
+                .build_in(&mut ssh_layers)
             });
             let mut body = col()
                 .full_width()

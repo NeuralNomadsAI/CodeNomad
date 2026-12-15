@@ -30,6 +30,56 @@ pub(crate) struct FieldTriggerChrome<'a> {
     pub description: Option<&'a str>,
 }
 
+pub(crate) struct TriggerAria<'a> {
+    pub key: String,
+    pub label: &'a str,
+    pub current: Option<&'a str>,
+    pub controls: Option<String>,
+    pub open: bool,
+    pub disabled: bool,
+    pub disabled_reason: Option<&'a str>,
+    pub help: Option<&'a str>,
+    pub description: Option<&'a str>,
+}
+
+/// Wires WAI-ARIA combobox trigger semantics onto any trigger visual via
+/// `rune_kit::headless::Select::build_trigger`, preserving custom keys, `disabled_reason`
+/// focusability (`aria-disabled` + tooltip/description), and `Return` activation.
+pub(crate) fn wire_trigger_aria(visual: El, spec: TriggerAria<'_>) -> El {
+    let open = spec.open && !spec.disabled;
+    let reachable_disabled = spec.disabled && spec.disabled_reason.is_some();
+    let mut trigger = rune_kit::headless::Select::new(spec.key.trim_end_matches("-trigger"))
+        .trigger(visual)
+        .label(spec.label)
+        .current_label(spec.current)
+        .disabled(spec.disabled && !reachable_disabled)
+        .open(open)
+        .has_popup(false)
+        .build_trigger()
+        .key(spec.key)
+        .has_popup(HasPopup::Listbox)
+        .aria_disabled(spec.disabled);
+    if !spec.disabled {
+        trigger = trigger.press_on_return();
+    }
+    if let Some(controls) = spec.controls {
+        trigger = trigger.controls(controls);
+    }
+    if spec.disabled
+        && let Some(reason) = spec.disabled_reason
+    {
+        trigger = trigger.description(reason).help(reason);
+    } else {
+        if let Some(help) = spec.help {
+            trigger = trigger.help(help);
+        }
+        if let Some(description) = spec.description {
+            trigger = trigger.description(description);
+        }
+    }
+    trigger
+}
+
 /// Shared field trigger visual & accessibility shell (`surface-control`, 1px inset `border-base`
 /// ring, optional leading icon, truncated label, rotating `disclosure::selector_chevron`).
 pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
@@ -37,7 +87,6 @@ pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
     let t = tokens(dark);
     let k = kit(dark);
     let open = spec.open && !spec.disabled;
-    let reachable_disabled = spec.disabled && spec.disabled_reason.is_some();
     let muted = spec.current.is_none() || spec.disabled;
     let value_ink = if muted {
         t.color("text-muted")
@@ -63,32 +112,20 @@ pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
         .fill(t.color("surface-control"))
         .motion(Spring::NONE);
 
-    let mut trigger = rune_kit::headless::Select::new(spec.key.trim_end_matches("-trigger"))
-        .trigger(visual)
-        .label(spec.label)
-        .current_label(spec.current)
-        .disabled(spec.disabled && !reachable_disabled)
-        .open(open)
-        .has_popup(false)
-        .build_trigger()
-        .key(spec.key)
-        .has_popup(HasPopup::Listbox)
-        .aria_disabled(spec.disabled);
-    if let Some(controls) = spec.controls {
-        trigger = trigger.controls(controls);
-    }
-    if spec.disabled
-        && let Some(reason) = spec.disabled_reason
-    {
-        trigger = trigger.description(reason).help(reason);
-    } else {
-        if let Some(help) = spec.help {
-            trigger = trigger.help(help);
-        }
-        if let Some(description) = spec.description {
-            trigger = trigger.description(description);
-        }
-    }
+    let mut trigger = wire_trigger_aria(
+        visual,
+        TriggerAria {
+            key: spec.key,
+            label: spec.label,
+            current: spec.current,
+            controls: spec.controls,
+            open,
+            disabled: spec.disabled,
+            disabled_reason: spec.disabled_reason,
+            help: spec.help,
+            description: spec.description,
+        },
+    );
 
     trigger = if let Some(grow) = spec.grow {
         trigger.grow(grow).shrink().min_w(0.0)
