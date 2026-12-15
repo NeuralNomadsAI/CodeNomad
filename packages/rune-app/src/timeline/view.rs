@@ -579,33 +579,37 @@ fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
         User => (
             "messageTimeline.tooltip.userFallback",
             &icons::USER,
-            "message-user-border",
+            timeline::MarkerTone::User,
         ),
         Assistant => (
             "messageTimeline.tooltip.assistantFallback",
             &icons::BOT,
-            "message-assistant-border",
+            timeline::MarkerTone::Assistant,
         ),
         Reasoning => (
             "messageBlock.reasoning.thinkingLabel",
             &icons::BRAIN,
-            "text-secondary",
+            timeline::MarkerTone::Secondary,
         ),
         Tool => (
             "messageTimeline.tool.fallbackLabel",
             timeline::tool_icon(m.tool.as_deref()),
             if m.pending {
-                "session-status-permission-fg"
+                timeline::MarkerTone::Permission
             } else {
-                "message-tool-border"
+                timeline::MarkerTone::Tool
             },
         ),
         Compaction => (
             "messageTimeline.segment.compaction.label",
             &icons::FOLD_VERTICAL,
-            "session-status-compacting-fg",
+            timeline::MarkerTone::Compaction,
         ),
-        System => ("messageBlock.system.label", &icons::INFO, "text-secondary"),
+        System => (
+            "messageBlock.system.label",
+            &icons::INFO,
+            timeline::MarkerTone::Secondary,
+        ),
     };
     timeline::Marker {
         label: super::preview::resident(s, m)

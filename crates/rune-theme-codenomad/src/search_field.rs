@@ -61,6 +61,21 @@ enum SearchChrome {
     Row,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchBorder {
+    Base,
+    Row,
+}
+
+impl SearchBorder {
+    fn color_token(self) -> &'static str {
+        match self {
+            Self::Base => "border-base",
+            Self::Row => "border-row",
+        }
+    }
+}
+
 /// Shared shell for search and filter inputs with optional leading icon, clear button
 /// (`CloseKind::Clear`), match counter / status, prev/next navigation, filter toggles,
 /// and trailing actions.
@@ -80,7 +95,7 @@ pub struct SearchField {
     navigation: Option<(El, El)>,
     filter_toggles: Vec<El>,
     trailing: Vec<El>,
-    bottom_border: Option<&'static str>,
+    bottom_border: Option<SearchBorder>,
     row_pad_y: Option<f32>,
     row_gap: Option<Space>,
     input_help: Option<String>,
@@ -237,13 +252,13 @@ impl SearchField {
         self
     }
 
-    pub fn bottom_border(mut self, role: &'static str) -> Self {
-        self.bottom_border = Some(role);
+    pub fn bottom_border(mut self, border: SearchBorder) -> Self {
+        self.bottom_border = Some(border);
         self
     }
 
-    pub fn bottom_border_if(mut self, show: bool, role: &'static str) -> Self {
-        self.bottom_border = show.then_some(role);
+    pub fn bottom_border_if(mut self, show: bool, border: SearchBorder) -> Self {
+        self.bottom_border = show.then_some(border);
         self
     }
 
@@ -447,9 +462,9 @@ impl SearchField {
         for item in self.trailing {
             r = r.child(item);
         }
-        if let Some(border_role) = self.bottom_border {
+        if let Some(border) = self.bottom_border {
             r = r
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.color(border_role))
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.color(border.color_token()))
                 .border_layout();
         }
         r

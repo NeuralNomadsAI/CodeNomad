@@ -264,7 +264,10 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         )
         .status_opt(status_el)
         .navigation(prev_btn, next_btn)
-        .bottom_border_if(has_body, "border-base")
+        .bottom_border_if(
+            has_body,
+            rune_theme_codenomad::search_field::SearchBorder::Base,
+        )
         .build()
         .role("search")
         .label_static(t("messageSection.search.ariaLabel"));

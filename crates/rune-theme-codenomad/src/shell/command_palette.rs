@@ -84,7 +84,7 @@ pub fn modal<S: 'static>(
             on_clear,
         )
         .trailing(close_control)
-        .bottom_border("border-base")
+        .bottom_border(crate::search_field::SearchBorder::Base)
         .build();
     let toolbar = floating_window::drag_surface(search_row, on_drag);
     let surface = floating

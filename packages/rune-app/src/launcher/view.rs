@@ -888,7 +888,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     tx.focus("recent-filter", tx.focus_visible());
                 }),
             )
-            .bottom_border("border-row")
+            .bottom_border(rune_theme_codenomad::search_field::SearchBorder::Row)
             .build()
         });
         let remote_err = remote
