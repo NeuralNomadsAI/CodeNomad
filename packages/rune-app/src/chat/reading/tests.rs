@@ -202,7 +202,7 @@ fn pending_resize_detection_tracks_history_bounds_vs_committed_size() {
         &mut tx,
     );
     assert!(!state.tool_diff_preferences.has_pending_resize());
-    // Rune writes history_bounds before queuing AtBottom and Layout on a resize frame.
+    assert!(state.tool_diff_preferences.history_resized(390.0, 520.0));
     state
         .tool_diff_preferences
         .history_bounds

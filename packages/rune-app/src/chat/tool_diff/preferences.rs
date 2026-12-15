@@ -180,6 +180,10 @@ impl Preferences {
 
     pub(crate) fn has_pending_resize(&self) -> bool {
         let [_, _, w, h] = self.history_bounds.get();
+        self.history_resized(w, h)
+    }
+
+    pub(crate) fn history_resized(&self, w: f32, h: f32) -> bool {
         valid_extent(w, h)
             && valid_extent(self.history_size[0], self.history_size[1])
             && ((self.history_size[0] - w).abs() > 0.5 || (self.history_size[1] - h).abs() > 0.5)
