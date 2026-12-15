@@ -32,7 +32,7 @@ pub(super) async fn settle_on_close(
             pending_shells.remove(&attempted);
             let outcome = match settlement {
                 receipts::ShellSettlement::Outcome(outcome)
-                | receipts::ShellSettlement::AuthExpired { outcome } => outcome,
+                | receipts::ShellSettlement::AuthExpired { outcome, .. } => outcome,
             };
             publish(out, wake, Event::PromptAcknowledged { attempted, outcome }).await;
         }

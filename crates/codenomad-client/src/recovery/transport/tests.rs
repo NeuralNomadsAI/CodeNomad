@@ -159,6 +159,7 @@ fn auth_close_preserves_inbox_evidence_for_the_current_session_and_epoch() {
                     "msg_shell".into(),
                     receipts::ShellSettlement::AuthExpired {
                         outcome: PromptOutcome::Rejected,
+                        confirmed: true,
                     },
                 ))
                 .await

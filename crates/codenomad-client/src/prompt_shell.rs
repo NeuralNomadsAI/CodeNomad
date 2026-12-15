@@ -10,25 +10,19 @@ pub enum ShellError {
     UnconfirmedAuthenticationRequired,
 }
 
-fn classify_status(status: u16, pre_dispatch: bool, native: bool) -> Result<(), ShellError> {
+fn classify_status(status: u16, pre_dispatch: bool) -> Result<(), ShellError> {
     if status == 204 {
-        Ok(())
-    } else if status == 401 {
-        if native {
-            if pre_dispatch {
-                Err(ShellError::PreDispatchAuthenticationRequired)
-            } else {
-                Err(ShellError::UnconfirmedAuthenticationRequired)
-            }
-        } else if pre_dispatch {
-            Err(ShellError::Rejected)
-        } else {
-            Err(ShellError::Unconfirmed)
-        }
-    } else if pre_dispatch && (400..600).contains(&status) {
-        Err(ShellError::Rejected)
-    } else {
-        Err(ShellError::Unconfirmed)
+        return Ok(());
+    }
+    match crate::backend::classify_http_error(status, pre_dispatch) {
+        crate::prompt::PromptError::Rejected => Err(ShellError::Rejected),
+        crate::prompt::PromptError::Unconfirmed => Err(ShellError::Unconfirmed),
+        crate::prompt::PromptError::AuthenticationRequired {
+            before_dispatch: true,
+        } => Err(ShellError::PreDispatchAuthenticationRequired),
+        crate::prompt::PromptError::AuthenticationRequired {
+            before_dispatch: false,
+        } => Err(ShellError::UnconfirmedAuthenticationRequired),
     }
 }
 
@@ -70,7 +64,6 @@ impl Backend {
             classify_status(
                 response.status().as_u16(),
                 crate::backend::before_dispatch(&response),
-                true,
             )
         }
         #[cfg(target_arch = "wasm32")]
@@ -87,7 +80,7 @@ impl Backend {
                 crate::prompt::PromptError::Rejected => ShellError::Rejected,
                 _ => ShellError::Unconfirmed,
             })?;
-            classify_status(receipt.response.status(), receipt.before_dispatch(), false)
+            classify_status(receipt.response.status(), receipt.before_dispatch())
         }
     }
 }

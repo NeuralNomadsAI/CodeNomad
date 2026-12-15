@@ -398,7 +398,7 @@ mod tests {
         ));
         assert!(matches!(
             slash_receipt,
-            crate::recovery::receipts::SlashReceipt::Settled
+            crate::recovery::receipts::SlashReceipt::Settled { unconfirmed: false }
         ));
         assert!(matches!(
             ev_rx.try_recv().unwrap(),

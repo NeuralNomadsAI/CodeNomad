@@ -146,12 +146,7 @@ impl<'a> TransportLoop<'a> {
                             }
                             input => {
                                 if let Input::ShellSettled(_, id, settlement) = &input {
-                                    if matches!(
-                                        settlement,
-                                        receipts::ShellSettlement::Outcome(
-                                            PromptOutcome::Unconfirmed
-                                        )
-                                    ) {
+                                    if matches!(settlement.outcome(), PromptOutcome::Unconfirmed) {
                                         self.shell_check_owed |= self.shell_checks.contains(id);
                                     } else {
                                         self.shell_checks.remove(id);
@@ -217,6 +212,7 @@ impl<'a> TransportLoop<'a> {
                     .is_some_and(|fence| !fence.placement_current())
                     && !self.wire.workspace_stopped()
                 {
+                    self.wire.close_placement();
                     self.wire.cancel();
                     close_and_reject_queued(
                         &self.pending_commands,
