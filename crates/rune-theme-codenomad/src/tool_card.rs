@@ -166,7 +166,7 @@ pub fn io_section_header<S: 'static>(
         .child(
             text(title)
                 .font(header_title_font())
-                .color(t.color("message-part-header-title"))
+                .color(t.color("text-primary"))
                 .truncate()
                 .shrink()
                 .min_w(0.0),

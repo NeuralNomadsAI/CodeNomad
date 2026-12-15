@@ -58,7 +58,7 @@ pub enum RowSelection {
     /// `menu-item-selected-bg` when selected, `menu-item-hover-bg` on hover
     /// (Launcher and picker list rows).
     Menu,
-    /// `selection-highlight-bg` when selected, `menu-item-hover-bg` on hover (Command palette).
+    /// `menu-item-selected-bg` when selected, `menu-item-hover-bg` on hover (Command palette).
     Palette,
     /// `surface-hover-overlay` for both selected and hovered states (History search hits).
     Search,
@@ -133,7 +133,7 @@ impl RowSelection {
             Self::Palette => {
                 if selected {
                     (
-                        t.color("selection-highlight-bg"),
+                        t.color("menu-item-selected-bg"),
                         Some(t.color("menu-item-hover-bg")),
                         None,
                     )

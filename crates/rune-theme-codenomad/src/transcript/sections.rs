@@ -57,7 +57,7 @@ pub fn nested_tool_header<S: 'static>(
             .child(
                 text(name)
                     .font(header_title_font())
-                    .color(t.color("message-part-header-title"))
+                    .color(t.color("text-primary"))
                     .truncate()
                     .grow(1.0)
                     .shrink()
@@ -73,7 +73,7 @@ pub fn nested_tool_header<S: 'static>(
         .child(
             text(name)
                 .font(header_title_font())
-                .color(t.color("message-part-header-title"))
+                .color(t.color("text-primary"))
                 .truncate()
                 .grow(1.0)
                 .shrink()

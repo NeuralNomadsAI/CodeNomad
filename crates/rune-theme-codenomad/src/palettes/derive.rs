@@ -514,7 +514,6 @@ pub(super) fn derive_palette_colors(
         out.insert(key.to_owned(), Value::String(value));
     };
 
-    set("surface-base", format_opaque(surface_base));
     set("surface-field", format_opaque(surface_base));
     set("surface-secondary", format_opaque(surface_secondary));
     set("surface-muted", format_opaque(surface_muted));
@@ -543,7 +542,6 @@ pub(super) fn derive_palette_colors(
         "menu-item-selected-bg",
         format_rgba(selection, if dark { 0.22 } else { 0.16 }),
     );
-    set("message-part-hover", format_rgba(text_primary, 0.04));
     set("scrollbar-thumb", format_rgba(text_muted, 0.18));
     set("scrollbar-thumb-hover", format_rgba(text_muted, 0.42));
 
@@ -552,17 +550,14 @@ pub(super) fn derive_palette_colors(
     set("border-strong", format_opaque(border_strong));
     set("border-divider", format_opaque(border_divider));
     set("border-row", format_rgba(border_base, 0.78));
-    set("border-critical", format_opaque(status_error));
 
     set("text-primary", format_opaque(text_primary));
     set("text-secondary", format_opaque(text_secondary));
     set("text-muted", format_opaque(text_muted));
     set("text-tertiary", format_opaque(text_muted));
-    set("text-inverted", format_opaque(text_on_accent));
     set("text-on-accent", format_opaque(text_on_accent));
     set("text-on-success", format_opaque(text_on_success));
     set("button-danger-text", format_opaque(button_danger_text));
-    set("message-part-header-title", format_opaque(text_primary));
     if dark {
         set("message-part-header-type", format_opaque(text_muted));
     }
@@ -575,20 +570,12 @@ pub(super) fn derive_palette_colors(
         "list-item-highlight-bg",
         format_rgba(selection, if dark { 0.2 } else { 0.12 }),
     );
-    set(
-        "session-user-active-bg",
-        format_opaque(list_highlight_solid),
-    );
-    set(
-        "session-assistant-active-bg",
-        format_opaque(list_highlight_solid),
-    );
+    set("session-active-bg", format_opaque(list_highlight_solid));
     set(
         "list-item-highlight-border",
         format_rgba(selection, if dark { 0.4 } else { 0.25 }),
     );
     set("attachment-chip-bg", format_rgba(accent_primary, 0.1));
-    set("attachment-chip-text", format_opaque(accent_primary));
     set(
         "attachment-chip-ring",
         format_rgba(accent_primary, if dark { 0.2 } else { 0.1 }),
@@ -596,11 +583,6 @@ pub(super) fn derive_palette_colors(
     set(
         "badge-neutral-bg",
         format_rgba(accent_primary, if dark { 0.15 } else { 0.05 }),
-    );
-    set("badge-neutral-text", format_opaque(accent_primary));
-    set(
-        "selection-highlight-bg",
-        format_rgba(selection, if dark { 0.22 } else { 0.16 }),
     );
 
     set("status-success", format_opaque(status_success));

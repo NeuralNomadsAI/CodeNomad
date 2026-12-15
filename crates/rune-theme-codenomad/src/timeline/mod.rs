@@ -483,22 +483,13 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
     // (`packages/ui/src/styles/messaging/message-timeline.css:211-226`): active match is vivid
     // `#facc15` with `#ca8a04` border/halo, other matches are `color-mix(in oklab, #fde047 62%,
     // var(--surface-secondary))` (distinctly darker/muted yellow in dark mode).
-    fn mix_oklab(base: rune::Color, accent: rune::Color, t: f32) -> rune::Color {
-        let a = base.to_oklab();
-        let b = accent.to_oklab();
-        rune::Color::from_oklab([
-            a[0] + (b[0] - a[0]) * t,
-            a[1] + (b[1] - a[1]) * t,
-            a[2] + (b[2] - a[2]) * t,
-            a[3] + (b[3] - a[3]) * t,
-        ])
-    }
     let search_match_yellow = rune::color::hex("#fde047").expect("valid hex");
     let search_match_border = rune::color::hex("#eab308").expect("valid hex");
     let search_active_border = rune::color::hex("#ca8a04").expect("valid hex");
     let active_fill = t.color("transcript-search-active");
     let search_ink = t.color("transcript-search-active-ink");
-    let match_bg = mix_oklab(t.color("surface-secondary"), search_match_yellow, 0.62);
+    let match_bg =
+        crate::palettes::mix_oklab_color(search_match_yellow, 0.62, t.color("surface-secondary"));
     let (icon_color, icon_opacity, hover_fill) = match marker.search {
         SearchMark::Active => (search_ink, 1.0, active_fill),
         SearchMark::Match => (search_ink, 1.0, match_bg),

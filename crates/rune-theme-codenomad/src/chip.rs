@@ -12,11 +12,11 @@ const METRIC_CHIP_HEIGHT: f32 = 22.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ChipTone {
-    /// Neutral status badge (`badge-neutral-bg` / `badge-neutral-text`).
+    /// Neutral status badge (`badge-neutral-bg` / `accent-primary`).
     Neutral,
     /// Muted metadata pill (`badge-neutral-bg` / `text-secondary`).
     Metadata,
-    /// Attachment pill (`attachment-chip-bg` / `attachment-chip-text` / 1px `attachment-chip-ring`).
+    /// Attachment pill (`attachment-chip-bg` / `accent-primary` / 1px `attachment-chip-ring`).
     Attachment,
     /// Sober inset chip (`surface-inset` / `text-primary`).
     Inset,
@@ -57,15 +57,11 @@ pub enum ChipTone {
 impl ChipTone {
     pub fn resolve(self, t: &Tokens, dark: bool) -> (Color, Color, Option<Color>) {
         match self {
-            Self::Neutral => (
-                t.color("badge-neutral-bg"),
-                t.color("badge-neutral-text"),
-                None,
-            ),
+            Self::Neutral => (t.color("badge-neutral-bg"), t.color("accent-primary"), None),
             Self::Metadata => (t.color("badge-neutral-bg"), t.color("text-secondary"), None),
             Self::Attachment => (
                 t.color("attachment-chip-bg"),
-                t.color("attachment-chip-text"),
+                t.color("accent-primary"),
                 Some(t.color("attachment-chip-ring")),
             ),
             Self::Inset => (t.color("surface-inset"), t.color("text-primary"), None),

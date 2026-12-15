@@ -85,29 +85,17 @@ pub fn checkbox_indicator(checked: bool, indeterminate: bool, disabled: bool) ->
 }
 
 /// Resolved flat [`rune_kit::RadioLook`] for CodeNomad (`16×16` ring, `8×8` inner dot, 1px rim).
-pub(crate) fn radio_look(dark: bool, k: &rune_kit::Kit) -> rune_kit::RadioLook {
-    k.metrics.radio_look.unwrap_or_else(|| {
-        let t = tokens(dark);
-        let accent = t.color("accent-primary");
-        rune_kit::RadioLook {
-            size: INDICATOR_SIZE,
-            dot_size: INDICATOR_SIZE * 0.5,
-            border_width: 1.0,
-            unchecked_fill: Some(t.color("surface-field")),
-            unchecked_border: Some(unchecked_border(dark, &|key| t.color(key))),
-            checked_fill: Some(accent),
-            checked_border: Some(accent),
-            dot_fill: Some(k.c.knob_on),
-            ..rune_kit::RadioLook::flat(k)
-        }
-    })
+pub(crate) fn radio_look(k: &rune_kit::Kit) -> rune_kit::RadioLook {
+    k.metrics
+        .radio_look
+        .unwrap_or_else(|| rune_kit::RadioLook::flat(k))
 }
 
-/// Default circular radio indicator driven by [`rune_kit::RadioLook`] (`16×16` ring, `8×8` dot).
+/// Default circular radio indicator driven by `kit.metrics.radio_look` ([`rune_kit::RadioLook`]).
 pub fn radio_indicator(selected: bool, disabled: bool) -> El {
     let dark = layout::dark();
     let k = kit(dark);
-    let look = radio_look(dark, &k);
+    let look = radio_look(&k);
     let (fill, border) = if selected {
         (
             look.checked_fill.unwrap_or(k.c.bg_accent),

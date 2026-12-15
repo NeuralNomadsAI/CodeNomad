@@ -278,11 +278,7 @@ pub fn session_row<S: 'static>(
     } else {
         "message-user-border"
     });
-    let active_bg = t.color(if is_subsession {
-        "session-assistant-active-bg"
-    } else {
-        "session-user-active-bg"
-    });
+    let active_bg = t.color("session-active-bg");
     let ink = t.color(if selected {
         "text-primary"
     } else {
