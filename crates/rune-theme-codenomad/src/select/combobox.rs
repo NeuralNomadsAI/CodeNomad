@@ -1,12 +1,6 @@
 //! Shared searchable combobox built on `rune_kit::Combobox`, `rune_kit::headless`, and the
 //! unified field trigger chrome (`surface-control` + rotating `disclosure::selector_chevron`)
 //! with `surface-overlay` popover styling.
-//!
-//! Verified `rune-kit` (`51bc5b5`) gap bridged by this wrapper:
-//! - `rune_kit::Combobox` (`rune-kit-core/src/overlays/combobox.rs:403-428`) builds its default
-//!   trigger through `rune_kit::Select::trigger` (static chevron icon swap, Kit field metrics),
-//!   and wraps its overlay in `rune_kit::Popover` (`combobox.rs:462-472`), so this wrapper
-//!   supplies [`field_trigger_el`], `surface-overlay` fill, and menu row hover through [`select_kit`].
 
 use super::{FieldTriggerChrome, field_trigger_el, overlay::select_kit};
 use crate::{TextRole, layout, tokens};

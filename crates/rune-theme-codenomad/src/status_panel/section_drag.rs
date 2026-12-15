@@ -2,12 +2,8 @@
 //!
 //! Composes `rune_kit::sortable` layout/hit-testing (`SortableLayout`, `SortableHitPolicy`,
 //! `resolve_pointer_target_with_policy`), Rune's native `DragAutoScroll::on_pointer_drag`, and the
-//! shared sibling-slide transform from `tabs::scroll`. Full `rune_kit::SortableList` (`50ee34cb1`,
-//! tracked upstream in `anomalyco/rune#7912`) is not adopted directly because its `Lift`
-//! presentation hardcodes an opaque fill and `elevation.raised` (conflicting with CodeNomad's flat
-//! 0.72-opacity drag look), does not clamp a tall expanded section's header inside the viewport
-//! (`visible_height`), and binds `Space`/`Enter` lift-move-drop or `Alt+Arrow` rather than direct
-//! `ArrowUp`/`ArrowDown` stepping on the section grip.
+//! shared sibling-slide transform from `tabs::scroll`, clamping tall expanded section headers
+//! inside the visible viewport and supporting direct `ArrowUp`/`ArrowDown` stepping on the grip.
 use super::SectionDrag;
 use crate::layout::Layout;
 use rune::{DragAutoScroll, El, ElementInfo, ScrollSpec, col};

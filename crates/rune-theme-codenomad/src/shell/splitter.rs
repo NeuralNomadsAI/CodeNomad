@@ -5,28 +5,6 @@
 //! semantics (`role="separator"`, `orientation`, `range_value`, `range_step`), keyboard stepping
 //! (`Arrow`, `Shift+Arrow`, `Home`, `End`, `Enter`/`Space` reset), double-click reset, assistive
 //! range actions (`on_step`, `on_set_value`), and clamped 1-D pointer drags with cancel rollback.
-//!
-//! Verified `rune-kit` (`51bc5b5`) gaps preventing full drop-in adoption of `SplitView` / `SplitPane`:
-//! - `SplitView` (`crates/rune-kit-core/src/shell/split.rs:511-521, 541-547, 594-600`) owns and
-//!   renders a 48 pt titlebar band (`sidebar-titlebar`, `toolbar`, `window_drag()`) and fills the
-//!   root with `c.bg_deep`, whereas CodeNomad mounts its own cross-platform `WindowTitlebar` and
-//!   project tab strip above the session shell.
-//! - `SplitView` (`crates/rune-kit-core/src/shell/split/slot.rs:395-398, 427-436`) hardcodes
-//!   `"sidebar-pane"` / `"inspector-pane"` and `"sidebar-grip"` / `"inspector-grip"` keys and
-//!   English `"Sidebar"` / `"Inspector"` region labels, omits `.orientation(Orientation::Vertical)`,
-//!   leaves grips visually transparent on hover/hold, and omits `.touch_drags_at_once()`.
-//! - `SplitView` (`crates/rune-kit-core/src/shell/split.rs:420-473`) only mounts a leading toggle
-//!   button (no trailing toggle), and `PaneState::drag_to` (`shell/pane.rs:284-291`) auto-collapses
-//!   below `min * 0.5` instead of clamping to `[PANEL_MIN, max]`.
-//! - `SplitView` narrow handling (`shell/split/narrow.rs:111-122, 145-194`, `slot.rs:358-387`)
-//!   drops panes without compressing a docked panel down toward `PANEL_MIN` first, only peeks the
-//!   leading sidebar (never floating the right panel full-width with inert background columns),
-//!   lacks per-orientation touch memory, and has no width-change callback for external persistence.
-//! - `SplitPane` (`crates/rune-kit-core/src/shell/split_pane.rs:175-179, 203, 248-257`,
-//!   `split_pane/build.rs:93-157`) is a two-pane `0.0..=1.0` ratio flex split rather than a
-//!   3-column persisted point-width shell or an intrinsic-height composer with an overlaid zero-flow
-//!   top handle; its overlay mode floats only `second` with hardcoded `bg_base`/`elevation.floating`,
-//!   and its handle supports neither a disabled state nor a hover accent bar.
 
 use rune::{Cursor, Drag, El, Key, KeyEvent, Mods, Orientation, Phase, Tx};
 use rune_kit::headless::split_drag::{

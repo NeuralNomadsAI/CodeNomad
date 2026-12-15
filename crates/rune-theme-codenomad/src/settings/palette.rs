@@ -1,14 +1,6 @@
-//! Palette swatch strip, responsive workbench layout, and interactive color editor chrome.
-//!
-//! `rune-kit` (`50ee34cb1`) `ColorPicker` is not adopted here:
-//! - `rune-kit-core/src/controls/color_picker/mod.rs:254-363` forces a 2D HSV plane + hue strip +
-//!   mode-switching Hex/RGB spinbuttons instead of CodeNomad's Hex + simultaneous sRGB sliders
-//!   (which already compose `rune_kit::TextInput` and `rune_kit::Slider`);
-//! - `color_picker/mod.rs:283, 286, 307` hardcodes round thumb/strip radii and a drop shadow,
-//!   violating CodeNomad's square-corner rule;
-//! - `color_picker/mod.rs:41-43` notes 1/4095 HSV drag-cancel quantization drift vs exact 8-bit
-//!   sRGB, and `color_picker/mod.rs:188-190, 443, 473` overwrites partial hex on blur under key
-//!   `"hex"`.
+//! Palette swatch strip, responsive workbench layout, and interactive Hex + sRGB slider color
+//! editor chrome built on `rune_kit::TextInput` and `rune_kit::Slider` with square corners and
+//! exact 8-bit sRGB channel control.
 use crate::{
     Space, TextRole,
     card::{CardBorder, CardPadding},
