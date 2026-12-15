@@ -17,7 +17,7 @@ pub fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
 pub(crate) fn source_palette() -> bool {
     crate::theme_context::source_palette()
 }
-/// Use Solid's product defaults where the app hasn't selected a palette.
+/// Use the built-in product default palette where the app hasn't selected a palette.
 pub fn with_source_palette<T>(render: impl FnOnce() -> T) -> T {
     crate::theme_context::with_source_palette(render)
 }
@@ -27,12 +27,11 @@ pub fn dark() -> bool {
 pub fn viewport_size() -> (f32, f32) {
     crate::theme_context::window_size()
 }
-pub fn appearance_key() -> (bool, bool, Option<crate::palettes::PaletteKey>) {
+pub fn appearance_key() -> (bool, Option<crate::palettes::PaletteKey>) {
     let dark = dark();
     (
         dark,
-        source_palette(),
-        crate::palettes::active(dark).map(|p| p.cache_key()),
+        crate::palettes::effective(dark).map(|p| p.cache_key()),
     )
 }
 /// Shared tooltip look aligned with Solid overlays (`--surface-overlay`, `--text-primary`,

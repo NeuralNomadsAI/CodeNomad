@@ -414,10 +414,10 @@ fn wrapped_rows(line: &str, style: TextStyle, width: Option<f32>) -> usize {
         rune::text::measure_with(line.trim_end_matches('\r'), &[], style, width, options);
     ((height / style.line_px()).round() as usize).max(1)
 }
-fn gutter_palette_key(dark: bool) -> (usize, Option<crate::palettes::PaletteKey>) {
+fn gutter_palette_key(dark: bool) -> (bool, Option<crate::palettes::PaletteKey>) {
     (
-        crate::palette_index(dark),
-        crate::palettes::active(dark).map(|palette| palette.cache_key()),
+        dark,
+        crate::palettes::effective(dark).map(|palette| palette.cache_key()),
     )
 }
 fn gutter_style(
