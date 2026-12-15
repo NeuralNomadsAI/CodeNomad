@@ -18,6 +18,8 @@ pub struct Row {
     pub parent: String,
     pub depth: usize,
     pub expanded: Option<bool>,
+    pub pos_in_set: usize,
+    pub set_size: usize,
     pub busy: bool,
 }
 pub struct Ui {
@@ -380,60 +382,69 @@ impl Ui {
         self.tree.select(path.into());
         true
     }
-    pub fn navigate(&mut self, path: &str, key: &rune::Key, rtl: bool, tx: &mut rune::Tx) -> bool {
-        use rune::Key;
+
+    pub fn navigate_event(
+        &mut self,
+        path: &str,
+        event: &rune::KeyEvent,
+        rtl: bool,
+        tx: &mut rune::Tx,
+    ) -> bool {
+        use rune_theme_codenomad::workspace_tree::{TreeNavAction, TreeNodeState, decode_tree_key};
         let Some(index) = self.rows.iter().position(|row| row.entry.path == path) else {
             return false;
         };
         let row = &self.rows[index];
-        let next = match key {
-            Key::Enter => {
-                self.select(path.into(), row.expanded.is_some());
-                return true;
+        let action = decode_tree_key(event, self.rows.len(), Some(index), 10, false, rtl, |r| {
+            let current = &self.rows[r];
+            let has_visible_children = self
+                .rows
+                .get(r + 1)
+                .is_some_and(|child| child.parent == current.entry.path);
+            let parent_row = (current.parent != ".")
+                .then(|| {
+                    self.rows
+                        .iter()
+                        .position(|cand| cand.entry.path == current.parent)
+                })
+                .flatten();
+            TreeNodeState {
+                is_branch: current.expanded.is_some(),
+                expanded: current.expanded == Some(true),
+                has_visible_children,
+                parent_row,
             }
-            Key::Text(key) if key == " " => {
-                self.select(path.into(), row.expanded.is_some());
-                return true;
-            }
-            Key::Down => Some(
-                self.rows[(index + 1).min(self.rows.len() - 1)]
-                    .entry
-                    .path
-                    .clone(),
-            ),
-            Key::Up => Some(self.rows[index.saturating_sub(1)].entry.path.clone()),
-            Key::Home => self.rows.first().map(|row| row.entry.path.clone()),
-            Key::End => self.rows.last().map(|row| row.entry.path.clone()),
-            key if *key == if rtl { Key::Left } else { Key::Right } => {
-                match row.expanded {
-                    Some(false) => self.select(path.into(), true),
-                    Some(true) => {
-                        if let Some(child) = self
-                            .rows
-                            .get(index + 1)
-                            .filter(|child| child.parent == path)
-                        {
-                            self.focus_row(child.entry.path.clone(), tx);
-                        }
-                    }
-                    None => return false,
+        });
+        match action {
+            TreeNavAction::Activate { .. } => {
+                if !tx.key_repeat() {
+                    self.select(path.into(), row.expanded.is_some());
                 }
-                return true;
+                true
             }
-            key if *key == if rtl { Key::Right } else { Key::Left } => {
-                if row.expanded == Some(true) {
+            TreeNavAction::Expand { .. } | TreeNavAction::Collapse { .. } => {
+                if !tx.key_repeat() {
                     self.select(path.into(), true);
-                } else if row.parent != "." {
-                    self.focus_row(row.parent.clone(), tx);
                 }
-                return true;
+                true
             }
-            _ => return false,
-        };
-        if let Some(path) = next {
-            self.focus_row(path, tx);
+            TreeNavAction::Move { row: target, .. } => {
+                let next = self.rows[target].entry.path.clone();
+                self.focus_row(next, tx);
+                true
+            }
+            TreeNavAction::Consume => {
+                let forward = if rtl {
+                    rune::Key::Left
+                } else {
+                    rune::Key::Right
+                };
+                !(row.expanded.is_none() && event.key == forward)
+            }
+            TreeNavAction::Ignored | TreeNavAction::SelectAll | TreeNavAction::TypeAhead(_) => {
+                false
+            }
         }
-        true
     }
     fn focus_row(&mut self, path: String, tx: &mut rune::Tx) {
         let key = format!("file-row-{path}");
@@ -688,6 +699,8 @@ impl Ui {
                 parent: row.parent.into(),
                 depth: row.depth,
                 expanded: row.expanded,
+                pos_in_set: row.pos_in_set,
+                set_size: row.set_size,
                 busy: self.tree.busy(&row.entry.path),
             })
             .collect();

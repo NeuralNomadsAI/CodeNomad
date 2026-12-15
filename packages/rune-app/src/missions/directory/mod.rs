@@ -686,6 +686,8 @@ pub(super) struct VisibleMissionRow<'a> {
     pub summary: &'a Summary,
     pub depth: usize,
     pub has_children: bool,
+    pub pos_in_set: usize,
+    pub set_size: usize,
 }
 
 /// Projects filtered Mission rows into a deterministic, cycle-safe depth-first tree
@@ -737,8 +739,8 @@ pub(super) fn project_mission_tree<'a>(
             }
         }
     }
-    fn visit<'a>(
-        idx: usize,
+    fn visit_siblings<'a>(
+        siblings: &[usize],
         depth: usize,
         rows: &[&'a Summary],
         children: &[Vec<usize>],
@@ -747,20 +749,28 @@ pub(super) fn project_mission_tree<'a>(
         visited: &mut [bool],
         out: &mut Vec<VisibleMissionRow<'a>>,
     ) {
-        if visited[idx] {
-            return;
-        }
-        visited[idx] = true;
-        let has_children = children[idx].iter().any(|&child| !visited[child]);
-        out.push(VisibleMissionRow {
-            summary: rows[idx],
-            depth,
-            has_children,
-        });
-        if has_children && (filter_active || expanded.contains(&rows[idx].id)) {
-            for &child in &children[idx] {
-                visit(
-                    child,
+        let active: Vec<usize> = siblings
+            .iter()
+            .copied()
+            .filter(|&idx| !visited[idx])
+            .collect();
+        let set_size = active.len();
+        for (pos, idx) in active.into_iter().enumerate() {
+            if visited[idx] {
+                continue;
+            }
+            visited[idx] = true;
+            let has_children = children[idx].iter().any(|&child| !visited[child]);
+            out.push(VisibleMissionRow {
+                summary: rows[idx],
+                depth,
+                has_children,
+                pos_in_set: pos + 1,
+                set_size,
+            });
+            if has_children && (filter_active || expanded.contains(&rows[idx].id)) {
+                visit_siblings(
+                    &children[idx],
                     depth + 1,
                     rows,
                     children,
@@ -774,18 +784,16 @@ pub(super) fn project_mission_tree<'a>(
     }
     let mut out = Vec::with_capacity(rows.len());
     let mut visited = vec![false; rows.len()];
-    for root in roots {
-        visit(
-            root,
-            0,
-            rows,
-            &children,
-            expanded,
-            filter_active,
-            &mut visited,
-            &mut out,
-        );
-    }
+    visit_siblings(
+        &roots,
+        0,
+        rows,
+        &children,
+        expanded,
+        filter_active,
+        &mut visited,
+        &mut out,
+    );
     out
 }
 

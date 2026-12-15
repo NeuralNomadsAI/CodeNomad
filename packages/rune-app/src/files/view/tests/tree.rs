@@ -534,3 +534,105 @@ fn tab_reaches_visible_row_after_scrolling_large_virtualized_tree_past_tab_stop(
         http.quiet().await;
     });
 }
+
+#[test]
+fn nested_folders_expose_aria_level_and_sibling_positions_and_decode_tree_keys() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = http.ui(Store::default(), "files-aria-nav");
+        let entry = |name: &str, path: &str, kind: EntryKind| Entry {
+            name: name.into(),
+            path: path.into(),
+            kind,
+            absolute_path: None,
+            directory_identity: None,
+            size: None,
+            modified_at: None,
+        };
+        ui.tree.activate(true);
+        let root = ui.tree.take_refresh().pop().unwrap();
+        ui.tree.complete(
+            root,
+            Ok(vec![
+                entry("src", "src", EntryKind::Directory),
+                entry("README.md", "README.md", EntryKind::File),
+            ]),
+            Ok,
+        );
+        let src_read = ui.tree.toggle("src").pop().unwrap();
+        ui.tree.complete(
+            src_read,
+            Ok(vec![
+                entry("a.rs", "src/a.rs", EntryKind::File),
+                entry("b.rs", "src/b.rs", EntryKind::File),
+            ]),
+            Ok,
+        );
+        ui.panel = true;
+        let mut rt = shell_runtime(ui);
+
+        let a11y = rt.accessibility_json();
+        let src = accessible(&a11y, "file-row-src").expect("src row");
+        assert_eq!(src["role"], "tree-item");
+        assert_eq!(src["level"], 1);
+        assert_eq!(src["position"], 1);
+        assert_eq!(src["setSize"], 2);
+        assert!(
+            src["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|s| s == "expanded"))
+        );
+
+        let a = accessible(&a11y, "file-row-src/a.rs").expect("a.rs row");
+        assert_eq!(a["level"], 2);
+        assert_eq!(a["position"], 1);
+        assert_eq!(a["setSize"], 2);
+
+        let b = accessible(&a11y, "file-row-src/b.rs").expect("b.rs row");
+        assert_eq!(b["level"], 2);
+        assert_eq!(b["position"], 2);
+        assert_eq!(b["setSize"], 2);
+
+        let readme = accessible(&a11y, "file-row-README.md").expect("README.md row");
+        assert_eq!(readme["level"], 1);
+        assert_eq!(readme["position"], 2);
+        assert_eq!(readme["setSize"], 2);
+
+        rt.update(|_, tx| tx.focus("file-row-src", true));
+        rt.frame(0.02);
+
+        // Modified arrows (Ctrl+Down) must not hijack tree navigation.
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.files.as_ref().unwrap().tree.selected(), None);
+
+        // Right on an expanded branch moves to its first visible child; Left returns to parent;
+        // Left again collapses the expanded branch.
+        let send = |rt: &mut Runtime<State>, key: Key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(0.02);
+        };
+        send(&mut rt, Key::Right);
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().tree.selected(),
+            Some("src/a.rs")
+        );
+        send(&mut rt, Key::Left);
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().tree.selected(),
+            Some("src")
+        );
+        send(&mut rt, Key::Left);
+        assert!(!rt.state.files.as_ref().unwrap().tree.expanded("src"));
+        http.quiet().await;
+    });
+}

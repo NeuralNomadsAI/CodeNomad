@@ -2,12 +2,11 @@ use super::{
     DESKTOP_ROW_MIN_HEIGHT, INLINE_ACTION_TARGET, MENU_ITEM_GLYPH, RowActionTone, SessionBadgeKind,
 };
 use crate::{
-    Length, Space, TextRole,
-    layout::{self, enter_action},
+    Length, Space, TextRole, layout,
     list_row::{
-        ROW_INLINE_ACTION_GLYPH as INLINE_ACTION_GLYPH, RowActionReveal, RowActions, RowDivider,
-        RowFocusRing, RowSelection, TOUCH_ROW_MIN_HEIGHT as COMPACT_ROW_MIN_HEIGHT, apply_divider,
-        apply_focus_ring, row_title, selectable_row_shell,
+        ListRow, ROW_INLINE_ACTION_GLYPH as INLINE_ACTION_GLYPH, RowActionReveal, RowActions,
+        RowDivider, RowSelection, TOUCH_ROW_MIN_HEIGHT as COMPACT_ROW_MIN_HEIGHT, apply_divider,
+        row_title, selectable_row_shell,
     },
     shell::icons,
     tokens,
@@ -217,6 +216,8 @@ pub fn overflow_trigger(label: &str, comfortable: bool) -> crate::action_menu::M
 #[derive(Default)]
 pub struct SessionRowSlots {
     pub depth: usize,
+    pub expanded: Option<bool>,
+    pub pos_in_set: Option<(usize, usize)>,
     pub checkbox: Option<El>,
     pub expander: Option<El>,
     pub archived_pill: Option<(El, &'static str)>,
@@ -292,35 +293,10 @@ pub fn session_row<S: 'static>(
     }
 
     let select = Rc::new(select);
-    let press = select.clone();
-    let mut select_btn = apply_focus_ring(
-        row()
-            .key(row_key)
-            .role("treeitem")
-            .focusable(true)
-            .focus_selected(selected)
-            .disabled(disabled)
-            .label(title)
-            .w(0.0)
-            .grow(1.0)
-            .shrink()
-            .min_w(min_select_width)
-            .min_h(min_h)
-            .py(pad_y)
-            .items_center()
-            .gap(t.space(Space::Sm).px()),
-        dark,
-        RowFocusRing::Accent,
-    )
-    .child(icon_el)
-    .child(
-        row_title(title, t.text(TextRole::UiSmall), ink)
-            .help_when_truncated(title)
-            .dir(Direction::Auto),
-    );
+    let mut description: Option<std::borrow::Cow<'static, str>> = None;
     let archived_el = if let Some((mut pill, archived_desc)) = slots.archived_pill {
         if slots.status_pill.is_none() {
-            select_btn = select_btn.description(archived_desc);
+            description = Some(std::borrow::Cow::Borrowed(archived_desc));
         }
         if !disabled {
             let archived_select = select.clone();
@@ -331,7 +307,7 @@ pub fn session_row<S: 'static>(
         None
     };
     let status_el = if let Some((mut pill, status_desc)) = slots.status_pill {
-        select_btn = select_btn.description(status_desc);
+        description = Some(status_desc);
         // Match Solid `session-list.tsx`: non-clearable status badges (e.g. Working)
         // never swallow clicks; clicking them selects/opens the session row.
         if !disabled && !slots.status_clearable {
@@ -350,11 +326,29 @@ pub fn session_row<S: 'static>(
             pin.on_press(move |s: &mut S, tx: &mut rune::Tx| pin_select(s, tx))
         }
     });
-    if !disabled {
-        select_btn = select_btn
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
-            .on_key(enter_action(select.clone()));
+    let press = select.clone();
+    let mut select_row = ListRow::tree_item(title, selected)
+        .key(row_key)
+        .tree_level(slots.depth as u32 + 1)
+        .tree_expanded(slots.expanded)
+        .maybe_tree_position(slots.pos_in_set)
+        .disabled(disabled)
+        .selection(RowSelection::Transparent)
+        .remaining()
+        .min_height(min_h)
+        .padding_insets(0.0, pad_y, 0.0, pad_y)
+        .gap(t.space(Space::Sm).px())
+        .child(icon_el)
+        .child(
+            row_title(title, t.text(TextRole::UiSmall), ink)
+                .help_when_truncated(title)
+                .dir(Direction::Auto),
+        )
+        .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| press(s, tx));
+    if let Some(desc) = description {
+        select_row = select_row.description(desc.into_owned());
     }
+    let select_btn = select_row.build_for(dark).w(0.0).min_w(min_select_width);
 
     let mut top = row()
         .w_full()

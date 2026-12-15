@@ -30,6 +30,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                     depth: 1,
                     selected: s.selected,
                     expanded: s.expanded,
+                    pos_in_set: Some((2, 4)),
                     icon: &icons::CHEVRON_RIGHT,
                     busy: s.busy,
                     actions: Some(
@@ -100,6 +101,8 @@ fn row_retains_names_levels_selection_and_lazy_branch_semantics() {
                 let row = find(&tree, "tree-item").unwrap_or_else(|| panic!("{tree}"));
                 assert_eq!(row["name"], "src");
                 assert_eq!(row["level"], 1);
+                assert_eq!(row["position"], 2);
+                assert_eq!(row["setSize"], 4);
                 let states = row["states"].as_array().unwrap();
                 assert!(states.iter().any(|s| s == "selected"));
                 assert_eq!(
@@ -201,6 +204,7 @@ fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_label
                             depth: 1,
                             selected: false,
                             expanded: None,
+                            pos_in_set: None,
                             icon: &icons::FILE_CODE,
                             busy: false,
                             actions: Some(rune::el().size(*actions_w, 24.0)),
@@ -291,6 +295,7 @@ fn zero_depth_clamps_accessibility_level_to_one() {
                         depth: 0,
                         selected: false,
                         expanded: None,
+                        pos_in_set: None,
                         icon: &icons::FILE_CODE,
                         busy: false,
                         actions: None,
@@ -341,6 +346,7 @@ fn deep_short_name_keeps_the_actions_that_fit_inline() {
                     depth: 14,
                     selected: false,
                     expanded: None,
+                    pos_in_set: None,
                     icon: &icons::FILE_CODE,
                     busy: false,
                     actions: Some(rune::el().key("inline").size(width, 24.0)),

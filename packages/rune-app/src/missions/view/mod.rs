@@ -188,6 +188,8 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             format!("mission-row-container-{}", item.id),
             format!("mission-row-{}", item.id),
             node.depth,
+            (!leaf).then_some(expanded),
+            Some((node.pos_in_set, node.set_size)),
             row_highlighted,
             chevron,
             row_flag,

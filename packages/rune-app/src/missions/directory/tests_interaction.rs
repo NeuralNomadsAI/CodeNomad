@@ -683,20 +683,28 @@ fn recursive_mission_tree_orders_children_safely_with_cycles_and_zero_task_paren
     // Expanded r1 and cyc_a: deterministic DFS order and cycle termination.
     let expanded_set: HashSet<String> = ["r1".into(), "cyc_a".into()].into_iter().collect();
     let expanded = project_mission_tree(&refs, &expanded_set, false);
-    let expanded_ids: Vec<(&str, usize, bool)> = expanded
+    let expanded_ids: Vec<(&str, usize, bool, usize, usize)> = expanded
         .iter()
-        .map(|n| (n.summary.id.as_str(), n.depth, n.has_children))
+        .map(|n| {
+            (
+                n.summary.id.as_str(),
+                n.depth,
+                n.has_children,
+                n.pos_in_set,
+                n.set_size,
+            )
+        })
         .collect();
     assert_eq!(
         expanded_ids,
         vec![
-            ("r1", 0, true),
-            ("c1", 1, true),
-            ("c2", 1, false),
-            ("o1", 0, false),
-            ("s1", 0, false),
-            ("cyc_a", 0, true),
-            ("cyc_b", 1, false),
+            ("r1", 0, true, 1, 4),
+            ("c1", 1, true, 1, 2),
+            ("c2", 1, false, 2, 2),
+            ("o1", 0, false, 2, 4),
+            ("s1", 0, false, 3, 4),
+            ("cyc_a", 0, true, 4, 4),
+            ("cyc_b", 1, false, 1, 1),
         ]
     );
 

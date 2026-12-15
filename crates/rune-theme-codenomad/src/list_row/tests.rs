@@ -271,3 +271,90 @@ fn row_actions_reveal_on_hover_and_focus_and_preserve_danger_and_disabled_reacha
     rt.frame(0.05);
     assert!(rt.state.favorite);
 }
+
+#[test]
+fn tree_item_rows_expose_level_expanded_and_position_without_conflating_option_or_button() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            cx.web_focus();
+            layout::with_appearance(true, || {
+                let t = tokens(true);
+                let style = t.text(TextRole::UiSmall);
+                let ink = t.color("text-primary");
+                col()
+                    .w(280.0)
+                    .child(
+                        col()
+                            .role("tree")
+                            .label("Tree")
+                            .child(
+                                ListRow::<()>::tree_item("Branch", true)
+                                    .key("branch")
+                                    .tree_level(1)
+                                    .tree_expanded(Some(true))
+                                    .tree_position(1, 2)
+                                    .min_height(DESKTOP_ROW_MIN_HEIGHT)
+                                    .child(row_title("Branch", style, ink))
+                                    .build_for(true),
+                            )
+                            .child(
+                                ListRow::<()>::tree_item("Leaf", false)
+                                    .key("leaf")
+                                    .tree_level(2)
+                                    .tree_expanded(None)
+                                    .tree_position(2, 3)
+                                    .min_height(DESKTOP_ROW_MIN_HEIGHT)
+                                    .child(row_title("Leaf", style, ink))
+                                    .build_for(true),
+                            ),
+                    )
+                    .child(
+                        col().role("listbox").label("Options").child(
+                            ListRow::<()>::option("Opt", true)
+                                .key("opt")
+                                .min_height(DESKTOP_ROW_MIN_HEIGHT)
+                                .child(row_title("Opt", style, ink))
+                                .build_for(true),
+                        ),
+                    )
+                    .child(
+                        ListRow::<()>::button("Act")
+                            .key("act")
+                            .min_height(DESKTOP_ROW_MIN_HEIGHT)
+                            .child(row_title("Act", style, ink))
+                            .build_for(true),
+                    )
+            })
+        },
+        (320.0, 240.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+
+    let branch = find_a11y(&tree, "branch").expect("branch node");
+    assert_eq!(branch["role"], "tree-item");
+    assert_eq!(branch["level"], 1);
+    assert_eq!(branch["position"], 1);
+    assert_eq!(branch["setSize"], 2);
+    let branch_states = branch["states"].as_array().unwrap();
+    assert!(branch_states.iter().any(|s| s == "selected"));
+    assert!(branch_states.iter().any(|s| s == "expanded"));
+
+    let leaf = find_a11y(&tree, "leaf").expect("leaf node");
+    assert_eq!(leaf["role"], "tree-item");
+    assert_eq!(leaf["level"], 2);
+    assert_eq!(leaf["position"], 2);
+    assert_eq!(leaf["setSize"], 3);
+    let leaf_states = leaf["states"].as_array();
+    assert!(!leaf_states.is_some_and(|s| s.iter().any(|v| v == "expanded" || v == "collapsed")));
+
+    let opt = find_a11y(&tree, "opt").expect("option node");
+    assert_eq!(opt["role"], "list-box-option");
+    assert!(opt["level"].is_null());
+
+    let act = find_a11y(&tree, "act").expect("button node");
+    assert_eq!(act["role"], "button");
+    assert!(act["level"].is_null());
+}

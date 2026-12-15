@@ -32,11 +32,33 @@ pub enum RowRole {
 impl RowRole {
     pub(crate) fn apply(self, el: El, selected: bool) -> El {
         match self {
-            Self::TreeItem => el.role("treeitem").focus_selected(selected),
+            Self::TreeItem => tree_item_aria(el, None, 1, None, selected, None),
             Self::Option => el.role("option").focus_selected(selected),
             Self::Button => el.role("button"),
         }
     }
+}
+
+/// Applies WAI-ARIA `treeitem` semantics through [`rune_kit::headless::tree::aria_tree_item`],
+/// clamping `level` to `>= 1` and filtering out zero-valued sibling positions.
+pub(crate) fn tree_item_aria(
+    el: El,
+    label: Option<&str>,
+    level: u32,
+    expanded: Option<bool>,
+    selected: bool,
+    pos_in_set: Option<(usize, usize)>,
+) -> El {
+    rune_kit::headless::tree::aria_tree_item(
+        el,
+        rune_kit::headless::tree::TreeItemAria {
+            label,
+            level: level.max(1),
+            expanded,
+            selected,
+            pos_in_set: pos_in_set.filter(|&(pos, size)| pos > 0 && size > 0),
+        },
+    )
 }
 
 /// Visual selection and hover treatment for selectable rows.

@@ -60,6 +60,7 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
                         depth: 1,
                         selected: open || s.mode == "focus",
                         expanded: (!file).then_some(open),
+                        pos_in_set: None,
                         icon: if file {
                             &icons::FILE_CODE
                         } else if open {

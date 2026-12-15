@@ -477,8 +477,24 @@ fn local_desktop_bind_enables_french_folder_and_file_actions_while_remote_hides_
             assert!(!ui.tree.expanded(".git"));
             assert!(!ui.tree.busy(".git"));
             assert!(ui.tree.errors().is_empty());
-            ui.navigate(".git", &rune::Key::Enter, false, tx);
-            ui.navigate(".git", &rune::Key::Right, false, tx);
+            ui.navigate_event(
+                ".git",
+                &rune::KeyEvent {
+                    key: rune::Key::Enter,
+                    mods: rune::Mods::default(),
+                },
+                false,
+                tx,
+            );
+            ui.navigate_event(
+                ".git",
+                &rune::KeyEvent {
+                    key: rune::Key::Right,
+                    mods: rune::Mods::default(),
+                },
+                false,
+                tx,
+            );
             assert!(!ui.tree.expanded(".git"));
             assert!(!ui.tree.busy(".git"));
             assert!(ui.tree.errors().is_empty());

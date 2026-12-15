@@ -459,6 +459,8 @@ pub(super) fn session_list_items(
                 compact_actions,
                 SessionRowSlots {
                     depth: entry.depth,
+                    expanded: entry.has_children.then_some(entry.expanded),
+                    pos_in_set: Some((entry.pos_in_set, entry.set_size)),
                     checkbox,
                     expander,
                     archived_pill,
@@ -529,14 +531,15 @@ pub(super) fn session_list_items(
         } else {
             rune::Key::Left
         };
-        if event.key == rune::Key::Down || event.key == rune::Key::Up {
-            let delta = if event.key == rune::Key::Down {
-                1_isize
-            } else {
-                -1_isize
-            };
-            let next = pos.saturating_add_signed(delta);
-            if next < nav_rows.len() && next != pos {
+        let vertical_target = match event.key {
+            rune::Key::Down => Some((pos + 1).min(nav_rows.len() - 1)),
+            rune::Key::Up => Some(pos.saturating_sub(1)),
+            rune::Key::Home => Some(0),
+            rune::Key::End => Some(nav_rows.len() - 1),
+            _ => None,
+        };
+        if let Some(next) = vertical_target {
+            if next != pos {
                 let target_id = &nav_rows[next].id;
                 tx.scroll_into_view_in("session-list", format!("session-row-{target_id}"));
                 tx.focus(format!("session-{target_id}"), true);

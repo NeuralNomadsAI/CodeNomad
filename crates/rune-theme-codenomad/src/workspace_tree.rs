@@ -4,11 +4,14 @@ use rune::{El, Icon, TextStyle, icon};
 #[path = "workspace_tree_icons.rs"]
 pub mod icons;
 
+pub use rune_kit::headless::tree::{TreeNavAction, TreeNodeState, decode_tree_key};
+
 pub struct Row<'a> {
     pub label: &'a str,
     pub depth: u32,
     pub selected: bool,
     pub expanded: Option<bool>,
+    pub pos_in_set: Option<(usize, usize)>,
     pub icon: &'static Icon,
     pub busy: bool,
     pub actions: Option<El>,
@@ -151,35 +154,35 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
     });
     let muted = t.color("text-muted");
     let mut e = crate::list_row::apply_focus_ring(
-        rune::row()
-            .dir(if rtl {
-                rune::Direction::Rtl
-            } else {
-                rune::Direction::Ltr
-            })
-            .role("treeitem")
-            .label(row.label)
-            .level(row.depth.max(1))
-            .focus_selected(row.selected)
-            .busy(row.busy)
-            .w_full()
-            .min_h(m("minHeight"))
-            .pt(m("paddingTop"))
-            .pb(m("paddingBottom"))
-            .pl(m("base"))
-            .pr(end)
-            .gap(m("columnGap"))
-            .center_y()
-            .focusable(true)
-            .hover_group(),
+        crate::list_row::tree_item_aria(
+            rune::row(),
+            Some(row.label),
+            row.depth.max(1),
+            row.expanded,
+            row.selected,
+            row.pos_in_set,
+        )
+        .dir(if rtl {
+            rune::Direction::Rtl
+        } else {
+            rune::Direction::Ltr
+        })
+        .busy(row.busy)
+        .w_full()
+        .min_h(m("minHeight"))
+        .pt(m("paddingTop"))
+        .pb(m("paddingBottom"))
+        .pl(m("base"))
+        .pr(end)
+        .gap(m("columnGap"))
+        .center_y()
+        .focusable(true)
+        .hover_group(),
         dark,
         crate::list_row::RowFocusRing::Accent,
     );
     if row.selected {
         e = e.fill(t.color("selection-neutral-strong-bg"));
-    }
-    if let Some(open) = row.expanded {
-        e = e.expanded(open);
     }
     let lane = match row.expanded {
         Some(open) => crate::disclosure::chevron(open, m("chevron")).color(muted),
