@@ -196,13 +196,8 @@ fn container_with_top(label: &str, top: El) -> El {
     container_base(label).child(top)
 }
 
-/// Pointer drag lifecycle delivered by `resize_handle` without exposing raw Rune drag types.
-#[derive(Clone, Copy, Debug)]
-pub enum ResizeGesture {
-    Down { clicks: u32 },
-    Move { dy: f32 },
-    Up { cancelled: bool },
-}
+/// Fine keyboard/assistive step in points for the composer top resize handle.
+const COMPOSER_RESIZE_STEP: f32 = 24.0;
 
 /// Overlaid zero-flow-height horizontal resize handle along the top edge of the composer
 /// (matching Solid `prompt-input.css` `.prompt-resize-handle`):
@@ -212,8 +207,10 @@ pub fn resize_handle<S: 'static>(
     title: &str,
     disabled: bool,
     resizing: bool,
-    on_resize: impl Fn(&mut S, ResizeGesture, &mut f32, &mut Tx) + 'static,
-    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    current: f32,
+    min: f32,
+    max: f32,
+    on_resize: impl Fn(&mut S, crate::shell::Resize, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
@@ -229,39 +226,33 @@ pub fn resize_handle<S: 'static>(
     } else {
         bar.group_opacity(if resizing { 1.0 } else { 0.0 }, 1.0)
     };
-    let mut handle = col()
-        .key("composer-resize-handle")
-        .role("separator")
-        .label(title)
-        .help(title)
+    let base = col()
         .absolute(0.0, -5.0)
         .w_full()
         .h(9.0)
         .justify_center()
-        .disabled(disabled)
-        .aria_disabled(disabled)
-        .focusable(!disabled)
         .hover_group()
         .motion(rune::Spring::NONE)
-        .child(bar);
-    if !disabled {
-        handle = handle
-            .cursor(rune::Cursor::ResizeNs)
-            .on_drag(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
-                let gesture = match drag.phase {
-                    rune::Phase::Down => ResizeGesture::Down {
-                        clicks: drag.clicks,
-                    },
-                    rune::Phase::Move => ResizeGesture::Move { dy: drag.dy },
-                    rune::Phase::Up => ResizeGesture::Up {
-                        cancelled: drag.cancelled(),
-                    },
-                };
-                on_resize(s, gesture, &mut drag.data, tx);
-            })
-            .on_key(on_key);
-    }
-    handle.focus_ring(1.0, -1.0, kit.c.border_focus)
+        .child(bar)
+        .focus_ring(1.0, -1.0, kit.c.border_focus);
+    crate::shell::splitter::attach_splitter(
+        base,
+        crate::shell::splitter::SplitterSpec {
+            key: "composer-resize-handle",
+            label: title,
+            help: Some(title),
+            axis: crate::shell::splitter::SplitterAxis::Vertical,
+            direction: rune_kit::headless::split_drag::DragDirection::Reversed,
+            value: current,
+            min,
+            max,
+            fine_step: COMPOSER_RESIZE_STEP,
+            coarse_step: COMPOSER_RESIZE_STEP * crate::shell::splitter::COARSE_STEP_MULTIPLIER,
+            disabled,
+            touch_drags_at_once: false,
+        },
+        on_resize,
+    )
 }
 
 /// Wrapped attachments bar placed above the text input field.

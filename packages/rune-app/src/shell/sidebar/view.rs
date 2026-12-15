@@ -291,10 +291,7 @@ pub fn view(
         .full_height()
         .key("sessions-sidebar-body");
     if floating {
-        // Shortcut: `crates/` is out of scope for this branch; across all CodeNomad palettes
-        // `surface-canvas` and `surface-overlay` both resolve to `surface-shade-strong`.
-        // Upgrade path: replace with a dedicated `Layout::overlay_surface()` in `rune-theme-codenomad`.
-        pane = pane.reading_surface();
+        pane = shell::overlay_surface(pane);
     }
     pane = pane.child(header.key("sessions-toolbar")).children(search);
     if l.show_title {

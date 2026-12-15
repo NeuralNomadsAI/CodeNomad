@@ -13,14 +13,38 @@ const MAX_COMPOSER_HEIGHT_RATIO: f32 = 0.60;
 const MAX_COMPOSER_HEIGHT: f32 = 320.0;
 const TRANSCRIPT_RESERVE: f32 = 64.0;
 
-pub fn clamp_composer_height(height: f32, viewport: f32) -> (f32, f32) {
+/// Returns `(min_height, max_height)` bounds in points for the composer at `viewport` height.
+pub fn composer_height_bounds(viewport: f32) -> (f32, f32) {
     let min_h = composer_minimum_for_viewport(viewport);
     let max_h = finite_positive(viewport)
         .map_or(MAX_COMPOSER_HEIGHT, |h| {
             (h * MAX_COMPOSER_HEIGHT_RATIO).floor()
         })
         .max(min_h);
+    (min_h, max_h)
+}
+
+pub fn clamp_composer_height(height: f32, viewport: f32) -> (f32, f32) {
+    let (min_h, max_h) = composer_height_bounds(viewport);
     (height.clamp(min_h, max_h), max_h)
+}
+
+/// Converts a clamped composer height in points into a bounded viewport height ratio.
+pub fn composer_height_ratio(height: f32, viewport: f32) -> f32 {
+    let safe_viewport = finite_positive(viewport).unwrap_or(MAX_COMPOSER_HEIGHT);
+    (height / safe_viewport).clamp(MIN_COMPOSER_HEIGHT_RATIO, MAX_COMPOSER_HEIGHT_RATIO)
+}
+
+/// Resolves the baseline composer height in points from its last measured box when no custom
+/// height ratio is set.
+pub fn default_composer_height(measured: f32, viewport: f32) -> f32 {
+    let (min_h, max_h) = composer_height_bounds(viewport);
+    let base = if measured.is_finite() && measured >= MIN_COMPOSER_HEIGHT {
+        measured
+    } else {
+        DEFAULT_COMPOSER_MIN
+    };
+    base.clamp(min_h, max_h)
 }
 
 /// Recovers the pre-keyboard session reference height from Rune's `Cx` viewport metrics so the
