@@ -576,10 +576,11 @@ pub fn comment_dialog<S: 'static>(
         .header(header)
         .child(body)
         .elevation(crate::window_frame::WindowElevation::Overlay)
-        .build()
+        .build();
+    crate::window_frame::CenteredDialog::dialog(key, card)
         .focus_return(focus_return)
-        .modal_tx(true, move |s: &mut S, tx: &mut Tx| on_close(s, tx));
-    crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
+        .on_close_tx(move |s: &mut S, tx: &mut Tx| on_close(s, tx))
+        .build()
 }
 
 /// Compact SideCar status badge (rounded pill via `--chip-radius` per AGENTS.md).

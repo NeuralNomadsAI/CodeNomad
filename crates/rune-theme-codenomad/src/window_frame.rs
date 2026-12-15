@@ -519,14 +519,12 @@ pub fn centered_backdrop(key: impl Into<String>, content: El) -> El {
     centered_backdrop_for(key, content, dark())
 }
 
-/// Centered modal dialog or alertdialog overlay backed by [`rune_kit::headless::Dialog`] /
-/// [`rune_kit::headless::AlertDialog`], mounting CodeNomad's `overlay-scrim` backdrop, modal
-/// focus trap, busy close lock, and optional `focus_return` in the host's local overlay space.
-///
-/// The panel key must end with `"-dialog"` because `rune-headless` (`50ee34cb1`, tracked in
-/// `anomalyco/rune#7906`) unconditionally keys the mounted panel via `dialog_key(id)` (`"{id}-dialog"`).
+/// Centered modal dialog or alertdialog overlay backed by [`rune_kit::headless::Dialog`],
+/// mounting CodeNomad's `overlay-scrim` backdrop, modal focus trap, busy close lock, and optional
+/// `focus_return` in the host's local overlay space.
 pub struct CenteredDialog {
     key: String,
+    backdrop_key: Option<String>,
     role: &'static str,
     panel: El,
     close: Option<TxHandler>,
@@ -542,7 +540,7 @@ impl CenteredDialog {
     }
 
     /// Creates a centered modal alert dialog (`role="alertdialog"`, `click_outside = false` by
-    /// default via [`rune_kit::headless::AlertDialog`]).
+    /// default via [`rune_kit::headless::Dialog::alert`]).
     pub fn alert(key: impl Into<String>, panel: El) -> Self {
         Self::new(key, "alertdialog", panel)
     }
@@ -550,6 +548,7 @@ impl CenteredDialog {
     pub fn new(key: impl Into<String>, role: &'static str, panel: El) -> Self {
         Self {
             key: key.into(),
+            backdrop_key: None,
             role,
             panel,
             close: None,
@@ -558,6 +557,11 @@ impl CenteredDialog {
             focus_return: None,
             layer_pad: Space::Md,
         }
+    }
+
+    pub fn backdrop_key(mut self, key: impl Into<String>) -> Self {
+        self.backdrop_key = Some(key.into());
+        self
     }
 
     pub fn click_outside(mut self, close: bool) -> Self {
@@ -595,7 +599,7 @@ impl CenteredDialog {
     }
 
     pub fn build_for(self, is_dark: bool) -> El {
-        let id = self.key.strip_suffix("-dialog").expect("dialog panel key");
+        let id = self.key.strip_suffix("-dialog").unwrap_or(&self.key);
         let scrim = el().fill(tokens(is_dark).color("overlay-scrim"));
         let layer_box = col().center().pad(self.layer_pad);
         let mut layers = Vec::with_capacity(2);
@@ -604,6 +608,7 @@ impl CenteredDialog {
         } else {
             rune_kit::headless::Dialog::new(id).role(self.role)
         }
+        .content_key(self.key.as_str())
         .open(true)
         .close_disabled(self.close_disabled)
         .scrim(scrim)
@@ -619,8 +624,11 @@ impl CenteredDialog {
             dialog = dialog.on_close_handler(close);
         }
         dialog.build(&mut layers);
+        let backdrop_key = self
+            .backdrop_key
+            .unwrap_or_else(|| format!("{}-backdrop", self.key));
         col()
-            .key(format!("{}-backdrop", self.key))
+            .key(backdrop_key)
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .children(layers)
             .raise()

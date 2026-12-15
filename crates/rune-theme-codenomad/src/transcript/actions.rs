@@ -187,9 +187,12 @@ pub fn error_dialog<S: 'static>(
                 enter(s, tx);
             }
             true
-        })
-        .modal_tx(true, move |s, tx| dismiss(s, tx));
-    crate::window_frame::centered_backdrop("message-action-error-backdrop", card)
+        });
+    crate::window_frame::CenteredDialog::alert("message-action-error-dialog", card)
+        .backdrop_key("message-action-error-backdrop")
+        .click_outside(true)
+        .on_close_tx(move |s, tx| dismiss(s, tx))
+        .build_for(dark)
 }
 
 /// Borderless message header TTS read-aloud toggle matching Solid `SpeechActionButton`.

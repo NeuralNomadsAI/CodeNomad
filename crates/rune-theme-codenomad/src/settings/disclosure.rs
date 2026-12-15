@@ -6,7 +6,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{Collapsible, ControlSize};
 
 /// Compact muted pill tag for profile badges (`Ouvert`, `Suivant`).
@@ -40,6 +40,7 @@ pub fn disclosure_with_badges<S: 'static>(
     collapsible_with(
         visible_label,
         Some(a11y_label),
+        None,
         None,
         open,
         body,
@@ -156,62 +157,31 @@ pub fn disclosure_with_meta<S: 'static>(
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
     let trigger_label = count.map(|count| format!("{label} {count}"));
-    if info.is_none() {
-        let owned_label = label.to_owned();
-        let owned_count = count.map(str::to_owned);
-        return collapsible_with(
-            label,
-            trigger_label.as_deref(),
-            trailing,
-            open,
-            body,
-            toggle,
-            move || {
-                let mut inner = row()
-                    .shrink()
-                    .min_w(0.0)
-                    .center_y()
-                    .separate(Space::Xs)
-                    .child(summary_label(&owned_label));
-                if let Some(count) = owned_count {
-                    inner = inner.child(
-                        text(count)
-                            .text_role(TextRole::Small)
-                            .color(tokens(layout::dark()).color("text-muted")),
-                    );
-                }
-                inner
-            },
-        );
-    }
-    let mut trigger_inner = summary(label, open).a11y_hidden();
-    if let Some(count) = count {
-        trigger_inner = trigger_inner.child(
-            text(count)
-                .text_role(TextRole::Small)
-                .color(tokens(layout::dark()).color("text-muted")),
-        );
-    }
-    disclosure_group(
-        trigger_label.as_deref().unwrap_or(label),
+    let owned_label = label.to_owned();
+    let owned_count = count.map(str::to_owned);
+    collapsible_with(
+        label,
+        trigger_label.as_deref(),
+        info,
+        trailing,
         open,
-        trigger_inner,
         body,
         toggle,
-        |header, trigger| {
-            header
-                .justify_between()
-                .separate(Space::Sm)
-                .child(
-                    row()
-                        .center_y()
-                        .shrink()
-                        .min_w(0.0)
-                        .separate(Space::Xs)
-                        .child(trigger)
-                        .children(info),
-                )
-                .children(trailing)
+        move || {
+            let mut inner = row()
+                .shrink()
+                .min_w(0.0)
+                .center_y()
+                .separate(Space::Xs)
+                .child(summary_label(&owned_label));
+            if let Some(count) = owned_count {
+                inner = inner.child(
+                    text(count)
+                        .text_role(TextRole::Small)
+                        .color(tokens(layout::dark()).color("text-muted")),
+                );
+            }
+            inner
         },
     )
 }
@@ -225,9 +195,11 @@ fn summary_label(label: &str) -> El {
         .wrap()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collapsible_with<S: 'static>(
     visible_label: &str,
     a11y_label: Option<&str>,
+    inline_trailing: Option<El>,
     trailing: Option<El>,
     open: bool,
     body: El,
@@ -255,57 +227,11 @@ fn collapsible_with<S: 'static>(
     if let Some(label) = a11y_label {
         c = c.a11y_label(label);
     }
+    if let Some(inline) = inline_trailing {
+        c = c.inline_trailing(inline);
+    }
     if let Some(trailing) = trailing {
         c = c.trailing(trailing);
     }
     c.build(k)
-}
-
-fn summary(label: &str, open: bool) -> El {
-    let t = tokens(layout::dark());
-    let arrow = crate::disclosure::chevron_rtl(open, 13.0).color(t.color("text-muted"));
-    row()
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Xs)
-        .child(el().size(16.0, 16.0).center().child(arrow))
-        .child(summary_label(label))
-}
-
-// Keep inline info controls adjacent to the trigger title rather than right-aligned
-// in Collapsible::trailing.
-fn disclosure_group<S: 'static>(
-    label: &str,
-    open: bool,
-    inner: El,
-    body: El,
-    toggle: impl Fn(&mut S) + 'static,
-    header: impl FnOnce(El, El) -> El,
-) -> El {
-    let trigger = row()
-        .shrink()
-        .min_w(0.0)
-        .min_h(28.0)
-        .center_y()
-        .child(inner);
-    let (trigger, content) = crate::disclosure::Disclosure::new(open)
-        .key("settings")
-        .trigger_key("trigger")
-        .content_key("content")
-        .label(label)
-        .focus_ring(crate::disclosure::FocusRing::Outset)
-        .trigger(trigger)
-        .content_with(|| col().full_width().min_w(0.0).child(body))
-        .on_toggle(toggle)
-        .build_parts();
-    let bar = row().key("header").full_width().min_w(0.0).center_y();
-    col()
-        .role("group")
-        .full_width()
-        .min_w(0.0)
-        .separate(Space::Sm)
-        .motion(rune::Spring::NONE)
-        .child(header(bar, trigger))
-        .children(content)
 }

@@ -6,7 +6,7 @@ use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
     window_frame::{
-        HeaderSurface, ModalWidth, UtilityHeader, WindowElevation, WindowFrame, centered_backdrop,
+        CenteredDialog, HeaderSurface, ModalWidth, UtilityHeader, WindowElevation, WindowFrame,
     },
 };
 use std::{cell::Cell, rc::Rc};
@@ -357,8 +357,9 @@ pub fn view(s: &State) -> El {
         .header(header)
         .child(body)
         .elevation(WindowElevation::Overlay)
+        .build();
+    CenteredDialog::dialog("pairing-recovery", dialog)
+        .click_outside(false)
+        .close_disabled(true)
         .build()
-        .modal(false, |_: &mut State| {})
-        .modal_click_outside(false);
-    centered_backdrop("pairing-recovery-layer", dialog)
 }
