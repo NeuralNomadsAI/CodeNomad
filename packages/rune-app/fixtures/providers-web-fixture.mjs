@@ -519,8 +519,8 @@ const server = createServer(async (req,res) => {
       if (cleanupSession && p === `/api/workspaces/${project.id}/sessions/${cleanupSession}/permission-receipts`) {
         return json({receipts:[],next:null})
       }
-      if (p === `${base}command` || p === `${base}form` || (cleanupSession && [
-        `${base}agent`,
+      if (p === `${base}form` || (cleanupSession && [
+        `${base}command`, `${base}agent`,
         `${base}session/${cleanupSession}/inbox`,
         `${base}session/${cleanupSession}/permission`, `${base}session/${cleanupSession}/form`,
       ].includes(p))) return json({location:{directory},data:[]})
