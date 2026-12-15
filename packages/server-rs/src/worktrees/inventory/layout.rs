@@ -1,37 +1,10 @@
-use crate::worktrees::linked::{conflict, native_error, physical, physical_git};
+pub(crate) use crate::git_exec::config_watch::resolve_git_pointer;
+use crate::git_exec::config_watch::{
+    ConfigStamp, MetaStamp, config_stamp_unchecked, locate_git_layout, meta_stamp, small,
+};
+use crate::worktrees::linked::{conflict, native_error, physical_git};
 use crate::{Error, Workspace, fs_util};
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Debug, Hash, PartialEq)]
-pub(super) struct MetaStamp {
-    modified: std::time::SystemTime,
-    len: u64,
-    #[cfg(unix)]
-    extra: (u64, u64, i64, i64),
-    #[cfg(windows)]
-    extra: (u64, u64, u32),
-}
-
-fn meta_stamp(meta: &std::fs::Metadata) -> Option<MetaStamp> {
-    #[cfg(unix)]
-    let extra = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
-    };
-    #[cfg(windows)]
-    let extra = {
-        use std::os::windows::fs::MetadataExt;
-        (meta.last_write_time(), meta.creation_time(), meta.file_attributes())
-    };
-    Some(MetaStamp { modified: meta.modified().ok()?, len: meta.len(), extra })
-}
-
-#[derive(Clone, Debug, Hash, PartialEq)]
-pub(crate) struct ConfigStamp {
-    entry: MetaStamp,
-    identity: Option<String>,
-    target: Option<(PathBuf, MetaStamp, String)>,
-}
 
 pub(super) type PreConfigStamps = (PathBuf, PathBuf, [Option<ConfigStamp>; 2]);
 
@@ -56,60 +29,9 @@ pub(super) fn config_changed_error() -> Error {
     crate::error(axum::http::StatusCode::BAD_REQUEST, CONFIG_CHANGED_ERROR)
 }
 
-fn file_identity_stamp(path: &Path) -> Option<String> {
-    // On Unix, `meta_stamp` already captures `(dev, ino, ctime, ctime_nsec)` from `lstat`/`stat`
-    // without opening the file, so a replaced POSIX FIFO can never stall an open() call.
-    #[cfg(unix)]
-    {
-        let _ = path;
-        Some(String::new())
-    }
-    #[cfg(not(unix))]
-    {
-        fs_util::host_identity(path).ok()
-    }
-}
-
 pub(super) fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
     crate::bench::checked_fixture_path(path).ok()?;
     config_stamp_unchecked(path)
-}
-
-pub(crate) fn config_stamp_unchecked(path: &Path) -> Option<Option<ConfigStamp>> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => Some(Some(ConfigStamp {
-            entry: meta_stamp(&meta)?,
-            identity: Some(file_identity_stamp(path)?),
-            target: None,
-        })),
-        Ok(meta) if meta.file_type().is_symlink() => {
-            let entry = meta_stamp(&meta)?;
-            // Represent a dangling config symlink (e.g. unused `config.worktree`) with `target: None`
-            // rather than failing the inventory scan (TS `git-worktrees.ts:72-85`).
-            match crate::fs_util::paths::canonicalize(path) {
-                Ok(real) => match std::fs::metadata(&real) {
-                    Ok(target_meta) if target_meta.is_file() => {
-                        let id = file_identity_stamp(&real)?;
-                        Some(Some(ConfigStamp {
-                            entry,
-                            identity: None,
-                            target: Some((real, meta_stamp(&target_meta)?, id)),
-                        }))
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        Some(Some(ConfigStamp { entry, identity: None, target: None }))
-                    }
-                    _ => None,
-                },
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    Some(Some(ConfigStamp { entry, identity: None, target: None }))
-                }
-                Err(_) => None,
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
-        _ => None,
-    }
 }
 
 #[derive(Debug)]
@@ -128,26 +50,6 @@ impl MarkerError {
     }
 }
 
-fn small(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
-    std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() <= 4096)?;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = opts.open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > 4096 {
-        return None;
-    }
-    let mut value = Vec::new();
-    file.take(4097).read_to_end(&mut value).ok()?;
-    (value.len() <= 4096).then_some(value)
-}
-
 fn ancestor_markers(opened: &Path, root: &Path) -> Option<Vec<(PathBuf, [Option<MetaStamp>; 3])>> {
     let mut out = Vec::new();
     let mut cur = opened.to_path_buf();
@@ -160,61 +62,6 @@ fn ancestor_markers(opened: &Path, root: &Path) -> Option<Vec<(PathBuf, [Option<
         }
     }
     Some(out)
-}
-
-#[cfg(windows)]
-fn is_local_git_target(anchor: &Path, text: &str) -> bool {
-    if text.is_empty() || text.len() > 32_768 || text.contains('\0') {
-        return false;
-    }
-    let b = text.as_bytes();
-    let sep = |c: u8| c == b'\\' || c == b'/';
-    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && sep(b[2]) && !text[2..].contains(':') {
-        return true;
-    }
-    crate::fs_util::paths::unc_share_absolute(text) && crate::fs_util::paths::same_unc_share(anchor, Path::new(text))
-}
-
-/// Normalizes and validates a Git pointer target (`gitdir:`, `commondir`, `admin/gitdir`) against
-/// `anchor` before any filesystem I/O, refusing device/verbatim prefixes, drive-relative paths,
-/// and cross-share UNC targets while admitting Git for Windows `//server/share/…` on the same share.
-pub(crate) fn resolve_git_pointer(anchor: &Path, raw: &str) -> Option<PathBuf> {
-    let normalized = crate::fs_util::paths::normalize_git_output(raw);
-    let text = normalized.as_ref();
-    if text.is_empty() || text.len() > 32_768 || text.contains('\0') {
-        return None;
-    }
-    #[cfg(windows)]
-    {
-        let b = text.as_bytes();
-        if b.starts_with(b"//")
-            || b.starts_with(b"\\/")
-            || b.starts_with(b"/\\")
-            || b.starts_with(b"\\??\\")
-            || b.starts_with(b"\\\\.\\")
-            || b.starts_with(b"\\\\?\\")
-        {
-            return None;
-        }
-        if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
-            return is_local_git_target(anchor, text).then(|| PathBuf::from(text));
-        }
-        if b.starts_with(b"\\\\") {
-            return is_local_git_target(anchor, text).then(|| PathBuf::from(text));
-        }
-        if b[0] == b'\\' || b[0] == b'/' || text.contains(':') {
-            return None;
-        }
-        Some(anchor.join(text))
-    }
-    #[cfg(not(windows))]
-    {
-        if text.starts_with("\\\\") {
-            return None;
-        }
-        let p = Path::new(text);
-        Some(if p.is_absolute() { p.to_path_buf() } else { anchor.join(p) })
-    }
 }
 
 impl Physical {
@@ -337,7 +184,7 @@ pub async fn readable_checkout(path: &Path) -> bool {
     if crate::diagnostics::suppress(checkout(path)).await.is_ok() {
         return true;
     }
-    crate::git::run_probe(path, &["rev-parse", "--git-common-dir"], 16 * 1024)
+    crate::git_exec::run_probe(path, &["rev-parse", "--git-common-dir"], 16 * 1024)
         .await
         .ok()
         .is_some_and(|out| out.not_a_repository())
@@ -399,58 +246,6 @@ pub(crate) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
     let s0 = config_stamp(&common.join("config"))?;
     let s1 = config_stamp(&admin.join("config.worktree"))?;
     Some((common, admin, [s0, s1]))
-}
-
-pub(crate) fn locate_git_layout(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, PathBuf)> {
-    let mut cur = crate::fs_util::paths::canonicalize(crate::bench::checked_fixture_path(path).ok()?).ok()?;
-    if exact_root && cur != path {
-        return None;
-    }
-    loop {
-        let marker = cur.join(".git");
-        // Keep this filesystem walk in the same scope as Git's fixture ceiling.
-        crate::bench::checked_fixture_path(&marker).ok()?;
-        match std::fs::symlink_metadata(&marker) {
-            Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() && std::fs::metadata(&marker).ok()?.is_dir() => {
-                let common = crate::fs_util::paths::canonicalize(&marker).ok()?;
-                return Some((cur, common.clone(), common));
-            }
-            Ok(meta) if meta.is_file() => {
-                let bytes = small(&marker)?;
-                let gitdir = std::str::from_utf8(&bytes)
-                    .ok()
-                    .and_then(|t| t.trim_end().strip_prefix("gitdir: "))
-                    .filter(|s| !s.is_empty())?;
-                let admin_path = resolve_git_pointer(&cur, gitdir)?;
-                let checked = |anchor: &Path, path: &Path| {
-                    if !crate::bench::isolated_opencode() {
-                        return crate::fs_util::paths::canonicalize(path).ok();
-                    }
-                    let normalized = fs_util::node_path::Style::host().normalize(path.to_str()?);
-                    physical(Path::new(""), anchor, &normalized)
-                };
-                let admin = checked(&cur, &admin_path)?;
-                let common_marker = admin.join("commondir");
-                let common = if std::fs::symlink_metadata(&common_marker)
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                {
-                    // A standalone Git directory has no `commondir` marker.
-                    admin.clone()
-                } else if let Some(cb) = small(&common_marker) {
-                    let ct = std::str::from_utf8(&cb).ok()?.trim_end();
-                    let common_path = resolve_git_pointer(&admin, ct)?;
-                    checked(&admin, &common_path)?
-                } else {
-                    admin.clone()
-                };
-                return Some((cur, common, admin));
-            }
-            _ => {}
-        }
-        if exact_root || !cur.pop() {
-            return None;
-        }
-    }
 }
 
 pub(crate) enum RootCheckout {
@@ -551,18 +346,18 @@ pub(super) async fn probe_root_checkout_with_pre(
     workspace: &Workspace,
     pre: Option<PreConfigStamps>,
 ) -> Result<RootCheckout, Error> {
-    let git_cache_gen = crate::opencode::proxy::host_git_cache_generation();
+    let git_cache_gen = crate::git_exec::host_git::host_git_cache_generation();
     let args = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"];
-    match crate::git::run_probe(&workspace.path, &args, 128 * 1024).await {
+    match crate::git_exec::run_probe(&workspace.path, &args, 128 * 1024).await {
         Ok(out) if out.code == 0 => {
-            crate::opencode::proxy::record_host_git_available_if_current(git_cache_gen);
+            crate::git_exec::host_git::record_host_git_available_if_current(git_cache_gen);
             Ok(RootCheckout::Git(parse_checkout(workspace.path.clone(), out.text(), pre).await.map(Box::new)))
         }
         Ok(out) if out.not_a_repository() => {
-            crate::opencode::proxy::record_host_git_available_if_current(git_cache_gen);
+            crate::git_exec::host_git::record_host_git_available_if_current(git_cache_gen);
             Ok(RootCheckout::NonGit)
         }
-        Err(err) if crate::git::is_missing_git(&err) => Ok(RootCheckout::MissingGit),
+        Err(err) if crate::git_exec::is_missing_git(&err) => Ok(RootCheckout::MissingGit),
         Ok(out) => {
             crate::bench::route_trace(format_args!("root-proof git exited {}", out.code));
             Ok(RootCheckout::FallbackNonGit)
@@ -592,8 +387,8 @@ pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
     .await
     .ok()
     .flatten();
-    let git_cache_gen = crate::opencode::proxy::host_git_cache_generation();
-    let text = crate::git::run_probe(
+    let git_cache_gen = crate::git_exec::host_git::host_git_cache_generation();
+    let text = crate::git_exec::run_probe(
         path,
         &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"],
         128 * 1024,
@@ -601,7 +396,7 @@ pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
     .await?
     .ok()?
     .text();
-    crate::opencode::proxy::record_host_git_available_if_current(git_cache_gen);
+    crate::git_exec::host_git::record_host_git_available_if_current(git_cache_gen);
     parse_checkout(path.to_path_buf(), text, pre).await
 }
 

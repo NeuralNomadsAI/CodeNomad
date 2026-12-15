@@ -9,6 +9,7 @@ mod script_notes;
 pub(crate) mod script_plugin_data;
 pub mod scripts;
 pub(crate) mod scripts_integration;
+pub(crate) mod work_items;
 
 pub use script_plugin_data::PluginDataStore;
 

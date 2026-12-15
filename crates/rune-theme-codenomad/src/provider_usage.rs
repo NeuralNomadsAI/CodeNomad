@@ -3,7 +3,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, TextStyle, col, el, row, text};
+use rune::{El, TextStyle, col, row, text};
 
 pub fn card(contents: impl IntoIterator<Item = El>) -> El {
     crate::card::Card::secondary()
@@ -88,34 +88,26 @@ fn quota_level_token(level: QuotaLevel) -> &'static str {
     }
 }
 
-// Use Progress once each quota bar can supply its own height and threshold fill.
-fn quota_bar_track(label: impl Into<String>, percent: f64, height: f32) -> El {
+fn quota_bar_track(
+    label: impl Into<String>,
+    percent: f64,
+    height: f32,
+    value_text: Option<&str>,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let k = &*crate::kit(dark);
     let clamped = clamp_percent(percent);
     let ratio = (clamped / 100.0) as f32;
     let bar_color = t.color(quota_level_token(quota_level(clamped)));
-    let mut track = row()
-        .h(height)
-        .fill(t.color("surface-inset"))
-        .border(1.0, crate::card::subtle_border_color(dark))
-        .border_layout()
-        .role("progressbar")
-        .range_value(clamped, 0.0, 100.0)
-        .label(label);
-    if ratio > 0.0 {
-        track = track.child(
-            el().h_full()
-                .grow(ratio)
-                .min_w(0.0)
-                .fill(bar_color)
-                .a11y_hidden(),
-        );
+    let mut progress = rune_kit::Progress::new(Some(ratio))
+        .height(height)
+        .color(bar_color)
+        .track_color(t.color("surface-inset"));
+    if let Some(vt) = value_text {
+        progress = progress.value_text(vt);
     }
-    if ratio < 1.0 {
-        track = track.child(el().h_full().grow(1.0 - ratio).min_w(0.0).a11y_hidden());
-    }
-    track
+    progress.build(k).label(label)
 }
 
 pub fn reading(
@@ -159,7 +151,7 @@ pub fn reading(
     );
     if let Some((name, percent)) = meter {
         // Thin 8px square progress bar (`h-2 border border-base bg-surface-inset` in Solid).
-        block = block.child(quota_bar_track(name, percent, 8.0).full_width());
+        block = block.child(quota_bar_track(name, percent, 8.0, None).full_width());
     }
     block
 }
@@ -167,7 +159,7 @@ pub fn reading(
 /// Compact quota bar rendered inside the collapsed Usage section header.
 pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
     let t = tokens(layout::dark());
-    let track = quota_bar_track(label, percent, 6.0)
+    let track = quota_bar_track(label, percent, 6.0, Some(value_text))
         .key("status-usage-header-quota-bar")
         .grow(1.0)
         .shrink()
@@ -196,9 +188,13 @@ pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
 fn quota_bars_announce_percentage() {
     use serde_json::{Value, json};
 
-    fn meters<'a>(tree: &'a Value, found: &mut Vec<(&'a str, &'a Value)>) {
+    fn meters<'a>(tree: &'a Value, found: &mut Vec<(&'a str, &'a Value, &'a str)>) {
         if tree["role"] == "progress-indicator" {
-            found.push((tree["name"].as_str().unwrap_or_default(), &tree["range"]));
+            found.push((
+                tree["name"].as_str().unwrap_or_default(),
+                &tree["range"],
+                tree["value"].as_str().unwrap_or_default(),
+            ));
         }
         for child in tree["children"].as_array().into_iter().flatten() {
             meters(child, found);
@@ -242,10 +238,10 @@ fn quota_bars_announce_percentage() {
     assert_eq!(
         bars,
         [
-            ("Usage", &json!([64.25, 0.0, 100.0, null])),
-            ("Compact", &json!([64.25, 0.0, 100.0, null])),
-            ("Overflow", &json!([100.0, 0.0, 100.0, null])),
-            ("NaN", &json!([0.0, 0.0, 100.0, null])),
+            ("Usage", &json!([0.6425, 0.0, 1.0, null]), "64%"),
+            ("Compact", &json!([0.6425, 0.0, 1.0, null]), "64%"),
+            ("Overflow", &json!([1.0, 0.0, 1.0, null]), "100%"),
+            ("NaN", &json!([0.0, 0.0, 1.0, null]), "0%"),
         ]
     );
 }

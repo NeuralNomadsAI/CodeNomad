@@ -1022,7 +1022,7 @@ export class MissionStoreV3 {
         (state.phase === "working" || state.phase === "children" || state.phase === "quota")) {
         candidate = { ...candidate, autonomy: { ...state, phase: "interrupted" } }
       }
-      // Keep the execution fence and positive receipt on every pause path; skip no-op confirm writes.
+      // Keep the execution fence and positive receipt on every pause path; skip no-op updates.
       if (candidate.status === "paused" && candidate.autonomy && candidate.pendingInstruction
         && isDeepStrictEqual(candidate.pendingInstruction, current.pendingInstruction)) {
         const { messageID } = candidate.pendingInstruction
@@ -1031,7 +1031,7 @@ export class MissionStoreV3 {
         if (at !== undefined && candidate.autonomy.openingSince !== at) candidate = { ...candidate, autonomy: { ...candidate.autonomy, openingSince: at } }
         if (dispatch?.confirmed && candidate.acknowledgedOpeningID !== messageID) candidate = { ...candidate, acknowledgedOpeningID: messageID }
       }
-      if (interrupted && candidate === current) return { doc: current, changedDocs: [], waiting: [] }
+      if (!reparent && !settleCalendar && !worker && !assignment && candidate === current) return { doc: current, changedDocs: [], waiting: [] }
       if (candidate.id !== current.id) throw new MissionStoreError("invalid", "Cannot change mission id")
       let rootID = current.rootID
       let docsSnapshot: MissionDocV3[] | undefined

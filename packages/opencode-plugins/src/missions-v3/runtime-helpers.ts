@@ -7,6 +7,9 @@ import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect, Scheduler } from "effect"
 import { activeRun, canSettleOpening, deliveryOwner, newPass, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
+import {
+  classifyInstructionPass, decideInstructionDelivery, hasActiveAutonomyPass, hasSettledWork,
+} from "./delivery-decision"
 import { moveCoordinatorSession } from "./coordinator-move"
 import { MissionGoalBridge, issuedGoal, matchesOpening, type ArmGoalResult } from "./goal-bridge"
 import {
@@ -236,7 +239,8 @@ export class MissionNativeBridge {
     return await this.promptMission(mission, text, next => this.notifyMission(mission, text, next), replay).catch(() => undefined) === "queued"
   }
 
-  interrupted(doc: MissionDocV3, since = doc.autonomy!.since) {
+  interrupted(doc: MissionDocV3, since = doc.autonomy?.since) {
+    if (since === undefined) return false
     for (const event of childInterrupts) {
       if (event.projectToken === this.store.projectToken && event.sessionID === doc.sessionID && event.created >= since) return true
     }
@@ -246,9 +250,10 @@ export class MissionNativeBridge {
   async autonomousAdmission(doc: MissionDocV3, options: {
     since?: number; waiting?: MissionDocV3; sharedBusyAt?: number; owner?: DeliveryOwner
   } = {}) {
-    const { since = doc.autonomy!.since, waiting, sharedBusyAt, owner } = options
+    if (!doc.autonomy) return "blocked"
+    const { since = doc.autonomy.since, waiting, sharedBusyAt, owner } = options
     const { sessionID } = doc
-    if (!sessionID || this.signal?.aborted || activeRun(doc)?.shell) return "blocked"
+    if (!sessionID || this.signal?.aborted || hasSettledWork(doc)) return "blocked"
     const checked = await this.store.assertCoordinator(doc).catch(error =>
       error instanceof MissionStoreError && error.code === "conflict" ? (owner ? "changed" as const : "blocked" as const) : "unavailable" as const)
     if (typeof checked === "string") return checked
@@ -257,7 +262,7 @@ export class MissionNativeBridge {
       return "changed"
     }
     if (owner) preserveInherited(owner, checked.inherited)
-    if (checked.current.status !== "running" || checked.current.pendingStopSessionIDs) {
+    if (checked.current.status !== "running" || !checked.current.autonomy || hasSettledWork(checked.current)) {
       clearLiveBackground(this.store.projectToken, doc)
       return "blocked"
     }
@@ -312,9 +317,9 @@ export class MissionNativeBridge {
   }
 
   async resumeAutonomous(doc: MissionDocV3) {
-    if (await this.autonomousAdmission(doc) !== "ready") return false
+    if (!hasActiveAutonomyPass(doc) || await this.autonomousAdmission(doc) !== "ready") return false
     return this.runSafe(this.ctx.session.prompt({
-      sessionID: Session.ID.make(doc.sessionID!), text: buildOpeningPrompt(doc, "Resume"), delivery: "queue",
+      sessionID: Session.ID.make(doc.sessionID), text: buildOpeningPrompt(doc, "Resume"), delivery: "queue",
     }).pipe(Effect.as(true)), false)
   }
 
@@ -369,16 +374,10 @@ export class MissionNativeBridge {
     readFailure: "retry" | "rollback",
   ) {
     const { id } = observed
-    const saved = observed.pendingInstruction!
+    const saved = observed.pendingInstruction
+    if (!saved) return
     const observedOwner = deliveryOwner(observed)
     preserveInherited(observedOwner, this.openings.openingAck(observed)?.inherited)
-    const samePass = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
-      cur?.status === "running" && cur.sessionID === saved.sessionID
-      && activeRun(cur)?.id === saved.runID && sameDeliveryOwner(cur, observedOwner)
-    const active = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
-      samePass(cur) && isDeepStrictEqual(cur.pendingInstruction, saved)
-    const alreadyConfirmed = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
-      samePass(cur) && !cur.pendingInstruction
     // A release may be the only wake. Retry its reads within the shared
     // budget; an explicit Resume can roll back before dispatch instead.
     const initial = await this.store.get(id, true).catch(error => {
@@ -386,10 +385,11 @@ export class MissionNativeBridge {
       return "unavailable" as const
     })
     if (initial === "unavailable") return { unavailable: observed, readFailed: true }
-    if (!initial) { this.purgeOpening(observed); return }
-    if (alreadyConfirmed(initial)) return { delivered: initial, confirmed: true as const }
-    if (!active(initial)) return
-    let doc: MissionDocV3 = initial
+    const initialState = classifyInstructionPass(initial, saved, observedOwner)
+    if (initialState === "missing") { this.purgeOpening(observed); return }
+    if (initialState === "already-confirmed") return { delivered: initial!, confirmed: true as const }
+    if (initialState !== "active") return
+    let doc: MissionDocV3 = initial!
     const read = openingReads.get(openingReadKey(this.store.projectToken, id, saved))
     // A verified finish can replay against the same persisted wait after
     // confirmation. A new wait or a joined hook still needs recording first.
@@ -404,11 +404,13 @@ export class MissionNativeBridge {
     if (waited) {
       const fresh = await this.store.get(id, true).catch(() => "unavailable" as const)
       if (fresh === "unavailable") return { unavailable: doc }
-      if (!fresh) { this.purgeOpening(doc); return }
-      if (alreadyConfirmed(fresh)) return { delivered: fresh, confirmed: true as const }
-      if (!active(fresh)) return
-      doc = fresh
+      const freshState = classifyInstructionPass(fresh, saved, observedOwner)
+      if (freshState === "missing") { this.purgeOpening(doc); return }
+      if (freshState === "already-confirmed") return { delivered: fresh!, confirmed: true as const }
+      if (freshState !== "active") return
+      doc = fresh!
     }
+    if (read) read.revision = Math.max(read.revision ?? 0, doc.revision)
     const ack = this.openings.openingAck(doc)
     const owner = deliveryOwner(doc)
     preserveInherited(owner, ack?.inherited)
@@ -438,7 +440,7 @@ export class MissionNativeBridge {
     }
     try {
       if (read && proof) read.proof = { created: read.proof?.created ?? proof.created }
-      if (proof && read?.idle) {
+      if (doc.autonomy && proof && read?.idle) {
         // The final retry can pause the pass. Make the receipt durable on
         // that path even when every check of the idle fails.
         if (ack) recognize(ack.created, ack.at)
@@ -460,17 +462,17 @@ export class MissionNativeBridge {
           if (pendingIdle()) return { unavailable: doc }
         }
       }
-      let message = proof?.created !== undefined ? { created: proof.created } : await inspect()
-      if (message === "unavailable") return { unavailable: doc }
-      if (!message) {
-        if (doc.autonomy?.phase === "children") return { blocked: doc }
-        if (mode === "confirm" || pending) {
-          // The last publication read may beat a post-dispatch session read.
-          // Uncertainty preserves the pause, without claiming that activity.
-          const uncertain = read?.idle && pending?.monotonicAt !== undefined && read.idle.observed >= pending.monotonicAt
-          return pending?.refused && !pending.idle && !uncertain ? { refused: doc } : { blocked: doc }
-        }
-        const brief = doc.autonomy ? this.autonomousBrief(doc, saved.text, emit) : new OpeningBrief(SessionMessage.ID.make(saved.messageID))
+      const sampled = proof?.created !== undefined ? { created: proof.created } : await inspect()
+      const decision = decideInstructionDelivery({
+        doc, mode, message: sampled, pending, readIdleObserved: read?.idle?.observed, aborted: this.signal?.aborted,
+      })
+      if (decision.action === "unavailable") return { unavailable: doc }
+      if (decision.action === "invalidate") { invalidated = true; return }
+      if (decision.action === "block") return { blocked: doc }
+      if (decision.action === "refused") return { refused: doc }
+      let message = decision.action === "confirm" ? decision.message : undefined
+      if (decision.action === "dispatch") {
+        const brief = decision.driver === "autonomy" ? this.autonomousBrief(doc, saved.text, emit) : new OpeningBrief(SessionMessage.ID.make(saved.messageID))
         const delivery = await this.promptMission(doc, saved.text, retry, replay, brief, owner, () => { invalidated = true })
         if (delivery === "unavailable") return { unavailable: doc }
         if (delivery === "manual-goal") return { blocked: doc }
@@ -486,8 +488,8 @@ export class MissionNativeBridge {
         if (delivery !== "queued" && dispatch?.at !== undefined && doc.autonomy) {
           const openingSince = dispatch.at
           const retained = await this.store.update(id, undefined, cur => {
-            if (!this.sameOpeningTurn(doc, cur, undefined, owner)) return cur
-            return { ...cur, autonomy: { ...cur.autonomy!, openingSince } }
+            if (!cur.autonomy || !this.sameOpeningTurn(doc, cur, undefined, owner)) return cur
+            return { ...cur, autonomy: { ...cur.autonomy, openingSince } }
           }, "retry").catch(error =>
             error instanceof MissionStoreError && error.code === "not-found" ? "not-found" as const : undefined)
           if (retained === "not-found") {
@@ -507,12 +509,13 @@ export class MissionNativeBridge {
           if (this.interrupted(doc)) return
           if (!dispatch) return { refused: doc } // Profile refused before dispatch.
           // A lost reply can precede publication. Retry the read, never the send.
-          message = await inspect()
-          if (!message || message === "unavailable") {
+          let verified = await inspect()
+          if (!verified || verified === "unavailable") {
             await setImmediate()
-            message = await inspect()
+            verified = await inspect()
           }
-          if (message === "unavailable" || !message) return { unconfirmed: doc }
+          if (verified === "unavailable" || !verified) return { unconfirmed: doc }
+          message = verified
         } else if (delivery !== "queued") return
       }
       let hold = false

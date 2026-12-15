@@ -1,14 +1,42 @@
-use std::sync::Arc;
+//! Extension panel work-item branch lookup, worktree planning, and confirmed session placement.
+use std::{path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{
-    Catalogue, Tree, catalogue, conflict,
-    create::create_owned,
-    placement::{Move, owner, place_owned},
+use crate::{
+    App, Error, Shared, Workspace,
+    auth::Principal,
+    git::{self, work_items::Target},
+    opencode, opencode_settings,
+    worktrees::{
+        fence,
+        linked::{
+            Catalogue, Move, SCAN_TIMEOUT, Tree, catalogue, catalogue_at, conflict, create_owned, directory, owner,
+            place_owned,
+        },
+    },
 };
-use crate::{App, Error, Shared, Workspace, auth::Principal, git::work_items::Target, opencode, opencode_settings};
+
+pub(crate) async fn panel_work_item_branches(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<opencode::Endpoint>,
+    checkout: &Path,
+) -> Result<Value, Error> {
+    let (repository, mut links) = git::work_items::linked_branches(checkout).await?;
+    if links.is_empty() {
+        return Ok(json!({"repository":repository,"links":links}));
+    }
+    let inventory = catalogue_at(app, workspace, false, Some(endpoint), SCAN_TIMEOUT).await?;
+    for row in &mut links {
+        let branch = row["branch"].as_str();
+        let tree = inventory.trees.iter().find(|tree| tree.branch.as_deref() == branch);
+        row["worktree"] = json!(tree.is_some());
+        row["current"] = json!(tree.is_some_and(|target| target.registered() == checkout));
+    }
+    Ok(json!({"repository":repository,"links":links}))
+}
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -26,7 +54,7 @@ fn destination<'a>(inventory: &'a Catalogue, branch: &str, revision: Option<&str
 
 pub(crate) async fn plan(app: &App, workspace: &Workspace, session: &str, target: &Target) -> Result<Plan, Error> {
     let location = opencode::session_record(app, session).await?;
-    let location = super::placement::directory(&location)?.to_owned();
+    let location = directory(&location)?.to_owned();
     let inventory = catalogue(app, workspace, false).await?;
     let source =
         owner(&inventory, &location).ok_or_else(|| conflict("The displayed conversation is outside the workspace"))?;
@@ -60,7 +88,7 @@ pub(crate) async fn apply(
     let id = workspace.id.to_string();
     let inventory = catalogue(&app, &workspace, false).await?;
     let source = owner(&inventory, &expected.location).ok_or_else(|| conflict("The source checkout changed"))?;
-    let hold = crate::worktrees::fence::enter(&[crate::worktrees::fence::identity(source.registered())])
+    let hold = fence::enter(&[fence::identity(source.registered())])
         .ok_or_else(|| conflict("The source worktree is being removed"))?;
     if expected.worktree.as_deref() == Some(source.slug.as_str()) {
         return Ok(json!({"status":"current"}));
@@ -69,10 +97,10 @@ pub(crate) async fn apply(
     let admit = || async {
         check()?;
         let current = opencode::session_record_at(&app, &endpoint, &session).await?;
-        if super::placement::directory(&current)? != expected.location {
+        if directory(&current)? != expected.location {
             return Err(conflict("The displayed conversation moved"));
         }
-        let head = crate::git::run(checkout, &["rev-parse", "--verify", "HEAD^{commit}"], 1024).await?.ok()?.text();
+        let head = git::run(checkout, &["rev-parse", "--verify", "HEAD^{commit}"], 1024).await?.ok()?.text();
         if head.trim() != expected.source_head {
             return Err(conflict("The source checkout changed"));
         }
@@ -102,7 +130,7 @@ pub(crate) async fn apply(
             row["slug"].as_str().ok_or_else(|| conflict("The worktree could not be verified"))?.to_owned()
         }
     };
-    let verify_hold = crate::worktrees::fence::enter(&[crate::worktrees::fence::identity(source.registered())])
+    let verify_hold = fence::enter(&[fence::identity(source.registered())])
         .ok_or_else(|| conflict("The source worktree is being removed"))?;
     admit().await?;
     drop(verify_hold);

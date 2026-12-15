@@ -9,8 +9,8 @@ use rune::{Color, Spring};
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics, IconButtonLook,
     IconButtonMetrics, ImageZoomMetrics, Kit, MenuCheckPlacement, MenuMetrics, Metrics, Motion,
-    Palette, PopoverMetrics, PopupRowMetrics, RadioLook, Radius, SegmentedMetrics, SelectMetrics,
-    StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
+    Palette, PopoverMetrics, PopupRowMetrics, ProgressMetrics, RadioLook, Radius, SegmentedMetrics,
+    SelectMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
 };
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 
@@ -446,6 +446,12 @@ fn fill_overlay_metrics(
         check_placement: MenuCheckPlacement::Trailing,
         check_color: None,
         selected_fill: None,
+    });
+    metrics.progress = Some(ProgressMetrics {
+        height: 8.0,
+        border_width: 1.0,
+        track_radius: 0.0,
+        fill_radius: 0.0,
     });
 }
 

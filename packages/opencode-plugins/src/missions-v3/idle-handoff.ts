@@ -1,24 +1,7 @@
+import { deliveryOwner, sameDeliveryOwner, type DeliveryOwner } from "./delivery-decision"
 import { activeRun, type MissionDocV3 } from "./schema"
 
-// The lifecycle lock serializes Locations, but a successful native enqueue
-// can outlive both storage attempts and the Location that sent it.
-export type DeliveryOwner = Pick<MissionDocV3, "sessionID" | "adoptedMarkerID" | "nativeParentSessionID" | "parentID"> & {
-  inherited?: string | null
-}
-
-export function deliveryOwner(doc: MissionDocV3): DeliveryOwner {
-  const { sessionID, adoptedMarkerID, nativeParentSessionID, parentID } = doc
-  return { sessionID, adoptedMarkerID, nativeParentSessionID, parentID }
-}
-
-// The first move pins the old parent's session, or null for a root.
-// Only accept the pin witnessed by the original admission.
-export function sameDeliveryOwner(doc: MissionDocV3, owner: DeliveryOwner): boolean {
-  if (doc.sessionID !== owner.sessionID || doc.adoptedMarkerID !== owner.adoptedMarkerID) return false
-  if (owner.nativeParentSessionID !== undefined) return doc.nativeParentSessionID === owner.nativeParentSessionID
-  if (doc.nativeParentSessionID === undefined) return doc.parentID === owner.parentID
-  return doc.nativeParentSessionID === (owner.parentID === null ? null : owner.inherited)
-}
+export { deliveryOwner, sameDeliveryOwner, type DeliveryOwner }
 
 export type IdleTarget = {
   missionID: string

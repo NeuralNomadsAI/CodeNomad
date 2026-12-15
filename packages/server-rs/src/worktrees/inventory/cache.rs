@@ -125,8 +125,8 @@ pub(crate) struct CachedHttp {
 type CachedError = (Status, Value, bool);
 type SseFlightResult = Option<Option<Arc<Catalogue>>>;
 type SseRead = SharedFuture<BoxFuture<'static, SseFlightResult>>;
-type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool, u64, Option<bool>);
-type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>, u64);
+type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode_wire::Endpoint>>, u64, bool, u64, Option<bool>);
+type HttpFlightError = (CachedError, Option<Arc<crate::opencode_wire::Endpoint>>, u64);
 type HttpFlightResult = Option<Result<HttpFlightSuccess, HttpFlightError>>;
 type HttpRead = SharedFuture<BoxFuture<'static, HttpFlightResult>>;
 
@@ -185,7 +185,7 @@ impl CachedRootProof {
 
 pub(super) struct HttpScanSuccess {
     pub(super) snapshot: HttpSnapshot,
-    pub(super) endpoint: Option<Arc<crate::opencode::Endpoint>>,
+    pub(super) endpoint: Option<Arc<crate::opencode_wire::Endpoint>>,
     pub(super) observation: u64,
     pub(super) observed_epoch: u64,
     pub(super) git_probed: Option<bool>,
@@ -196,7 +196,7 @@ struct SseFlight {
     id: Uuid,
     epoch: u64,
     sse_gen: u64,
-    endpoint: Arc<crate::opencode::Endpoint>,
+    endpoint: Arc<crate::opencode_wire::Endpoint>,
     read: SseRead,
 }
 
@@ -204,7 +204,7 @@ struct SseEntry {
     at: Instant,
     retry_at: Option<Instant>,
     value: Option<Arc<Catalogue>>,
-    endpoint: Arc<crate::opencode::Endpoint>,
+    endpoint: Arc<crate::opencode_wire::Endpoint>,
     loading: Option<SseFlight>,
 }
 
@@ -228,7 +228,7 @@ struct HttpEntry {
     /// after live disk + env re-verification (cleared on blocking invalidation and retirement).
     root_proof: Option<CachedRootProof>,
     value: Option<HttpSnapshot>,
-    endpoint: Option<Arc<crate::opencode::Endpoint>>,
+    endpoint: Option<Arc<crate::opencode_wire::Endpoint>>,
     loading: Option<HttpFlight>,
 }
 
@@ -396,7 +396,7 @@ impl InventoryCache {
     pub(in crate::worktrees) fn cached(
         &self,
         id: Uuid,
-        endpoint: &Arc<crate::opencode::Endpoint>,
+        endpoint: &Arc<crate::opencode_wire::Endpoint>,
     ) -> Option<Arc<Catalogue>> {
         let entry = self.sse_entries.get(&id)?;
         (Arc::ptr_eq(&entry.endpoint, endpoint) && entry.at.elapsed() < MAX_AGE)
@@ -451,7 +451,7 @@ impl InventoryCache {
     fn invalidate_sse_for_http_change(
         &mut self,
         id: Uuid,
-        endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+        endpoint: Option<&Arc<crate::opencode_wire::Endpoint>>,
         latest: &HttpSnapshot,
     ) {
         let http_changed = self

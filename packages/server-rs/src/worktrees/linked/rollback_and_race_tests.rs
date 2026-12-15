@@ -1,7 +1,7 @@
 //! Regression tests for worktree mutation concurrency, `same_destination` checks,
 //! and rollback safety in `panel_items`, `remove`, and `placement`.
-use super::{Move, catalogue, panel_items, place, remove::remove_owned};
-use crate::{App, Workspace, auth::Principal, git::work_items::Target, worktrees::fence};
+use super::{Move, catalogue, place, remove::remove_owned};
+use crate::{App, Workspace, auth::Principal, extensions::work_items as panel_items, git::work_items::Target, worktrees::fence};
 use axum::{
     Extension, Json, Router,
     extract::{Path as Route, Request, State},

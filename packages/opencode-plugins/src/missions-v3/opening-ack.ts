@@ -299,7 +299,8 @@ export function applyConfirmOpening(input: {
   if (!input.sameOpeningTurn(doc, cur)) return cur
   // Publish the new execution boundary with the queue receipt so a peer
   // cannot mistake the old daemon's inactivity for this prompt's end.
-  const autonomy = cur.autonomy!
+  const autonomy = cur.autonomy
+  if (!autonomy) return cur
   // A concurrent hook may have persisted backgroundAt without a native
   // busyAt after our initial read. Abort cleanly so the caller verifies it.
   if (created !== undefined && waitSince === undefined && autonomy.backgroundAt !== undefined) {

@@ -1,13 +1,7 @@
 //! Git of an owned checkout. Probes use bounded slots; explicit mutations use
 //! the user's Git configuration.
 mod branches;
-mod checkout_probe;
-pub(crate) use checkout_probe::CheckoutProbe;
-mod config_guard;
-pub(crate) use config_guard::{capture_guard_env, seed_filter_cache_from_listing};
-pub use config_guard::filter_disables;
 mod discard;
-mod exec;
 mod history;
 mod index_lock;
 #[cfg(test)]
@@ -41,13 +35,16 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/git-init", post(init))
 }
 
+use crate::git_exec::config_guard;
 #[cfg(test)]
-use exec::PROBE_SLOTS;
+pub(crate) use crate::git_exec::test_git_serial;
+use crate::git_exec::{
+    GitPhaseTimer, SLOTS, conflict, current_git_timing, log_git_debug, missing_git, run_on_slot, run_prefix,
+};
 #[cfg(test)]
-pub(crate) use exec::test_git_serial;
-use exec::{GitPhaseTimer, SLOTS, current_git_timing, log_git_debug, run_on_slot, run_prefix, run_probe_after_slot};
-pub(crate) use exec::{GitTiming, hooks, run_probe, with_timing};
-pub use exec::{Output, command, empty_hooks, run, run_with_stdin};
+pub(crate) use crate::git_exec::{GitTiming, is_missing_git, with_timing};
+pub(crate) use crate::git_exec::hooks;
+pub use crate::git_exec::{Output, bad, command, empty_hooks, filter_disables, run, run_with_stdin, sha};
 
 use crate::{Error, Shared, Workspace, error, fs_util, worktrees};
 use axum::{
@@ -69,25 +66,8 @@ fn path_text(bytes: Vec<u8>) -> Result<String, Error> {
     String::from_utf8(bytes).map_err(|_| bad("Git returned a filename that cannot be represented as UTF-8"))
 }
 
-pub fn bad(s: &str) -> Error {
-    error(Status::BAD_REQUEST, s)
-}
-fn conflict(s: &str) -> Error {
-    error(Status::CONFLICT, s)
-}
 fn coded(status: Status, msg: &str, code: &str) -> Error {
     (status, Json(json!({"error":msg,"code":code})))
-}
-fn missing_git() -> Error {
-    crate::opencode::proxy::invalidate_host_git_cache();
-    coded(
-        Status::SERVICE_UNAVAILABLE,
-        "git_required: This Git/worktree operation requires Git in the CodeNomad backend's PATH. Conversations remain available in the explicitly opened folder. Ask your agent to help install Git, then restart CodeNomad after changing PATH.",
-        "git_required",
-    )
-}
-pub(crate) fn is_missing_git(err: &Error) -> bool {
-    err.0 == Status::SERVICE_UNAVAILABLE && err.1.0.get("code").and_then(Value::as_str) == Some("git_required")
 }
 
 pub async fn repo(app: &crate::App, id: &str, slug: &str) -> Result<Workspace, Error> {
@@ -213,9 +193,6 @@ pub(super) async fn repo_target(
     }
     let opened = w.path.clone();
     Ok((crate::worktrees::linked::scope(w, tree), tree.clone(), opened))
-}
-pub fn sha(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 fn notify(app: &crate::App, opened: &Path, directory: &Path, registered: &Path) {
     worktrees::emit_git_changed(app, opened, directory, registered);

@@ -13,7 +13,7 @@ import { decideOpeningIdleOutcome, fencedByOpeningDispatch, needsOpeningContext 
 import { MissionRuntimeV3 } from "./runtime"
 import { MissionNativeBridge } from "./runtime-helpers"
 import { nextObservation, observeIdle, openingReadKey, openingReads, type OpeningIdle, type OpeningRead } from "./runtime-locks"
-import { decideGoalRecovery } from "./runtime-reconcile"
+import { decideGoalRecovery, MissionReconciler, type MissionReconcilerHost } from "./runtime-reconcile"
 import { missionDocKey, projectTokenFor, stripUndefined, type MissionDocV3 } from "./schema"
 import { MissionStoreV3, openingDispatches } from "./store"
 import { createMockPluginHarness, harnessStore } from "./test-harness"
@@ -738,6 +738,186 @@ it("D03 inversion 5: late idle on a completed autonomous Mission never re-arms o
     assert.equal(after.revision, finished.revision)
     assert.equal(h.prompts.length, promptsBefore)
   } finally {
+    await h.dispose()
+  }
+})
+
+it("D03 review fix 1: no-op store.update in recordGoalState, rememberBlockedRestart, and applyGoalChangeLocked writes nothing and keeps revision unchanged", async () => {
+  let time = 90_000
+  const now = () => ++time
+  const h = await createMockPluginHarness({ autonomous: false, skipStartupReconcile: true, now })
+  try {
+    const m = await h.callRpc("create", {
+      title: "NoopUpdateGuard",
+      objective: "Skip no-op writes on stale pass",
+      start: true,
+      schedules: [{ id: "daily", name: "Daily", kind: "mission", enabled: true, trigger: { type: "every", every: "1 day" } }],
+    }) as MissionDocV3
+    const sid = m.sessionID!
+    const store = harnessStore(h, m)
+    const docKey = missionDocKey(store.projectToken, m.id)
+    const pass1Doc = (await store.get(m.id))!
+    const pass1Goal = h.goals.get(sid)!
+
+    // Advance storage to Pass 2 so every stale Pass 1 reconciler mutation hits `return cur`.
+    const pass2Doc: MissionDocV3 = stripUndefined({
+      ...pass1Doc,
+      revision: pass1Doc.revision + 2,
+      runs: [
+        { ...pass1Doc.runs[0]!, status: "completed", endedAt: now() },
+        { id: "run_pass2", trigger: "schedule", status: "running", startedAt: now() },
+      ],
+      goal: { goalID: "goal_pass2", status: "active", issued: true, restartResumes: 0, updatedAt: now() },
+    })
+    h.storageData.set(docKey, pass2Doc as unknown as Schema.Json)
+
+    let storageSets = 0
+    const origSet = h.ctx.storage.set
+    Object.assign(h.ctx.storage, {
+      set: (key: string, value: Schema.Json) => {
+        storageSets++
+        return origSet(key, value)
+      },
+    })
+
+    const emitted: MissionDocV3[] = []
+    const native = new MissionNativeBridge(h.ctx, store, now)
+    const host = {
+      store,
+      native,
+      autonomy: undefined as never,
+      idlePublication: undefined as never,
+      armedInThisProcess: new Set<string>(),
+      now,
+      passContext: undefined as never,
+      isAborted: () => false,
+      emit: (doc: MissionDocV3) => { emitted.push(doc) },
+      trackChildDelivery: () => undefined,
+      ensureRootCoordinator: async (doc: MissionDocV3) => ({ mission: doc }),
+      ensureCalendarCoordinator: async (doc: MissionDocV3) => doc,
+      reconcileCalendarLink: async (_b: MissionDocV3, child: MissionDocV3) => child,
+      syncParentNode: async () => undefined,
+      recheckInstruction: () => undefined,
+      recheckDeferredTicks: () => undefined,
+      recheckReleasedPass: () => undefined,
+      recheckChildWait: () => undefined,
+      recheckAutonomousParent: async () => undefined,
+      controlMission: async () => ({ affectedIDs: [] }),
+    } satisfies MissionReconcilerHost
+    const reconciler = new MissionReconciler(host)
+
+    // 1. Direct no-op store.update leaves storage untouched and revision unchanged.
+    const untouched = await store.update(m.id, undefined, cur => cur, "retry")
+    assert.equal(untouched.revision, pass2Doc.revision)
+    assert.equal(storageSets, 0)
+
+    // 2. recordGoalState via applyGoalChangeLocked with stale Pass 1 snapshot.
+    await reconciler.applyGoalChangeLocked(pass1Doc, { ...pass1Goal, status: "complete", updatedAt: now() })
+    assert.equal(storageSets, 0)
+    assert.equal(emitted.length, 0)
+
+    // 3. applyGoalChangeLocked childWait-interrupted branch with stale Pass 1 wait.
+    const staleWaitDoc: MissionDocV3 = {
+      ...pass1Doc,
+      goal: {
+        ...pass1Doc.goal!,
+        childWait: { sessionID: sid, runID: pass1Doc.runs[0]!.id, pausedAt: now() },
+      },
+    }
+    h.goals.set(sid, null)
+    await reconciler.applyGoalChangeLocked(staleWaitDoc, null)
+    assert.equal(storageSets, 0)
+    assert.equal(emitted.length, 0)
+
+    // 4. rememberBlockedRestart via private call on stale Pass 1 snapshot.
+    const pausedRestart: Goal.State = { ...pass1Goal, status: "paused", reason: "The server restarted while the goal was active", updatedAt: now() }
+    await (reconciler as unknown as { rememberBlockedRestart: (doc: MissionDocV3, live: Goal.State | null) => Promise<void> })
+      .rememberBlockedRestart(pass1Doc, pausedRestart)
+    assert.equal(storageSets, 0)
+    assert.equal(emitted.length, 0)
+
+    const finalDoc = (await store.get(m.id))!
+    assert.equal(finalDoc.revision, pass2Doc.revision)
+    assert.equal(finalDoc.goal?.goalID, "goal_pass2")
+  } finally {
+    await h.dispose()
+  }
+})
+
+it("D03 review fix 2: stale releaseOpening(pass1Snapshot) never purges a newer Pass 2 OpeningRead", async () => {
+  let time = 95_000
+  const now = () => ++time
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  const msgPass2 = "msg_pass2_live_read"
+  let ackKey = ""
+  let readKeyPass2 = ""
+  try {
+    const created = await h.callRpc("create", { title: "StaleReleaseGuard", objective: "Protect Pass 2 OpeningRead" }) as MissionDocV3
+    const store = harnessStore(h, created)
+    const token = store.projectToken
+    ackKey = `${token}:${created.id}`
+    const docKey = missionDocKey(token, created.id)
+    const base = h.storageData.get(docKey) as unknown as MissionDocV3
+
+    const pass1Pending = { sessionID: created.sessionID!, runID: base.runs[0]!.id, messageID: "msg_pass1_old", text: "Pass 1" }
+    const pass1Doc: MissionDocV3 = { ...base, revision: 2, pendingInstruction: pass1Pending }
+
+    const pass2Pending = { sessionID: created.sessionID!, runID: "run_pass2", messageID: msgPass2, text: "Pass 2" }
+    const pass2Doc: MissionDocV3 = {
+      ...base,
+      revision: 6,
+      runs: [
+        { ...base.runs[0]!, status: "completed", endedAt: now() },
+        { id: "run_pass2", trigger: "schedule", status: "running", startedAt: now() },
+      ],
+      pendingInstruction: pass2Pending,
+    }
+    h.storageData.set(docKey, pass2Doc as unknown as Schema.Json)
+    readKeyPass2 = openingReadKey(token, created.id, pass2Pending)
+
+    // Pass 2 opens its OpeningRead via acceptsOpeningSignal (before any OpeningAck exists).
+    const sessionEntered = gate()
+    const sessionRelease = gate()
+    Object.assign(h.ctx.session, {
+      context: () => Effect.promise(async () => {
+        sessionEntered.resolve()
+        await sessionRelease.promise
+        return []
+      }),
+    })
+
+    let discardedPass2 = 0
+    const pass2Idle = makeIdle(nextObservation(), {
+      owned: true,
+      discard: () => { discardedPass2++ },
+    })
+    const native = new MissionNativeBridge(h.ctx, store, now)
+    const pass2Check = native.acceptsOpeningSignal(pass2Doc, undefined, pass2Idle)
+    await sessionEntered.promise
+    const liveRead = openingReads.get(readKeyPass2)
+    assert.ok(liveRead)
+    assert.equal(liveRead.revision, pass2Doc.revision)
+
+    // Stale Pass 1 snapshots (completed, idle, running with Pass 1 pending, turns > 0) must not purge Pass 2's read.
+    native.releaseOpening({ ...pass1Doc, status: "completed", pendingInstruction: undefined, revision: 3 })
+    native.releaseOpening({ ...pass1Doc, status: "idle", pendingInstruction: undefined, revision: 4 })
+    native.releaseOpening({ ...pass1Doc, status: "running", revision: 5 })
+    native.releaseOpening({ ...pass1Doc, status: "running", pendingInstruction: undefined, autonomy: { ...pass1Doc.autonomy!, turns: 1 }, revision: 5 })
+    assert.equal(openingReads.get(readKeyPass2), liveRead)
+    assert.equal(discardedPass2, 0)
+
+    // Also verify protection when Pass 2 has an OpeningAck at higher revision.
+    writeOpeningAck(token, pass2Doc, { at: now(), created: now() })
+    native.releaseOpening({ ...pass1Doc, status: "completed", pendingInstruction: undefined, revision: 5 })
+    assert.equal(openingReads.get(readKeyPass2), liveRead)
+    assert.equal(readOpeningAck(token, pass2Doc)?.pendingInstruction?.messageID, msgPass2)
+
+    sessionRelease.resolve()
+    await pass2Check
+  } finally {
+    openingDispatches.delete(msgPass2)
+    if (ackKey) openingAcknowledgements.delete(ackKey)
+    if (readKeyPass2) openingReads.delete(readKeyPass2)
     await h.dispose()
   }
 })

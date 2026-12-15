@@ -94,7 +94,8 @@ export class MissionOpeningTracker {
   }
 
   openingStart(doc: MissionDocV3, busyAt?: number, created?: number) {
-    const state = doc.autonomy!
+    const state = doc.autonomy
+    if (!state) return 0
     const run = activeRun(doc)
     // An unsent opening waits for any ongoing work, even from before the pass.
     if (pendingText(doc) !== undefined) return 0
@@ -127,17 +128,20 @@ export class MissionOpeningTracker {
     // with its exact receipt so explicit Resume can verify it again.
     const saved = doc.pendingInstruction
     const run = activeRun(doc)
-    if (doc.status !== "running" && doc.status !== "paused") {
-      purgeOpeningReads(this.store.projectToken, doc.id)
-    } else if (doc.status === "running") {
-      if (saved) {
-        const liveKey = openingReadKey(this.store.projectToken, doc.id, saved)
-        purgeOpeningReads(this.store.projectToken, doc.id, readKey => readKey === liveKey)
-      } else if (state && state.turns > 0) {
-        purgeOpeningReads(this.store.projectToken, doc.id)
-      } else if (run && doc.sessionID) {
-        const passPrefix = `${JSON.stringify([this.store.projectToken, doc.id, doc.sessionID, run.id]).slice(0, -1)},`
-        purgeOpeningReads(this.store.projectToken, doc.id, readKey => readKey.startsWith(passPrefix))
+    const keepNewer = (read: OpeningRead) => (read.revision ?? 0) > doc.revision
+    if (!ack || doc.revision >= ack.revision) {
+      if (doc.status !== "running" && doc.status !== "paused") {
+        purgeOpeningReads(this.store.projectToken, doc.id, (_k, read) => keepNewer(read))
+      } else if (doc.status === "running") {
+        if (saved) {
+          const liveKey = openingReadKey(this.store.projectToken, doc.id, saved)
+          purgeOpeningReads(this.store.projectToken, doc.id, (readKey, read) => readKey === liveKey || keepNewer(read))
+        } else if (state && state.turns > 0) {
+          purgeOpeningReads(this.store.projectToken, doc.id, (_k, read) => keepNewer(read))
+        } else if (run && doc.sessionID) {
+          const passPrefix = `${JSON.stringify([this.store.projectToken, doc.id, doc.sessionID, run.id]).slice(0, -1)},`
+          purgeOpeningReads(this.store.projectToken, doc.id, (readKey, read) => readKey.startsWith(passPrefix) || keepNewer(read))
+        }
       }
     }
     if (doc.status === "paused" && saved && doc.acknowledgedOpeningID === saved.messageID && state?.backgroundAt !== undefined) {
@@ -331,6 +335,7 @@ export class MissionOpeningTracker {
       if (read.idle) await this.recordOpeningIdles(doc, read)
       return proof
     }
+    read.revision = Math.max(read.revision ?? 0, doc.revision)
     read.result = Promise.resolve().then(lookup)
     openingReads.set(key, read)
     try { return await read.result }
@@ -463,6 +468,7 @@ export class MissionOpeningTracker {
     // or terminal event holds the lifecycle lock. Join through both checks.
     const key = openingReadKey(this.store.projectToken, doc.id, saved)
     const read: OpeningRead = openingReads.get(key) ?? {}
+    read.revision = Math.max(read.revision ?? 0, doc.revision)
     read.checks = (read.checks ?? 0) + 1
     openingReads.set(key, read)
     try {
@@ -510,6 +516,7 @@ export class MissionOpeningTracker {
           // scan returns. Reserve the work check, never an isolated wake.
           if (idle?.owned && !hasRead) {
             reserved = pending ?? {}
+            reserved.revision = Math.max(reserved.revision ?? 0, doc.revision)
             reserved.checks = 1
             openingReads.set(key, reserved)
           }
@@ -584,6 +591,7 @@ export class MissionOpeningTracker {
           if (joining) return false
           read.recorded = false
           if (!reserved) {
+            read.revision = Math.max(read.revision ?? 0, doc.revision)
             read.checks = 1
             openingReads.set(key, read)
             reserved = read
