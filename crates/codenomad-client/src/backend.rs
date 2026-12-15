@@ -320,6 +320,10 @@ impl Backend {
             .build()
             .map_err(|_| PairingError::Unreachable)?;
         let url = format!("{}{}", base.trim_end_matches('/'), PAIR_EXCHANGE_PATH);
+        let mut body = json!({ "code": link.code() });
+        if let Some(name) = crate::pairing::native_device_name() {
+            body["deviceName"] = json!(name);
+        }
         let response = client
             .post(url)
             .timeout(crate::http::REQUEST_TIMEOUT)
@@ -328,7 +332,7 @@ impl Backend {
                 reqwest::header::USER_AGENT,
                 crate::pairing::native_user_agent(),
             )
-            .json(&json!({ "code": link.code() }))
+            .json(&body)
             .send()
             .await
             .map_err(|error| {

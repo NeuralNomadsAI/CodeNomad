@@ -156,6 +156,45 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
     crate::settings::forget_device_tabs(&app, id);
     Status::NO_CONTENT.into_response()
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameDevice {
+    name: String,
+}
+
+pub async fn rename(State(app): State<Shared>, RoutePath(raw_id): RoutePath<String>, body: Bytes) -> Response {
+    let Ok(id) = Uuid::parse_str(&raw_id) else {
+        return reply(Status::BAD_REQUEST, "Invalid device id");
+    };
+    if body.len() > 1024 {
+        return reply(Status::PAYLOAD_TOO_LARGE, "Request body is too large");
+    }
+    let Ok(parsed) = serde_json::from_slice::<RenameDevice>(&body) else {
+        return reply(Status::BAD_REQUEST, "Invalid device rename body");
+    };
+    let Some(name) = sanitize_device_name(Some(&parsed.name)) else {
+        return reply(Status::BAD_REQUEST, "Invalid device name");
+    };
+    let Some(devices) = app.devices.clone() else { return crate::unavailable() };
+    if devices.lock().unwrap().pending_revocations.contains_key(&id) {
+        return reply(Status::NOT_FOUND, "Remote device not found");
+    }
+    match mutate_persisted_async(&devices, move |disk| {
+        let Some(device) = disk.devices.iter_mut().find(|x| x.id == id && x.live()) else {
+            return Err("not_found");
+        };
+        device.name = name;
+        Ok(device.public())
+    })
+    .await
+    {
+        Ok(Ok(device)) => Json(json!({ "device": device })).into_response(),
+        Ok(Err("not_found")) => reply(Status::NOT_FOUND, "Remote device not found"),
+        Ok(Err(reason)) => reply(Status::BAD_REQUEST, reason),
+        Err(_) => reply(Status::SERVICE_UNAVAILABLE, "Device rename could not be saved"),
+    }
+}
+
 pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<Channel>, req: Request) -> Response {
     let server = req.uri().path().ends_with("/server-pair");
     let agent = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
@@ -178,7 +217,11 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
         if server && let Some(response) = approval::exchange_saved_grant(&app, &channel, code).await {
             return response;
         }
-        let name = if server { format!("CodeNomad · {}", hostname.unwrap()) } else { device_name(&agent) };
+        let name = if server {
+            format!("CodeNomad · {}", hostname.unwrap())
+        } else {
+            sanitize_device_name(value["deviceName"].as_str()).unwrap_or_else(|| device_name(&agent))
+        };
         match exchange_async(
             &app,
             devices,
@@ -250,6 +293,17 @@ pub(super) fn log_pairing_refusal(channel: &Channel, reason: &'static str) {
 }
 pub(super) fn device_cookie(token: &str) -> String {
     format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000")
+}
+pub(super) fn sanitize_device_name(raw: Option<&str>) -> Option<String> {
+    let raw = raw?.trim();
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() || collapsed.encode_utf16().count() > 80 {
+        return None;
+    }
+    Some(collapsed)
 }
 pub(super) fn device_name(agent: &str) -> String {
     let os = [

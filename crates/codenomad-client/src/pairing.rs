@@ -242,6 +242,112 @@ pub fn extract_device_cookie(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+/// Sanitize a candidate native device display name to match the server's paired-device contract
+/// (trimmed, collapsed whitespace, no control characters, at most 80 UTF-16 code units).
+pub fn sanitize_device_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in collapsed.chars() {
+        let len = ch.len_utf16();
+        if units + len > 80 {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
+    let out = out.trim().to_owned();
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sanitize_host_label(raw: &str) -> Option<String> {
+    let clean = sanitize_device_name(raw)?;
+    let stripped = if clean.len() > 6 && clean[clean.len() - 6..].eq_ignore_ascii_case(".local") {
+        clean[..clean.len() - 6].trim()
+    } else {
+        clean.as_str()
+    };
+    if stripped.is_empty()
+        || stripped.eq_ignore_ascii_case("localhost")
+        || stripped.eq_ignore_ascii_case("localhost.localdomain")
+        || stripped == "127.0.0.1"
+        || stripped == "::1"
+    {
+        return None;
+    }
+    Some(stripped.to_owned())
+}
+
+#[cfg(target_os = "android")]
+fn read_android_prop(name: &std::ffi::CStr) -> Option<String> {
+    unsafe extern "C" {
+        fn __system_property_get(
+            name: *const std::ffi::c_char,
+            value: *mut std::ffi::c_char,
+        ) -> std::ffi::c_int;
+    }
+    let mut buf = [0u8; 92];
+    let len = unsafe { __system_property_get(name.as_ptr(), buf.as_mut_ptr().cast()) };
+    if len <= 0 {
+        return None;
+    }
+    let len = (len as usize).min(buf.len() - 1);
+    let text = std::str::from_utf8(&buf[..len]).ok()?;
+    sanitize_device_name(text)
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+fn read_unix_hostname() -> Option<String> {
+    unsafe extern "C" {
+        fn gethostname(name: *mut std::ffi::c_char, len: usize) -> std::ffi::c_int;
+    }
+    let mut buf = [0u8; 256];
+    let rc = unsafe { gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if rc != 0 {
+        return None;
+    }
+    let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let text = std::str::from_utf8(&buf[..nul]).ok()?;
+    sanitize_host_label(text)
+}
+
+/// Human-readable device name sent during native Remote Control pairing and access requests so
+/// paired phones and computers appear by their real name instead of a generic User-Agent label.
+pub fn native_device_name() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        read_android_prop(c"ro.product.marketname")
+            .or_else(|| read_android_prop(c"ro.product.model"))
+    }
+    #[cfg(target_os = "ios")]
+    {
+        read_unix_hostname()
+    }
+    #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+    {
+        read_unix_hostname().and_then(|host| sanitize_device_name(&format!("{host} · CodeNomad")))
+    }
+    #[cfg(windows)]
+    {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .and_then(|host| sanitize_host_label(&host))
+            .and_then(|host| sanitize_device_name(&format!("{host} · CodeNomad")))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
 /// User-Agent sent during native Remote Control pairing and device requests so the host's
 /// paired-device inventory identifies the client's platform cleanly.
 pub fn native_user_agent() -> &'static str {
@@ -364,6 +470,21 @@ mod tests {
         ));
         assert!(!looks_like_pairing_link("https://host.example/"));
         assert!(!looks_like_pairing_link("http://127.0.0.1:3000/"));
+    }
+
+    #[test]
+    fn sanitize_device_name_cleans_whitespace_rejects_control_chars_and_clamps() {
+        assert_eq!(
+            sanitize_device_name("  Xiaomi   14  ").as_deref(),
+            Some("Xiaomi 14")
+        );
+        assert_eq!(sanitize_device_name("   "), None);
+        assert_eq!(sanitize_device_name("bad\nname"), None);
+        let long = "a".repeat(120);
+        assert_eq!(
+            sanitize_device_name(&long).unwrap().encode_utf16().count(),
+            80
+        );
     }
 
     #[test]

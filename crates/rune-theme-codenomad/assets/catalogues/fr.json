@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "Aucun appareil n’est encore appairé.",
   "remoteControl.devices.lastSeen": "Dernière activité : {time}",
+  "remoteControl.devices.rename": "Renommer",
   "remoteControl.devices.revocationPending": "Révocation en attente",
   "remoteControl.devices.revoke": "Révoquer",
   "remoteControl.devices.title": "Appareils appairés",

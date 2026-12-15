@@ -29,8 +29,8 @@ mod tests;
 
 use invitations::{Attribution, Invitation};
 pub(super) use routes::pairing_page;
-use routes::{device_cookie, device_name, log_pairing_refusal};
-pub use routes::{exchange, issue, list, page, revoke, set_previews, status};
+use routes::{device_cookie, device_name, log_pairing_refusal, sanitize_device_name};
+pub use routes::{exchange, issue, list, page, rename, revoke, set_previews, status};
 use storage::{
     DiskRead, access_persisted_async, lock_registry_file, make_device, mutate_persisted_async, persist_doc_with,
 };

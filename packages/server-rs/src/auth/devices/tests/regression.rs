@@ -101,3 +101,69 @@ async fn regression_devices_native_pairing_names_the_app_and_distinguishes_the_b
     let _ = fs::remove_dir_all(dir);
     assert_eq!(names, ["Android · Chrome", "Android · CodeNomad"]);
 }
+
+#[tokio::test]
+async fn regression_devices_accept_explicit_device_name_and_support_durable_rename() {
+    let dir = crate::shared::test_dir("devices-rename");
+    let app = host(&dir);
+    app.devices.as_ref().unwrap().lock().unwrap().pairing = Some(Pairing {
+        hash: hash("fixture"),
+        until: Instant::now() + Duration::from_secs(60),
+        origin: Some(ORIGIN.into()),
+        id: None,
+    });
+    let channel = Channel {
+        origin: ORIGIN.into(),
+        origins: Arc::from(vec![ORIGIN.into()]),
+        ingress: false,
+        socket: Default::default(),
+        principal: Default::default(),
+    };
+    let request = Request::post("/api/remote-control/pair")
+        .header(header::USER_AGENT, "CodeNomad (Android)")
+        .body(axum::body::Body::from(r#"{"code":"fixture","deviceName":"  Xiaomi   14  "}"#))
+        .unwrap();
+    let response = exchange(State(app.clone()), Extension(channel), request).await;
+    assert_eq!(response.status(), Status::OK);
+    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let parsed: Value = serde_json::from_slice(&body).unwrap();
+    let id = parsed["device"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(parsed["device"]["name"], "Xiaomi 14");
+
+    // Rename persists across fresh reload.
+    let renamed = rename(
+        State(app.clone()),
+        RoutePath(id.clone()),
+        axum::body::Bytes::from_static(br#"{"name":"Pascal Xiaomi 14"}"#),
+    )
+    .await;
+    assert_eq!(renamed.status(), Status::OK);
+    let fresh = host(&dir);
+    assert_eq!(inventory(&fresh).await, (1, vec!["Pascal Xiaomi 14".to_owned()]));
+
+    // Validation rejections.
+    assert_eq!(
+        rename(State(app.clone()), RoutePath(id.clone()), axum::body::Bytes::from_static(br#"{"name":"   "}"#))
+            .await
+            .status(),
+        Status::BAD_REQUEST
+    );
+    assert_eq!(
+        rename(State(app.clone()), RoutePath(id.clone()), axum::body::Bytes::from_static(br#"{"name":"a\nb"}"#))
+            .await
+            .status(),
+        Status::BAD_REQUEST
+    );
+    assert_eq!(
+        rename(
+            State(app.clone()),
+            RoutePath(Uuid::new_v4().to_string()),
+            axum::body::Bytes::from_static(br#"{"name":"Missing"}"#),
+        )
+        .await
+        .status(),
+        Status::NOT_FOUND
+    );
+    drop((app, fresh));
+    let _ = fs::remove_dir_all(dir);
+}

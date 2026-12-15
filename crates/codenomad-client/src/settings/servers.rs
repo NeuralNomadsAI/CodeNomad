@@ -341,16 +341,41 @@ pub async fn save_paired_profile(
     draft: &RemoteServerProfile,
     link: &str,
 ) -> std::result::Result<(), ServerError> {
+    save_paired_profile_inner(host, original, draft, link, false).await
+}
+
+/// Save a new paired profile whose initial display name was derived from the URL, allowing the
+/// local host to prefer the remote server's reported OS hostname from `/api/meta`.
+pub async fn save_paired_profile_auto_named(
+    host: &Backend,
+    original: Option<&RemoteServerProfile>,
+    draft: &RemoteServerProfile,
+    link: &str,
+) -> std::result::Result<(), ServerError> {
+    save_paired_profile_inner(host, original, draft, link, true).await
+}
+
+async fn save_paired_profile_inner(
+    host: &Backend,
+    original: Option<&RemoteServerProfile>,
+    draft: &RemoteServerProfile,
+    link: &str,
+    auto_name: bool,
+) -> std::result::Result<(), ServerError> {
     if !id_ok(&draft.id) || original.is_some_and(|profile| profile.id != draft.id) {
         return Err(ServerError::Invalid);
     }
     let name = original
         .is_none_or(|profile| profile.name != draft.name)
         .then_some(draft.name.as_str());
+    let mut staged = json!({"name": name, "baseUrl": draft.base_url, "ssh": draft.ssh});
+    if auto_name {
+        staged["autoName"] = json!(true);
+    }
     let body = json!({
         "expected": original.map(expected_destination),
         "pairingLink": link,
-        "stagedProfile": {"name": name, "baseUrl": draft.base_url, "ssh": draft.ssh},
+        "stagedProfile": staged,
     });
     let response = with_local_origin(
         host.client.post(format!(

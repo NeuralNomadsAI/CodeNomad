@@ -1,6 +1,7 @@
 //! Short-lived, channel-bound pairing requests.
 use super::{
     Device, Devices, Document, Duration, Instant, MAX_DEVICES, Status, Uuid, device_cookie, device_name, entropy, hash,
+    sanitize_device_name,
 };
 use crate::{
     Shared,
@@ -283,8 +284,18 @@ pub(super) fn changed(app: &Shared) {
     app.emit(json!({"type":"remoteControl.deviceRequestsChanged"}));
 }
 
-async fn create(State(app): State<Shared>, Extension(channel): Extension<Channel>, headers: HeaderMap) -> Response {
+async fn create(
+    State(app): State<Shared>,
+    Extension(channel): Extension<Channel>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
     let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let explicit_name = (!body.is_empty())
+        .then(|| serde_json::from_slice::<Value>(&body).ok())
+        .flatten()
+        .and_then(|v| sanitize_device_name(v["deviceName"].as_str()));
+    let resolved_name = explicit_name.unwrap_or_else(|| device_name(agent));
     let result = with_channel(&app, &channel, |d| {
         if !d.doc.devices.iter().any(|d| d.origin.as_deref() == device_origin(&channel) && d.live()) {
             Err(Refusal::Unavailable)
@@ -292,7 +303,7 @@ async fn create(State(app): State<Shared>, Extension(channel): Extension<Channel
             Err(Refusal::Full)
         } else {
             let saved_server = headers.get("x-codenomad-device-request").is_some_and(|v| v == "saved-server");
-            let created = d.approvals.create(&channel, device_name(agent), saved_server, Instant::now());
+            let created = d.approvals.create(&channel, resolved_name, saved_server, Instant::now());
             if created.is_ok() {
                 d.notify_sweep();
             }

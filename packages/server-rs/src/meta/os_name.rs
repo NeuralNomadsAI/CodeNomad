@@ -126,6 +126,96 @@ pub fn read() -> Option<String> {
     None
 }
 
+/// Sanitize an OS hostname for server identity / default remote server labels.
+pub fn sanitize_hostname(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let stripped = if trimmed.len() > 6 && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case(".local") {
+        trimmed[..trimmed.len() - 6].trim()
+    } else {
+        trimmed
+    };
+    if stripped.is_empty()
+        || stripped.eq_ignore_ascii_case("localhost")
+        || stripped.eq_ignore_ascii_case("localhost.localdomain")
+        || stripped == "127.0.0.1"
+        || stripped == "::1"
+    {
+        return None;
+    }
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in stripped.chars() {
+        let len = ch.len_utf16();
+        if units + len > 128 {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
+    let out = out.trim().to_owned();
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(windows)]
+pub fn hostname() -> Option<String> {
+    use windows_sys::{
+        Win32::{
+            Foundation::ERROR_SUCCESS,
+            System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+        },
+        core::w,
+    };
+
+    let mut data = [0u8; 512];
+    let mut size = data.len() as u32;
+    let reg = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName"),
+            w!("ComputerName"),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            data.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if reg == ERROR_SUCCESS {
+        let chars: Vec<_> = data
+            .get(..size as usize)
+            .unwrap_or_default()
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|&ch| ch != 0)
+            .collect();
+        if let Ok(name) = String::from_utf16(&chars)
+            && let Some(clean) = sanitize_hostname(&name)
+        {
+            return Some(clean);
+        }
+    }
+    std::env::var("COMPUTERNAME").ok().and_then(|name| sanitize_hostname(&name))
+}
+
+#[cfg(unix)]
+pub fn hostname() -> Option<String> {
+    let mut system = std::mem::MaybeUninit::<libc::utsname>::uninit();
+    let raw = unsafe {
+        if libc::uname(system.as_mut_ptr()) != 0 {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(system.assume_init_ref().nodename.as_ptr()).to_str().ok()?.to_owned()
+    };
+    sanitize_hostname(&raw)
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn hostname() -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +228,17 @@ mod tests {
             windows_name("Windows Server 2025 Datacenter", false, 10, 0, 26100),
             "Windows Server 2025 Datacenter (10.0.26100)"
         );
+    }
+
+    #[test]
+    fn sanitize_hostname_strips_bonjour_suffix_and_rejects_generic_or_control_values() {
+        assert_eq!(sanitize_hostname("codenomad-2").as_deref(), Some("codenomad-2"));
+        assert_eq!(sanitize_hostname("  MacBook-Pro.local  ").as_deref(), Some("MacBook-Pro"));
+        assert_eq!(sanitize_hostname("localhost"), None);
+        assert_eq!(sanitize_hostname("LOCALHOST.local"), None);
+        assert_eq!(sanitize_hostname("bad\nname"), None);
+        assert_eq!(sanitize_hostname("   "), None);
+        let long = "a".repeat(200);
+        assert_eq!(sanitize_hostname(&long).unwrap().len(), 128);
     }
 }

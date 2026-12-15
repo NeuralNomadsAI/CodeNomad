@@ -59,7 +59,7 @@ SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özellikl
 ## Eşleştirilmiş cihazları yönetin {#paired-devices}
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesine dönün.
-2. **Eşleştirilmiş cihazlar** ve **Son görülme** zamanlarını inceleyin. Her cihaz, onu eşleştiren platform ve tarayıcıya göre adlandırılır; örneğin `iPhone · Safari`.
+2. **Eşleştirilmiş cihazlar** ve **Son görülme** zamanlarını inceleyin. Yerel uygulamalar cihaz veya bilgisayar adını bildirir, tarayıcılar `iPhone · Safari` gibi platform ve tarayıcı adını kullanır ve **Yeniden adlandır** ile herhangi bir cihazın adı değiştirilebilir.
 3. Artık bağlanmaması gereken cihaz için **İptal et** eylemini seçin. **İptal beklemede** görünüyorsa ana makineyi yeniden başlatmadan önce tekrar **İptal et** seçeneğini kullanın.
 
 İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, standart eşleştirme bağlantısı en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır. Davet kullanmadan veya yeni bir cihazı onaylamadan önce bir cihazın erişimini iptal edin.

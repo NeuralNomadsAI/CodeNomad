@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "עדיין אין מכשירים מצומדים.",
   "remoteControl.devices.lastSeen": "נראה לאחרונה: {time}",
+  "remoteControl.devices.rename": "שנה שם",
   "remoteControl.devices.revocationPending": "ביטול הגישה ממתין",
   "remoteControl.devices.revoke": "בטל גישה",
   "remoteControl.devices.title": "מכשירים מצומדים",

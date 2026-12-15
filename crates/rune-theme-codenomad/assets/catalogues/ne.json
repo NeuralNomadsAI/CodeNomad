@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "अहिलेसम्म कुनै उपकरण जोडिएको छैन।",
   "remoteControl.devices.lastSeen": "अन्तिम पटक: {time}",
+  "remoteControl.devices.rename": "पुन: नामकरण गर्नुहोस्",
   "remoteControl.devices.revocationPending": "पहुँच हटाउन बाँकी",
   "remoteControl.devices.revoke": "हटाउनुहोस्",
   "remoteControl.devices.title": "जोडिएका उपकरणहरू",

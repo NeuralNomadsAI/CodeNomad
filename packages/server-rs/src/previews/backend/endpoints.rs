@@ -467,6 +467,8 @@ struct StagedProfile {
     base_url: String,
     ssh: Option<Ssh>,
     name: Option<String>,
+    #[serde(default)]
+    auto_name: bool,
 }
 
 #[derive(Deserialize)]
@@ -773,8 +775,20 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             let previous = stored["servers"][&id].take();
             stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
             crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).ok()?;
+            let remote_hostname = meta
+                .as_ref()
+                .and_then(|m| m["system"]["hostname"].as_str())
+                .and_then(crate::meta::os_name::sanitize_hostname);
             if (destination_changed || staged.is_some())
-                && !commit_pairing_profile(&app, &id, original.as_ref(), &dest, staged.as_ref(), current)
+                && !commit_pairing_profile(
+                    &app,
+                    &id,
+                    original.as_ref(),
+                    &dest,
+                    staged.as_ref(),
+                    remote_hostname.as_deref(),
+                    current,
+                )
             {
                 if previous.is_null() {
                     stored["servers"].as_object_mut()?.remove(&id);
@@ -828,6 +842,24 @@ fn log_pairing_failure(origin: &reqwest::Url, status: Status, code: &str) {
     );
 }
 
+fn local_pairing_host_name() -> String {
+    let Some(raw) = crate::meta::os_name::hostname() else {
+        return "CodeNomad".to_owned();
+    };
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in raw.chars() {
+        let len = ch.len_utf16();
+        if units + len > 60 {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
+    let out = out.trim().to_owned();
+    if out.is_empty() { "CodeNomad".to_owned() } else { out }
+}
+
 async fn redeem_pairing(
     client: &reqwest::Client,
     origin: &reqwest::Url,
@@ -835,10 +867,11 @@ async fn redeem_pairing(
     expected: Option<&str>,
 ) -> Result<Secret, Response> {
     let invalid = || endpoint_error(Status::BAD_GATEWAY, "invalid_server");
+    let host_name = local_pairing_host_name();
     let request = client
         .post(origin.join("/api/remote-control/server-pair").map_err(|_| invalid())?)
         .header("x-codenomad-server-pairing", "1")
-        .json(&json!({"code":code,"hostName":"CodeNomad"}))
+        .json(&json!({"code":code,"hostName":host_name}))
         .timeout(Duration::from_secs(8));
     let request = if let Some(server) = expected { request.header(EXPECTED_SERVER, server) } else { request };
     let response = request.send().await.map_err(|error| ssh_failure(transport_failure(error)))?;
@@ -886,6 +919,7 @@ fn commit_pairing_profile(
     original: Option<&Destination>,
     candidate: &Destination,
     staged: Option<&StagedProfile>,
+    remote_hostname: Option<&str>,
     current: impl Fn() -> bool,
 ) -> bool {
     use crate::settings::{Failure, Kind, publish_with_order};
@@ -909,7 +943,12 @@ fn commit_pairing_profile(
         rows.last_mut().unwrap()
     };
     if let Some(staged) = staged {
-        if let Some(name) = &staged.name {
+        let resolved_name = if original.is_none() && staged.auto_name {
+            remote_hostname.or(staged.name.as_deref())
+        } else {
+            staged.name.as_deref()
+        };
+        if let Some(name) = resolved_name {
             row["name"] = json!(name);
         }
         row["baseUrl"] = json!(candidate.origin.origin().ascii_serialization());

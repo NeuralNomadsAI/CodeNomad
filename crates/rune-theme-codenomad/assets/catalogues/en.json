@@ -2110,6 +2110,7 @@
   "remoteControl.devices.direct": "HTTPS · {origin}",
   "remoteControl.devices.empty": "No devices are paired yet.",
   "remoteControl.devices.lastSeen": "Last seen {time}",
+  "remoteControl.devices.rename": "Rename",
   "remoteControl.devices.revocationPending": "Revocation pending",
   "remoteControl.devices.revoke": "Revoke",
   "remoteControl.devices.title": "Paired devices",

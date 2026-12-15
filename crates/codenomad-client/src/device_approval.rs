@@ -218,6 +218,11 @@ impl Request {
         } else {
             request
         };
+        let request = if let Some(name) = crate::pairing::native_device_name() {
+            request.json(&json!({ "deviceName": name }))
+        } else {
+            request
+        };
         let response = request.send().await.map_err(transport_error)?;
         let ticket: Ticket = decode(checked(response).await?).await?;
         if ticket.code.len() != 6
