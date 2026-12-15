@@ -2,29 +2,15 @@ use super::*;
 
 #[test]
 fn literal_result_only_highlights_the_original_match_after_compaction() {
-    let marks = |text: &'static str, phrase: &'static str| {
-        let mut rt = rune::Runtime::new(
-            (text, phrase),
-            |&(text, phrase), cx| {
-                layout::render(cx, |_| {
-                    result_button("Message", text, &[phrase.into()], false, false)
-                })
-            },
-            (340.0, 120.0),
-            rune::Env::default(),
+    let text = "alpha beta / alpha  beta";
+    for (phrase, expected) in [("alpha  beta", 13..23), ("alpha beta", 0..10)] {
+        let mut matches = excerpt_query(&[phrase.to_owned()], false).ranges(text, 512);
+        assert_eq!(
+            compact_excerpt(text, &mut matches),
+            "alpha beta / alpha beta"
         );
-        rt.frame(0.0);
-        let alpha = tokens(false).color("transcript-search-mark").a;
-        rt.instances
-            .iter()
-            .filter(|i| i.params[1] == rune::render::KIND_RECT && (i.fill[3] - alpha).abs() < 0.01)
-            .map(|i| i.rect)
-            .collect::<Vec<_>>()
-    };
-    let both = marks("alpha beta / alpha beta", "alpha beta");
-    assert_eq!(both.len(), 2);
-    assert_eq!(marks("alpha beta / alpha  beta", "alpha  beta"), &both[1..]);
-    assert_eq!(marks("alpha beta / alpha  beta", "alpha beta"), &both[..1]);
+        assert_eq!(matches, [expected]);
+    }
 }
 
 #[test]
