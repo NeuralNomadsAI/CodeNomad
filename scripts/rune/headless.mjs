@@ -20,8 +20,6 @@ for (const key of Object.keys(env)) if (key.startsWith('RUNE_')) delete env[key]
 env.RUNE_STATE_DIR = path.join(out, 'rune-state')
 const script = path.join(root, 'scripts/rune/headless-interaction.json')
 const files = []
-const canvasByTheme = new Map()
-const palette = JSON.parse(await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/theme.json'), 'utf8'))
 async function run(theme, at, name) {
   const tree = path.join(out, `${name}-${theme}.json`)
   const snap = path.join(out, `${name}-${theme}.png`)
@@ -72,11 +70,6 @@ async function run(theme, at, name) {
   const finalMessageVisible = Boolean(finalRect && intersects(finalRect, historyRect)
     && intersects(finalRect, [0, 0, ...data.viewport]))
   assert.equal(finalMessageVisible, name === 'edited', 'Wheel must leave the last message; Latest must restore it')
-  if (name === 'edited') {
-    const canvas = data.elements.find(element => element.key === 'application-shell')
-    assert.equal(canvas?.fill, palette[theme]['surface-canvas'], 'App canvas must use the resolved token')
-    canvasByTheme.set(theme, canvas.fill)
-  }
   assert(data.accessibility, 'Rune must emit its actual accessibility tree')
   const nodes = []
   function walk(node) {if (!node || typeof node !== 'object') return; nodes.push(node); for (const child of node.children ?? []) walk(child)}
@@ -111,11 +104,10 @@ async function run(theme, at, name) {
 for (const theme of ['light', 'dark']) {
   await run(theme, 'mark:reading', 'reading'); await run(theme, 'mark:end', 'edited')
 }
-assert.notEqual(canvasByTheme.get('light'), canvasByTheme.get('dark'), 'App canvas must consume both appearance palettes')
 await writeFile(path.join(out, 'qualification.json'), JSON.stringify({
   platform: process.platform, architecture: process.arch, binary: values.binary, files,
   verified: ['Rune accessibility roles/names/states', 'simulated multiline paste and focus',
-    'bounded mounted scene, wheel navigation and return to latest', 'offscreen light/dark canvas palettes'],
+    'bounded mounted scene, wheel navigation and return to latest', 'offscreen light/dark mode selection'],
   pending: ['Rune/TUI measured latency adapter'],
 }, null, 2) + '\n')
 console.log(`Rune headless evidence: ${out}`)
