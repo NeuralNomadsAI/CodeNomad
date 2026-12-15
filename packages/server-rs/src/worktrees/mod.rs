@@ -12,8 +12,8 @@ mod proof;
 pub(crate) use inventory::{Physical, ScopeRoot, config_watch, emit_git_changed, scope_root};
 pub use proof::owns;
 pub(crate) use proof::{
-    OwnedProof, confirmed_non_git_root, is_inventory_warm, owns_checked, owns_proof,
-    owns_proof_registered_first_with_local,
+    OwnedProof, SessionListBatchError, confirmed_non_git_root, is_inventory_warm, owns_checked, owns_proof,
+    owns_proof_registered_first_with_local, verify_session_list_batch,
 };
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {

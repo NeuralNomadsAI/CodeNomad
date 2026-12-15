@@ -10,12 +10,35 @@ pub(crate) fn may_contain_image_uri(haystack: &[u8]) -> bool {
     if haystack.len() < NEEDLE.len() {
         return false;
     }
-    if haystack.windows(NEEDLE.len()).any(|w| w.eq_ignore_ascii_case(NEEDLE)) {
-        return true;
+    let mut pos = 4usize;
+    while pos + 5 < haystack.len() {
+        let Some(rel) = memchr::memchr(b':', &haystack[pos..haystack.len() - 5]) else {
+            break;
+        };
+        let colon = pos + rel;
+        if haystack[colon - 4..colon].eq_ignore_ascii_case(b"data")
+            && haystack[colon + 1..colon + 6].eq_ignore_ascii_case(b"image")
+        {
+            return true;
+        }
+        pos = colon + 1;
     }
     // Only return true for `\u`-escaped text if a JSON string literal actually begins with
     // ASCII case-insensitive `data:image`, avoiding false positives on ordinary Unicode text.
-    if !haystack.windows(2).any(|w| w == b"\\u") {
+    let mut esc_pos = 0usize;
+    let mut has_unicode_escape = false;
+    while esc_pos + 1 < haystack.len() {
+        let Some(rel) = memchr::memchr(b'\\', &haystack[esc_pos..haystack.len() - 1]) else {
+            break;
+        };
+        let slash = esc_pos + rel;
+        if haystack[slash + 1] == b'u' {
+            has_unicode_escape = true;
+            break;
+        }
+        esc_pos = slash + 1;
+    }
+    if !has_unicode_escape {
         return false;
     }
     let mut i = 0usize;
@@ -252,60 +275,63 @@ pub(crate) fn for_each_json_object_field_while<'a>(
     }
 }
 
+/// Advances past a JSON string starting at the opening `b'"'` at `start`, returning the exclusive
+/// end index right after the closing `b'"'`. Uses SIMD `memchr2` in 64 KiB chunks so cancellation
+/// via `current()` remains responsive on multi-MiB strings.
+fn skip_json_string(bytes: &[u8], start: usize, current: &impl Fn() -> bool) -> Option<usize> {
+    let mut i = start + 1;
+    let mut next_check = i.saturating_add(64 * 1024);
+    while i < bytes.len() {
+        if i >= next_check {
+            if !current() {
+                return None;
+            }
+            next_check = i.saturating_add(64 * 1024);
+        }
+        let end = bytes.len().min(next_check);
+        let Some(rel) = memchr::memchr2(b'"', b'\\', &bytes[i..end]) else {
+            i = end;
+            continue;
+        };
+        i += rel;
+        if bytes[i] == b'"' {
+            return Some(i + 1);
+        }
+        i += 2;
+    }
+    None
+}
+
 /// Advances past one complete JSON value starting at `start` (string, object, array, number,
 /// boolean, or null) and returns its exclusive end byte offset.
 fn skip_json_value(bytes: &[u8], start: usize, current: impl Fn() -> bool) -> Option<usize> {
     let first = *bytes.get(start)?;
     match first {
-        b'"' => {
-            let mut i = start + 1;
-            let mut escaped = false;
-            while i < bytes.len() {
-                if i % (64 * 1024) == 0 && !current() {
-                    return None;
-                }
-                let b = bytes[i];
-                if escaped {
-                    escaped = false;
-                } else if b == b'\\' {
-                    escaped = true;
-                } else if b == b'"' {
-                    return Some(i + 1);
-                }
-                i += 1;
-            }
-            None
-        }
+        b'"' => skip_json_string(bytes, start, &current),
         b'{' | b'[' => {
             let mut i = start + 1;
             let mut depth = 1usize;
-            let mut in_string = false;
-            let mut escaped = false;
+            let mut next_check = i.saturating_add(64 * 1024);
             while i < bytes.len() {
-                if i % (64 * 1024) == 0 && !current() {
-                    return None;
+                if i >= next_check {
+                    if !current() {
+                        return None;
+                    }
+                    next_check = i.saturating_add(64 * 1024);
                 }
-                let b = bytes[i];
-                if in_string {
-                    if escaped {
-                        escaped = false;
-                    } else if b == b'\\' {
-                        escaped = true;
-                    } else if b == b'"' {
-                        in_string = false;
+                match bytes[i] {
+                    b'"' => {
+                        i = skip_json_string(bytes, i, &current)?;
+                        continue;
                     }
-                } else {
-                    match b {
-                        b'"' => in_string = true,
-                        b'{' | b'[' => depth += 1,
-                        b'}' | b']' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                return Some(i + 1);
-                            }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
                 i += 1;
             }
@@ -375,33 +401,27 @@ pub(crate) fn try_each_json_array_item<'a>(
         }
         let start = i;
         let mut depth = 0usize;
-        let mut in_string = false;
-        let mut escaped = false;
+        let mut next_check = i.saturating_add(64 * 1024);
         while i < bytes.len() {
-            if i % (64 * 1024) == 0 && !current() {
-                return None;
+            if i >= next_check {
+                if !current() {
+                    return None;
+                }
+                next_check = i.saturating_add(64 * 1024);
             }
-            let b = bytes[i];
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if b == b'\\' {
-                    escaped = true;
-                } else if b == b'"' {
-                    in_string = false;
+            match bytes[i] {
+                b'"' => {
+                    i = skip_json_string(bytes, i, &current)?;
+                    continue;
                 }
-            } else {
-                match b {
-                    b'"' => in_string = true,
-                    b'{' | b'[' => depth += 1,
-                    b'}' | b']' if depth > 0 => depth -= 1,
-                    b',' | b']' if depth == 0 => break,
-                    _ => {}
-                }
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' if depth > 0 => depth -= 1,
+                b',' | b']' if depth == 0 => break,
+                _ => {}
             }
             i += 1;
         }
-        if i >= bytes.len() || in_string || depth != 0 {
+        if i >= bytes.len() || depth != 0 {
             return None;
         }
         let slice = raw[start..i].trim();

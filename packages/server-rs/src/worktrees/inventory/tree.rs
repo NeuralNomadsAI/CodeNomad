@@ -152,13 +152,35 @@ impl Tree {
     }
 
     pub(in crate::worktrees) fn owns_path(&self, dir: &Path) -> bool {
-        self.path == dir
-            && !self.nested_missing
-            && self.projected_link.is_none()
-            && self.identity.is_some()
-            && self.layout.live()
-            && self.link_live()
-            && crate::fs_util::directory_identity(dir).ok() == self.identity
+        self.owns_path_with_common(dir, None, false)
+    }
+
+    /// Reuses an already-verified common Git directory from the same blocking pass and avoids
+    /// repeating `canonicalize` / `directory_identity` on `self.layout.root` when `dir` was
+    /// already canonicalized and equals `self.layout.root`.
+    pub(in crate::worktrees) fn owns_path_with_common(
+        &self,
+        dir: &Path,
+        verified_common: Option<&Physical>,
+        dir_already_canonical: bool,
+    ) -> bool {
+        if self.path != dir || self.nested_missing || self.projected_link.is_some() || self.identity.is_none() {
+            return false;
+        }
+        let root_matches_dir = self.layout.root == dir;
+        let layout_ok = if verified_common.is_some_and(|common| self.layout.shares_verified_common(common)) {
+            self.layout.live_with_verified_common_inner(dir_already_canonical && root_matches_dir)
+        } else {
+            self.layout.live_common()
+                && self.layout.live_with_verified_common_inner(dir_already_canonical && root_matches_dir)
+        };
+        if !layout_ok || !self.link_live() {
+            return false;
+        }
+        if root_matches_dir && self.identity.as_deref() == Some(self.layout.root_id.as_str()) {
+            return true;
+        }
+        crate::fs_util::directory_identity(dir).ok() == self.identity
     }
 
     pub(crate) fn live_for(&self, opened: &Path) -> bool {
@@ -309,6 +331,20 @@ impl Catalogue {
         tree.owns_path(&path).then_some(tree)
     }
 
+    /// Classifies an already-canonicalized directory path against this catalogue, optionally
+    /// reusing an already-verified common Git directory from the same blocking pass.
+    pub(crate) fn classify_canonical_directory(
+        &self,
+        canonical_path: &Path,
+        verified_common: Option<&Physical>,
+    ) -> Result<Option<&Tree>, ()> {
+        let Some(&idx) = self.by_path.get(canonical_path) else {
+            return Ok(None);
+        };
+        let tree = &self.trees[idx];
+        if tree.owns_path_with_common(canonical_path, verified_common, true) { Ok(Some(tree)) } else { Err(()) }
+    }
+
     /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
     /// from a registered tree whose live physical/identity/Git-layout check failed (`Err(())`).
     pub(crate) fn classify_directory(&self, dir: &str) -> Result<Option<&Tree>, ()> {
@@ -325,11 +361,19 @@ impl Catalogue {
             }
             Err(_) => return Err(()),
         };
-        let Some(&idx) = self.by_path.get(&path) else {
-            return Ok(None);
-        };
-        let tree = &self.trees[idx];
-        if tree.owns_path(&path) { Ok(Some(tree)) } else { Err(()) }
+        self.classify_canonical_directory(&path, None)
+    }
+
+    pub(crate) fn root_layout(&self) -> Option<&Physical> {
+        self.get("root").ok().map(|root| &root.layout)
+    }
+
+    pub(crate) fn root_is_opened(&self, opened: &Path) -> bool {
+        self.root_layout().is_some_and(|layout| layout.root == opened)
+    }
+
+    pub(crate) fn root_common_live(&self) -> Option<&Physical> {
+        self.root_layout().filter(|layout| layout.live_common())
     }
 
     pub fn by_registered(&self, dir: &str) -> Option<&Tree> {

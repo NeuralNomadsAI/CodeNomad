@@ -187,15 +187,22 @@ fn settle_navigation(reader: &mut Reader, phase: &mut crate::Phase) {
 pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Option<HistoryEdge>) {
     if !page.rows.is_empty() || edge == Some(HistoryEdge::Oldest) {
         let visible = crate::chat::anchors::visible_rows(s);
-        let overlap = |row: &&crate::history::Row| {
-            paints_message(s, row) && page.rows.iter().any(|next| next.id == row.id)
-        };
         let anchor = match edge {
             Some(HistoryEdge::Oldest) => crate::chat::anchors::visible_slice(s, &page.rows)
                 .iter()
                 .find(|row| paints_message(s, row)),
-            Some(HistoryEdge::After) => visible.iter().rev().find(overlap),
-            Some(HistoryEdge::Before) => visible.iter().find(overlap),
+            Some(HistoryEdge::After | HistoryEdge::Before) => {
+                let page_ids: std::collections::HashSet<&str> =
+                    page.rows.iter().map(|next| next.id.as_str()).collect();
+                let overlap = |row: &&crate::history::Row| {
+                    paints_message(s, row) && page_ids.contains(row.id.as_str())
+                };
+                if edge == Some(HistoryEdge::After) {
+                    visible.iter().rev().find(overlap)
+                } else {
+                    visible.iter().find(overlap)
+                }
+            }
             None => None,
         };
         let bookmark = anchor.map(|anchor| Bookmark::Message {

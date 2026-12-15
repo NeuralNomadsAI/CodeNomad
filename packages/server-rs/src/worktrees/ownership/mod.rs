@@ -68,7 +68,19 @@ impl DirectoryProof {
     }
 
     pub(crate) fn live(&self, physical: &Path) -> bool {
-        self.live_at(physical, None, false)
+        self.live_at(physical, None, false, None)
+    }
+
+    pub(crate) fn live_with_canonical_root(&self, physical: &Path, canonical_root: Option<&Path>) -> bool {
+        self.live_at(physical, None, false, canonical_root)
+    }
+
+    pub(crate) fn is_root_only(&self, root: &Path) -> bool {
+        self.tree.is_none() && self.source.is_none() && self.root.as_ref().is_some_and(|(r, _)| r == root)
+    }
+
+    pub(crate) fn media_root(root: PathBuf, root_id: String) -> Self {
+        Self { tree: None, source: None, root: Some((root, root_id)), external: false, media: true, authority: None }
     }
 
     pub(crate) fn root_direct() -> Self {
@@ -80,10 +92,16 @@ impl DirectoryProof {
     }
 
     pub(crate) fn history_live(&self, workspace: &Path, physical: &Path) -> bool {
-        self.live_at(physical, Some(workspace), false)
+        self.live_at(physical, Some(workspace), false, None)
     }
 
-    fn live_at(&self, physical: &Path, history_root: Option<&Path>, receipt: bool) -> bool {
+    fn live_at(
+        &self,
+        physical: &Path,
+        history_root: Option<&Path>,
+        receipt: bool,
+        canonical_root: Option<&Path>,
+    ) -> bool {
         let no_nested_git = |path: &Path, root: &Path| {
             let absent = |path: &Path| {
                 std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
@@ -127,7 +145,8 @@ impl DirectoryProof {
                 }
                 None => {
                     self.root.as_ref().is_none_or(|(root, id)| {
-                        crate::fs_util::paths::canonicalize(root).ok().as_deref() == Some(root.as_path())
+                        (canonical_root == Some(root.as_path())
+                            || crate::fs_util::paths::canonicalize(root).ok().as_deref() == Some(root.as_path()))
                             && crate::fs_util::directory_identity(root).ok().as_deref() == Some(id.as_str())
                             && physical.starts_with(root)
                     }) && (self.media || history_root.is_none_or(|root| no_nested_git(physical, root)))
@@ -150,7 +169,7 @@ impl ReceiptLocation {
         resolve_directory(&self.directory).as_ref() == Some(&self.path)
             && existing_directory(&self.path) == Some(self.anchor.as_path())
             && same_file::Handle::from_path(&self.anchor).is_ok_and(|handle| handle == self.identity)
-            && self.proof.live_at(&self.path, self.proof.external.then_some(workspace.path.as_path()), true)
+            && self.proof.live_at(&self.path, self.proof.external.then_some(workspace.path.as_path()), true, None)
             && self
                 .inventory
                 .as_ref()
@@ -454,7 +473,7 @@ impl LoadedOwnership {
         self.inventory
             .as_ref()
             .and_then(|inventory| registered_proof(inventory, &path, external))
-            .is_some_and(|proof| proof.live_at(&path, None, true))
+            .is_some_and(|proof| proof.live_at(&path, None, true, None))
             && self.valid(app)
     }
 }

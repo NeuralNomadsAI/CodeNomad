@@ -198,11 +198,7 @@ impl Placement {
                 )
                 .await?
             });
-            if media
-                && (!current_fast(&displays)
-                    || !same_identity_async(workspace.path.clone(), workspace_physical.clone()).await
-                    || !current_fast(&displays))
-            {
+            if media && !current_fast(&displays) {
                 return Err(error(Status::GONE, "Media operation stale"));
             }
             // Reference: `ownsLocation(id, session.location)`, linked worktrees included.
@@ -226,16 +222,39 @@ impl Placement {
             }
             let scope = app.scope.clone();
             let ws_anchor = workspace.path.clone();
+            let ws_expected = workspace_physical.clone();
             let dir_owned = directory.to_owned();
-            let (path, anchor, physical) = tokio::task::spawn_blocking(move || -> Result<_, Error> {
+            let (path, anchor, physical, root_proof) = tokio::task::spawn_blocking(move || -> Result<_, Error> {
                 let unavailable = || error(Status::SERVICE_UNAVAILABLE, "History placement unavailable");
                 let forbidden = || error(Status::FORBIDDEN, "Session does not belong to workspace");
+                if media
+                    && !ws_expected.as_ref().is_none_or(|expected| {
+                        directory_identity(&ws_anchor).is_ok_and(|current| &current == expected)
+                    })
+                {
+                    return Err(error(Status::GONE, "Media operation stale"));
+                }
                 let (path, anchor) =
                     crate::worktrees::ownership::resolve_media_path_checked(&scope, Some(&ws_anchor), &dir_owned)
                         .map_err(|_| unavailable())?
                         .ok_or_else(forbidden)?;
-                let physical = directory_identity(&anchor).map_err(|_| unavailable())?;
-                Ok((path, anchor, physical))
+                let physical = if anchor == ws_anchor
+                    && let Some(expected) = ws_expected
+                {
+                    expected
+                } else {
+                    directory_identity(&anchor).map_err(|_| unavailable())?
+                };
+                // When the session resolves directly to the opened workspace root, construct the
+                // root `DirectoryProof` in this same blocking pass instead of spawning two more
+                // `media_directory` + `same_identity_async` round-trips.
+                let root_proof = if path == ws_anchor && path.starts_with(&scope) {
+                    let root_id = crate::fs_util::directory_identity(&ws_anchor).map_err(|_| unavailable())?;
+                    Some(crate::worktrees::ownership::DirectoryProof::media_root(ws_anchor, root_id))
+                } else {
+                    None
+                };
+                Ok((path, anchor, physical, root_proof))
             })
             .await
             .map_err(|_| unavailable())??;
@@ -248,17 +267,31 @@ impl Placement {
                     displays.push(display(&path));
                 }
             }
-            let proof =
-                crate::worktrees::ownership::media_directory(app, &workspace, &endpoint, &path, &anchor, strict_media)
-                    .await
-                    .map_err(|_| crate::opencode::upstream_error())?;
-            if media
-                && (!current_fast(&displays)
-                    || !same_identity_async(workspace.path.clone(), workspace_physical.clone()).await
-                    || !current_fast(&displays))
-            {
-                return Err(error(Status::GONE, "Media operation stale"));
-            }
+            let proof = if let Some(proof) = root_proof {
+                if media && !current_fast(&displays) {
+                    return Err(error(Status::GONE, "Media operation stale"));
+                }
+                Some(proof)
+            } else {
+                let proof = crate::worktrees::ownership::media_directory(
+                    app,
+                    &workspace,
+                    &endpoint,
+                    &path,
+                    &anchor,
+                    strict_media,
+                )
+                .await
+                .map_err(|_| crate::opencode::upstream_error())?;
+                if media
+                    && (!current_fast(&displays)
+                        || !same_identity_async(workspace.path.clone(), workspace_physical.clone()).await
+                        || !current_fast(&displays))
+                {
+                    return Err(error(Status::GONE, "Media operation stale"));
+                }
+                proof
+            };
             let checkout = proof.ok_or_else(forbidden)?;
             Ok(Self {
                 workspace,
@@ -356,6 +389,16 @@ impl Placement {
             LiveState::Conflict => return Err(changed()),
             LiveState::Unavailable => return Err(crate::opencode::upstream_error()),
         };
+        // For sessions anchored directly at the opened workspace root, `mid_state` already proved
+        // workspace identity, canonical path, anchor identity, and `self.checkout` liveness after
+        // `session.get` with no intervening async work, so repeating `media_directory` + `live_checked`
+        // only duplicates the exact same root `directory_identity` checks.
+        if self.path == self.workspace.path && self.checkout.is_root_only(&self.workspace.path) {
+            if !self.operation_current_fast(app, id) {
+                return Err(crate::opencode::upstream_error());
+            }
+            return Ok(newest);
+        }
         let current = crate::worktrees::ownership::media_directory(
             app,
             &self.workspace,
@@ -402,34 +445,34 @@ impl Placement {
             if !workspace_ok {
                 return Probe::Unavailable;
             }
-            if crate::worktrees::ownership::resolve_media_path(&scope, Some(&workspace_path), &raw_dir)
-                .map(|(p, _)| p)
-                .as_ref()
-                != Some(&path)
-            {
-                return Probe::Conflict;
-            }
-            let Ok(Some(cur_anchor)) = crate::worktrees::ownership::directory_anchor(&path) else {
+            let Some((resolved, cur_anchor)) =
+                crate::worktrees::ownership::resolve_media_path(&scope, Some(&workspace_path), &raw_dir)
+            else {
                 return Probe::Conflict;
             };
-            let anchor_ok = if cur_anchor == anchor.as_path() || cur_anchor.starts_with(&anchor) {
+            if resolved != path {
+                return Probe::Conflict;
+            }
+            let anchor_ok = if cur_anchor.as_path() == anchor.as_path() || cur_anchor.starts_with(&anchor) {
                 // Workspace root identity is checked via `workspace_ok` (and `physical` when
                 // `anchor == workspace_path`). A subfolder recreated in place under an intact
                 // workspace/checkout remains valid (TS `session-navigation.ts:64-87`,
                 // `session-media.ts:65-90`, `worktree-directory.ts:166-193`).
-                anchor != workspace_path || directory_identity(&anchor).is_ok_and(|current| current == physical)
+                anchor != workspace_path
+                    || workspace_physical.as_ref() == Some(&physical)
+                    || directory_identity(&anchor).is_ok_and(|current| current == physical)
             } else {
                 // TS `session-navigation.ts:64-87`, `session-media.ts:61-76`, and
                 // `worktree-directory.ts:166-193`: if only a session's subfolder disappears while
                 // its checkout stays intact, ownership resolves through the existing ancestor.
-                anchor.starts_with(cur_anchor)
+                anchor.starts_with(&cur_anchor)
                     && std::fs::symlink_metadata(&path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
             };
             if !anchor_ok {
                 return Probe::Conflict;
             }
-            let cur_anchor = cur_anchor.to_path_buf();
-            if checkout.live(&path) {
+            let canonical_root = (path == workspace_path).then_some(workspace_path.as_path());
+            if checkout.live_with_canonical_root(&path, canonical_root) {
                 Probe::Ok(cur_anchor)
             } else {
                 // A benign Git config edit (e.g. `user.name`) invalidates the cached config stamp

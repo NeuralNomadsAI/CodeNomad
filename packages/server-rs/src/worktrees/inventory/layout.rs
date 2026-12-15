@@ -222,6 +222,10 @@ impl Physical {
         [(&self.root, &self.root_id), (&self.admin, &self.admin_id), (&self.common, &self.common_id)]
     }
 
+    pub(super) fn shares_verified_common(&self, other: &Self) -> bool {
+        self.common == other.common && self.common_id == other.common_id && self.stamp[0] == other.stamp[0]
+    }
+
     pub(super) fn live_common(&self) -> bool {
         crate::fs_util::paths::canonicalize(&self.common).ok().as_deref() == Some(self.common.as_path())
             && fs_util::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)
@@ -231,8 +235,12 @@ impl Physical {
     }
 
     pub(super) fn live_with_verified_common(&self) -> bool {
+        self.live_with_verified_common_inner(false)
+    }
+
+    pub(super) fn live_with_verified_common_inner(&self, root_canonical_verified: bool) -> bool {
         let canonical = |path: &Path| crate::fs_util::paths::canonicalize(path).ok().as_deref() == Some(path);
-        canonical(&self.root)
+        (root_canonical_verified || canonical(&self.root))
             && canonical(&self.admin)
             && fs_util::directory_identity(&self.root).ok().as_ref() == Some(&self.root_id)
             && fs_util::directory_identity(&self.admin).ok().as_ref() == Some(&self.admin_id)

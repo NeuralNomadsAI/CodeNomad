@@ -273,3 +273,106 @@ fn projects_filtered_tool_image_using_native_part_index() {
         "expected native partIndex 3 in deferred media URI, got {uri}"
     );
 }
+
+#[test]
+fn fast_scan_and_small_item_buffer_reuse_preserve_stream_fidelity() {
+    use super::scan::{may_contain_image_uri, try_each_json_array_item};
+
+    assert!(may_contain_image_uri(b"data:image"));
+    assert!(may_contain_image_uri(b"prefix DATA:Image/png;base64,AAAA"));
+    assert!(may_contain_image_uri(br#"{"uri":"data\u003aimage/png;base64,AAAA"}"#));
+    assert!(!may_contain_image_uri(b"data:text/plain;base64,AAAA"));
+    assert!(!may_contain_image_uri(b"data:imag"));
+    let large_plain = format!(r#"{{"text":"{}"}}"#, "hello world ".repeat(8_000));
+    assert!(!may_contain_image_uri(large_plain.as_bytes()));
+
+    let large = format!("data:image/png;base64,{}", "B".repeat(40 * 1024));
+    let mut items = Vec::new();
+    for idx in 0..10 {
+        items.push(json!({
+            "id": format!("msg_small_{idx}"),
+            "type": "assistant",
+            "content": [{"type": "text", "text": format!("line {idx} \"quoted\" \\\\ café 🧪")}]
+        }));
+    }
+    items.push(json!({
+        "id": "msg_img",
+        "type": "assistant",
+        "content": [{"type": "tool", "state": {"content": [{"type": "file", "mime": "image/png", "uri": large}]}}]
+    }));
+    items.push(json!({
+        "id": "msg_tail",
+        "type": "user",
+        "content": [{"type": "text", "text": "trailing\\"}]
+    }));
+    let payload = json!({ "data": items, "cursor": {"previous": null, "next": null} });
+    let raw = serde_json::to_vec(&payload).unwrap();
+
+    for chunk_size in [1, 7, 64, raw.len()] {
+        let mut stream = MessageListStream::new("ws_1", "ses_1");
+        for chunk in raw.chunks(chunk_size) {
+            let mut pos = 0;
+            while let Some(pending) = stream.feed(chunk, &mut pos).unwrap() {
+                let (ws, ses) = stream.ids().unwrap();
+                let (out, undo) = project_item(ws, ses, pending.bytes);
+                stream.commit_item(out, undo, pending.delimiter).unwrap();
+            }
+        }
+        assert!(
+            !stream.needs_blocking_finish(),
+            "valid payload under 2 MiB must finish inline without blocking offload"
+        );
+        let (segments, total, backing, changed) = stream.finish().unwrap();
+        assert!(changed);
+        let mut flat = Vec::with_capacity(total);
+        let mut released = 0usize;
+        for (seg, release) in segments {
+            flat.extend_from_slice(&seg);
+            released += release;
+        }
+        assert_eq!(flat.len(), total);
+        assert_eq!(released, backing);
+        let parsed: Value = serde_json::from_slice(&flat).unwrap();
+        let data = parsed["data"].as_array().unwrap();
+        assert_eq!(data.len(), 12, "chunk_size={chunk_size}");
+        for idx in 0..10 {
+            assert_eq!(data[idx]["id"], format!("msg_small_{idx}"));
+            assert_eq!(data[idx]["content"][0]["text"], format!("line {idx} \"quoted\" \\\\ café 🧪"));
+        }
+        assert!(
+            data[10]["content"][0]["state"]["content"][0]["uri"]
+                .as_str()
+                .unwrap()
+                .starts_with("/api/workspaces/ws_1/session-media/ses_1/msg_img/0/0/")
+        );
+        assert_eq!(data[11]["content"][0]["text"], "trailing\\");
+    }
+
+    let mut invalid = raw.clone();
+    invalid.extend_from_slice(b" broken");
+    let mut bad_stream = MessageListStream::new("ws_1", "ses_1");
+    let mut pos = 0;
+    while let Some(pending) = bad_stream.feed(&invalid, &mut pos).unwrap() {
+        let (ws, ses) = bad_stream.ids().unwrap();
+        let (out, undo) = project_item(ws, ses, pending.bytes);
+        bad_stream.commit_item(out, undo, pending.delimiter).unwrap();
+    }
+    assert!(bad_stream.needs_blocking_finish(), "invalid tail with undo rollback must offload finish");
+
+    let arr = r#"[{"a":"x\\\"y\\"},{"b":[1,{"c":"z"}]}]"#;
+    let mut seen = Vec::new();
+    let ok = try_each_json_array_item(
+        arr,
+        16,
+        || true,
+        |_, item| {
+            seen.push(item.to_owned());
+            true
+        },
+    );
+    assert!(ok.is_some());
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0], r#"{"a":"x\\\"y\\"}"#);
+    assert_eq!(seen[1], r#"{"b":[1,{"c":"z"}]}"#);
+    assert!(try_each_json_array_item(arr, 16, || false, |_, _| true).is_none());
+}

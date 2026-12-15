@@ -51,6 +51,35 @@ fn detach_or_slice(body: Bytes, raw_range: std::ops::Range<usize>) -> Bytes {
     }
 }
 
+fn decode_short_json_str(tok: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let bytes = tok.as_bytes();
+    if bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"' {
+        let inner = &tok[1..tok.len() - 1];
+        if !inner.as_bytes().contains(&b'\\') {
+            return Some(std::borrow::Cow::Borrowed(inner));
+        }
+        return serde_json::from_str::<String>(tok).ok().map(std::borrow::Cow::Owned);
+    }
+    None
+}
+
+fn valid_window_message_type(kind: &str) -> bool {
+    matches!(
+        kind,
+        "user"
+            | "assistant"
+            | "system"
+            | "synthetic"
+            | "skill"
+            | "shell"
+            | "compaction"
+            | "idle"
+            | "agent-switched"
+            | "model-switched"
+            | "location-switched"
+    )
+}
+
 /// Validates and optionally defers a `window` RPC output in-place inside `body: Vec<u8>` without
 /// building a `serde_json::Value` tree over `messages[*]` tool payloads or allocating a second
 /// 24 MiB copy, so valid windows with millions of numeric samples never amplify memory or trip a
@@ -131,7 +160,6 @@ fn process_window_payload(
             let (ws_enc, ses_enc) =
                 if can_defer { (media::encode(id), media::encode(session)) } else { (String::new(), String::new()) };
             let raw_base = raw_str.as_ptr() as usize;
-            let mut check_messages: Vec<Value> = Vec::new();
             let mut patches: Vec<(usize, usize, String)> = Vec::new();
             if media_stream::try_each_json_array_item(messages_str, 201, current, |index, msg_str| {
                 if index >= 200 {
@@ -155,11 +183,19 @@ fn process_window_payload(
                 if id_tok.len() > 2048 || type_tok.len() > 128 {
                     return false;
                 }
-                let (Ok(id_val), Ok(type_val)) =
-                    (serde_json::from_str::<Value>(id_tok), serde_json::from_str::<Value>(type_tok))
-                else {
+                let Some(id_str) = decode_short_json_str(id_tok) else {
                     return false;
                 };
+                let id_utf16 = if id_str.is_ascii() { id_str.len() } else { id_str.encode_utf16().count() };
+                if !(1..=256).contains(&id_utf16) {
+                    return false;
+                }
+                let Some(type_str) = decode_short_json_str(type_tok) else {
+                    return false;
+                };
+                if !valid_window_message_type(type_str.as_ref()) {
+                    return false;
+                }
                 let mut created_tok = None;
                 if media_stream::for_each_json_object_field_while(time_tok, current, |k, v| {
                     if k == "created" {
@@ -173,11 +209,11 @@ fn process_window_payload(
                 let Some(created_tok) = created_tok.filter(|t| t.len() <= 64) else {
                     return false;
                 };
-                let Ok(created_val) = serde_json::from_str::<Value>(created_tok) else {
+                if serde_json::from_str::<serde_json::Number>(created_tok).is_err() {
                     return false;
-                };
+                }
                 if reference
-                    && type_val.as_str() == Some("user")
+                    && type_str.as_ref() == "user"
                     && let Some(files_tok) = files_tok
                     && !media_stream::valid_reference_files(files_tok, user_files::FILE_COUNT)
                 {
@@ -185,8 +221,7 @@ fn process_window_payload(
                     // (matching TS `session-navigation.ts:86-91` so `blocked/conflict` takes priority).
                     refs_valid = false;
                 }
-                check_messages.push(json!({"id": id_val, "type": type_val, "time": {"created": created_val}}));
-                if can_defer && type_val.as_str() == Some("assistant") && msg_str.len() <= media::MESSAGE_LIMIT {
+                if can_defer && type_str.as_ref() == "assistant" && msg_str.len() <= media::MESSAGE_LIMIT {
                     let msg_offset = msg_str.as_ptr() as usize - raw_base;
                     if let Some(item_patches) = media_stream::collect_item_patches(&ws_enc, &ses_enc, msg_str) {
                         for (start, end, replacement) in item_patches {
@@ -200,7 +235,9 @@ fn process_window_payload(
             {
                 return Err(blocked("unavailable"));
             }
-            envelope_map.insert("messages".into(), Value::Array(check_messages));
+            // Individual message items were already validated above against the pinned
+            // `window-output.json` item rules; validate the outer envelope via the pinned schema.
+            envelope_map.insert("messages".into(), Value::Array(Vec::new()));
             if !crate::sessions::contracts::valid(
                 crate::sessions::contracts::get("window", true),
                 &Value::Object(envelope_map),
@@ -590,4 +627,70 @@ fn outline_tools_keep_the_page_node_bound_even_with_short_names() {
     };
     assert!(accepts(1));
     assert!(!accepts(400));
+}
+
+#[test]
+fn window_payload_direct_message_validation_matches_contract() {
+    let valid_types = [
+        "user",
+        "assistant",
+        "system",
+        "synthetic",
+        "skill",
+        "shell",
+        "compaction",
+        "idle",
+        "agent-switched",
+        "model-switched",
+        "location-switched",
+    ];
+    let accepts = |messages: Vec<Value>| {
+        let output = json!({
+            "status": "window",
+            "messages": messages,
+            "older": null,
+            "newer": null,
+            "partial": false,
+            "hasOlder": false,
+            "hasNewer": false
+        });
+        let body = serde_json::to_vec(&json!({ "output": output })).unwrap();
+        process_history_payload(Status::OK, body, "window", "w", "s", false, false, || true)
+            .is_ok_and(|(bytes, _)| serde_json::from_slice::<Value>(&bytes).unwrap() == output)
+    };
+
+    let all_types: Vec<Value> = valid_types
+        .iter()
+        .enumerate()
+        .map(|(idx, kind)| json!({"id": format!("msg_{idx}"), "type": kind, "time": {"created": idx + 1}}))
+        .collect();
+    assert!(accepts(all_types));
+
+    // UTF-16 length boundary: 128 surrogate pairs = 256 UTF-16 units (max); 129 = 258 (rejected).
+    assert!(accepts(vec![json!({"id": "🧪".repeat(128), "type": "user", "time": {"created": 1}})]));
+    assert!(!accepts(vec![json!({"id": "🧪".repeat(129), "type": "user", "time": {"created": 1}})]));
+    assert!(!accepts(vec![json!({"id": "", "type": "user", "time": {"created": 1}})]));
+    assert!(!accepts(vec![json!({"id": "m1", "type": "unknown", "time": {"created": 1}})]));
+    assert!(!accepts(vec![json!({"id": "m1", "type": "user", "time": {}})]));
+    assert!(!accepts(vec![json!({"id": "m1", "type": "user", "time": {"created": "1"}})]));
+    assert!(!accepts(vec![json!(null)]));
+
+    let too_many: Vec<Value> =
+        (0..201).map(|idx| json!({"id": format!("m_{idx}"), "type": "user", "time": {"created": idx}})).collect();
+    assert!(!accepts(too_many));
+
+    // Outer envelope schema remains enforced even with empty messages.
+    let bad_envelope = serde_json::to_vec(&json!({
+        "output": {
+            "status": "invalid",
+            "messages": [],
+            "older": null,
+            "newer": null,
+            "partial": false,
+            "hasOlder": false,
+            "hasNewer": false
+        }
+    }))
+    .unwrap();
+    assert!(process_history_payload(Status::OK, bad_envelope, "window", "w", "s", false, false, || true).is_err());
 }

@@ -205,16 +205,47 @@ pub(super) struct SessionListAuth {
     pub explicit: bool,
 }
 
+struct ContinuationEntries {
+    next_seq: u64,
+    by_handle: std::collections::HashMap<String, (u64, SessionListContinuation)>,
+    order: VecDeque<(u64, String)>,
+}
+
+impl ContinuationEntries {
+    fn new() -> Self {
+        Self { next_seq: 0, by_handle: std::collections::HashMap::new(), order: VecDeque::new() }
+    }
+
+    fn compact_if_bloated(&mut self) {
+        if self.order.len() <= MAX_CONTINUATION_HANDLES * 2 {
+            return;
+        }
+        let mut live: Vec<(u64, String)> =
+            self.by_handle.iter().map(|(handle, (seq, _))| (*seq, handle.clone())).collect();
+        live.sort_unstable_by_key(|(seq, _)| *seq);
+        self.order = live.into();
+    }
+
+    fn evict_oldest(&mut self) {
+        while let Some((seq, handle)) = self.order.pop_front() {
+            if self.by_handle.get(&handle).is_some_and(|(cur, _)| *cur == seq) {
+                self.by_handle.remove(&handle);
+                break;
+            }
+        }
+    }
+}
+
 struct SessionListContinuationStore {
     key: Option<[u8; 32]>,
-    entries: Mutex<VecDeque<(String, SessionListContinuation)>>,
+    entries: Mutex<ContinuationEntries>,
 }
 
 impl SessionListContinuationStore {
     fn new() -> Self {
         let mut key = [0u8; 32];
         let key = getrandom::fill(&mut key).ok().map(|()| key);
-        Self { key, entries: Mutex::new(VecDeque::new()) }
+        Self { key, entries: Mutex::new(ContinuationEntries::new()) }
     }
 
     fn issue(&self, entry: SessionListContinuation) -> Option<String> {
@@ -238,24 +269,33 @@ impl SessionListContinuationStore {
             let _ = write!(&mut handle, "{b:02x}");
         }
         let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = guard.iter().position(|(k, _)| k == &handle) {
-            guard.remove(pos);
+        if !guard.by_handle.contains_key(&handle) && guard.by_handle.len() >= MAX_CONTINUATION_HANDLES {
+            guard.evict_oldest();
         }
-        if guard.len() >= MAX_CONTINUATION_HANDLES {
-            guard.pop_front();
-        }
-        guard.push_back((handle.clone(), entry));
+        guard.next_seq = guard.next_seq.wrapping_add(1);
+        let seq = guard.next_seq;
+        guard.by_handle.insert(handle.clone(), (seq, entry));
+        guard.order.push_back((seq, handle.clone()));
+        guard.compact_if_bloated();
         Some(handle)
     }
 
     fn read(&self, handle: &str, workspace_id: Uuid) -> Option<SessionListContinuation> {
         let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let pos = guard.iter().position(|(k, _)| k == handle)?;
-        if guard[pos].1.workspace_id != workspace_id {
-            return None;
+        let entry = {
+            let (_, entry) = guard.by_handle.get(handle)?;
+            if entry.workspace_id != workspace_id {
+                return None;
+            }
+            entry.clone()
+        };
+        guard.next_seq = guard.next_seq.wrapping_add(1);
+        let seq = guard.next_seq;
+        if let Some((slot_seq, _)) = guard.by_handle.get_mut(handle) {
+            *slot_seq = seq;
         }
-        let (key, entry) = guard.remove(pos)?;
-        guard.push_back((key, entry.clone()));
+        guard.order.push_back((seq, handle.to_owned()));
+        guard.compact_if_bloated();
         Some(entry)
     }
 }
@@ -803,3 +843,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
 #[cfg(test)]
 #[path = "session_list_tests.rs"]
 mod session_list_tests;
+
+#[cfg(test)]
+#[path = "session_list_batch_tests.rs"]
+mod session_list_batch_tests;

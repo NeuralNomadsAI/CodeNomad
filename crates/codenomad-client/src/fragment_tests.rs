@@ -661,3 +661,58 @@ fn review_fragments_equal_pending_input_keeps_streaming_deltas() {
     tool_event(&mut page, delta, json!({"id":"t","delta":"\"a.rs\"}"}));
     assert_eq!(only_tool(&page[0]).input, r#"{"filePath":"a.rs"}"#);
 }
+
+#[test]
+fn merge_page_needed_and_indexed_merge_preserve_live_rows_without_duplicates() {
+    let completed = history::decode_message(&json!({
+        "id": "m_done",
+        "type": "assistant",
+        "time": {"created": 1, "completed": 2},
+        "content": [{"type": "text", "text": "finished"}]
+    }))
+    .unwrap();
+    let user_row = history::decode_message(&json!({
+        "id": "m_user",
+        "type": "user",
+        "time": {"created": 1},
+        "content": [{"type": "text", "text": "hello"}]
+    }))
+    .unwrap();
+    let other_row = history::decode_message(&json!({
+        "id": "m_other",
+        "type": "assistant",
+        "time": {"created": 3},
+        "content": [{"type": "text", "text": "other"}]
+    }))
+    .unwrap();
+
+    let completed_arc: history::Row = completed.into();
+    let user_arc: history::Row = user_row.into();
+    let other_arc: history::Row = other_row.into();
+
+    // Empty live, completed-only, user-only, or disjoint rows never require cloning for merge.
+    assert!(!content::merge_page_needed(&[], &[completed_arc.clone()]));
+    assert!(!content::merge_page_needed(
+        &[completed_arc.clone(), user_arc.clone()],
+        &[completed_arc.clone(), user_arc.clone()]
+    ));
+    assert!(!content::merge_page_needed(
+        &[other_arc.clone()],
+        &[completed_arc.clone()]
+    ));
+
+    // Overlapping incomplete assistant row triggers merge and preserves live streaming text.
+    let live_streaming: history::Row =
+        row(json!([{"type": "text", "text": "live progress"}])).into();
+    let stale_page_row: history::Row = row(json!([{"type": "text", "text": "live "}])).into();
+    let live = vec![completed_arc.clone(), live_streaming];
+    let mut page = vec![user_arc.clone(), stale_page_row, completed_arc.clone()];
+    assert!(content::merge_page_needed(&live, &page));
+    content::merge_page(&live, &mut page).unwrap();
+    assert_eq!(page.len(), 3);
+    assert_eq!(page[0].id, "m_user");
+    assert_eq!(page[1].id, "assistant");
+    assert_eq!(page[1].body, "live progress");
+    assert_eq!(page[2].id, "m_done");
+    assert_eq!(page[2].body, "finished");
+}

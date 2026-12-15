@@ -499,3 +499,34 @@ fn network_path_guard_admits_same_unc_share_and_rejects_foreign_targets() {
     assert_eq!(resolve_media_path_checked(Path::new(""), Some(local), r"\\Truenas02\2026\project"), Ok(None));
     assert_eq!(resolve_media_path_checked(Path::new(""), Some(unc), r"\\attacker\share\probe"), Ok(None));
 }
+
+#[test]
+fn resolve_media_path_checked_defers_canonicalize_without_changing_nested_dotdot_or_missing_tail() {
+    let base = crate::shared::test_dir("media-deferred-canon");
+    let scope = dunce::canonicalize(&base).unwrap();
+    let nested = scope.join("a").join("b").join("c");
+    let sibling = scope.join("a").join("d");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&sibling).unwrap();
+
+    assert_eq!(
+        resolve_media_path_checked(&scope, Some(&scope), &nested.to_string_lossy()),
+        Ok(Some((nested.clone(), nested.clone())))
+    );
+    let via_dotdot = nested.join("..").join("..").join("d");
+    assert_eq!(
+        resolve_media_path_checked(&scope, Some(&scope), &via_dotdot.to_string_lossy()),
+        Ok(Some((sibling.clone(), sibling.clone())))
+    );
+    let missing_tail = nested.join("future").join("leaf");
+    assert_eq!(
+        resolve_media_path_checked(&scope, Some(&scope), &missing_tail.to_string_lossy()),
+        Ok(Some((missing_tail, nested.clone())))
+    );
+    let missing_then_dotdot = nested.join("missing").join("..").join("..").join("..").join("d");
+    assert_eq!(
+        resolve_media_path_checked(&scope, Some(&scope), &missing_then_dotdot.to_string_lossy()),
+        Ok(Some((sibling.clone(), sibling)))
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
