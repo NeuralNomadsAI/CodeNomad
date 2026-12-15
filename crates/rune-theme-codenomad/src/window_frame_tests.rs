@@ -386,7 +386,6 @@ fn persistent_dialog_and_waiting_modal_enforce_distinct_close_contracts() {
                     layout::mount_dialog(
                         layout::waiting_dialog("saving-drain", "Saving settings")
                             .open(true)
-                            .fit()
                             .child(col().full_width().pad(Space::Md).child(text("Working..."))),
                         &mut layers,
                     );

@@ -838,20 +838,15 @@ fn retry_visibility_close(s: &mut State) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn acknowledge_save_warning(s: &mut State) {
-    close_panel(&mut s.settings.web, &mut s.settings.shared.borrow_mut());
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn acknowledge_save_warning(s: &mut State) {
     let panel = &mut s.settings.web;
-    panel.save_warning = false;
-    panel.closing_drain = None;
     let mut prefs = s.settings.shared.borrow_mut();
-    prefs.memory.acknowledge_write_failure();
-    panel.config_files.acknowledge_unconfirmed_write();
-    prefs.acknowledge_sidecar_writes();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        prefs.memory.acknowledge_write_failure();
+        panel.config_files.acknowledge_unconfirmed_write();
+        prefs.acknowledge_sidecar_writes();
+    }
     close_panel(panel, &mut prefs);
 }
 
@@ -1509,7 +1504,7 @@ pub(super) fn view(
         )
         .click_outside(false);
         layout::mount_dialog(
-            waiting.open(true).fit().child(
+            waiting.open(true).child(
                 col().full_width().pad(Space::Md).child(
                     rune_theme_codenomad::loading::status(t("rune.loading"))
                         .key("settings-closing-drain-status"),
@@ -1559,7 +1554,6 @@ pub(super) fn view(
                 acknowledge_save_warning,
             )
             .open(true)
-            .fit()
             .click_outside(false)
             .child(
                 col()

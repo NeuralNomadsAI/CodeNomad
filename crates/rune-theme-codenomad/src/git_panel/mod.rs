@@ -41,14 +41,7 @@ use crate::{
 };
 use rune::{El, col};
 
-#[rustfmt::skip]
-pub static UNDO_2: rune::Icon = rune::Icon {
-    name: "lucide-undo-2",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></g>"#,
-};
-
-pub fn selector_width(panel: f32) -> f32 {
+pub(crate) fn selector_width(panel: f32) -> f32 {
     crate::primitives::panel_inner_width(panel)
 }
 
@@ -70,16 +63,8 @@ pub fn conversation_column() -> El {
     col().remaining().shrink()
 }
 
-pub fn clipped(value: impl Into<String>, role: TextRole) -> El {
+pub(crate) fn clipped(value: impl Into<String>, role: TextRole) -> El {
     crate::primitives::clipped(value, role)
-}
-
-pub fn clipped_path(path: impl Into<String>) -> El {
-    crate::primitives::clipped_path(path)
-}
-
-pub fn header() -> El {
-    col().full_width().pad(Space::Md).separate(Space::Sm)
 }
 
 pub fn context() -> El {
@@ -115,10 +100,4 @@ pub fn section(last: bool) -> El {
             .border_sides([0.0, 0.0, border, 0.0], t.color("border-divider"))
             .border_layout()
     }
-}
-
-pub fn bordered_control(el: El) -> El {
-    let t = tokens(dark());
-    let border = t.metric("gitContext", "borderBottomWidth").px();
-    el.border(border, t.color("border-base")).border_layout()
 }

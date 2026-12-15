@@ -787,12 +787,14 @@ mod tests {
                     layout::thin_scroll_bar(history(bounds).child(rune::text("Message")));
                 let conversation = timeline::conversation(bounds)
                     .child(timeline::transcript_lane_with_controls(viewport, None));
-                let editor = layout::composer_field(
+                let editor = layout::composer_field_with_status(
                     layout::composer_input(&rune::TextEdit::new("Draft"), ""),
                     bounds,
                     false,
                     |_, _| {},
                     None,
+                    None,
+                    false,
                     None,
                 )
                 .key("composer");

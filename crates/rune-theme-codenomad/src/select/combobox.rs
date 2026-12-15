@@ -12,7 +12,7 @@ use super::{FieldTriggerChrome, field_trigger_el, overlay::select_kit};
 use crate::{TextRole, layout, tokens};
 use rune::{El, Tx};
 use rune_kit::{
-    ComboboxOption, ComboboxState, Kit, Placement, headless::resolve_combobox_trigger_label,
+    ComboboxOption, ComboboxState, Placement, headless::resolve_combobox_trigger_label,
 };
 
 /// CodeNomad searchable combobox wrapping `rune_kit::Combobox` with the shared rotating-chevron
@@ -27,7 +27,6 @@ pub struct Combobox<S> {
     options: Vec<ComboboxOption>,
     open: bool,
     disabled: bool,
-    width: f32,
     fill: bool,
 }
 
@@ -54,7 +53,6 @@ pub fn combobox<S: 'static>(
         options: options.to_vec(),
         open: state.is_open(),
         disabled: false,
-        width: 280.0,
         fill: false,
     }
 }
@@ -101,35 +99,14 @@ impl<S: 'static> Combobox<S> {
         self
     }
 
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
-        self.inner = self.inner.width(width);
-        self
-    }
-
     pub fn fill(mut self) -> Self {
         self.fill = true;
         self.inner = self.inner.fill();
         self
     }
 
-    pub fn menu_width(mut self, width: f32) -> Self {
-        self.inner = self.inner.menu_width(width);
-        self
-    }
-
     pub fn match_trigger_width(mut self) -> Self {
         self.inner = self.inner.match_trigger_width();
-        self
-    }
-
-    pub fn menu_min_width(mut self, width: f32) -> Self {
-        self.inner = self.inner.menu_min_width(width);
-        self
-    }
-
-    pub fn max_height(mut self, height: f32) -> Self {
-        self.inner = self.inner.max_height(height);
         self
     }
 
@@ -179,14 +156,7 @@ impl<S: 'static> Combobox<S> {
 
     /// Builds the combobox using the active theme mode from [`layout::dark`].
     pub fn build_in(self, layer: &mut Vec<El>) -> El {
-        self.build_for(layout::dark(), layer)
-    }
-
-    pub fn build(self, kit: &Kit, layer: &mut Vec<El>) -> El {
-        self.build_for(kit.dark, layer)
-    }
-
-    fn build_for(self, dark: bool, layer: &mut Vec<El>) -> El {
+        let dark = layout::dark();
         let t = tokens(dark);
         let sk = select_kit(dark);
         let open = self.open && !self.disabled;
@@ -204,7 +174,7 @@ impl<S: 'static> Combobox<S> {
             current: resolved_current,
             controls: Some(format!("{}-content", self.key)),
             leading: None,
-            width: self.width,
+            width: 280.0,
             height: 28.0,
             fill: self.fill,
             grow: None,

@@ -75,7 +75,7 @@ impl StatusDot {
         })
     }
 
-    pub fn color(color: Color) -> Self {
+    pub(crate) fn color(color: Color) -> Self {
         Self::new(DotTone::Color(color))
     }
 

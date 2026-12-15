@@ -228,7 +228,7 @@ pub fn save<S: 'static>(
         .build_for(dark)
 }
 
-pub fn confirmation<S: 'static>(
+pub(crate) fn confirmation<S: 'static>(
     dark: bool,
     message: &str,
     cancel: &str,
@@ -247,7 +247,7 @@ pub fn confirmation<S: 'static>(
 }
 
 /// Destructive [`confirmation`] whose confirm action uses the shared Danger button variant.
-pub fn confirmation_danger<S: 'static>(
+pub(crate) fn confirmation_danger<S: 'static>(
     dark: bool,
     message: &str,
     cancel: &str,
@@ -265,39 +265,9 @@ pub fn confirmation_danger<S: 'static>(
     )
 }
 
-/// Destructive confirmation dialog resolved against the active theme palette.
-pub fn confirm_danger<S: 'static>(
-    message: &str,
-    cancel: &str,
-    confirm: &str,
-    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
-) -> El {
-    confirmation_danger(crate::layout::dark(), message, cancel, confirm, decide)
-}
-
-/// [`confirmation`] with `extra` rows (an error line, an option) between the message and the
-/// buttons.
-pub fn confirmation_with<S: 'static>(
-    dark: bool,
-    message: &str,
-    extra: Vec<El>,
-    cancel: &str,
-    confirm: &str,
-    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
-) -> El {
-    confirmation_with_variant(
-        dark,
-        message,
-        extra,
-        cancel,
-        confirm,
-        ButtonVariant::Primary,
-        decide,
-    )
-}
-
-/// Destructive [`confirmation_with`] whose confirm action uses the shared Danger button variant.
-pub fn confirmation_with_danger<S: 'static>(
+/// Destructive [`confirmation`] with `extra` rows (an error line, an option) between the message
+/// and the buttons.
+pub(crate) fn confirmation_with_danger<S: 'static>(
     dark: bool,
     message: &str,
     extra: Vec<El>,
@@ -428,7 +398,7 @@ mod editor_behavior_tests {
                 ));
                 let mut layers = Vec::new();
                 if s.dialog {
-                    layers.push(confirm_danger(
+                    layers.push(crate::layout::confirmation_danger(
                         "Discard unsaved changes?",
                         "Cancel",
                         "Discard",
@@ -510,7 +480,7 @@ mod editor_behavior_tests {
         rt.ime(rune::edit::Ime::Preedit(String::new(), None, Vec::new()));
         rt.frame(0.0);
 
-        // confirm_danger exposes an alert-dialog and resolves Confirm activation.
+        // layout::confirmation_danger exposes an alert-dialog and resolves Confirm activation.
         rt.update(|s, _| s.dialog = true);
         rt.frame(0.02);
         let dialog_tree = rt.accessibility_json();
@@ -519,7 +489,7 @@ mod editor_behavior_tests {
                 node.get("role").and_then(Value::as_str) == Some("alert-dialog")
             })
             .is_some(),
-            "confirm_danger must expose an alert-dialog"
+            "layout::confirmation_danger must expose an alert-dialog"
         );
         let (cx, cy) = rt.find("file-decision-confirm").expect("confirm button");
         rt.pointer_down(cx, cy);

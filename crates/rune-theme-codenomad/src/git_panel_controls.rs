@@ -1,6 +1,6 @@
 use crate::{
     Space, TextRole,
-    button::{Button as ThemeButton, ControlSize},
+    button::Button as ThemeButton,
     icon_button::{ButtonIntent, IconButton as ThemeIconButton},
     kit,
     layout::{self, Layout, dark},
@@ -53,53 +53,7 @@ pub fn icon_button<S: 'static>(
         .build()
 }
 
-pub fn icon_button_mirrored<S: 'static>(
-    glyph: &'static Glyph,
-    name: impl Into<String>,
-    disabled: bool,
-    active: Option<bool>,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
-        .profile(crate::icon_button::IconButtonProfile::Toolbar)
-        .mirror_in_rtl(true)
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build()
-}
-
-pub fn danger_icon_button<S: 'static>(
-    glyph: &'static Glyph,
-    name: impl Into<String>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    ThemeIconButton::danger(glyph, name)
-        .profile(crate::icon_button::IconButtonProfile::Toolbar)
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build()
-}
-
-/// Compact bordered toolbar button resting on the canvas surface.
-pub fn toolbar_button<S: 'static>(
-    label: impl Into<String>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    crate::button::toolbar_button(label, disabled, press)
-}
-
-/// Compact bordered tertiary button for status bars (`Mini` tier, outline surface).
-pub fn tertiary_button<S: 'static>(
-    label: impl Into<String>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    crate::button::tertiary_button(label, disabled, press)
-}
-
-pub fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
+pub(crate) fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
     let t = crate::tokens(dark());
     let small = t.text(crate::TextRole::Small);
     let ltr = rune::text::RichLayoutOptions::new().direction(rune::Direction::Ltr);
@@ -124,15 +78,6 @@ pub fn compact_file_actions(width: f32, label: &str, counts: Option<(u64, u64)>)
         .metric("fileRowActions", "overflowSlop")
         .px();
     !width.is_finite() || file_row_budget(label, counts) > width + slop
-}
-
-pub fn modes<S: 'static>(
-    labels: &[&str],
-    title: &str,
-    selected: Option<usize>,
-    select: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
-) -> El {
-    crate::segmented::kit_fill(title, labels, selected, false, select)
 }
 
 pub fn fit_modes<S: 'static>(
@@ -585,49 +530,6 @@ pub fn session_worktree_bar<S: 'static>(
     }
 
     Some(trigger)
-}
-
-pub fn file<S: 'static>(
-    path: String,
-    kind: String,
-    counts: Option<(u64, u64)>,
-    help: String,
-    disabled: bool,
-    selected: bool,
-    click: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let label = counts.map_or_else(
-        || format!("{kind} {path}"),
-        |(a, d)| format!("{kind} {path} +{a} −{d}"),
-    );
-    ThemeButton::ghost(label)
-        .muted(true)
-        .control_size(ControlSize::Small)
-        .help(help)
-        .disabled(disabled)
-        .on_press_tx(click)
-        .label_with(move |font, ink| {
-            row()
-                .full_width()
-                .items_center()
-                .separate(Space::Sm)
-                .child(text(kind).font(font).color(ink))
-                .child(
-                    text(path)
-                        .font(font)
-                        .color(ink)
-                        .truncate()
-                        .remaining()
-                        .shrink()
-                        .literal_direction(),
-                )
-                .child(counts.map_or_else(rune::el, |(plus, minus)| super::changes(plus, minus)))
-        })
-        .build()
-        .remaining()
-        .shrink()
-        .role("option")
-        .checked(selected)
 }
 
 pub fn with_file_drop<S: 'static>(

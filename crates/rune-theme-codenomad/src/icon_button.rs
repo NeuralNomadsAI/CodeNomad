@@ -152,7 +152,7 @@ pub enum IconButtonProfile {
 impl IconButtonProfile {
     /// Resolves `(width, height, icon_size, radius)` for this profile under `dark` and current
     /// touch-control state.
-    pub fn metrics(self, dark: bool) -> (f32, f32, f32, f32) {
+    pub(crate) fn metrics(self, dark: bool) -> (f32, f32, f32, f32) {
         let t = tokens(dark);
         match self {
             Self::RowInline => (20.0, 20.0, 12.0, 0.0),
@@ -387,19 +387,19 @@ impl<S: 'static> IconButton<S> {
         })
     }
 
-    pub fn size(mut self, side: f32) -> Self {
+    pub(crate) fn size(mut self, side: f32) -> Self {
         self.dimensions = Some((side, side));
         self.control_size = None;
         self
     }
 
-    pub fn dimensions(mut self, width: f32, height: f32) -> Self {
+    pub(crate) fn dimensions(mut self, width: f32, height: f32) -> Self {
         self.dimensions = Some((width, height));
         self.control_size = None;
         self
     }
 
-    pub fn icon_size(mut self, size: f32) -> Self {
+    pub(crate) fn icon_size(mut self, size: f32) -> Self {
         self.icon_size = Some(size);
         self
     }
@@ -409,7 +409,7 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub fn radius(mut self, radius: f32) -> Self {
+    pub(crate) fn radius(mut self, radius: f32) -> Self {
         self.radius = Some(radius);
         self
     }
@@ -447,7 +447,7 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub fn disabled_opacity(mut self, opacity: f32) -> Self {
+    pub(crate) fn disabled_opacity(mut self, opacity: f32) -> Self {
         self.disabled_opacity = opacity;
         self
     }
@@ -483,12 +483,12 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub fn focus_ring_role(mut self, role: &'static str) -> Self {
+    pub(crate) fn focus_ring_role(mut self, role: &'static str) -> Self {
         self.custom_focus_ring = Some(role);
         self
     }
 
-    pub fn no_focus_ring(mut self) -> Self {
+    pub(crate) fn no_focus_ring(mut self) -> Self {
         self.no_focus_ring = true;
         self
     }

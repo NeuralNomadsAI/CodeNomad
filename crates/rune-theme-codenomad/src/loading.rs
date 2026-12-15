@@ -49,7 +49,7 @@ impl LoadingIndicator {
         self
     }
 
-    pub fn color(mut self, color: Color) -> Self {
+    pub(crate) fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }

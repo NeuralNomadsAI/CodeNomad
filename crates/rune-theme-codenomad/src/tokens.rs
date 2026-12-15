@@ -26,7 +26,7 @@ pub enum Space {
     Xl,
 }
 #[derive(Clone, Copy)]
-pub enum Length {
+pub(crate) enum Length {
     Chrome,
     PanelHeader,
     ControlSmall,
@@ -38,7 +38,6 @@ pub enum Length {
     IconButton,
     Icon,
     ButtonPadX,
-    ButtonPadY,
     ChipRadius,
 }
 #[derive(Clone, Copy)]
@@ -56,7 +55,7 @@ pub enum TextRole {
     MonoSmall,
 }
 #[derive(Clone, Copy)]
-pub enum MotionRole {
+pub(crate) enum MotionRole {
     Control,
     Disclosure,
 }
@@ -147,7 +146,7 @@ impl Tokens {
             Space::Xl => "space-xl",
         })
     }
-    pub fn length(&self, value: Length) -> Dimension {
+    pub(crate) fn length(&self, value: Length) -> Dimension {
         self.number(match value {
             Length::Chrome => "chrome-height",
             Length::PanelHeader => "panel-header-height",
@@ -160,7 +159,6 @@ impl Tokens {
             Length::IconButton => "icon-button-size",
             Length::Icon => "icon-size",
             Length::ButtonPadX => "button-padding-x",
-            Length::ButtonPadY => "button-padding-y",
             Length::ChipRadius => "chip-radius",
         })
     }
@@ -226,7 +224,7 @@ impl Tokens {
     pub fn shadows(&self, name: &str) -> Vec<rune::Shadow> {
         rune_kit::css::box_shadows(self.shadow_css(name), |color| color)
     }
-    pub fn duration_seconds(&self, role: MotionRole) -> f32 {
+    pub(crate) fn duration_seconds(&self, role: MotionRole) -> f32 {
         let raw = self.metric_string(
             match role {
                 MotionRole::Control => "transition",

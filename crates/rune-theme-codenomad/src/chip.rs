@@ -55,7 +55,7 @@ pub enum ChipTone {
 }
 
 impl ChipTone {
-    pub fn resolve(self, t: &Tokens, dark: bool) -> (Color, Color, Option<Color>) {
+    pub(crate) fn resolve(self, t: &Tokens, dark: bool) -> (Color, Color, Option<Color>) {
         match self {
             Self::Neutral => (t.color("badge-neutral-bg"), t.color("accent-primary"), None),
             Self::Metadata => (t.color("badge-neutral-bg"), t.color("text-secondary"), None),
@@ -194,7 +194,7 @@ impl Chip {
         self
     }
 
-    pub fn padding(mut self, px: f32, py: f32) -> Self {
+    pub(crate) fn padding(mut self, px: f32, py: f32) -> Self {
         self.padding = Some((px, py));
         self
     }
@@ -204,7 +204,7 @@ impl Chip {
         self
     }
 
-    pub fn min_height(mut self, min_h: f32) -> Self {
+    pub(crate) fn min_height(mut self, min_h: f32) -> Self {
         self.min_height = Some(min_h);
         self
     }
@@ -224,7 +224,7 @@ impl Chip {
         self
     }
 
-    pub fn font(mut self, font: TextStyle) -> Self {
+    pub(crate) fn font(mut self, font: TextStyle) -> Self {
         self.font = Some(font);
         self
     }
@@ -234,7 +234,7 @@ impl Chip {
         self
     }
 
-    pub fn ink(mut self, color: Color) -> Self {
+    pub(crate) fn ink(mut self, color: Color) -> Self {
         self.ink_override = Some(color);
         self
     }
@@ -244,7 +244,7 @@ impl Chip {
         self
     }
 
-    pub fn leading_icon(mut self, glyph: &'static Icon, size: f32) -> Self {
+    pub(crate) fn leading_icon(mut self, glyph: &'static Icon, size: f32) -> Self {
         self.leading_icon = Some((glyph, size));
         self
     }
@@ -259,7 +259,7 @@ impl Chip {
         self
     }
 
-    pub fn max_width(mut self, max_w: f32) -> Self {
+    pub(crate) fn max_width(mut self, max_w: f32) -> Self {
         self.max_width = Some(max_w);
         self.fit = TextFit::Truncate;
         self

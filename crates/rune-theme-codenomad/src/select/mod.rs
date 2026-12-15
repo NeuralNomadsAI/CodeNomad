@@ -19,7 +19,7 @@
 //!   supports `ControlSize` trigger heights, static chevron swapping (no rotating
 //!   `disclosure::selector_chevron`), hardcoded `368.0` max menu width, `k.popup_row_metrics()`
 //!   row height with `mt(2.0)` gaps, no 1px `border-base` overlay border, no `centered` /
-//!   `trigger_font` / `option_font` / `show_check(false)` / `description`, and no
+//!   `trigger_font` / `show_check(false)` / `description`, and no
 //!   `disabled_reason` (focusable-but-inert `aria-disabled` trigger).
 //! - `rune_kit::headless::Select` (`rune-headless/src/select.rs:426-499, 580-636`) derives fixed
 //!   `{key}-trigger`/`{key}-content`/`rows` keys without per-instance or per-option key overrides,
@@ -123,7 +123,6 @@ pub struct Select {
     menu_max_width: Option<f32>,
     menu_max_height: f32,
     trigger_font: Option<TextStyle>,
-    option_font: Option<TextStyle>,
     value_role: &'static str,
     centered: bool,
     fill: bool,
@@ -183,7 +182,6 @@ impl Select {
             menu_max_width: None,
             menu_max_height: 320.0,
             trigger_font: None,
-            option_font: None,
             value_role: "text-primary",
             centered: false,
             fill: false,
@@ -260,47 +258,42 @@ impl Select {
         self
     }
 
-    pub fn width(mut self, width: f32) -> Self {
+    pub(crate) fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
     }
 
-    pub fn height(mut self, height: f32) -> Self {
+    pub(crate) fn height(mut self, height: f32) -> Self {
         self.height = height;
         self
     }
 
-    pub fn row_height(mut self, height: f32) -> Self {
+    pub(crate) fn row_height(mut self, height: f32) -> Self {
         self.row_height = height;
         self
     }
 
-    pub fn menu_width(mut self, width: f32) -> Self {
+    pub(crate) fn menu_width(mut self, width: f32) -> Self {
         self.menu_width = Some(width);
         self
     }
 
-    pub fn menu_max_width(mut self, width: f32) -> Self {
+    pub(crate) fn menu_max_width(mut self, width: f32) -> Self {
         self.menu_max_width = Some(width);
         self
     }
 
-    pub fn menu_max_height(mut self, height: f32) -> Self {
+    pub(crate) fn menu_max_height(mut self, height: f32) -> Self {
         self.menu_max_height = height;
         self
     }
 
-    pub fn trigger_font(mut self, font: TextStyle) -> Self {
+    pub(crate) fn trigger_font(mut self, font: TextStyle) -> Self {
         self.trigger_font = Some(font);
         self
     }
 
-    pub fn option_font(mut self, font: TextStyle) -> Self {
-        self.option_font = Some(font);
-        self
-    }
-
-    pub fn value_role(mut self, role: &'static str) -> Self {
+    pub(crate) fn value_role(mut self, role: &'static str) -> Self {
         self.value_role = role;
         self
     }
@@ -320,7 +313,7 @@ impl Select {
         self
     }
 
-    pub fn grow(mut self, weight: f32) -> Self {
+    pub(crate) fn grow(mut self, weight: f32) -> Self {
         self.grow = Some(weight);
         self
     }
@@ -587,10 +580,7 @@ impl Select {
         let dark = layout::dark();
         let t = tokens(dark);
         let k = kit(dark);
-        let opt_font = self
-            .option_font
-            .clone()
-            .unwrap_or_else(|| t.text(TextRole::Body));
+        let opt_font = t.text(TextRole::Body);
         let count = self.options.len();
         let initial_focus = (0..count)
             .find(|&i| !self.options[i].disabled && self.is_selected(i))
