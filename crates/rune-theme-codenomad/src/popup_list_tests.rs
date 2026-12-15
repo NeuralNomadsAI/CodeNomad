@@ -131,7 +131,7 @@ fn scrollable_listbox_exposes_aria_states_and_keeps_focus_in_external_input() {
 
     let tree = rt.accessibility_json();
     let listbox = find_a11y_by_key(&tree, "picker-list").expect("listbox node");
-    assert_eq!(listbox["role"], "listbox");
+    assert_eq!(listbox["role"], "list-box");
     assert_eq!(listbox["name"], "Actions");
 
     let input = find_a11y_by_name(&tree, "Filter actions").expect("search input");
@@ -488,7 +488,7 @@ fn worktree_delete_listbox_exposes_positions_blocks_disabled_submitting_and_acti
 
     let tree = rt.accessibility_json();
     let list = find_a11y_by_key(&tree, "worktree-delete-list").expect("worktree delete listbox");
-    assert_eq!(list["role"], "listbox");
+    assert_eq!(list["role"], "list-box");
     assert_eq!(list["setSize"], 2);
     let opt_a = find_a11y_by_key(&tree, "worktree-delete-option-feat-a").expect("feat-a");
     let opt_b = find_a11y_by_key(&tree, "worktree-delete-option-feat-b").expect("feat-b");

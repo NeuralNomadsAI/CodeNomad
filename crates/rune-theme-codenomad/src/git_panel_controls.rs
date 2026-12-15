@@ -355,6 +355,7 @@ pub fn session_worktree_bar<S: 'static>(
         let style = TextStyle::new(xs, t.number("font-weight-regular").px())
             .lh((xs * t.number("line-height-tight").px()).ceil());
         let path_style = style.clone().mono();
+        let total_options = props.entries.len() + 1;
         let on_create = Rc::new(on_create);
         let create_click = on_create.clone();
         let mut create_row = option_a11y(
@@ -390,7 +391,7 @@ pub fn session_worktree_bar<S: 'static>(
             Some(props.create_description),
             false,
             props.create_disabled,
-            None,
+            Some((0, total_options)),
         );
         if props.create_disabled {
             create_row = create_row.opacity(DISABLED_OPTION_OPACITY);
@@ -405,7 +406,6 @@ pub fn session_worktree_bar<S: 'static>(
             stick_bottom: false,
         });
 
-        let entry_count = props.entries.len();
         for (idx, entry) in props.entries.iter().enumerate() {
             let slug = entry.slug.to_owned();
             let choose_entry = choose.clone();
@@ -456,7 +456,7 @@ pub fn session_worktree_bar<S: 'static>(
                 help,
                 entry.selected,
                 !entry.selectable,
-                Some((idx, entry_count)),
+                Some((idx + 1, total_options)),
             );
             if entry.selectable {
                 label_col = label_col

@@ -410,6 +410,7 @@ fn model_picker_row_inner<S: 'static>(
             .items_center()
             .gap(t.space(Space::Sm).px())
             .focusable(!disabled)
+            .preserve_focus_on_press(true)
             .no_focus_ring()
             .focus_highlight(t.color("menu-item-hover-bg"))
             .child(copy)
