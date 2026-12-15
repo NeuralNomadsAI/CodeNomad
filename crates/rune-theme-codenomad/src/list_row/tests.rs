@@ -51,7 +51,7 @@ fn selectable_rows_view(s: &RowState, cx: &mut Cx<RowState>) -> El {
             .child(
                 ListRow::button("Button row")
                     .key("button-row")
-                    .divider(RowDivider::Subtle)
+                    .divider(RowDivider::Base)
                     .min_height(DESKTOP_ROW_MIN_HEIGHT)
                     .padding(8.0, 4.0)
                     .disabled(s.disabled)
