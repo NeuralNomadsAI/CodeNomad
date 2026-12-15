@@ -624,6 +624,7 @@ pub fn open_badge_button<S: 'static>(
         .uppercase()
         .font(badge_font)
         .help(help)
+        .hide_inner_text()
         .build_button(
             a11y_label,
             disabled,
@@ -778,7 +779,8 @@ pub fn recent_row<S: 'static>(
     on_open: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = dark();
-    let pad_x = tokens(dark).space(Space::Md).px();
+    let t = tokens(dark);
+    let pad_x = t.space(Space::Md).px();
     let key = item.key;
     let disabled = item.disabled;
     let open_elsewhere = item.open_elsewhere;
@@ -792,11 +794,12 @@ pub fn recent_row<S: 'static>(
         primary = primary.description(elsewhere_label);
     }
     let has_trigger = menu_trigger.is_some();
-    let content = recent_row_content(
-        item,
-        primary.build_for(dark),
-        if has_trigger { 0.0 } else { pad_x },
-    );
+    let pad_right = if has_trigger {
+        t.space(Space::Sm).px()
+    } else {
+        pad_x
+    };
+    let content = recent_row_content(item, primary.build_for(dark), pad_right);
     let line = crate::list_row::selectable_row_shell(
         dark,
         false,
@@ -808,7 +811,6 @@ pub fn recent_row<S: 'static>(
         crate::list_row::RowDivider::Base,
         false,
     )
-    .separate(Space::Sm)
     .role("listitem")
     .child(content);
     if let Some(trigger) = menu_trigger {
