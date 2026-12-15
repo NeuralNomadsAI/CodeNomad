@@ -896,7 +896,7 @@ pub fn send_button<S: 'static>(
             t.color("accent-hover"),
             &icons::SEND_PLAY,
             13.0,
-            t.color("text-inverted"),
+            t.color("text-on-accent"),
         )
     };
     let action: Action<S> = Rc::new(press);

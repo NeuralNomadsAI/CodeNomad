@@ -353,36 +353,6 @@ pub enum DockKind {
     Permission,
 }
 
-fn linear_to_srgb(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 {
-        12.92 * c
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn srgb_to_linear(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.040_45 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// Mix two colors in sRGB space, matching CSS `color-mix(in srgb, a pct, b)`.
-fn mix_color(a: rune::Color, b: rune::Color, ratio_a: f32) -> rune::Color {
-    let ra = ratio_a.clamp(0.0, 1.0);
-    let rb = 1.0 - ra;
-    rune::Color {
-        r: srgb_to_linear(linear_to_srgb(a.r) * ra + linear_to_srgb(b.r) * rb),
-        g: srgb_to_linear(linear_to_srgb(a.g) * ra + linear_to_srgb(b.g) * rb),
-        b: srgb_to_linear(linear_to_srgb(a.b) * ra + linear_to_srgb(b.b) * rb),
-        a: (a.a * ra + b.a * rb).clamp(0.0, 1.0),
-    }
-}
-
 pub enum DockHeading<'a> {
     Own {
         title: &'a str,
@@ -431,8 +401,8 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
     let t = tokens(layout::dark());
     let gap = t.space(Space::Sm).px();
     let accent = t.color("accent-primary");
-    let bg = mix_color(accent, t.color("surface-chrome"), 0.09);
-    let border = mix_color(accent, t.color("border-base"), 0.38);
+    let bg = crate::palettes::mix_srgb_color(accent, 0.09, t.color("surface-chrome"));
+    let border = crate::palettes::mix_srgb_color(accent, 0.38, t.color("border-base"));
     let kind_icon = match spec.kind {
         DockKind::Question => &crate::shell::icons::MESSAGE_CIRCLE_QUESTION,
         DockKind::Permission => &crate::shell::icons::SHIELD_CHECK,

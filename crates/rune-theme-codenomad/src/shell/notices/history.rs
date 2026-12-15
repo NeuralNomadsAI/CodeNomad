@@ -467,7 +467,7 @@ pub fn history_item<S: 'static>(
     let hover_bg = if item.read {
         t.color("surface-interactive-hover")
     } else {
-        mix_srgb(t.color("surface-overlay"), t.color("accent-primary"), 0.08)
+        crate::palettes::mix_srgb_color(t.color("accent-primary"), 0.08, t.color("surface-overlay"))
     };
 
     let indicator = el()
@@ -571,37 +571,6 @@ pub fn history_item<S: 'static>(
         layout::dark(),
         crate::list_row::RowDivider::Base,
     )
-}
-
-fn linear_to_srgb(channel: f32) -> f32 {
-    let c = channel.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn srgb_to_linear(channel: f32) -> f32 {
-    let c = channel.clamp(0.0, 1.0);
-    if c <= 0.040_45 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// CSS `color-mix(in srgb, overlay <weight>, base)` parity.
-fn mix_srgb(base: Color, overlay: Color, weight: f32) -> Color {
-    let w = weight.clamp(0.0, 1.0);
-    let mix_channel =
-        |a: f32, b: f32| srgb_to_linear(linear_to_srgb(a) * (1.0 - w) + linear_to_srgb(b) * w);
-    Color {
-        r: mix_channel(base.r, overlay.r),
-        g: mix_channel(base.g, overlay.g),
-        b: mix_channel(base.b, overlay.b),
-        a: base.a * (1.0 - w) + overlay.a * w,
-    }
 }
 
 #[cfg(test)]

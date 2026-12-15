@@ -18,21 +18,16 @@ const COLORS: [u32; 16] = [
     0xff5555, 0x00ff00, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff,
 ];
 
-fn rgb(red: u32, green: u32, blue: u32) -> Color {
-    let linear = |byte: u32| rune::color::srgb_decode(byte as f32 / 255.0);
-    Color {
-        r: linear(red),
-        g: linear(green),
-        b: linear(blue),
-        a: 1.0,
-    }
+#[cfg(test)]
+fn rgb(red: u8, green: u8, blue: u8) -> Color {
+    Color::srgb_u8(red, green, blue)
 }
 
 /// CodeNomad's 16-colour ANSI palette mapped to the active appearance's inset surface and ink.
 pub fn palette() -> AnsiPalette {
     let metrics = tokens(dark());
     AnsiPalette {
-        colors: COLORS.map(|value| rgb(value >> 16, value >> 8 & 255, value & 255)),
+        colors: COLORS.map(Color::srgb),
         default_fg: metrics.color("text-primary"),
         default_bg: metrics.color("surface-inset"),
         dim_alpha: 0.7,

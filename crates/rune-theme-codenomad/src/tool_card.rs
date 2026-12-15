@@ -334,32 +334,15 @@ pub fn search_code(
     )
 }
 
-pub(crate) fn srgb_hex(rgb: u32) -> Color {
-    let decode = |shift: u32| {
-        let c = ((rgb >> shift) & 0xff) as f32 / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    Color {
-        r: decode(16),
-        g: decode(8),
-        b: decode(0),
-        a: 1.0,
-    }
-}
-
 /// Tokenizes JSON (including truncated prefixes) into Solid's exact Shiki token colors.
 pub fn json_spans(source: &str, dark: bool) -> Vec<Span> {
-    let key_color = srgb_hex(if dark { JSON_DARK_KEY } else { JSON_LIGHT_KEY });
-    let string_color = srgb_hex(if dark {
+    let key_color = Color::srgb(if dark { JSON_DARK_KEY } else { JSON_LIGHT_KEY });
+    let string_color = Color::srgb(if dark {
         JSON_DARK_STRING
     } else {
         JSON_LIGHT_STRING
     });
-    let literal_color = srgb_hex(if dark {
+    let literal_color = Color::srgb(if dark {
         JSON_DARK_LITERAL
     } else {
         JSON_LIGHT_LITERAL

@@ -83,23 +83,6 @@ pub fn action_bar(buttons: impl IntoIterator<Item = El>, stacked: bool) -> El {
     if stacked { bar.flex_wrap() } else { bar }
 }
 
-fn srgb_u8_color(rgb: [u8; 3]) -> Color {
-    let linear = |c: u8| {
-        let n = f32::from(c) / 255.0;
-        if n <= 0.04045 {
-            n / 12.92
-        } else {
-            ((n + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    Color {
-        r: linear(rgb[0]),
-        g: linear(rgb[1]),
-        b: linear(rgb[2]),
-        a: 1.0,
-    }
-}
-
 pub fn swatch_strip<S: 'static>(
     items: &[SwatchItem<'_>],
     stacked: bool,
@@ -124,7 +107,8 @@ pub fn swatch_strip<S: 'static>(
         strip = strip.full_width().flex_wrap();
     }
     for (index, item) in items.iter().enumerate() {
-        let fill = srgb_u8_color(parse_rgb(item.hex).unwrap_or([0, 0, 0]));
+        let [r, g, b] = parse_rgb(item.hex).unwrap_or([0, 0, 0]);
+        let fill = Color::srgb_u8(r, g, b);
         let swatch = el().w(SWATCH_INNER).h(SWATCH_INNER).fill(fill).border(
             if item.selected { 2.0 } else { 1.0 },
             if item.selected {
@@ -192,7 +176,7 @@ pub fn color_editor<S: 'static>(
     let preview = el()
         .w(PREVIEW_SIZE)
         .h(PREVIEW_SIZE)
-        .fill(srgb_u8_color(rgb))
+        .fill(Color::srgb_u8(rgb[0], rgb[1], rgb[2]))
         .border(1.0, t.color("border-base"));
     let close_modal = on_close.clone();
     let close_btn = on_close;

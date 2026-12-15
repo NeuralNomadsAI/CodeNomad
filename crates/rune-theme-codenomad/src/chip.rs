@@ -28,7 +28,7 @@ pub enum ChipTone {
     AccentSoft,
     /// Accent-ink bordered inset pill (e.g. clickable playbook chip).
     AccentOutline,
-    /// High-emphasis solid accent pill (`accent-primary` / `text-inverted`, e.g. queued badge).
+    /// High-emphasis solid accent pill (`accent-primary` / `text-on-accent`, e.g. queued badge).
     AccentSolid,
     /// Control-surface bordered badge (e.g. open project button badge).
     Control,
@@ -93,7 +93,7 @@ impl ChipTone {
                 t.color("accent-primary"),
                 Some(t.color("border-base")),
             ),
-            Self::AccentSolid => (t.color("accent-primary"), t.color("text-inverted"), None),
+            Self::AccentSolid => (t.color("accent-primary"), t.color("text-on-accent"), None),
             Self::Control => (
                 t.color("surface-control"),
                 t.color("text-secondary"),
