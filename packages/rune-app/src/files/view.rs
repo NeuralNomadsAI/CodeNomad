@@ -668,6 +668,20 @@ fn reader_content(s: &State) -> El {
                     .replace("{total}", &total.to_string())
             };
             let input_scope = s.input_scope.clone();
+            let search_step = |delta: isize| {
+                document_action_tx(s, move |ui, tx| {
+                    let revision = ui.document.revision();
+                    let offset = {
+                        let ui = &mut *ui;
+                        ui.presentation
+                            .search
+                            .step(&ui.document.edit().text, revision, delta)
+                    };
+                    if let Some(offset) = offset {
+                        scroll_to_match(ui, offset, dark, wrap, tx);
+                    }
+                })
+            };
             theme::search_bar(
                 dark,
                 &ui.presentation.search.query,
@@ -700,30 +714,8 @@ fn reader_content(s: &State) -> El {
                         scroll_to_match(ui, offset, dark, wrap, tx);
                     }
                 }),
-                document_action_tx(s, move |ui, tx| {
-                    let revision = ui.document.revision();
-                    let offset = {
-                        let ui = &mut *ui;
-                        ui.presentation
-                            .search
-                            .step(&ui.document.edit().text, revision, -1)
-                    };
-                    if let Some(offset) = offset {
-                        scroll_to_match(ui, offset, dark, wrap, tx);
-                    }
-                }),
-                document_action_tx(s, move |ui, tx| {
-                    let revision = ui.document.revision();
-                    let offset = {
-                        let ui = &mut *ui;
-                        ui.presentation
-                            .search
-                            .step(&ui.document.edit().text, revision, 1)
-                    };
-                    if let Some(offset) = offset {
-                        scroll_to_match(ui, offset, dark, wrap, tx);
-                    }
-                }),
+                search_step(-1),
+                search_step(1),
                 document_action_tx(s, |ui, tx| ui.presentation.search.close(tx)),
             )
         });

@@ -1,6 +1,6 @@
 // Attach only to an explicitly supplied isolated loopback server. Never starts a server.
 import assert from 'node:assert/strict'
-import {lstat, mkdir, readFile, realpath, writeFile} from 'node:fs/promises'
+import {lstat, readFile, realpath, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
@@ -8,7 +8,7 @@ import {isExpectedWaitError, now, withBudget} from './web-budget.mjs'
 import {privateWebFixture,bundleAssetPaths,createPrivateOutputDir,privateChromiumEnv,workspacePolicy,fulfillWorkspaceCreation as defaultFulfillWorkspaceCreation,writePrivateFile} from './web-workspace-policy.mjs'
 import {activateControl,launchOwnedChromium} from './web-chromium.mjs'
 import {browseProject} from './web-launcher.mjs'
-import {createAttestedFetch,maskSetCookieHeaders,parseCookiePairs,stripFixtureServerSecrets,substitutePlaceholderCookies,verifyLoopbackListenerOwner,verifyPrivateFixtureServer} from '../native-fixture-http.mjs'
+import {createAttestedFetch,maskSetCookieHeaders,parseCookiePairs,substitutePlaceholderCookies,verifyLoopbackListenerOwner,verifyPrivateFixtureServer} from '../native-fixture-http.mjs'
 import {mobileClientHints, mobileContext, mobileInteraction, mobileTabBar} from './web-mobile.mjs'
 import {openSessionSearch, mobileLive, revokedLauncher} from './web-live.mjs'
 import {focusRing, longPaste, mobileMoreActions, menuPrompt} from './web-paste.mjs'
@@ -157,22 +157,18 @@ try {
     ownedBrowser?.setTargetPid(nextPid, currentTargetStartId)
     await previousFetch?.close().catch(() => {})
   }
-  const attestedGet = async (pathname, ctx) => {
+  const attestedRequest = async (pathname, ctx, init = {}) => {
     const cookie = await cookieHeaderFor(ctx)
+    const headers = {...init.headers, ...(cookie ? {cookie} : {})}
     return attestedFetch(new URL(pathname, url).href, {
-      headers: cookie ? {cookie} : undefined,
+      ...init,
+      headers: Object.keys(headers).length ? headers : undefined,
       signal: AbortSignal.timeout(15000),
     })
   }
-  const attestedPatch = async (pathname, body, ctx) => {
-    const cookie = await cookieHeaderFor(ctx)
-    return attestedFetch(new URL(pathname, url).href, {
-      method: 'PATCH',
-      headers: {'content-type': 'application/json', ...(cookie ? {cookie} : {})},
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15000),
-    })
-  }
+  const attestedGet = (pathname, ctx) => attestedRequest(pathname, ctx)
+  const attestedPatch = (pathname, body, ctx) =>
+    attestedRequest(pathname, ctx, {method: 'PATCH', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)})
   const android=mobileContext(browser)
   const sizes=values.missions||values['git-images']?[['desktop',1200,900,false]]:values['touch-history']?[['phone',390,844,true]]:values.mobile?[['phone',android.viewport.width,android.viewport.height,true],['phone-dpr1-control',390,844,true]]:
     [['desktop',values.timeline||values['history-search']?1400:960,760,false],['tablet',768,1024,true],['phone',390,844,true]]
@@ -952,11 +948,11 @@ try {
           resources: performance.getEntriesByType('resource').filter(entry => /\.(wasm|ttf|js)(?:$|\?)/.test(entry.name))
             .map(entry => ({path: new URL(entry.name).pathname, durationMs: entry.duration, transferBytes: entry.transferSize, encodedBodyBytes: entry.encodedBodySize})),
         }))
-        if(values.mobile)measured.android=await mobileInteraction(page,{
-          prompt:messages['rune.prompt'], send:messages['promptInput.overlay.send'],
-          latest:messages['rune.latest'],
-        },imagePage,themeNumbers(palette, colorScheme))
         if(values.mobile){
+          measured.android=await mobileInteraction(page,{
+            prompt:messages['rune.prompt'], send:messages['promptInput.overlay.send'],
+            latest:messages['rune.latest'],
+          },imagePage,themeNumbers(palette, colorScheme))
           measured.linkedContinuationRecovered=linkedContinuationRecovered
           measured.linkedAcrossSwitch=linkedAcrossSwitch
           measured.folderBrowse=folderBrowse

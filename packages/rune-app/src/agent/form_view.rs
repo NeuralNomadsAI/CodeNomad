@@ -18,62 +18,39 @@ fn format_bound(n: f64) -> String {
     }
 }
 
+fn format_limit(limit: &str) -> String {
+    catalogue::format(
+        locale(),
+        "toolCall.renderer.read.detail.limit",
+        &[("limit", limit)],
+    )
+}
+
 fn format_items_limit(prefix: &str, count: u64) -> String {
-    let loc = locale();
     let count_str = count.to_string();
     let item_key = if count == 1 {
         "newTab.items.one"
     } else {
         "newTab.items.other"
     };
-    let items = catalogue::format(loc, item_key, &[("count", &count_str)]);
-    let limit = format!("{prefix} {items}");
-    catalogue::format(
-        loc,
-        "toolCall.renderer.read.detail.limit",
-        &[("limit", &limit)],
-    )
+    let items = catalogue::format(locale(), item_key, &[("count", &count_str)]);
+    format_limit(&format!("{prefix} {items}"))
 }
 
 fn validation_message(err: &agent_forms::ValidationError) -> String {
-    let loc = locale();
     match err {
         agent_forms::ValidationError::Unsupported => t("rune.unsupported_question").to_string(),
         agent_forms::ValidationError::Required => t("formRequest.errors.validation").to_string(),
         agent_forms::ValidationError::SelectDeclaredOption => {
             t("formRequest.selectPlaceholder").to_string()
         }
-        agent_forms::ValidationError::TooShort { min } => {
-            let limit = format!("≥ {min}");
-            catalogue::format(
-                loc,
-                "toolCall.renderer.read.detail.limit",
-                &[("limit", &limit)],
-            )
-        }
-        agent_forms::ValidationError::TooLong { max } => {
-            let limit = format!("≤ {max}");
-            catalogue::format(
-                loc,
-                "toolCall.renderer.read.detail.limit",
-                &[("limit", &limit)],
-            )
-        }
+        agent_forms::ValidationError::TooShort { min } => format_limit(&format!("≥ {min}")),
+        agent_forms::ValidationError::TooLong { max } => format_limit(&format!("≤ {max}")),
         agent_forms::ValidationError::BelowMin { min } => {
-            let limit = format!("≥ {}", format_bound(*min));
-            catalogue::format(
-                loc,
-                "toolCall.renderer.read.detail.limit",
-                &[("limit", &limit)],
-            )
+            format_limit(&format!("≥ {}", format_bound(*min)))
         }
         agent_forms::ValidationError::AboveMax { max } => {
-            let limit = format!("≤ {}", format_bound(*max));
-            catalogue::format(
-                loc,
-                "toolCall.renderer.read.detail.limit",
-                &[("limit", &limit)],
-            )
+            format_limit(&format!("≤ {}", format_bound(*max)))
         }
         agent_forms::ValidationError::TooFewItems { min } => format_items_limit("≥", *min),
         agent_forms::ValidationError::TooManyItems { max } => format_items_limit("≤", *max),
