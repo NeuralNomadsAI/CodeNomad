@@ -43,7 +43,7 @@ Consultez [Accès distant direct](remote-access.md) pour l’écoute, les certif
 
 ## Référence CLI publique {#cli-reference}
 
-Vous lancez l’application de bureau (`codenomad-rune`) ? Voir [Arguments de lancement de l’application](desktop.md#desktop-cli) pour `--new-window`, les profils de bureau et des exemples d’exécutables. Le tableau ci-dessous concerne le binaire du serveur autonome `codenomad-rs`.
+Vous lancez l’application de bureau (`CodeNomad`) ? Voir [Arguments de lancement de l’application](desktop.md#desktop-cli) pour `--new-window`, les profils de bureau et des exemples d’exécutables. Le tableau ci-dessous concerne le binaire du serveur autonome `codenomad-rs`.
 
 Les options remplacent leurs équivalents d’environnement. Les options à valeur acceptent `--flag <value>` ou `--flag=<value>` ; les commutateurs ne prennent pas de valeur. Les valeurs HTTPS/HTTP reconnaissent `1`, `true`, `yes`, `y` et `on` comme activées, sans distinction de casse ; utilisez explicitement `true`/`false` pour plus de clarté.
 

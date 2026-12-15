@@ -43,7 +43,7 @@ Consulta [Acceso remoto directo](remote-access.md) para configurar la escucha, l
 
 ## Referencia de la CLI pública {#cli-reference}
 
-¿Inicias la aplicación de escritorio (`codenomad-rune`)? Consulta [Argumentos de inicio de escritorio](desktop.md#desktop-cli) para `--new-window`, perfiles de escritorio y ejemplos de ejecutables. Esta tabla corresponde al binario del servidor independiente `codenomad-rs`.
+¿Inicias la aplicación de escritorio (`CodeNomad`)? Consulta [Argumentos de inicio de escritorio](desktop.md#desktop-cli) para `--new-window`, perfiles de escritorio y ejemplos de ejecutables. Esta tabla corresponde al binario del servidor independiente `codenomad-rs`.
 
 Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con valor aceptan `--flag <value>` o `--flag=<value>`; los interruptores no toman valor. Los valores HTTPS/HTTP reconocen `1`, `true`, `yes`, `y` y `on` como activados, sin distinguir mayúsculas; usa `true`/`false` explícitos para mayor claridad.
 

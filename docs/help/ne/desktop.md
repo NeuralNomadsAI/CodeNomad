@@ -21,7 +21,7 @@ Windows र Linux मा मेनु खोलेर अर्को मेन�
 
 ## डेस्कटप सुरुवाती आर्गुमेन्टहरू {#desktop-cli}
 
-टर्मिनलमा वा Windows सर्टकटको **Target** क्षेत्रमा डेस्कटप executable (`codenomad-rune`) पछि यी आर्गुमेन्ट राख्नुहोस्। उदाहरणका पथ आफ्नो executable को पथले बदल्नुहोस्।
+टर्मिनलमा वा Windows सर्टकटको **Target** क्षेत्रमा डेस्कटप executable (`CodeNomad`) पछि यी आर्गुमेन्ट राख्नुहोस्। उदाहरणका पथ आफ्नो executable को पथले बदल्नुहोस्।
 
 | आर्गुमेन्ट | प्रभाव |
 | --- | --- |
@@ -31,10 +31,10 @@ Windows र Linux मा मेनु खोलेर अर्को मेन�
 **PowerShell** मा:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-Windows सर्टकटको **Target** मा `"C:\path\to\codenomad-rune.exe" --new-window` राख्नुहोस् (`&` PowerShell का लागि हो)। Linux मा AppImage executable प्रयोग गर्नुहोस्, जस्तै `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`।
+Windows सर्टकटको **Target** मा `"C:\path\to\CodeNomad.exe" --new-window` राख्नुहोस् (`&` PowerShell का लागि हो)। Linux मा AppImage executable प्रयोग गर्नुहोस्, जस्तै `./CodeNomad-linux-x64-<version>.AppImage --new-window`।
 
 अर्को CodeNomad सर्भरमा जोडिन वा स्थानीय र रिमोट परियोजनाहरू ट्याबमा खोल्न, खाली ट्याबमा **ब्राउज गर्नुहोस्** वा **सेटिङहरू → सर्भरहरू** प्रयोग गर्नुहोस्; [बचत गरिएका सर्भरहरू](remote-access.md#saved-servers) र [रिमोट परियोजना ट्याबहरू](remote-access.md#remote-project-tabs) हेर्नुहोस्।
 

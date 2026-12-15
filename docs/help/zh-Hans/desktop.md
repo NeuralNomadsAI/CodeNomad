@@ -21,7 +21,7 @@
 
 ## 桌面应用启动参数 {#desktop-cli}
 
-在终端或 Windows 快捷方式的**目标**字段中，将这些参数放在桌面可执行文件（`codenomad-rune`）之后。请将示例可执行文件路径替换为实际路径。
+在终端或 Windows 快捷方式的**目标**字段中，将这些参数放在桌面可执行文件（`CodeNomad`）之后。请将示例可执行文件路径替换为实际路径。
 
 | 参数 | 效果 |
 | --- | --- |
@@ -31,10 +31,10 @@
 在 **PowerShell** 中：
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-在 Windows 快捷方式的**目标**中填写 `"C:\path\to\codenomad-rune.exe" --new-window`（`&` 属于 PowerShell 语法）。Linux 下使用 AppImage 可执行文件，例如 `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`。
+在 Windows 快捷方式的**目标**中填写 `"C:\path\to\CodeNomad.exe" --new-window`（`&` 属于 PowerShell 语法）。Linux 下使用 AppImage 可执行文件，例如 `./CodeNomad-linux-x64-<version>.AppImage --new-window`。
 
 要连接到另一个 CodeNomad 服务器或在标签页中打开本地和远程项目，请在空白标签页中使用**浏览**，或打开**设置 → 服务器**；参阅[已保存的服务器](remote-access.md#saved-servers)和[远程项目标签页](remote-access.md#remote-project-tabs)。
 

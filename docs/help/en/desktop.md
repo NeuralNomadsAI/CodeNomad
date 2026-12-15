@@ -21,7 +21,7 @@ Application menus use CodeNomad's interface language once a window has loaded. *
 
 ## Desktop launch arguments {#desktop-cli}
 
-Pass these arguments after the desktop executable (`codenomad-rune`), in a terminal or the **Target** field of a Windows shortcut. Replace the example executable paths with yours.
+Pass these arguments after the desktop executable (`CodeNomad`), in a terminal or the **Target** field of a Windows shortcut. Replace the example executable paths with yours.
 
 | Argument | Effect |
 | --- | --- |
@@ -31,10 +31,10 @@ Pass these arguments after the desktop executable (`codenomad-rune`), in a termi
 In **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-In a Windows shortcut’s **Target**, put `"C:\path\to\codenomad-rune.exe" --new-window` (the `&` belongs to PowerShell). On Linux, use the AppImage executable, for example `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
+In a Windows shortcut’s **Target**, put `"C:\path\to\CodeNomad.exe" --new-window` (the `&` belongs to PowerShell). On Linux, use the AppImage executable, for example `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
 To connect to another CodeNomad server or open local and remote projects in tabs, use **Browse** in an empty tab or **Settings → Servers**; see [saved servers](remote-access.md#saved-servers) and [remote project tabs](remote-access.md#remote-project-tabs).
 

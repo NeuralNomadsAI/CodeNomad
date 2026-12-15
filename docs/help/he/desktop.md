@@ -21,7 +21,7 @@
 
 ## ארגומנטים להפעלת יישום שולחני {#desktop-cli}
 
-הוסיפו את הארגומנטים אחרי קובץ ההפעלה השולחני (`codenomad-rune`), במסוף או בשדה **יעד** של קיצור דרך ב־Windows. החליפו את נתיבי הדוגמה בנתיב קובץ ההפעלה שלכם.
+הוסיפו את הארגומנטים אחרי קובץ ההפעלה השולחני (`CodeNomad`), במסוף או בשדה **יעד** של קיצור דרך ב־Windows. החליפו את נתיבי הדוגמה בנתיב קובץ ההפעלה שלכם.
 
 | ארגומנט | פעולה |
 | --- | --- |
@@ -31,10 +31,10 @@
 ב־**PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-בשדה **יעד** של קיצור הדרך ב־Windows כתבו `"C:\path\to\codenomad-rune.exe" --new-window` (`&` שייך ל־PowerShell). ב־Linux השתמשו בקובץ ההרצה AppImage, למשל `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
+בשדה **יעד** של קיצור הדרך ב־Windows כתבו `"C:\path\to\CodeNomad.exe" --new-window` (`&` שייך ל־PowerShell). ב־Linux השתמשו בקובץ ההרצה AppImage, למשל `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
 להתחברות לשרת CodeNomad אחר או לפתיחת פרויקטים מקומיים ומרוחקים בלשוניות, השתמשו ב־**עיון** בלשונית ריקה או ב־**הגדרות → שרתים**; ראו [שרתים שמורים](remote-access.md#saved-servers) ו־[לשוניות פרויקטים מרוחקים](remote-access.md#remote-project-tabs).
 

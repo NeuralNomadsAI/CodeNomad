@@ -144,7 +144,7 @@ test("the download page shows the release line once and links every asset in the
     const android = table.split("<tr>").find(row => row.includes(release.assets["rune-android-arm64"].url))
     const preview = unescape(android.split("</td>")[1])
     for (const suffix of [".apk", "-debug.apk"]) {
-      assert.ok(preview.includes(`CodeNomad-Rune-android-arm64-<version>${suffix}`), `${locale}: Android preview ${suffix}`)
+      assert.ok(preview.includes(`CodeNomad-android-arm64-<version>${suffix}`), `${locale}: Android preview ${suffix}`)
     }
     for (const entry of downloads) assert.equal(table.split(`href="${release.assets[entry.id].url}"`).length, 2, `${locale}: the table links ${entry.id} once`)
     assert.equal((html.match(/<div data-download-os="[a-z]+" hidden>/g) ?? []).length, 4, "every platform block is hidden until the script selects one")

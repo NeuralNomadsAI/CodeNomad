@@ -10,11 +10,11 @@ Instala la aplicación de escritorio con `codenomad-rs`, usa un [cliente móvil]
 
 | Plataforma | Paquete | Arquitecturas | Notas de la plataforma |
 | --- | --- | --- | --- |
-| Windows | Instalador (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 o posterior; las vistas previas integradas usan WebView2. |
-| macOS | Archivo (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Extrae `CodeNomad Rune.app`; las vistas previas integradas usan WKWebView (almacenes por perfil en macOS 14+). |
-| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Compilado en Ubuntu 22.04 (`x64`, glibc 2.35+) y Ubuntu 24.04 (`arm64`, glibc 2.39+); requiere controladores Vulkan/OpenGL y WebKitGTK 4.1 para las vistas previas integradas. |
-| Android | APK firmado (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) o posterior; cliente remoto que se conecta a un anfitrión de CodeNomad en ejecución (consulta [Acceso móvil](mobile.md#android-app)). |
-| iPhone, iPad | Aplicación sin firmar (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 o posterior; se instala con una herramienta externa que la firma con tu cuenta de Apple; cliente remoto (consulta [Acceso móvil](mobile.md#ios-app)). |
+| Windows | Instalador (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 o posterior; las vistas previas integradas usan WebView2. |
+| macOS | Archivo (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Extrae `CodeNomad.app`; las vistas previas integradas usan WKWebView (almacenes por perfil en macOS 14+). |
+| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64, arm64 | Compilado en Ubuntu 22.04 (`x64`, glibc 2.35+) y Ubuntu 24.04 (`arm64`, glibc 2.39+); requiere controladores Vulkan/OpenGL y WebKitGTK 4.1 para las vistas previas integradas. |
+| Android | APK firmado (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) o posterior; cliente remoto que se conecta a un anfitrión de CodeNomad en ejecución (consulta [Acceso móvil](mobile.md#android-app)). |
+| iPhone, iPad | Aplicación sin firmar (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 o posterior; se instala con una herramienta externa que la firma con tu cuenta de Apple; cliente remoto (consulta [Acceso móvil](mobile.md#ios-app)). |
 
 Las versiones de escritorio incluyen la aplicación de escritorio nativa, el backend nativo `codenomad-rs` y el paquete de navegador WebAssembly, por lo que no se requiere ninguna instalación de Node.js ni npm para ejecutarlas. Git no está incluido. La automatización nativa del navegador por agentes es compatible en escritorio en Windows, macOS y Linux; macOS y Linux usan vistas previas WebKit con límites de densidad y entrada propios del motor. En Linux, las vistas previas integradas requieren una ventana X11; las ventanas nativas de Wayland no son compatibles. Consulta las [vistas previas del navegador](browser-sidecars.md#signins-automation).
 
@@ -25,14 +25,14 @@ Si una descarga verificada se bloquea al iniciarse, consulta la [solución de pr
 Desde la carpeta que contiene la AppImage descargada, sustituye la arquitectura (`x64` o `arm64`) y la versión por las reales:
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Si FUSE no está disponible, usa el modo de extracción y ejecución de la AppImage:
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Para problemas con controladores gráficos de Linux o al iniciar con FUSE, consulta [Gráficos de Linux y FUSE](troubleshooting.md#linux-graphics).
@@ -65,3 +65,7 @@ CodeNomad prefiere ejecutables compatibles presentes en `PATH` y admite seleccio
 Instala Git y OpenCode en el host y sigue la [guía de inicio del servidor](server.md) para el ejecutable `codenomad-rs` y su interfaz WebAssembly en `public/`. En el host usa la URL HTTP de bucle local indicada; en otro dispositivo, un enlace de emparejamiento por túnel o HTTPS directo. Deja el servidor en marcha durante el uso.
 
 Para puertos, direcciones de escucha y TLS, consulta [acceso directo](remote-access.md). Para emparejar un dispositivo sin abrir puertos entrantes, usa [Control remoto](remote-control.md). Para los comandos de desarrollo y empaquetado, consulta [compilaciones desde el código fuente](support.md#build-from-source).
+
+## Actualizar desde CodeNomad 1.x {#upgrade-v1}
+
+CodeNomad 2.0 importa tus pestañas y configuración existentes sin borrar datos de usuario, migra automáticamente las Misiones a v3 y actualiza los complementos integrados de OpenCode al conectar. En Windows, el instalador 2.0 reemplaza limpiamente una instalación 1.x y sus accesos directos; elimina manualmente cualquier archivo portable 1.x cuando 2.0 esté funcionando.

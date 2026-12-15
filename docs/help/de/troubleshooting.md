@@ -7,10 +7,10 @@
 macOS kann den ersten Start eines Downloads unter Quarantäne blockieren, etwa ohne Apple-Notarisierung. Vergleichen Sie das Archiv mit der offiziellen Veröffentlichung, bevor Sie es freigeben.
 
 1. Prüfen Sie Download-Herkunft und installierten App-Pfad.
-2. Ist die App unter `/Applications/CodeNomad Rune.app` installiert, entfernen Sie ihr Quarantäneattribut:
+2. Ist die App unter `/Applications/CodeNomad.app` installiert, entfernen Sie ihr Quarantäneattribut:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. Starten Sie erneut. Bei der Meldung **Not Opened** können Sie nach dem blockierten Start stattdessen in **System Settings → Privacy & Security** für CodeNomad **Open Anyway** wählen und mit Ihrem Administratorpasswort bestätigen.
@@ -22,13 +22,13 @@ Dies ändert das macOS-Quarantäneattribut dieser Anwendung. Es repariert keinen
 Kann das AppImage wegen fehlendem FUSE nicht eingebunden werden, verwenden Sie den Entpacken-und-Ausführen-Modus (ersetzen Sie `x64` auf ARM64-Hosts durch `arm64`); siehe [Linux-Installation](install.md#linux-install):
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Wenn sich das Linux-Fenster nicht öffnet oder leer bleibt, prüfen Sie die Grafiktreiber. Installieren Sie unter Debian oder Ubuntu den Vulkan-Loader und passende Mesa-Treiber (`libvulkan1`, `mesa-vulkan-drivers`). Starten Sie Rune zur Diagnose mit bevorzugtem CPU-Start:
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Geeignete undurchsichtige Fenster bleiben beim CPU-Renderer, bis ein Bild eine GPU-Funktion benötigt. Transparente Fenster können die GPU weiterhin verwenden. Startet der lokale `codenomad-rs` nicht, öffnen Sie das AppImage im Terminal, lesen Sie die Startfehler und prüfen Sie Architektur und glibc-Version.

@@ -19,7 +19,7 @@ Der stabile Kanal wählt das neueste finale Release mit `latest-rune.json` und l
 
 | Installation | In-App-Update-Verhalten |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Prüft die Installersignatur und, falls angegeben, SHA-256, dann ersetzt das vorbereitete Setup die App und startet sie neu. |
+| Windows x64 (`CodeNomad-windows-x64-<version>-setup.exe`) | Prüft die Installersignatur und, falls angegeben, SHA-256, dann ersetzt das vorbereitete Setup die App und startet sie neu. |
 | macOS Apple Silicon / Intel (`.app`-Bundle) | Lädt das signierte `.app.tar.gz`-Paket herunter, prüft es, tauscht das beschreibbare `.app`-Bundle atomar aus und startet neu. |
 | Linux x64 / arm64 AppImage | Erfordert einen eingebetteten Updater-Schlüssel und eine reguläre Datei unter `$APPIMAGE` in einem beschreibbaren übergeordneten Verzeichnis. Weder die Datei noch das Verzeichnis dürfen symbolische Links sein. Der Updater lädt die signierte `.AppImage` herunter, prüft sie, ersetzt die Datei atomar und startet die App neu. |
 | Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **Installieren und neu starten** an: Die App lädt die APK herunter, prüft Signatur und SHA-256 und installiert sie über sich selbst. |
@@ -44,6 +44,6 @@ Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --up
 
 CodeNomad-Updates, OpenCode-CLI-Updates, Neustarts des gemeinsamen Dienstes und das Neuladen der nativen Konfiguration sind getrennte Vorgänge. Das Neuladen wirkt sich auf geladene Locations und Anfragen aus.
 
-Desktop-Builds enthalten `codenomad-rune`, das native `codenomad-rs`-Backend und das WebAssembly-UI-Bundle; eine gebündelte Node.js- oder npm-Laufzeit wird weder mitgeliefert noch benötigt. Systemwerkzeuge, die Plattform-WebView (WebView2, WKWebView oder WebKitGTK) und der OpenCode-Dienst werden unabhängig verwaltet.
+Desktop-Builds enthalten `CodeNomad`, das native `codenomad-rs`-Backend und das WebAssembly-UI-Bundle; eine gebündelte Node.js- oder npm-Laufzeit wird weder mitgeliefert noch benötigt. Systemwerkzeuge, die Plattform-WebView (WebView2, WKWebView oder WebKitGTK) und der OpenCode-Dienst werden unabhängig verwaltet.
 
 Verwenden Sie **Einstellungen → OpenCode** für Laufzeitauswahl, Installation/Update und explizite Dienststeuerung. Prüfen Sie vor Neustart/Neuladen die [OpenCode-Einrichtung](opencode.md), besonders bei geteiltem Daemon mit anderen Fenstern/Nutzern oder Missionen. Wiederholen Sie niemals einen ungewissen Prompt/eine Änderung allein wegen abgeschlossenem Update/Wiederverbinden.

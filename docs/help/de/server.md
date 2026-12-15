@@ -43,7 +43,7 @@ Informationen zur Bindung, zu Zertifikaten und zur Gerätekopplung finden Sie un
 
 ## Öffentliche CLI-Referenz {#cli-reference}
 
-Starten Sie die Desktop-App (`codenomad-rune`)? Siehe [Desktop-Startargumente](desktop.md#desktop-cli) für `--new-window`, Desktop-Profile und Programmbeispiele. Die folgende Tabelle beschreibt die Programmdatei des eigenständigen Servers `codenomad-rs`.
+Starten Sie die Desktop-App (`CodeNomad`)? Siehe [Desktop-Startargumente](desktop.md#desktop-cli) für `--new-window`, Desktop-Profile und Programmbeispiele. Die folgende Tabelle beschreibt die Programmdatei des eigenständigen Servers `codenomad-rs`.
 
 Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--flag <value>` oder `--flag=<value>`; Schalter nehmen keinen Wert an. HTTPS-/HTTP-Werte erkennen `1`, `true`, `yes`, `y` und `on` unabhängig von Groß-/Kleinschreibung als aktiviert; verwenden Sie zur Klarheit explizites `true`/`false`.
 
