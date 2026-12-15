@@ -41,8 +41,8 @@ pub fn entry_icon(name: &str, expanded: Option<bool>) -> &'static Icon {
     }
 }
 
-pub fn root(dark: bool, name: &str, directory: &str) -> El {
-    let t = tokens(dark);
+pub fn root(name: &str, directory: &str) -> El {
+    let t = tokens(crate::layout::dark());
     let size = t.number("font-size-sm").px();
     rune::row()
         .w_full()
@@ -142,7 +142,8 @@ pub fn rows<S: 'static>(
         })
 }
 
-pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
+pub fn row(rtl: bool, row: Row<'_>) -> El {
+    let dark = crate::layout::dark();
     let t = tokens(dark);
     let m = |name| t.metric("workspaceRow", name).px();
     let indent = row.depth as f32 * m("step");

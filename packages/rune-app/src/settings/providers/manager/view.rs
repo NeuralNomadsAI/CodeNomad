@@ -19,12 +19,9 @@ impl Manager {
         let mut body = col().full_width().separate(Space::Sm);
         if mgr.expanded {
             if !available {
-                body = body.child(
-                    rune_theme_codenomad::feedback::empty_box(t(
-                        "settings.providers.empty.noInstance",
-                    ))
-                    .role("status"),
-                );
+                body = body.child(rune_theme_codenomad::feedback::empty_box(t(
+                    "settings.providers.empty.noInstance",
+                )));
             } else if let Some(vis_pid) = catalog.visibility.provider_id.as_deref()
                 && let Some(snap) = &mgr.snapshot
                 && let Some(provider) = snap.providers.iter().find(|p| p.id == vis_pid)
@@ -49,12 +46,9 @@ impl Manager {
                         .filter(|p| p.is_configured())
                         .collect();
                     if configured.is_empty() {
-                        body = body.child(
-                            rune_theme_codenomad::feedback::empty_box(t(
-                                "settings.providers.empty.noConfiguredProviders",
-                            ))
-                            .role("status"),
-                        );
+                        body = body.child(rune_theme_codenomad::feedback::empty_box(t(
+                            "settings.providers.empty.noConfiguredProviders",
+                        )));
                     } else {
                         for provider in configured {
                             body = body.child(accounts::card(

@@ -232,11 +232,8 @@ pub(super) fn header(
         } else {
             ""
         };
-        let title_row = (!heading_text.is_empty()).then(|| {
-            shell::header_active_title(heading_text)
-                .key("chat-title")
-                .role("heading")
-        });
+        let title_row = (!heading_text.is_empty())
+            .then(|| shell::header_active_title(heading_text).key("chat-title"));
         return shell::header_two_row(reserve_left, reserve_right, touch, top_actions, title_row)
             .key("session-header");
     }
@@ -258,11 +255,7 @@ pub(super) fn header(
     };
     let meter = (project || active_conversation).then(|| context_meter(s, meter_density));
     let show_center_title = !left_open && !title.is_empty();
-    let title_row = show_center_title.then(|| {
-        shell::header_active_title(title)
-            .key("chat-title")
-            .role("heading")
-    });
+    let title_row = show_center_title.then(|| shell::header_active_title(title).key("chat-title"));
     let status_pill = header_status_pill(s);
     let mut actions = Vec::with_capacity(10);
     if let Some(meter) = meter {
