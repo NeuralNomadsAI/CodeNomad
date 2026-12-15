@@ -1291,26 +1291,22 @@ async fn settle_files_unstage_preserves_an_indexed_child_created_after_validatio
     let _serial = test_git_serial().await;
     let f = setup_repo("git-unstage-directory-race").await;
     raw_git(&f.root, &["commit", "--allow-empty", "-qm", "base"]);
-    std::fs::write(f.root.join("p"), "selected").unwrap();
+    let p = f.root.join("p");
+    std::fs::write(&p, "selected").unwrap();
     raw_git(&f.root, &["add", "p"]);
-    let paths = vec!["p".to_owned()];
+    let (paths, raced) = (vec!["p".to_owned()], std::cell::Cell::new(false));
     stage_scope::check(&f.root, &paths, &[], false).await.unwrap();
-    let _result = apply_paths_with(
-        &f.root,
-        false,
-        &paths,
-        || {
-            let p = f.root.join("p");
+    let race = || {
+        if !raced.replace(true) {
             std::fs::remove_file(&p).unwrap();
             std::fs::create_dir(&p).unwrap();
             std::fs::write(p.join("child"), "only in index").unwrap();
             raw_git(&f.root, &["add", "p"]);
             std::fs::remove_dir_all(&p).unwrap();
-            Ok(())
-        },
-        |_| {},
-    )
-    .await;
+        }
+        Ok(())
+    };
+    let _result = apply_paths_with(&f.root, false, &paths, race, |_| {}).await;
     assert_eq!(raw_git(&f.root, &["ls-files"]), "p/child");
     assert_eq!(raw_git(&f.root, &["show", ":p/child"]), "only in index");
 }

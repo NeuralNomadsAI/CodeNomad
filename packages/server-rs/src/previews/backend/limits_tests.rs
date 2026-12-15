@@ -396,7 +396,8 @@ async fn direct_and_saved_relay_git_status_parity_at_real_8192_and_8193_limit() 
                 let wt = wt_root.clone();
                 async move { Json(json!([{"directory": wt}])) }
             }),
-        );
+        )
+        .route("/api/worktree/refresh", post(|| async { Status::NO_CONTENT }));
     let opencode_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let opencode_addr = opencode_listener.local_addr().unwrap();
     let opencode_task = tokio::spawn(async move { axum::serve(opencode_listener, fake_opencode).await.unwrap() });

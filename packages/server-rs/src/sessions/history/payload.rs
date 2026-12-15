@@ -650,9 +650,8 @@ fn window_payload_direct_message_validation_matches_contract() {
             "messages": messages,
             "older": null,
             "newer": null,
-            "partial": false,
-            "hasOlder": false,
-            "hasNewer": false
+            "resume": { "kind": "latest" },
+            "latest": true
         });
         let body = serde_json::to_vec(&json!({ "output": output })).unwrap();
         process_history_payload(Status::OK, body, "window", "w", "s", false, false, || true)
@@ -686,9 +685,8 @@ fn window_payload_direct_message_validation_matches_contract() {
             "messages": [],
             "older": null,
             "newer": null,
-            "partial": false,
-            "hasOlder": false,
-            "hasNewer": false
+            "resume": { "kind": "latest" },
+            "latest": true
         }
     }))
     .unwrap();

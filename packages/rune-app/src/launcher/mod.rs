@@ -271,7 +271,7 @@ pub struct Launcher {
     pub(crate) open_session_menu: Option<(String, bool, bool)>,
     pub(crate) focused_session_row: Option<String>,
     pub(crate) hovered_session_row: Option<String>,
-    wake: rune::Waker,
+    pub(crate) wake: rune::Waker,
 }
 enum Reply {
     Connected(Backend, Vec<Project>, String, Option<VersionMeta>),

@@ -492,6 +492,9 @@ async fn auth_sweep_exits_when_skip_enabled_and_parks_while_sessions_are_empty()
         let state = app.auth.sessions.lock().unwrap();
         state.sessions.get(&sid).unwrap().principal.clone()
     };
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
 
     tokio::time::advance(Duration::from_secs(2)).await;
     for _ in 0..4 {
