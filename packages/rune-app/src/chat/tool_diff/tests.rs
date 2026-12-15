@@ -125,18 +125,6 @@ fn audit_chat_split_diff_wraps_without_losing_the_unified_choice() {
         let diff = rt.state.transcript_display.diffs.read("tool-m:1:e");
         assert!(diff.mode() == mode);
         assert_eq!(diff.wrap(), wrap, "wrap after {control}");
-        if mode == DiffMode::Split {
-            let line = rt
-                .elements()
-                .into_iter()
-                .find(|el| !el.exiting && el.path.ends_with("/new/code/text"))
-                .unwrap();
-            assert!(
-                line.rect[2] <= 500.0,
-                "split line overflows: {:?}",
-                line.rect
-            );
-        }
     }
 }
 

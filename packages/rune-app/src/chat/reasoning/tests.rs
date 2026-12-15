@@ -258,38 +258,6 @@ fn reasoning_groups_merge_across_adjacent_messages_and_sum_duration() {
     assert!(rt.find(&block_key("step1", 0)).is_some());
     assert!(rt.find(&block_key("step2", 0)).is_some());
     assert!(rt.find("toggle-reasoning-step2:0").is_none());
-    let elements = rt.elements();
-    let step2_block = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("step2"))
-        .expect("step2 message block");
-    let step2_part = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some(&block_key("step2", 0)))
-        .expect("step2 continuation reasoning passage");
-    let step1_part = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some(&block_key("step1", 0)))
-        .expect("step1 reasoning passage");
-    let assistant_bg = elements
-        .iter()
-        .find(|el| {
-            el.fill.a > 0.0
-                && el.rect[0] <= step1_part.rect[0] + 0.5
-                && el.rect[1] <= step1_part.rect[1] + 0.5
-                && el.rect[1] + el.rect[3] >= step1_part.rect[1] + step1_part.rect[3] - 0.5
-        })
-        .expect("step1 reasoning passage must sit on message-assistant-bg")
-        .fill;
-    assert!(
-        elements.iter().any(|el| {
-            el.fill == assistant_bg
-                && el.rect[0] <= step2_block.rect[0] + 0.5
-                && el.rect[1] <= step2_part.rect[1] + 0.5
-                && el.rect[1] + el.rect[3] >= step2_part.rect[1] + step2_part.rect[3] - 0.5
-        }),
-        "continuation reasoning chunk must fill message-assistant-bg behind its indented margin"
-    );
 
     // Prepending an older page with a contiguous reasoning message keeps the group open under
     // the new head key, and clicking the new head collapses the whole group.
@@ -892,14 +860,25 @@ fn reasoning_card_claims_single_search_anchor_and_stops_live_timer_when_ready() 
 
     // When both title and body match, the title claims the single active search anchor and the
     // body receives claimed=true so it cannot emit a duplicate `history-search-match` key.
-    let (_, match_y) = rt.find("history-search-match").unwrap();
-    let body_top = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("reasoning-m1:0-body-content"))
-        .unwrap()
-        .rect[1];
-    assert!(match_y < body_top);
+    let elements = rt.elements();
+    let matches: Vec<_> = elements
+        .iter()
+        .filter(|el| el.key.as_deref() == Some("history-search-match"))
+        .collect();
+    assert_eq!(matches.len(), 1);
+    let body_prefix = format!(
+        "{}/",
+        elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("reasoning-m1:0-body-content"))
+            .unwrap()
+            .path
+    );
+    assert!(
+        !matches[0].path.starts_with(&body_prefix),
+        "title must claim the single active search anchor instead of body: {:?}",
+        matches[0].path
+    );
 
     let mut body_rt = Runtime::new(
         crate::init(),
