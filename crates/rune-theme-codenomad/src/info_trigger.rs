@@ -315,6 +315,23 @@ mod tests {
                 !read_open(&rt.state),
                 "{key}: focus loss dismisses pinned tip"
             );
+
+            // Pointer click opens pinned tip and clicking another control outside dismisses it.
+            let (tx, ty) = rt.find(key).unwrap();
+            rt.pointer_down(tx, ty);
+            rt.pointer_up(tx, ty);
+            now += 0.02;
+            rt.frame(now);
+            assert!(read_open(&rt.state), "{key}: pointer click opens");
+            let (ox, oy) = rt.find("other").unwrap();
+            rt.pointer_down(ox, oy);
+            rt.pointer_up(ox, oy);
+            now += 0.02;
+            rt.frame(now);
+            assert!(
+                !read_open(&rt.state),
+                "{key}: clicking outside dismisses pinned tip"
+            );
         }
 
         // Help link activates once on click, Enter and Space.

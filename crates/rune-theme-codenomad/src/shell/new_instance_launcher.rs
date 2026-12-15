@@ -1,14 +1,15 @@
 //! Anchored quick recent-tabs popover opened from the tab-strip `+` button.
 //! Mirrors `packages/ui/src/components/new-instance-launcher.tsx` and `recent-tabs-menu.tsx`.
+use super::popover::{PopoverElevation, PopoverTransition, mount_scrim_popover};
 use crate::{
-    Length, Space, TextRole, kit,
+    Length, Space, TextRole,
     layout::{self, Layout},
     list_row::{ListRow, RowDivider, RowSelection, apply_divider},
     search_field::SearchField,
     tokens,
 };
 use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Placement, popover, scrim_tx};
+use rune_kit::Placement;
 
 const POPOVER_MAX_WIDTH: f32 = 448.0;
 const POPOVER_MIN_WIDTH: f32 = 260.0;
@@ -65,7 +66,6 @@ pub fn popover<S: 'static>(
 ) {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
     let width = (vw - 16.0).clamp(POPOVER_MIN_WIDTH, POPOVER_MAX_WIDTH);
@@ -135,11 +135,17 @@ pub fn popover<S: 'static>(
         .on_press(|_: &mut S| {})
         .on_key(on_key);
 
-    layer.push(scrim_tx(scrim_key, on_dismiss));
-    let elevated = k.elevate(surface, &k.elevation.md);
-    layer.push(
-        popover::anchored(&k, elevated, anchor, Placement::BottomStart, POPOVER_GUTTER)
-            .transition(rune::Transition::none()),
+    mount_scrim_popover(
+        surface,
+        scrim_key,
+        anchor,
+        Placement::BottomStart,
+        POPOVER_GUTTER,
+        None,
+        PopoverElevation::Panel,
+        PopoverTransition::None,
+        on_dismiss,
+        layer,
     );
 }
 
@@ -314,5 +320,99 @@ mod tests {
                 assert_eq!(item["se"], name == selected);
             }
         }
+    }
+
+    #[test]
+    fn popover_uses_anchored_scrim_and_returns_focus_on_unmount() {
+        struct State {
+            open: bool,
+            anchor_mounted: bool,
+            query: rune::TextEdit,
+            outside_hits: usize,
+        }
+
+        let mut rt = Runtime::new(
+            State {
+                open: true,
+                anchor_mounted: true,
+                query: rune::TextEdit::new(""),
+                outside_hits: 0,
+            },
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    if s.open {
+                        let search = layout::hinted_field(&s.query, "Filter")
+                            .label("Filter recents")
+                            .on_edit(|s: &mut State| &mut s.query);
+                        popover(
+                            "launcher-dialog",
+                            "launcher-scrim",
+                            "new-tab-btn",
+                            "Recent tabs",
+                            "Open a recent workspace",
+                            (640.0, 480.0),
+                            None,
+                            search,
+                            "launcher-search",
+                            None,
+                            |_: &mut State, _| {},
+                            "launcher-list",
+                            Vec::new(),
+                            |_: &mut State, _, _| false,
+                            |s: &mut State, _| s.open = false,
+                            &mut layers,
+                        );
+                    }
+                    let root = col()
+                        .size(640.0, 480.0)
+                        .children(s.anchor_mounted.then(|| {
+                            layout::button("New tab", false, |s: &mut State| s.open = !s.open)
+                                .key("new-tab-btn")
+                        }))
+                        .child(
+                            layout::button("Outside", false, |s: &mut State| s.outside_hits += 1)
+                                .key("outside")
+                                .absolute(520.0, 420.0),
+                        );
+                    layout::with_overlays(root, layers)
+                })
+            },
+            (640.0, 480.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        // Blocking scrim dismisses without letting the outside button fire.
+        let (ox, oy) = rt.find("outside").expect("outside");
+        rt.pointer_down(ox, oy);
+        rt.pointer_up(ox, oy);
+        rt.frame(0.02);
+        assert!(!rt.state.open);
+        assert_eq!(rt.state.outside_hits, 0);
+
+        // Unmounting while search input is focused returns focus to the anchor button.
+        rt.update(|s, _| s.open = true);
+        rt.frame(0.02);
+        rt.update(|_, tx| tx.focus("launcher-search", true));
+        rt.frame(0.02);
+        rt.update(|s, _| s.open = false);
+        rt.frame(0.02);
+        let mut focused = None;
+        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+        assert_eq!(focused.as_deref(), Some("new-tab-btn"));
+
+        // If the anchor disappears while open, the anchored scrim does not trap outside clicks.
+        rt.update(|s, _| s.open = true);
+        rt.frame(0.04);
+        rt.update(|s, _| s.anchor_mounted = false);
+        rt.frame(0.06);
+        rt.frame(1.0);
+        let (ox, oy) = rt.find("outside").expect("outside");
+        rt.pointer_down(ox, oy);
+        rt.pointer_up(ox, oy);
+        rt.frame(1.02);
+        assert_eq!(rt.state.outside_hits, 1);
     }
 }

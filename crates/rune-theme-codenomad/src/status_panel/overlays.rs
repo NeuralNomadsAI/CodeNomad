@@ -1,4 +1,11 @@
-use crate::{Space, TextRole, kit, layout, layout::Layout, tokens};
+use crate::{
+    Space, TextRole, layout,
+    layout::Layout,
+    shell::popover::{
+        PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
+    },
+    tokens,
+};
 use rune::{El, Key, Mods, Span, Tx, col, text};
 use rune_kit::{Placement, popover};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -115,7 +122,7 @@ fn transient_or_pinned(state: &ActiveHints, key: &str) -> bool {
         .is_some_and(|id| id == key)
 }
 
-fn hint(
+fn hint<S: 'static>(
     key: &str,
     trigger: El,
     hints: &Hints,
@@ -133,8 +140,8 @@ fn hint(
     };
     let content_key = format!("{key}-content");
     if shown {
-        let t = tokens(layout::dark());
-        let k = kit(layout::dark());
+        let dark = layout::dark();
+        let t = tokens(dark);
         let paragraphs = col()
             .padding(t.space(Space::Md).px())
             .gap(t.space(Space::Xs).px())
@@ -162,43 +169,46 @@ fn hint(
             }));
         let hover = hints.clone();
         let hover_key = key.to_owned();
-        let content = col()
-            .key(&content_key)
-            .max_w(if kind == HintKind::Command {
-                512.0
-            } else {
-                320.0
-            })
-            .shrink()
-            .min_w(0.0)
-            .min_h(0.0)
-            .role("tooltip")
-            .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base"))
-            .border_layout()
-            .radius(0.0)
-            .child(
-                popover::fit_scroll(paragraphs)
-                    .key(format!("{content_key}-scroll"))
-                    .hover_scrollbar(),
-            )
-            .on_hover_change_any(move |inside, _| {
-                set_active(&mut hover.0.borrow_mut().surface_hover, &hover_key, inside);
-            });
-        push(
-            popover::anchored(
-                &k,
-                k.elevate(content, &k.elevation.floating),
-                key,
-                if kind == HintKind::Summary && key == super::goal::SUMMARY_KEY {
-                    Placement::BottomStart
+        let content = overlay_chrome(
+            col()
+                .key(&content_key)
+                .max_w(if kind == HintKind::Command {
+                    512.0
                 } else {
-                    Placement::Top
-                },
-                t.popover_gap(),
-            )
-            .transition(rune::Transition::identity()),
+                    320.0
+                })
+                .shrink()
+                .min_w(0.0)
+                .min_h(0.0)
+                .role("tooltip")
+                .preserve_focus_on_press(true)
+                .on_background_press(|_: &mut S, tx: &mut Tx| tx.live_only())
+                .child(
+                    popover::fit_scroll(paragraphs)
+                        .key(format!("{content_key}-scroll"))
+                        .preserve_focus_on_press(true)
+                        .hover_scrollbar(),
+                )
+                .on_hover_change_any(move |inside, _| {
+                    set_active(&mut hover.0.borrow_mut().surface_hover, &hover_key, inside);
+                }),
+            dark,
+            PopoverBorder::Base,
+            true,
         );
+        push(anchor_surface(
+            content,
+            key,
+            if kind == HintKind::Summary && key == super::goal::SUMMARY_KEY {
+                Placement::BottomStart
+            } else {
+                Placement::Top
+            },
+            t.popover_gap(),
+            None,
+            PopoverElevation::Floating,
+            PopoverTransition::Identity,
+        ));
     }
     let hover_key = key.to_owned();
     let focus_key = key.to_owned();
@@ -206,7 +216,7 @@ fn hint(
     let focus = hints.clone();
     // A closed "i" keeps no transient state, so Escape still reaches the surface beneath.
     let transient = kind != HintKind::Info;
-    let trigger = trigger
+    let mut trigger = trigger
         .hover_delays(Duration::from_millis(200), Duration::from_millis(180))
         .on_hover_change_any(move |inside, _| {
             if !transient {
@@ -231,6 +241,9 @@ fn hint(
                 set_active(&mut state.surface_hover, &focus_key, false);
             }
         });
+    if shown {
+        trigger = trigger.described_by(&content_key);
+    }
     (trigger, shown.then(|| format!("{content_key}-scroll")))
 }
 
@@ -259,7 +272,7 @@ pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, re
     };
     let paragraphs = [("", body), ("", reason)];
     let count = if reason.is_empty() { 1 } else { 2 };
-    let (trigger, scroll) = hint(
+    let (trigger, scroll) = hint::<S>(
         key,
         trigger,
         &hints,
@@ -286,7 +299,7 @@ pub(crate) fn row_hint<S: 'static>(
     let paragraphs: Vec<_> = std::iter::once((heading, ""))
         .chain(details.lines().map(|line| ("", line)))
         .collect();
-    let (mut trigger, scroll) = hint(key, trigger, &hints, &paragraphs, kind);
+    let (mut trigger, scroll) = hint::<S>(key, trigger, &hints, &paragraphs, kind);
     if kind == HintKind::Command {
         let secondary_key = key.to_owned();
         let secondary = hints.clone();
@@ -350,7 +363,7 @@ pub(crate) fn attach_info_popover<S: 'static>(
     open: bool,
     activate: crate::primitives::TxAction<S>,
 ) -> El {
-    let (button, scroll) = hint(key, button, hints, paragraphs, HintKind::Info);
+    let (button, scroll) = hint::<S>(key, button, hints, paragraphs, HintKind::Info);
     let dismiss = open.then(|| {
         let hints = hints.clone();
         Rc::new(move |_: &mut S, _: &mut Tx| {
@@ -535,5 +548,120 @@ mod tests {
         rt.frame(1.25);
         assert!(rt.state.1, "a tap still opens output");
         assert!(!rt.state.0.pinned("shell"));
+    }
+
+    #[test]
+    fn pinned_info_preserves_focus_on_surface_press_and_hover_hands_off_to_keyboard() {
+        #[derive(Default)]
+        struct State {
+            hints: Hints,
+        }
+
+        let mut rt = Runtime::new(
+            State::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let (panel, overlays) = collect_overlays(&s.hints, || {
+                        col()
+                            .size(360.0, 260.0)
+                            .gap(24.0)
+                            .child(
+                                crate::info_trigger::structured_tip(
+                                    "Details",
+                                    &[("Heading", "Scrollable hint body.")],
+                                    false,
+                                    |_: &mut State| {},
+                                )
+                                .key("info-btn"),
+                            )
+                            .child(
+                                passive_summary::<State>(
+                                    "summary-btn",
+                                    layout::button("Summary", false, |_: &mut State| {})
+                                        .key("summary-btn"),
+                                    "Summary explanation",
+                                    "",
+                                )
+                                .absolute(10.0, 210.0),
+                            )
+                            .child(
+                                layout::button("Outside", false, |_: &mut State| {})
+                                    .key("outside-btn")
+                                    .absolute(250.0, 210.0),
+                            )
+                    });
+                    layout::with_overlays(
+                        panel.on_key_preview(|s: &mut State, event, _| {
+                            event.key == Key::Escape && s.hints.dismiss()
+                        }),
+                        overlays,
+                    )
+                })
+            },
+            (360.0, 260.0),
+            Env::new(false, 1.0),
+        );
+        rt.on_key = Some(|s, event, _| event.key == Key::Escape && s.hints.dismiss());
+        let shown = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+        };
+        let mut now = 0.0;
+        rt.frame(now);
+
+        // Open pinned info popover, press inside it (must stay open), then click outside.
+        let (ix, iy) = rt.find("info-btn").expect("info button");
+        rt.pointer_down(ix, iy);
+        rt.pointer_up(ix, iy);
+        now += 0.1;
+        rt.frame(now);
+        assert!(shown(&rt, "status-hint-Details-content"));
+
+        let (px, py) = rt
+            .find("status-hint-Details-content")
+            .expect("pinned hint surface");
+        rt.pointer_down(px, py);
+        rt.pointer_up(px, py);
+        now += 0.1;
+        rt.frame(now);
+        assert!(
+            shown(&rt, "status-hint-Details-content"),
+            "pressing inside the pinned hint surface must keep focus on its trigger and keep it open"
+        );
+
+        let (ox, oy) = rt.find("outside-btn").expect("outside button");
+        rt.pointer_down(ox, oy);
+        rt.pointer_up(ox, oy);
+        now += 0.1;
+        rt.frame(now);
+        assert!(!shown(&rt, "status-hint-Details-content"));
+
+        // Hover opens passive summary tooltip, then keyboard focus keeps it open until Escape.
+        let (sx, sy) = rt.find("summary-btn").expect("summary button");
+        rt.pointer_move(sx, sy);
+        now += 0.05;
+        rt.frame(now);
+        now += 0.3;
+        rt.frame(now);
+        assert!(shown(&rt, "summary-btn-content"));
+
+        rt.update(|_, tx| tx.focus("summary-btn", true));
+        rt.pointer_move(ox, oy);
+        now += 0.05;
+        rt.frame(now);
+        now += 0.3;
+        rt.frame(now);
+        assert!(
+            shown(&rt, "summary-btn-content"),
+            "keyboard focus must keep summary tooltip open after pointer leaves"
+        );
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        now += 0.05;
+        rt.frame(now);
+        assert!(!shown(&rt, "summary-btn-content"));
     }
 }

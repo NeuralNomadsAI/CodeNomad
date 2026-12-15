@@ -1,6 +1,9 @@
 //! In-window dropdown menus for the Windows desktop titlebar.
 //!
 //! Rune Kit's non-modal menu keeps adjacent triggers hoverable and consumes outside presses.
+use super::popover::{
+    PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
+};
 use crate::{
     Length, Space, TextRole,
     button::{Button, ControlSize},
@@ -12,7 +15,6 @@ use rune::{El, Key, KeyEvent, Mods, Tx, el, row, text};
 use rune_kit::{
     Placement,
     headless::{Listbox, MenuItem, anchor_trigger, trigger_key},
-    popover,
 };
 use std::rc::Rc;
 
@@ -356,38 +358,42 @@ pub fn titlebar_menu_popover<S: 'static>(
                 sub_rows.push(menu_separator(format!("titlebar-sub-sep-{idx}")));
             }
         }
-        let sub_surface = Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
-            .as_menu()
-            .label(sub_label)
-            .build()
-            .min_w(SUBMENU_MIN_WIDTH)
-            .py(t.space(Space::Xxs).px())
-            .radius(0.0)
-            .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base"))
-            .on_press(|_: &mut S| {})
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                if ev.mods != Mods::default() {
-                    return false;
-                }
-                let rtl = tx.key_direction() == rune::Direction::Rtl;
-                let close_key = if rtl { Key::Right } else { Key::Left };
-                if ev.key == close_key || ev.key == Key::Escape {
-                    sub_toggle(s, false, tx);
-                    tx.focus(sub_anchor, true);
-                    true
-                } else {
-                    false
-                }
-            })
-            .children(sub_rows);
-        let elevated_sub = k.elevate(sub_surface, &k.elevation.md);
-        layer.push(popover::anchored(
-            &k,
-            elevated_sub,
+        let sub_surface = overlay_chrome(
+            Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
+                .as_menu()
+                .label(sub_label)
+                .build()
+                .focus_return(sub_anchor)
+                .min_w(SUBMENU_MIN_WIDTH)
+                .py(t.space(Space::Xxs).px())
+                .on_press(|_: &mut S| {})
+                .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                    if ev.mods != Mods::default() {
+                        return false;
+                    }
+                    let rtl = tx.key_direction() == rune::Direction::Rtl;
+                    let close_key = if rtl { Key::Right } else { Key::Left };
+                    if ev.key == close_key || ev.key == Key::Escape {
+                        sub_toggle(s, false, tx);
+                        tx.focus(sub_anchor, true);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .children(sub_rows),
+            dark,
+            PopoverBorder::Base,
+            false,
+        );
+        layer.push(anchor_surface(
+            sub_surface,
             sub_anchor,
             Placement::RightStart,
             crate::tokens::POPOVER_ATTACHED_GAP,
+            None,
+            PopoverElevation::Panel,
+            PopoverTransition::FadeOut,
         ));
     }
 }
@@ -784,5 +790,63 @@ mod tests {
                 .and_then(serde_json::Value::as_str),
             Some("Ctrl+Shift+P")
         );
+    }
+
+    #[test]
+    fn titlebar_submenu_returns_focus_to_parent_item_on_unmount() {
+        let mut rt = Runtime::new(
+            MenuApp {
+                sub_open: true,
+                ..MenuApp::default()
+            },
+            |s, cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    let entries = vec![TitlebarMenuEntry::Submenu {
+                        id: "item-sub",
+                        label: "More".into(),
+                        enabled: true,
+                        open: s.sub_open,
+                        on_open: Rc::new(|s: &mut MenuApp, open, _| s.sub_open = open),
+                        items: vec![TitlebarMenuEntry::Item {
+                            id: "sub-first",
+                            label: "Nested".into(),
+                            enabled: true,
+                            checked: None,
+                            shortcut: None,
+                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
+                        }],
+                    }];
+                    titlebar_menu_popover(
+                        "menu-anchor",
+                        "menu-anchor",
+                        "File",
+                        entries,
+                        |_: &mut MenuApp, _| {},
+                        |_: &mut MenuApp, _, _| {},
+                        &mut layers,
+                    );
+                    let mut root = col().w(400.0).h(300.0).child(anchor_trigger(
+                        trigger_key("menu-anchor"),
+                        Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
+                    ));
+                    for layer in layers {
+                        root = root.child(layer);
+                    }
+                    root
+                })
+            },
+            (400.0, 300.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("sub-first", true));
+        rt.frame(0.016);
+
+        rt.update(|s, _| s.sub_open = false);
+        rt.frame(0.016);
+        let mut focused = None;
+        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+        assert_eq!(focused.as_deref(), Some("item-sub"));
     }
 }

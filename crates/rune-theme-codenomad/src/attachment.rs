@@ -87,19 +87,25 @@ pub fn picture_hover(image: &rune::Image, label: &str, anchor: &str) -> Option<E
     let image = picture_pixels(image, label)?.max_w(320.0).max_h(320.0);
     let dark = layout::dark();
     let theme = tokens(dark);
-    let body = rune::col()
-        .key("attachment-image-hover")
-        .pad(Space::Sm)
-        .fill(theme.color("surface-overlay"))
-        .child(image)
-        .a11y_hidden()
-        .inert();
-    Some(rune_kit::popover::anchored(
-        &crate::kit(dark),
+    let body = crate::shell::popover::overlay_chrome(
+        rune::col()
+            .key("attachment-image-hover")
+            .pad(Space::Sm)
+            .child(image)
+            .a11y_hidden()
+            .inert(),
+        dark,
+        crate::shell::popover::PopoverBorder::None,
+        false,
+    );
+    Some(crate::shell::popover::anchor_surface(
         body,
         anchor,
         rune_kit::Placement::TopStart,
         theme.popover_panel_gap(),
+        None,
+        crate::shell::popover::PopoverElevation::None,
+        crate::shell::popover::PopoverTransition::FadeOut,
     ))
 }
 
