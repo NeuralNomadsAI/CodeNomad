@@ -1,38 +1,23 @@
 use crate::{
-    Space, kit,
+    Space,
+    floating_window::{self, FloatingWindow},
+    kit,
     layout::{self, Layout},
     window_control,
     window_frame::{HeaderSurface, UtilityHeader, WindowFrame},
 };
 #[cfg(test)]
 use rune::text;
-use rune::{El, Phase, ScrollSpec, col, el, row};
-use std::{cell::Cell, rc::Rc};
+use rune::{El, ScrollSpec, col, el, row};
+use std::{cell::RefCell, rc::Rc};
 
-type Point = [f32; 2];
+pub struct Position(Rc<RefCell<FloatingWindow>>);
 
-#[derive(Default)]
-pub struct Position(Rc<Geometry>);
-
-struct Geometry {
-    viewport: Cell<Point>,
-    position: Cell<Option<Point>>,
-    drag: Cell<Option<DragOrigin>>,
-}
-
-#[derive(Clone, Copy)]
-struct DragOrigin {
-    placed: Point,
-    saved: Option<Point>,
-}
-
-impl Default for Geometry {
+impl Default for Position {
     fn default() -> Self {
-        Self {
-            viewport: Cell::new([800.0, 600.0]),
-            position: Cell::default(),
-            drag: Cell::default(),
-        }
+        let mut window = FloatingWindow::default();
+        window.set_host_bounds([0.0, 0.0, 800.0, 600.0]);
+        Self(Rc::new(RefCell::new(window)))
     }
 }
 
@@ -66,16 +51,14 @@ pub fn view<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let kit = kit(dark);
-    let [w, h] = position.0.viewport.get();
+    let [w, h] = position.0.borrow().viewport();
     let width = (w - 32.0).clamp(w.min(280.0), 960.0);
     let height = (h * 0.8).min(620.0);
-    let [left, top] = position
-        .0
-        .position
-        .get()
-        .unwrap_or([(w - width) / 2.0, (h - height) / 2.0]);
-    let left = left.clamp(0.0, (w - width).max(0.0));
-    let top = top.clamp(0.0, (h - height).max(0.0));
+    let [left, top] =
+        position
+            .0
+            .borrow()
+            .pin_in([(w - width) / 2.0, (h - height) / 2.0], [w, h], width, 0.0);
 
     let close_key = format!("{key}-close");
     let return_focus = return_focus.map(str::to_owned);
@@ -91,50 +74,20 @@ pub fn view<S: 'static>(
     })
     .key(close_key.clone());
     let drag_position = position.0.clone();
-    let header = UtilityHeader::new(title)
-        .key(format!("{key}-drag"))
-        .surface(HeaderSurface::Plain)
-        .bottom_divider(true)
-        .pad_uniform(Space::Sm)
-        .maybe_subtitle(subtitle.map(single_line))
-        .action(actions.shrink())
-        .close_control(button)
-        .build_for(dark)
-        .cursor(rune::Cursor::Grab)
-        .preserve_focus_on_press(true)
-        .touch_drags_at_once()
-        .on_drag(move |_: &mut S, drag, tx| match drag.phase {
-            Phase::Down => {
-                drag_position.drag.set(Some(DragOrigin {
-                    placed: [left, top],
-                    saved: drag_position.position.get(),
-                }));
-                tx.live_only();
-            }
-            Phase::Move | Phase::Up => {
-                let Some(DragOrigin {
-                    placed: [x, y],
-                    saved,
-                }) = drag_position.drag.get()
-                else {
-                    tx.live_only();
-                    return;
-                };
-                if drag.phase == Phase::Up {
-                    drag_position.drag.set(None);
-                }
-                let next = if drag.cancelled() || (drag.dx == 0.0 && drag.dy == 0.0) {
-                    saved
-                } else {
-                    Some([x + drag.dx, y + drag.dy])
-                };
-                if drag_position.position.replace(next) == next {
-                    tx.live_only();
-                } else {
-                    tx.instant();
-                }
-            }
-        });
+    let header = floating_window::drag_surface(
+        UtilityHeader::new(title)
+            .key(format!("{key}-drag"))
+            .surface(HeaderSurface::Plain)
+            .bottom_divider(true)
+            .pad_uniform(Space::Sm)
+            .maybe_subtitle(subtitle.map(single_line))
+            .action(actions.shrink())
+            .close_control(button)
+            .build_for(dark),
+        move |_: &mut S, gesture, tx| {
+            drag_position.borrow_mut().drag(gesture, tx);
+        },
+    );
     let scroll_body = col()
         // Keyed so the reading position survives each rebuild; streaming output keeps
         // following its end while the reader stays at the bottom.
@@ -147,35 +100,37 @@ pub fn view<S: 'static>(
         .pad(Space::Md)
         .separate(Space::Sm)
         .child(body);
-    let window = WindowFrame::new(title)
-        .key(key)
-        .header(header)
-        .child(scroll_body.hover_scrollbar())
-        .build_surface_for(dark)
-        .absolute(left, top)
-        .unmirrored()
-        .size(width, height)
-        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
-        .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
-        .on_mount(move |_: &mut S, tx| tx.focus(close_key.clone(), tx.focus_visible()))
-        .on_key(move |s, event, tx| {
-            if event.key != rune::Key::Escape
-                || event.mods != rune::Mods::default()
-                || tx.key_repeat()
-            {
-                return false;
-            }
-            close(s, tx);
-            true
-        });
+    let window = position.0.borrow().track_frame::<S>(
+        WindowFrame::new(title)
+            .key(key)
+            .header(header)
+            .child(scroll_body.hover_scrollbar())
+            .build_surface_for(dark)
+            .absolute(left, top)
+            .unmirrored()
+            .size(width, height)
+            .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
+            .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
+            .on_mount(move |_: &mut S, tx| tx.focus(close_key.clone(), tx.focus_visible()))
+            .on_key(move |s, event, tx| {
+                if event.key != rune::Key::Escape
+                    || event.mods != rune::Mods::default()
+                    || tx.key_repeat()
+                {
+                    return false;
+                }
+                close(s, tx);
+                true
+            }),
+    );
     let geometry = position.0.clone();
     el().key(format!("{key}-layer"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .on_layout_tx(move |_: &mut S, [_, _, w, h], tx| {
-            if geometry.viewport.replace([w, h]) == [w, h] {
-                tx.live_only();
-            } else {
+        .on_layout_tx(move |_: &mut S, bounds, tx| {
+            if geometry.borrow_mut().set_host_bounds(bounds) {
                 tx.instant();
+            } else {
+                tx.live_only();
             }
         })
         .child(kit.elevate(window, &kit.elevation.overlay))
@@ -231,7 +186,7 @@ fn diagnostic_window_moves_and_leaves_the_background_interactive() {
     assert!(
         (moved_x - x - 40.0).abs() < 1.0 && (moved_y - y - 40.0).abs() < 1.0,
         "x={x} y={y} moved_x={moved_x} moved_y={moved_y} pos={:?}",
-        rt.state.position.0.position.get()
+        rt.state.position.0.borrow().position()
     );
 
     let (x, y) = rt.find("background").unwrap();

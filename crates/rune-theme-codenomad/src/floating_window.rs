@@ -71,6 +71,11 @@ impl FloatingWindow {
         self.viewport
     }
 
+    #[cfg(test)]
+    pub(crate) fn position(&self) -> Option<[f32; 2]> {
+        self.position
+    }
+
     pub fn track_frame<S: 'static>(&self, element: El) -> El {
         let frame = self.frame.clone();
         let last_pin = self.last_pin.clone();
@@ -110,27 +115,43 @@ impl FloatingWindow {
                         .unwrap_or([0.0, 0.0])
                 };
                 self.drag = Some((start, self.position));
+                tx.live_only();
             }
             WindowDrag::Move([dx, dy]) => {
-                if let Some(([x, y], _)) = self.drag {
-                    self.position = Some([x + dx, y + dy]);
+                let Some(([x, y], _)) = self.drag else {
+                    tx.live_only();
+                    return;
+                };
+                let next = Some([x + dx, y + dy]);
+                if self.position == next {
+                    tx.live_only();
+                } else {
+                    self.position = next;
                     tx.instant();
                 }
             }
             WindowDrag::End(at) => {
-                if let Some(([x, y], original)) = self.drag.take() {
-                    self.position = at
-                        .map(|[dx, dy]| {
-                            let raw = [x + dx, y + dy];
-                            if let Some(pin) = self.last_pin.get() {
-                                let [_, _, fw, fh] = self.frame.get();
-                                let w = if fw > 0.0 { fw } else { pin.fallback_width };
-                                clamp_position(raw, [w, fh.max(0.0)], pin.viewport, pin.inset)
-                            } else {
-                                raw
-                            }
-                        })
-                        .or(original);
+                let Some(([x, y], original)) = self.drag.take() else {
+                    tx.live_only();
+                    return;
+                };
+                let next = at
+                    .filter(|[dx, dy]| *dx != 0.0 || *dy != 0.0)
+                    .map(|[dx, dy]| {
+                        let raw = [x + dx, y + dy];
+                        if let Some(pin) = self.last_pin.get() {
+                            let [_, _, fw, fh] = self.frame.get();
+                            let w = if fw > 0.0 { fw } else { pin.fallback_width };
+                            clamp_position(raw, [w, fh.max(0.0)], pin.viewport, pin.inset)
+                        } else {
+                            raw
+                        }
+                    })
+                    .or(original);
+                if self.position == next {
+                    tx.live_only();
+                } else {
+                    self.position = next;
                     tx.instant();
                 }
             }
