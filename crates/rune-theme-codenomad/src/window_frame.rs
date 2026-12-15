@@ -523,8 +523,8 @@ pub fn centered_backdrop(key: impl Into<String>, content: El) -> El {
 /// [`rune_kit::headless::AlertDialog`], mounting CodeNomad's `overlay-scrim` backdrop, modal
 /// focus trap, busy close lock, and optional `focus_return` in the host's local overlay space.
 ///
-/// The panel key must end with `"-dialog"` because `rune-headless` (`51bc5b5`) unconditionally
-/// keys the mounted panel via `dialog_key(id)` (`"{id}-dialog"`).
+/// The panel key must end with `"-dialog"` because `rune-headless` (`50ee34cb1`, tracked in
+/// `anomalyco/rune#7906`) unconditionally keys the mounted panel via `dialog_key(id)` (`"{id}-dialog"`).
 pub struct CenteredDialog {
     key: String,
     role: &'static str,

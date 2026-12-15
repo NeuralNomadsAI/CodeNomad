@@ -4,7 +4,7 @@ use crate::{
     card::{Card, CardBorder, CardPadding},
     layout::{self, Layout},
     tokens,
-    window_frame::{HeaderSurface, UtilityHeader, WindowFrame, centered_backdrop},
+    window_frame::{CenteredDialog, HeaderSurface, UtilityHeader, WindowFrame},
 };
 use rune::{AppSpec, Cx, El, ScrollSpec, col, el, row, text};
 
@@ -192,17 +192,18 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
         .header(header.build_for(dark))
         .child(body)
         .build_surface_for(dark);
-    let modal = match on_dismiss {
-        Some(dismiss) => modal
-            .modal(true, move |s: &mut S| dismiss(s))
-            .modal_click_outside(false),
-        None => modal
-            .modal(false, |_: &mut S| {})
-            .modal_click_outside(false),
-    };
     let kit = crate::kit(dark);
-    let dialog = kit.elevate(modal, &kit.elevation.overlay);
-    centered_backdrop("direct-recovery-layer", dialog)
+    let dialog = CenteredDialog::dialog(
+        "direct-recovery-dialog",
+        kit.elevate(modal, &kit.elevation.overlay),
+    )
+    .click_outside(false);
+    match on_dismiss {
+        Some(dismiss) => dialog
+            .on_close_tx(move |s: &mut S, _| dismiss(s))
+            .build_for(dark),
+        None => dialog.close_disabled(true).build_for(dark),
+    }
 }
 
 pub fn modal_dialog<S: 'static>(
@@ -241,22 +242,23 @@ pub fn modal_dialog<S: 'static>(
         .separate(Space::Sm)
         .child(body);
     let kit = crate::kit(dark);
-    let mut dialog = kit.elevate(
+    let panel = kit.elevate(
         WindowFrame::new(title)
             .key(key)
             .min_height_px(0.0)
             .max_width_px(modal_width)
             .header(header)
             .child(scroll_body.hover_scrollbar())
-            .build_surface_for(dark)
-            .modal_tx(true, dismiss)
-            .modal_click_outside(false),
+            .build_surface_for(dark),
         &kit.elevation.overlay,
     );
+    let mut dialog = CenteredDialog::dialog(key, panel)
+        .click_outside(false)
+        .on_close_tx(dismiss);
     if let Some(target) = focus_return {
         dialog = dialog.focus_return(target);
     }
-    centered_backdrop(format!("{key}-layer"), dialog)
+    dialog.build_for(dark)
 }
 
 pub fn embedded_section<S: 'static>(
