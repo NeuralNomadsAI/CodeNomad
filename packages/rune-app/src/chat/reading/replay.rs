@@ -335,10 +335,7 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
             let pin_bottom =
                 matches!(anchor, Bookmark::Latest) && cur.max > 0.5 && dest >= cur.max - 0.5;
             let probe = PostProbe { clock: tx.clock() };
-            if (cur.offset - dest).abs() <= 0.5 {
-                let at_bottom = pin_bottom || cur.at_bottom();
-                reading.at_bottom = at_bottom;
-                reading.following = at_bottom;
+            let install_frame_restore = |reading: &mut Reading| {
                 reading.frame_restore_epoch += 1;
                 reading.frame_restore = Some(FrameRestore {
                     epoch: reading.frame_restore_epoch,
@@ -366,6 +363,12 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
                     post_probe: Some(probe),
                     checked: Cell::new(Some(None)),
                 });
+            };
+            if (cur.offset - dest).abs() <= 0.5 {
+                let at_bottom = pin_bottom || cur.at_bottom();
+                reading.at_bottom = at_bottom;
+                reading.following = at_bottom;
+                install_frame_restore(reading);
                 if pin_bottom {
                     Reading::restore(&Bookmark::Latest, tx);
                     return true;
@@ -384,33 +387,7 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
             s.revision += 1;
             let reading = s.transcript_display.reading_mut();
             reading.advance_row_guard(s.revision);
-            reading.frame_restore_epoch += 1;
-            reading.frame_restore = Some(FrameRestore {
-                epoch: reading.frame_restore_epoch,
-                obs_offset: dest,
-                obs_max: cur.max,
-                obs_seq: cur.seq,
-                direct_seq: cur.last_direct_seq,
-                queue_layout_seq,
-                content_layout_seq,
-                target: FrameRestoreTarget::ReplayDeltas {
-                    anchor,
-                    deltas,
-                    restored_anchor: false,
-                    anchor_retargeted: false,
-                    content_clamped_retried: false,
-                },
-                probe_live: false,
-                probe_ready: None,
-                input_poll_clock: None,
-                defer_for_input_clock: None,
-                superseded_by_key: false,
-                had_press_defer: false,
-                diagonal_fallback_base_offset: None,
-                handled: true,
-                post_probe: Some(probe),
-                checked: Cell::new(Some(None)),
-            });
+            install_frame_restore(reading);
             if let Some(reader) = &mut s.reader {
                 reader.defer_sync_until(cur.seq + 1);
             }

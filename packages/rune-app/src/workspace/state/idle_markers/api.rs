@@ -90,6 +90,37 @@ pub(crate) fn active_has_clearable_badges(s: &State) -> bool {
     project.is_some_and(|p| conn.has_interrupted_sessions(p))
 }
 
+fn collect_agent_pending_ids<'a>(s: &'a State, out: &mut std::collections::HashSet<&'a str>) {
+    let Some(agent) = s.agent.as_ref() else {
+        return;
+    };
+    let own = agent.session_id();
+    for p in &agent.permissions {
+        let sid = p.target_session(own);
+        if !sid.is_empty() {
+            out.insert(sid);
+        }
+    }
+    for (sid, ids) in &agent.external_permission_ids {
+        if !sid.is_empty() && !ids.is_empty() {
+            out.insert(sid.as_str());
+        }
+    }
+    for f in &agent.forms {
+        if !matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
+            let sid = f.owner.session_id(own);
+            if !sid.is_empty() {
+                out.insert(sid);
+            }
+        }
+    }
+    for (sid, ids) in &agent.external_form_ids {
+        if !sid.is_empty() && !ids.is_empty() {
+            out.insert(sid.as_str());
+        }
+    }
+}
+
 pub(crate) fn session_live_ids<'a>(s: &'a State) -> std::collections::HashSet<&'a str> {
     let mut out = std::collections::HashSet::new();
     if let Some(entry) = s
@@ -99,33 +130,7 @@ pub(crate) fn session_live_ids<'a>(s: &'a State) -> std::collections::HashSet<&'
     {
         entry.idle_markers.collect_live_ids(&mut out);
     }
-    if let Some(agent) = s.agent.as_ref() {
-        let own = agent.session_id();
-        for p in &agent.permissions {
-            let sid = p.target_session(own);
-            if !sid.is_empty() {
-                out.insert(sid);
-            }
-        }
-        for (sid, ids) in &agent.external_permission_ids {
-            if !sid.is_empty() && !ids.is_empty() {
-                out.insert(sid.as_str());
-            }
-        }
-        for f in &agent.forms {
-            if !matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
-                let sid = f.owner.session_id(own);
-                if !sid.is_empty() {
-                    out.insert(sid);
-                }
-            }
-        }
-        for (sid, ids) in &agent.external_form_ids {
-            if !sid.is_empty() && !ids.is_empty() {
-                out.insert(sid.as_str());
-            }
-        }
-    }
+    collect_agent_pending_ids(s, &mut out);
     out
 }
 
@@ -138,33 +143,7 @@ pub(crate) fn session_pending_input_ids<'a>(s: &'a State) -> std::collections::H
     {
         entry.idle_markers.collect_pending_input_ids(&mut out);
     }
-    if let Some(agent) = s.agent.as_ref() {
-        let own = agent.session_id();
-        for p in &agent.permissions {
-            let sid = p.target_session(own);
-            if !sid.is_empty() {
-                out.insert(sid);
-            }
-        }
-        for (sid, ids) in &agent.external_permission_ids {
-            if !sid.is_empty() && !ids.is_empty() {
-                out.insert(sid.as_str());
-            }
-        }
-        for f in &agent.forms {
-            if !matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
-                let sid = f.owner.session_id(own);
-                if !sid.is_empty() {
-                    out.insert(sid);
-                }
-            }
-        }
-        for (sid, ids) in &agent.external_form_ids {
-            if !sid.is_empty() && !ids.is_empty() {
-                out.insert(sid.as_str());
-            }
-        }
-    }
+    collect_agent_pending_ids(s, &mut out);
     out
 }
 

@@ -66,6 +66,61 @@ struct MetaReply {
     verified: bool,
 }
 
+struct DirectFlightGuard {
+    backend: Backend,
+    expected_server: Option<String>,
+    prepared_gen: u64,
+    prepared_stream_epoch: u64,
+    prefs_auth: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    prefs_gen: u64,
+    #[cfg(mobile)]
+    marker_gen: u64,
+}
+
+impl DirectFlightGuard {
+    fn new(prefs: &Preferences, backend: &Backend, flight_stamp: &FlightStamp) -> Self {
+        Self {
+            backend: backend.clone(),
+            expected_server: flight_stamp.1.clone(),
+            prepared_gen: flight_stamp.2,
+            prepared_stream_epoch: flight_stamp.3,
+            prefs_auth: prefs.authority_handle(),
+            prefs_gen: flight_stamp.4,
+            #[cfg(mobile)]
+            marker_gen: crate::platform::storage::android_startup_generation(),
+        }
+    }
+
+    fn still_ok(&self) -> bool {
+        self.prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == self.prefs_gen
+            && self.backend.client.drop_generation() == self.prepared_gen
+            && self.backend.client.stream_drop_epoch() == self.prepared_stream_epoch
+            && super::super::ServerOwner::backend_verified(&self.backend)
+            && self
+                .expected_server
+                .as_deref()
+                .is_none_or(|id| self.backend.client.server_identity() == Some(id))
+    }
+
+    async fn attest(&self) -> bool {
+        self.still_ok()
+            && (!self.backend.client.tracks_server_attestation()
+                || self.backend.attest_server().await.is_ok())
+            && self.still_ok()
+    }
+
+    async fn prepare(&self) -> bool {
+        #[cfg(mobile)]
+        let marker_ok =
+            crate::platform::storage::persist_unconfirmed_preference_writes(self.marker_gen)
+                .await
+                .is_ok();
+        #[cfg(not(mobile))]
+        let marker_ok = true;
+        marker_ok && self.attest().await
+    }
+}
+
 impl DirectAccess {
     fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
         (
@@ -542,46 +597,18 @@ impl DirectAccess {
         self.confirm_mode = None;
         self.mode_error = None;
         let flight_stamp = Self::current_stamp(prefs, backend);
-        let expected_server = flight_stamp.1.clone();
-        let prepared_gen = flight_stamp.2;
-        let prepared_stream_epoch = flight_stamp.3;
-        let prefs_auth = prefs.authority_handle();
-        let prefs_gen = flight_stamp.4;
+        let guard = DirectFlightGuard::new(prefs, backend, &flight_stamp);
         let (out, input) = bounded(1);
         let (lock_tx, lock_rx) = bounded::<()>(1);
         self.mode_flight = Some((flight_stamp, input));
         prefs.set_direct_access_lock(backend.client_id.clone(), lock_rx);
-        let (backend, wake) = (backend.clone(), wake.clone());
-        #[cfg(mobile)]
-        let marker_gen = crate::platform::storage::android_startup_generation();
+        let wake = wake.clone();
         platform::spawn(async move {
-            let still_ok = || {
-                prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == prefs_gen
-                    && backend.client.drop_generation() == prepared_gen
-                    && backend.client.stream_drop_epoch() == prepared_stream_epoch
-                    && super::super::ServerOwner::backend_verified(&backend)
-                    && expected_server
-                        .as_deref()
-                        .is_none_or(|id| backend.client.server_identity() == Some(id))
-            };
-            let attest = || async {
-                still_ok()
-                    && (!backend.client.tracks_server_attestation()
-                        || backend.attest_server().await.is_ok())
-                    && still_ok()
-            };
-            #[cfg(mobile)]
-            let marker_ok =
-                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
-                    .await
-                    .is_ok();
-            #[cfg(not(mobile))]
-            let marker_ok = true;
-            let result = if marker_ok && attest().await {
-                match remote::set_listening_mode(&backend, target).await {
-                    Ok(warning) if attest().await => Ok((target, warning)),
+            let result = if guard.prepare().await {
+                match remote::set_listening_mode(&guard.backend, target).await {
+                    Ok(warning) if guard.attest().await => Ok((target, warning)),
                     Ok(_) => Err(remote::Error::Transport),
-                    Err(remote::Error::Server(msg)) if attest().await => {
+                    Err(remote::Error::Server(msg)) if guard.attest().await => {
                         Err(remote::Error::Server(msg))
                     }
                     Err(remote::Error::Server(_)) => Err(remote::Error::Transport),
@@ -616,54 +643,26 @@ impl DirectAccess {
         }
         self.auth_gen = self.auth_gen.wrapping_add(1);
         let flight_stamp = Self::current_stamp(prefs, backend);
-        let expected_server = flight_stamp.1.clone();
-        let prepared_gen = flight_stamp.2;
-        let prepared_stream_epoch = flight_stamp.3;
-        let prefs_auth = prefs.authority_handle();
-        let prefs_gen = flight_stamp.4;
+        let guard = DirectFlightGuard::new(prefs, backend, &flight_stamp);
         let (out, input) = bounded(1);
         let (lock_tx, lock_rx) = bounded::<()>(1);
         self.password_flight = Some((flight_stamp, input));
         prefs.set_direct_access_lock(backend.client_id.clone(), lock_rx);
-        let (backend, wake) = (backend.clone(), wake.clone());
-        #[cfg(mobile)]
-        let marker_gen = crate::platform::storage::android_startup_generation();
+        let wake = wake.clone();
         platform::spawn(async move {
-            let still_ok = || {
-                prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == prefs_gen
-                    && backend.client.drop_generation() == prepared_gen
-                    && backend.client.stream_drop_epoch() == prepared_stream_epoch
-                    && super::super::ServerOwner::backend_verified(&backend)
-                    && expected_server
-                        .as_deref()
-                        .is_none_or(|id| backend.client.server_identity() == Some(id))
-            };
-            let attest = || async {
-                still_ok()
-                    && (!backend.client.tracks_server_attestation()
-                        || backend.attest_server().await.is_ok())
-                    && still_ok()
-            };
-            #[cfg(mobile)]
-            let marker_ok =
-                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
-                    .await
-                    .is_ok();
-            #[cfg(not(mobile))]
-            let marker_ok = true;
-            let result = if marker_ok && attest().await {
-                match remote::set_password(&backend, &next).await {
+            let result = if guard.prepare().await {
+                match remote::set_password(&guard.backend, &next).await {
                     Ok(saved) => {
                         let auth_revoked = matches!(&saved.auth, Ok(auth) if !auth.authenticated);
-                        if !backend.client.tracks_server_attestation() {
-                            if still_ok() {
+                        if !guard.backend.client.tracks_server_attestation() {
+                            if guard.still_ok() {
                                 PasswordReply::Verified(saved)
                             } else {
                                 PasswordReply::Failed(remote::Error::Transport)
                             }
                         } else {
-                            match backend.attest_server().await {
-                                Ok(_) if still_ok() => PasswordReply::Verified(saved),
+                            match guard.backend.attest_server().await {
+                                Ok(_) if guard.still_ok() => PasswordReply::Verified(saved),
                                 Err(err)
                                     if auth_revoked
                                         && codenomad_client::http::is_unauthorized(&err) =>
@@ -674,7 +673,7 @@ impl DirectAccess {
                             }
                         }
                     }
-                    Err(remote::Error::Server(msg)) if attest().await => {
+                    Err(remote::Error::Server(msg)) if guard.attest().await => {
                         PasswordReply::Failed(remote::Error::Server(msg))
                     }
                     Err(remote::Error::Server(_)) => {
