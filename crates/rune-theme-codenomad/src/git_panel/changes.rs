@@ -196,7 +196,7 @@ pub fn file_item<S: 'static>(
             .help(help)
             .focusable(!disabled)
             .disabled(disabled)
-            .checked(selected),
+            .focus_selected(selected),
         dark(),
         crate::list_row::RowFocusRing::Default,
     )

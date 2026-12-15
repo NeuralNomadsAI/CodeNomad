@@ -51,7 +51,6 @@ fn centered_modal<S: 'static>(
 
     let card = crate::window_frame::WindowFrame::new(title)
         .key(key)
-        .role(role)
         .width_px(width)
         .min_height_px(0.0)
         .max_height_px(max_h)

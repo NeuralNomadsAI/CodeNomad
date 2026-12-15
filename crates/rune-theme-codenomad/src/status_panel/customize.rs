@@ -223,7 +223,6 @@ pub fn customization_popover<S: 'static>(
         .w_full()
         .mt(sm);
     let popover = col()
-        .key("right-panel-customization-scroll")
         .w_full()
         .shrink()
         .min_h(0.0)

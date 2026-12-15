@@ -1,7 +1,6 @@
-//! Session sidebar header, row actions, and session rename/delete dialogs aligned with Solid `session-list.tsx`.
+//! Session sidebar header and row actions aligned with Solid `session-list.tsx`.
 
 mod badges;
-mod dialogs;
 mod filters;
 mod row;
 #[cfg(test)]
@@ -20,7 +19,6 @@ pub use badges::{
     ClearAction, SessionBadgeKind, dim_session_status_pill, session_archived_pill,
     session_status_pill,
 };
-pub use dialogs::{delete_dialog, rename_dialog};
 pub use filters::{
     SelectAllState, archive_filter_select, bulk_selection_bar, filter_favorites_toggle,
     filter_footer_row, filter_reset_button, filter_scope_row, filter_select,

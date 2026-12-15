@@ -2,27 +2,20 @@
 //! `rune_kit::headless::{Dismiss, Listbox, ListboxItem}`, `rune_kit::popover`, and
 //! [`crate::shell::popover`].
 //!
-//! Verified `rune-kit` (`51bc5b5`) gaps preventing full styled `PopupList` / `PopupItem` drop-in:
-//! - `rune-kit-core/src/overlays/popup_list.rs:280-281,303,389-421`: `PopupListCore::build_list`
-//!   forces fixed-height `virtual_rows` (`Kit::popup_row_metrics().height`) and single-line
-//!   horizontal `label | description` rows; CodeNomad pickers require variable-height / two-line
-//!   stacked rows (`min_h` 40/52/59 px, wrapped descriptions) and interleaved non-option section
-//!   headings, dividers, and error/retry blocks.
-//! - `rune-kit-core/src/overlays/popup_list.rs:361-365,372,377-382` and
-//!   `rune-kit-core/src/overlays/popover.rs:183-193`: `PopupList::build` provides no header,
-//!   embedded search field, or footer slots, hardcodes `raised_with` (`surface_raised`, half-alpha
-//!   border, `elevation.md`) and `Transition::scale_anchor(0.96, ...)`, and omits per-surface
-//!   `on_key_preview` / `on_focus_within_change` / `focus_return` hooks.
-//! - `rune-kit-core/src/overlays/popup_list.rs:289-293,312-343,397-400,422-441`: row highlight
-//!   uses `k.c.hover` only (no distinct `menu-item-selected-bg` vs `menu-item-hover-bg` or
-//!   committed-selected vs highlighted states), nests `trailing` inside `role="option"` (blocking
-//!   sibling interactive buttons such as favorite stars and worktree row actions), and hardcodes
-//!   element keys (`{key}-option-{id}`, `"viewport"`, `"empty"`).
-//! - `rune-headless/src/listbox.rs:24-26,166-186,412,444-480`: `Listbox::build` keys items as
+//! Remaining `rune-kit` (`50ee34cb1`) gaps preventing full styled `PopupList` / `PopupItem` drop-in
+//! (tracked upstream in `anomalyco/rune#7907` and `#7908`):
+//! - `PopupList` still lacks interleaved non-option section headings, dividers, error/retry blocks,
+//!   and sibling trailing actions outside `role="option"`.
+//! - `PopupList::build` provides no header, embedded search field, or footer slots, hardcodes
+//!   `raised_with` (`surface_raised`, `elevation.md`) and `Transition::scale_anchor(0.96, ...)`,
+//!   and omits per-surface `on_key_preview` / `on_focus_within_change` / `focus_return` hooks.
+//! - Non-blocking outside-press dismissal closes on clicks over the toggle anchor itself, and
+//!   hardcoded keys (`{key}-option-{id}`, `"viewport"`, `"empty"`) plus nested `trailing` slots
+//!   block sibling interactive buttons such as favorite stars and worktree row actions.
+//! - `rune-headless/src/listbox.rs` (`anomalyco/rune#7910`): `Listbox::build` keys items as
 //!   `{key}-item-{id}`, makes every item focusable, and moves keyboard focus onto items on arrows
-//!   (incompatible with external composer/search inputs), and `ListboxItem` has no standalone
-//!   non-positioned option builder (only `build_virtual_option` / `build_virtual_option_selected`
-//!   which always emit `position_in_set`).
+//!   (incompatible with external composer/search inputs), and `aria_option` has no standalone
+//!   non-positioned option builder (always emitting `position_in_set`).
 
 use crate::{
     Length, Space, TextRole,

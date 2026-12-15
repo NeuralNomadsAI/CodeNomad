@@ -1,10 +1,10 @@
 //! Horizontal tab-strip overlay scrolling and pointer drag-to-reorder state.
 //! Shared by both project tabs and right-panel tabs.
 //!
-//! Styled `rune_kit::TabStrip` (`51bc5b5`) hardcodes rounded 6pt pill tabs, LTR-only drag/auto-scroll,
-//! no top overlay scrollbar lane, and no keyboard navigation. Headless `rune_kit::headless::TabStrip`
-//! hardcodes `Alt+Arrow` (rejecting `Alt+Shift+Arrow`), LTR drag delta without mid-drag scroll/RTL
-//! re-measurement, a 4pt drag slop (CodeNomad requires 6pt), and nests an English close button inside
+//! Styled `rune_kit::TabStrip` (`50ee34cb1`, tracked upstream in `anomalyco/rune#7911`) still
+//! hardcodes rounded 6pt pill tabs (`RADIUS = 6.0`), has no top overlay scrollbar lane, and omits
+//! keyboard tab reordering. Headless `rune_kit::headless::TabStrip` hardcodes a 4pt drag slop
+//! (CodeNomad requires 6pt), an English `"Close "` label prefix, and nests the close button inside
 //! `role="tab"`. This module and [`super::interaction`] compose the usable `rune_kit` primitives
 //! (`RovingFocus`, `landing_slot_along`, `aria_tab_list`, `aria_tab`, `AutoScrollConfig`,
 //! `compute_auto_scroll_axis`, `ScrollBarStyle`) with CodeNomad's square bordered tab strips.
