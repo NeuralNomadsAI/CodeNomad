@@ -31,12 +31,11 @@ fn main() {
     // (which forbids `#![cfg_attr(...)]` in `packages/rune-app/src`).
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let production = std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none();
-        // Match Linux/macOS default 8 MiB main-thread stack on Windows so unoptimized debug
-        // builds do not overflow when constructing the Rune tree (well above the 2 MiB
-        // budget checked by state_layout_tests).
+        // The app and its native probes build the same Rune tree on the main thread.
         match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
             Ok("msvc") => {
                 println!("cargo::rustc-link-arg-bin=codenomad-rune=/STACK:8388608");
+                println!("cargo::rustc-link-arg-examples=/STACK:8388608");
                 if production {
                     println!("cargo::rustc-link-arg-bin=codenomad-rune=/SUBSYSTEM:WINDOWS");
                     println!("cargo::rustc-link-arg-bin=codenomad-rune=/ENTRY:mainCRTStartup");
@@ -44,6 +43,7 @@ fn main() {
             }
             Ok("gnu") => {
                 println!("cargo::rustc-link-arg-bin=codenomad-rune=-Wl,--stack,8388608");
+                println!("cargo::rustc-link-arg-examples=-Wl,--stack,8388608");
                 if production {
                     println!("cargo::rustc-link-arg-bin=codenomad-rune=-Wl,--subsystem,windows");
                 }

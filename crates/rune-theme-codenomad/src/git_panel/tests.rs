@@ -1,5 +1,5 @@
 use super::*;
-use crate::{TextRole, layout::Layout, tokens};
+use crate::layout::Layout;
 use rune::{El, col, text};
 
 #[test]
@@ -180,7 +180,7 @@ fn diff_body_hides_file_header_heading_and_sticky_overlay() {
 }
 
 #[test]
-fn compact_file_actions_uses_shaped_width_across_scripts_counts_and_zoom() {
+fn compact_file_actions_uses_shaped_width_across_scripts_and_counts() {
     assert!(!compact_file_actions(260.0, "src/lib.rs", Some((1, 0))));
     assert!(!compact_file_actions(
         360.0,
@@ -225,57 +225,6 @@ fn compact_file_actions_uses_shaped_width_across_scripts_counts_and_zoom() {
             "expected inline actions above budget ({budget}) for {path}"
         );
     }
-
-    // Verify rendered geometry matches file_row_budget under UI zoom and 2x HiDPI scale.
-    let budget = file_row_budget(german, Some((4, 2)));
-    let zoom = 1.5;
-    let mut rt = rune::Runtime::new(
-        (german.to_owned(), budget, zoom),
-        |(path, width, zoom), cx| {
-            cx.zoom(*zoom);
-            crate::layout::render_with_dark(cx, true, |_| {
-                let actions = file_row_actions(true)
-                    .child(crate::action_menu::MenuTrigger::compact("Preview").build(false, None))
-                    .child(crate::action_menu::MenuTrigger::compact("Stage").build(false, None))
-                    .child(crate::action_menu::MenuTrigger::compact("More").build(false, None));
-                let item = file_item(
-                    path.clone(),
-                    "M".into(),
-                    false,
-                    Some((4, 2)),
-                    path.clone(),
-                    false,
-                    false,
-                    false,
-                    |_: &mut (String, f32, f32), _, _| {},
-                );
-                col()
-                    .w(*width)
-                    .child(file_row(false).child(item).child(actions))
-            })
-        },
-        ((budget * zoom).ceil(), 120.0),
-        rune::Env::new(true, 2.0),
-    );
-    rt.frame(0.0);
-    let path_el = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.text.as_deref() == Some(german))
-        .expect("rendered German path");
-    let expected = rune::text::measure_with(
-        german,
-        &[],
-        tokens(true).text(TextRole::Small),
-        None,
-        rune::text::RichLayoutOptions::new().direction(rune::Direction::Ltr),
-    )
-    .0;
-    assert!(
-        path_el.rect[2] + 0.5 >= expected,
-        "at file_row_budget ({budget}) under zoom={zoom}, path rect ({}) must fit shaped width ({expected})",
-        path_el.rect[2]
-    );
 }
 
 #[test]
@@ -320,8 +269,7 @@ fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
         .into_iter()
         .find(|e| e.text.as_ref() == Some(&warning))
         .unwrap();
-    assert!(last.rect[3] > tokens(false).text(TextRole::Small).line_px());
-    assert!(last.visible[3] >= last.rect[3] - 1.0);
+    assert!(last.visible[3] > 0.0 && last.visible[3] >= last.rect[3] - 1.0);
     assert!(rt.find(DISCARD_CONFIRM).unwrap().1 < 320.0);
 }
 

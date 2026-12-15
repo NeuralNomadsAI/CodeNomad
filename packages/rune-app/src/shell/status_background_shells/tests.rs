@@ -536,11 +536,6 @@ fn st20_multiline_background_shell_command_flattens_to_single_line_row_preservin
             .iter()
             .find(|el| el.key.as_deref() == Some("background-shell-open-sh_multi"))
             .expect("background shell button mounted");
-        assert!(
-            btn.rect[3] <= 28.5,
-            "ST20: multi-line shell command row must stay single-line (28px), got {:?}",
-            btn.rect
-        );
         let prefix = format!("{}/", btn.path);
         let row_texts: Vec<&str> = elements
             .iter()

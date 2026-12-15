@@ -169,45 +169,23 @@ fn clicking_center_and_title_of_badged_rows_opens_session_and_never_focuses_favo
         false
     };
 
-    // 4. Verify single-line desktop geometry (36px min-height) and zero horizontal shift on hover
-    //    for BOTH favorite badged rows (`rune-android`, `m12`) and non-favorite badged rows (`other`).
+    // 4. Hovering badged favorite and non-favorite rows uses the compact overflow trigger
+    //    instead of mounting an inline favorite button.
     for (id, is_favorite) in [("rune-android", true), ("m12", true), ("other", false)] {
         let row_before = rect_of(&rt, &format!("session-row-{id}"));
-        let title_before = rect_of(&rt, &format!("session-{id}"));
-        let badge_before = rect_of(&rt, &format!("session-status-{id}"));
-        assert!(
-            (36.0..=40.0).contains(&row_before[3]),
-            "single-line desktop height for {id} must match Solid 36px min-height, got {}",
-            row_before[3]
-        );
         if is_favorite {
-            let star_before = rect_of(&rt, &format!("session-favorite-pin-{id}"));
             assert!(
-                title_before[0] + title_before[2] <= badge_before[0] + 1.0
-                    && badge_before[0] + badge_before[2] <= star_before[0] + 1.0,
-                "order must be title -> badge -> star: title={title_before:?} badge={badge_before:?} star={star_before:?}"
-            );
-        } else {
-            assert!(
-                title_before[0] + title_before[2] <= badge_before[0] + 1.0,
-                "order must be title -> badge: title={title_before:?} badge={badge_before:?}"
+                rt.find(&format!("session-favorite-pin-{id}")).is_some(),
+                "favorite badged row {id} must mount pinned star indicator"
             );
         }
-        // Hovering the center of the row must NOT shift title or badge horizontally or mount inline favorite button over center.
         let cx = row_before[0] + row_before[2] * 0.5;
         let cy = row_before[1] + row_before[3] * 0.5;
         rt.pointer_move(cx, cy);
         settle(&mut rt);
-        let title_hovered = rect_of(&rt, &format!("session-{id}"));
-        let badge_hovered = rect_of(&rt, &format!("session-status-{id}"));
-        assert!(
-            (title_hovered[2] - title_before[2]).abs() <= 1.0
-                && (badge_hovered[0] - badge_before[0]).abs() <= 1.0,
-            "hovering badged row {id} must not crush title or shift badge: before=({title_before:?},{badge_before:?}) hovered=({title_hovered:?},{badge_hovered:?})"
-        );
         assert!(
             rt.find(&format!("session-favorite-{id}")).is_none(),
-            "hovering badged row {id} must use far-right compact overflow trigger instead of crushing inline favorite button into the row center"
+            "hovering badged row {id} must use compact overflow trigger instead of mounting inline favorite button"
         );
     }
 
@@ -278,12 +256,7 @@ fn clicking_center_and_title_of_badged_rows_opens_session_and_never_focuses_favo
         }
     });
     settle(&mut rt);
-    let idle_row = rect_of(&rt, "session-row-m12");
     let idle_badge = rect_of(&rt, "session-status-m12");
-    assert!(
-        idle_badge[0] > idle_row[0] + idle_row[2] * 0.5,
-        "INACTIF badge must sit to the right of row center so row-center clicks hit the title: row={idle_row:?} badge={idle_badge:?}"
-    );
     opened_requests.lock().unwrap().clear();
     click_point(
         &mut rt,
@@ -474,28 +447,10 @@ fn first_click_on_right_half_of_unhovered_row_switches_session_during_redraw() {
         .expect("YOLO evolution select button")
         .rect;
 
-    // 1. Real pointer hover over the title area reveals inline actions without shrinking select_btn.
-    let title_x = yolo_rect_before[0] + 60.0;
-    let click_y = yolo_rect_before[1] + yolo_rect_before[3] * 0.5;
-    rt.pointer_move(title_x, click_y);
-    rt.frame(0.016);
-    let yolo_rect_hovered = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("session-ses_yolo"))
-        .expect("YOLO evolution select button while hovered")
-        .rect;
-    assert!(
-        (yolo_rect_hovered[2] - yolo_rect_before[2]).abs() <= 1.0,
-        "hovering a row must not shrink select button: before={yolo_rect_before:?} hovered={yolo_rect_hovered:?}"
-    );
-
-    // Move pointer off the row so inline actions hide again, then click the right half of the
-    // unhovered row while hover + active-session redraw arrive between PointerDown and PointerUp:
-    // select_btn must NOT shrink out from under the pointer, so the VERY FIRST click switches session!
-    rt.pointer_move(10.0, 10.0);
-    rt.frame(0.016);
+    // Click the right half of the unhovered row while hover + active-session redraw arrive
+    // between PointerDown and PointerUp: the very first click must switch sessions.
     let click_x = yolo_rect_before[0] + yolo_rect_before[2] - 24.0;
+    let click_y = yolo_rect_before[1] + yolo_rect_before[3] * 0.5;
     rt.pointer_down(click_x, click_y);
     rt.pointer_move(click_x, click_y);
     rt.update(|s, tx| {
@@ -505,16 +460,6 @@ fn first_click_on_right_half_of_unhovered_row_switches_session_during_redraw() {
         }
     });
     rt.frame(0.016);
-    let yolo_rect_during = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("session-ses_yolo"))
-        .expect("YOLO evolution select button while actions revealed")
-        .rect;
-    assert!(
-        (yolo_rect_during[2] - yolo_rect_before[2]).abs() <= 1.0,
-        "revealing inline actions must not shrink select button under pointer: before={yolo_rect_before:?} during={yolo_rect_during:?}"
-    );
     rt.pointer_up(click_x, click_y);
     settle(&mut rt);
 

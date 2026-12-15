@@ -15,7 +15,7 @@ Le scénario `headless-interaction.json` utilise la scène synthétique de 10 00
 
 Le lanceur retire les variables `RUNE_*` héritées et impose la scène synthétique ; les essais utilisent `trial-rune-headless`. Les interactions restent internes au runtime, y compris le collage simulé. Le script reçoit un chemin absolu de binaire compilé et effectue uniquement des lancements avec `--tree` et `--snap`.
 
-Sous Windows, `cargo run --locked -p codenomad-rune-app --features test-support --example automation-hidden` crée une fenêtre native cachée, la rend iconique sans l’afficher et vérifie son inspection, un clic, le refus d’un menu système et les pixels du PNG avec zéro image présentée et sans activation.
+Sous Windows, `cargo run --locked -p codenomad-rune-app --features test-support --example automation-hidden` crée une fenêtre native cachée, la rend iconique sans l’afficher et vérifie son inspection, un clic, le refus d’un menu système et le décodage du PNG avec zéro image présentée et sans activation.
 
 Pour comparer les binaires de distribution Windows, construire la référence avec `cargo build --locked --profile dist -p codenomad-rune-app`, puis le candidat avec `cargo --config scripts/rune/windows-dist.toml build --locked --profile dist -p codenomad-rune-app`, en conservant une copie de chaque exécutable. Faire les deux builds avec les mêmes options de CRT que la release.
 

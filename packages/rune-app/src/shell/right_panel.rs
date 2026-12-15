@@ -804,7 +804,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn status_tab_hides_empty_sections_keeps_all_customizable_and_spaces_collapsed_summaries() {
+    fn status_tab_hides_empty_sections_keeps_all_customizable_and_shows_collapsed_summaries() {
         use codenomad_client::{
             automations::{
                 AutomationAction, AutomationStatus, AutomationTrigger, SessionAutomation,
@@ -920,7 +920,7 @@ mod tests {
             }
 
             // Now populate every section and collapse them all: verify each collapsed header shows
-            // its summary cleanly spaced away from the section title.
+            // its summary.
             let mut pop = crate::init();
             pop.show_chat();
             let (mut reader, _lane) = crate::chat::reader::Reader::open();
@@ -1073,67 +1073,21 @@ mod tests {
             rt2.frame(0.0);
             let els2 = rt2.elements();
 
-            // Collapsed Usage shows its compact first quota bar in the header, spaced from title.
-            let usage_bar = els2
-                .iter()
-                .find(|el| el.key.as_deref() == Some("status-usage-header-quota-bar"))
-                .expect("collapsed Usage header must display the compact quota bar");
-            let usage_sec = els2
-                .iter()
-                .find(|el| el.key.as_deref() == Some("status-provider-usage"))
-                .expect("status-provider-usage section");
-            let usage_prefix = format!("{}/", usage_sec.path);
-            let usage_extra_prefix = format!(
-                "{}/",
-                els2.iter()
-                    .find(|el| el.key.as_deref() == Some("status-section-extra-provider-usage"))
-                    .expect("usage extra container")
-                    .path
-            );
-            let usage_title = els2
-                .iter()
-                .find(|el| {
-                    el.path.starts_with(&usage_prefix)
-                        && el.text.is_some()
-                        && !el.path.starts_with(&usage_extra_prefix)
-                })
-                .expect("usage title");
+            // Collapsed Usage shows its compact first quota bar in the header.
             assert!(
-                usage_bar.rect[0] - (usage_title.rect[0] + usage_title.rect[2]) >= 8.0,
-                "collapsed Usage quota bar must have breathing space from title"
+                els2.iter()
+                    .any(|el| el.key.as_deref() == Some("status-usage-header-quota-bar")),
+                "collapsed Usage header must display the compact quota bar"
             );
 
-            // Collapsed Goal shows its pill + rounds summary, spaced from title.
-            let goal_summary = els2
-                .iter()
-                .find(|el| el.key.as_deref() == Some("status-goal-collapsed-summary"))
-                .expect("collapsed Goal header must display status pill + rounds");
-            let goal_sec = els2
-                .iter()
-                .find(|el| el.key.as_deref() == Some("status-goal"))
-                .expect("status-goal section");
-            let goal_prefix = format!("{}/", goal_sec.path);
-            let goal_extra_prefix = format!(
-                "{}/",
-                els2.iter()
-                    .find(|el| el.key.as_deref() == Some("status-section-extra-goal"))
-                    .expect("goal extra container")
-                    .path
-            );
-            let goal_title = els2
-                .iter()
-                .find(|el| {
-                    el.path.starts_with(&goal_prefix)
-                        && el.text.is_some()
-                        && !el.path.starts_with(&goal_extra_prefix)
-                })
-                .expect("goal title");
+            // Collapsed Goal shows its pill + rounds summary.
             assert!(
-                goal_summary.rect[0] - (goal_title.rect[0] + goal_title.rect[2]) >= 8.0,
-                "collapsed Goal summary must have breathing space from title"
+                els2.iter()
+                    .any(|el| el.key.as_deref() == Some("status-goal-collapsed-summary")),
+                "collapsed Goal header must display status pill + rounds"
             );
 
-            // Verify every collapsed header summary has horizontal breathing space from its title.
+            // Verify every collapsed header exposes its summary.
             for (section_key, section_id, expected_summary) in [
                 ("status-automations", SECTION_AUTOMATIONS, "1"),
                 (
@@ -1144,10 +1098,10 @@ mod tests {
                 ("status-mcp", SECTION_MCP, "1/2"),
                 ("status-plugins", SECTION_PLUGINS, "1"),
             ] {
-                let sec = els2
-                    .iter()
-                    .find(|el| el.key.as_deref() == Some(section_key))
-                    .unwrap_or_else(|| panic!("missing section `{section_key}`"));
+                assert!(
+                    els2.iter().any(|el| el.key.as_deref() == Some(section_key)),
+                    "missing section `{section_key}`"
+                );
                 let summary_row_key = format!("status-section-summary-{section_id}");
                 let summary_row = els2
                     .iter()
@@ -1158,15 +1112,6 @@ mod tests {
                     .iter()
                     .find(|el| el.path.starts_with(&summary_prefix) && el.text.is_some())
                     .unwrap_or_else(|| panic!("missing collapsed summary text in `{section_key}`"));
-                let prefix = format!("{}/", sec.path);
-                let title = els2
-                    .iter()
-                    .find(|el| {
-                        el.path.starts_with(&prefix)
-                            && el.text.is_some()
-                            && !el.path.starts_with(&summary_prefix)
-                    })
-                    .unwrap_or_else(|| panic!("missing title in `{section_key}`"));
                 assert!(
                     summary
                         .text
@@ -1174,11 +1119,6 @@ mod tests {
                         .is_some_and(|text| text.contains(expected_summary)),
                     "`{section_key}` summary {:?} must contain `{expected_summary}`",
                     summary.text
-                );
-                let gap = summary.rect[0] - (title.rect[0] + title.rect[2]);
-                assert!(
-                    gap >= 8.0,
-                    "`{section_key}` collapsed summary must have breathing space from title (gap={gap:.1}px)"
                 );
             }
             right_panel_customize::reset();

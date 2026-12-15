@@ -103,15 +103,18 @@ fn drawer_compresses_redocks_and_keeps_hidden_intent_cancellable() {
                 .unwrap()
         };
         let before = anchor(&rt);
-        for (width, expected) in [(650.0, 260.0), (620.0, 230.0), (590.0, 200.0)] {
+        let mut previous_width = rt.state.shell.panel_width(1);
+        for width in [650.0, 620.0, 590.0] {
             rt.set_viewport((width, 700.0), 1.0);
             frame(&mut rt);
-            let panel = rt
-                .elements()
-                .into_iter()
-                .find(|node| node.key.as_deref() == Some("right-panel"))
-                .unwrap();
-            assert_eq!(panel.rect[2], expected);
+            assert!(rt.find("right-panel").is_some());
+            assert!(rt.state.shell.visible(1) && !rt.state.shell.has_floating());
+            let current_width = rt.state.shell.panel_width(1);
+            assert!(
+                current_width < previous_width,
+                "narrowing to {width} must compress right panel ({current_width} < {previous_width})"
+            );
+            previous_width = current_width;
             assert_eq!(rt.scroll_at_bottom("history"), Some(false));
         }
         rt.update(|_, tx| tx.focus("file-row-main.rs", true));

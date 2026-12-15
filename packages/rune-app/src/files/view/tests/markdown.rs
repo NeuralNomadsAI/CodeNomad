@@ -69,10 +69,14 @@ fn remote_markdown_image_decodes_in_the_reader_without_backend_credentials() {
         loop {
             rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
             rt.frame(0.02);
-            if rt
-                .elements()
-                .iter()
-                .any(|node| node.label.as_deref() == Some("picture") && node.rect[2] == 8.0)
+            let pictures = &rt.state.files.as_ref().unwrap().pictures.shown;
+            if pictures
+                .values()
+                .any(|image| image.is_ready() && image.error().is_none())
+                && rt
+                    .elements()
+                    .iter()
+                    .any(|node| node.role == "image" && node.label.as_deref() == Some("picture"))
             {
                 break;
             }
