@@ -153,11 +153,14 @@ fn transaction(profile: &Path) -> Result<Files> {
     Files::open_with_lock(profile.to_owned(), "windows.lock", true)
 }
 
-pub(crate) fn policy_stamp(profile: &Path) -> [(Option<std::time::SystemTime>, u64); 2] {
-    [REGISTRY, "restore-enabled.json"].map(|name| {
-        std::fs::metadata(profile.join(name))
-            .map_or((None, 0), |meta| (meta.modified().ok(), meta.len()))
-    })
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PolicyStamp([Option<Option<Vec<u8>>>; 2]);
+
+pub(crate) fn policy_stamp(profile: &Path) -> PolicyStamp {
+    PolicyStamp([
+        Files::read_file(profile, REGISTRY, LIMIT).ok(),
+        Files::read_file(profile, "restore-enabled.json", 128).ok(),
+    ])
 }
 
 pub(crate) fn registry_generation(profile: &Path) -> Result<String> {

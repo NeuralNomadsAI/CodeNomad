@@ -107,17 +107,20 @@ impl Document {
         Ok(())
     }
 
-    pub fn prepend(&mut self, text: String) {
+    pub fn prepend(&mut self, text: String) -> bool {
         let clean_models = self.sanitized_agent_models();
-        if let (Ok(base_len), Ok(entry_len)) = (
-            Self::base_encoded_len(&clean_models),
-            serde_json::to_string(&text).map(|encoded| encoded.len()),
-        ) && base_len.saturating_add(entry_len) > MAX_WRITE_BYTES
-        {
-            return;
+        let Ok(base_len) = Self::base_encoded_len(&clean_models) else {
+            return false;
+        };
+        let Ok(entry_len) = serde_json::to_string(&text).map(|encoded| encoded.len()) else {
+            return false;
+        };
+        if base_len.saturating_add(entry_len) > MAX_WRITE_BYTES {
+            return false;
         }
         self.message_history.insert(0, text);
         let _ = Self::trim_history_to_budget(&mut self.message_history, &clean_models);
+        true
     }
 
     pub fn agent_models(&self) -> std::collections::BTreeMap<String, (String, String)> {
@@ -227,9 +230,9 @@ mod tests {
     #[test]
     fn prepend_ignores_single_entry_whose_json_encoding_exceeds_write_budget() {
         let mut doc = Document::default();
-        doc.prepend("keep me".into());
+        assert!(doc.prepend("keep me".into()));
         // 600 KiB of quotes escapes to >1.2 MiB in JSON even though raw bytes < 1 MiB.
-        doc.prepend("\"".repeat(600 * 1024));
+        assert!(!doc.prepend("\"".repeat(600 * 1024)));
         assert_eq!(doc.history(), &["keep me".to_owned()]);
     }
 

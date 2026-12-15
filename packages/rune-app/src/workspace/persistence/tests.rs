@@ -851,3 +851,65 @@ fn ephemeral_owned_trial_server_does_not_surface_false_save_warning() {
         "ephemeral trial host still releases workspace records on close"
     );
 }
+
+#[test]
+fn equal_revision_post_publish_supersession_keeps_newer_state_eligible_and_flush_clears_stale_saving()
+ {
+    let root = TempDir::new();
+    let store = crate::platform::block_on(Store::open(root.0.join("rune"))).unwrap();
+    let mut state = Persistence::new();
+    state.store = Some(store.clone());
+    let snapshot = Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![super::super::Tab::Blank],
+        active: Some(0),
+    };
+    let (wake, done) = completion_signal();
+    state.start_save(&snapshot, wake.clone());
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    // An equal-revision state change (e.g. stashing a temporary tab) bumps staged_seq
+    // after disk publication and before poll_save_ready drains the finished save.
+    store.stage_pending();
+    let mut rt = rune::Runtime::new(
+        state,
+        |_, _| rune::el(),
+        (100.0, 100.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|p, tx| {
+        assert!(
+            p.poll_save_ready(1, 1.0, tx),
+            "equal-revision supersession before poll must keep revision 1 eligible to save"
+        );
+        assert_eq!(p.saved, 0);
+        assert!(!p.write_error);
+    });
+    rt.state.start_save(&snapshot, wake);
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    rt.update(|p, tx| {
+        assert!(!p.poll_save_ready(1, 1.0, tx));
+        assert_eq!(p.saved, 1);
+        assert!(!p.write_error);
+    });
+    // A stale pre-flush error sitting in `saving` is cleared when `flush` succeeds.
+    let (err_tx, err_rx) = bounded(1);
+    err_tx
+        .try_send((1, Err("stale pre-flush failure".into())))
+        .unwrap();
+    rt.state.saving = Some((store.stage_seq(), err_rx));
+    let rev2 = Snapshot {
+        revision: 2,
+        ..snapshot
+    };
+    assert!(rt.state.flush(&rev2));
+    assert!(rt.state.saving.is_none());
+    assert_eq!(rt.state.saved, 2);
+    assert!(!rt.state.write_error);
+    rt.update(|p, tx| {
+        assert!(!p.poll_save_ready(2, 1.0, tx));
+        assert!(!p.write_error);
+    });
+}
