@@ -1,10 +1,19 @@
-//! Shared searchable combobox built on the unified field trigger chrome and `surface-overlay`
-//! popover surface.
+//! Shared searchable combobox built on `rune_kit::Combobox`, `rune_kit::headless`, and the
+//! unified field trigger chrome (`surface-control` + rotating `disclosure::selector_chevron`)
+//! with `surface-overlay` popover styling.
+//!
+//! Verified `rune-kit` (`51bc5b5`) gap bridged by this wrapper:
+//! - `rune_kit::Combobox` (`rune-kit-core/src/overlays/combobox.rs:403-428`) builds its default
+//!   trigger through `rune_kit::Select::trigger` (static chevron icon swap, Kit field metrics),
+//!   and wraps its overlay in `rune_kit::Popover` (`combobox.rs:462-472`), so this wrapper
+//!   supplies [`field_trigger_el`] and `surface-overlay` fill through [`select_kit`].
 
 use super::{FieldTriggerChrome, field_trigger_el, overlay::select_kit};
-use crate::{TextRole, tokens};
+use crate::{TextRole, layout, tokens};
 use rune::{El, Tx};
-use rune_kit::{ComboboxOption, ComboboxState, Kit, Placement};
+use rune_kit::{
+    ComboboxOption, ComboboxState, Kit, Placement, headless::resolve_combobox_trigger_label,
+};
 
 /// CodeNomad searchable combobox wrapping `rune_kit::Combobox` with the shared rotating-chevron
 /// field trigger (`surface-control` + 1px inset `border-base`) and `surface-overlay` menu.
@@ -15,7 +24,7 @@ pub struct Combobox<S> {
     placeholder: String,
     current: Option<String>,
     current_label: Option<String>,
-    options: Vec<(String, String)>,
+    options: Vec<ComboboxOption>,
     open: bool,
     disabled: bool,
     width: f32,
@@ -42,10 +51,7 @@ pub fn combobox<S: 'static>(
         placeholder: String::new(),
         current: None,
         current_label: None,
-        options: options
-            .iter()
-            .map(|o| (o.id.clone(), o.label.clone()))
-            .collect(),
+        options: options.to_vec(),
         open: state.is_open(),
         disabled: false,
         width: 280.0,
@@ -107,6 +113,21 @@ impl<S: 'static> Combobox<S> {
         self
     }
 
+    pub fn menu_width(mut self, width: f32) -> Self {
+        self.inner = self.inner.menu_width(width);
+        self
+    }
+
+    pub fn match_trigger_width(mut self) -> Self {
+        self.inner = self.inner.match_trigger_width();
+        self
+    }
+
+    pub fn menu_min_width(mut self, width: f32) -> Self {
+        self.inner = self.inner.menu_min_width(width);
+        self
+    }
+
     pub fn max_height(mut self, height: f32) -> Self {
         self.inner = self.inner.max_height(height);
         self
@@ -120,6 +141,24 @@ impl<S: 'static> Combobox<S> {
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self.inner = self.inner.disabled(disabled);
+        self
+    }
+
+    pub fn external_filter(mut self, enabled: bool) -> Self {
+        self.inner = self.inner.external_filter(enabled);
+        self
+    }
+
+    pub fn filter(mut self, predicate: impl Fn(&ComboboxOption, &str) -> bool + 'static) -> Self {
+        self.inner = self.inner.filter(predicate);
+        self
+    }
+
+    pub fn filter_with(
+        mut self,
+        rank: impl Fn(&[ComboboxOption], &str) -> Vec<usize> + 'static,
+    ) -> Self {
+        self.inner = self.inner.filter_with(rank);
         self
     }
 
@@ -138,28 +177,31 @@ impl<S: 'static> Combobox<S> {
         self
     }
 
+    /// Builds the combobox using the active theme mode from [`layout::dark`].
+    pub fn build_in(self, layer: &mut Vec<El>) -> El {
+        self.build_for(layout::dark(), layer)
+    }
+
     pub fn build(self, kit: &Kit, layer: &mut Vec<El>) -> El {
-        let dark = kit.dark;
+        self.build_for(kit.dark, layer)
+    }
+
+    fn build_for(self, dark: bool, layer: &mut Vec<El>) -> El {
         let t = tokens(dark);
         let sk = select_kit(dark);
         let open = self.open && !self.disabled;
-        let resolved_current = self.current_label.or_else(|| {
-            self.current.as_deref().and_then(|id| {
-                self.options
-                    .iter()
-                    .find(|(opt_id, _)| opt_id == id)
-                    .map(|(_, label)| label.clone())
-            })
-        });
-        let display = resolved_current
-            .as_deref()
-            .unwrap_or(self.placeholder.as_str());
+        let resolved_current = resolve_combobox_trigger_label(
+            &self.options,
+            self.current.as_deref(),
+            self.current_label.as_deref(),
+        );
+        let display = resolved_current.unwrap_or(self.placeholder.as_str());
         let trigger = field_trigger_el(FieldTriggerChrome {
             dark,
             key: format!("{}-value-trigger", self.key),
             label: &self.label,
             display,
-            current: resolved_current.as_deref(),
+            current: resolved_current,
             controls: Some(format!("{}-content", self.key)),
             leading: None,
             width: self.width,
