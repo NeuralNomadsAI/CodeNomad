@@ -3,9 +3,13 @@ import type { Schema } from "effect"
 import { hubSlot } from "./runtime-hub"
 import { commitMissionWrites, repairTerminalDocs, type MissionWrite } from "./store-commit"
 import {
-  MISSION_MAX_REPORTS, MISSION_MAX_RUNS, activeRun, decodeMissionDoc, decodeMissionDocOption, lastAdmittedRun, passID,
+  applyOpeningPathRevocations, collectDescendantRootChanges, computeChildLinkOutcome,
+  normalizeUpdateCandidate, openAssignment, planReparentNewParentNodes, planSameParentLinkNodes,
+} from "./store-update"
+import {
+  MISSION_MAX_REPORTS, MISSION_MAX_RUNS, activeRun, decodeMissionDoc, decodeMissionDocOption, passID,
   isLiveMissionStatus, isTerminalMissionStatus, missionDocKey, missionProjectPrefix, projectTokenFor, stableToken, stripUndefined, validateMissionDocInvariants,
-  beforeFirstPass, pruneDeferredTicks, type MissionDocV3, type MissionNodeV3, type MissionReportV3, type MissionTreeRollup,
+  pruneDeferredTicks, type MissionDocV3, type MissionNodeV3, type MissionReportV3, type MissionTreeRollup,
 } from "./schema"
 
 export type MissionStoreErrorCode = "not-found" | "conflict" | "cycle" | "invalid" | "already-exists"
@@ -82,10 +86,6 @@ async function withProjectLock<T>(lockKey: string, task: () => Promise<T>): Prom
     release()
     if (projectLocks.get(lockKey) === tail) projectLocks.delete(lockKey)
   }
-}
-
-function openAssignment(node: MissionNodeV3) {
-  return node.status !== "completed" && node.status !== "cancelled" && node.status !== "failed"
 }
 
 function checkChildDependency(link: MissionNodeV3, dependent: MissionNodeV3) {
@@ -987,6 +987,47 @@ export class MissionStoreV3 {
     return this.updateLocked(missionID, expectedRevision, mutate, { reparent: { buildParentNode, resuming, validateOnly }, settleCalendar })
   }
 
+  private async applyParentLinkUpdates(params: {
+    current: MissionDocV3
+    next: MissionDocV3
+    parentChanged: boolean
+    reparent: { buildParentNode: BuildParentNode; resuming?: (id: string) => boolean; validateOnly: boolean } | undefined
+    oldParent: MissionDocV3 | undefined
+    ancestors: readonly MissionDocV3[]
+    updatedAt: number
+    updateParent: (parent: MissionDocV3, nodes: readonly MissionNodeV3[]) => Promise<void>
+  }): Promise<void> {
+    const { current, next, parentChanged, reparent, oldParent, ancestors, updatedAt, updateParent } = params
+    const linkChanged = next.title !== current.title || next.objective !== current.objective
+      || next.status !== current.status || next.sessionID !== current.sessionID
+    const { firstLaunch, result } = computeChildLinkOutcome(next, Boolean(reparent))
+    const calendarChanged = Boolean(reparent && next.parentID && firstLaunch
+      && (next.status !== current.status || !isDeepStrictEqual(current.schedules, next.schedules)))
+    if (!parentChanged && reparent && next.parentID && (linkChanged || calendarChanged)) {
+      const parent = await this.getUnlocked(next.parentID)
+      const nextNodes = parent && planSameParentLinkNodes({
+        current, next, parent, updatedAt, linkChanged, calendarChanged, result,
+        buildParentNode: reparent.buildParentNode,
+      })
+      if (parent && nextNodes) await updateParent(parent, nextNodes)
+    }
+    if (parentChanged && reparent) {
+      const previous = oldParent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
+      if (oldParent && previous) await updateParent(oldParent, unlinkChild(oldParent, next.id, updatedAt, result?.status))
+      const newParent = ancestors[0]
+      if (newParent) {
+        const nextNodes = planReparentNewParentNodes({
+          next, newParent, previous, updatedAt, firstLaunch, result,
+          buildParentNode: reparent.buildParentNode,
+        })
+        if (hasBlockedByCycle(nextNodes)) {
+          throw new MissionStoreError("cycle", `Task dependency graph contains a cycle in ${newParent.id}`)
+        }
+        await updateParent(newParent, nextNodes)
+      }
+    }
+  }
+
   private updateLocked(
     missionID: string,
     expectedRevision: number | undefined,
@@ -1014,23 +1055,7 @@ export class MissionStoreV3 {
           throw new MissionStoreError("conflict", "Mission task changed during reporting")
         }
       }
-      let candidate = mutate(current)
-      const state = candidate.autonomy
-      if (state && candidate.status === "stopped" && current.status !== "stopped") {
-        candidate = { ...candidate, autonomy: { ...state, phase: "finished" } }
-      } else if (state && candidate.status === "paused" && current.status === "running" &&
-        (state.phase === "working" || state.phase === "children" || state.phase === "quota")) {
-        candidate = { ...candidate, autonomy: { ...state, phase: "interrupted" } }
-      }
-      // Keep the execution fence and positive receipt on every pause path; skip no-op updates.
-      if (candidate.status === "paused" && candidate.autonomy && candidate.pendingInstruction
-        && isDeepStrictEqual(candidate.pendingInstruction, current.pendingInstruction)) {
-        const { messageID } = candidate.pendingInstruction
-        const dispatch = openingDispatches.get(messageID)
-        const at = dispatch?.created ?? dispatch?.at
-        if (at !== undefined && candidate.autonomy.openingSince !== at) candidate = { ...candidate, autonomy: { ...candidate.autonomy, openingSince: at } }
-        if (dispatch?.confirmed && candidate.acknowledgedOpeningID !== messageID) candidate = { ...candidate, acknowledgedOpeningID: messageID }
-      }
+      let candidate = normalizeUpdateCandidate(current, mutate(current), id => openingDispatches.get(id))
       if (!reparent && !settleCalendar && !worker && !assignment && candidate === current) return { doc: current, changedDocs: [], waiting: [] }
       if (candidate.id !== current.id) throw new MissionStoreError("invalid", "Cannot change mission id")
       let rootID = current.rootID
@@ -1100,65 +1125,14 @@ export class MissionStoreV3 {
         }, list, retired)
         changes.push({ before: parent, after })
       }
-      const linkChanged = next.title !== current.title || next.objective !== current.objective
-        || next.status !== current.status || next.sessionID !== current.sessionID
-      // Before a pass exists, the link follows the current assignment. A
-      // provisional failure or cancellation is not a result to carry forward.
-      const firstLaunch = beforeFirstPass(next)
-      // A calendar may already have been removed or expired. Preserve its
-      // terminal status and take text only from a matching admission.
-      const last = reparent && !firstLaunch && !activeRun(next) ? lastAdmittedRun(next) : undefined
-      const outcome = next.status === "idle" || next.status === "paused" ? last?.status : next.status
-      const result = last && (outcome === "completed" || outcome === "failed")
-        ? { status: outcome, summary: next.autoReport && last.status === outcome ? last.summary : undefined } : undefined
-      const calendarChanged = reparent && next.parentID && firstLaunch
-        && (next.status !== current.status || !isDeepStrictEqual(current.schedules, next.schedules))
-      if (!parentChanged && reparent && next.parentID && (linkChanged || calendarChanged)) {
-        const parent = await this.getUnlocked(next.parentID)
-        const existing = parent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
-        if (parent && existing) {
-          const node = reparent.buildParentNode(next, existing, parent, updatedAt)
-          const status = calendarChanged || (next.status !== current.status && openAssignment(existing)) ? node.status : existing.status
-          if (linkChanged || (status !== existing.status && !(existing.status === "pending" && status === "ready"))) {
-            await updateParent(parent, parent.nodes.map(n => n !== existing ? n : {
-              ...n, title: node.title, brief: node.brief, updatedAt, sessionID: next.sessionID, status,
-              ...(next.status === "completed" || next.status === "failed" ? result : undefined),
-            }))
-          }
-        }
-      }
-      if (parentChanged && reparent) {
-        const previous = oldParent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
-        if (oldParent && previous) await updateParent(oldParent, unlinkChild(oldParent, next.id, updatedAt, result?.status))
-        const newParent = ancestors[0]
-        if (newParent) {
-          const existing = newParent.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
-          const node = reparent.buildParentNode(next, existing, newParent, updatedAt)
-          const nextNode: MissionNodeV3 = result ? { ...node, ...result }
-            : !firstLaunch && (next.status === "idle" || next.status === "paused") && (previous?.status === "completed" || previous?.status === "failed")
-              ? { ...node, status: previous.status } : node
-          const nextNodes = existing
-            ? newParent.nodes.map(n => (n.kind === "mission" && n.childMissionID === next.id ? nextNode : n))
-            : [...newParent.nodes, nextNode]
-          if (hasBlockedByCycle(nextNodes)) {
-            throw new MissionStoreError("cycle", `Task dependency graph contains a cycle in ${newParent.id}`)
-          }
-          await updateParent(newParent, nextNodes)
-        }
-      }
+      await this.applyParentLinkUpdates({
+        current, next, parentChanged, reparent, oldParent, ancestors, updatedAt, updateParent,
+      })
       if (docsSnapshot && (rootID !== current.rootID || replacingCoordinator)) {
-        const moved = rootID !== current.rootID
-        const descendants = moved ? branch : docsSnapshot
-        for (const desc of descendants) {
-          // Pin the original parent for native verification before publishing its replacement.
-          const pin = replacingCoordinator && desc.parentID === current.id && desc.sessionID && desc.nativeParentSessionID === undefined
-          const child = pin ? { ...desc, nativeParentSessionID: current.sessionID } : desc
-          if (moved && desc.rootID !== rootID) {
-            changes.push({ before: desc, after: this.normalizeAndValidate({
-              ...child, rootID, revision: desc.revision + 1, updatedAt: Math.max(updatedAt, desc.updatedAt),
-            }) })
-          } else if (pin) changes.push({ before: desc, after: child })
-        }
+        changes.push(...collectDescendantRootChanges({
+          current, docsSnapshot, branch, rootID, replacingCoordinator, updatedAt,
+          normalizeAndValidate: doc => this.normalizeAndValidate(doc),
+        }))
       }
       // Calendar edits validate the whole tree before touching native rules.
       // Recompute the same plan under the project lock when publishing.
@@ -1188,12 +1162,10 @@ export class MissionStoreV3 {
         return { doc: held, changedDocs: [held], waiting: [] }
       }
       if (key) {
-        for (const [controller, path] of openingPaths) {
-          const index = path.indexOf(key)
-          if (index < 0) continue
-          if (parentChanged) path.splice(index + 1, path.length, ...ancestors.map(d => missionDocKey(this.projectToken, d.id)))
-          if (suspending || (holdingChildren && index > 0)) controller.abort("pause")
-        }
+        applyOpeningPathRevocations({
+          openingPaths, projectToken: this.projectToken, key, parentChanged,
+          suspending: Boolean(suspending), holdingChildren: Boolean(holdingChildren), ancestors,
+        })
       }
       // Even an initial attachment invalidates a descendant's in-flight path.
       const waiting = released ? releasedWork([next, ...branch]) : []

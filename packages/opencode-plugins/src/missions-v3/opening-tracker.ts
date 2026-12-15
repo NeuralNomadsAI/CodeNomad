@@ -484,6 +484,128 @@ export class MissionOpeningTracker {
     }
   }
 
+  private async relayReservedOpeningIdle(
+    key: string,
+    doc: MissionDocV3,
+    saved: NonNullable<MissionDocV3["pendingInstruction"]>,
+    read: OpeningRead,
+    initialCreated: number | undefined,
+    onRelease: () => void,
+  ): Promise<"confirm" | false> {
+    const dispatch = openingDispatches.get(saved.messageID)
+    const ack = this.openingAck(doc)
+    const relayed = !!ack || doc.acknowledgedOpeningID === saved.messageID
+    const relayedProof = dispatch?.created ?? read.proof?.created ?? ack?.created ?? initialCreated
+    if (relayed || relayedProof !== undefined) read.proof = { created: relayedProof }
+    if (this.signal?.aborted) return false
+    if (ack?.idle) {
+      adoptOpeningIdle(read, ack.idle, "gt")
+      ack.idle = undefined
+    }
+    read.recorded = false
+    let handedOff = false
+    try {
+      if (needsOpeningContext(dispatch?.at, read.proof?.created, Boolean(read.confirmed))) await this.openingMessage(doc, saved)
+      else await this.recordOpeningIdles(doc, read)
+    } finally {
+      onRelease()
+      handedOff = this.finishOpeningCheck(key, read, doc)
+    }
+    if (!handedOff && !read.restoring && read.proof) return "confirm" as const
+    return false
+  }
+
+  private async handleOpeningSignalIdle(params: {
+    key: string
+    doc: MissionDocV3
+    saved: NonNullable<MissionDocV3["pendingInstruction"]>
+    idle: OpeningIdle
+    reserved: OpeningRead | undefined
+    ack: ReturnType<MissionOpeningTracker["openingAck"]>
+    dispatch: ReturnType<typeof openingDispatches.get>
+    initialCreated: number | undefined
+    recognized: boolean
+    attested: DeliveryOwner | undefined
+  }): Promise<"confirm" | "recorded" | false> {
+    const { key, doc, saved, idle, ack, dispatch, initialCreated, recognized, attested } = params
+    let activeReserved = params.reserved
+    try {
+      // A native read can await this hook in another Location. Register
+      // even the first idle until its session check and write have settled.
+      const read: OpeningRead = activeReserved ?? openingReads.get(key) ?? {}
+      let candidate = idle
+      if (activeReserved?.idle && activeReserved.idle.observed > candidate.observed) candidate = activeReserved.idle
+      if (ack?.idle) {
+        if (candidate.observed < ack.idle.observed) {
+          if (!activeReserved) return false
+          candidate = ack.idle
+        }
+        ack.idle = undefined
+      }
+      const idleProof = dispatch?.created ?? read.proof?.created ?? ack?.created ?? initialCreated
+      if (recognized || idleProof !== undefined) read.proof = { created: idleProof }
+      const otherChecks = (read.checks ?? 0) - (activeReserved === read ? 1 : 0)
+      const joining = Boolean(read.result || read.verifying || otherChecks > 0 || (activeReserved !== read && read.idle))
+      if (read.unproved && candidate.observed < read.unproved.observed) return false
+      read.unproved?.discard(false)
+      read.unproved = undefined
+      adoptOpeningIdle(read, candidate, "gte")
+      if (joining) return false
+      read.recorded = false
+      if (!activeReserved) {
+        read.revision = Math.max(read.revision ?? 0, doc.revision)
+        read.checks = 1
+        openingReads.set(key, read)
+        activeReserved = read
+      }
+      let unresolved = false, handedOff = false
+      try {
+        if (needsOpeningContext(dispatch?.at, read.proof?.created, Boolean(read.confirmed))) await this.openingMessage(doc, saved, attested)
+        else await this.recordOpeningIdles(doc, read)
+      } finally {
+        unresolved = Boolean(read.idle)
+        const done = activeReserved
+        activeReserved = undefined
+        handedOff = this.finishOpeningCheck(key, done, doc, attested)
+      }
+      // Hand an unresolved observation to the receipt's bounded retries.
+      // Even a rejected execution can have proved the opening itself.
+      if (!handedOff && !read.restoring && read.proof && (candidate !== idle || unresolved || !read.recorded)) return "confirm" as const
+      return read.recorded ? "recorded" as const : false
+    } finally {
+      if (activeReserved) this.finishOpeningCheck(key, activeReserved, doc, attested)
+    }
+  }
+
+  private async resolveOpeningSignalContext(params: {
+    doc: MissionDocV3
+    saved: NonNullable<MissionDocV3["pendingInstruction"]>
+    dispatch: ReturnType<typeof openingDispatches.get>
+    ack: ReturnType<MissionOpeningTracker["openingAck"]>
+    initialCreated: number | undefined
+    recognized: boolean
+    start: number
+    attested: DeliveryOwner | undefined
+  }): Promise<{ ok: false } | { ok: true; provedCreated: number | undefined; start: number }> {
+    const { doc, saved, initialCreated, attested } = params
+    let { dispatch, ack, recognized, start } = params
+    let provedCreated = dispatch?.created ?? ack?.created ?? initialCreated
+    if (needsOpeningContext(dispatch?.at, provedCreated)) {
+      const message = await this.openingMessage(doc, saved, attested)
+      dispatch = openingDispatches.get(saved.messageID)
+      ack = this.openingAck(doc)
+      recognized = recognized || !!ack || doc.acknowledgedOpeningID === saved.messageID
+      provedCreated = (message && message !== "unavailable" ? message.created : undefined)
+        ?? dispatch?.created ?? ack?.created ?? provedCreated
+      if (!(message && message !== "unavailable")
+        && needsOpeningContext(dispatch?.at, provedCreated, recognized || Boolean(dispatch?.confirmed))) {
+        return { ok: false }
+      }
+      start = this.openingStart(doc, undefined, provedCreated)
+    }
+    return { ok: true, provedCreated, start }
+  }
+
   /** Synthetic continuations can share the opening's native execution.
    * Check the busy timestamp against dispatch on the opening turn only. */
   async acceptsOpeningSignal(doc: MissionDocV3, created?: number, idle?: OpeningIdle, deferred = false, observe?: (busyAt: number) => void) {
@@ -529,28 +651,7 @@ export class MissionOpeningTracker {
           if (!owner) {
             // Relay any authorized hook that joined our reservation while we waited.
             if (reserved?.idle && !reserved.result && reserved.checks === 1) {
-              const read = reserved
-              dispatch = openingDispatches.get(saved.messageID)
-              ack = this.openingAck(doc)
-              const relayed = !!ack || doc.acknowledgedOpeningID === saved.messageID
-              const relayedProof = dispatch?.created ?? read.proof?.created ?? ack?.created ?? initialDispatch?.created
-              if (relayed || relayedProof !== undefined) read.proof = { created: relayedProof }
-              if (!this.signal?.aborted) {
-                if (ack?.idle) {
-                  adoptOpeningIdle(read, ack.idle, "gt")
-                  ack.idle = undefined
-                }
-                read.recorded = false
-                let handedOff = false
-                try {
-                  if (needsOpeningContext(dispatch?.at, read.proof?.created, Boolean(read.confirmed))) await this.openingMessage(doc, saved)
-                  else await this.recordOpeningIdles(doc, read)
-                } finally {
-                  reserved = undefined
-                  handedOff = this.finishOpeningCheck(key, read, doc)
-                }
-                if (!handedOff && !read.restoring && read.proof) return "confirm" as const
-              }
+              return await this.relayReservedOpeningIdle(key, doc, saved, reserved, initialDispatch?.created, () => { reserved = undefined })
             }
             return false
           }
@@ -568,63 +669,19 @@ export class MissionOpeningTracker {
           start = this.openingStart(doc, undefined, dispatch?.created ?? ack?.created ?? initialDispatch?.created)
         }
         if (idle) {
-          // A native read can await this hook in another Location. Register
-          // even the first idle until its session check and write have settled.
-          const read: OpeningRead = reserved ?? openingReads.get(key) ?? {}
-          let candidate = idle
-          if (reserved?.idle && reserved.idle.observed > candidate.observed) candidate = reserved.idle
-          if (ack?.idle) {
-            if (candidate.observed < ack.idle.observed) {
-              if (!reserved) return false
-              candidate = ack.idle
-            }
-            ack.idle = undefined
-          }
-          const idleProof = dispatch?.created ?? read.proof?.created ?? ack?.created ?? initialDispatch?.created
-          if (recognized || idleProof !== undefined) read.proof = { created: idleProof }
-          const otherChecks = (read.checks ?? 0) - (reserved === read ? 1 : 0)
-          const joining = Boolean(read.result || read.verifying || otherChecks > 0 || (reserved !== read && read.idle))
-          if (read.unproved && candidate.observed < read.unproved.observed) return false
-          read.unproved?.discard(false)
-          read.unproved = undefined
-          adoptOpeningIdle(read, candidate, "gte")
-          if (joining) return false
-          read.recorded = false
-          if (!reserved) {
-            read.revision = Math.max(read.revision ?? 0, doc.revision)
-            read.checks = 1
-            openingReads.set(key, read)
-            reserved = read
-          }
-          let unresolved = false, handedOff = false
-          try {
-            if (needsOpeningContext(dispatch?.at, read.proof?.created, Boolean(read.confirmed))) await this.openingMessage(doc, saved, attested)
-            else await this.recordOpeningIdles(doc, read)
-          } finally {
-            unresolved = Boolean(read.idle)
-            const done = reserved
-            reserved = undefined
-            handedOff = this.finishOpeningCheck(key, done, doc, attested)
-          }
-          // Hand an unresolved observation to the receipt's bounded retries.
-          // Even a rejected execution can have proved the opening itself.
-          if (!handedOff && !read.restoring && read.proof && (candidate !== idle || unresolved || !read.recorded)) return "confirm" as const
-          return read.recorded ? "recorded" as const : false
+          const ownedReserved = reserved
+          reserved = undefined
+          return await this.handleOpeningSignalIdle({
+            key, doc, saved, idle, reserved: ownedReserved, ack, dispatch,
+            initialCreated: initialDispatch?.created, recognized, attested,
+          })
         }
-        provedCreated = dispatch?.created ?? ack?.created ?? initialDispatch?.created
-        if (needsOpeningContext(dispatch?.at, provedCreated)) {
-          const message = await this.openingMessage(doc, saved, attested)
-          dispatch = openingDispatches.get(saved.messageID)
-          ack = this.openingAck(doc)
-          recognized = recognized || !!ack || doc.acknowledgedOpeningID === saved.messageID
-          provedCreated = (message && message !== "unavailable" ? message.created : undefined)
-            ?? dispatch?.created ?? ack?.created ?? provedCreated
-          if (!(message && message !== "unavailable")
-            && needsOpeningContext(dispatch?.at, provedCreated, recognized || Boolean(dispatch?.confirmed))) {
-            return false
-          }
-          start = this.openingStart(doc, undefined, provedCreated)
-        }
+        const resolved = await this.resolveOpeningSignalContext({
+          doc, saved, dispatch, ack, initialCreated: initialDispatch?.created, recognized, start, attested,
+        })
+        if (!resolved.ok) return false
+        provedCreated = resolved.provedCreated
+        start = resolved.start
       } finally {
         if (reserved) this.finishOpeningCheck(key, reserved, doc, attested)
       }
