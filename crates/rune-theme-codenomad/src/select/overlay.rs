@@ -14,21 +14,12 @@ use rune_kit::{Kit, Placement, ScrollBar, popover};
 pub(crate) const DISABLED_OPTION_OPACITY: f32 = 0.5;
 pub(crate) const DISABLED_TRIGGER_OPACITY: f32 = 0.55;
 
-/// CodeNomad Kit configuration for select/combobox overlays (`surface-control` trigger,
-/// `surface-overlay` menu, 1px inset `border-base` ring, `menu-item-hover-bg` row hover).
+/// CodeNomad Kit configuration for combobox popup rows (`menu-item-hover-bg` row hover; trigger
+/// and `surface-overlay` menu fill are supplied explicitly by `Combobox::build_in`).
 pub(crate) fn select_kit(dark: bool) -> Kit {
     let t = tokens(dark);
     let mut k = kit(dark).clone();
-    k.c.bg_base = t.color("surface-control");
-    k.c.layer_01 = t.color("surface-overlay");
-    k.c.text_base = t.color("text-primary");
     k.c.hover = t.color("menu-item-hover-bg");
-    k.elevation = k.elevation.with_input(vec![rune::Shadow {
-        inset: true,
-        spread: 1.0,
-        color: t.color("border-base"),
-        ..Default::default()
-    }]);
     k
 }
 

@@ -11,15 +11,9 @@ use rune::{AppSpec, Cx, El, ScrollSpec, col, el, row, text};
 pub(crate) fn settings_kit(dark: bool) -> rune_kit::Kit {
     let t = tokens(dark);
     let mut kit = crate::kit(dark).clone();
-    if legacy_scale() {
-        kit.ty.ui = rune::TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0);
-        kit.ty.ui_medium = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
-        kit.ty.ui_compact = kit.ty.ui;
-    } else {
-        kit.ty.ui = t.text(TextRole::Body).lh(18.0);
-        kit.ty.ui_medium = t.with_weight(kit.ty.ui, "font-weight-medium");
-        kit.ty.ui_compact = t.text(TextRole::UiSmall).lh(17.0);
-    }
+    kit.ty.ui = t.text(TextRole::Body).lh(18.0);
+    kit.ty.ui_medium = t.with_weight(kit.ty.ui, "font-weight-medium");
+    kit.ty.ui_compact = t.text(TextRole::UiSmall).lh(17.0);
     kit
 }
 
