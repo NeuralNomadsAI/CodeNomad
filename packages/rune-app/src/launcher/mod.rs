@@ -324,7 +324,7 @@ enum Reply {
 type Selection = (Backend, String, Option<usize>, Instant, String);
 enum Restored {
     Empty,
-    Bound(Backend, String, String, selection::PlacementProof),
+    Bound(Box<(Backend, String, String, selection::PlacementProof)>),
     Missing(String, bool),
 }
 impl Launcher {

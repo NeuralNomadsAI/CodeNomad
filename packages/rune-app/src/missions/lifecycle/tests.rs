@@ -692,7 +692,7 @@ fn acknowledged_automatic_plays_release_capacity_without_opening_those_missions(
         assert!(
             owner
                 .updates_out
-                .try_send(LifecycleUpdate::AutomaticPlay(source, intent))
+                .try_send(LifecycleUpdate::AutomaticPlay(Box::new((source, intent))))
                 .is_ok()
         );
     }
@@ -717,7 +717,10 @@ fn rejected_automatic_plays_keep_feedback_for_each_mission() {
         assert!(
             owner
                 .updates_out
-                .try_send(LifecycleUpdate::AutomaticPlay(source.clone(), intent))
+                .try_send(LifecycleUpdate::AutomaticPlay(Box::new((
+                    source.clone(),
+                    intent,
+                ))))
                 .is_ok()
         );
     }
