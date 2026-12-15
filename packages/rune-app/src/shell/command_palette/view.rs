@@ -10,8 +10,7 @@ use crate::{
 use rune::El;
 use rune_theme_codenomad::{catalogue, layout, shell::command_palette as theme};
 
-pub(super) const QUERY_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
-pub(super) const QUERY_AUTOFILL: rune::Autofill = rune::Autofill::Off;
+pub(super) use rune_theme_codenomad::search_field::{QUERY_AUTOFILL, QUERY_INPUT_MODE};
 
 pub(crate) fn trigger(s: &State, touch: bool) -> El {
     let label = t("instanceShell.commandPalette.openAriaLabel");

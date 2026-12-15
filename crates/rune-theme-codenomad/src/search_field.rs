@@ -61,6 +61,9 @@ enum SearchChrome {
     Row,
 }
 
+pub const QUERY_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
+pub const QUERY_AUTOFILL: rune::Autofill = rune::Autofill::Off;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchBorder {
     Base,
@@ -298,14 +301,19 @@ impl SearchField {
         if let Some(el) = status {
             return Some(el);
         }
-        match_count.map(|(key, count)| {
+        match_count.and_then(|(key, count)| {
+            if count.is_empty() {
+                return None;
+            }
             let t = tokens(dark);
-            rune::text(count)
-                .key(key)
-                .role("status")
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted"))
-                .shrink()
+            Some(
+                rune::text(count)
+                    .key(key)
+                    .role("status")
+                    .font(t.text(TextRole::Small).features("'tnum' 1"))
+                    .color(t.color("text-muted"))
+                    .shrink(),
+            )
         })
     }
 

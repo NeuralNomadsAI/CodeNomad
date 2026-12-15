@@ -94,7 +94,6 @@ pub fn search_bar<S: 'static>(
 ) -> El {
     let t = tokens(dark);
     let border = t.metric("readerHeader", "borderBottomWidth").px();
-    let small = t.text(TextRole::Small);
     let edit = Rc::new(edit);
     let key_edit = Rc::clone(&edit);
     let clear_edit = Rc::clone(&edit);
@@ -112,8 +111,8 @@ pub fn search_bar<S: 'static>(
 
     let input = crate::layout::hinted_field(query, placeholder)
         .label(placeholder)
-        .input_mode(rune::InputMode::Search)
-        .autofill(rune::Autofill::Off)
+        .input_mode(crate::search_field::QUERY_INPUT_MODE)
+        .autofill(crate::search_field::QUERY_AUTOFILL)
         .on_edit(move |s: &mut S| edit(s))
         .on_change(move |s: &mut S, tx| on_change(s, tx))
         .on_key(move |s: &mut S, key, tx| {
@@ -158,15 +157,6 @@ pub fn search_bar<S: 'static>(
     )
     .key("file-search-close");
 
-    let status = (!count_label.is_empty()).then(|| {
-        rune::text(count_label)
-            .key("file-search-count")
-            .role("status")
-            .font(small.features("'tnum' 1"))
-            .color(t.color("text-muted"))
-            .shrink()
-    });
-
     let search = SearchField::boxed(input, "file-search-input")
         .dark(dark)
         .field_size(FieldSize::Compact)
@@ -175,7 +165,7 @@ pub fn search_bar<S: 'static>(
             clear_change(s, tx);
             tx.focus("file-search-input", tx.focus_visible());
         })
-        .status_opt(status)
+        .match_count("file-search-count", count_label)
         .navigation(prev_btn, next_btn)
         .trailing(close_btn)
         .row_gap(Space::Sm)
