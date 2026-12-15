@@ -23,8 +23,8 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
-    section_header::{self, HeaderScale},
     settings as chrome,
+    window_frame::{InlineConfirm, InlineConfirmHeading},
 };
 use service::{ConfirmKind, Feedback, ParsedStatus, ServiceAction, SetupExtras};
 use std::{cell::RefCell, rc::Rc};
@@ -913,48 +913,30 @@ pub(super) fn view<S: 'static>(
         let accept = status_mut.clone();
         let start_install = start.clone();
         let cancel = status_mut.clone();
-        let dismiss_modal = status_mut.clone();
         card = card.child(
-            rune_theme_codenomad::card::Card::inset()
-                .key("opencode-legacy-confirm")
-                .role("alertdialog")
-                .label(title.as_str())
-                .description(desc.as_str())
-                .child(section_header::heading(&title, HeaderScale::Service))
-                .child(text(&desc).text_role(TextRole::Small).wrap())
-                .child(rune_theme_codenomad::button::confirm_footer(
-                    chrome::secondary_action(
-                        t("alertDialog.actions.cancel"),
-                        false,
-                        move |s: &mut S| {
-                            cancel(s).confirm = None;
-                        },
-                    )
-                    .key("opencode-legacy-confirm-cancel")
-                    .autofocus(),
-                    chrome::primary_action(
-                        &action_label,
-                        pending || !target_online,
-                        move |s: &mut S| {
-                            let st = accept(s);
-                            let still_matches = st.confirm.as_ref().is_some_and(|c| {
-                                c.kind == ConfirmKind::LegacyReplacement(expected_legacy.clone())
-                            }) && st.value.as_ref().is_some_and(|v| {
-                                v.legacy_replacement.as_ref() == Some(&expected_legacy)
-                            });
-                            st.confirm = None;
-                            if still_matches {
-                                start_install(s);
-                            }
-                        },
-                    )
-                    .key("opencode-legacy-confirm-proceed"),
-                ))
-                .build()
+            InlineConfirm::new("opencode-legacy-confirm", title)
+                .message(desc)
                 .focus_return("opencode-install")
-                .modal_tx(true, move |s: &mut S, _| {
-                    dismiss_modal(s).confirm = None;
-                }),
+                .cancel(t("alertDialog.actions.cancel"), move |s: &mut S| {
+                    cancel(s).confirm = None;
+                })
+                .cancel_key("opencode-legacy-confirm-cancel")
+                .confirm_primary(&action_label, move |s: &mut S| {
+                    let st = accept(s);
+                    let still_matches = st.confirm.as_ref().is_some_and(|c| {
+                        c.kind == ConfirmKind::LegacyReplacement(expected_legacy.clone())
+                    }) && st
+                        .value
+                        .as_ref()
+                        .is_some_and(|v| v.legacy_replacement.as_ref() == Some(&expected_legacy));
+                    st.confirm = None;
+                    if still_matches {
+                        start_install(s);
+                    }
+                })
+                .confirm_key("opencode-legacy-confirm-proceed")
+                .confirm_disabled(pending || !target_online)
+                .build(),
         );
     }
     card = card.child(
@@ -1063,41 +1045,24 @@ pub(super) fn view<S: 'static>(
         {
             let accept = status_mut.clone();
             let cancel = status_mut.clone();
-            let dismiss_modal = status_mut.clone();
             let desc = t(desc_key);
             troubleshooting_body = troubleshooting_body.child(
-                rune_theme_codenomad::card::Card::inset()
-                    .key("opencode-troubleshooting-confirm")
-                    .role("alertdialog")
-                    .label(t(confirm_label_key))
-                    .description(desc)
-                    .child(text(desc).text_role(TextRole::Small).wrap())
-                    .child(rune_theme_codenomad::button::confirm_footer(
-                        chrome::secondary_action(
-                            t("alertDialog.actions.cancel"),
-                            false,
-                            move |s: &mut S| {
-                                cancel(s).confirm = None;
-                            },
-                        )
-                        .key("opencode-confirm-cancel")
-                        .autofocus(),
-                        chrome::primary_action(
-                            t(confirm_label_key),
-                            action_pending || !target_online,
-                            move |s: &mut S| {
-                                let st = accept(s);
-                                st.confirm = None;
-                                st.queued_action = Some(action);
-                            },
-                        )
-                        .key("opencode-confirm-proceed"),
-                    ))
-                    .build()
+                InlineConfirm::new("opencode-troubleshooting-confirm", t(confirm_label_key))
+                    .heading(InlineConfirmHeading::Hidden)
+                    .message(desc)
                     .focus_return(trigger_key)
-                    .modal_tx(true, move |s: &mut S, _| {
-                        dismiss_modal(s).confirm = None;
-                    }),
+                    .cancel(t("alertDialog.actions.cancel"), move |s: &mut S| {
+                        cancel(s).confirm = None;
+                    })
+                    .cancel_key("opencode-confirm-cancel")
+                    .confirm_primary(t(confirm_label_key), move |s: &mut S| {
+                        let st = accept(s);
+                        st.confirm = None;
+                        st.queued_action = Some(action);
+                    })
+                    .confirm_key("opencode-confirm-proceed")
+                    .confirm_disabled(action_pending || !target_online)
+                    .build(),
             );
         }
 

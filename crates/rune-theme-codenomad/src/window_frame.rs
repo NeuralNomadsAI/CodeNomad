@@ -3,15 +3,18 @@
 //! Persistent utility windows and transcript-covering previews place
 //! [`window_control::close_button`] at the trailing upper right of their top toolbar,
 //! never in a dedicated row.
+mod confirm;
+pub use confirm::{InlineConfirm, InlineConfirmHeading};
+
 use crate::{
     Length, Space, TextRole,
     card::{Card, CardBorder, CardPadding, CardSurface},
     kit,
     layout::{Layout, dark},
     tokens,
-    window_control::{CloseKind, close_button},
+    window_control::{CloseKind, close_button_with_disabled},
 };
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, TextStyle, Tx, TxHandler, col, el, row, text};
 
 /// Top bar surface and bottom separator role for [`UtilityHeader`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,7 +222,20 @@ impl UtilityHeader {
         key: Option<&str>,
         on_close: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> Self {
-        let mut btn = close_button(kind, label, on_close);
+        self.close_button_with_disabled(kind, label, false, key, on_close)
+    }
+
+    /// Places the shared [`window_control::close_button_with_disabled`] at the trailing upper
+    /// right of the bar so persistent dialogs can disable closing while work is in flight.
+    pub fn close_button_with_disabled<S: 'static>(
+        self,
+        kind: CloseKind,
+        label: &str,
+        disabled: bool,
+        key: Option<&str>,
+        on_close: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> Self {
+        let mut btn = close_button_with_disabled(kind, label, disabled, on_close);
         if let Some(key) = key {
             btn = btn.key(key);
         }
@@ -503,31 +519,143 @@ pub fn centered_backdrop(key: impl Into<String>, content: El) -> El {
     centered_backdrop_for(key, content, dark())
 }
 
+/// Centered modal dialog or alertdialog overlay backed by [`rune_kit::headless::Dialog`] /
+/// [`rune_kit::headless::AlertDialog`], mounting CodeNomad's `overlay-scrim` backdrop, modal
+/// focus trap, busy close lock, and optional `focus_return` in the host's local overlay space.
+///
+/// The panel key must end with `"-dialog"` because `rune-headless` (`51bc5b5`) unconditionally
+/// keys the mounted panel via `dialog_key(id)` (`"{id}-dialog"`).
+pub struct CenteredDialog {
+    key: String,
+    role: &'static str,
+    panel: El,
+    close: Option<TxHandler>,
+    click_outside: Option<bool>,
+    close_disabled: bool,
+    focus_return: Option<String>,
+    layer_pad: Space,
+}
+
+impl CenteredDialog {
+    pub fn dialog(key: impl Into<String>, panel: El) -> Self {
+        Self::new(key, "dialog", panel)
+    }
+
+    /// Creates a centered modal alert dialog (`role="alertdialog"`, `click_outside = false` by
+    /// default via [`rune_kit::headless::AlertDialog`]).
+    pub fn alert(key: impl Into<String>, panel: El) -> Self {
+        Self::new(key, "alertdialog", panel)
+    }
+
+    pub fn new(key: impl Into<String>, role: &'static str, panel: El) -> Self {
+        Self {
+            key: key.into(),
+            role,
+            panel,
+            close: None,
+            click_outside: None,
+            close_disabled: false,
+            focus_return: None,
+            layer_pad: Space::Md,
+        }
+    }
+
+    pub fn click_outside(mut self, close: bool) -> Self {
+        self.click_outside = Some(close);
+        self
+    }
+
+    pub fn close_disabled(mut self, disabled: bool) -> Self {
+        self.close_disabled = disabled;
+        self
+    }
+
+    pub fn focus_return(mut self, target_key: impl Into<String>) -> Self {
+        self.focus_return = Some(target_key.into());
+        self
+    }
+
+    pub fn layer_pad(mut self, pad: Space) -> Self {
+        self.layer_pad = pad;
+        self
+    }
+
+    pub fn on_close_tx<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.close = Some(TxHandler::new(f));
+        self
+    }
+
+    pub fn on_close_handler(mut self, handler: TxHandler) -> Self {
+        self.close = Some(handler);
+        self
+    }
+
+    pub fn build(self) -> El {
+        self.build_for(dark())
+    }
+
+    pub fn build_for(self, is_dark: bool) -> El {
+        let id = self.key.strip_suffix("-dialog").expect("dialog panel key");
+        let scrim = el().fill(tokens(is_dark).color("overlay-scrim"));
+        let layer_box = col().center().pad(self.layer_pad);
+        let mut layers = Vec::with_capacity(2);
+        if self.role == "alertdialog" {
+            let mut dialog = rune_kit::headless::AlertDialog::new(id)
+                .open(true)
+                .close_disabled(self.close_disabled)
+                .scrim(scrim)
+                .layer_box(layer_box)
+                .content(self.panel);
+            if let Some(outside) = self.click_outside {
+                dialog = dialog.click_outside(outside);
+            }
+            if let Some(target) = self.focus_return {
+                dialog = dialog.focus_return(target);
+            }
+            if let Some(close) = self.close {
+                dialog = dialog.on_close_handler(close);
+            }
+            dialog.build(&mut layers);
+        } else {
+            let mut dialog = rune_kit::headless::Dialog::new(id)
+                .open(true)
+                .role(self.role)
+                .close_disabled(self.close_disabled)
+                .scrim(scrim)
+                .layer_box(layer_box)
+                .content(self.panel);
+            if let Some(outside) = self.click_outside {
+                dialog = dialog.click_outside(outside);
+            }
+            if let Some(target) = self.focus_return {
+                dialog = dialog.focus_return(target);
+            }
+            if let Some(close) = self.close {
+                dialog = dialog.on_close_handler(close);
+            }
+            dialog.build(&mut layers);
+        }
+        col()
+            .key(format!("{}-backdrop", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .children(layers)
+            .raise()
+    }
+}
+
 /// Mount Kit's scrim and focus trap in the host's local overlay coordinates.
 /// The panel keeps the caller's `*-dialog` key for focus and automation.
 pub(crate) fn centered_dialog(
     key: &str,
     role: &'static str,
     panel: El,
-    close: Option<rune::TxHandler>,
+    close: Option<TxHandler>,
 ) -> El {
-    let id = key.strip_suffix("-dialog").expect("dialog panel key");
-    let mut dialog = rune_kit::headless::Dialog::new(id)
-        .open(true)
-        .role(role)
-        .content(panel)
-        .layer_box(col().center().pad(Space::Md));
+    let mut dialog = CenteredDialog::new(key, role, panel);
     if let Some(close) = close {
-        dialog = dialog.on_close_handler(close);
+        dialog = dialog.click_outside(true).on_close_handler(close);
     }
-    let mut layers = Vec::with_capacity(2);
-    dialog.build(&mut layers);
-    col()
-        .key(format!("{key}-backdrop"))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(tokens(dark()).color("overlay-scrim"))
-        .children(layers)
-        .raise()
+    dialog.build()
 }
 
 /// Full-viewport `overlay-scrim` backdrop using an explicit `is_dark` theme flag.
@@ -553,3 +681,7 @@ pub fn clamped_modal_width(viewport_width: f32, max_width: f32, fallback_viewpor
     };
     (vw - inset * 2.0).clamp(0.0, max_width)
 }
+
+#[cfg(test)]
+#[path = "window_frame_tests.rs"]
+mod tests;

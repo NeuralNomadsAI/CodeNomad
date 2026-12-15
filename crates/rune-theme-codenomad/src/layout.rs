@@ -230,7 +230,23 @@ pub fn dialog<S: 'static>(
         )
 }
 pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
-    rune_kit::Dialog::new(key, title).close_button(false)
+    rune_kit::Dialog::new(key, title)
+        .header(false)
+        .close_button(false)
+        .click_outside(false)
+        .close_disabled(true)
+        .child(
+            crate::window_frame::UtilityHeader::new(title)
+                .key("header")
+                .surface(crate::window_frame::HeaderSurface::Plain)
+                .pad_uniform(Space::Md)
+                .build(),
+        )
+}
+
+/// Mounts a [`rune_kit::Dialog`] into `layers` using the active CodeNomad theme kit.
+pub fn mount_dialog(dialog: rune_kit::Dialog, layers: &mut Vec<El>) {
+    dialog.build(&crate::kit(dark()), layers);
 }
 pub use crate::select::Combobox;
 pub use rune_kit::{ComboboxOption, ComboboxState};

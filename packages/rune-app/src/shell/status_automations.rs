@@ -16,13 +16,13 @@ use codenomad_client::{
     },
     bounded,
 };
-use rune::{El, Tx, text};
+use rune::{El, Tx};
 use rune_theme_codenomad::{
-    Space, TextRole,
-    layout::{self, Layout},
+    Space, layout,
     section_header::{self, HeaderScale},
     settings,
     status_panel::{self, AutomationBadgeTone},
+    window_frame::InlineConfirm,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -874,58 +874,28 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
         .replace("{name}", &bounded_text(&item.name, 120));
     let target_id = item.id.clone();
     let return_key = format!("automation-delete-{}", item.id);
-    let modal_scope = s.input_scope.clone();
-    let escape_scope = s.input_scope.clone();
-    rune_theme_codenomad::card::Card::inset()
-        .key("automation-delete-confirm")
-        .separate(Space::Xs)
-        .role("alertdialog")
-        .label(title)
-        .description(message.as_str())
-        .child(section_header::heading(title, HeaderScale::Service))
-        .child(settings::stats::caption(&message))
-        .child(rune_theme_codenomad::button::confirm_footer(
-            layout::button_tx(
-                t("alertDialog.actions.cancel"),
-                false,
-                screen::action_tx(&s.input_scope, |s, tx| {
-                    s.status_services.automations.cancel_delete_confirm(tx);
-                }),
-            )
-            .key("automation-delete-cancel")
-            .autofocus(),
-            layout::danger_button(
-                t("instanceShell.automations.actions.delete"),
-                busy,
-                screen::action(&s.input_scope, move |s| {
-                    let wake = s.wake.clone();
-                    s.status_services.automations.run_action(
-                        target_id.clone(),
-                        Action::Delete,
-                        &wake,
-                    );
-                }),
-            )
-            .key("automation-delete-accept"),
-        ))
-        .build()
+    InlineConfirm::new("automation-delete-confirm", title)
+        .message(message)
+        .busy(busy)
         .focus_return(return_key)
-        .modal_tx(true, move |s: &mut State, tx| {
-            if s.current_scope(&modal_scope) {
+        .cancel_tx(
+            t("alertDialog.actions.cancel"),
+            screen::action_tx(&s.input_scope, |s, tx| {
                 s.status_services.automations.cancel_delete_confirm(tx);
-            }
-        })
-        .on_key(move |s: &mut State, key, tx| {
-            if s.current_scope(&escape_scope)
-                && !tx.key_repeat()
-                && key.mods == rune::Mods::default()
-                && key.key == rune::Key::Escape
-            {
-                s.status_services.automations.cancel_delete_confirm(tx)
-            } else {
-                false
-            }
-        })
+            }),
+        )
+        .cancel_key("automation-delete-cancel")
+        .confirm_danger(
+            t("instanceShell.automations.actions.delete"),
+            screen::action(&s.input_scope, move |s| {
+                let wake = s.wake.clone();
+                s.status_services
+                    .automations
+                    .run_action(target_id.clone(), Action::Delete, &wake);
+            }),
+        )
+        .confirm_key("automation-delete-accept")
+        .build()
 }
 
 fn detail_card(s: &State, item: &SessionAutomation) -> El {
@@ -1022,53 +992,26 @@ fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
     let title = t("instanceShell.automations.clearDone.title");
     let message =
         t("instanceShell.automations.clearDone.message").replace("{count}", &count.to_string());
-    let escape_scope = s.input_scope.clone();
-    let modal_scope = s.input_scope.clone();
-    rune_theme_codenomad::card::Card::inset()
-        .key("automation-clear-done-confirm")
-        .separate(Space::Xs)
-        .role("alertdialog")
-        .label(title)
-        .description(message.as_str())
-        .child(section_header::heading(title, HeaderScale::Service))
-        .child(text(&message).text_role(TextRole::Small).wrap())
-        .child(rune_theme_codenomad::button::confirm_footer(
-            layout::button_tx(
-                t("alertDialog.actions.cancel"),
-                busy,
-                screen::action_tx(&s.input_scope, |s, tx| {
-                    s.status_services.automations.cancel_clear_done_confirm(tx);
-                }),
-            )
-            .key("automation-clear-done-cancel")
-            .autofocus(),
-            layout::danger_button(
-                t("instanceShell.automations.clearDone.confirm"),
-                busy,
-                screen::action(&s.input_scope, |s| {
-                    let wake = s.wake.clone();
-                    s.status_services.automations.clear_done(&wake);
-                }),
-            )
-            .key("automation-clear-done-accept"),
-        ))
-        .build()
-        .modal_tx(true, move |s: &mut State, tx| {
-            if s.current_scope(&modal_scope) {
+    InlineConfirm::new("automation-clear-done-confirm", title)
+        .message(message)
+        .busy(busy)
+        .focus_return("status-automations-clear-done")
+        .cancel_tx(
+            t("alertDialog.actions.cancel"),
+            screen::action_tx(&s.input_scope, |s, tx| {
                 s.status_services.automations.cancel_clear_done_confirm(tx);
-            }
-        })
-        .on_key(move |s: &mut State, key, tx| {
-            if s.current_scope(&escape_scope)
-                && !tx.key_repeat()
-                && key.mods == rune::Mods::default()
-                && key.key == rune::Key::Escape
-            {
-                s.status_services.automations.cancel_clear_done_confirm(tx)
-            } else {
-                false
-            }
-        })
+            }),
+        )
+        .cancel_key("automation-clear-done-cancel")
+        .confirm_danger(
+            t("instanceShell.automations.clearDone.confirm"),
+            screen::action(&s.input_scope, |s| {
+                let wake = s.wake.clone();
+                s.status_services.automations.clear_done(&wake);
+            }),
+        )
+        .confirm_key("automation-clear-done-accept")
+        .build()
 }
 
 pub(super) fn view(s: &State) -> Option<El> {
@@ -1229,6 +1172,7 @@ mod tests {
     use crate::files::test_http::{Http, wait};
     use codenomad_client::automations::AutomationTrigger;
     use rune::col;
+    use rune_theme_codenomad::layout::Layout;
 
     fn sample_active(due_ms: Option<f64>) -> SessionAutomation {
         SessionAutomation {

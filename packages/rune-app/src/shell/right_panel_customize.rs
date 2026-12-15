@@ -6,14 +6,13 @@ use codenomad_client::{
     Receiver, TryRecvError, bounded,
     plugins::{self, ActionError, ActivationResult, MISSIONS_PLUGIN_ID, Scope},
 };
-use rune::{El, Tx, text};
+use rune::{El, Tx};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
-    layout::{self, Layout},
+    catalogue, layout,
     search_field::{FieldSize, SearchField},
-    section_header::{self, HeaderScale},
-    settings as chrome, status_panel,
+    status_panel,
     toggle_sweep::{Sweep, Timing},
+    window_frame::InlineConfirm,
 };
 use std::{collections::HashSet, rc::Rc, sync::Mutex};
 
@@ -725,68 +724,42 @@ pub(super) fn popover_view(
                     let confirm_toggle = set_visibility.clone();
                     let confirm_scope = s.input_scope.clone();
                     let cancel_scope = s.input_scope.clone();
-                    let modal_scope = s.input_scope.clone();
                     rows.push(
-                        rune_theme_codenomad::card::Card::inset()
-                            .key("customize-missions-disable-confirm-dialog")
-                            .separate(Space::Xs)
-                            .role("alertdialog")
-                            .label(title)
-                            .description(message)
-                            .child(section_header::heading(title, HeaderScale::Service))
-                            .child(text(message).text_role(TextRole::Small).wrap())
-                            .child(rune_theme_codenomad::button::confirm_footer(
-                                chrome::secondary_action_tx(
-                                    t("alertDialog.actions.cancel"),
-                                    false,
-                                    move |s: &mut State, tx| {
-                                        if s.current_scope(&cancel_scope) {
-                                            s.status_services.customize.confirm_disable_missions =
-                                                false;
-                                            tx.return_focus(
-                                                "customize-tab-missions",
-                                                tx.focus_visible(),
-                                            );
-                                            tx.instant();
-                                        }
-                                    },
-                                )
-                                .key("customize-missions-disable-cancel")
-                                .autofocus(),
-                                chrome::primary_action_tx(
-                                    t("alertDialog.actions.confirm"),
-                                    false,
-                                    move |s: &mut State, tx| {
-                                        if s.current_scope(&confirm_scope)
-                                            && s.status_services.customize.popover_open
-                                        {
-                                            s.status_services.customize.confirm_disable_missions =
-                                                false;
-                                            confirm_toggle(
-                                                s,
-                                                vec![Visibility::Tab(RightPanelTab::Missions)],
-                                                false,
-                                                tx,
-                                            );
-                                            dispatch_missions_activation(s, false);
-                                            tx.return_focus(
-                                                "customize-tab-missions",
-                                                tx.focus_visible(),
-                                            );
-                                        }
-                                    },
-                                )
-                                .key("customize-missions-disable-confirm"),
-                            ))
-                            .build()
+                        InlineConfirm::new("customize-missions-disable-confirm-dialog", title)
+                            .message(message)
                             .focus_return("customize-tab-missions")
-                            .modal_tx(true, move |s: &mut State, tx| {
-                                if s.current_scope(&modal_scope) {
+                            .cancel_tx(t("alertDialog.actions.cancel"), move |s: &mut State, tx| {
+                                if s.current_scope(&cancel_scope) {
                                     s.status_services.customize.confirm_disable_missions = false;
                                     tx.return_focus("customize-tab-missions", tx.focus_visible());
                                     tx.instant();
                                 }
-                            }),
+                            })
+                            .cancel_key("customize-missions-disable-cancel")
+                            .confirm_primary_tx(
+                                t("alertDialog.actions.confirm"),
+                                move |s: &mut State, tx| {
+                                    if s.current_scope(&confirm_scope)
+                                        && s.status_services.customize.popover_open
+                                    {
+                                        s.status_services.customize.confirm_disable_missions =
+                                            false;
+                                        confirm_toggle(
+                                            s,
+                                            vec![Visibility::Tab(RightPanelTab::Missions)],
+                                            false,
+                                            tx,
+                                        );
+                                        dispatch_missions_activation(s, false);
+                                        tx.return_focus(
+                                            "customize-tab-missions",
+                                            tx.focus_visible(),
+                                        );
+                                    }
+                                },
+                            )
+                            .confirm_key("customize-missions-disable-confirm")
+                            .build(),
                     );
                 }
             }

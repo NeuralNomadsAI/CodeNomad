@@ -2,8 +2,9 @@ use crate::{
     Space, TextRole,
     layout::{Layout, dark},
     tokens,
+    window_frame::{CenteredDialog, HeaderSurface, UtilityHeader, WindowFrame},
 };
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, text};
 use std::rc::Rc;
 
 pub const DISCARD_DIALOG: &str = "git-discard-dialog";
@@ -70,7 +71,6 @@ pub fn discard_confirmation<S: 'static>(
     let border = t.metric("gitContext", "borderBottomWidth").px();
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
-    let esc_cancel = on_cancel.clone();
     let dismiss_cancel = on_cancel;
     let cancel_btn = crate::button::Button::secondary(cancel_label)
         .disabled(busy)
@@ -133,19 +133,11 @@ pub fn discard_confirmation<S: 'static>(
         is_dark,
         crate::list_row::RowFocusRing::Default,
     );
-    let header = row()
-        .full_width()
-        .center_y()
-        .pad(Space::Sm)
-        .border_sides([0.0, 0.0, border, 0.0], t.color("border-base"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        );
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Overlay)
+        .title_role(TextRole::Label)
+        .pad_uniform(Space::Sm)
+        .build_for(is_dark);
     let body = col()
         .full_width()
         .shrink()
@@ -160,42 +152,22 @@ pub fn discard_confirmation<S: 'static>(
         )
         .child(crate::layout::thin_scroll_bar(path_list))
         .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
-    let card = col()
+    let card = WindowFrame::new(title)
+        .alert()
         .key(DISCARD_DIALOG)
-        .role("alertdialog")
-        .label(title)
-        .full_width()
-        .max_w(420.0)
-        .shrink()
-        .min_h(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(border, t.color("border-base"))
-        .border_layout()
-        .child(header)
+        .max_width_px(420.0)
+        .shrink_content()
+        .min_height_px(0.0)
+        .header(header)
         .child(body)
-        .on_key(move |s: &mut S, key, tx| {
-            if key.key == rune::Key::Escape && key.mods == rune::Mods::default() {
-                if !tx.key_repeat() && !busy {
-                    esc_cancel(s, tx);
-                }
-                return true;
-            }
-            if key.key == rune::Key::Enter && key.mods == rune::Mods::default() {
-                // Reflex Enter on the dialog never discards unless Confirm itself handled it.
-                return true;
-            }
-            false
-        })
-        .modal_tx(true, move |s, tx| {
-            if !busy {
-                dismiss_cancel(s, tx);
-            }
+        .build_surface_for(is_dark)
+        .on_key(|_: &mut S, key, _| {
+            // Reflex Enter on the dialog never discards unless Confirm itself handled it.
+            key.key == rune::Key::Enter && key.mods == rune::Mods::default()
         });
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .pad(Space::Sm)
-        .fill(t.color("overlay-scrim"))
-        .child(card)
-        .raise()
+    CenteredDialog::alert(DISCARD_DIALOG, card)
+        .layer_pad(Space::Sm)
+        .close_disabled(busy)
+        .on_close_tx(move |s, tx| dismiss_cancel(s, tx))
+        .build_for(is_dark)
 }

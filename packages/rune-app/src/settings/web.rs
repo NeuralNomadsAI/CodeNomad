@@ -1505,17 +1505,17 @@ pub(super) fn view(
                 s.settings.web.closing_visibility = false;
                 s.settings.web.save_warning = true;
             },
-        );
-        waiting
-            .open(true)
-            .fit()
-            .child(
+        )
+        .click_outside(false);
+        layout::mount_dialog(
+            waiting.open(true).fit().child(
                 col().full_width().pad(Space::Md).child(
                     rune_theme_codenomad::loading::status(t("rune.loading"))
                         .key("settings-closing-drain-status"),
                 ),
-            )
-            .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
+            ),
+            &mut layers,
+        );
     } else if panel.confirm_config_close {
         layers.push(super::config_files::confirm_discard(
             |s: &mut State, accept, _| {
@@ -1550,49 +1550,52 @@ pub(super) fn view(
             },
         ));
     } else if panel.save_warning {
-        layout::dialog(
-            "settings-save-warning",
-            t("settings.title"),
-            t("settings.close"),
-            acknowledge_save_warning,
-        )
-        .open(true)
-        .fit()
-        .child(
-            col()
-                .full_width()
-                .pad(Space::Md)
-                .separate(Space::Md)
-                .child(rune_theme_codenomad::feedback::inline_error(t(
-                    "settings.preferenceSaveFailed",
-                )))
-                .child(rune_theme_codenomad::button::modal_footer([
-                    #[cfg(target_arch = "wasm32")]
-                    layout::button(
-                        t("settings.memory.discardConfirm"),
-                        false,
-                        acknowledge_save_warning,
-                    )
-                    .key("settings-save-warning-discard"),
-                    #[cfg(target_arch = "wasm32")]
-                    layout::primary_button(
-                        t("sessionList.loadError.retry"),
-                        !can_retry_visibility(prefs),
-                        retry_visibility_close,
-                    )
-                    .key("settings-save-warning-retry")
-                    .autofocus(),
-                    #[cfg(not(target_arch = "wasm32"))]
-                    layout::primary_button(
-                        t("alertDialog.actions.ok"),
-                        false,
-                        acknowledge_save_warning,
-                    )
-                    .key("settings-save-warning-ok")
-                    .autofocus(),
-                ])),
-        )
-        .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
+        layout::mount_dialog(
+            layout::dialog(
+                "settings-save-warning",
+                t("settings.title"),
+                t("settings.close"),
+                acknowledge_save_warning,
+            )
+            .open(true)
+            .fit()
+            .click_outside(false)
+            .child(
+                col()
+                    .full_width()
+                    .pad(Space::Md)
+                    .separate(Space::Md)
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "settings.preferenceSaveFailed",
+                    )))
+                    .child(rune_theme_codenomad::button::modal_footer([
+                        #[cfg(target_arch = "wasm32")]
+                        layout::button(
+                            t("settings.memory.discardConfirm"),
+                            false,
+                            acknowledge_save_warning,
+                        )
+                        .key("settings-save-warning-discard"),
+                        #[cfg(target_arch = "wasm32")]
+                        layout::primary_button(
+                            t("sessionList.loadError.retry"),
+                            !can_retry_visibility(prefs),
+                            retry_visibility_close,
+                        )
+                        .key("settings-save-warning-retry")
+                        .autofocus(),
+                        #[cfg(not(target_arch = "wasm32"))]
+                        layout::primary_button(
+                            t("alertDialog.actions.ok"),
+                            false,
+                            acknowledge_save_warning,
+                        )
+                        .key("settings-save-warning-ok")
+                        .autofocus(),
+                    ])),
+            ),
+            &mut layers,
+        );
     } else if let Some(next_section) = panel
         .pending_section
         .filter(|&next| palette_dirty && panel.can_open_section(prefs, next))

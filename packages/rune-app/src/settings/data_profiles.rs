@@ -12,6 +12,7 @@ use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
     settings as chrome,
+    window_frame::{InlineConfirm, InlineConfirmHeading},
 };
 
 #[derive(Default)]
@@ -414,39 +415,25 @@ impl DataProfiles {
                 t("settings.appearance.startup.otherProfiles.confirmNote")
             };
             let id = target.id.clone();
+            let return_key = format!("data-profile-delete-{}", target.id);
             let del_wake = wake.clone();
             body = body.child(
-                rune_theme_codenomad::card::Card::inset()
-                    .key("data-profile-confirm-delete")
-                    .role("alertdialog")
-                    .label(&title)
-                    .separate(Space::Xs)
-                    .child(rune_theme_codenomad::feedback::inline_alert(&title))
-                    .child(text(note).text_role(TextRole::Small).wrap())
-                    .child(rune_theme_codenomad::button::confirm_footer(
-                        chrome::secondary_action(
-                            t("settings.appearance.startup.profiles.cancel"),
-                            self.busy,
-                            move |s: &mut S| access(s).confirm_delete = None,
-                        )
-                        .autofocus(),
-                        layout::danger_button(
-                            t("settings.appearance.startup.profiles.confirmAction"),
-                            self.busy,
-                            move |s: &mut S| access(s).start_delete(id.clone(), del_wake.clone()),
-                        ),
-                    ))
-                    .build()
-                    .on_key(move |s: &mut S, event, tx| {
-                        if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
-                            if !tx.key_repeat() && !access(s).busy {
-                                access(s).confirm_delete = None;
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }),
+                InlineConfirm::new("data-profile-confirm-delete", title)
+                    .heading(InlineConfirmHeading::Alert)
+                    .message(note)
+                    .busy(self.busy)
+                    .focus_return(return_key)
+                    .cancel(
+                        t("settings.appearance.startup.profiles.cancel"),
+                        move |s: &mut S| access(s).confirm_delete = None,
+                    )
+                    .cancel_key("data-profile-confirm-cancel")
+                    .confirm_danger(
+                        t("settings.appearance.startup.profiles.confirmAction"),
+                        move |s: &mut S| access(s).start_delete(id.clone(), del_wake.clone()),
+                    )
+                    .confirm_key("data-profile-confirm-accept")
+                    .build(),
             );
         }
 
