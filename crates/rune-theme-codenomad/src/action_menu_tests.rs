@@ -330,7 +330,8 @@ fn gesture_target_preserves_dialog_focus_but_moves_returned_trigger_focus() {
 #[test]
 fn trigger_arrows_open_at_edges_and_keep_menu_navigation() {
     let mut rt = runtime();
-    rt.state.many = true;
+    rt.update(|s, _| s.many = true);
+    rt.frame(0.0);
     key(&mut rt, Key::Tab);
     key(&mut rt, Key::Up);
     assert_eq!(focused(&rt).as_deref(), Some("actions:item:last"));
