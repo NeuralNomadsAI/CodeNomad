@@ -23,15 +23,14 @@ pub fn toggle(s: &State) -> El {
     }
     let drawer = ui.drawer();
     let disabled = ui.stopped || (!drawer.room && !ui.panel);
-    let toggle = std::rc::Rc::new(screen::action_tx(&s.input_scope, |s, _| {
+    let press = screen::action_tx(&s.input_scope, |s, _| {
         if let Some(ui) = &mut s.files {
             if ui.panel || ui.drawer().room {
                 ui.show(!ui.panel);
             }
         }
-    }));
-    let press = toggle.clone();
-    let control = layout::disclosure_button_tx(
+    });
+    layout::disclosure_button_tx(
         t(if !drawer.room && !ui.panel {
             "filesPanel.widenWindow"
         } else if ui.panel {
@@ -41,14 +40,9 @@ pub fn toggle(s: &State) -> El {
         }),
         disabled,
         drawer.pinned,
-        move |s, tx| press(s, tx),
+        press,
     )
-    .key("files-toggle");
-    if disabled {
-        control
-    } else {
-        activate_enter(control, move |s, tx| toggle(s, tx))
-    }
+    .key("files-toggle")
 }
 fn document_action_tx(
     s: &State,
@@ -90,17 +84,6 @@ fn reader_action(
     run: fn(&mut super::Ui, &mut rune::Tx),
 ) -> El {
     button::toolbar_button(label, disabled, document_action_tx(s, run)).key(key)
-}
-fn activate_enter(control: El, enter: impl Fn(&mut State, &mut rune::Tx) + 'static) -> El {
-    control.on_key(move |s: &mut State, key, tx| {
-        if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
-            return false;
-        }
-        if !tx.key_repeat() {
-            enter(s, tx);
-        }
-        true
-    })
 }
 fn document_link(s: &State) -> impl Fn(&mut State, &str, &mut rune::Tx) + 'static {
     let input_scope = s.input_scope.clone();

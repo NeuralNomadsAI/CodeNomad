@@ -294,7 +294,7 @@ pub(crate) fn row_hint<S: 'static>(
     let Some(hints) = current_hints() else {
         return trigger
             .help(format!("{heading}\n{details}"))
-            .on_key(layout::enter_action(activate));
+            .on_key(crate::primitives::enter_or_space_action(activate));
     };
     let paragraphs: Vec<_> = std::iter::once((heading, ""))
         .chain(details.lines().map(|line| ("", line)))
@@ -337,7 +337,7 @@ pub(crate) fn row_hint<S: 'static>(
         hints.dismiss();
         activate(s, tx);
     });
-    let enter = layout::enter_action(activate.clone());
+    let activate_key = crate::primitives::enter_or_space_action(activate.clone());
     let trigger = trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| activate(s, tx));
     trigger.on_key(move |s, event, tx| {
         if kind == HintKind::Command
@@ -351,7 +351,7 @@ pub(crate) fn row_hint<S: 'static>(
             shortcut_hints.pin(&keyboard_key);
             return true;
         }
-        scroll_key(scroll.as_deref(), event, tx) || enter(s, event, tx)
+        scroll_key(scroll.as_deref(), event, tx) || activate_key(s, event, tx)
     })
 }
 

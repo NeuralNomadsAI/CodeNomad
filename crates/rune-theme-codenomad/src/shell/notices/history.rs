@@ -2,7 +2,7 @@
 use crate::{
     Length, Space, TextRole,
     icons::TRASH_2,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
 use rune::{Align, Color, El, ScrollSpec, Side, TextStyle, Tx, col, el, icon, row, text};
@@ -509,6 +509,7 @@ pub fn history_item<S: 'static>(
     let read_surface = col()
         .key(format!("notification-read-{}", item.id))
         .role("button")
+        .cursor(rune::Cursor::Pointer)
         .focusable(true)
         .label(item.read_label)
         .full_width()
@@ -516,7 +517,7 @@ pub fn history_item<S: 'static>(
         .gap(xxs)
         .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| read_press(s, tx))
-        .on_key(enter_action(read_act))
+        .on_key(crate::primitives::enter_or_space_action(read_act))
         .child(header_row)
         .child(
             text(item.body)

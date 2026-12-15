@@ -252,6 +252,7 @@ pub fn result_button(kind: &str, text: &str, terms: &[String], ranked: bool, sel
             .gap(t.space(Space::Xs).px())
             .fill(fill)
             .role("button")
+            .cursor(rune::Cursor::Pointer)
             .focusable(true)
             .label(label),
         dark,
