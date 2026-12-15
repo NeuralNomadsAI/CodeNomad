@@ -7,7 +7,7 @@ use crate::{
         HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, clamped_modal_width,
     },
 };
-use rune::{Color, El, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune::{El, KeyEvent, ScrollSpec, Tx, col, row, text};
 use std::rc::Rc;
 
 pub const CREATE_DIALOG: &str = "worktree-create-dialog";
@@ -177,17 +177,8 @@ pub fn delete_dialog<S: 'static>(
         );
 
     if options.len() > 1 {
-        let mut list = col()
-            .role("listbox")
-            .label(title)
-            .full_width()
-            .max_h(140.0)
-            .border(1.0, t.color("border-base"))
-            .border_layout()
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            });
-        for opt in options {
+        let count = options.len();
+        let items = options.iter().enumerate().map(|(idx, opt)| {
             let slug = opt.slug.to_owned();
             let select = Rc::new({
                 let on_select = on_select.clone();
@@ -195,41 +186,60 @@ pub fn delete_dialog<S: 'static>(
                 move |s: &mut S, tx: &mut Tx| on_select(s, slug.clone(), tx)
             });
             let press = select.clone();
+            let (bg, hover) =
+                crate::popup_list::option_row_colors(dark, opt.selected, false, submitting);
             let mut item = crate::list_row::apply_focus_ring(
-                row()
-                    .key(format!("worktree-delete-option-{}", opt.slug))
-                    .role("option")
-                    .focusable(true)
-                    .disabled(submitting)
-                    .focus_selected(opt.selected)
-                    .label(opt.label)
-                    .full_width()
-                    .center_y()
-                    .pad(Space::Xs)
-                    .fill(if opt.selected {
-                        t.color("menu-item-selected-bg")
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover(t.color("menu-item-hover-bg"))
-                    .child(
-                        text(opt.label)
-                            .text_role(TextRole::Small)
-                            .color(t.color("text-primary"))
-                            .truncate()
-                            .a11y_hidden(),
-                    ),
+                crate::popup_list::option_a11y(
+                    row()
+                        .key(format!("worktree-delete-option-{}", opt.slug))
+                        .focusable(!submitting)
+                        .full_width()
+                        .center_y()
+                        .pad(Space::Xs)
+                        .fill(bg)
+                        .child(
+                            text(opt.label)
+                                .text_role(TextRole::Small)
+                                .color(t.color(if submitting {
+                                    "text-muted"
+                                } else {
+                                    "text-primary"
+                                }))
+                                .truncate()
+                                .a11y_hidden(),
+                        ),
+                    opt.label,
+                    None,
+                    None,
+                    opt.selected,
+                    submitting,
+                    Some((idx, count)),
+                ),
                 dark,
                 crate::list_row::RowFocusRing::Default,
             );
+            if let Some(hover) = hover {
+                item = item.hover(hover);
+            }
             if !submitting {
                 item = item
+                    .cursor(rune::Cursor::Pointer)
                     .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
                     .on_key(enter_action(select));
             }
-            list = list.child(item);
-        }
-        body = body.child(list.hover_scrollbar());
+            item
+        });
+        let list = crate::popup_list::scrollable_listbox(
+            "worktree-delete-list",
+            title,
+            140.0,
+            None,
+            false,
+            items,
+        )
+        .border(1.0, t.color("border-base"))
+        .border_layout();
+        body = body.child(list);
     }
 
     if can_force {

@@ -1,16 +1,16 @@
 //! Floating anchored model, agent, and thinking picker popovers matching Solid selectors.
-use crate::layout::Layout;
 use crate::{
     Space, TextRole, kit, layout,
-    search_field::SearchField,
-    select::{
-        DISABLED_OPTION_OPACITY, anchor_overlay, empty_row, option_check_slot, option_row_colors,
-        overlay_surface, section_heading,
+    popup_list::{
+        DISABLED_OPTION_OPACITY, empty_row, fit_scroll_viewport, mount_scrim_picker,
+        option_check_slot, option_row_colors, overlay_listbox, picker_badge, picker_option_a11y,
+        section_heading,
     },
+    search_field::SearchField,
     tokens,
 };
-use rune::{El, Icon, KeyEvent, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Placement, popover, scrim_tx};
+use rune::{El, Icon, KeyEvent, Tx, col, el, row, text};
+use rune_kit::Placement;
 
 const POPOVER_WIDTH: f32 = 340.0;
 const POPOVER_MIN_WIDTH: f32 = 260.0;
@@ -41,6 +41,7 @@ fn searchable_picker_popover<S: 'static>(
     search: &rune::TextEdit,
     placeholder: &str,
     clear_label: &str,
+    active_descendant: Option<String>,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
     on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
@@ -59,6 +60,7 @@ fn searchable_picker_popover<S: 'static>(
             .label(placeholder)
             .input_mode(rune::InputMode::Search)
             .autofill(rune::Autofill::Off)
+            .active_descendant(active_descendant)
             .on_edit(on_edit),
         search_key,
     )
@@ -73,12 +75,7 @@ fn searchable_picker_popover<S: 'static>(
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
         .child(search_row);
 
-    let scroll = col()
-        .w_full()
-        .max_h(LIST_MAX_HEIGHT)
-        .min_h(0.0)
-        .shrink()
-        .child(popover::fit_scroll(list).key(list_key).hover_scrollbar());
+    let scroll = fit_scroll_viewport(list_key, list, LIST_MAX_HEIGHT, None);
 
     let width = clamped_popover_width(POPOVER_WIDTH, viewport_width);
     let min_width = POPOVER_MIN_WIDTH.min(width);
@@ -87,7 +84,7 @@ fn searchable_picker_popover<S: 'static>(
     let blur_dismiss = dismiss.clone();
     let scrim_dismiss = dismiss;
 
-    let mut surface = overlay_surface(menu_key, label)
+    let mut surface = overlay_listbox(menu_key, label)
         .on_key_preview(on_key_preview)
         .on_focus_within_change(move |s: &mut S, within, tx| {
             if !within {
@@ -105,17 +102,16 @@ fn searchable_picker_popover<S: 'static>(
         surface = surface.child(footer_el);
     }
 
-    layer.push(scrim_tx(scrim_key, move |s: &mut S, tx| {
-        scrim_dismiss(s, tx);
-    }));
-    layer.push(anchor_overlay(
+    mount_scrim_picker(
         surface,
+        scrim_key,
         anchor,
         Placement::TopStart,
         crate::tokens::POPOVER_ATTACHED_GAP,
-        None,
         true,
-    ));
+        move |s: &mut S, tx| scrim_dismiss(s, tx),
+        layer,
+    );
 }
 
 /// Square star toggle next to the model search input.
@@ -201,6 +197,7 @@ pub fn model_picker_popover<S: 'static>(
     search: &rune::TextEdit,
     placeholder: &str,
     clear_label: &str,
+    active_descendant: Option<String>,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
     on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
@@ -221,6 +218,7 @@ pub fn model_picker_popover<S: 'static>(
         search,
         placeholder,
         clear_label,
+        active_descendant,
         on_edit,
         on_clear,
         on_key_preview,
@@ -242,6 +240,7 @@ pub fn agent_picker_popover<S: 'static>(
     search: &rune::TextEdit,
     placeholder: &str,
     clear_label: &str,
+    active_descendant: Option<String>,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
     on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
@@ -260,6 +259,7 @@ pub fn agent_picker_popover<S: 'static>(
         search,
         placeholder,
         clear_label,
+        active_descendant,
         on_edit,
         on_clear,
         on_key_preview,
@@ -286,36 +286,32 @@ pub fn thinking_picker_popover<S: 'static>(
 ) {
     let t = tokens(layout::dark());
 
-    let scroll = col()
-        .w_full()
-        .max_h(LIST_MAX_HEIGHT)
-        .min_h(0.0)
-        .shrink()
-        .padding(t.space(Space::Xs).px())
-        .child(
-            popover::fit_scroll(list)
-                .key("thinking-list")
-                .hover_scrollbar(),
-        );
+    let scroll = fit_scroll_viewport(
+        "thinking-list",
+        list,
+        LIST_MAX_HEIGHT,
+        Some(t.space(Space::Xs).px()),
+    );
 
     let max_width = clamped_popover_width(320.0, viewport_width);
     let min_width = 200.0_f32.min(max_width);
-    let surface = overlay_surface("composer-thinking-menu", label)
+    let surface = overlay_listbox("composer-thinking-menu", label)
         .on_key_preview(on_key_preview)
         .min_w(min_width)
         .max_w(max_width)
         .on_press(|_: &mut S| {})
         .child(scroll);
 
-    layer.push(scrim_tx("composer-thinking-menu-scrim", on_dismiss));
-    layer.push(anchor_overlay(
+    mount_scrim_picker(
         surface,
+        "composer-thinking-menu-scrim",
         anchor,
         Placement::TopStart,
         crate::tokens::POPOVER_ATTACHED_GAP,
-        None,
         true,
-    ));
+        on_dismiss,
+        layer,
+    );
 }
 
 /// Inline star button for toggling a model as favorite without closing the picker.
@@ -331,36 +327,6 @@ pub fn model_favorite_button<S: 'static>(
         .icon_size(14.0)
         .on_press_tx(on_toggle)
         .build()
-}
-
-pub(super) fn picker_option(name: &str, badge: Option<&str>, subtitle: Option<&str>) -> El {
-    let option = row().role("option");
-    let option = match badge {
-        Some(badge) => option.label(format!("{name}, {badge}")),
-        None => option.label(name),
-    };
-    match subtitle {
-        Some(detail) => option.description(detail),
-        None => option,
-    }
-}
-
-pub(super) fn picker_badge(label: &str, dark: bool) -> El {
-    let t = tokens(dark);
-    let size = t.number("font-size-xs").px();
-    let style = TextStyle::new(size, t.number("font-weight-medium").px())
-        .lh((size * t.number("line-height-normal").px()).ceil());
-    crate::chip::Chip::new(label)
-        .tone(crate::chip::ChipTone::Custom {
-            bg: t.color("surface-secondary"),
-            fg: t.color("text-muted"),
-            border: Some(t.color("border-base")),
-        })
-        .padding(6.0, 1.0)
-        .font(style)
-        .hide_inner_text()
-        .build_for(dark)
-        .a11y_hidden()
 }
 
 /// Left-aligned selectable row inside model, agent, and thinking pickers (`min-h: 40px`,
@@ -427,29 +393,35 @@ fn model_picker_row_inner<S: 'static>(
     let check = option_check_slot(dark, selected, true);
     let (bg, hover) = option_row_colors(dark, selected, highlighted, disabled);
 
-    let mut option = picker_option(name, badge, subtitle)
-        .key(key)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .min_h(ROW_MIN_HEIGHT)
-        .pl(t.space(Space::Md).px())
-        .pr(if trailing.is_some() {
-            t.space(Space::Xs).px()
-        } else {
-            t.space(Space::Md).px()
-        })
-        .py(t.space(Space::Sm).px())
-        .items_center()
-        .gap(t.space(Space::Sm).px())
-        .focus_selected(selected)
-        .disabled(disabled)
-        .aria_disabled(disabled)
-        .focusable(!disabled)
-        .no_focus_ring()
-        .focus_highlight(t.color("menu-item-hover-bg"))
-        .child(copy)
-        .child(check);
+    let mut option = picker_option_a11y(
+        row()
+            .key(key)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(ROW_MIN_HEIGHT)
+            .pl(t.space(Space::Md).px())
+            .pr(if trailing.is_some() {
+                t.space(Space::Xs).px()
+            } else {
+                t.space(Space::Md).px()
+            })
+            .py(t.space(Space::Sm).px())
+            .items_center()
+            .gap(t.space(Space::Sm).px())
+            .focusable(!disabled)
+            .preserve_focus_on_press(true)
+            .no_focus_ring()
+            .focus_highlight(t.color("menu-item-hover-bg"))
+            .child(copy)
+            .child(check),
+        name,
+        badge,
+        subtitle,
+        selected,
+        disabled,
+        None,
+    );
 
     if disabled {
         option = option.opacity(DISABLED_OPTION_OPACITY);

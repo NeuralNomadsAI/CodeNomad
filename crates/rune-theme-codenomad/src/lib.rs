@@ -43,6 +43,7 @@ pub mod missions;
 pub mod output_window;
 pub mod palettes;
 pub mod panel_script;
+pub(crate) mod popup_list;
 pub mod primitives;
 pub mod provider_usage;
 pub mod question_receipt;

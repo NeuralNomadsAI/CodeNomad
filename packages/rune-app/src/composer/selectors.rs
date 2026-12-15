@@ -396,6 +396,9 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
     let (_, label, _) = current_agent_labels(s, agent);
     let current_id = effective_agent_id(s, agent);
     let active = highlighted_agent(s, &items);
+    let active_descendant = active
+        .and_then(|idx| items.get(idx))
+        .map(|item| format!("agent-option-{}", item.id));
     let mut list = col().key("agent-items").full_width().separate(Space::Xxs);
     for (idx, item) in items.iter().enumerate() {
         let selected = current_id == Some(item.id.as_str());
@@ -469,6 +472,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         &s.composer.agent_search,
         t("agentSelector.placeholder"),
         t("sessionList.status.clear"),
+        active_descendant,
         screen::edit(&scope, screen::Editor::Agent),
         move |s: &mut State, tx| {
             if s.current_scope(&clear_scope) {

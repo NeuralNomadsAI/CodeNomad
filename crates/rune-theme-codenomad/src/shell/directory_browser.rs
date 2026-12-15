@@ -6,13 +6,12 @@ use super::popover::{
 };
 pub use crate::launcher::{ARROW_RIGHT, ARROW_UP, FOLDER};
 use crate::{
-    Length, Space, TextRole,
+    Length, Space,
     icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
-    list_row::{ListRow, RowActivation, RowFocusRing, RowSelection},
     tokens,
 };
-use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Icon, ScrollSpec, Tx, row};
 
 const BASE_CHROME_HEIGHT: f32 = 272.0;
 const CREATE_PANEL_HEIGHT: f32 = 176.0;
@@ -87,18 +86,14 @@ pub fn list(
         BASE_CHROME_HEIGHT
     };
     let max_height = (vh - overhead).clamp(MIN_LIST_HEIGHT, MAX_LIST_HEIGHT);
-    col()
-        .role("listbox")
-        .label(title)
-        .full_width()
-        .min_h(0.0)
-        .max_h(max_height)
-        .py(t.space(Space::Sm).px())
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(rows)
-        .hover_scrollbar()
+    crate::popup_list::scrollable_listbox(
+        "directory-browser-list",
+        title,
+        max_height,
+        Some(t.space(Space::Sm).px()),
+        true,
+        rows,
+    )
 }
 
 /// Single-line square `--surface-field` address bar with an integrated Go (`→`) icon button
@@ -179,65 +174,29 @@ pub fn folder_row<S: 'static>(
     on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark_mode = layout::dark();
-    let t = tokens(dark_mode);
-    let icon_size = t.length(Length::Icon).px();
     let accessible = match description.filter(|d| !d.is_empty()) {
         Some(desc) => format!("{label} · {desc}"),
         None => label.to_owned(),
     };
-    let label_style = TextStyle {
-        weight: t.number("font-weight-medium").px(),
-        ..t.text(TextRole::Label)
-    };
-    let mut name = text(label)
-        .font(label_style)
-        .color(t.color(if disabled {
-            "text-muted"
-        } else {
-            "text-primary"
-        }))
-        .truncate()
-        .a11y_hidden();
-    if literal {
-        name = name.literal_direction();
-    }
-    let mut details = col().grow(1.0).min_w(0.0).gap(2.0).child(name);
-    if let Some(desc) = description.filter(|d| !d.is_empty()) {
-        details = details.child(
-            text(desc)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap()
-                .a11y_hidden(),
-        );
-    }
-    ListRow::option(accessible, selected)
-        .key(key)
-        .help(label.to_owned())
-        .selection(RowSelection::Palette)
-        .focus_ring(RowFocusRing::None)
-        .activation(RowActivation::None)
-        .focusable(false)
-        .padding(t.space(Space::Md).px(), t.space(Space::Sm).px())
-        .gap(t.space(Space::Sm).px())
-        .disabled(disabled)
-        .disabled_opacity(0.5)
-        .child(
-            icon(glyph, icon_size)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(details)
-        .on_hover_change(on_hover)
-        .on_press_tx(on_press)
-        .build_for(dark_mode)
+    crate::popup_list::palette_option_row(
+        key,
+        Some(glyph),
+        label,
+        description,
+        accessible,
+        label.to_owned(),
+        literal,
+        selected,
+        disabled,
+        on_hover,
+        on_press,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Runtime, col};
 
     #[test]
     fn directory_browser_popup_dismisses_outside_and_returns_focus() {

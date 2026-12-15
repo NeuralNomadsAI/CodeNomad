@@ -477,6 +477,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         })
         .unwrap_or(0);
     let highlighted = highlighted_model(s, &all, &flat, active_default);
+    let active_descendant = flat.get(highlighted).map(|&idx| all[idx].row_key.clone());
 
     let toggle_scope = scope.clone();
     let search_active = !query.is_empty();
@@ -665,6 +666,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         &agent.search,
         t("modelSelector.placeholder.search"),
         t("sessionList.status.clear"),
+        active_descendant,
         screen::edit(&scope, screen::Editor::Model),
         move |s: &mut State, tx| {
             if s.current_scope(&clear_scope)

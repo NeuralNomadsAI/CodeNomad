@@ -8,7 +8,7 @@ use crate::{
     search_field::SearchField,
     tokens,
 };
-use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, KeyEvent, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::Placement;
 
 const POPOVER_MAX_WIDTH: f32 = 448.0;
@@ -110,18 +110,8 @@ pub fn popover<S: 'static>(
         .bottom_border("border-row")
         .build();
 
-    let list = col()
-        .key(list_key)
-        .role("listbox")
-        .label(title)
-        .full_width()
-        .min_h(0.0)
-        .max_h(list_max_height)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(rows)
-        .hover_scrollbar();
+    let list =
+        crate::popup_list::scrollable_listbox(list_key, title, list_max_height, None, true, rows);
 
     let surface = crate::window_frame::WindowFrame::new(title)
         .key(key)
