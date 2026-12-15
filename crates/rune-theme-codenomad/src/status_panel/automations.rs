@@ -17,12 +17,12 @@ pub enum AutomationBadgeTone {
 }
 
 impl AutomationBadgeTone {
-    pub(super) fn colors(self) -> (&'static str, &'static str) {
+    pub(super) fn chip_tone(self) -> crate::chip::ChipTone {
         match self {
-            Self::Active => ("badge-neutral-bg", "badge-neutral-text"),
-            Self::Failed => ("status-error-bg", "status-error-fg"),
-            Self::Paused => ("status-starting-bg", "status-starting-fg"),
-            Self::Done => ("status-ready-bg", "status-ready-fg"),
+            Self::Active => crate::chip::ChipTone::Neutral,
+            Self::Failed => crate::chip::ChipTone::Danger,
+            Self::Paused => crate::chip::ChipTone::Warning,
+            Self::Done => crate::chip::ChipTone::Success,
         }
     }
 }
@@ -30,14 +30,9 @@ impl AutomationBadgeTone {
 /// Compact rounded status pill shared by automations rows and collapsed Goal/Automations headers.
 pub fn status_badge_pill(status_label: &str, tone: AutomationBadgeTone) -> El {
     let t = tokens(layout::dark());
-    let (badge_bg, badge_fg) = tone.colors();
     let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
     crate::chip::Chip::new(status_label)
-        .tone(crate::chip::ChipTone::Custom {
-            bg: t.color(badge_bg),
-            fg: t.color(badge_fg),
-            border: None,
-        })
+        .tone(tone.chip_tone())
         .padding(t.space(Space::Xs).px() + 2.0, 2.0)
         .font(badge_font)
         .build()

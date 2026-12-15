@@ -349,6 +349,24 @@ pub(super) fn picker_option(name: &str, badge: Option<&str>, subtitle: Option<&s
     }
 }
 
+pub(super) fn picker_badge(label: &str, dark: bool) -> El {
+    let t = tokens(dark);
+    let size = t.number("font-size-xs").px();
+    let style = TextStyle::new(size, t.number("font-weight-medium").px())
+        .lh((size * t.number("line-height-normal").px()).ceil());
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::Custom {
+            bg: t.color("surface-secondary"),
+            fg: t.color("text-muted"),
+            border: Some(t.color("border-base")),
+        })
+        .padding(6.0, 1.0)
+        .font(style)
+        .hide_inner_text()
+        .build_for(dark)
+        .a11y_hidden()
+}
+
 /// Left-aligned selectable row inside model, agent, and thinking pickers (`min-h: 40px`,
 /// right-aligned blue checkmark, optional inline badge and trailing star toggle).
 #[allow(clippy::too_many_arguments)]
@@ -370,11 +388,6 @@ fn model_picker_row_inner<S: 'static>(
     let badge = badge.filter(|s| !s.trim().is_empty());
     let subtitle = subtitle.filter(|s| !s.trim().is_empty());
     let title = if let Some(badge_text) = badge {
-        let badge_style = TextStyle::new(
-            t.number("font-size-xs").px(),
-            t.number("font-weight-medium").px(),
-        )
-        .lh((t.number("font-size-xs").px() * t.number("line-height-normal").px()).ceil());
         row()
             .w_full()
             .min_w(0.0)
@@ -389,18 +402,7 @@ fn model_picker_row_inner<S: 'static>(
                     .min_w(0.0)
                     .a11y_hidden(),
             )
-            .child(
-                crate::chip::Chip::new(badge_text)
-                    .tone(crate::chip::ChipTone::Custom {
-                        bg: t.color("surface-secondary"),
-                        fg: t.color("text-muted"),
-                        border: Some(t.color("border-base")),
-                    })
-                    .padding(6.0, 1.0)
-                    .font(badge_style)
-                    .build()
-                    .a11y_hidden(),
-            )
+            .child(picker_badge(badge_text, dark))
     } else {
         text(name)
             .font(t.text(TextRole::Body))

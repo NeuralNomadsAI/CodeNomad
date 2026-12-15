@@ -538,33 +538,19 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
     if spec.collapsed_pill.is_some() || spec.navigation.is_some() {
         let mut actions = rune::row().center_y().gap(gap);
         if let Some(pill) = spec.collapsed_pill {
-            let (fg, pill_bg) =
-                crate::shell::notices::sidebar::SessionBadgeKind::Permission.colors(t);
-            let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
-            let font =
-                rune::TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
             let open = pill.on_open;
+            let on_open: crate::shell::notices::sidebar::ClearAction<S> =
+                std::rc::Rc::new(move |s, _| open(s));
             actions = actions.child(
-                crate::chip::Chip::new(pill.label)
-                    .key("pending-collapsed-pill")
-                    .tone(crate::chip::ChipTone::Custom {
-                        bg: pill_bg,
-                        fg,
-                        border: Some(fg.alpha(0.28)),
-                    })
-                    .border_layout()
-                    .min_height(19.0)
-                    .uppercase()
-                    .font(font)
-                    .leading_icon(&crate::shell::icons::SHIELD_ALERT, 12.0)
-                    .build_button(
-                        pill.label,
-                        false,
-                        Some(fg.alpha(0.22)),
-                        true,
-                        move |s: &mut S, _| open(s),
-                    )
-                    .expanded(false),
+                crate::shell::notices::sidebar::session_status_pill(
+                    "pending-collapsed-pill",
+                    crate::shell::notices::sidebar::SessionBadgeKind::Permission,
+                    pill.label,
+                    None,
+                    Some(pill.label),
+                    Some(on_open),
+                )
+                .expanded(false),
             );
         }
         if let Some(nav) = spec.navigation {

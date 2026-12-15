@@ -19,7 +19,7 @@ pub use crate::git_panel::PLUS;
 pub use crate::shell::icons::{CONVERSATION, PENCIL, SETTINGS};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use badges::{
-    ActionTone, CalloutTone, StatusTone, callout, chip, status_badge, status_icon, unseen_task_mark,
+    ActionTone, CalloutTone, StatusTone, callout, status_badge, status_icon, unseen_task_mark,
 };
 pub use chrome::{
     action_bar, action_button, header_band, idle_action_bar, selection_toolbar,

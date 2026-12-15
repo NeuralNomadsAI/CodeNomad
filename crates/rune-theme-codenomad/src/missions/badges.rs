@@ -5,7 +5,7 @@ use crate::{
     layout::dark,
     tokens,
 };
-use rune::{Color, El, Icon, Tx, icon};
+use rune::{El, Icon, Tx, icon};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatusTone {
@@ -35,49 +35,44 @@ pub enum CalloutTone {
     Danger,
 }
 
-pub(super) fn status_colors(tone: StatusTone, is_dark: bool) -> (Color, Color) {
-    let t = tokens(is_dark);
-    match tone {
-        StatusTone::Running => (
-            t.color("session-status-working-bg"),
-            t.color("session-status-working-fg"),
-        ),
-        StatusTone::Prepared => (t.color("badge-neutral-bg"), t.color("accent-primary")),
-        StatusTone::Paused => (t.color("status-starting-bg"), t.color("status-warning")),
-        StatusTone::Completed => (t.color("status-ready-bg"), t.color("status-ready-fg")),
-        StatusTone::Failed => (t.color("status-error-bg"), t.color("status-error-fg")),
-        StatusTone::Blocked => (
-            t.color("session-status-permission-bg"),
-            t.color("session-status-permission-fg"),
-        ),
-        StatusTone::Stopped => (t.color("status-stopped-bg"), t.color("status-stopped-fg")),
-        StatusTone::Neutral => (t.color("badge-neutral-bg"), t.color("text-secondary")),
-        StatusTone::Idle => (t.color("badge-neutral-bg"), t.color("text-muted")),
+impl StatusTone {
+    fn chip_tone(self, is_dark: bool) -> ChipTone {
+        let t = tokens(is_dark);
+        match self {
+            Self::Running => ChipTone::Working,
+            Self::Prepared => ChipTone::Neutral,
+            Self::Paused => ChipTone::Custom {
+                bg: t.color("status-starting-bg"),
+                fg: t.color("status-warning"),
+                border: None,
+            },
+            Self::Completed => ChipTone::Success,
+            Self::Failed => ChipTone::Danger,
+            Self::Blocked => ChipTone::Permission,
+            Self::Stopped => ChipTone::Stopped,
+            Self::Neutral => ChipTone::Metadata,
+            Self::Idle => ChipTone::Custom {
+                bg: t.color("badge-neutral-bg"),
+                fg: t.color("text-muted"),
+                border: None,
+            },
+        }
     }
 }
 
 /// Semantic pill status badge (`--chip-radius`, `role="status"`).
 pub fn status_badge(label: &str, tone: StatusTone) -> El {
     let is_dark = dark();
-    let (bg, fg) = status_colors(tone, is_dark);
     Chip::new(label)
-        .tone(ChipTone::Custom {
-            bg,
-            fg,
-            border: None,
-        })
+        .tone(tone.chip_tone(is_dark))
         .truncate()
         .live_status()
         .build_for(is_dark)
 }
 
-/// Neutral pill chip for roles, templates, and counters (non-live metadata).
-pub fn chip(label: &str) -> El {
-    Chip::new(label).tone(ChipTone::Metadata).truncate().build()
-}
-
 pub fn status_icon(glyph: &'static Icon, tone: StatusTone) -> El {
-    let (_, fg) = status_colors(tone, dark());
+    let is_dark = dark();
+    let (_, fg, _) = tone.chip_tone(is_dark).resolve(tokens(is_dark), is_dark);
     icon(glyph, TASK_STATUS_ICON_SIZE).color(fg).a11y_hidden()
 }
 

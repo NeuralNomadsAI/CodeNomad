@@ -19,16 +19,14 @@ pub enum SessionBadgeKind {
 }
 
 impl SessionBadgeKind {
-    pub(crate) fn colors(self, t: &crate::Tokens) -> (Color, Color) {
+    pub(super) fn colors(self, t: &crate::Tokens, dark: bool) -> (Color, Color) {
+        let from_tone = |tone: ChipTone| {
+            let (bg, fg, _) = tone.resolve(t, dark);
+            (fg, bg)
+        };
         match self {
-            Self::Working => (
-                t.color("session-status-working-fg"),
-                t.color("session-status-working-bg"),
-            ),
-            Self::Compacting => (
-                t.color("session-status-compacting-fg"),
-                t.color("session-status-compacting-bg"),
-            ),
+            Self::Working => from_tone(ChipTone::Working),
+            Self::Compacting => from_tone(ChipTone::Compacting),
             Self::Idle => (
                 t.color("session-status-idle-fg"),
                 t.color("session-status-idle-bg"),
@@ -37,10 +35,7 @@ impl SessionBadgeKind {
                 let fg = t.color("status-warning");
                 (fg, fg.alpha(0.12))
             }
-            Self::Permission => (
-                t.color("session-status-permission-fg"),
-                t.color("session-status-permission-bg"),
-            ),
+            Self::Permission => from_tone(ChipTone::Permission),
             Self::Retrying => (t.color("status-error"), t.color("status-error-bg")),
         }
     }
@@ -75,8 +70,9 @@ pub fn session_status_pill<S: 'static>(
     clear_aria: Option<&str>,
     on_clear: Option<ClearAction<S>>,
 ) -> El {
-    let t = tokens(layout::dark());
-    let (fg, bg) = kind.colors(t);
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let (fg, bg) = kind.colors(t, dark);
     let mut chip = session_pill(key, label, bg, fg);
     chip = if kind == SessionBadgeKind::Permission {
         chip.leading_icon(&icons::SHIELD_ALERT, 12.0)

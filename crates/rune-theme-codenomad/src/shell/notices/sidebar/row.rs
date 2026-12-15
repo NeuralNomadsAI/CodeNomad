@@ -103,7 +103,8 @@ pub fn row_expander<S: 'static>(
     mark_read: Option<MarkTreeRead<S>>,
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
     let mut btn = crate::disclosure::button(label, expanded, EXPANDER_GLYPH)
         .key(key)
         .help(title)
@@ -112,7 +113,7 @@ pub fn row_expander<S: 'static>(
         .activate_on_space(false)
         .on_press_tx(toggle);
     if let Some(kind) = activity {
-        btn = btn.fixed_ink(kind.colors(t).0);
+        btn = btn.fixed_ink(kind.colors(t, dark).0);
     }
     let btn = btn.build();
     let Some(MarkTreeRead { label, action }) = mark_read else {

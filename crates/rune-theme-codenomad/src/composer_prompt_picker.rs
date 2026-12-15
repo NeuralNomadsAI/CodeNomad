@@ -130,23 +130,7 @@ pub fn picker_row<S: 'static>(
                 .a11y_hidden(),
         );
     if let Some(badge_text) = badge {
-        let badge_style = TextStyle::new(
-            t.number("font-size-xs").px(),
-            t.number("font-weight-medium").px(),
-        )
-        .lh((t.number("font-size-xs").px() * t.number("line-height-normal").px()).ceil());
-        heading = heading.child(
-            crate::chip::Chip::new(badge_text)
-                .tone(crate::chip::ChipTone::Custom {
-                    bg: t.color("surface-secondary"),
-                    fg: t.color("text-muted"),
-                    border: Some(t.color("border-base")),
-                })
-                .padding(6.0, 1.0)
-                .font(badge_style)
-                .build()
-                .a11y_hidden(),
-        );
+        heading = heading.child(super::model_picker::picker_badge(badge_text, dark));
     }
 
     let mut body = col()
