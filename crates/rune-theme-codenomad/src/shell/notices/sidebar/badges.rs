@@ -19,7 +19,7 @@ pub enum SessionBadgeKind {
 }
 
 impl SessionBadgeKind {
-    fn colors(self, t: &crate::Tokens, dark: bool) -> (Color, Color) {
+    pub(super) fn colors(self, t: &crate::Tokens, dark: bool) -> (Color, Color) {
         let from_tone = |tone: ChipTone| {
             let (bg, fg, _) = tone.resolve(t, dark);
             (fg, bg)
