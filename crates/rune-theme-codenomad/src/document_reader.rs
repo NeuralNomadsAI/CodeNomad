@@ -646,33 +646,30 @@ fn mermaid_style(dark: bool, key: &str) -> MarkdownStyle {
 /// owns the live drawing and retains the last valid frame for this fence only.
 #[inline(never)]
 pub fn streaming_mermaid(text: &str, key: &str, line_ended: bool) -> Result<El, MermaidFallback> {
-    if mermaid_limit::over_limit(text) || !rune_kit::mermaid::may_draw(text) {
+    let src = if line_ended {
+        text
+    } else {
+        text.rfind('\n').map_or("", |i| &text[..i])
+    };
+    if src.is_empty() || mermaid_limit::over_limit(text) || !rune_kit::mermaid::may_draw(src) {
         return Err(MermaidFallback::Loading);
     }
     let dark = crate::layout::dark();
-    // Keep the entire source inside one open fence, including embedded backticks.
-    let longest = text
-        .lines()
-        .map(|line| line.trim_start().bytes().take_while(|&b| b == b'`').count())
-        .max()
-        .unwrap_or(0);
-    let fence = "`".repeat(3.max(longest + 1));
-    let drawn = std::rc::Rc::new(std::cell::Cell::new(false));
-    let painted = drawn.clone();
-    let eol = if line_ended { "\n" } else { "" };
-    let preview = rune_kit::Markdown::new(format!("{fence}mermaid\n{text}{eol}"))
-        .key(key)
-        .streaming(true)
-        .streaming_motion(false)
-        .diagram_frame(move |card, _| {
-            painted.set(true);
-            card
-        })
-        .render(&mermaid_style(dark, key));
-    drawn
-        .get()
-        .then_some(preview)
-        .ok_or(MermaidFallback::Loading)
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(key, &mut hasher);
+    let fence = rune_kit::mermaid::FenceId {
+        document: std::hash::Hasher::finish(&hasher),
+        index: 0,
+        offset: 0,
+    };
+    rune_kit::mermaid::diagram(
+        src,
+        &mermaid_style(dark, key),
+        rune_kit::mermaid::FenceState::new(true, true),
+        Some(fence),
+    )
+    .map(|el| el.instant_changes().instant_entrances())
+    .ok_or(MermaidFallback::Loading)
 }
 
 pub fn mermaid(text: &str, key: &str) -> Result<El, MermaidFallback> {

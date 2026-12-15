@@ -421,7 +421,7 @@ fn render_answer(s: &State) -> Option<El> {
         links::help_for(s, active_locale),
         move |index, _| !unwrapped.contains(&index),
         move |card, frame| {
-            let index = markdown::code_block_index(frame.index);
+            let index = frame.index;
             let copy = markdown::copy_button(
                 t("markdown.codeBlock.copy.label"),
                 screen::action_tx(&code_scope, {
@@ -457,10 +457,7 @@ fn render_answer(s: &State) -> Option<El> {
                     }
                 }),
             )
-            .key(format!(
-                "composer-btw-diff-{}-copy",
-                markdown::diff_block_index(frame.index)
-            ));
+            .key(format!("composer-btw-diff-{}-copy", frame.index));
             transcript::code_block_frame(Some(t("toolCall.diff.label")), vec![copy], card)
         },
     ))

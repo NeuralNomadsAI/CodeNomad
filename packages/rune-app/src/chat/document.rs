@@ -462,7 +462,7 @@ fn prose_for(
                         move |index, _| !unwrapped.contains(&index)
                     },
                     move |card, frame| {
-                        let index = markdown::code_block_index(frame.index);
+                        let index = frame.index;
                         let group = group.clone();
                         let diagram_open = frame
                             .language
@@ -571,10 +571,7 @@ fn prose_for(
                                 }
                             }),
                         )
-                        .key(format!(
-                            "{diff_group}-diff-{}-copy",
-                            markdown::diff_block_index(frame.index)
-                        ));
+                        .key(format!("{diff_group}-diff-{}-copy", frame.index));
                         transcript::code_block_frame(
                             Some(t("toolCall.diff.label")),
                             vec![copy],
