@@ -133,7 +133,6 @@
     "packages/rune-app/src/launcher/view.rs": 1230,
     "packages/rune-app/src/launcher/view/tests.rs": 4209,
     "packages/rune-app/src/missions/calendars/editor.rs": 919,
-    "packages/rune-app/src/missions/calendars/editor_view.rs": 809,
     "packages/rune-app/src/missions/calendars/tests.rs": 1705,
     "packages/rune-app/src/missions/child_activity/native.rs": 1534,
     "packages/rune-app/src/missions/directory/mod.rs": 829,

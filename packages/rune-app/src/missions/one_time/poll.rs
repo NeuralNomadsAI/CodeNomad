@@ -1,6 +1,6 @@
 use super::{
     Event, Mode, OneTimeController, PollEffect, ReadFieldError,
-    wire::{create_error_key, delete_error_key, to_settings_template},
+    wire::{create_error_key, delete_error_key},
 };
 use crate::platform;
 use codenomad_client::{
@@ -322,7 +322,7 @@ impl OneTimeController {
                                 if !d.profiles_custom && self.prefs.defaults_valid {
                                     d.profiles = mission_defaults_for(
                                         &self.prefs.defaults,
-                                        to_settings_template(d.template),
+                                        d.template,
                                         true,
                                     );
                                 }

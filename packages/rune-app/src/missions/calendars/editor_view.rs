@@ -11,7 +11,7 @@ use codenomad_client::missions::{
     CriteriaStructure, CriterionConnector, LaunchCriterion, LaunchPolicy,
     MISSION_LAUNCH_CRITERIA_MAX, RepositoryEvent, RepositoryProvider,
 };
-use rune::{El, col, edit::TextEdit};
+use rune::{El, Tx, col, edit::TextEdit};
 use rune_theme_codenomad::{
     Space,
     button::{self, Button as ThemeButton},
@@ -319,43 +319,24 @@ fn criterion_card<S: 'static>(
         .iter()
         .map(|kind| t(kind.label_key()))
         .collect();
-    let kind_text = t(draft.kind.label_key());
-    let kind_picker_id = SchedulePicker::Kind(index);
-    let kind_open = open_picker == Some(kind_picker_id) && !busy;
-    let kind_toggle_owner = owner.clone();
-    let kind_close_owner = owner.clone();
-    let kind_choose_owner = owner.clone();
-    let kind_select = chrome::full_picker(
+    let kind_picker = schedule_picker(
         &format!("mission-calendar-criterion-kind-{index}"),
         &kind_label,
         &kind_labels,
-    )
-    .current(Some(kind_text))
-    .disabled(busy)
-    .open(kind_open)
-    .on_toggle(move |state: &mut S| {
-        if let Some(panel) = kind_toggle_owner.get(state).0 {
-            panel.set_calendar_schedule_picker((!kind_open).then_some(kind_picker_id));
-        }
-    })
-    .on_close(move |state: &mut S| {
-        if let Some(panel) = kind_close_owner.get(state).0 {
-            panel.set_calendar_schedule_picker(None);
-        }
-    })
-    .on_choose_index(move |state: &mut S, option_index, _, _| {
-        if let Some(panel) = kind_choose_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        t(draft.kind.label_key()),
+        SchedulePicker::Kind(index),
+        open_picker,
+        busy,
+        owner.clone(),
+        layers,
+        move |schedule, option_index, _| {
             if let Some(&next) = CriterionKind::ALL.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.switch_kind(next, &schedule.default_zone);
             }
-        }
-    });
-    let kind_picker = chrome::build_picker(kind_select, layers);
+        },
+    );
 
     let mut header_actions = layout::action_row();
 
@@ -526,35 +507,22 @@ fn criterion_fields<S: 'static>(
                 owner.clone(),
                 layers,
             );
-            card.child(provider_picker)
-                .child(event_picker)
-                .child(criterion_field(
-                    &draft.host,
-                    t("missions.scheduling.repository.host"),
-                    format!("mission-calendar-criterion-host-{index}"),
-                    owner.clone(),
-                    index,
-                    busy,
-                    |row| &mut row.host,
-                ))
-                .child(criterion_field(
-                    &draft.primary,
-                    t("missions.scheduling.repository.repository"),
-                    format!("mission-calendar-criterion-primary-{index}"),
-                    owner.clone(),
-                    index,
-                    busy,
-                    |row| &mut row.primary,
-                ))
-                .child(criterion_field(
-                    &draft.author,
-                    t("missions.scheduling.github.author"),
-                    format!("mission-calendar-criterion-author-{index}"),
-                    owner,
-                    index,
-                    busy,
-                    |row| &mut row.author,
-                ))
+            repository_host_and_repo_fields(
+                card.child(provider_picker).child(event_picker),
+                draft,
+                index,
+                busy,
+                owner.clone(),
+            )
+            .child(criterion_field(
+                &draft.author,
+                t("missions.scheduling.github.author"),
+                format!("mission-calendar-criterion-author-{index}"),
+                owner,
+                index,
+                busy,
+                |row| &mut row.author,
+            ))
         }
         CriterionKind::RemoteBranchCommits => {
             let provider_picker = build_provider_picker(
@@ -565,36 +533,93 @@ fn criterion_fields<S: 'static>(
                 owner.clone(),
                 layers,
             );
-            card.child(provider_picker)
-                .child(criterion_field(
-                    &draft.host,
-                    t("missions.scheduling.repository.host"),
-                    format!("mission-calendar-criterion-host-{index}"),
-                    owner.clone(),
-                    index,
-                    busy,
-                    |row| &mut row.host,
-                ))
-                .child(criterion_field(
-                    &draft.primary,
-                    t("missions.scheduling.repository.repository"),
-                    format!("mission-calendar-criterion-primary-{index}"),
-                    owner.clone(),
-                    index,
-                    busy,
-                    |row| &mut row.primary,
-                ))
-                .child(criterion_field(
-                    &draft.secondary,
-                    t("missions.scheduling.repository.branch"),
-                    format!("mission-calendar-criterion-secondary-{index}"),
-                    owner,
-                    index,
-                    busy,
-                    |row| &mut row.secondary,
-                ))
+            repository_host_and_repo_fields(
+                card.child(provider_picker),
+                draft,
+                index,
+                busy,
+                owner.clone(),
+            )
+            .child(criterion_field(
+                &draft.secondary,
+                t("missions.scheduling.repository.branch"),
+                format!("mission-calendar-criterion-secondary-{index}"),
+                owner,
+                index,
+                busy,
+                |row| &mut row.secondary,
+            ))
         }
     }
+}
+
+fn repository_host_and_repo_fields<S: 'static>(
+    card: El,
+    draft: &CriterionDraft,
+    index: usize,
+    busy: bool,
+    owner: Scoped<S>,
+) -> El {
+    card.child(criterion_field(
+        &draft.host,
+        t("missions.scheduling.repository.host"),
+        format!("mission-calendar-criterion-host-{index}"),
+        owner.clone(),
+        index,
+        busy,
+        |row| &mut row.host,
+    ))
+    .child(criterion_field(
+        &draft.primary,
+        t("missions.scheduling.repository.repository"),
+        format!("mission-calendar-criterion-primary-{index}"),
+        owner,
+        index,
+        busy,
+        |row| &mut row.primary,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn schedule_picker<S: 'static>(
+    key: &str,
+    accessible: &str,
+    labels: &[&str],
+    current: &str,
+    picker_id: SchedulePicker,
+    open_picker: Option<SchedulePicker>,
+    busy: bool,
+    owner: Scoped<S>,
+    layers: &mut Vec<El>,
+    on_choose: impl Fn(&mut ScheduleDraft, usize, &mut Tx) + 'static,
+) -> El {
+    let is_open = open_picker == Some(picker_id) && !busy;
+    let toggle_owner = owner.clone();
+    let close_owner = owner.clone();
+    let choose_owner = owner;
+    let control = chrome::full_picker(key, accessible, labels)
+        .current(Some(current))
+        .disabled(busy)
+        .open(is_open)
+        .on_toggle(move |state: &mut S| {
+            if let Some(panel) = toggle_owner.get(state).0 {
+                panel.set_calendar_schedule_picker((!is_open).then_some(picker_id));
+            }
+        })
+        .on_close(move |state: &mut S| {
+            if let Some(panel) = close_owner.get(state).0 {
+                panel.set_calendar_schedule_picker(None);
+            }
+        })
+        .on_choose_index(move |state: &mut S, option_index, _, tx| {
+            if let Some(panel) = choose_owner.get(state).0
+                && let Some(schedule) = panel.calendar_criteria_mut()
+            {
+                schedule.open_picker = None;
+                on_choose(schedule, option_index, tx);
+            }
+        });
+    chrome::build_picker(control, layers)
 }
 
 fn build_provider_picker<S: 'static>(
@@ -609,46 +634,28 @@ fn build_provider_picker<S: 'static>(
         .iter()
         .map(|provider| t(provider_label_key(*provider)))
         .collect();
-    let picker_id = SchedulePicker::Provider(index);
-    let is_open = open_picker == Some(picker_id) && !busy;
-    let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
-    let control = chrome::full_picker(
+    let label = t("missions.scheduling.repository.git");
+    let picker = schedule_picker(
         &format!("mission-calendar-criterion-provider-{index}"),
-        t("missions.scheduling.repository.git"),
+        label,
         &labels,
-    )
-    .current(Some(t(provider_label_key(current))))
-    .disabled(busy)
-    .open(is_open)
-    .on_toggle(move |state: &mut S| {
-        if let Some(panel) = toggle_owner.get(state).0 {
-            panel.set_calendar_schedule_picker((!is_open).then_some(picker_id));
-        }
-    })
-    .on_close(move |state: &mut S| {
-        if let Some(panel) = close_owner.get(state).0 {
-            panel.set_calendar_schedule_picker(None);
-        }
-    })
-    .on_choose_index(move |state: &mut S, option_index, _, _| {
-        if let Some(panel) = choose_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        t(provider_label_key(current)),
+        SchedulePicker::Provider(index),
+        open_picker,
+        busy,
+        owner,
+        layers,
+        move |schedule, option_index, _| {
             if let Some(&provider) = ALL_PROVIDERS.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.provider = provider;
             }
-        }
-    });
+        },
+    );
     mtheme::column()
-        .child(mtheme::editor_field_label(t(
-            "missions.scheduling.repository.git",
-        )))
-        .child(chrome::build_picker(control, layers))
+        .child(mtheme::editor_field_label(label))
+        .child(picker)
 }
 
 fn build_event_picker<S: 'static>(
@@ -664,46 +671,28 @@ fn build_event_picker<S: 'static>(
         .iter()
         .map(|event| t(repository_event_key(provider, *event)))
         .collect();
-    let picker_id = SchedulePicker::Event(index);
-    let is_open = open_picker == Some(picker_id) && !busy;
-    let toggle_owner = owner.clone();
-    let close_owner = owner.clone();
-    let choose_owner = owner;
-    let control = chrome::full_picker(
+    let label = t("missions.scheduling.repository.eventLabel");
+    let picker = schedule_picker(
         &format!("mission-calendar-criterion-event-{index}"),
-        t("missions.scheduling.repository.eventLabel"),
+        label,
         &labels,
-    )
-    .current(Some(t(repository_event_key(provider, current))))
-    .disabled(busy)
-    .open(is_open)
-    .on_toggle(move |state: &mut S| {
-        if let Some(panel) = toggle_owner.get(state).0 {
-            panel.set_calendar_schedule_picker((!is_open).then_some(picker_id));
-        }
-    })
-    .on_close(move |state: &mut S| {
-        if let Some(panel) = close_owner.get(state).0 {
-            panel.set_calendar_schedule_picker(None);
-        }
-    })
-    .on_choose_index(move |state: &mut S, option_index, _, _| {
-        if let Some(panel) = choose_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        t(repository_event_key(provider, current)),
+        SchedulePicker::Event(index),
+        open_picker,
+        busy,
+        owner,
+        layers,
+        move |schedule, option_index, _| {
             if let Some(&event) = ALL_EVENTS.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.event = event;
             }
-        }
-    });
+        },
+    );
     mtheme::column()
-        .child(mtheme::editor_field_label(t(
-            "missions.scheduling.repository.eventLabel",
-        )))
-        .child(chrome::build_picker(control, layers))
+        .child(mtheme::editor_field_label(label))
+        .child(picker)
 }
 
 fn criterion_field<S: 'static>(

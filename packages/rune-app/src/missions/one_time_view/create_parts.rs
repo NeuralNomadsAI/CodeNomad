@@ -5,7 +5,9 @@ use crate::{
         task_rows::role_label,
         view::Scoped,
     },
-    settings::missions::{preferred_models, push_unique_label},
+    settings::missions::{
+        preferred_models, prepare_model_picker_options, prepare_string_picker_options,
+    },
     strings::t,
 };
 use codenomad_client::settings::missions::{
@@ -354,35 +356,22 @@ fn role_agent_picker<S: 'static>(
     owner: Scoped<S>,
     layers: &mut Vec<El>,
 ) -> El {
-    let mut labels = vec![default_label.to_owned()];
-    let mut values: Vec<Option<String>> = vec![None];
-    if let Some(saved) = current_agent
-        && !legal_agents.iter().any(|id| id == saved)
-    {
-        push_unique_label(&mut labels, format!("{saved} · {unavailable_label}"), saved);
-        values.push(Some(saved.to_owned()));
-    }
-    for agent_id in legal_agents {
-        let candidate = if agent_id == default_label || labels.contains(agent_id) {
-            format!("{agent_id} · {}", t("missions.control.execution.agent"))
-        } else {
-            agent_id.clone()
-        };
-        push_unique_label(&mut labels, candidate, agent_id);
-        values.push(Some(agent_id.clone()));
-    }
-    let current_index = current_agent
-        .and_then(|saved| values.iter().position(|v| v.as_deref() == Some(saved)))
-        .unwrap_or(0);
+    let options = prepare_string_picker_options(
+        current_agent,
+        legal_agents.iter().map(String::as_str),
+        default_label,
+        unavailable_label,
+        t("missions.control.execution.agent"),
+    );
     let picker_id = CreatePicker::RoleAgent(role.to_owned());
     let aria = format!("{role_name} · {}", t("missions.control.execution.agent"));
     let role_owned = role.to_owned();
     one_time_role_picker(
         &format!("mission-one-time-agent-{role}"),
         &aria,
-        labels,
-        values,
-        current_index,
+        options.labels,
+        options.values,
+        options.current_index,
         picker_id,
         disabled,
         open,
@@ -412,81 +401,23 @@ fn role_model_picker<S: 'static>(
     owner: Scoped<S>,
     layers: &mut Vec<El>,
 ) -> El {
-    let mut models: Vec<&ProfileModel> = shown_models.to_vec();
-    if let Some(saved) = selected_model
-        && !models
-            .iter()
-            .any(|m| m.provider_id == saved.provider_id && m.id == saved.id)
-    {
-        models.push(saved);
-        models.sort_by(|l, r| {
-            l.provider_id
-                .to_lowercase()
-                .cmp(&r.provider_id.to_lowercase())
-                .then_with(|| l.name.to_lowercase().cmp(&r.name.to_lowercase()))
-                .then_with(|| l.id.to_lowercase().cmp(&r.id.to_lowercase()))
-        });
-    }
-    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
-    for m in &models {
-        *counts
-            .entry((m.provider_name.clone(), m.name.clone()))
-            .or_default() += 1;
-    }
-    let mut labels = vec![default_label.to_owned()];
-    let mut values: Vec<Option<MissionModelRef>> = vec![None];
-    if let Some(saved) = current_model
-        && selected_model.is_none()
-    {
-        let display = known_names
-            .and_then(|map| map.get(&(saved.provider_id.clone(), saved.id.clone())))
-            .cloned()
-            .unwrap_or_else(|| format!("{}/{}", saved.provider_id, saved.id));
-        push_unique_label(
-            &mut labels,
-            format!("{display} · {unavailable_label}"),
-            &format!("{}/{}", saved.provider_id, saved.id),
-        );
-        values.push(Some(saved.clone()));
-    }
-    for m in &models {
-        let base_label = format!("{} · {}", m.provider_name, m.name);
-        let duplicate = counts
-            .get(&(m.provider_name.clone(), m.name.clone()))
-            .copied()
-            .unwrap_or(0)
-            > 1;
-        let disambiguator = format!("{}/{}", m.provider_id, m.id);
-        let candidate = if duplicate || base_label == default_label || labels.contains(&base_label)
-        {
-            format!("{base_label} ({disambiguator})")
-        } else {
-            base_label
-        };
-        push_unique_label(&mut labels, candidate, &disambiguator);
-        values.push(Some(MissionModelRef {
-            provider_id: m.provider_id.clone(),
-            id: m.id.clone(),
-            variant: None,
-        }));
-    }
-    let current_index = current_model
-        .and_then(|saved| {
-            values.iter().position(|v| {
-                v.as_ref()
-                    .is_some_and(|m| m.provider_id == saved.provider_id && m.id == saved.id)
-            })
-        })
-        .unwrap_or(0);
+    let options = prepare_model_picker_options(
+        current_model,
+        selected_model,
+        shown_models,
+        known_names,
+        default_label,
+        unavailable_label,
+    );
     let picker_id = CreatePicker::RoleModel(role.to_owned());
     let aria = format!("{role_name} · {}", t("missions.control.execution.model"));
     let role_owned = role.to_owned();
     one_time_role_picker(
         &format!("mission-one-time-model-{role}"),
         &aria,
-        labels,
-        values,
-        current_index,
+        options.labels,
+        options.values,
+        options.current_index,
         picker_id,
         disabled,
         open,
@@ -519,35 +450,22 @@ fn role_variant_picker<S: 'static>(
     owner: Scoped<S>,
     layers: &mut Vec<El>,
 ) -> El {
-    let mut labels = vec![default_label.to_owned()];
-    let mut values: Vec<Option<String>> = vec![None];
-    if let Some(saved) = current_variant
-        && !available.iter().any(|v| v == saved)
-    {
-        push_unique_label(&mut labels, format!("{saved} · {unavailable_label}"), saved);
-        values.push(Some(saved.to_owned()));
-    }
-    for variant in available {
-        let candidate = if variant == default_label || labels.contains(variant) {
-            format!("{variant} · {}", t("missions.control.execution.variant"))
-        } else {
-            variant.clone()
-        };
-        push_unique_label(&mut labels, candidate, variant);
-        values.push(Some(variant.clone()));
-    }
-    let current_index = current_variant
-        .and_then(|saved| values.iter().position(|v| v.as_deref() == Some(saved)))
-        .unwrap_or(0);
+    let options = prepare_string_picker_options(
+        current_variant,
+        available.iter().map(String::as_str),
+        default_label,
+        unavailable_label,
+        t("missions.control.execution.variant"),
+    );
     let picker_id = CreatePicker::RoleVariant(role.to_owned());
     let aria = format!("{role_name} · {}", t("missions.control.execution.variant"));
     let role_owned = role.to_owned();
     one_time_role_picker(
         &format!("mission-one-time-variant-{role}"),
         &aria,
-        labels,
-        values,
-        current_index,
+        options.labels,
+        options.values,
+        options.current_index,
         picker_id,
         disabled,
         open,

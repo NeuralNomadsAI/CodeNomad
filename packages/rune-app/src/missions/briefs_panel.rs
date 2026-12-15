@@ -1,7 +1,7 @@
 use super::{
     briefs::{Editor, Mode as BriefMode, Recorded, Source},
     directory::Panel,
-    one_time::{Mode, to_settings_template, to_wire_profiles},
+    one_time::{Mode, to_wire_profiles},
 };
 use codenomad_client::settings::missions::{MissionBrief, mission_defaults_for};
 use rune::edit::TextEdit;
@@ -65,13 +65,9 @@ impl Panel {
                 draft.notes = TextEdit::new(&model.brief.notes);
                 draft.template = model.brief.template;
                 draft.profiles = model.brief.profiles.clone().or_else(|| {
-                    mission_defaults_for(
-                        &prefs.defaults,
-                        to_settings_template(draft.template),
-                        true,
-                    )
-                    .as_ref()
-                    .and_then(|profiles| to_wire_profiles(draft.template, profiles))
+                    mission_defaults_for(&prefs.defaults, draft.template, true)
+                        .as_ref()
+                        .and_then(|profiles| to_wire_profiles(draft.template, profiles))
                 });
                 draft.validation_error = None;
                 draft.brief_library.use_model(model);

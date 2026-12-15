@@ -2,47 +2,7 @@ use crate::history::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Template {
-    Custom,
-    Debug,
-    Wayfinder,
-    Delivery,
-    Compare,
-}
-
-impl Template {
-    pub fn allowed_roles(self) -> &'static [&'static str] {
-        match self {
-            Self::Custom => &["specialist"],
-            Self::Debug => &[
-                "review-standards",
-                "review-spec",
-                "validator",
-                "diagnostician",
-                "implementer",
-                "resolver",
-            ],
-            Self::Wayfinder => &[
-                "cartographer",
-                "research",
-                "prototype",
-                "grilling",
-                "decision",
-            ],
-            Self::Delivery => &[
-                "business-analyst",
-                "technical-architect",
-                "tech-lead",
-                "developer",
-                "qa-engineer",
-                "ui-ux-designer",
-            ],
-            Self::Compare => &["model-a", "model-b", "comparator"],
-        }
-    }
-}
+pub type Template = crate::settings::missions::MissionTemplate;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]

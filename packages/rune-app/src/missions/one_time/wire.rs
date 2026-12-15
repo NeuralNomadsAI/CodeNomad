@@ -5,7 +5,7 @@ use codenomad_client::{
         BodyDescriptor, ContentOutcome, ContentRefusal, ContentSelector, DeleteMissionOutcome,
         ExecutionProfile, MISSION_OBJECTIVE_MAX, ModelRef, Profiles, Template, content_digest,
     },
-    settings::missions::{MissionExecution, MissionModelRef, MissionProfiles, MissionTemplate},
+    settings::missions::{MissionExecution, MissionModelRef, MissionProfiles},
 };
 use std::collections::BTreeMap;
 
@@ -124,16 +124,6 @@ pub(super) fn delete_error_key(outcome: DeleteMissionOutcome) -> &'static str {
         DeleteMissionOutcome::Deleted
         | DeleteMissionOutcome::AuthExpired
         | DeleteMissionOutcome::Unconfirmed => "missions.cleanup.error.unconfirmed",
-    }
-}
-
-pub(in crate::missions) fn to_settings_template(template: Template) -> MissionTemplate {
-    match template {
-        Template::Custom => MissionTemplate::Custom,
-        Template::Debug => MissionTemplate::Debug,
-        Template::Wayfinder => MissionTemplate::Wayfinder,
-        Template::Delivery => MissionTemplate::Delivery,
-        Template::Compare => MissionTemplate::Compare,
     }
 }
 
