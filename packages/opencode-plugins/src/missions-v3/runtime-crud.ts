@@ -507,83 +507,78 @@ export class MissionCrudHandler {
     }, reportEntry)
   }
 
-  private async applyReport(
-    target: ReportTarget, reportEntry: MissionReportV3,
-    recovery?: TreeReplay,
-  ): Promise<{ mission: MissionDocV3; report: MissionReportV3; notifiedParent: boolean }> {
+  private async recordReportUpdate(
+    target: ReportTarget, reportEntry: MissionReportV3, recovery: TreeReplay | undefined,
+  ): Promise<{ updated: MissionDocV3; reportEntry: MissionReportV3; deferred: boolean }> {
     const { createdAt: ts, nodeKey: taskKey, outcome, sessionID: caller } = reportEntry
     const { projectToken } = this.host.store
     const { id } = target
-    assertAvailable(projectToken, id)
     const isFinal = outcome === "completed" || outcome === "failed"
-    const checkCompletion = (doc: MissionDocV3) => {
-      if (doc.autonomy && outcome === "completed" && doc.nodes.some(n => !["completed", "cancelled", "failed"].includes(n.status))) {
-        throw new MissionStoreError("invalid", "Resolve open tasks and sub-Missions before completing the Mission")
-      }
-    }
     const append = (cur: MissionDocV3) =>
       recovery || cur.reports.some(r => r.id === reportEntry.id) ? cur : { ...cur, reports: [...cur.reports, reportEntry] }
     const samePass = (doc: MissionDocV3) => doc.sessionID === target.coordinator && passID(doc) === target.runID
     const assigned = (doc: MissionDocV3) => doc.nodes.find(n => n.kind === "task" && n.key === taskKey
       && n.id === target.task?.id && n.sessionID === target.task.sessionID)
-    const record = async () => {
-      let deferred = false
-      let recorded = false
-      const worker = target.task?.sessionID && target.task.sessionID !== target.coordinator && target.task.order !== "evidence"
-        ? { id: target.task.id, sessionID: target.task.sessionID, order: target.task.order, byCoordinator: caller === target.coordinator }
-        : undefined
-      const write = this.host.store.update(id, undefined, cur => {
-        recorded = true
-        const task = taskKey === undefined ? undefined : assigned(cur)
-        if (taskKey !== undefined && (!task || !samePass(cur) || (target.task?.order === "evidence" && task.status !== "cancelled"))) {
-          throw new MissionStoreError("conflict", `Task ${taskKey} changed during reporting`)
-        }
-        // Cleanup belongs to the coordinator. An assigned worker can still
-        // finish its own task, but progress cannot restart a settled pass.
-        // A V2 finish can survive without a run receipt.
-        const run = activeRun(cur) ?? cur.runs.at(-1)
-        const evidenceOnly = task?.status === "cancelled" || (task && typeof cur.workerOrder?.[task.id] === "object")
-          || !!cur.pendingStopSessionIDs || cur.status === "stopped"
-          || (outcome === "progress" && (run ? run.status !== "running" : isTerminalMissionStatus(cur.status)))
-        if (!task && samePass(cur) && pendingResume(projectToken, id)) checkCompletion(cur)
-        // Both kinds of report take their FIFO position inside the same storage lock.
-        deferred = !evidenceOnly && !recovery && deferForTree(projectToken, id, async replay => {
-          if (!await confirmed) return
-          const current = await this.host.store.get(id, true)
-          if (!current || current.pendingStopSessionIDs || current.status === "stopped" || !samePass(current)
-            || (taskKey !== undefined && !assigned(current))) return
-          await this.applyReport(target, reportEntry, replay)
-        }, task ? "task" : isFinal && samePass(cur) ? "final" : undefined)
-        if (!task) return append(cur)
-        // Deferred evidence becomes a result only when its guarded replay updates the task.
-        reportEntry = { ...reportEntry, late: evidenceOnly || deferred }
-        if (reportEntry.late) return append(cur)
-        const status = mapReportToNodeStatus(outcome)
-        return {
-          ...cur,
-          reports: recovery
-            ? cur.reports.map(r => r.id === reportEntry.id ? { ...r, late: false } : r)
-            : [...cur.reports, reportEntry],
-          nodes: cur.nodes.map(n => n === task && n.kind === "task"
-            ? { ...n, status, summaryStatus: status, summary: reportEntry.summary, updatedAt: ts } : n),
-        }
-      }, recovery ? "retry" : "confirm", worker)
-      const confirmed = write.then(() => true, () => false)
-      const updated = await write
-      // Stale replay skips the mutation under the project lock. Its evidence is already stored.
-      if (recorded) this.host.emit(updated)
-      return { updated, deferred: deferred || !recorded }
-    }
-    if (taskKey !== undefined) {
-      const { updated, deferred } = await record()
-      const task = updated.nodes.find(n => n.key === taskKey)!
-      const notifiedParent = !deferred && !reportEntry.late && !isShellPass(updated) && caller !== updated.sessionID
-        && await this.host.native.notifyMission(updated, formatUpwardNotice("Task", task.title, reportEntry), recovery)
-      return { mission: updated, report: reportEntry, notifiedParent }
-    }
+    let deferred = false
+    let recorded = false
+    const worker = target.task?.sessionID && target.task.sessionID !== target.coordinator && target.task.order !== "evidence"
+      ? { id: target.task.id, sessionID: target.task.sessionID, order: target.task.order, byCoordinator: caller === target.coordinator }
+      : undefined
+    const write = this.host.store.update(id, undefined, cur => {
+      recorded = true
+      const task = taskKey === undefined ? undefined : assigned(cur)
+      if (taskKey !== undefined && (!task || !samePass(cur) || (target.task?.order === "evidence" && task.status !== "cancelled"))) {
+        throw new MissionStoreError("conflict", `Task ${taskKey} changed during reporting`)
+      }
+      // Cleanup belongs to the coordinator. An assigned worker can still
+      // finish its own task, but progress cannot restart a settled pass.
+      // A V2 finish can survive without a run receipt.
+      const run = activeRun(cur) ?? cur.runs.at(-1)
+      const evidenceOnly = task?.status === "cancelled" || (task && typeof cur.workerOrder?.[task.id] === "object")
+        || !!cur.pendingStopSessionIDs || cur.status === "stopped"
+        || (outcome === "progress" && (run ? run.status !== "running" : isTerminalMissionStatus(cur.status)))
+      if (!task && samePass(cur) && pendingResume(projectToken, id)) checkReportCompletion(cur, outcome)
+      // Both kinds of report take their FIFO position inside the same storage lock.
+      deferred = !evidenceOnly && !recovery && deferForTree(projectToken, id, async replay => {
+        if (!await confirmed) return
+        const current = await this.host.store.get(id, true)
+        if (!current || current.pendingStopSessionIDs || current.status === "stopped" || !samePass(current)
+          || (taskKey !== undefined && !assigned(current))) return
+        await this.applyReport(target, reportEntry, replay)
+      }, task ? "task" : isFinal && samePass(cur) ? "final" : undefined)
+      if (!task) return append(cur)
+      // Deferred evidence becomes a result only when its guarded replay updates the task.
+      reportEntry = { ...reportEntry, late: evidenceOnly || deferred }
+      if (reportEntry.late) return append(cur)
+      const status = mapReportToNodeStatus(outcome)
+      return {
+        ...cur,
+        reports: recovery
+          ? cur.reports.map(r => r.id === reportEntry.id ? { ...r, late: false } : r)
+          : [...cur.reports, reportEntry],
+        nodes: cur.nodes.map(n => n === task && n.kind === "task"
+          ? { ...n, status, summaryStatus: status, summary: reportEntry.summary, updatedAt: ts } : n),
+      }
+    }, recovery ? "retry" : "confirm", worker)
+    const confirmed = write.then(() => true, () => false)
+    const updated = await write
+    // Stale replay skips the mutation under the project lock. Its evidence is already stored.
+    if (recorded) this.host.emit(updated)
+    return { updated, reportEntry, deferred: deferred || !recorded }
+  }
 
+  private async applyMissionReport(
+    target: ReportTarget, reportEntry: MissionReportV3, recovery: TreeReplay | undefined,
+  ): Promise<{ updated: MissionDocV3; parent: MissionDocV3 | undefined }> {
+    const { createdAt: ts, outcome } = reportEntry
+    const { projectToken } = this.host.store
+    const { id } = target
+    const isFinal = outcome === "completed" || outcome === "failed"
+    const append = (cur: MissionDocV3) =>
+      recovery || cur.reports.some(r => r.id === reportEntry.id) ? cur : { ...cur, reports: [...cur.reports, reportEntry] }
+    const samePass = (doc: MissionDocV3) => doc.sessionID === target.coordinator && passID(doc) === target.runID
     let blocked: MissionDocV3 | undefined
-    const { updated, parent } = await withMissionLifecycleLock(projectToken, id, async () => {
+    return withMissionLifecycleLock(projectToken, id, async () => {
       const fresh = requireRevision(id, await this.host.store.get(id, !!recovery))
       // Keep late evidence without settling another pass or overriding a control action.
       if (fresh.status !== "running" || isShellPass(fresh) || !samePass(fresh)) {
@@ -616,25 +611,10 @@ export class MissionCrudHandler {
           budgetExhausted = cur
           throw new MissionStoreError("conflict", "Mission token budget exhausted")
         }
-        checkCompletion(cur)
-        // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
-        const nextStatus: MissionStatus = !isFinal ? cur.status : cur.schedules.some(s => s.enabled) ? "idle" : outcome
+        checkReportCompletion(cur, outcome)
         const reserve = !!wait && cur.revision === fresh.revision && !!cur.goal
         reserved = reserve
-        return {
-          ...append(cur), status: nextStatus, summary: reportEntry.summary, coordinatorReportID: reportEntry.id,
-          ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
-          ...(cur.autonomy && outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
-          ...(isFinal ? { reportedRunID: target.runID } : {}),
-          ...(reserve && cur.goal ? { goal: { ...cur.goal, childWait: wait, childResult: undefined } } : {}),
-          ...(isFinal && (cur.goal?.childWait || cur.goal?.childResult) ? { goal: { ...cur.goal, childWait: undefined, childResult: undefined } } : {}),
-          ...(pendingGoalClear ? { pendingGoalClear } : {}),
-          runs: isFinal ? cur.runs.map(run =>
-            run.id === target.runID && run.status === "running"
-              ? { ...run, status: outcome, endedAt: ts, summary: reportEntry.summary }
-              : run,
-          ) : cur.runs,
-        }
+        return applyMissionReportPatch(append(cur), reportEntry, target.runID, reserve ? wait : undefined, pendingGoalClear)
       }, recovery ? "retry" : "confirm").catch(error => {
         if (budgetExhausted) this.host.autonomy.terminalDecision(budgetExhausted)
         throw error
@@ -676,7 +656,7 @@ export class MissionCrudHandler {
       return { updated: next, parent }
     }, { replay: recovery, duringControl: async () => {
       // Keep the reservation until the queued write can register its effect.
-      const pending = record()
+      const pending = this.recordReportUpdate(target, reportEntry, recovery)
       const registered = pending.then(() => undefined, () => undefined)
       deferForTree(projectToken, id, () => registered)
       const { updated } = await pending
@@ -695,6 +675,23 @@ export class MissionCrudHandler {
         if (resume) void resume.then(run)
       }
     })
+  }
+
+  private async applyReport(
+    target: ReportTarget, reportEntry: MissionReportV3,
+    recovery?: TreeReplay,
+  ): Promise<{ mission: MissionDocV3; report: MissionReportV3; notifiedParent: boolean }> {
+    const { nodeKey: taskKey, outcome, sessionID: caller } = reportEntry
+    assertAvailable(this.host.store.projectToken, target.id)
+    if (taskKey !== undefined) {
+      const { updated, reportEntry: recorded, deferred } = await this.recordReportUpdate(target, reportEntry, recovery)
+      const task = updated.nodes.find(n => n.key === taskKey)!
+      const notifiedParent = !deferred && !recorded.late && !isShellPass(updated) && caller !== updated.sessionID
+        && await this.host.native.notifyMission(updated, formatUpwardNotice("Task", task.title, recorded), recovery)
+      return { mission: updated, report: recorded, notifiedParent }
+    }
+    const { updated, parent } = await this.applyMissionReport(target, reportEntry, recovery)
+    const isFinal = outcome === "completed" || outcome === "failed"
     if (parent?.autonomy) {
       const delivered = isFinal || outcome === "blocked" || !recovery ? await this.host.wake.checkAutonomousParent(parent) : false
       return { mission: updated, report: reportEntry, notifiedParent: updated.autoReport && delivered }
@@ -704,5 +701,38 @@ export class MissionCrudHandler {
         ? await this.host.wake.wakeParent(parent, recovery).catch(() => false)
         : await this.host.native.notifyMission(parent, formatUpwardNotice("Sub-mission", updated.title, reportEntry), recovery))
     return { mission: updated, report: reportEntry, notifiedParent }
+  }
+}
+
+function checkReportCompletion(doc: MissionDocV3, outcome: MissionReportV3["outcome"]) {
+  if (doc.autonomy && outcome === "completed" && doc.nodes.some(n => !["completed", "cancelled", "failed"].includes(n.status))) {
+    throw new MissionStoreError("invalid", "Resolve open tasks and sub-Missions before completing the Mission")
+  }
+}
+
+function applyMissionReportPatch(
+  cur: MissionDocV3,
+  reportEntry: MissionReportV3,
+  runID: string | undefined,
+  wait: NonNullable<MissionDocV3["goal"]>["childWait"] | undefined,
+  pendingGoalClear: MissionDocV3["pendingGoalClear"] | false | undefined,
+): MissionDocV3 {
+  const { createdAt: ts, outcome } = reportEntry
+  const isFinal = outcome === "completed" || outcome === "failed"
+  // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
+  const nextStatus: MissionStatus = !isFinal ? cur.status : cur.schedules.some(s => s.enabled) ? "idle" : outcome
+  return {
+    ...cur, status: nextStatus, summary: reportEntry.summary, coordinatorReportID: reportEntry.id,
+    ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
+    ...(cur.autonomy && outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
+    ...(isFinal ? { reportedRunID: runID } : {}),
+    ...(wait && cur.goal ? { goal: { ...cur.goal, childWait: wait, childResult: undefined } } : {}),
+    ...(isFinal && (cur.goal?.childWait || cur.goal?.childResult) ? { goal: { ...cur.goal, childWait: undefined, childResult: undefined } } : {}),
+    ...(pendingGoalClear ? { pendingGoalClear } : {}),
+    runs: isFinal ? cur.runs.map(run =>
+      run.id === runID && run.status === "running"
+        ? { ...run, status: outcome, endedAt: ts, summary: reportEntry.summary }
+        : run,
+    ) : cur.runs,
   }
 }
