@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util"
 import { activeRun, deliveryOwner, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import { hubSlot } from "./runtime-hub"
-import { type OpeningIdle, type OpeningRead } from "./runtime-locks"
-import { type MissionDocV3 } from "./schema"
-import { openingDispatches } from "./store"
+import { openingReads, type OpeningIdle, type OpeningRead } from "./runtime-locks"
+import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
+import { MissionStoreError, openingDispatches, type MissionStoreV3 } from "./store"
 
 export type OpeningBackground = { busyAt: number; at?: number; since?: number; turns?: number }
 
@@ -19,7 +19,7 @@ export function preserveInherited(owner: DeliveryOwner, inherited: string | null
 }
 
 export function sameOpeningAck(doc: MissionDocV3, ack: OpeningAck) {
-  return !!doc.pendingInstruction && sameDeliveryOwner(doc, ack)
+  return !isTerminalMissionStatus(doc.status) && !!doc.pendingInstruction && sameDeliveryOwner(doc, ack)
     && isDeepStrictEqual(ack.pendingInstruction, doc.pendingInstruction)
 }
 
@@ -78,7 +78,7 @@ export function writeOpeningAck(
   },
 ) {
   const { pendingInstruction, revision } = doc
-  if (!pendingInstruction) return
+  if (!pendingInstruction || isTerminalMissionStatus(doc.status)) return
   const key = `${projectToken}:${doc.id}`
   const existing = openingAcknowledgements.get(key)
   const same = !!existing && sameOpeningAck(doc, existing)
@@ -167,6 +167,58 @@ export function retainOpeningProof(input: {
   }
 }
 
+export function purgeOpeningReads(projectToken: string, missionID: string) {
+  const prefix = `${JSON.stringify([projectToken, missionID]).slice(0, -1)},`
+  for (const [key, read] of openingReads) {
+    if (!key.startsWith(prefix)) continue
+    openingReads.delete(key)
+    const { idle, unproved, drained } = read
+    read.idle = read.unproved = read.retainIdle = read.drained = undefined
+    read.proof = undefined
+    idle?.discard(false)
+    unproved?.discard(false)
+    drained?.()
+  }
+}
+
+export async function clearInvalidatedOpeningAck(input: {
+  projectToken: string
+  doc: MissionDocV3
+  owner: DeliveryOwner
+  store: MissionStoreV3
+  purgeOpening: (doc: MissionDocV3) => void
+  releaseOpening: (doc: MissionDocV3) => void
+}) {
+  if (!readOpeningAck(input.projectToken, input.doc)) return
+  const existing = await input.store.get(input.doc.id).catch(() => "unavailable" as const)
+  if (existing === undefined) input.purgeOpening(input.doc)
+  else if (existing !== "unavailable" && classifyOpeningOwner(input.doc, existing, input.owner) === "invalid") {
+    input.releaseOpening(existing)
+  }
+}
+
+export async function retainLiveOpeningProof(input: Parameters<typeof retainOpeningProof>[0] & {
+  store: MissionStoreV3
+  purgeOpening: (doc: MissionDocV3) => void
+}) {
+  const { projectToken, doc, saved, read, initialAck, owner, store, purgeOpening } = input
+  if (!doc.autonomy) { if (read) read.retainIdle = undefined; return }
+  const dispatch = openingDispatches.get(saved.messageID)
+  if (dispatch?.confirmed || read?.proof || readOpeningAck(projectToken, doc) || initialAck) {
+    const existing = await store.get(doc.id).catch(() => "unavailable" as const)
+    if (existing === undefined) {
+      purgeOpening(doc)
+      if (read) read.retainIdle = undefined
+      return
+    }
+    if (existing !== "unavailable" && classifyOpeningOwner(doc, existing, owner) === "invalid") {
+      if (read) read.retainIdle = undefined
+      return
+    }
+  }
+  retainOpeningProof(input)
+}
+
 export function applyConfirmOpening(input: {
   doc: MissionDocV3
   cur: MissionDocV3
@@ -218,4 +270,60 @@ export function applyConfirmOpening(input: {
     confirmed.backgroundAt = work.at === undefined ? undefined : renewedBackgroundAt(autonomy, work.at)
   }
   return { ...cur, pendingInstruction: undefined, autonomy: confirmed }
+}
+
+export async function confirmOpeningInstruction(input: {
+  store: MissionStoreV3
+  doc: MissionDocV3
+  saved: NonNullable<MissionDocV3["pendingInstruction"]>
+  emit: (doc: MissionDocV3) => void
+  hold: boolean
+  dispatchAt?: number
+  created?: number
+  waitSince?: number
+  owner?: DeliveryOwner
+  aborted?: boolean
+  sameCoordinator: (before: MissionDocV3, after: MissionDocV3) => boolean
+  sameOpeningTurn: (before: MissionDocV3, current: MissionDocV3) => boolean
+  openingStart: (doc: MissionDocV3, busyAt?: number, created?: number) => number
+  interrupted: (doc: MissionDocV3) => boolean
+  purgeOpening: (doc: MissionDocV3) => void
+}) {
+  const { store, doc, saved, emit, hold, dispatchAt, created, waitSince, owner } = input
+  if (!doc.autonomy && input.aborted) return
+  // Resume acknowledges earlier outcomes, even while the original
+  // dispatch is still shared. Its execution can predate that Resume.
+  const since = Math.max(doc.autonomy?.since ?? 0, dispatchAt ?? 0)
+  let verify: MissionDocV3 | undefined
+  const updated = await store.confirmOpening(doc.id, cur => applyConfirmOpening({
+    doc, cur, saved, hold, since, dispatchAt, created, waitSince,
+    sameCoordinator: input.sameCoordinator,
+    sameOpeningTurn: input.sameOpeningTurn,
+    openingStart: input.openingStart,
+    interrupted: input.interrupted,
+    onVerify: c => { verify = c },
+  }), input.interrupted).catch(error => {
+    if (verify) return { verify } as const
+    if (!doc.autonomy) throw error
+    if (error instanceof MissionStoreError && error.code === "not-found") {
+      input.purgeOpening(doc)
+      return undefined
+    }
+    return "unavailable" as const
+  })
+  if (!updated || updated === "unavailable" || "verify" in updated) return updated
+  emit(updated)
+  // The execution can finish before either context recognition or the
+  // queue acknowledgement. Recheck only the execution we just confirmed.
+  if (doc.autonomy && updated.status === "running" && !updated.pendingInstruction
+    && updated.sessionID === saved.sessionID && activeRun(updated)?.id === saved.runID
+    && updated.autonomy?.since === since && updated.autonomy.turns === doc.autonomy.turns
+    && (updated.autonomy.phase === "working" || updated.autonomy.phase === "children")) {
+    return updated
+  }
+  if (doc.autonomy && (owner ? sameDeliveryOwner(updated, owner) : input.sameCoordinator(doc, updated))) {
+    const state = classifyOpeningOwner(doc, updated, owner)
+    if (state === "paused") clearLiveBackground(store.projectToken, doc)
+    if (state !== "invalid") return "held" as const
+  }
 }

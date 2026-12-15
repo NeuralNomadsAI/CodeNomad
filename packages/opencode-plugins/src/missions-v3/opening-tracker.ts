@@ -6,7 +6,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect } from "effect"
 import { activeRun, deliveryOwner, pendingText, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import {
-  openingAcknowledgements, preserveInherited, readOpeningAck, writeOpeningAck,
+  openingAcknowledgements, preserveInherited, purgeOpeningReads, readOpeningAck, writeOpeningAck,
   type OpeningAck,
 } from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
@@ -14,9 +14,9 @@ import {
   openingReadKey, openingReads, releaseOpeningRead,
   type OpeningIdle, type OpeningRead,
 } from "./runtime-locks"
-import { type MissionDocV3 } from "./schema"
+import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
 import { type MissionSessionBridge } from "./session-bridge"
-import { openingDispatches, type MissionStoreV3 } from "./store"
+import { MissionStoreError, openingDispatches, type MissionStoreV3 } from "./store"
 
 export { type OpeningAck } from "./opening-ack"
 
@@ -109,12 +109,18 @@ export class MissionOpeningTracker {
     return Math.max(created ?? dispatch?.created ?? dispatch?.at ?? state.openingSince ?? state.since, run?.startedAt ?? 0)
   }
 
-  releaseOpening(doc: MissionDocV3) {
+  releaseOpening(doc: MissionDocV3, force = false) {
     const key = `${this.store.projectToken}:${doc.id}`
     const ack = openingAcknowledgements.get(key)
-    if (ack && doc.revision >= ack.revision) {
-      if (!this.openingAck(doc)) openingAcknowledgements.delete(key)
+    if (ack && (force || doc.revision >= ack.revision)) {
+      if (force || !this.openingAck(doc)) openingAcknowledgements.delete(key)
       else if (doc.status !== "running" || doc.autonomy?.phase === "interrupted") ack.background = undefined
+    }
+    if (force) {
+      purgeOpeningReads(this.store.projectToken, doc.id)
+      if (doc.pendingInstruction) openingDispatches.delete(doc.pendingInstruction.messageID)
+      for (const item of doc.runs) openingDispatches.delete(item.id)
+      return
     }
     const state = doc.autonomy
     // The retry lock ends at suspension. Keep an unresolved completion
@@ -208,14 +214,23 @@ export class MissionOpeningTracker {
     // keeps the exact receipt while looking for a more precise boundary.
     const ack = this.openingAck(doc)
     if (ack || doc.acknowledgedOpeningID === saved.messageID) read.proof = { created: read.proof?.created ?? ack?.created }
-    if (read.result) {
+    const pending = read.result
+    if (pending) {
       // Resume may join after recognition, while the idle still checks
       // the session. Publish the original boundary before confirmation.
       if (read.restoring && read.proof && doc.autonomy) {
-        this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
-        if (attested) this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
+        if (attested) {
+          const current = await this.store.get(doc.id).catch(() => "unavailable" as const)
+          if (current === undefined) { this.releaseOpening(doc, true); return }
+          if (current !== "unavailable" && isTerminalMissionStatus(current.status)) { this.releaseOpening(current); return }
+          if (openingReads.get(key) !== read || !read.proof) return
+          this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
+          this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
+        } else {
+          this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
+        }
       }
-      return read.result
+      return pending
     }
     const lookup = async () => {
       const sessionID = Session.ID.make(saved.sessionID)
@@ -249,14 +264,31 @@ export class MissionOpeningTracker {
         }
         return
       }
-      read.proof = proof
+      if (openingReads.get(key) !== read) return
       // The exact message can disappear before the idle's session check or
       // wait write finishes. Neither operation determines delivery.
       if (doc.autonomy) {
+        if (!read.restoring || attested) {
+          const current = await this.store.get(doc.id).catch(() => "unavailable" as const)
+          if (current === undefined) {
+            this.releaseOpening(doc, true)
+            read.proof = undefined
+            return
+          }
+          if (current !== "unavailable" && isTerminalMissionStatus(current.status)) {
+            this.releaseOpening(current)
+            read.proof = undefined
+            return
+          }
+          if (openingReads.get(key) !== read) return
+        }
+        read.proof = proof
         if (read.restoring) {
           this.recognizeOpening(saved.messageID, proof.created, ack?.at)
           if (attested) this.rememberOpening(doc, undefined, proof.created, undefined, attested)
         } else this.rememberOpening(doc, undefined, proof.created, undefined, attested)
+      } else {
+        read.proof = proof
       }
       if (read.unproved) {
         const at = openingDispatches.get(saved.messageID)?.at
@@ -275,7 +307,9 @@ export class MissionOpeningTracker {
     finally {
       read.result = undefined
       const retain = !read.confirmed && read.proof
-        ? (idle: OpeningIdle) => this.rememberOpening(doc, undefined, read.proof!.created, idle, attested)
+        ? (idle: OpeningIdle) => {
+            if (!doc.autonomy || this.openingAck(doc)) this.rememberOpening(doc, undefined, read.proof!.created, idle, attested)
+          }
         : undefined
       releaseOpeningRead(key, read, this.signal?.aborted, retain)
     }
@@ -445,7 +479,12 @@ export class MissionOpeningTracker {
             reserved.checks = 1
             openingReads.set(key, reserved)
           }
-          const owner = await this.store.assertCoordinator(doc, activate ? "activate" : undefined).catch(() => undefined)
+          const owner = await this.store.assertCoordinator(doc, activate ? "activate" : undefined).catch(error =>
+            error instanceof MissionStoreError && error.code === "conflict" ? "invalid" as const : undefined)
+          if (owner === "invalid") {
+            if (reserved) { const done = reserved; reserved = undefined; this.finishOpeningCheck(key, done) }
+            return false
+          }
           if (!owner) {
             // Relay any authorized hook that joined our reservation while we waited.
             if (reserved?.idle && !reserved.result && reserved.checks === 1) {
