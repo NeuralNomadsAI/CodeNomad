@@ -10,7 +10,7 @@ import { activeRun, canSettleOpening, deliveryOwner, newPass, sameDeliveryOwner,
 import { moveCoordinatorSession } from "./coordinator-move"
 import { MissionGoalBridge, issuedGoal, matchesOpening, type ArmGoalResult } from "./goal-bridge"
 import {
-  applyConfirmOpening, classifyOpeningOwner, clearLiveBackground, preserveInherited, retainOpeningProof, validAckBackground,
+  classifyOpeningOwner, clearLiveBackground, confirmOpeningInstruction, preserveInherited, retainLiveOpeningProof, validAckBackground,
 } from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
 import { MissionOpeningTracker } from "./opening-tracker"
@@ -331,6 +331,10 @@ export class MissionNativeBridge {
     return this.openings.releaseOpening(doc, force)
   }
 
+  private purgeOpening(doc: MissionDocV3) {
+    this.openings.releaseOpening({ ...doc, status: "stopped", pendingInstruction: undefined }, true)
+  }
+
   autonomousBrief(doc: MissionDocV3, text: string, emit: (doc: MissionDocV3) => void) {
     return this.openings.autonomousBrief(doc, text, emit)
   }
@@ -382,6 +386,7 @@ export class MissionNativeBridge {
       return "unavailable" as const
     })
     if (initial === "unavailable") return { unavailable: observed, readFailed: true }
+    if (!initial) { this.purgeOpening(observed); return }
     if (alreadyConfirmed(initial)) return { delivered: initial, confirmed: true as const }
     if (!active(initial)) return
     let doc: MissionDocV3 = initial
@@ -399,6 +404,7 @@ export class MissionNativeBridge {
     if (waited) {
       const fresh = await this.store.get(id, true).catch(() => "unavailable" as const)
       if (fresh === "unavailable") return { unavailable: doc }
+      if (!fresh) { this.purgeOpening(doc); return }
       if (alreadyConfirmed(fresh)) return { delivered: fresh, confirmed: true as const }
       if (!active(fresh)) return
       doc = fresh
@@ -425,7 +431,7 @@ export class MissionNativeBridge {
       }
       return recognized
     }
-    let attested = false, confirmed = false, invalidated = false
+    let attested = false, confirmed = false, invalidated = false, deleted = false
     const inspect = async () => {
       const message = await this.openings.openingMessage(doc, saved, attested ? owner : undefined)
       return message && pendingIdle() ? "unavailable" as const : message
@@ -436,7 +442,9 @@ export class MissionNativeBridge {
         // The final retry can pause the pass. Make the receipt durable on
         // that path even when every check of the idle fails.
         if (ack) recognize(ack.created, ack.at)
-        const checked = await this.store.assertCoordinator(doc).catch(() => undefined)
+        const checked = await this.store.assertCoordinator(doc).catch(error =>
+          error instanceof MissionStoreError && error.code === "conflict" ? "invalid" as const : undefined)
+        if (checked === "invalid") { invalidated = true; return { unavailable: doc } }
         if (!checked) return { unavailable: doc }
         if (!this.sameOpeningTurn(doc, checked.current, undefined, owner)) {
           const state = classifyOpeningOwner(doc, checked.current, owner)
@@ -480,7 +488,13 @@ export class MissionNativeBridge {
           const retained = await this.store.update(id, undefined, cur => {
             if (!this.sameOpeningTurn(doc, cur, undefined, owner)) return cur
             return { ...cur, autonomy: { ...cur.autonomy!, openingSince } }
-          }, "retry").catch(() => undefined)
+          }, "retry").catch(error =>
+            error instanceof MissionStoreError && error.code === "not-found" ? "not-found" as const : undefined)
+          if (retained === "not-found") {
+            invalidated = true
+            deleted = true
+            return
+          }
           // The shared dispatch still owns the boundary. Keep it through
           // confirmation instead of authorizing a second send on a failed write.
           if (!retained) return { unconfirmed: doc }
@@ -553,48 +567,27 @@ export class MissionNativeBridge {
       }
       return { delivered }
     } finally {
+      if (deleted) this.purgeOpening(doc)
       if (confirmed || invalidated || !doc.autonomy) { if (read) read.retainIdle = undefined }
-      else retainOpeningProof({
+      else await retainLiveOpeningProof({
         projectToken: this.store.projectToken, doc, saved, read, initialAck: ack, poppedIdle, owner,
         interrupted: this.interrupted(doc), openingStart: (d, b, c) => this.openingStart(d, b, c),
+        store: this.store, purgeOpening: d => this.purgeOpening(d),
       })
     }
   }
 
-  private async confirmInstruction(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>,
+  private confirmInstruction(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>,
     emit: (doc: MissionDocV3) => void, hold: boolean, dispatchAt?: number, created?: number, waitSince?: number, owner?: DeliveryOwner) {
-    if (!doc.autonomy && this.signal?.aborted) return
-    // Resume acknowledges earlier outcomes, even while the original
-    // dispatch is still shared. Its execution can predate that Resume.
-    const since = Math.max(doc.autonomy?.since ?? 0, dispatchAt ?? 0)
-    let verify: MissionDocV3 | undefined
-    const updated = await this.store.confirmOpening(doc.id, cur => applyConfirmOpening({
-      doc, cur, saved, hold, since, dispatchAt, created, waitSince,
+    return confirmOpeningInstruction({
+      store: this.store, doc, saved, emit, hold, dispatchAt, created, waitSince, owner,
+      aborted: this.signal?.aborted,
       sameCoordinator: (a, b) => this.sameCoordinator(a, b),
       sameOpeningTurn: (a, b) => this.sameOpeningTurn(a, b, undefined, owner),
       openingStart: (d, b, c) => this.openingStart(d, b, c),
       interrupted: d => this.interrupted(d),
-      onVerify: c => { verify = c },
-    }), cur => this.interrupted(cur)).catch(error => {
-      if (verify) return { verify } as const
-      if (!doc.autonomy) throw error
-      return "unavailable" as const
+      purgeOpening: d => this.purgeOpening(d),
     })
-    if (updated === "unavailable" || "verify" in updated) return updated
-    emit(updated)
-    // The execution can finish before either context recognition or the
-    // queue acknowledgement. Recheck only the execution we just confirmed.
-    if (doc.autonomy && updated.status === "running" && !updated.pendingInstruction
-      && updated.sessionID === saved.sessionID && activeRun(updated)?.id === saved.runID
-      && updated.autonomy?.since === since && updated.autonomy.turns === doc.autonomy.turns
-      && (updated.autonomy.phase === "working" || updated.autonomy.phase === "children")) {
-      return updated
-    }
-    if (doc.autonomy && (owner ? sameDeliveryOwner(updated, owner) : this.sameCoordinator(doc, updated))) {
-      const state = classifyOpeningOwner(doc, updated, owner)
-      if (state === "paused") clearLiveBackground(this.store.projectToken, doc)
-      if (state !== "invalid") return "held" as const
-    }
   }
 
   /** A native control read can await the launch itself. Recheck the pass

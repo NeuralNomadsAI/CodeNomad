@@ -14,7 +14,7 @@ import {
   openingReadKey, openingReads, releaseOpeningRead,
   type OpeningIdle, type OpeningRead,
 } from "./runtime-locks"
-import { type MissionDocV3 } from "./schema"
+import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
 import { type MissionSessionBridge } from "./session-bridge"
 import { openingDispatches, type MissionStoreV3 } from "./store"
 
@@ -249,14 +249,29 @@ export class MissionOpeningTracker {
         }
         return
       }
-      read.proof = proof
       // The exact message can disappear before the idle's session check or
       // wait write finishes. Neither operation determines delivery.
       if (doc.autonomy) {
+        if (!read.restoring || attested) {
+          const current = await this.store.get(doc.id).catch(() => "unavailable" as const)
+          if (current === undefined) {
+            this.releaseOpening({ ...doc, status: "stopped", pendingInstruction: undefined }, true)
+            read.proof = undefined
+            return
+          }
+          if (current !== "unavailable" && isTerminalMissionStatus(current.status)) {
+            this.releaseOpening(current)
+            read.proof = undefined
+            return
+          }
+        }
+        read.proof = proof
         if (read.restoring) {
           this.recognizeOpening(saved.messageID, proof.created, ack?.at)
           if (attested) this.rememberOpening(doc, undefined, proof.created, undefined, attested)
         } else this.rememberOpening(doc, undefined, proof.created, undefined, attested)
+      } else {
+        read.proof = proof
       }
       if (read.unproved) {
         const at = openingDispatches.get(saved.messageID)?.at
@@ -275,7 +290,9 @@ export class MissionOpeningTracker {
     finally {
       read.result = undefined
       const retain = !read.confirmed && read.proof
-        ? (idle: OpeningIdle) => this.rememberOpening(doc, undefined, read.proof!.created, idle, attested)
+        ? (idle: OpeningIdle) => {
+            if (!doc.autonomy || this.openingAck(doc)) this.rememberOpening(doc, undefined, read.proof!.created, idle, attested)
+          }
         : undefined
       releaseOpeningRead(key, read, this.signal?.aborted, retain)
     }

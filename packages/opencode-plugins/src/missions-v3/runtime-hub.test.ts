@@ -1,14 +1,16 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
-import { Effect, type Schema } from "effect"
+import { DateTime, Effect, type Schema } from "effect"
+import { MissionAutonomy } from "./autonomy"
 import { openingAcknowledgements, readOpeningAck, writeOpeningAck } from "./opening-ack"
 import { movingCalendar, withRegistrationMove } from "./registration-batches"
+import { MissionNativeBridge } from "./runtime-helpers"
 import { hubSlot, hubSlotKey, type MissionHubSlot } from "./runtime-hub"
 import { idleReads, lifecycleBusy, withMissionLifecycleLock, withScheduleActivity } from "./runtime-locks"
 import { MISSION_V3_VERSION, projectTokenFor, type MissionDocV3 } from "./schema"
 import { MissionSessionBridge } from "./session-bridge"
-import { MissionStoreV3, type MissionStorageAdapter } from "./store"
-import { createMockPluginHarness } from "./test-harness"
+import { MissionStoreV3, openingDispatches, type MissionStorageAdapter } from "./store"
+import { createMockPluginHarness, harnessStore } from "./test-harness"
 
 const CANONICAL_LEGACY_SYMBOLS: Record<MissionHubSlot, string> = {
   "autonomy.deliveries": "codenomad.missions.continuation-receipts.v1",
@@ -107,8 +109,9 @@ it("isolates shared hub locks, cadences, moves, and opening acks across distinct
 
   let releaseLockA!: () => void
   const heldA = new Promise<void>(resolve => { releaseLockA = resolve })
+  let lockDoneA!: Promise<void>
   const enteredA = new Promise<void>(resolve => {
-    void withMissionLifecycleLock(tokenA, docA.id, async () => {
+    lockDoneA = withMissionLifecycleLock(tokenA, docA.id, async () => {
       resolve()
       await heldA
     })
@@ -151,6 +154,7 @@ it("isolates shared hub locks, cadences, moves, and opening acks across distinct
     openingAcknowledgements.delete(ackKeyA)
     openingAcknowledgements.delete(ackKeyB)
     releaseLockA()
+    await lockDoneA
   }
 })
 
@@ -254,3 +258,212 @@ it("guards idleReads cleanup in MissionSessionBridge.idleActivity so a supersede
   }
 })
 
+it("does not reinsert openingAcknowledgements when delete completes during in-flight restoreInstruction, confirmInstruction, or openingMessage", async () => {
+  // 1. writeOpeningAck refuses terminal documents directly.
+  const termToken = projectTokenFor("proj_term", "/tmp/proj-term")
+  const stoppedDoc = sampleMission("proj_term", "/tmp/proj-term", { id: "msn_term", status: "stopped" })
+  writeOpeningAck(termToken, stoppedDoc, { at: 1000, created: 1001 })
+  assert.equal(openingAcknowledgements.has(`${termToken}:${stoppedDoc.id}`), false)
+
+  // 2. delete completes while confirmInstruction is paused before store.confirmOpening.
+  let time = 10_000
+  const now = () => ++time
+  const hConfirm = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  const msgConfirm = "msg_confirm_delete_race"
+  try {
+    const created = await hConfirm.callRpc("create", { title: "ConfirmRace", objective: "Delete during confirm" }) as MissionDocV3
+    const token = projectTokenFor(created.projectID, created.projectCanonical)
+    const hubKey = `${token}:${created.id}`
+    const runID = created.runs[0]!.id
+    const pendingInstruction = { sessionID: created.sessionID!, runID, messageID: msgConfirm, text: "Go" }
+    const storedKey = `missions-v3/${token}/${created.id}`
+    const stored = hConfirm.storageData.get(storedKey) as unknown as MissionDocV3
+    const withPending: MissionDocV3 = { ...stored, pendingInstruction }
+    hConfirm.storageData.set(storedKey, withPending as unknown as Schema.Json)
+
+    Object.assign(hConfirm.ctx.session, {
+      context: () => Effect.succeed([{ type: "user", id: msgConfirm, time: { created: DateTime.makeUnsafe(now()) } }]),
+    })
+    const store = harnessStore(hConfirm, withPending)
+    const origConfirm = store.confirmOpening.bind(store)
+    let enteredConfirm!: () => void
+    const confirmStarted = new Promise<void>(resolve => { enteredConfirm = resolve })
+    let releaseConfirm!: () => void
+    const confirmGate = new Promise<void>(resolve => { releaseConfirm = resolve })
+    store.confirmOpening = async (id, confirm, interrupted) => {
+      enteredConfirm()
+      await confirmGate
+      return origConfirm(id, confirm, interrupted)
+    }
+
+    const native = new MissionNativeBridge(hConfirm.ctx, store, now)
+    const restorePromise = native.restoreInstruction(withPending, undefined, () => {}, async () => {}, "confirm", "retry")
+    await confirmStarted
+
+    await hConfirm.callRpc("delete", { missionID: created.id })
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+
+    releaseConfirm()
+    const result = await restorePromise
+    assert.equal(result, undefined)
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+  } finally {
+    openingDispatches.delete(msgConfirm)
+    await hConfirm.dispose()
+  }
+
+  // 3. delete completes while restoreInstruction is awaiting goal admission and exits on the unavailable path.
+  let enteredGoal!: () => void
+  const goalStarted = new Promise<void>(resolve => { enteredGoal = resolve })
+  let releaseGoal!: () => void
+  const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+  let armGoalGate = false
+  let gatedGoal = false
+  let failGoal = false
+  const hUnavail = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now,
+    beforeGoalRead: async () => {
+      if (!armGoalGate || gatedGoal) return
+      gatedGoal = true
+      enteredGoal()
+      await goalGate
+    },
+    failGoalRead: () => failGoal,
+  })
+  const msgUnavail = "msg_unavail_delete_race"
+  try {
+    const created = await hUnavail.callRpc("create", { title: "UnavailRace", objective: "Delete during unavailable path" }) as MissionDocV3
+    const token = projectTokenFor(created.projectID, created.projectCanonical)
+    const hubKey = `${token}:${created.id}`
+    const runID = created.runs[0]!.id
+    const pendingInstruction = { sessionID: created.sessionID!, runID, messageID: msgUnavail, text: "Go" }
+    const storedKey = `missions-v3/${token}/${created.id}`
+    const stored = hUnavail.storageData.get(storedKey) as unknown as MissionDocV3
+    const withPending: MissionDocV3 = { ...stored, pendingInstruction }
+    hUnavail.storageData.set(storedKey, withPending as unknown as Schema.Json)
+    writeOpeningAck(token, withPending, { at: 10_000, created: 10_001 })
+
+    armGoalGate = true
+    const native = new MissionNativeBridge(hUnavail.ctx, harnessStore(hUnavail, withPending), now)
+    const restorePromise = native.restoreInstruction(withPending, undefined, () => {}, async () => {}, "confirm", "retry")
+    await goalStarted
+
+    await hUnavail.callRpc("delete", { missionID: created.id })
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+
+    failGoal = true
+    releaseGoal()
+    await restorePromise
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+  } finally {
+    releaseGoal()
+    openingDispatches.delete(msgUnavail)
+    await hUnavail.dispose()
+  }
+
+  // 4. delete completes while openingMessage is awaiting ctx.session.context.
+  const hContext = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  const msgContext = "msg_context_delete_race"
+  let releaseContext!: () => void
+  const contextGate = new Promise<void>(resolve => { releaseContext = resolve })
+  try {
+    const created = await hContext.callRpc("create", { title: "ContextRace", objective: "Delete during session.context" }) as MissionDocV3
+    const token = projectTokenFor(created.projectID, created.projectCanonical)
+    const hubKey = `${token}:${created.id}`
+    const runID = created.runs[0]!.id
+    const pendingInstruction = { sessionID: created.sessionID!, runID, messageID: msgContext, text: "Go" }
+    const storedKey = `missions-v3/${token}/${created.id}`
+    const stored = hContext.storageData.get(storedKey) as unknown as MissionDocV3
+    const withPending: MissionDocV3 = { ...stored, pendingInstruction }
+    hContext.storageData.set(storedKey, withPending as unknown as Schema.Json)
+
+    let enteredContext!: () => void
+    const contextStarted = new Promise<void>(resolve => { enteredContext = resolve })
+    Object.assign(hContext.ctx.session, {
+      context: () => Effect.promise(async () => {
+        enteredContext()
+        await contextGate
+        return [{ type: "user", id: msgContext, time: { created: DateTime.makeUnsafe(10_500) } }]
+      }),
+    })
+
+    const native = new MissionNativeBridge(hContext.ctx, harnessStore(hContext, withPending), now)
+    const acceptsPromise = native.acceptsOpeningSignal(withPending, 10_505)
+    await contextStarted
+
+    await hContext.callRpc("delete", { missionID: created.id })
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+
+    releaseContext()
+    await acceptsPromise
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+  } finally {
+    releaseContext()
+    openingDispatches.delete(msgContext)
+    await hContext.dispose()
+  }
+})
+
+it("guards owners.delete in MissionAutonomy.track and forget when another Mission reuses the sessionID", async () => {
+  let time = 1500
+  const now = () => ++time
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  try {
+    const docB = await h.callRpc("create", { title: "OwnerB", objective: "Retain session ownership" }) as MissionDocV3
+    const sharedSessionID = docB.sessionID!
+    const store = harnessStore(h, docB)
+    const docA: MissionDocV3 = {
+      ...docB,
+      id: "msn_owner_a",
+      rootID: "msn_owner_a",
+      runs: [{ id: "run_a", trigger: "manual", status: "running", startedAt: 1000 }],
+      autonomy: { ...docB.autonomy!, turns: 1 },
+    }
+    const storedB = await store.update(docB.id, undefined, cur => ({
+      ...cur,
+      pendingInstruction: undefined,
+      autonomy: { ...cur.autonomy!, turns: 1 },
+    }))
+
+    const native = new MissionNativeBridge(h.ctx, store, now)
+    const autonomy = new MissionAutonomy(
+      h.ctx,
+      store,
+      native,
+      now,
+      () => {},
+      { tree: async () => {}, budget: async () => {} },
+      async () => {},
+      () => {},
+    )
+
+    // Mission A tracks first, then Mission B takes over the same sessionID.
+    autonomy.track(docA)
+    autonomy.track(storedB)
+
+    // Stale stop and forget for Mission A must not clear Mission B's ownership of sharedSessionID.
+    autonomy.track({ ...docA, status: "stopped", revision: docA.revision + 1 })
+    const charge1 = autonomy.queueUsage(work => work(), sharedSessionID, now() + 100, 40, 0.04)
+    assert.ok(charge1)
+    await charge1
+    assert.equal((await store.get(storedB.id))?.autonomy?.tokens, 40)
+
+    autonomy.forget(docA)
+    const charge2 = autonomy.queueUsage(work => work(), sharedSessionID, now() + 200, 15, 0.02)
+    assert.ok(charge2)
+    await charge2
+    assert.equal((await store.get(storedB.id))?.autonomy?.tokens, 55)
+
+    // Stopping or forgetting Mission B (the current owner) clears ownership.
+    autonomy.track({ ...storedB, status: "stopped", revision: 10 })
+    assert.equal(autonomy.queueUsage(work => work(), sharedSessionID, now() + 300, 10, 0.01), undefined)
+
+    autonomy.track(storedB)
+    autonomy.forget(storedB)
+    assert.equal(autonomy.queueUsage(work => work(), sharedSessionID, now() + 400, 10, 0.01), undefined)
+  } finally {
+    await h.dispose()
+  }
+})
