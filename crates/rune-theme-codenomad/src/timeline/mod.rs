@@ -127,10 +127,6 @@ pub fn fits(width: f32) -> bool {
     width >= TIMELINE_MIN_WIDTH
 }
 
-pub fn transcript_lane(history: El) -> El {
-    transcript_lane_with_controls(history, None)
-}
-
 pub fn transcript_lane_with_controls(history: El, controls: Option<El>) -> El {
     rune::col()
         .grow(1.0)

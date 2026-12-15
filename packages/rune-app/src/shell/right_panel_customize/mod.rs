@@ -11,14 +11,16 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use model::{
-    CORE_STATUS_SECTION_IDS, RightPanelCustomization, SECTION_AUTOMATIONS,
-    SECTION_BACKGROUND_PROCESSES, SECTION_GOAL, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS,
-    SECTION_PROVIDER_USAGE, SECTION_TOKENS, tab_id,
-};
 #[cfg(test)]
-pub(crate) use persistence::set_for_test;
-pub(crate) use persistence::{current, mutate, reset};
+pub(crate) use model::RightPanelCustomization;
+pub(crate) use model::{
+    CORE_STATUS_SECTION_IDS, SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL,
+    SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
+    tab_id,
+};
+pub(crate) use persistence::{current, mutate};
+#[cfg(test)]
+pub(crate) use persistence::{reset, set_for_test};
 pub(crate) use state::CustomizationState;
 pub(super) use state::poll;
 pub(super) use view::popover_view;

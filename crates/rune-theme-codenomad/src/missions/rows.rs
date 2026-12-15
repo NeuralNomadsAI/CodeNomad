@@ -27,45 +27,12 @@ pub fn empty_state(title: &str, detail: Option<&str>) -> El {
     state.build()
 }
 
-/// Compact single-line Mission tree row matching `MissionRows` in `mission-picker.tsx`:
-/// chevron (or leaf spacer), semantic status flag, truncated title, and optional trailing action.
-/// Matches Solid's 37 px row height (36 px `.session-item-base` + 1 px bottom border) and carries
-/// localized state in accessible description rather than a duplicate status pill.
-#[allow(clippy::too_many_arguments)]
-pub fn mission_row<S: 'static>(
-    container_key: String,
-    select_key: String,
-    selected: bool,
-    chevron: Option<El>,
-    flag_glyph: &'static Icon,
-    title: &str,
-    description: &str,
-    help_text: Option<&str>,
-    status_tone: StatusTone,
-    eye_button: Option<El>,
-    on_select: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    mission_row_indented(
-        container_key,
-        select_key,
-        0,
-        None,
-        None,
-        selected,
-        chevron,
-        flag_glyph,
-        title,
-        description,
-        help_text,
-        status_tone,
-        eye_button,
-        on_select,
-    )
-}
-
-/// Indented variant of [`mission_row`] for recursive sub-Mission trees.
-/// Depth 0 matches `mission_row` pixel-for-pixel; deeper rows indent by `14px` per level,
-/// clamped at depth 6 so narrow panels stay readable.
+/// Compact single-line Mission tree row for recursive sub-Mission trees, matching `MissionRows` in
+/// `mission-picker.tsx`: chevron (or leaf spacer), semantic status flag, truncated title, and
+/// optional trailing action. Matches Solid's 37 px row height (36 px `.session-item-base` + 1 px
+/// bottom border) and carries localized state in accessible description rather than a duplicate
+/// status pill. Deeper rows indent by `14px` per level, clamped at depth 6 so narrow panels stay
+/// readable.
 #[allow(clippy::too_many_arguments)]
 pub fn mission_row_indented<S: 'static>(
     container_key: String,

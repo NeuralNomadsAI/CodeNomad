@@ -195,6 +195,7 @@ impl Files {
         }
         Ok(Some(bytes))
     }
+    #[cfg(test)]
     pub fn save(&self, bytes: &[u8]) -> Result<()> {
         self.save_file("state.json", MAX_BYTES, bytes)
     }

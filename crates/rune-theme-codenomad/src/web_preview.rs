@@ -667,25 +667,6 @@ pub fn sidecar_caption(text_value: &str) -> El {
         .wrap()
 }
 
-pub fn sidecar_picker_body(rows: impl IntoIterator<Item = El>, footer: Option<El>) -> El {
-    col()
-        .full_width()
-        .shrink()
-        .min_h(0.0)
-        .pad(Space::Md)
-        .separate(Space::Sm)
-        .child(
-            col()
-                .full_width()
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .children(rows)
-                .hover_scrollbar(),
-        )
-        .children(footer)
-}
-
 /// Extract the native Win32 parent `HWND` from a Rune window handle.
 #[cfg(target_os = "windows")]
 pub fn win32_hwnd(window: &rune::WindowHandle) -> Result<isize, String> {

@@ -603,6 +603,7 @@ pub(super) fn window(
     window_with_total_mode(s, key, parts, limit, None, false, render)
 }
 
+#[cfg(test)]
 pub(super) fn window_with_total(
     s: &State,
     key: String,

@@ -118,9 +118,7 @@ pub(crate) use panel_state::{
 };
 pub(crate) use polling::event_workspace_id;
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
-pub(crate) use strip::{
-    ProjectedTab, TabStripProjection, tab_is_temporary_workspace, tab_strip_projection,
-};
+pub(crate) use strip::{tab_is_temporary_workspace, tab_strip_projection};
 #[cfg(test)]
 pub(crate) use tabs::open_tab_for_workspace;
 

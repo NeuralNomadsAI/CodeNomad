@@ -402,29 +402,6 @@ pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx)
         .preserve_focus_on_press(true)
 }
 
-pub fn open_titlebar_menu<S: 'static>(
-    tx: &mut Tx,
-    anchor: &str,
-    look: crate::layout::PopupMenuLook,
-    items: impl IntoIterator<Item = (&'static str, &'static str, bool, bool)>,
-    pick: impl FnOnce(&mut S, Option<&str>, &mut Tx) + 'static,
-) {
-    #[cfg(target_os = "windows")]
-    tx.popup_menu(
-        rune::PopupMenu::new()
-            .style(look.into_style())
-            .items(items.into_iter().map(|(id, name, enabled, checked)| {
-                rune::PopupItem::new(id, name)
-                    .enabled(enabled)
-                    .checked(checked)
-            })),
-        anchor,
-        pick,
-    );
-    #[cfg(not(target_os = "windows"))]
-    let _ = (tx, anchor, look, items, pick);
-}
-
 pub fn frame() -> El {
     col().w_full().h_full().min_w(0.0).min_h(0.0)
 }
@@ -435,10 +412,6 @@ pub fn columns() -> El {
 
 pub fn conversation_column() -> El {
     col().grow(1.0).min_w(0.0).h_full().min_h(0.0)
-}
-
-pub fn empty_conversation(title: &str) -> El {
-    col().w_full().h_full().center().child(text(title))
 }
 
 /// Non-black progressive loading placeholder inside the conversation reading area:
@@ -607,19 +580,6 @@ pub fn header_two_row(
         )
 }
 
-pub fn older_button<S: 'static>(
-    label: &'static str,
-    busy: bool,
-    activate: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    crate::icon_button::IconButton::action(&icons::UP, label)
-        .profile(crate::icon_button::IconButtonProfile::Header { touch: false })
-        .disabled(busy)
-        .key("older")
-        .on_press_tx(activate)
-        .build()
-}
-
 fn control_size(touch: bool) -> f32 {
     tokens(layout::dark())
         .length(if touch {
@@ -690,15 +650,6 @@ pub fn service_row(leading: Option<El>, title: &str, trailing: impl IntoIterator
         line = line.child(lead);
     }
     line.child(text(title).truncate().min_w(0.0).grow(1.0).shrink())
-        .children(trailing)
-}
-
-pub fn service_header(trailing: impl IntoIterator<Item = El>) -> El {
-    row()
-        .full_width()
-        .center_y()
-        .separate(Space::Sm)
-        .child(spacer())
         .children(trailing)
 }
 
@@ -795,24 +746,5 @@ mod tests {
             tabs.iter()
                 .any(|tab| tab["t"] == "Files" && tab["se"] == false)
         );
-    }
-
-    #[test]
-    fn older_button_web_mirror_exposes_disabled_state() {
-        for busy in [false, true] {
-            let mut rt = rune::Runtime::new(
-                busy,
-                |busy, _| older_button("Older messages", *busy, |_: &mut bool, _| {}),
-                (180.0, 60.0),
-                rune::Env::new(false, 1.0),
-            );
-            rt.frame(0.0);
-            let items: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
-            let button = items
-                .iter()
-                .find(|item| item["k"] == "button" && item["t"] == "Older messages")
-                .unwrap_or_else(|| panic!("missing older button: {}", rt.a11y_json()));
-            assert_eq!(button.get("dis") == Some(&serde_json::json!(true)), busy);
-        }
     }
 }
