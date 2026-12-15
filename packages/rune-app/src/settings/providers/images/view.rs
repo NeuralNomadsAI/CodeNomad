@@ -61,7 +61,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let state = state_rc.borrow();
-    let expanded = state.expanded;
+    let expanded = state.poll.expanded;
     let busy = state.busy();
     let mut body = col().full_width().separate(Space::Sm);
 
@@ -71,7 +71,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
                 "settings.providers.empty.noInstance",
             )));
         } else {
-            if state.error {
+            if state.poll.error {
                 let refresh_rc = state_rc.clone();
                 body = body.child(rune_theme_codenomad::feedback::retry_row(
                     t("settings.images.error"),

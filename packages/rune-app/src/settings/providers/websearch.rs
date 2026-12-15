@@ -1,25 +1,14 @@
 use super::{
     Target,
+    polled_section::PolledSection,
     write_barrier::{self, Domain},
 };
-use crate::{backend::Backend, platform, strings::t};
-use codenomad_client::{
-    Receiver, Sender, bounded,
-    settings::websearch::{self, Scope, SearchIntegration, Selection, Snapshot},
-};
+use crate::{platform, strings::t};
+use codenomad_client::settings::websearch::{self, Scope, SearchIntegration, Selection, Snapshot};
 use rune::{TextEdit, Waker};
 
 mod view;
 pub(super) use view::{KeyField, view};
-
-type ScopeKey = (String, String, Option<String>);
-
-#[derive(Clone)]
-struct LiveTarget {
-    backend: Backend,
-    workspace: String,
-    wake: Waker,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WriteKind {
@@ -54,22 +43,9 @@ enum Picker {
 }
 
 pub(super) struct WebSearch {
-    observer: u64,
-    expanded: bool,
-    scope_id: Option<ScopeKey>,
-    authority: u64,
-    seen: Option<u64>,
-    seen_location: Option<u64>,
-    live: Option<LiveTarget>,
-    read_flight: Option<(Sender<()>, Receiver<Option<Snapshot>>)>,
+    poll: PolledSection<Option<Snapshot>>,
     owned_write: Option<OwnedWrite>,
-    write_active: bool,
-    seen_settled_id: Option<u64>,
-    trailing: bool,
-    keep_error: bool,
-    stale_after_write: bool,
     snapshot: Option<Snapshot>,
-    error: bool,
     selected_id: String,
     active_id: String,
     wipe_external_key: bool,
@@ -80,22 +56,9 @@ pub(super) struct WebSearch {
 impl Default for WebSearch {
     fn default() -> Self {
         Self {
-            observer: write_barrier::next_observer(),
-            expanded: false,
-            scope_id: None,
-            authority: 0,
-            seen: None,
-            seen_location: None,
-            live: None,
-            read_flight: None,
+            poll: PolledSection::new(Domain::WebSearch),
             owned_write: None,
-            write_active: false,
-            seen_settled_id: None,
-            trailing: false,
-            keep_error: false,
-            stale_after_write: false,
             snapshot: None,
-            error: false,
             selected_id: String::new(),
             active_id: String::new(),
             wipe_external_key: false,
@@ -107,31 +70,33 @@ impl Default for WebSearch {
 
 impl WebSearch {
     pub fn toggle(&mut self) {
-        self.expanded = !self.expanded;
         self.open_picker = None;
-        if !self.expanded {
-            self.reset_read_state(true);
-        }
-        if let Some(live) = &self.live {
-            (live.wake)();
-        }
+        let (snapshot, open_picker, owned_write, selected_id, active_id, wipe_external_key) = (
+            &mut self.snapshot,
+            &mut self.open_picker,
+            &mut self.owned_write,
+            &mut self.selected_id,
+            &mut self.active_id,
+            &mut self.wipe_external_key,
+        );
+        self.poll.toggle(|| {
+            *snapshot = None;
+            *open_picker = None;
+            *owned_write = None;
+            selected_id.clear();
+            active_id.clear();
+            *wipe_external_key = true;
+        });
     }
 
     pub fn suspend(&mut self) -> bool {
-        let changed = self.live.is_some()
-            || self.write_active
-            || self.seen_settled_id.is_some()
-            || self.scope_id.is_some()
-            || self.read_flight.is_some()
+        let changed = self.poll.has_active_state()
             || self.snapshot.is_some()
-            || self.error
             || self.open_picker.is_some()
             || !self.selected_id.is_empty()
             || !self.active_id.is_empty();
-        self.live = None;
-        self.write_active = false;
-        self.seen_settled_id = None;
-        self.reset_read_state(true);
+        self.poll.suspend();
+        self.reset_domain_state();
         changed
     }
 
@@ -139,24 +104,13 @@ impl WebSearch {
         std::mem::take(&mut self.wipe_external_key)
     }
 
-    fn reset_read_state(&mut self, wipe_form: bool) {
-        self.scope_id = None;
-        self.authority = 0;
-        self.seen = None;
-        self.seen_location = None;
-        self.read_flight = None;
-        self.trailing = false;
-        self.keep_error = false;
-        self.stale_after_write = false;
+    fn reset_domain_state(&mut self) {
         self.snapshot = None;
-        self.error = false;
         self.open_picker = None;
-        if wipe_form {
-            self.owned_write = None;
-            self.selected_id.clear();
-            self.active_id.clear();
-            self.wipe_external_key = true;
-        }
+        self.owned_write = None;
+        self.selected_id.clear();
+        self.active_id.clear();
+        self.wipe_external_key = true;
     }
 
     fn drain_owned_write(&mut self) -> bool {
@@ -180,197 +134,71 @@ impl WebSearch {
         !std::mem::take(&mut self.active_id).is_empty()
     }
 
-    fn same_scope(&self, target: &Target) -> bool {
-        self.scope_id
-            .as_ref()
-            .is_some_and(|(client, workspace, session)| {
-                client == &target.backend.client_id
-                    && workspace == &target.workspace
-                    && session == &target.session
-            })
-            && self.authority == target.provider_authority()
-    }
-
     #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn matches_scope(&self, target: &Target) -> bool {
-        self.expanded
-            && self.same_scope(target)
-            && self.seen_location == Some(target.location_epoch())
+        self.poll.matches_scope(target)
     }
 
     pub fn poll(&mut self, target: Option<&Target>, wake: Option<&Waker>) -> bool {
         let Some((target, wake)) = target.zip(wake).filter(|(target, _)| target.online()) else {
-            let changed = self.snapshot.is_some()
-                || self.read_flight.is_some()
-                || self.error
-                || self.write_active;
-            self.live = None;
-            self.write_active = false;
-            self.seen_settled_id = None;
-            self.reset_read_state(true);
+            let changed = self.poll.go_offline(self.snapshot.is_some());
+            self.reset_domain_state();
             return changed;
         };
 
-        let next_live = LiveTarget {
-            backend: target.backend.clone(),
-            workspace: target.workspace.clone(),
-            wake: wake.clone(),
-        };
         let mut changed = self.drain_owned_write();
-        let obs = write_barrier::observe(
-            Domain::WebSearch,
-            &target.backend.base,
-            &target.workspace,
-            self.observer,
-            self.expanded,
-            wake,
-        );
-
-        if !self.expanded {
-            let had_data = self.snapshot.is_some()
-                || self.read_flight.is_some()
-                || self.error
-                || self.write_active != obs.active;
-            self.live = Some(next_live);
-            self.write_active = obs.active;
-            self.seen_settled_id = None;
-            if had_data {
-                self.reset_read_state(true);
-                changed = true;
-            }
-            return changed;
+        let has_snapshot = self.snapshot.is_some();
+        let step = self
+            .poll
+            .step_online(target, wake, has_snapshot, has_snapshot);
+        changed |= step.changed;
+        if step.reset {
+            self.reset_domain_state();
         }
-
-        if !self.same_scope(target) {
-            self.reset_read_state(true);
-            self.scope_id = Some((
-                target.backend.client_id.clone(),
-                target.workspace.clone(),
-                target.session.clone(),
-            ));
-            self.authority = target.provider_authority();
-            self.seen_location = Some(target.location_epoch());
-            self.seen_settled_id = Some(obs.settled_id);
-            changed = true;
-        }
-        self.live = Some(next_live);
-
-        let target_location = target.location_epoch();
-        if self.seen_location != Some(target_location) {
-            self.seen_location = Some(target_location);
-            if self.snapshot.is_some() {
-                self.stale_after_write = true;
-            }
-            self.read_flight = None;
-            self.trailing = true;
+        if step.location_changed {
             self.open_picker = None;
             self.active_id.clear();
             self.wipe_external_key = true;
-            changed = true;
         }
-
-        if obs.active {
-            if !self.write_active {
-                self.write_active = true;
-                changed = true;
-            }
-            if self.read_flight.take().is_some() {
-                changed = true;
-            }
-            self.trailing = true;
-        } else {
-            let was_writing = std::mem::take(&mut self.write_active);
-            let newly_settled = obs.settled_id != 0
-                && self
-                    .seen_settled_id
-                    .is_some_and(|seen| seen != obs.settled_id);
-            if was_writing || newly_settled {
-                self.seen_settled_id = Some(obs.settled_id);
-                self.stale_after_write = true;
-                self.read_flight = None;
-                self.trailing = true;
-                changed = true;
-            }
-            if obs.unseen_error {
-                self.keep_error = true;
-                self.error = true;
-                changed = true;
-            }
-        }
-
-        let target_rev = target.revision();
-        if self.seen != Some(target_rev) {
-            self.seen = Some(target_rev);
-            self.trailing = true;
-        }
-
-        if let Some((_, rx)) = &self.read_flight {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.read_flight = None;
-                    if !self.trailing && !self.write_active {
-                        match result {
-                            Some(snapshot) => {
-                                #[cfg(mobile)]
-                                write_barrier::clear_unconfirmed(
-                                    Domain::WebSearch,
-                                    &target.backend.base,
-                                    &target.workspace,
-                                );
-                                let moved = self.snapshot.as_ref().is_some_and(|previous| {
-                                    !codenomad_client::same_server_path(
-                                        &previous.directory,
-                                        &snapshot.directory,
-                                    )
-                                });
-                                self.snapshot = Some(snapshot);
-                                if !self.active_id.is_empty()
-                                    && (moved || self.active_integration().is_none())
-                                {
-                                    self.active_id.clear();
-                                    self.wipe_external_key = true;
-                                }
-                                self.stale_after_write = false;
-                                self.error = self.keep_error;
-                            }
-                            None => self.error = true,
-                        }
-                        self.keep_error = false;
+        if let Some(result) = step.outcome {
+            let confirmed = match result {
+                Some(snapshot) => {
+                    #[cfg(mobile)]
+                    self.poll.clear_unconfirmed(target);
+                    let moved = self.snapshot.as_ref().is_some_and(|previous| {
+                        !codenomad_client::same_server_path(
+                            &previous.directory,
+                            &snapshot.directory,
+                        )
+                    });
+                    self.snapshot = Some(snapshot);
+                    if !self.active_id.is_empty() && (moved || self.active_integration().is_none())
+                    {
+                        self.active_id.clear();
+                        self.wipe_external_key = true;
                     }
-                    changed = true;
+                    true
                 }
-                Err(_) if rx.is_closed() => {
-                    self.read_flight = None;
-                    if !self.trailing && !self.write_active {
-                        self.error = true;
-                        self.keep_error = false;
-                    }
-                    changed = true;
-                }
-                Err(_) => {}
-            }
+                None => false,
+            };
+            self.poll.finish_read(confirmed);
         }
-
-        if self.trailing && self.read_flight.is_none() && !self.write_active {
-            self.trailing = false;
+        if step.needs_read {
             self.spawn_read(target, wake);
-            changed = true;
         }
         changed
     }
 
     fn busy(&self) -> bool {
-        self.read_flight.is_some() || self.write_active
+        self.poll.busy()
     }
 
     fn mutations_disabled(&self) -> bool {
-        self.write_active || self.stale_after_write
+        self.poll.mutations_disabled()
     }
 
     fn spawn_read(&mut self, target: &Target, wake: &Waker) {
-        let (cancel, cancelled) = bounded(1);
-        let (out, rx) = bounded(1);
-        self.read_flight = Some((cancel, rx));
+        let (cancelled, out) = self.poll.start_read();
         let (backend, workspace, session, wake) = (
             target.backend.clone(),
             target.workspace.clone(),
@@ -391,45 +219,20 @@ impl WebSearch {
     }
 
     fn request_refresh(&mut self) {
-        let Some(live) = &self.live else {
-            return;
-        };
-        if self.busy() {
-            return;
-        }
-        write_barrier::clear_unseen_error(Domain::WebSearch, &live.backend.base, &live.workspace);
-        self.keep_error = false;
-        self.error = false;
-        self.trailing = true;
-        (live.wake)();
+        self.poll.request_refresh();
     }
 
     fn start_write(&mut self, kind: WriteKind, op: WriteOp) {
         if self.mutations_disabled() {
             return;
         }
-        let Some(live) = self.live.clone() else {
-            return;
-        };
         let Some(directory) = self.snapshot.as_ref().map(|s| s.directory.clone()) else {
             return;
         };
-        let Some(guard) = write_barrier::try_begin(
-            Domain::WebSearch,
-            &live.backend.base,
-            &live.workspace,
-            self.observer,
-            live.wake.clone(),
-        ) else {
-            self.write_active = true;
+        let Some((live, guard)) = self.poll.try_begin_write() else {
             return;
         };
-        self.read_flight = None;
-        self.trailing = false;
-        self.keep_error = false;
-        self.error = false;
         self.open_picker = None;
-        self.write_active = true;
         self.owned_write = Some(OwnedWrite {
             base: live.backend.base.clone(),
             id: guard.id(),
@@ -539,7 +342,7 @@ impl WebSearch {
 
     #[cfg(test)]
     pub(super) fn is_expanded(&self) -> bool {
-        self.expanded
+        self.poll.expanded
     }
 
     #[cfg(test)]
@@ -549,6 +352,6 @@ impl WebSearch {
 
     #[cfg(test)]
     pub(super) fn is_idle(&self) -> bool {
-        !self.busy() && !self.trailing
+        self.poll.is_idle()
     }
 }

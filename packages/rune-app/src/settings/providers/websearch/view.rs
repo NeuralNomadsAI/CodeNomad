@@ -30,7 +30,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let state = state_rc.borrow();
-    let expanded = state.expanded;
+    let expanded = state.poll.expanded;
     let busy = state.busy();
     let locked = state.mutations_disabled();
     let connections_writable = state
@@ -45,7 +45,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
                 "settings.providers.empty.noInstance",
             )));
         } else {
-            if state.error {
+            if state.poll.error {
                 body = body.child(rune_theme_codenomad::feedback::inline_error(t(
                     "settings.websearch.error",
                 )));

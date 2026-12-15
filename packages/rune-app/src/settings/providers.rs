@@ -3,6 +3,7 @@ mod form;
 mod images;
 mod manager;
 mod modal;
+mod polled_section;
 #[cfg(test)]
 mod tests;
 mod visibility;
