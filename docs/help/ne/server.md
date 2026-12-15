@@ -43,7 +43,7 @@ HTTPS ले port **9898** लाई प्राथमिकता दिन्
 
 ## सार्वजनिक CLI सन्दर्भ {#cli-reference}
 
-डेस्कटप एप (`codenomad-rune`) सुरु गर्दै हुनुहुन्छ? `--new-window`, डेस्कटप प्रोफाइल र executable उदाहरणहरूका लागि [डेस्कटप सुरुवाती आर्गुमेन्टहरू](desktop.md#desktop-cli) हेर्नुहोस्। तलको तालिका स्वतन्त्र `codenomad-rs` सर्भर बाइनरीका लागि हो।
+डेस्कटप एप (`CodeNomad`) सुरु गर्दै हुनुहुन्छ? `--new-window`, डेस्कटप प्रोफाइल र executable उदाहरणहरूका लागि [डेस्कटप सुरुवाती आर्गुमेन्टहरू](desktop.md#desktop-cli) हेर्नुहोस्। तलको तालिका स्वतन्त्र `codenomad-rs` सर्भर बाइनरीका लागि हो।
 
 flag ले environment counterpart override गर्छन्। मान लिने flag ले `--flag <value>` वा `--flag=<value>` स्वीकार्छन्; switch ले मान लिँदैनन्। HTTPS/HTTP मानले case-insensitive `1`, `true`, `yes`, `y` र `on` लाई enabled मान्छन्; स्पष्टताका लागि `true`/`false` प्रयोग गर्नुहोस्।
 

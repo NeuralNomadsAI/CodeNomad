@@ -10,11 +10,11 @@
 
 | プラットフォーム | パッケージ | アーキテクチャ | プラットフォームの注意事項 |
 | --- | --- | --- | --- |
-| Windows | インストーラー（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | x64 | Windows 10 以降。埋め込みプレビューは WebView2 を使用します。 |
-| macOS | アーカイブ（`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon（`arm64`）、Intel（`x64`） | `CodeNomad Rune.app` を展開します。埋め込みプレビューは WKWebView を使用します（macOS 14 以降ではプロファイル単位のストア）。 |
-| Linux | AppImage（`CodeNomad-Rune-linux-<arch>-<version>.AppImage`） | x64、arm64 | Ubuntu 22.04（`x64`、glibc 2.35 以降）および Ubuntu 24.04（`arm64`、glibc 2.39 以降）でビルド。Vulkan/OpenGL ドライバーと、埋め込みプレビュー用の WebKitGTK 4.1 が必要です。 |
-| Android | 署名済み APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）以降。稼働中の CodeNomad ホストへ接続するリモートクライアントです（[モバイルアクセス](mobile.md#android-app)を参照）。 |
-| iPhone、iPad | 未署名アプリ(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 以降。Apple アカウントで署名するサイドロードツールでインストールします。リモートクライアントです([モバイルアクセス](mobile.md#ios-app)を参照)。 |
+| Windows | インストーラー（`CodeNomad-windows-x64-<version>-setup.exe`） | x64 | Windows 10 以降。埋め込みプレビューは WebView2 を使用します。 |
+| macOS | アーカイブ（`CodeNomad-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon（`arm64`）、Intel（`x64`） | `CodeNomad.app` を展開します。埋め込みプレビューは WKWebView を使用します（macOS 14 以降ではプロファイル単位のストア）。 |
+| Linux | AppImage（`CodeNomad-linux-<arch>-<version>.AppImage`） | x64、arm64 | Ubuntu 22.04（`x64`、glibc 2.35 以降）および Ubuntu 24.04（`arm64`、glibc 2.39 以降）でビルド。Vulkan/OpenGL ドライバーと、埋め込みプレビュー用の WebKitGTK 4.1 が必要です。 |
+| Android | 署名済み APK（`CodeNomad-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）以降。稼働中の CodeNomad ホストへ接続するリモートクライアントです（[モバイルアクセス](mobile.md#android-app)を参照）。 |
+| iPhone、iPad | 未署名アプリ(`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 以降。Apple アカウントで署名するサイドロードツールでインストールします。リモートクライアントです([モバイルアクセス](mobile.md#ios-app)を参照)。 |
 
 デスクトップリリースには、ネイティブデスクトップアプリ、ネイティブの `codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが同梱されているため、実行に Node.js や npm のインストールは不要です。Git は同梱されません。エージェントによるネイティブのブラウザー自動操作は Windows、macOS、Linux のデスクトップでサポートされています。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。Linux の埋め込みプレビューには X11 ウィンドウが必要です。ネイティブの Wayland ウィンドウには対応していません。[ブラウザープレビュー](browser-sidecars.md#signins-automation)を参照してください。
 
@@ -25,14 +25,14 @@
 ダウンロードした AppImage があるフォルダーで、実際のアーキテクチャ（`x64` または `arm64`）とバージョンに置き換えて実行します。
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 FUSE が利用できない場合は、AppImage の展開・実行モードを使用します。
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Linux のグラフィックスドライバーや FUSE による起動問題については、[Linux のグラフィックスと FUSE](troubleshooting.md#linux-graphics)を参照してください。
@@ -65,3 +65,7 @@ CodeNomad は、互換性のある `PATH` 上の実行ファイルを優先し�
 ホストに Git と OpenCode をインストールし、`codenomad-rs` と `public/` の WebAssembly UI バンドルを使う[サーバー起動手順](server.md)に従います。ホスト上では表示されたループバック HTTP URL、別の端末ではトンネルまたは直接 HTTPS のペアリングリンクを使います。利用中はバックエンドを稼働させます。
 
 ポート、バインド、TLS については、[直接アクセス](remote-access.md)を参照してください。受信ポートを開かずに端末をペアリングするには、[リモートコントロール](remote-control.md)を使用します。開発やパッケージ化のコマンドは、[ソースビルド](support.md#build-from-source)を参照してください。
+
+## CodeNomad 1.x からのアップグレード {#upgrade-v1}
+
+CodeNomad 2.0 はユーザーデータを削除せずに既存のタブと設定を引き継ぎ、ミッションを自動で v3 へ移行し、接続時に同梱の OpenCode プラグインを更新します。Windows では 2.0 インストーラーが既存の 1.x インストールとショートカットを置き換えます。ポータブル版 1.x のアーカイブがある場合は、2.0 の起動後に手動で削除してください。

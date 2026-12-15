@@ -7,10 +7,10 @@
 macOS 可能阻止处于隔离状态的应用首次启动，例如该构建未经过 Apple 公证。允许运行前请与官方发布核对归档。
 
 1. 检查下载来源和已安装应用路径。
-2. 如果应用安装在 `/Applications/CodeNomad Rune.app`，请移除其隔离属性：
+2. 如果应用安装在 `/Applications/CodeNomad.app`，请移除其隔离属性：
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. 再次启动。对于 **Not Opened** 消息，也可以在启动被阻止后，在 **System Settings → Privacy & Security** 中为 CodeNomad 选择 **Open Anyway**，并用管理员密码确认。
@@ -22,13 +22,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 如果 AppImage 因 FUSE 不可用而无法挂载，请使用解压运行模式（在 ARM64 主机上替换为 `arm64`）；参阅 [Linux 安装](install.md#linux-install)：
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 若 Linux 窗口无法打开或显示空白，请检查显卡驱动。Debian 或 Ubuntu 上可按需安装 Vulkan 加载器和 Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`）。若要排查 GPU 启动问题，可用 Rune 的 CPU 优先设置启动：
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 符合条件的不透明窗口会使用 CPU 渲染，直到某帧需要 GPU 专属功能。透明窗口仍可能使用 GPU。若本地 `codenomad-rs` 无法启动，请在终端运行 AppImage，查看错误并检查系统架构及 glibc 版本。

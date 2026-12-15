@@ -43,7 +43,7 @@ Dinleme, sertifikalar ve başka bir cihazı eşleştirme için [Doğrudan uzakta
 
 ## Genel CLI referansı {#cli-reference}
 
-Masaüstü uygulamasını (`codenomad-rune`) mı başlatıyorsunuz? `--new-window`, masaüstü profilleri ve çalıştırılabilir dosya örnekleri için [Masaüstü başlatma argümanlarına](desktop.md#desktop-cli) bakın. Bu tablo bağımsız `codenomad-rs` sunucu ikili dosyasını kapsar.
+Masaüstü uygulamasını (`CodeNomad`) mı başlatıyorsunuz? `--new-window`, masaüstü profilleri ve çalıştırılabilir dosya örnekleri için [Masaüstü başlatma argümanlarına](desktop.md#desktop-cli) bakın. Bu tablo bağımsız `codenomad-rs` sunucu ikili dosyasını kapsar.
 
 Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan bayraklar `--flag <value>` veya `--flag=<value>` kabul eder; anahtarlar değer almaz. HTTPS/HTTP değerleri büyük/küçük harfe duyarsız olarak `1`, `true`, `yes`, `y` ve `on` değerlerini etkin sayar; açıklık için açıkça `true`/`false` kullanın.
 

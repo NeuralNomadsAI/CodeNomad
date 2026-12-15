@@ -21,7 +21,7 @@ Uygulama menüleri, bir pencere yüklendikten sonra CodeNomad'ın arayüz dilini
 
 ## Masaüstü başlatma argümanları {#desktop-cli}
 
-Bu argümanları masaüstü çalıştırılabilir dosyasından (`codenomad-rune`) sonra, terminalde ya da Windows kısayolunun **Hedef** alanında kullanın. Örnek dosya yollarını kendi dosya yollarınızla değiştirin.
+Bu argümanları masaüstü çalıştırılabilir dosyasından (`CodeNomad`) sonra, terminalde ya da Windows kısayolunun **Hedef** alanında kullanın. Örnek dosya yollarını kendi dosya yollarınızla değiştirin.
 
 | Argüman | Etki |
 | --- | --- |
@@ -31,10 +31,10 @@ Bu argümanları masaüstü çalıştırılabilir dosyasından (`codenomad-rune`
 **PowerShell** içinde:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-Windows kısayolunun **Hedef** alanına `"C:\path\to\codenomad-rune.exe" --new-window` yazın (`&` PowerShell'e aittir). Linux'ta AppImage çalıştırılabilir dosyasını kullanın; örneğin `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
+Windows kısayolunun **Hedef** alanına `"C:\path\to\CodeNomad.exe" --new-window` yazın (`&` PowerShell'e aittir). Linux'ta AppImage çalıştırılabilir dosyasını kullanın; örneğin `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
 Başka bir CodeNomad sunucusuna bağlanmak veya yerel ve uzak projeleri sekmelerde açmak için boş bir sekmede **Gözat** öğesini ya da **Ayarlar → Sunucular** bölümünü kullanın; bkz. [kayıtlı sunucular](remote-access.md#saved-servers) ve [uzak proje sekmeleri](remote-access.md#remote-project-tabs).
 

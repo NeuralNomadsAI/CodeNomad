@@ -10,11 +10,11 @@
 
 | Платформа | Пакет | Архитектуры | Примечания по платформе |
 | --- | --- | --- | --- |
-| Windows | Установщик (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 или новее; встроенные предпросмотры используют WebView2. |
-| macOS | Архив (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Распаковывает `CodeNomad Rune.app`; встроенные предпросмотры используют WKWebView (раздельные хранилища профилей в macOS 14+). |
-| Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Собрано на Ubuntu 22.04 (`x64`, glibc 2.35+) и Ubuntu 24.04 (`arm64`, glibc 2.39+); требуются драйверы Vulkan/OpenGL и WebKitGTK 4.1 для встроенных предпросмотров. |
-| Android | Подписанный APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) или новее; удалённый клиент, подключающийся к работающему хосту CodeNomad (см. [Мобильный доступ](mobile.md#android-app)). |
-| iPhone, iPad | Неподписанное приложение (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 или новее; устанавливается инструментом, который подписывает его вашей учётной записью Apple; удалённый клиент (см. [Мобильный доступ](mobile.md#ios-app)). |
+| Windows | Установщик (`CodeNomad-windows-x64-<version>-setup.exe`) | x64 | Windows 10 или новее; встроенные предпросмотры используют WebView2. |
+| macOS | Архив (`CodeNomad-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Распаковывает `CodeNomad.app`; встроенные предпросмотры используют WKWebView (раздельные хранилища профилей в macOS 14+). |
+| Linux | AppImage (`CodeNomad-linux-<arch>-<version>.AppImage`) | x64, arm64 | Собрано на Ubuntu 22.04 (`x64`, glibc 2.35+) и Ubuntu 24.04 (`arm64`, glibc 2.39+); требуются драйверы Vulkan/OpenGL и WebKitGTK 4.1 для встроенных предпросмотров. |
+| Android | Подписанный APK (`CodeNomad-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) или новее; удалённый клиент, подключающийся к работающему хосту CodeNomad (см. [Мобильный доступ](mobile.md#android-app)). |
+| iPhone, iPad | Неподписанное приложение (`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 или новее; устанавливается инструментом, который подписывает его вашей учётной записью Apple; удалённый клиент (см. [Мобильный доступ](mobile.md#ios-app)). |
 
 Настольные релизы включают нативное настольное приложение, нативную серверную часть `codenomad-rs` и WebAssembly-сборку для браузера, поэтому установка Node.js или npm для их запуска не требуется. Git не входит в комплект. Нативная автоматизация браузера агентами поддерживается в настольных версиях для Windows, macOS и Linux; macOS и Linux используют предпросмотр WebKit с ограничениями плотности пикселей и ввода, зависящими от движка. В Linux для встроенных предпросмотров нужно окно X11; нативные окна Wayland не поддерживаются. См. [предпросмотр браузера](browser-sidecars.md#signins-automation).
 
@@ -25,14 +25,14 @@
 В папке с загруженным AppImage подставьте его фактическую архитектуру (`x64` или `arm64`) и версию:
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 Если FUSE недоступен, используйте режим распаковки и запуска AppImage:
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 При проблемах с графическими драйверами Linux или запуском FUSE см. [Графика Linux и FUSE](troubleshooting.md#linux-graphics).
@@ -65,3 +65,7 @@ CodeNomad предпочитает совместимые исполняемые
 Установите Git и OpenCode на хосте и следуйте [инструкции запуска сервера](server.md) для `codenomad-rs` и пакета интерфейса WebAssembly в `public/`. На хосте используйте указанный адрес HTTP на loopback, на другом устройстве — ссылку сопряжения через туннель или прямой HTTPS. Оставляйте сервер запущенным во время работы.
 
 Порты, привязки и TLS описаны в разделе [прямого доступа](remote-access.md). Для сопряжения устройства без открытия входящих портов используйте [удалённое управление](remote-control.md). Команды разработки и упаковки см. в разделе [сборки из исходников](support.md#build-from-source).
+
+## Обновление с CodeNomad 1.x {#upgrade-v1}
+
+CodeNomad 2.0 переносит существующие вкладки и настройки без удаления пользовательских данных, автоматически мигрирует Миссии в формат v3 и обновляет встроенные плагины OpenCode при подключении. В Windows установщик 2.0 аккуратно заменяет прежнюю установку 1.x и её ярлыки; при наличии портативного архива 1.x удалите его вручную после запуска 2.0.

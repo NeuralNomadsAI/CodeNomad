@@ -43,7 +43,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 
 ## 公共 CLI 参考 {#cli-reference}
 
-需要启动桌面应用（`codenomad-rune`）？请参阅[桌面应用启动参数](desktop.md#desktop-cli)，了解 `--new-window`、桌面配置文件和可执行文件示例。下表适用于独立的 `codenomad-rs` 服务器二进制文件。
+需要启动桌面应用（`CodeNomad`）？请参阅[桌面应用启动参数](desktop.md#desktop-cli)，了解 `--new-window`、桌面配置文件和可执行文件示例。下表适用于独立的 `codenomad-rs` 服务器二进制文件。
 
 标志覆盖对应环境变量。带值标志接受 `--flag <value>` 或 `--flag=<value>`；开关不带值。HTTPS/HTTP 值不区分大小写，将 `1`、`true`、`yes`、`y` 和 `on` 识别为启用；为清晰起见请显式使用 `true`/`false`。
 

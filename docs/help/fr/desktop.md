@@ -21,7 +21,7 @@ Les menus de l’application utilisent la langue de l’interface de CodeNomad d
 
 ## Arguments de lancement de l’application {#desktop-cli}
 
-Placez ces arguments après l’exécutable de bureau (`codenomad-rune`), dans un terminal ou dans le champ **Cible** d’un raccourci Windows. Remplacez les chemins d’exemple par celui de votre exécutable.
+Placez ces arguments après l’exécutable de bureau (`CodeNomad`), dans un terminal ou dans le champ **Cible** d’un raccourci Windows. Remplacez les chemins d’exemple par celui de votre exécutable.
 
 | Argument | Effet |
 | --- | --- |
@@ -31,10 +31,10 @@ Placez ces arguments après l’exécutable de bureau (`codenomad-rune`), dans u
 Dans **PowerShell** :
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-Dans la **Cible** du raccourci Windows, placez `"C:\path\to\codenomad-rune.exe" --new-window` (le `&` appartient à PowerShell). Sous Linux, utilisez l’exécutable AppImage, par exemple `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
+Dans la **Cible** du raccourci Windows, placez `"C:\path\to\CodeNomad.exe" --new-window` (le `&` appartient à PowerShell). Sous Linux, utilisez l’exécutable AppImage, par exemple `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
 Pour vous connecter à un autre serveur CodeNomad ou ouvrir des projets locaux et distants dans des onglets, utilisez **Parcourir** dans un onglet vide ou **Paramètres → Serveurs** ; voir [serveurs enregistrés](remote-access.md#saved-servers) et [onglets de projet distants](remote-access.md#remote-project-tabs).
 

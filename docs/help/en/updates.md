@@ -19,7 +19,7 @@ Stable selects the latest final release carrying `latest-rune.json` and refuses 
 
 | Installation | In-app update behavior |
 | --- | --- |
-| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Verifies the installer signature and checks SHA-256 when provided, then runs the staged setup to replace and relaunch the app. |
+| Windows x64 (`CodeNomad-windows-x64-<version>-setup.exe`) | Verifies the installer signature and checks SHA-256 when provided, then runs the staged setup to replace and relaunch the app. |
 | macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
 | Linux x64 / arm64 AppImage | Requires an embedded updater key and `$APPIMAGE` pointing to a regular file in a writable parent directory. Both the file and its parent must be non-symlinks. The updater downloads and verifies the signed `.AppImage`, replaces it atomically, and relaunches. |
 | Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
@@ -44,6 +44,6 @@ For a supported standalone installation, `codenomad-rs --upgrade` can replace th
 
 CodeNomad updates, OpenCode CLI updates, shared service restarts and native configuration reloads are separate operations. Configuration reloads affect loaded Locations and requests.
 
-Desktop builds bundle `codenomad-rune`, the native `codenomad-rs` backend, and the WebAssembly UI bundle; no bundled Node.js or npm runtime is shipped or required. System tools, the platform WebView (WebView2, WKWebView or WebKitGTK) and the OpenCode service are managed independently.
+Desktop builds bundle `CodeNomad`, the native `codenomad-rs` backend, and the WebAssembly UI bundle; no bundled Node.js or npm runtime is shipped or required. System tools, the platform WebView (WebView2, WKWebView or WebKitGTK) and the OpenCode service are managed independently.
 
 Use **Settings → OpenCode** for runtime selection, installation/update and explicit service controls. Check [OpenCode setup](opencode.md) before restarting or reloading, especially when other windows/users or Missions share the daemon. Never repeat an uncertain prompt or mutation simply because an update/reconnect finished.

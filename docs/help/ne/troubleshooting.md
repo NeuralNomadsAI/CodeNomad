@@ -7,10 +7,10 @@
 Apple को नोटराइजेसन नभएको जस्ता अवस्थामा macOS ले क्वारेन्टिनमा रहेको बिल्ड पहिलो पटक खोल्न रोक्न सक्छ। चलाउन दिनुअघि आधिकारिक रिलिजसँग आर्काइभ रुजु गर्नुहोस्।
 
 1. download स्रोत र installed app path जाँच्नुहोस्।
-2. यदि एप `/Applications/CodeNomad Rune.app` मा स्थापित छ भने, यसको quarantine attribute हटाउनुहोस्:
+2. यदि एप `/Applications/CodeNomad.app` मा स्थापित छ भने, यसको quarantine attribute हटाउनुहोस्:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. फेरि launch गर्नुहोस्। **Not Opened** सन्देशका लागि, रोकिएको launch पछि **System Settings → Privacy & Security** मा CodeNomad का लागि **Open Anyway** रोजेर administrator password ले पुष्टि गर्न पनि सकिन्छ।
@@ -22,13 +22,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 FUSE उपलब्ध नभएकाले AppImage mount हुन नसके extraction-and-run मोड प्रयोग गर्नुहोस् (ARM64 होस्टमा `arm64` राख्नुहोस्); [Linux स्थापना](install.md#linux-install) हेर्नुहोस्:
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Linux विन्डो नखुले वा खाली देखिए ग्राफिक्स ड्राइभर जाँच्नुहोस्। Debian वा Ubuntu मा उपयुक्त Vulkan लोडर र Mesa ड्राइभर (`libvulkan1`, `mesa-vulkan-drivers`) राख्नुहोस्। GPU सुरुवात जाँच्न Rune को CPU-प्राथमिक सेटिङबाट चलाउनुहोस्:
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 मिल्ने अपारदर्शी विन्डो GPU मात्र चाहिने फ्रेम नआएसम्म CPU मा रहन्छन्। पारदर्शी विन्डोले अझै GPU चलाउन सक्छन्। स्थानीय `codenomad-rs` सुरु नभए त्रुटि पढ्न र आर्किटेक्चर तथा glibc संस्करण मिलेको जाँच्न टर्मिनलबाट AppImage चलाउनुहोस्।

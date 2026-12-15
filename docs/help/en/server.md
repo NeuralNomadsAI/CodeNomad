@@ -43,7 +43,7 @@ For listener exposure, certificates and pairing on another device, use [Direct r
 
 ## Public CLI reference {#cli-reference}
 
-Launching the desktop app (`codenomad-rune`)? See [Desktop launch arguments](desktop.md#desktop-cli) for `--new-window`, desktop profiles and executable examples. This table covers the standalone `codenomad-rs` server binary.
+Launching the desktop app (`CodeNomad`)? See [Desktop launch arguments](desktop.md#desktop-cli) for `--new-window`, desktop profiles and executable examples. This table covers the standalone `codenomad-rs` server binary.
 
 Flags override their environment counterparts. Value-taking flags accept `--flag <value>` or `--flag=<value>`; switches do not take a value. HTTPS/HTTP values recognize `1`, `true`, `yes`, `y` and `on` as enabled, case-insensitively; use explicit `true`/`false` for clarity.
 

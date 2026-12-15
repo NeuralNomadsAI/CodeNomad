@@ -21,7 +21,7 @@ Anwendungsmenüs verwenden die Oberflächensprache von CodeNomad, sobald ein Fen
 
 ## Desktop-Startargumente {#desktop-cli}
 
-Geben Sie diese Argumente nach der Desktop-Programmdatei (`codenomad-rune`) an, im Terminal oder im Feld **Ziel** einer Windows-Verknüpfung. Ersetzen Sie die Beispielpfade durch Ihren Programmpfad.
+Geben Sie diese Argumente nach der Desktop-Programmdatei (`CodeNomad`) an, im Terminal oder im Feld **Ziel** einer Windows-Verknüpfung. Ersetzen Sie die Beispielpfade durch Ihren Programmpfad.
 
 | Argument | Wirkung |
 | --- | --- |
@@ -31,10 +31,10 @@ Geben Sie diese Argumente nach der Desktop-Programmdatei (`codenomad-rune`) an, 
 In **PowerShell**:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodeNomad Rune\codenomad-rune.exe" --new-window
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-Im **Ziel** der Windows-Verknüpfung steht `"C:\path\to\codenomad-rune.exe" --new-window` (`&` gehört zu PowerShell). Unter Linux verwenden Sie die AppImage-Datei, etwa `./CodeNomad-Rune-linux-x64-<version>.AppImage --new-window`.
+Im **Ziel** der Windows-Verknüpfung steht `"C:\path\to\CodeNomad.exe" --new-window` (`&` gehört zu PowerShell). Unter Linux verwenden Sie die AppImage-Datei, etwa `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
 Um sich mit einem anderen CodeNomad-Server zu verbinden oder lokale und entfernte Projekte in Tabs zu öffnen, verwenden Sie **Durchsuchen** in einem leeren Tab oder **Einstellungen → Server**; siehe [gespeicherte Server](remote-access.md#saved-servers) und [Remote-Projekt-Tabs](remote-access.md#remote-project-tabs).
 

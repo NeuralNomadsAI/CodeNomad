@@ -7,10 +7,10 @@
 macOS は、Apple の公証がない場合など、隔離されたアプリの初回起動を制限することがあります。実行を許可する前に、公式リリースと照合してください。
 
 1. ダウンロード元と、インストール済みアプリのパスを確認します。
-2. `/Applications/CodeNomad Rune.app` にインストールされている場合は、隔離属性を削除します。
+2. `/Applications/CodeNomad.app` にインストールされている場合は、隔離属性を削除します。
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. 再度起動します。**Not Opened** のメッセージの場合は、起動がブロックされた後に **System Settings → Privacy & Security** で CodeNomad の **Open Anyway** を選び、管理者パスワードで確定する方法もあります。
@@ -22,13 +22,13 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad Rune.app"
 FUSE が利用できず AppImage をマウントできない場合は、展開・実行モードを使います（ARM64 ホストでは `arm64` に置き換えてください）。[Linux のインストール](install.md#linux-install)を参照してください。
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Linux でウィンドウが開かないか空白になる場合は、グラフィックスドライバーを確認します。Debian や Ubuntu では、必要に応じて Vulkan ローダーと Mesa ドライバー（`libvulkan1`、`mesa-vulkan-drivers`）を入れます。GPU の起動を調べるには、Rune の CPU 優先設定を指定して起動します。
 
 ```sh
-RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 対象となる不透明ウィンドウは、GPU 専用の機能が必要になるまで CPU で描画します。透明ウィンドウは GPU を使う場合があります。ローカルの `codenomad-rs` が起動しない場合は、端末で AppImage を起動してエラーを読み、アーキテクチャと glibc のバージョンを確認します。

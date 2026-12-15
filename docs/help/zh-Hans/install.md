@@ -10,11 +10,11 @@
 
 | 平台 | 软件包 | 架构 | 平台说明 |
 | --- | --- | --- | --- |
-| Windows | 安装程序（`CodeNomad-Rune-windows-x64-<version>-setup.exe`） | x64 | Windows 10 或更高版本；内嵌预览使用 WebView2。 |
-| macOS | 压缩包（`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon (`arm64`)、Intel (`x64`) | 解压得到 `CodeNomad Rune.app`；内嵌预览使用 WKWebView（macOS 14+ 支持按配置文件隔离存储）。 |
-| Linux | AppImage（`CodeNomad-Rune-linux-<arch>-<version>.AppImage`） | x64、arm64 | 在 Ubuntu 22.04（`x64`，glibc 2.35+）和 Ubuntu 24.04（`arm64`，glibc 2.39+）上构建；需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1 以支持内嵌预览。 |
-| Android | 签名 APK（`CodeNomad-Rune-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）或更高版本；连接到运行中的 CodeNomad 主机的远程客户端（参阅[移动访问](mobile.md#android-app)）。 |
-| iPhone、iPad | 未签名应用(`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 或更高版本;通过使用你的 Apple 帐户签名的侧载工具安装;远程客户端(参见[移动访问](mobile.md#ios-app))。 |
+| Windows | 安装程序（`CodeNomad-windows-x64-<version>-setup.exe`） | x64 | Windows 10 或更高版本；内嵌预览使用 WebView2。 |
+| macOS | 压缩包（`CodeNomad-macos-<arch>-<version>.app.tar.gz`） | Apple Silicon (`arm64`)、Intel (`x64`) | 解压得到 `CodeNomad.app`；内嵌预览使用 WKWebView（macOS 14+ 支持按配置文件隔离存储）。 |
+| Linux | AppImage（`CodeNomad-linux-<arch>-<version>.AppImage`） | x64、arm64 | 在 Ubuntu 22.04（`x64`，glibc 2.35+）和 Ubuntu 24.04（`arm64`，glibc 2.39+）上构建；需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1 以支持内嵌预览。 |
+| Android | 签名 APK（`CodeNomad-android-arm64-<version>.apk`） | arm64 | Android 8.0（API 26）或更高版本；连接到运行中的 CodeNomad 主机的远程客户端（参阅[移动访问](mobile.md#android-app)）。 |
+| iPhone、iPad | 未签名应用(`CodeNomad-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 或更高版本;通过使用你的 Apple 帐户签名的侧载工具安装;远程客户端(参见[移动访问](mobile.md#ios-app))。 |
 
 桌面发行版捆绑了原生桌面应用、原生 `codenomad-rs` 后端和 WebAssembly 浏览器包，因此运行它们无需安装 Node.js 或 npm。不附带 Git。Windows、macOS 和 Linux 桌面端均支持智能体原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎限制。在 Linux 上，嵌入式预览需要 X11 窗口；不支持原生 Wayland 窗口。参阅[浏览器预览](browser-sidecars.md#signins-automation)。
 
@@ -25,14 +25,14 @@
 在下载的 AppImage 所在文件夹中，替换为实际架构（`x64` 或 `arm64`）和版本号：
 
 ```sh
-chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
-./CodeNomad-Rune-linux-x64-<version>.AppImage
+chmod +x CodeNomad-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage
 ```
 
 如果 FUSE 不可用，请使用 AppImage 的解压运行模式：
 
 ```sh
-./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
 Linux 图形驱动或 FUSE 启动问题请参阅 [Linux 图形与 FUSE](troubleshooting.md#linux-graphics)。
@@ -65,3 +65,7 @@ CodeNomad 优先使用 `PATH` 中兼容的可执行文件，也支持显式选�
 在主机上安装 Git 和 OpenCode，然后按照[服务器启动流程](server.md)，使用 `codenomad-rs` 可执行文件及其 `public/` WebAssembly 界面包。在主机上使用打印的环回 HTTP 地址；在其他设备上使用隧道或直接 HTTPS 配对链接。使用时请保持后端运行。
 
 端口、绑定和 TLS 请参阅[直接访问](remote-access.md)。无需开放入站端口即可配对设备，请使用[远程控制](remote-control.md)。开发和打包命令请参阅[源码构建](support.md#build-from-source)。
+
+## 从 CodeNomad 1.x 升级 {#upgrade-v1}
+
+CodeNomad 2.0 会在不删除用户数据的前提下导入现有标签页与配置，自动将任务迁移至 v3，并在连接时更新内置 OpenCode 插件。在 Windows 上，2.0 安装程序会干净替换现有的 1.x 安装及快捷方式；如曾使用便携版 1.x 压缩包，请在 2.0 正常运行后手动删除。
