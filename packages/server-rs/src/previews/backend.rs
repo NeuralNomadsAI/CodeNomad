@@ -24,6 +24,8 @@ use crate::{Shared, auth::Principal};
 
 mod credentials;
 mod endpoints;
+#[cfg(test)]
+mod limits_tests;
 mod relay;
 #[cfg(test)]
 mod tests;

@@ -656,13 +656,19 @@ fn calendar_url(
     if directory.is_some_and(|dir| !directory_valid(dir)) {
         return Err("invalid Mission calendar directory".into());
     }
-    let mut url = Url::parse(&backend.base)?.join("api/workspaces/")?;
+    let mut url = Url::parse(&backend.base)?;
     {
         let mut segments = url
             .path_segments_mut()
             .map_err(|_| "invalid Mission backend URL")?;
         segments.pop_if_empty();
-        segments.extend([backend.workspace.as_str(), "missions", "calendars"]);
+        segments.extend([
+            "api",
+            "workspaces",
+            backend.workspace.as_str(),
+            "missions",
+            "calendars",
+        ]);
         if let Some(id) = calendar_id {
             segments.push(id);
         }
@@ -723,5 +729,7 @@ fn validate_calendar_list(views: &[CalendarView]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod pagination_tests;
 #[cfg(test)]
 mod tests;

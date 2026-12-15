@@ -167,31 +167,24 @@ fn apply_raw_record(
         }
     }
 }
-fn apply_stat_record(
-    map: &mut BTreeMap<String, Entry>,
-    p: &str,
-    old: Option<&str>,
-    (a, d, _): Counts,
-    staged: bool,
-    max_entries: usize,
-    truncated: &mut bool,
-) {
-    if let Some(e) = entry(map, p, max_entries, truncated) {
+fn apply_stat_record(map: &mut BTreeMap<String, Entry>, p: &str, old: Option<&str>, (a, d, _): Counts, staged: bool) {
+    if let Ok(path) = fs_util::git_relative(p)
+        && let Some(e) = map.get_mut(&path)
+        && if staged { e.staged_status.is_some() } else { e.unstaged_status.is_some() }
+    {
         if staged {
-            e.staged_additions = a;
-            e.staged_deletions = d;
+            (e.staged_additions, e.staged_deletions) = (a, d);
         } else {
-            e.unstaged_additions = a;
-            e.unstaged_deletions = d;
+            (e.unstaged_additions, e.unstaged_deletions) = (a, d);
         }
         if let Some(old) = old {
             e.original_path = fs_util::git_relative(old).ok();
         }
     }
 }
-fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
+fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool) {
     for (p, old, stat) in numstats(text) {
-        apply_stat_record(map, p, old, stat, staged, max_entries, truncated);
+        apply_stat_record(map, p, old, stat, staged);
     }
 }
 fn add_raw_only(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
@@ -210,9 +203,7 @@ fn add_raw_and_stats(
 ) {
     parse_raw_and_stats(text, |item| match item {
         RawOrStat::Raw(change) => apply_raw_record(map, change, staged, max_entries, truncated),
-        RawOrStat::Stat { path, old, counts } => {
-            apply_stat_record(map, path, old, counts, staged, max_entries, truncated);
-        }
+        RawOrStat::Stat { path, old, counts } => apply_stat_record(map, path, old, counts, staged),
     });
 }
 enum DiffSide {
@@ -231,7 +222,7 @@ impl DiffSide {
             Self::Combined(text) => add_raw_and_stats(map, &text.text, staged, max_entries, truncated),
             Self::RawAndStats { raw, stats, .. } => {
                 add_raw_only(map, raw, staged, max_entries, truncated);
-                add_stats(map, &stats.text, staged, max_entries, truncated);
+                add_stats(map, &stats.text, staged);
             }
         }
     }
@@ -1076,6 +1067,15 @@ mod tests {
         assert!(!truncated_ws);
         assert_eq!(map_ws["staged.rs"].unstaged_whitespace_only, Some(false));
         assert_eq!(map_ws["dirty.rs"].unstaged_whitespace_only, Some(true));
+
+        // Truncated `--raw` with longer `--numstat` must never emit status-less phantom rows or cross-side counts.
+        let raw_trunc = DiffSide::RawAndStats {
+            raw: ":100644 100644 a b M\0staged.rs\0".into(),
+            raw_truncated: true,
+            stats: pt("2\t1\tstaged.rs\x004\t0\tphantom.rs\x003\t2\tdirty.rs\0", false),
+        };
+        let (p, t) = assemble_status(&raw_trunc, &unstaged, &pt("", false), None, 16);
+        assert!(t && !p.contains_key("phantom.rs") && p["dirty.rs"].staged_status.is_none() && p["dirty.rs"].staged_additions == 0);
     }
 
     #[test]

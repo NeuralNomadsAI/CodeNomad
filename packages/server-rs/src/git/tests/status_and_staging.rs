@@ -530,9 +530,97 @@ async fn bounded_status_signals_entry_and_byte_truncation_without_failing() {
     let arr_bytes = rows_bytes.as_array().unwrap();
     assert!(!arr_bytes.is_empty(), "bounded byte prefix must still return complete entries");
     assert!(
-        arr_bytes.iter().all(|r| r["path"].as_str().is_some_and(|p| p == "base.txt" || p.ends_with(".txt"))),
-        "no truncated half-filenames may be emitted: {rows_bytes}"
+        arr_bytes.iter().all(|r| {
+            r["path"].as_str().is_some_and(|p| p == "base.txt" || p.ends_with(".txt"))
+                && (r["stagedStatus"].is_string() || r["unstagedStatus"].is_string())
+        }),
+        "no truncated half-filenames or status-less phantom rows may be emitted: {rows_bytes}"
     );
+}
+
+fn raw_git_with_stdin(dir: &Path, args: &[&str], stdin: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut cmd = StdCommand::new("git");
+    cmd.arg("-C").arg(dir).args(args);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    let mut child = cmd
+        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+/// Real product-limit coverage at `MAX_STATUS_ENTRIES` (8 192 complete vs 8 193 truncated),
+/// distinct from the reduced-limit test above (`max_entries = 3`, `max_bytes = 40`).
+#[tokio::test]
+async fn status_respects_real_8192_entry_cap_and_flags_8193_as_truncated() {
+    let _serial = test_git_serial().await;
+    let dir = crate::shared::test_dir("git-real-8192-limit");
+    let repo_dir = dir.join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    raw_git(&repo_dir, &["init", "-q"]);
+    raw_git(&repo_dir, &["config", "user.name", "test"]);
+    raw_git(&repo_dir, &["config", "user.email", "test@example.com"]);
+    std::fs::write(repo_dir.join("base.txt"), "v1\n").unwrap();
+    raw_git(&repo_dir, &["add", "base.txt"]);
+    raw_git(&repo_dir, &["commit", "-q", "-m", "initial"]);
+
+    let blob = String::from_utf8(raw_git_with_stdin(&repo_dir, &["hash-object", "-w", "--stdin"], b"")).unwrap();
+    let blob = blob.trim();
+    let mut index_entries = String::with_capacity(status_read::MAX_STATUS_ENTRIES * 64);
+    for i in 0..status_read::MAX_STATUS_ENTRIES {
+        use std::fmt::Write as _;
+        let _ = writeln!(index_entries, "100644 {blob}\tf{i:04}.txt");
+    }
+    raw_git_with_stdin(&repo_dir, &["update-index", "--index-info"], index_entries.as_bytes());
+    let (app, id_str, _guard) = build_git_fixture("real-8192", &repo_dir).await;
+
+    let read_status = || async {
+        let resp = status_read::status(
+            State(app.clone()),
+            Route((id_str.clone(), "root".into())),
+            axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), Status::OK);
+        let headers = resp.headers().clone();
+        let bytes = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024).await.unwrap();
+        (headers, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+
+    // 1. Exact product limit (8 192): complete, no truncation headers.
+    let (headers_exact, rows_exact) = read_status().await;
+    assert!(headers_exact.get(status_read::TRUNCATED_HEADER).is_none());
+    assert!(headers_exact.get(status_read::LIMIT_HEADER).is_none());
+    assert_eq!(rows_exact.as_array().unwrap().len(), status_read::MAX_STATUS_ENTRIES);
+
+    // 2. Limit + 1 (8 193): truncated, bounded at 8 192 with truncation headers.
+    let extra = format!("100644 {blob}\tf8192.txt\n");
+    raw_git_with_stdin(&repo_dir, &["update-index", "--index-info"], extra.as_bytes());
+    let (headers_over, rows_over) = read_status().await;
+    assert_eq!(headers_over.get(status_read::TRUNCATED_HEADER).and_then(|v| v.to_str().ok()), Some("1"));
+    assert_eq!(headers_over.get(status_read::LIMIT_HEADER).and_then(|v| v.to_str().ok()), Some("8192"));
+    let over = rows_over.as_array().unwrap();
+    assert_eq!(over.len(), status_read::MAX_STATUS_ENTRIES);
+    assert!(over.iter().all(|r| r["stagedStatus"].is_string() || r["unstagedStatus"].is_string()));
+
+    // 3. Removing the 8 193rd entry restores complete status with no truncation header.
+    raw_git(&repo_dir, &["update-index", "--force-remove", "f8192.txt"]);
+    let (headers_back, rows_back) = read_status().await;
+    assert!(headers_back.get(status_read::TRUNCATED_HEADER).is_none());
+    assert_eq!(rows_back.as_array().unwrap().len(), status_read::MAX_STATUS_ENTRIES);
 }
 
 #[tokio::test]

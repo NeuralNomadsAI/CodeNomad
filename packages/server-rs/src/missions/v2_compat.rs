@@ -1586,7 +1586,7 @@ async fn calendar_window(
         return Err(calendar_unavailable());
     }
     let (opened, page) = inventory::read(app, wid, "calendars", offset, mission).await?;
-    if offset > page.total || expected_order.is_some_and(|order| order != page.order) {
+    if (offset > 0 && offset >= page.total) || expected_order.is_some_and(|order| order != page.order) {
         return Err(calendar_unavailable());
     }
     let mut automation_ids: HashSet<String> = HashSet::new();

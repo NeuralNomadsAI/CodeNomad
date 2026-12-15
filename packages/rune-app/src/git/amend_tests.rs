@@ -546,3 +546,149 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
         });
     });
 }
+
+/// Real product-limit test (8 192 rows complete vs 8 192 rows with truncation headers representing
+/// 8 193+ repository entries) over both direct and saved-server relay bases, distinct from the
+/// reduced 1-row truncation test in `discard_amend_tests.rs`.
+#[test]
+fn git_ui_real_8192_limit_truncation_blocks_commit_amend_stage_and_discard_direct_and_saved() {
+    let mut payload = String::with_capacity(8192 * 96 + 2);
+    payload.push('[');
+    for i in 0..8192 {
+        if i != 0 {
+            payload.push(',');
+        }
+        use std::fmt::Write as _;
+        let _ = write!(
+            payload,
+            r#"{{"path":"f{i:04}.txt","stagedStatus":"added","stagedAdditions":1,"stagedDeletions":0}}"#
+        );
+    }
+    payload.push(']');
+    let body = payload.into_bytes();
+
+    crate::platform::block_on(async move {
+        let head = "a".repeat(40);
+        for saved_relay in [false, true] {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            if saved_relay {
+                backend.base = format!("{}api/backends/build/", backend.base);
+            }
+            let expected_path = if saved_relay {
+                "GET /api/backends/build/api/workspaces/owned/worktrees/root/git-status?hideWhitespace=1 "
+            } else {
+                "GET /api/workspaces/owned/worktrees/root/git-status?hideWhitespace=1 "
+            };
+            let (wake, ready) = codenomad_client::bounded(4);
+            let mut state = make_state(
+                backend,
+                std::sync::Arc::new(move || {
+                    let _ = wake.try_send(());
+                }),
+                Some(head.clone()),
+                vec![modified("seed.rs", true, false)],
+                vec![Commit {
+                    id: head.clone(),
+                    subject: "initial".into(),
+                    author: "Dev".into(),
+                    date: "2026-11-29T00:00:00Z".into(),
+                    refs: "HEAD -> main".into(),
+                }],
+            );
+            let ui = state.git.owner.as_mut().unwrap();
+            ui.changes.draft = TextEdit::new("release all 8192");
+
+            // 1. Real 8 192 complete inventory authorizes commit, amend, staging and discard.
+            ui.invalidate_index();
+            ui.demand();
+            let req = http.accept().await;
+            assert!(req.header.starts_with(expected_path), "{}", req.header);
+            req.send(
+                &format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                ),
+                &body,
+            )
+            .await;
+            wait(ready.recv()).await.unwrap();
+            assert!(ui.poll_results());
+            assert!(!ui.changes.truncated);
+            assert_eq!(ui.changes.section(Section::Staged).count(), 8192);
+            assert!(ui.can_change_index());
+            assert!(ui.can_commit());
+            assert!(ui.can_amend());
+
+            // Enable amend and open a discard confirmation before status becomes truncated.
+            ui.toggle_amend();
+            assert!(ui.changes.amend);
+            let first = Id {
+                section: Section::Staged,
+                path: "f0000.txt".into(),
+            };
+            ui.request_discard(&first, None);
+            assert!(ui.pending_discard_valid());
+
+            // 2. Truncated 8 192-row inventory (8 193+ repo entries) blocks every index/commit/amend/discard mutation.
+            ui.invalidate_index();
+            ui.demand();
+            let req = http.accept().await;
+            assert!(req.header.starts_with(expected_path), "{}", req.header);
+            req.send(
+                &format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     x-codenomad-git-status-truncated: 1\r\nx-codenomad-git-status-limit: 8192\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                ),
+                &body,
+            )
+            .await;
+            wait(ready.recv()).await.unwrap();
+            assert!(ui.poll_results());
+            assert!(ui.changes.truncated);
+            assert!(ui.pending_discard.is_none());
+            assert!(!ui.can_change_index());
+            assert!(!ui.can_commit());
+            assert!(!ui.can_amend());
+            assert!(!ui.pending_discard_valid());
+
+            // Attempt amend commit, global commit, re-enabling amend, unstage and discard: none may dispatch a mutation.
+            ui.commit(Some((&head, "main")));
+            assert_eq!(ui.requests.mutation, None);
+            ui.toggle_amend();
+            assert!(!ui.changes.amend);
+            ui.toggle_amend();
+            assert!(!ui.changes.amend);
+            ui.commit(None);
+            assert_eq!(ui.requests.mutation, None);
+            ui.move_paths(&first, None);
+            assert_eq!(ui.requests.mutation, None);
+            ui.request_discard(&first, None);
+            assert!(ui.pending_discard.is_none());
+            ui.confirm_discard();
+            assert_eq!(ui.requests.mutation, None);
+
+            // 3. Recovery to complete 8 192-row inventory restores safe commit & index actions.
+            ui.invalidate_index();
+            ui.demand();
+            let req = http.accept().await;
+            assert!(req.header.starts_with(expected_path), "{}", req.header);
+            req.send(
+                &format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                ),
+                &body,
+            )
+            .await;
+            wait(ready.recv()).await.unwrap();
+            assert!(ui.poll_results());
+            assert!(!ui.changes.truncated);
+            assert!(ui.can_change_index());
+            assert!(ui.can_commit());
+            assert!(ui.can_amend());
+        }
+    });
+}
