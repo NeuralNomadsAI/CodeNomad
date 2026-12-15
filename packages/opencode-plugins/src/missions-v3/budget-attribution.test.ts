@@ -133,14 +133,40 @@ describe("D06 pure budget attribution contract (state + fact -> decision -> effe
       runID: "run_1", sessionID: "ses_coord", revision: 1, tokens: 50, cost: 0.5, eventKeys: ["evt:2"],
     }), true)
 
-    // Stale async transition cannot roll back tokens, cost, keys, or budget exhaustion.
-    const staleProposed = makeAutonomy({ tokens: 10, cost: 0.1, phase: "working", turns: 2, tokenBudget: 50 })
+    // Stale async transition cannot roll back tokens, cost, keys, tokenBudget, or budget exhaustion.
+    const staleProposed = makeAutonomy({ tokens: 10, cost: 0.1, phase: "working", turns: 2, tokenBudget: undefined })
     const preserved = preserveAccounting(charged, staleProposed)
     assert.equal(preserved.tokens, 50)
     assert.equal(preserved.cost, 0.5)
+    assert.equal(preserved.tokenBudget, 50)
     assert.equal(preserved.phase, "budget")
     assert.equal(preserved.turns, 2)
     assert.deepEqual(preserved.usageKeys, ["evt:1", "evt:2"])
+
+    // FIFO eviction beyond USAGE_KEY_LIMIT (64) settles once strictly newer usage fills the window.
+    const fullWindow = Array.from({ length: USAGE_KEY_LIMIT }, (_, i) => `evt:${i + 2}`)
+    assert.equal(
+      usageSettled(
+        makeAutonomy({ tokens: 650, cost: 6.5, usageKeys: fullWindow }),
+        { runID: "run_1", sessionID: "ses_coord", revision: 1, tokens: 640, cost: 6.4, eventKeys: ["evt:1", ...fullWindow.slice(0, -1)] },
+      ),
+      true,
+    )
+    assert.equal(
+      usageSettled(
+        makeAutonomy({ tokens: 650, cost: 6.5, usageKeys: fullWindow }),
+        { runID: "run_1", sessionID: "ses_coord", revision: 1, tokens: 10, cost: 0.1, eventKeys: ["evt:1"] },
+      ),
+      true,
+    )
+    // Equal totals with a missing key are not settled yet.
+    assert.equal(
+      usageSettled(
+        makeAutonomy({ tokens: 640, cost: 6.4, usageKeys: fullWindow }),
+        { runID: "run_1", sessionID: "ses_coord", revision: 1, tokens: 640, cost: 6.4, eventKeys: ["evt:1"] },
+      ),
+      false,
+    )
 
     // History cap bounds stored keys deterministically.
     const many = Array.from({ length: USAGE_KEY_LIMIT + 10 }, (_, i) => `evt:${i}`)
@@ -372,41 +398,52 @@ describe("D06 Scenario 1 — Repeated report, duplicate step event, and commit r
     assert.deepEqual(backing.get(missionDocKey(projectToken, "msn_b")), beforeB)
   })
 
-  it("refuses mission_report inside store.update when budget exhausts before commit, preserving phase='budget'", async () => {
+  it("refuses mission_report inside store.update when budget exhausts between fresh read and commit, preserving phase='budget'", async () => {
     let clock = 30_000
     const now = () => (clock += 10)
     const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
     try {
       const m = await h.callRpc("create", { title: "Race", objective: "Budget wins", start: true, tokenBudget: 10 })
       const sid = m.sessionID as string
-
-      // Exhaust budget via step event and verify report cannot overwrite phase='budget' with 'finished'
-      await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system: [] }))
-      let blockPause = true
-      const { get } = h.ctx.storage
-      const origGet = get
+      const docKey = [...h.storageData.keys()].find(k => k.endsWith(`/${m.id}`))!
+      const origGet = h.ctx.storage.get
+      let reportGets = 0
+      // During mission_report: read #1 (fresh pre-check) sees running/working;
+      // right before read #2 (inside store.update), another writer commits phase='budget' while still status='running'.
       Object.assign(h.ctx.storage, {
         get: (key: string) => {
-          if (blockPause && key.endsWith(`/${m.id}`)) {
-            blockPause = false
-            return origGet(key)
+          if (key === docKey) {
+            reportGets++
+            if (reportGets === 2) {
+              const cur = h.storageData.get(docKey) as MissionDocV3
+              assert.ok(cur.autonomy)
+              h.storageData.set(docKey, {
+                ...cur,
+                revision: cur.revision + 1,
+                autonomy: { ...cur.autonomy, tokens: 10, cost: 0.1, phase: "budget" },
+              } as unknown as Schema.Json)
+            }
           }
           return origGet(key)
         },
       })
-      await h.emitSessionEvent("session.step.ended", { sessionID: sid, cost: 0.1, tokens: TOKENS(8, 2) }, undefined, { id: "evt_exhaust" })
+      try {
+        await assert.rejects(
+          h.callTool("mission_report", { outcome: "completed", summary: "Too late" }, sid),
+          /Mission token budget exhausted/,
+        )
+      } finally {
+        Object.assign(h.ctx.storage, { get: origGet })
+      }
       await flushUntil(() => {
-        const stored = [...h.storageData.values()].find(d => (d as any)?.id === m.id) as MissionDocV3 | undefined
+        const stored = h.storageData.get(docKey) as MissionDocV3 | undefined
         return stored?.status === "paused" && stored?.autonomy?.phase === "budget"
       })
-      await assert.rejects(
-        h.callTool("mission_report", { outcome: "completed", summary: "Too late" }, sid),
-        /Mission is not running|budget exhausted/,
-      )
       const view = await readReloaded(h, m.id)
       assert.equal(view.beforeDoc.status, "paused")
       assert.equal(view.beforeDoc.autonomy?.phase, "budget")
       assert.equal(view.beforeDoc.autonomy?.tokens, 10)
+      assert.equal(view.beforeDoc.reports.length, 0)
       assert.deepEqual(view.afterPublic, view.beforePublic)
     } finally {
       await h.dispose()
@@ -731,6 +768,116 @@ describe("D06 Scenario 4 — Late return after resume, stop, or reload", () => {
       assert.equal(view.beforeDoc.autonomy?.cost, 0.12)
       assert.deepEqual(view.afterPublic, view.beforePublic)
       assert.equal(view.afterContext, view.beforeContext)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("clears pendingUsage and never stalls autonomous continuation after >64 keys evict FIFO entries", async () => {
+    let clock = 100_000
+    const now = () => (clock += 10)
+    let refuseWrites = false
+    let refusedSets = 0
+    let targetID = ""
+    const h = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now,
+      failStorageSet: key => {
+        if (!refuseWrites || !key.endsWith(`/${targetID}`)) return false
+        refusedSets++
+        return true
+      },
+    })
+    try {
+      const m = await h.callRpc("create", { title: "FifoWindow", objective: "Evict cleanly", start: true, tokenBudget: 5_000 })
+      targetID = m.id
+      const sid = m.sessionID as string
+      const storedDoc = () => [...h.storageData.values()].find(d => (d as any)?.id === m.id) as MissionDocV3
+      const session = h.sessions.get(sid)!
+      session.time = { busy: DateTime.makeUnsafe(now()) }
+
+      // Accumulate USAGE_KEY_LIMIT (64) unconfirmed step keys in pendingUsage while storage refuses writes.
+      refuseWrites = true
+      for (let i = 1; i <= USAGE_KEY_LIMIT; i++) {
+        await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system: [] }))
+        await h.emitSessionEvent("session.step.ended", { sessionID: sid, cost: 0.01, tokens: TOKENS(10, 0) }, undefined, {
+          id: `fifo_${i}`,
+        })
+      }
+      // Wait deterministically until all 64 failed-write event tasks have failed (2 retry + 1 confirm each).
+      await flushUntil(() => refusedSets >= USAGE_KEY_LIMIT * 3, 400)
+      assert.equal(storedDoc().autonomy?.tokens, 0)
+
+      // Storage recovers and a 65th step commits, evicting fifo_1 from the 64-key FIFO window.
+      refuseWrites = false
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system: [] }))
+      await h.emitSessionEvent("session.step.ended", { sessionID: sid, cost: 0.01, tokens: TOKENS(10, 0) }, undefined, {
+        id: `fifo_${USAGE_KEY_LIMIT + 1}`,
+      })
+      await flushUntil(() => storedDoc().autonomy?.tokens === (USAGE_KEY_LIMIT + 1) * 10, 400)
+      assert.equal(storedDoc().autonomy?.usageKeys?.length, USAGE_KEY_LIMIT)
+      assert.equal(storedDoc().autonomy?.usageKeys?.includes("evt:fifo_1"), false)
+      assert.equal(storedDoc().autonomy?.usageKeys?.includes(`evt:fifo_${USAGE_KEY_LIMIT + 1}`), true)
+
+      // Idle must NOT be blocked by deferDecision / unconfirmedUsage: Mission advances cleanly to turn 1!
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: sid, background: [] }))
+      await flushUntil(() => storedDoc().autonomy?.turns === 1)
+      assert.equal(storedDoc().status, "running")
+      assert.equal(storedDoc().autonomy?.tokens, (USAGE_KEY_LIMIT + 1) * 10)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("settles a single pending key when 64 newer steps were persisted by another Location", async () => {
+    let clock = 110_000
+    const now = () => (clock += 10)
+    let refuseWrites = false
+    let targetID = ""
+    const h = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now,
+      failStorageSet: key => refuseWrites && key.endsWith(`/${targetID}`),
+    })
+    try {
+      const m = await h.callRpc("create", { title: "PeerFifo", objective: "Peer settled", start: true, tokenBudget: 5_000 })
+      targetID = m.id
+      const sid = m.sessionID as string
+      const docKey = [...h.storageData.keys()].find(k => k.endsWith(`/${m.id}`))!
+      const storedDoc = () => h.storageData.get(docKey) as MissionDocV3
+      const session = h.sessions.get(sid)!
+      session.time = { busy: DateTime.makeUnsafe(now()) }
+
+      // Record 1 unconfirmed step (evt:peer_1) in pendingUsage on this Location.
+      refuseWrites = true
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system: [] }))
+      await h.emitSessionEvent("session.step.ended", { sessionID: sid, cost: 0.1, tokens: TOKENS(10, 0) }, undefined, {
+        id: "peer_1",
+      })
+      await setImmediate()
+      await setImmediate()
+      await setImmediate()
+      assert.equal(storedDoc().autonomy?.tokens, 0)
+
+      // Another Location persists 64 strictly newer steps (evt:peer_2..evt:peer_65), evicting evt:peer_1.
+      refuseWrites = false
+      const cur = storedDoc()
+      assert.ok(cur.autonomy)
+      const newerKeys = Array.from({ length: USAGE_KEY_LIMIT }, (_, i) => `evt:peer_${i + 2}`)
+      h.storageData.set(docKey, {
+        ...cur,
+        revision: cur.revision + 1,
+        autonomy: { ...cur.autonomy, tokens: 650, cost: 6.5, usageKeys: newerKeys },
+      } as unknown as Schema.Json)
+
+      // Idle runs recoverUsage -> usageSettled recognizes the full newer FIFO window, clears pendingUsage, and advances!
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: sid, background: [] }))
+      await flushUntil(() => storedDoc().autonomy?.turns === 1)
+      assert.equal(storedDoc().status, "running")
+      assert.equal(storedDoc().autonomy?.tokens, 650)
+      assert.equal(storedDoc().autonomy?.cost, 6.5)
     } finally {
       await h.dispose()
     }

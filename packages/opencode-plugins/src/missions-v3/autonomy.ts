@@ -692,29 +692,31 @@ export class MissionAutonomy {
             && runID === run?.id && this.native.sameCoordinator(opening.owner, merged) && state.turns === 0
             && (merged.pendingInstruction?.messageID === opening.messageID || state.openingSince !== undefined)
             && opening.busyAt < this.native.openingStart(merged, opening.busyAt))
-          return { doc, decision: decideUsageAttribution({
+          return { doc, pending, decision: decideUsageAttribution({
             doc: merged, sid, runID, bound, created, tokens, cost, eventKey, openingRejected, pendingKeys: pending?.eventKeys,
           }) }
         }
-        let { doc, decision } = await readAccount()
+        let { doc, pending, decision } = await readAccount()
         if (decision.action === "reject") { if (decision.stopAncestors) rejected = true; return }
         if (decision.action === "dedup") return
         // A Location can see an end without the context hook. Only this
         // fallback needs a live check; a bound final step can arrive late.
         if (!bound) {
           if (!doc || await this.native.ownsExecution(doc, created) !== true) return
-          ;({ doc, decision } = await readAccount())
+          ;({ doc, pending, decision } = await readAccount())
           if (decision.action !== "charge") return
         }
         if (!doc) return
         const { usage } = decision
+        const key = `${this.store.projectToken}:${id}`
         let charged: MissionDocV3
         try {
           charged = await this.writeUsage(doc, usage, "retry")
+          if (pending && pendingUsage.get(key) === pending) pendingUsage.delete(key)
         } catch {
           // Keep this account only. The next ancestor must still receive its
           // own charge, even if this Location unloads before confirmation.
-          pendingUsage.set(`${this.store.projectToken}:${id}`, usage)
+          pendingUsage.set(key, usage)
           await setImmediate()
           if (this.signal?.aborted) return
           const current = await this.store.get(id).catch(() => undefined)

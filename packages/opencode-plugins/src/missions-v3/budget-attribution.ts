@@ -54,8 +54,10 @@ export function hasUsageKey(state: Pick<Autonomy, "usageKeys"> | undefined, key:
 }
 
 export function usageSettled(state: Autonomy, usage: UsageReceipt): boolean {
-  return state.tokens >= usage.tokens && state.cost >= usage.cost
-    && (!usage.eventKeys?.length || usage.eventKeys.every(key => hasUsageKey(state, key)))
+  if (state.tokens < usage.tokens || state.cost < usage.cost) return false
+  if (!usage.eventKeys?.length || usage.eventKeys.every(key => hasUsageKey(state, key))) return true
+  return (state.usageKeys?.length ?? 0) >= USAGE_KEY_LIMIT
+    && (state.tokens > usage.tokens || state.cost > usage.cost)
 }
 
 /** Absolute totals make a lost write acknowledgement safe to confirm.
@@ -102,6 +104,7 @@ export function preserveAccounting(current: Autonomy, proposed: Autonomy): Auton
     ...proposed,
     tokens: tokens === 0 ? 0 : tokens,
     cost: cost === 0 ? 0 : cost,
+    ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     ...(budgetBase !== undefined ? { budgetBase } : {}),
     ...(usageKeys ? { usageKeys } : {}),
     phase,
