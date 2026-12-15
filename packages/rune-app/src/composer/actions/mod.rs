@@ -28,6 +28,9 @@ use crate::{
 };
 use rune::edit::TextEdit;
 
+/// Fallback viewport height used for composer resize clamping before a layout pass measures the host.
+pub(crate) const FALLBACK_RESIZE_VIEWPORT_HEIGHT: f32 = 640.0;
+
 pub struct Owner {
     pub device: super::device::Device,
     pub draft: Draft,
@@ -141,7 +144,7 @@ impl Default for Owner {
             height_ratio: None,
             resize_drag: rune_theme_codenomad::shell::SplitterDrag::default(),
             resize_restore_ratio: None,
-            resize_viewport_height: std::cell::Cell::new(640.0),
+            resize_viewport_height: std::cell::Cell::new(FALLBACK_RESIZE_VIEWPORT_HEIGHT),
             draft_was_empty: std::cell::Cell::new(true),
             running_revision: 0,
             sending: None,

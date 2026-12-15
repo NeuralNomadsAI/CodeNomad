@@ -6,8 +6,7 @@ use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
     window_frame::{
-        HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, centered_backdrop,
-        clamped_modal_width,
+        HeaderSurface, ModalWidth, UtilityHeader, WindowElevation, WindowFrame, centered_backdrop,
     },
 };
 use std::{cell::Cell, rc::Rc};
@@ -332,7 +331,6 @@ pub fn required(s: &State) -> bool {
 
 pub fn view(s: &State) -> El {
     let title = t("authRecovery.pairingTitle");
-    let width = clamped_modal_width(layout::viewport_size().0, 460.0, 1280.0);
     let header = UtilityHeader::new(title)
         .surface(HeaderSurface::Chrome)
         .title_role(TextRole::Title)
@@ -355,7 +353,7 @@ pub fn view(s: &State) -> El {
         ]));
     let dialog = WindowFrame::new(title)
         .key("pairing-recovery")
-        .width_px(width)
+        .modal_width(ModalWidth::Recovery)
         .header(header)
         .child(body)
         .elevation(WindowElevation::Overlay)

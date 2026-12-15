@@ -1,4 +1,5 @@
 pub(crate) mod blank_cleanup;
+pub(crate) mod breakpoints;
 pub(crate) mod command_palette;
 pub(crate) mod directory_browser;
 pub(crate) mod new_instance_launcher;

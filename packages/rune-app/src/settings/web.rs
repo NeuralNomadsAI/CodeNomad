@@ -12,6 +12,7 @@ use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
     settings as chrome,
+    window_control::{CloseKind, close_button},
 };
 use std::cell::RefCell;
 #[cfg(target_arch = "wasm32")]
@@ -1675,10 +1676,10 @@ pub(super) fn view(
                 .separate(Space::Md)
                 .child(navigation)
                 .child(body),
-            layout::button(
+            close_button(
+                CloseKind::Window,
                 t("settings.close"),
-                false,
-                screen::action(&s.input_scope, close),
+                screen::action_tx(&s.input_scope, |s, _| close(s)),
             )
             .key("close-preferences"),
             close_or_dismiss_overlay,

@@ -431,6 +431,11 @@ impl WindowFrame {
         self
     }
 
+    /// Applies a named responsive modal width preset clamped inside viewport horizontal padding.
+    pub fn modal_width(self, preset: ModalWidth) -> Self {
+        self.width_px(preset.clamp(crate::layout::viewport_size().0))
+    }
+
     pub fn max_width_px(mut self, max_width: f32) -> Self {
         self.card = self.card.max_width_px(max_width);
         self
@@ -680,6 +685,35 @@ pub fn clamped_modal_width(viewport_width: f32, max_width: f32, fallback_viewpor
         fallback_viewport
     };
     (vw - inset * 2.0).clamp(0.0, max_width)
+}
+
+/// Named modal dialog width presets clamped inside viewport horizontal padding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModalWidth {
+    /// Auth / pairing recovery dialog (`460 px` max, `1280 px` fallback viewport).
+    Recovery,
+    /// Directory browser modal and anchored browser sheet (`560 px` max, `1400 px` fallback viewport).
+    Browser,
+}
+
+impl ModalWidth {
+    pub fn clamp(self, viewport_width: f32) -> f32 {
+        let (max_width, fallback_viewport) = match self {
+            Self::Recovery => (460.0, 1280.0),
+            Self::Browser => (560.0, 1400.0),
+        };
+        clamped_modal_width(viewport_width, max_width, fallback_viewport)
+    }
+}
+
+/// Applies a [`ModalWidth`] preset and mounts a fit-height [`rune_kit::Dialog`] into `layers`.
+pub fn mount_sized_dialog(
+    dialog: rune_kit::Dialog,
+    width: ModalWidth,
+    viewport_width: f32,
+    layers: &mut Vec<El>,
+) {
+    crate::layout::mount_dialog(dialog.fit().width(width.clamp(viewport_width)), layers);
 }
 
 #[cfg(test)]

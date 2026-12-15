@@ -11,11 +11,11 @@ use crate::{
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, field_kit, kit,
+    Space, field_kit,
     layout::{self, Layout},
     section_header::{self, HeaderScale},
     shell::directory_browser as browser_theme,
-    window_frame::clamped_modal_width,
+    window_frame::{ModalWidth, mount_sized_dialog},
 };
 
 pub(super) const PATH_AUTOFILL: rune::Autofill = rune::Autofill::Off;
@@ -327,7 +327,7 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
     } else {
         layout::viewport_size()
     };
-    let modal_width = clamped_modal_width(viewport.0, 560.0, 1400.0);
+    let modal_width = ModalWidth::Browser.clamp(viewport.0);
     let anchor = browser
         .anchor
         .as_deref()
@@ -384,21 +384,23 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
         return;
     }
     let close_scope = scope.clone();
-    layout::dialog(
-        DIALOG_KEY,
-        title,
-        t("directoryBrowser.close"),
-        move |s: &mut State| {
-            if s.current_scope(&close_scope) {
-                s.shell.directory_browser.dismiss_from_dialog();
-                (s.wake)();
-            }
-        },
-    )
-    .open(true)
-    .fit()
-    .width(modal_width)
-    .click_outside(true)
-    .child(body)
-    .build(&kit(layout::dark()), layer);
+    mount_sized_dialog(
+        layout::dialog(
+            DIALOG_KEY,
+            title,
+            t("directoryBrowser.close"),
+            move |s: &mut State| {
+                if s.current_scope(&close_scope) {
+                    s.shell.directory_browser.dismiss_from_dialog();
+                    (s.wake)();
+                }
+            },
+        )
+        .open(true)
+        .click_outside(true)
+        .child(body),
+        ModalWidth::Browser,
+        viewport.0,
+        layer,
+    );
 }

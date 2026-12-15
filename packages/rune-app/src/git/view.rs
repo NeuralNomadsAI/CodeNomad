@@ -308,7 +308,7 @@ pub(super) fn icon(
 pub(super) fn reveal_row_actions_at_rest(s: &State) -> bool {
     cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
-        || (s.shell.width() > 0.0 && s.shell.width() < 768.0)
+        || crate::shell::breakpoints::is_narrow_viewport(s.shell.width())
 }
 
 pub(super) fn section_label(section: Section) -> &'static str {
