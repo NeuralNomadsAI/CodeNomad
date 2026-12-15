@@ -306,7 +306,7 @@ impl Actions {
         self.boundary.as_deref()
     }
 
-    pub(super) fn admit_window(&mut self, rows: &[Row]) {
+    pub(crate) fn admit_window(&mut self, rows: &[Row]) {
         self.window = rows.last().map_or(Window::Unverified, |last| {
             Window::Admitted(rows.len(), last.id.clone())
         });
