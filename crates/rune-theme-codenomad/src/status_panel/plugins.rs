@@ -166,22 +166,22 @@ pub fn plugin_control_row(
         .child(row().w(SCOPE_COL_WIDTH).center().children(global_switch))
         .child(row().w(SCOPE_COL_WIDTH).center().children(project_switch));
 
-    col()
+    crate::card::Card::secondary()
         .key(row_key)
-        .full_width()
-        .min_h(33.0)
-        .fill(t.color("surface-secondary"))
-        .px(t.space(Space::Sm).px())
-        .py(3.5)
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .border_layout()
+        .frame_border(crate::card::CardBorder::Subtle)
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .min_height_px(33.0)
         .role("group")
         .label(name)
-        .help(details)
         .description(details)
+        .help(details)
         .child(top)
-        .children(badge.map(|badge| row().full_width().child(badge)))
-        .children(state_line.map(|line| row().full_width().pt(2.0).child(line)))
+        .maybe_child(badge.map(|badge| row().full_width().child(badge)))
+        .maybe_child(state_line.map(|line| row().full_width().pt(2.0).child(line)))
+        .build()
+        .px(t.space(Space::Sm).px())
+        .py(3.5)
 }
 
 pub fn plugin_action<S: 'static>(

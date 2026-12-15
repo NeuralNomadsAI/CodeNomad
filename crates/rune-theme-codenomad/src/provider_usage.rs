@@ -92,14 +92,15 @@ fn quota_level_token(level: QuotaLevel) -> &'static str {
 // threshold fill color, and custom track height); migrate once upstream `Progress`
 // exposes those knobs.
 fn quota_bar_track(label: impl Into<String>, percent: f64, height: f32) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
     let clamped = clamp_percent(percent);
     let ratio = (clamped / 100.0) as f32;
     let bar_color = t.color(quota_level_token(quota_level(clamped)));
     let mut track = row()
         .h(height)
         .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base").alpha(0.5))
+        .border(1.0, crate::card::subtle_border_color(dark))
         .border_layout()
         .role("progressbar")
         .range_value(clamped, 0.0, 100.0)

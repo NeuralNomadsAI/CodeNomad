@@ -521,8 +521,7 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
         .child(rune::icon(kind_icon, 18.0).color(accent).a11y_hidden())
         .child(title_col)
         .on_toggle(move |s: &mut S| on_toggle(s))
-        .build()
-        .radius(0.0);
+        .build();
     let mut top = rune::row()
         .w_full()
         .center_y()
@@ -611,7 +610,6 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             .gap(gap)
             .px(t.space(Space::Sm).px())
             .py(t.space(Space::Xs).px())
-            .radius(0.0)
             .fill(t.color("surface-control"))
             .hover(t.color("surface-interactive-hover"))
             .border(1.0, t.color("border-base"))

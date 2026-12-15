@@ -215,6 +215,9 @@ pub fn chip_thumbnail<S: 'static>(
     )
 }
 
+/// Disabled opacity for the compact attachment download icon button (Solid visual parity).
+const DOWNLOAD_DISABLED_OPACITY: f32 = 0.45;
+
 /// Compact square icon-only download button inside `.attachment-chip` matching Solid `.attachment-download`.
 pub fn download_icon_button<S: 'static>(
     key: String,
@@ -227,7 +230,7 @@ pub fn download_icon_button<S: 'static>(
         .size(16.0)
         .icon_size(12.0)
         .disabled(disabled)
-        .disabled_opacity(0.45)
+        .disabled_opacity(DOWNLOAD_DISABLED_OPACITY)
         .activate_on_space(false)
         .on_press_tx(move |s, _| press(s))
         .build()

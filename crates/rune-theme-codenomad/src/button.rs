@@ -355,7 +355,7 @@ impl<S: 'static> Button<S> {
             built
         };
 
-        btn = btn.px(2.0).py(py).radius(0.0);
+        btn = btn.px(2.0).py(py);
         if !self.navigation_link {
             btn = btn.role("button");
         }
@@ -403,7 +403,6 @@ impl<S: 'static> Button<S> {
             .gap(t.space(Space::Xs).px())
             .px(2.0)
             .py(py)
-            .radius(0.0)
             .role(if self.navigation_link {
                 "link"
             } else {

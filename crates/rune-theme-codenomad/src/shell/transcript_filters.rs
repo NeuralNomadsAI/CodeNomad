@@ -19,6 +19,7 @@ const ROW_BUTTON_SIZE: f32 = 24.0;
 const ROW_ICON_SIZE: f32 = 16.0;
 // Match Solid's 4px vertical row padding (24px control + 2*4px padding + 1px divider = 33px).
 const ROW_PAD_Y: f32 = 4.0;
+const TOGGLE_DISABLED_OPACITY: f32 = 0.35;
 const DEFAULT_LIST_MAX_HEIGHT: f32 = 676.0;
 const LIST_VIEWPORT_OVERHEAD: f32 = 124.0;
 const MIN_LIST_MAX_HEIGHT: f32 = 200.0;
@@ -189,7 +190,7 @@ pub fn popup<S: 'static>(
         .w_full()
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base").alpha(0.5))
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::card::subtle_border_color(dark))
         .child(
             crate::section_header::heading(label, crate::section_header::HeaderScale::Label)
                 .key("transcript-filters-title"),
@@ -323,7 +324,7 @@ fn toggle_cell<S: 'static>(
     let cell = button
         .size(ROW_BUTTON_SIZE)
         .disabled(disabled)
-        .disabled_opacity(0.35)
+        .disabled_opacity(TOGGLE_DISABLED_OPACITY)
         .activate_on_space(false)
         .on_press_tx(press);
     #[cfg(target_arch = "wasm32")]
