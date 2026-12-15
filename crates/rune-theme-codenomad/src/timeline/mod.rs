@@ -62,11 +62,7 @@ pub fn status_notice<S: 'static>(
                         .min_w(0.0)
                         .wrap(),
                 )
-                .child(crate::git_panel::tertiary_button(
-                    retry_label,
-                    false,
-                    on_retry,
-                )),
+                .child(crate::button::tertiary_button(retry_label, false, on_retry)),
         )
 }
 

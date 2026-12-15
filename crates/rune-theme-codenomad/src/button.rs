@@ -326,6 +326,7 @@ impl<S: 'static> Button<S> {
         let mut btn = if self.disabled {
             let built = link.disabled(true).build(k);
             if self.focusable_when_disabled {
+                // `rune_kit::Link` lacks `.aria_disabled()`, so restore focusability on the built link.
                 let mut focusable = built.disabled(false).focusable(true).aria_disabled(true);
                 if let Some(escape) = self.on_escape {
                     focusable = focusable.on_key(escape_only_action(escape));
@@ -380,7 +381,8 @@ impl<S: 'static> Button<S> {
     }
 
     /// Fallback for wrapping `ControlSize::Mini` links and custom `label_with` renderers
-    /// (`rune_kit::Link` currently supports single-line truncation only).
+    /// (`rune_kit::Link` supports single-line truncation only and lacks `.label_with()`,
+    /// `.wrap()`/`.wrap_anywhere()` with per-line underline, and `.aria_disabled()`).
     fn build_link_multiline(self, dark: bool) -> El {
         let t = tokens(dark);
         let k = &*kit(dark);
@@ -520,41 +522,34 @@ impl<S: 'static> Button<S> {
         let mut kb = KitButton::new(self.label.as_str())
             .variant(kit_variant)
             .control_size(self.control_size);
-        let mut leading = self.leading;
+        if let Some(skin) = skin {
+            kb = kb.skin(skin);
+        }
         if let Some(glyph) = self.icon {
             if !self.mirror_icon_in_rtl && self.icon_size.is_none() {
                 kb = kb.icon(glyph);
+                if let Some(leading) = self.leading {
+                    kb = kb.leading(leading);
+                }
             } else {
                 let side = self
                     .icon_size
                     .unwrap_or_else(|| metric_icon_size(k, self.control_size));
-                let ink = if kit_variant == KitVariant::GhostMuted
-                    && !self.disabled
-                    && (self.expanded == Some(true) || self.pressed == Some(true))
-                {
-                    k.c.icon_base
-                } else {
-                    skin.as_ref()
-                        .map_or_else(|| ButtonSkin::for_variant(k, kit_variant).icon, |s| s.icon)
-                };
-                let mut ic = icon(glyph, side).key("icon").color(ink).a11y_hidden();
-                if self.mirror_icon_in_rtl {
-                    ic = ic.mirror_in_rtl();
-                }
-                leading = Some(match leading {
-                    Some(prev) => row()
-                        .center_y()
-                        .gap(t.space(Space::Xs).px())
-                        .child(prev)
-                        .child(ic),
-                    None => ic,
+                let mirror = self.mirror_icon_in_rtl;
+                let gap = t.space(Space::Xs).px();
+                let mut prev = self.leading;
+                kb = kb.leading_with(move |ink| {
+                    let mut ic = icon(glyph, side).key("icon").color(ink).a11y_hidden();
+                    if mirror {
+                        ic = ic.mirror_in_rtl();
+                    }
+                    match prev.take() {
+                        Some(prev) => row().center_y().gap(gap).child(prev).child(ic),
+                        None => ic,
+                    }
                 });
             }
-        }
-        if let Some(skin) = skin {
-            kb = kb.skin(skin);
-        }
-        if let Some(leading) = leading {
+        } else if let Some(leading) = self.leading {
             kb = kb.leading(leading);
         }
         if let Some(trailing) = self.trailing {
@@ -708,6 +703,39 @@ fn navigation_link_action<S: 'static>(
             _ => false,
         }
     }
+}
+
+/// Compact bordered toolbar button resting on the canvas surface (`Small` tier).
+pub fn toolbar_button<S: 'static>(
+    label: impl Into<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    Button::secondary(label)
+        .control_size(ControlSize::Small)
+        .muted(true)
+        .surface(ButtonSurface::Canvas)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
+}
+
+/// Compact bordered tertiary button for status bars and filter rows (`Mini` tier, outline surface).
+pub fn tertiary_button<S: 'static>(
+    label: impl Into<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let label = label.into();
+    let font = tokens(layout::dark()).text(TextRole::Label);
+    Button::secondary(label.clone())
+        .control_size(ControlSize::Mini)
+        .muted(true)
+        .surface(ButtonSurface::Outline)
+        .label_with(move |_, ink| text(label).font(font).color(ink))
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 /// Shared right-aligned wrapping footer for modal dialogs and confirmation panels.

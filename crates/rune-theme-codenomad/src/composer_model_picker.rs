@@ -150,39 +150,35 @@ pub fn manage_providers_footer<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
-    let action = std::rc::Rc::new(on_press);
-    let click = action.clone();
-    let button = row()
-        .key("model-manage-providers")
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .w_full()
-        .min_h(ROW_MIN_HEIGHT)
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .items_center()
-        .justify_center()
-        .gap(t.space(Space::Sm).px())
-        .cursor(rune::Cursor::Pointer)
-        .hover(t.color("menu-item-hover-bg"))
-        .focus_ring(1.0, -1.0, k.c.border_focus)
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
-        .on_key(crate::primitives::enter_or_space_action(action))
-        .child(
-            rune::icon(&PLUG_ZAP, 14.0)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(
-            text(label)
-                .font(t.text(TextRole::Body))
-                .color(t.color("text-primary"))
+    let text_label = label.to_owned();
+    let body_font = t.text(TextRole::Body);
+    let hover = t.color("menu-item-hover-bg");
+    let skin = rune_kit::ButtonSkin::for_variant(&k, rune_kit::ButtonVariant::Ghost)
+        .hover(hover)
+        .pressed(hover)
+        .ink(t.color("text-primary"))
+        .icon(t.color("text-muted"));
+    let button = crate::button::Button::ghost(label)
+        .skin(skin)
+        .icon(&PLUG_ZAP)
+        .icon_size(14.0)
+        .label_with(move |_, ink| {
+            text(text_label)
+                .font(body_font)
+                .color(ink)
                 .shrink()
                 .min_w(0.0)
                 .truncate()
-                .a11y_hidden(),
-        );
+        })
+        .key("model-manage-providers")
+        .on_press_tx(on_press)
+        .build_for(dark)
+        .w_full()
+        .h(ROW_MIN_HEIGHT)
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Xs).px())
+        .gap(t.space(Space::Sm).px())
+        .focus_ring(1.0, -1.0, k.c.border_focus);
     el().key("model-picker-footer")
         .w_full()
         .fill(t.color("surface-overlay"))

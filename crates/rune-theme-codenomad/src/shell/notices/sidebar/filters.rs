@@ -237,7 +237,7 @@ pub fn filter_show_hidden_button<S: 'static>(
     label: &str,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    crate::git_panel::tertiary_button(label, false, on_press)
+    crate::button::tertiary_button(label, false, on_press)
         .key("session-filter-show-hidden")
         .w_full()
 }
@@ -253,10 +253,10 @@ pub fn bulk_selection_bar<S: 'static>(
     on_clear: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let delete_btn = crate::git_panel::tertiary_button(delete_label, delete_disabled, on_delete)
+    let delete_btn = crate::button::tertiary_button(delete_label, delete_disabled, on_delete)
         .key("session-bulk-delete")
         .label(delete_aria);
-    let clear_btn = crate::git_panel::tertiary_button(clear_label, false, on_clear)
+    let clear_btn = crate::button::tertiary_button(clear_label, false, on_clear)
         .key("session-selection-clear")
         .label(clear_aria);
     row()

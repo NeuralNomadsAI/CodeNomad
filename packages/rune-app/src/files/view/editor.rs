@@ -46,7 +46,7 @@ pub(super) fn source(
             (false, "file-unfold-all", "filesPanel.unfold.all"),
         ] {
             actions.push(
-                super::git_panel::toolbar_button(
+                super::button::toolbar_button(
                     t(label),
                     !collapse && projection.is_none(),
                     document_action_tx(s, move |ui, _| {
@@ -60,7 +60,7 @@ pub(super) fn source(
         }
         if editable && projection.is_some() {
             actions.push(
-                super::git_panel::toolbar_button(
+                super::button::toolbar_button(
                     t("window.menu.edit"),
                     false,
                     document_action_tx(s, move |ui, tx| {

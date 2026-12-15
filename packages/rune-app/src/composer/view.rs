@@ -21,29 +21,15 @@ use crate::{Phase, State, screen, strings::t};
 use codenomad_client::files::EntryKind;
 use rune::{El, Key, KeyEvent, Tx, col};
 use rune_theme_codenomad::{
-    Space, attachment, catalogue,
+    Space, attachment,
+    button::Button,
+    catalogue,
     composer::{self as theme_composer, Selector, model_picker, prompt_picker},
-    form_controls,
-    git_panel::{self, ButtonLook},
+    form_controls, icons,
     layout::{self, Layout},
     timeline::icons as timeline_icons,
     workspace_tree::{self, icons as tree_icons},
 };
-use std::rc::Rc;
-
-type Action = Rc<dyn Fn(&mut State, &mut Tx)>;
-
-fn enter_activate(action: Action) -> impl Fn(&mut State, &KeyEvent, &mut Tx) -> bool + 'static {
-    move |s, event, tx| {
-        if event.key != Key::Enter || event.mods != rune::Mods::default() {
-            return false;
-        }
-        if !tx.key_repeat() {
-            action(s, tx);
-        }
-        true
-    }
-}
 
 fn base_model_key(reference: &serde_json::Value) -> Option<(&str, &str)> {
     Some((
@@ -453,23 +439,18 @@ pub fn view(
         has_context = true;
     }
     if !s.composer.shell_mode && s.composer.picker.command_unavailable(&s.draft.text) {
-        let refresh: Action = Rc::new(screen::action_tx(&scope, |s, _| {
-            s.composer.picker.refresh_commands(&s.reads, &s.wake);
-        }));
-        let click = refresh.clone();
         if has_context {
             context = context.child(theme_composer::context_divider());
         }
         context = context.child(
-            git_panel::button(
-                t("rune.refresh"),
-                ButtonLook::WithIcon(&git_panel::REFRESH_CW),
-                false,
-                move |s, tx| click(s, tx),
-            )
-            .key("refresh-command-catalogue")
-            .help(t("rune.refresh"))
-            .on_key(enter_activate(refresh)),
+            Button::ghost(t("rune.refresh"))
+                .icon(&icons::REFRESH_CW)
+                .help(t("rune.refresh"))
+                .key("refresh-command-catalogue")
+                .on_press_tx(screen::action_tx(&scope, |s, _| {
+                    s.composer.picker.refresh_commands(&s.reads, &s.wake);
+                }))
+                .build(),
         );
         has_context = true;
     }

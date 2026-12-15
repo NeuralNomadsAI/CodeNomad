@@ -400,7 +400,6 @@ pub fn viewport_picker<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = crate::kit(dark);
     if let Some(overlays) = overlays.filter(|_| open) {
         // Keep the shared listbox anchored to the toolbar's icon-only trigger, bounded to the viewport.
         crate::select::Select::new(VIEWPORT_PICKER, labels)
@@ -421,9 +420,11 @@ pub fn viewport_picker<S: 'static>(
     let side = t.space(Space::Lg).px();
     let chevron_size = t.space(Space::Md).px();
     let gap = t.space(Space::Xs).px();
-    let mut trigger = rune_kit::Button::new(label)
+    let mut trigger = crate::button::Button::secondary(label)
         .expanded(open)
         .help(selected)
+        .description(hint)
+        .key(VIEWPORT_TRIGGER)
         .label_with(move |_, ink| {
             row()
                 .center_y()
@@ -431,19 +432,17 @@ pub fn viewport_picker<S: 'static>(
                 .child(icon(device.glyph(), side).color(ink).a11y_hidden())
                 .child(crate::disclosure::selector_chevron(open, chevron_size).color(ink))
         })
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
+        .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
             toggle(s, tx);
             if !open {
                 tx.focus_when_shown(selected_key.clone(), tx.focus_visible());
             }
         })
-        .build(&kit)
-        .key(VIEWPORT_TRIGGER)
+        .build_for(dark)
         .role("combobox")
         .has_popup(rune::HasPopup::Listbox)
         .controls(VIEWPORT_LIST)
-        .a11y_value(selected)
-        .description(hint);
+        .a11y_value(selected);
     if !hint.is_empty() {
         trigger = trigger.help_row(hint);
     }

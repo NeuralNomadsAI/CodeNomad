@@ -2,7 +2,7 @@ use super::*;
 pub use crate::icons::PAPERCLIP;
 use crate::{
     icon_button::{IconButton, IconButtonProfile},
-    icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, COPY},
+    icons::{CHEVRON_DOWN, CHEVRON_UP, COPY},
     search_field::{FieldSize, SearchField},
 };
 use rune::{TextEdit, Tx};
@@ -38,12 +38,8 @@ pub fn copy_button<S: 'static>(
     copied: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let button = if copied {
-        IconButton::action(&CHECK, label).rest_ink(tokens(dark).color("status-success"))
-    } else {
-        IconButton::action(&COPY, label)
-    };
-    header_icon_button(dark, button).build_copy(dark, press)
+    header_icon_button(dark, IconButton::action(&COPY, label).copied(copied))
+        .build_copy(dark, press)
 }
 
 pub fn search_button<S: 'static>(

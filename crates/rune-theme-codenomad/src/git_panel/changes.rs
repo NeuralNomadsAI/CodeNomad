@@ -1,6 +1,8 @@
 use super::changes;
 use crate::{
     Space, TextRole,
+    button::{Button, ControlSize},
+    kit,
     layout::{Layout, dark},
     tokens,
 };
@@ -64,50 +66,37 @@ pub fn panel_more_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
+    let dark_mode = dark();
+    let t = tokens(dark_mode);
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
+    let hover = t.color("surface-hover");
+    let skin =
+        rune_kit::ButtonSkin::for_variant(&kit(dark_mode), rune_kit::ButtonVariant::GhostMuted)
+            .hover(hover)
+            .pressed(hover);
     let label = label.into();
-    let mut button = row()
-        .full_width()
-        .justify_center()
-        .items_center()
-        .pad(Space::Sm)
-        .role("button")
-        .label(label.clone())
-        .focusable(!disabled)
-        .disabled(disabled)
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
+    let text_label = label.clone();
+    let mut btn = Button::ghost(label)
+        .muted(true)
+        .control_size(ControlSize::Small)
+        .skin(skin)
+        .label_with(move |style, ink| {
+            text(text_label)
+                .font(style)
+                .color(ink)
                 .truncate()
                 .content_direction()
-                .a11y_hidden(),
-        );
+        })
+        .disabled(disabled)
+        .on_press_tx(press);
     if let Some(help) = help {
-        button = button.help(help);
+        btn = btn.help(help);
     }
-    if disabled {
-        button.opacity(0.5)
-    } else {
-        let press = Rc::new(press);
-        let key_press = press.clone();
-        button
-            .hover(t.color("surface-hover"))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
-            .on_key(move |s: &mut S, key, tx| {
-                let activate = key.key == rune::Key::Enter
-                    || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-                if !activate || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    key_press(s, tx);
-                }
-                true
-            })
-    }
+    btn.build_for(dark_mode)
+        .full_width()
+        .h(t.length(crate::Length::Control).px())
+        .px(t.space(Space::Sm).px())
+        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
 }
 
 pub fn stage_action_button<S: 'static>(
@@ -117,87 +106,65 @@ pub fn stage_action_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
+    let dark_mode = dark();
+    let t = tokens(dark_mode);
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
+    let hover = t.color("surface-hover");
+    let skin =
+        rune_kit::ButtonSkin::for_variant(&kit(dark_mode), rune_kit::ButtonVariant::GhostMuted)
+            .hover(hover)
+            .pressed(hover);
     let action = action.into();
-    let accessible = match path {
+    let path = path.map(str::to_owned);
+    let accessible = match path.as_deref() {
         Some(path) => format!("{action} · {path}"),
         None => action.clone(),
     };
-    let ink = t.color("text-secondary");
-    let mut verb = text(action)
-        .key("git-stage-action-verb")
-        .text_role(TextRole::Small)
-        .color(ink)
-        .truncate()
-        .content_direction()
-        .a11y_hidden();
-    if path.is_none() {
-        verb = verb.shrink().min_w(0.0);
-    }
-    let mut content = row()
-        .items_center()
-        .justify_center()
-        .w_full()
-        .shrink()
-        .min_w(0.0)
-        .child(verb);
-    if let Some(path) = path {
-        content = content
-            .child(
-                text(" · ")
-                    .text_role(TextRole::Small)
-                    .color(ink)
-                    .a11y_hidden(),
-            )
-            .child(
-                text(path)
-                    .key("git-stage-action-path")
-                    .text_role(TextRole::Small)
-                    .color(ink)
-                    .truncate()
-                    .shrink()
-                    .min_w(0.0)
-                    .literal_direction()
-                    .a11y_hidden(),
-            );
-    }
-    let mut button = row()
-        .full_width()
-        .justify_center()
-        .items_center()
-        .pad(Space::Sm)
-        .fill(rune::Color::TRANSPARENT)
-        .role("button")
-        .label(accessible)
-        .focusable(!disabled)
+    let mut btn = Button::ghost(accessible)
+        .muted(true)
+        .control_size(ControlSize::Small)
+        .skin(skin)
+        .label_with(move |style, ink| {
+            let mut verb = text(action)
+                .key("git-stage-action-verb")
+                .font(style)
+                .color(ink)
+                .truncate()
+                .content_direction();
+            if path.is_none() {
+                verb = verb.shrink().min_w(0.0);
+            }
+            let mut content = row()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .shrink()
+                .min_w(0.0)
+                .child(verb);
+            if let Some(path) = path {
+                content = content.child(text(" · ").font(style).color(ink)).child(
+                    text(path)
+                        .key("git-stage-action-path")
+                        .font(style)
+                        .color(ink)
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0)
+                        .literal_direction(),
+                );
+            }
+            content
+        })
         .disabled(disabled)
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
-        .child(content);
+        .on_press_tx(press);
     if let Some(help) = help {
-        button = button.help(help);
+        btn = btn.help(help);
     }
-    if disabled {
-        button.opacity(0.5)
-    } else {
-        let press = Rc::new(press);
-        let key_press = press.clone();
-        button
-            .cursor(rune::Cursor::Pointer)
-            .hover(t.color("surface-hover"))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
-            .on_key(move |s: &mut S, key, tx| {
-                let activate = key.key == rune::Key::Enter
-                    || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-                if !activate || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    key_press(s, tx);
-                }
-                true
-            })
-    }
+    btn.build_for(dark_mode)
+        .full_width()
+        .h(t.length(crate::Length::Control).px())
+        .px(t.space(Space::Sm).px())
+        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
 }
 
 #[allow(clippy::too_many_arguments)]

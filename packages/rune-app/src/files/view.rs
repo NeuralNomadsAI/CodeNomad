@@ -2,7 +2,7 @@ use super::{document::Format, presentation::Kind};
 use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
-    Space, document_reader as theme, git_panel,
+    Space, button, document_reader as theme, git_panel,
     layout::{self, Layout},
 };
 
@@ -89,7 +89,7 @@ fn reader_action(
     disabled: bool,
     run: fn(&mut super::Ui, &mut rune::Tx),
 ) -> El {
-    git_panel::toolbar_button(label, disabled, document_action_tx(s, run)).key(key)
+    button::toolbar_button(label, disabled, document_action_tx(s, run)).key(key)
 }
 fn activate_enter(control: El, enter: impl Fn(&mut State, &mut rune::Tx) + 'static) -> El {
     control.on_key(move |s: &mut State, key, tx| {

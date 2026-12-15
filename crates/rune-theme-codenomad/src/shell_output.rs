@@ -3,9 +3,9 @@
 //! and `output-window.tsx`.
 
 use crate::{
-    Length, Space, TextRole, ansi, composer,
+    Length, Space, TextRole, ansi,
     icon_button::{IconButton, IconButtonProfile, IconButtonTemplate},
-    icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
+    icons::{CHECK, COPY, MINUS, REFRESH_CW, X_MARK},
     layout::{self, Layout},
     output_window, status_panel, tokens,
 };
@@ -222,14 +222,14 @@ pub fn shell_output_dialog<S: 'static>(
 ) {
     let t = tokens(layout::dark());
     let mut toolbar_actions = output_window::actions()
-        .child(header_icon_button(
-            "shell-output-copy",
-            &composer::icons::COPY,
-            copy_label,
-            output_text.is_empty(),
-            IconButtonTemplate::Action,
-            on_copy,
-        ))
+        .child(
+            IconButton::action(&COPY, copy_label)
+                .profile(IconButtonProfile::Window)
+                .key("shell-output-copy")
+                .help(copy_label)
+                .disabled(output_text.is_empty())
+                .build_copy(layout::dark(), on_copy),
+        )
         .child(header_icon_button(
             "shell-output-refresh",
             &REFRESH_CW,
