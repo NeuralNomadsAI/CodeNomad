@@ -5,7 +5,9 @@ use crate::{
     tokens,
 };
 use rune::{El, col, el, row, text};
-use rune_kit::headless::table::{TableRole, aria_cell, aria_column_header, aria_row, aria_table};
+use rune_kit::headless::table::{
+    TableRole, aria_cell, aria_column_header, aria_row, aria_row_header, aria_table,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub fn shortcut_row<S: 'static>(
@@ -153,10 +155,7 @@ pub fn setting_table_row_with_icon(
         r = r.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"));
     }
     r.child(
-        // `rune_kit::headless::table` (pin 51bc5b5) has no `aria_row_header` helper.
-        row()
-            .role("rowheader")
-            .label(label)
+        aria_row_header(row(), label, None)
             .grow(1.0)
             .shrink()
             .min_w(0.0)
@@ -195,10 +194,7 @@ pub fn checkbox_table_frame(label: &str, header: El, rows: impl IntoIterator<Ite
 }
 
 fn checkbox_row_header(label: &str) -> El {
-    // `rune_kit::headless::table` (pin 51bc5b5) has no `aria_row_header` helper.
-    col()
-        .role("rowheader")
-        .label(label)
+    aria_row_header(col(), label, None)
         .child(text(label).font(setting_label_style()).wrap().a11y_hidden())
 }
 

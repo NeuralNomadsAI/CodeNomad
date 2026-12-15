@@ -6,7 +6,9 @@ use crate::{
     tokens,
 };
 use rune::{El, ScrollSpec, col, el, row, text};
-use rune_kit::headless::table::{TableRole, aria_cell, aria_column_header, aria_row, aria_table};
+use rune_kit::headless::table::{
+    TableRole, aria_cell, aria_column_header, aria_row, aria_row_header, aria_table,
+};
 
 const BAR_HEIGHT_PX: f32 = 12.0;
 const ACTIVITY_MAX_H_PX: f32 = 256.0;
@@ -108,8 +110,7 @@ pub fn model_row(cells: [String; 5], header: bool) -> El {
             let cell = if header {
                 aria_column_header(col(), value.clone(), None, None)
             } else if i == 0 {
-                // `rune_kit::headless::table` (pin 51bc5b5) has no `aria_row_header` helper.
-                col().role("rowheader").label(value.clone())
+                aria_row_header(col(), value.clone(), None)
             } else {
                 aria_cell(col(), false, None, None).label(value.clone())
             };
