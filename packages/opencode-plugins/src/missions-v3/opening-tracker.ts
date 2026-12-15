@@ -214,7 +214,8 @@ export class MissionOpeningTracker {
     // keeps the exact receipt while looking for a more precise boundary.
     const ack = this.openingAck(doc)
     if (ack || doc.acknowledgedOpeningID === saved.messageID) read.proof = { created: read.proof?.created ?? ack?.created }
-    if (read.result) {
+    const pending = read.result
+    if (pending) {
       // Resume may join after recognition, while the idle still checks
       // the session. Publish the original boundary before confirmation.
       if (read.restoring && read.proof && doc.autonomy) {
@@ -229,7 +230,7 @@ export class MissionOpeningTracker {
           this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
         }
       }
-      return read.result
+      return pending
     }
     const lookup = async () => {
       const sessionID = Session.ID.make(saved.sessionID)

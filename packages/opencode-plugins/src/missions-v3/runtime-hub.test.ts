@@ -724,3 +724,130 @@ it("does not reinsert openingAcknowledgements when restoreInstruction joins an a
     await h.dispose()
   }
 })
+
+it("returns the resolved proof when reader 1 finishes lookup during reader 2's attested store.get on a live Mission", async () => {
+  for (const mode of ["recover", "confirm"] as const) {
+    let time = 31_000
+    const now = () => ++time
+    const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+    const msgID = `msg_live_joined_read_${mode}`
+    let releaseReader1!: () => void
+    const reader1Gate = new Promise<void>(resolve => { releaseReader1 = resolve })
+    let releaseJoinedGet!: () => void
+    const joinedGetGate = new Promise<void>(resolve => { releaseJoinedGet = resolve })
+    let readKey = ""
+    let hubKey = ""
+    try {
+      const created = await h.callRpc("create", { title: `LiveJoinedRead-${mode}`, objective: "Keep resolved proof across awaited store.get" }) as MissionDocV3
+      const promptsBefore = h.prompts.length
+      const token = projectTokenFor(created.projectID, created.projectCanonical)
+      hubKey = `${token}:${created.id}`
+      const runID = created.runs[0]!.id
+      const pendingInstruction = { sessionID: created.sessionID!, runID, messageID: msgID, text: "Go" }
+      readKey = openingReadKey(token, created.id, pendingInstruction)
+      const storedKey = `missions-v3/${token}/${created.id}`
+      const stored = h.storageData.get(storedKey) as unknown as MissionDocV3
+      // Undated acknowledgedOpeningID lets restoreInstruction enter proof && read.idle (attested = true) and then call inspect().
+      const withPending: MissionDocV3 = { ...stored, pendingInstruction, acknowledgedOpeningID: msgID }
+      h.storageData.set(storedKey, withPending as unknown as Schema.Json)
+
+      let enteredSession!: () => void
+      const sessionStarted = new Promise<void>(resolve => { enteredSession = resolve })
+      const origSessionGet = h.ctx.session.get
+      let gatedSession = false
+      Object.assign(h.ctx.session, {
+        context: () => Effect.succeed([{ type: "user", id: msgID, time: { created: DateTime.makeUnsafe(31_050) } }]),
+        get: (input: Parameters<typeof origSessionGet>[0]) => {
+          if (!gatedSession) {
+            gatedSession = true
+            return Effect.promise(async () => {
+              enteredSession()
+              await reader1Gate
+              return await Effect.runPromise(origSessionGet(input))
+            })
+          }
+          return origSessionGet(input)
+        },
+      })
+
+      const store = harnessStore(h, withPending)
+      const native = new MissionNativeBridge(h.ctx, store, now)
+      let promptMissionCalls = 0
+      const origPromptMission = native.promptMission.bind(native)
+      native.promptMission = (...args) => {
+        promptMissionCalls++
+        return origPromptMission(...args)
+      }
+      const idle: OpeningIdle = {
+        at: 31_100,
+        observed: nextObservation(),
+        owned: true,
+        adopt: () => {},
+        discard: () => {},
+        record: async () => false,
+        replay: async () => {},
+        takeOver: () => false,
+      }
+      // Reader 1 resolves the opening message proof and blocks inside recordOpeningIdles with read.result active.
+      const reader1 = native.acceptsOpeningSignal(withPending, undefined, idle)
+      await sessionStarted
+      const sharedRead = openingReads.get(readKey)
+      assert.ok(sharedRead?.result)
+      assert.equal(sharedRead.proof?.created, 31_050)
+      sharedRead.restoring = true
+      sharedRead.checks = 0
+      openingAcknowledgements.delete(hubKey)
+      openingDispatches.delete(msgID)
+
+      // Gate openingMessage's attested store.get(doc.id) after restoreInstruction's assertCoordinator succeeds.
+      const origAssert = store.assertCoordinator.bind(store)
+      let armJoinedGet = false
+      store.assertCoordinator = async (mission, intent, opening) => {
+        const res = await origAssert(mission, intent, opening)
+        armJoinedGet = true
+        return res
+      }
+      const origGet = store.get.bind(store)
+      let enteredJoinedGet!: () => void
+      const joinedGetStarted = new Promise<void>(resolve => { enteredJoinedGet = resolve })
+      let gatedJoinedGet = false
+      store.get = async (id, fresh) => {
+        const res = await origGet(id, fresh)
+        if (armJoinedGet && !gatedJoinedGet && id === created.id && fresh === undefined) {
+          gatedJoinedGet = true
+          enteredJoinedGet()
+          await joinedGetGate
+        }
+        return res
+      }
+
+      const restorePromise = native.restoreInstruction(withPending, undefined, () => {}, async () => {}, mode, "retry")
+      await joinedGetStarted
+      assert.ok(sharedRead.result)
+
+      // Reader 1 finishes lookup() while Reader 2 is suspended in store.get(doc.id):
+      // read.result resets to undefined while read remains in openingReads (read.restoring === true).
+      releaseReader1()
+      await reader1
+      assert.equal(sharedRead.result, undefined)
+      assert.equal(openingReads.get(readKey), sharedRead)
+      assert.equal(sharedRead.proof?.created, 31_050)
+
+      releaseJoinedGet()
+      const outcome = await restorePromise
+      const delivered = outcome && "delivered" in outcome ? outcome.delivered : undefined
+      assert.ok(delivered, `expected delivered outcome in ${mode} mode, got ${JSON.stringify(outcome)}`)
+      assert.equal(delivered.pendingInstruction, undefined)
+      assert.equal(delivered.autonomy?.openingSince, 31_050)
+      assert.equal(promptMissionCalls, 0)
+      assert.equal(h.prompts.length, promptsBefore)
+    } finally {
+      releaseJoinedGet()
+      releaseReader1()
+      if (readKey) openingReads.delete(readKey)
+      if (hubKey) openingAcknowledgements.delete(hubKey)
+      openingDispatches.delete(msgID)
+      await h.dispose()
+    }
+  }
+})
