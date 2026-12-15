@@ -238,18 +238,20 @@ mod tests {
                         |s: &mut [usize; 2], _| s[1] += 1,
                     );
                     recent_row(
-                        "open",
-                        &FOLDER,
-                        "Alpha",
-                        None,
-                        "/alpha",
-                        true,
-                        None,
-                        Some(badge),
-                        None,
-                        rune::el(),
-                        "Ouvrir Alpha",
-                        false,
+                        crate::launcher::RecentRow {
+                            key: "open",
+                            glyph: &FOLDER,
+                            display_name: "Alpha",
+                            source_prefix: None,
+                            display_path: "/alpha",
+                            literal_subtitle: true,
+                            relative_time: None,
+                            open_badge: Some(badge),
+                            open_elsewhere: None,
+                            a11y_label: "Ouvrir Alpha",
+                            disabled: false,
+                        },
+                        Some(rune::el()),
                         |s: &mut [usize; 2], _| s[0] += 1,
                     )
                 })

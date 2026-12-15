@@ -1,14 +1,12 @@
 //! Anchored quick recent-tabs popover opened from the tab-strip `+` button.
-//! Mirrors `packages/ui/src/components/new-instance-launcher.tsx` and `recent-tabs-menu.tsx`.
 use super::popover::{PopoverElevation, PopoverTransition, mount_scrim_popover};
 use crate::{
-    Length, Space, TextRole,
+    Length, Space,
     layout::{self, Layout},
-    list_row::{ListRow, RowDivider, RowSelection, apply_divider},
     search_field::SearchField,
     tokens,
 };
-use rune::{El, Icon, KeyEvent, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, KeyEvent, TextStyle, Tx, row, text};
 use rune_kit::Placement;
 
 const POPOVER_MAX_WIDTH: f32 = 448.0;
@@ -16,9 +14,6 @@ const POPOVER_MIN_WIDTH: f32 = 260.0;
 const LIST_MAX_HEIGHT: f32 = 448.0;
 const POPOVER_GUTTER: f32 = 6.0;
 const HEADER_ACTION_SIZE: f32 = 28.0;
-
-pub use crate::icons::FOLDER;
-pub use crate::icons::GLOBE as SIDECAR;
 
 /// Square bordered Hourglass button in the popover header (Temporary tab).
 pub fn temporary_button<S: 'static>(
@@ -139,136 +134,11 @@ pub fn popover<S: 'static>(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn recent_row<S: 'static>(
-    key: String,
-    glyph: &'static Icon,
-    name: &str,
-    source_prefix: Option<&str>,
-    subtitle: &str,
-    literal_subtitle: bool,
-    a11y_label: &str,
-    help: &str,
-    selected: bool,
-    disabled: bool,
-    trailing: Option<El>,
-    on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
-    on_pointer_move: impl Fn(&mut S, (f32, f32)) + 'static,
-    on_select: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let pad_x = t.space(Space::Md).px();
-    let pad_y = t.space(Space::Sm).px();
-    let icon_size = t.length(Length::Icon).px();
-
-    let name_size = t.number("font-size-sm").px();
-    let name_style = TextStyle::new(name_size, t.number("font-weight-semibold").px())
-        .lh((name_size * t.number("line-height-normal").px()).ceil());
-
-    let mut path_row = row().full_width().center_y().min_w(0.0);
-    if let Some(prefix) = source_prefix {
-        path_row = path_row.child(
-            text(prefix)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .truncate(),
-        );
-    }
-    let mut sub = text(subtitle)
-        .text_role(TextRole::Small)
-        .color(t.color("text-muted"))
-        .truncate()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0);
-    if literal_subtitle {
-        sub = sub.literal_direction();
-    }
-    path_row = path_row.child(sub);
-
-    let details = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .gap(2.0)
-        .child(
-            text(name)
-                .font(name_style)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("text-primary")
-                })
-                .truncate(),
-        )
-        .child(path_row);
-
-    let primary = ListRow::option(a11y_label, selected)
-        .key(key)
-        .selection(RowSelection::Transparent)
-        .help(help)
-        .disabled(disabled)
-        .remaining()
-        .gap(t.space(Space::Sm).px())
-        .padding(pad_x, pad_y)
-        .child(
-            icon(glyph, icon_size)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(details)
-        .on_press_tx(on_select)
-        .build_for(dark);
-
-    // The option and its trailing action share one full-width highlight.
-    let mut line = apply_divider(
-        row().full_width().center_y().child(primary),
-        dark,
-        RowDivider::Subtle,
-    );
-    let (fill, _) = crate::popup_list::option_row_colors(dark, false, selected, disabled);
-    if fill != rune::Color::TRANSPARENT {
-        line = line.fill(fill);
-    }
-    if !disabled {
-        line = line
-            .hover_tracks_bounds()
-            .on_hover_change(on_hover)
-            .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)));
-    }
-    if let Some(trailing) = trailing {
-        line = line
-            .child(trailing)
-            .child(el().w(pad_x).h(1.0).a11y_hidden());
-    }
-    line
-}
-
-pub fn trailing_meta(relative_time: Option<&str>, open_elsewhere: Option<&str>) -> Option<El> {
-    if relative_time.is_none() && open_elsewhere.is_none() {
-        return None;
-    }
-    let t = tokens(layout::dark());
-    let mut meta = row().center_y().separate(Space::Xs);
-    if let Some(rel) = relative_time {
-        meta = meta.child(
-            text(rel)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted")),
-        );
-    }
-    if open_elsewhere.is_some() {
-        meta = meta
-            .child(crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Success).build());
-    }
-    Some(meta)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use crate::launcher::{FOLDER, RecentRow, recent_option_row};
+    use rune::{Env, Runtime, col};
 
     #[test]
     fn recent_list_exposes_the_highlighted_option() {
@@ -279,18 +149,21 @@ mod tests {
                     col()
                         .role("listbox")
                         .children(["Alpha", "Beta"].map(|name| {
-                            recent_row::<&str>(
-                                name.into(),
-                                &FOLDER,
-                                name,
-                                None,
-                                "/tmp",
-                                true,
-                                name,
-                                name,
+                            recent_option_row::<&str>(
+                                RecentRow {
+                                    key: name,
+                                    glyph: &FOLDER,
+                                    display_name: name,
+                                    source_prefix: None,
+                                    display_path: "/tmp",
+                                    literal_subtitle: true,
+                                    relative_time: None,
+                                    open_badge: None,
+                                    open_elsewhere: None,
+                                    a11y_label: name,
+                                    disabled: false,
+                                },
                                 name == *s,
-                                false,
-                                None,
                                 |_, _, _| {},
                                 |_, _| {},
                                 |_, _| {},
