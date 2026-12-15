@@ -90,7 +90,8 @@ pub fn choice<S: 'static>(
 
 /// A script's text field (`ui.field`): the shared text area, `rows` lines high and growing up
 /// to twelve. `bind` reaches its `TextEdit` in the application's state; `changed` runs after
-/// each edit of the text.
+/// each edit of the text, and `focus_changed` tracks the inner editor's focus.
+#[allow(clippy::too_many_arguments)]
 pub fn field<S: 'static>(
     edit: &rune::TextEdit,
     label: &str,
@@ -99,6 +100,7 @@ pub fn field<S: 'static>(
     disabled: bool,
     bind: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
     changed: impl Fn(&mut S, &mut Tx) + 'static,
+    focus_changed: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
     layout::textarea(edit)
         .label(label)
@@ -108,6 +110,7 @@ pub fn field<S: 'static>(
         .read_only(disabled)
         .on_edit(bind)
         .on_change(changed)
+        .on_focus_change(focus_changed)
         .build(&crate::field_kit(layout::dark()))
 }
 

@@ -826,6 +826,8 @@ impl Panel {
                         .filter(|n| (1.0..=40.0).contains(n))
                         .map_or(3, |n| n as usize);
                     let press = args.press_later("onChange");
+                    let focus_view = view.clone();
+                    let focus_key = key.clone();
                     let (bound, changed) = (
                         (panel.clone(), key.clone(), given.clone()),
                         (panel.clone(), key, given),
@@ -845,6 +847,13 @@ impl Panel {
                             view.borrow_mut().insert(key.clone(), field);
                             if let Some(press) = &press {
                                 press.run(s, tx, vec![("text", Data::String(text))]);
+                            }
+                        },
+                        move |_, focused, _| {
+                            // A redraw can precede sync_fields. A stale focused bit
+                            // would ask Rune to restore the editor we just left.
+                            if let Some(field) = focus_view.borrow_mut().get_mut(&focus_key) {
+                                field.edit.focused = focused;
                             }
                         },
                     ))
@@ -1268,6 +1277,72 @@ mod tests {
     struct Fielded {
         panel: Panel,
         fields: Fields,
+    }
+
+    #[test]
+    fn clicking_another_panel_field_moves_keyboard_input() {
+        let panel = Panel::with_fields::<Fielded>(
+            "form",
+            Sources::single(
+                r#"
+                const ui = require("@rune/ui");
+                const values = {};
+                function field(key) {
+                    return ui.field({ key, label: key, rows: 1, value: values[key] || "",
+                        onChange(event) { values[key] = event.text; } });
+                }
+                module.exports = {
+                    render() { return ui.col({ gap: 8 }, [field("first"), field("second")]); },
+                    result() { return values.first + ":" + values.second; },
+                };
+                "#,
+            ),
+            &[Permission::SessionContext],
+            Context::default(),
+            Rc::new(Lent::default()),
+            |s: &mut Fielded| &mut s.fields,
+        );
+        let mut rt = Runtime::new(
+            Fielded {
+                panel,
+                fields: Fields::default(),
+            },
+            |s: &Fielded, cx: &mut Cx<Fielded>| {
+                rune_theme_codenomad::layout::render(cx, |_| {
+                    s.panel.script().render_uncached::<Fielded>("render", true)
+                })
+            },
+            (240.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|s, now, tx| {
+            s.panel.sync_fields(&mut s.fields);
+            s.panel.script().poll(now, tx)
+        });
+        rt.frame(0.0);
+        for (key, text) in [("first", "1"), ("second", "2")] {
+            let [left, top, width, height] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.label.as_deref() == Some(key))
+                .expect("visible field")
+                .rect;
+            let (x, y) = (left + width / 2.0, top + height / 2.0);
+            // A pointer press can redraw the panel before the next host poll.
+            let poll = rt.poll.take();
+            rt.pointer_down(x, y);
+            rt.frame(0.0);
+            rt.poll = poll;
+            rt.pointer_up(x, y);
+            rt.frame(0.0);
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Text(text.into()),
+                mods: rune::Mods::default(),
+            });
+            rt.frame(0.0);
+        }
+        let result = rt.state.panel.script().query("result", []).unwrap();
+        assert_eq!(result.as_str(), Some("1:2"));
     }
 
     #[test]
