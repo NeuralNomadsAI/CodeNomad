@@ -141,6 +141,10 @@ async function readFilesChanged(
       throw new Error("Monitored files exceed size bound")
     }
     const bytes = await fs.readFile(resolved.abs)
+    totalBytes += bytes.byteLength - resolved.stat.size
+    if (totalBytes > MAX_LOCAL_FILE_BYTES) {
+      throw new Error("Monitored files exceed size bound")
+    }
     digests.push({ path: rel, digest: sha256(bytes) })
   }
   return {
@@ -334,6 +338,7 @@ export async function evaluateConditions(
       } else {
         observed = await readForgeActivity(root, condition, resolvedDeps, live, prior)
       }
+      live.throwIfAborted()
       nextCheckpoints.push({
         key,
         kind: condition.kind,
