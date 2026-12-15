@@ -281,11 +281,6 @@ impl<S: 'static> Disclosure<S> {
         trigger
     }
 
-    /// Builds `(trigger, Option<content>)` using [`rune_kit::headless::Disclosure::build_parts`].
-    pub(crate) fn build_parts(self) -> (El, Option<El>) {
-        self.build_parts_for(layout::dark())
-    }
-
     pub(crate) fn build_parts_for(self, dark: bool) -> (El, Option<El>) {
         let open = self.open;
         let (disc, help, controls) = self.into_headless(dark, false);
