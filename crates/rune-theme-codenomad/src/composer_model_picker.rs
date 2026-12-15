@@ -310,6 +310,7 @@ pub fn thinking_picker_popover<S: 'static>(
         })
         .min_w(min_width)
         .max_w(max_width)
+        .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
         .child(scroll);
 
