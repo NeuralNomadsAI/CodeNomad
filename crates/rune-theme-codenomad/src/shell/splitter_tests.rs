@@ -157,7 +157,7 @@ fn keyboard_steps_coarse_home_end_and_rtl_mirror_direction() {
     assert_eq!(rt.state.value, 340.0);
 
     // RTL leading mirrors arrow direction: Right shrinks, Left widens.
-    rt.state.rtl = true;
+    rt.update(|s, _| s.rtl = true);
     rt.frame(0.0);
     rt.key(KeyEvent {
         key: Key::Right,
