@@ -19,6 +19,7 @@ use uuid::Uuid;
 const INVALID: &str = "This pairing link is invalid, already used or expired";
 const INVALID_CODE_FORMAT: &str = "invalid code format";
 
+#[cfg(test)]
 pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
     set_previews_inner(app, false, body).await
 }
@@ -107,6 +108,7 @@ pub async fn issue(State(app): State<Shared>, body: Bytes) -> Response {
     }
 }
 /// `GET /api/remote-control/status`: live state and, for local or server-admin management, origins and pairing IDs.
+#[cfg(test)]
 pub async fn status(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Json<Value> {
     status_route(State(app), channel, None).await
 }

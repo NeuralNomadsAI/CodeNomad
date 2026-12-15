@@ -808,8 +808,7 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
                 .await
                 .unwrap();
         assert_eq!(unallowlisted.status(), Status::FORBIDDEN, "{label} unallowlisted native route");
-        let host_admin =
-            send(Method::POST, format!("{base}/api/remote-control/start"), Some(json!({}))).await.unwrap();
+        let host_admin = send(Method::POST, format!("{base}/api/remote-control/start"), Some(json!({}))).await.unwrap();
         assert_eq!(host_admin.status(), Status::NOT_FOUND, "{label} host-only route");
     }
 

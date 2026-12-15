@@ -55,8 +55,14 @@ pub struct UpdateApply {
 async fn map_error(response: reqwest::Response) -> Error {
     let status = response.status();
     let body = read_json_limited(response, 4096).await.ok();
-    let code = body.as_ref().and_then(|v| v["code"].as_str()).map(str::to_owned);
-    let msg = body.as_ref().and_then(|v| v["error"].as_str()).map(str::to_owned);
+    let code = body
+        .as_ref()
+        .and_then(|v| v["code"].as_str())
+        .map(str::to_owned);
+    let msg = body
+        .as_ref()
+        .and_then(|v| v["error"].as_str())
+        .map(str::to_owned);
     if status == reqwest::StatusCode::CONFLICT {
         if code.as_deref() == Some("update_in_progress") {
             return Error::InProgress;

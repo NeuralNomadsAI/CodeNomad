@@ -80,11 +80,8 @@ fn capability_check() -> Result<(), &'static str> {
 }
 
 fn build_context(app: &Shared, check_only: bool) -> Result<Context, &'static str> {
-    let pubkey_raw = crate::config::UPDATER_PUBKEY
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("no_pubkey")?
-        .to_owned();
+    let pubkey_raw =
+        crate::config::UPDATER_PUBKEY.map(str::trim).filter(|s| !s.is_empty()).ok_or("no_pubkey")?.to_owned();
     let target = current_server_target().ok_or("unsupported_target")?.to_owned();
     let exe_path = std::env::current_exe().map_err(|_| "exe_unavailable")?;
     let exe_dir = exe_path.parent().ok_or("exe_unavailable")?;
@@ -123,10 +120,7 @@ pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
     let update_shutdown = shutdown.clone();
     let restart_shutdown = shutdown;
     Router::new()
-        .route(
-            "/api/server/update",
-            get(check).post(move |state: State<Shared>| apply(state, update_shutdown.clone())),
-        )
+        .route("/api/server/update", get(check).post(move |state: State<Shared>| apply(state, update_shutdown.clone())))
         .route("/api/server/restart", post(move |state: State<Shared>| restart(state, restart_shutdown.clone())))
 }
 
@@ -198,18 +192,18 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
             json!({ "error": "Server self-update is unavailable", "code": reason }),
         );
     }
-    if restart_requested() {
-        return no_store_json(
-            Status::CONFLICT,
-            json!({ "error": "Server restart is already in progress", "code": "restart_in_progress" }),
-        );
-    }
     let Ok(_guard) = UPDATE_LOCK.try_lock() else {
         return no_store_json(
             Status::CONFLICT,
             json!({ "error": "Server update is already in progress", "code": "update_in_progress" }),
         );
     };
+    if restart_requested() {
+        return no_store_json(
+            Status::CONFLICT,
+            json!({ "error": "Server restart is already in progress", "code": "restart_in_progress" }),
+        );
+    }
     let ctx = match build_context(&app, false) {
         Ok(ctx) => ctx,
         Err(reason) => {
@@ -229,7 +223,10 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
             }),
         ),
         Ok(Outcome::Upgraded { from, to, tag }) => {
-            crate::host::log_file::info("upgrade", &format!("Upgraded codenomad-rs {from} -> {to} ({tag}); restarting"));
+            crate::host::log_file::info(
+                "upgrade",
+                &format!("Upgraded codenomad-rs {from} -> {to} ({tag}); restarting"),
+            );
             schedule_restart(shutdown);
             no_store_json(
                 Status::OK,

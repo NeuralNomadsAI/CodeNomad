@@ -46,6 +46,7 @@ pub(super) struct ServerAdmin {
     #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     remote_meta_failed: bool,
     remote_meta_refresh: bool,
+    local_meta_refresh: bool,
     restart_wait: Option<Receiver<()>>,
     admin_owner: Option<String>,
     update_check: Option<UpdateCheck>,
@@ -56,13 +57,6 @@ pub(super) struct ServerAdmin {
 impl ServerAdmin {
     pub(super) fn is_local(&self) -> bool {
         self.picker.is_local()
-    }
-
-    pub(super) fn close(&mut self) {
-        self.picker.dismiss_picker();
-        self.remote_meta_flight = None;
-        self.restart_wait = None;
-        self.flight = None;
     }
 
     pub(super) fn reset_target(&mut self) {
@@ -81,11 +75,16 @@ impl ServerAdmin {
         self.notice = None;
     }
 
+    pub(super) fn take_local_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.local_meta_refresh)
+    }
+
     pub(super) fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        let ready = prefs.can_retry() && !prefs.transport_lost();
         if self.is_local() {
-            prefs.backend.as_ref().filter(|_| prefs.can_retry())
+            prefs.backend.as_ref().filter(|_| ready)
         } else {
-            self.picker.backend()
+            self.picker.backend().filter(|_| ready)
         }
     }
 
@@ -100,6 +99,25 @@ impl ServerAdmin {
         let target_backend = self.active_backend(prefs).cloned();
         let target_id = target_backend.as_ref().map(|b| b.client_id.as_str());
 
+        if let Some(rx) = &self.restart_wait {
+            let done = match rx.try_recv() {
+                Ok(()) => true,
+                Err(_) if rx.is_closed() => true,
+                Err(_) => false,
+            };
+            if done {
+                self.restart_wait = None;
+                self.notice = None;
+                self.update_check = None;
+                if self.is_local() {
+                    self.local_meta_refresh = true;
+                } else {
+                    self.remote_meta_refresh = true;
+                }
+                changed = true;
+            }
+        }
+
         if !self.is_local() {
             if target_id != self.remote_owner.as_deref() {
                 self.remote_owner = target_id.map(str::to_owned);
@@ -112,25 +130,6 @@ impl ServerAdmin {
                 self.remote_meta_refresh = true;
                 self.restart_wait = None;
                 changed = true;
-            }
-            if let Some(rx) = &self.restart_wait {
-                match rx.try_recv() {
-                    Ok(()) => {
-                        self.restart_wait = None;
-                        self.remote_meta_refresh = true;
-                        self.notice = None;
-                        self.update_check = None;
-                        changed = true;
-                    }
-                    Err(_) if rx.is_closed() => {
-                        self.restart_wait = None;
-                        self.remote_meta_refresh = true;
-                        self.notice = None;
-                        self.update_check = None;
-                        changed = true;
-                    }
-                    Err(_) => {}
-                }
             }
             if let Some((_, rx)) = &self.remote_meta_flight {
                 match rx.try_recv() {
@@ -231,8 +230,8 @@ impl ServerAdmin {
                                     self.notice = Some(AdminNotice::Restarting);
                                     if !self.is_local() {
                                         self.remote_meta = None;
-                                        self.schedule_post_restart_refresh(wake);
                                     }
+                                    self.schedule_post_restart_refresh(wake);
                                 } else if outcome.outcome == "up_to_date" {
                                     self.notice = Some(AdminNotice::UpToDate);
                                 } else if let Some(next) = outcome.to {
@@ -270,8 +269,8 @@ impl ServerAdmin {
                                 self.notice = Some(AdminNotice::Restarting);
                                 if !self.is_local() {
                                     self.remote_meta = None;
-                                    self.schedule_post_restart_refresh(wake);
                                 }
+                                self.schedule_post_restart_refresh(wake);
                             }
                             Err(server_admin::Error::Server(msg)) => {
                                 self.notice = Some(AdminNotice::Error(msg));

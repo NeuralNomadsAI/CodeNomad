@@ -855,12 +855,16 @@ impl Remote {
         self.direct_origin
             .as_deref()
             .or_else(|| {
-                self.direct.recommended_origin().filter(|origin| {
-                    status
-                        .direct_origins
-                        .iter()
-                        .any(|entry| entry.as_str() == *origin)
-                })
+                self.server
+                    .is_local()
+                    .then(|| self.direct.recommended_origin())
+                    .flatten()
+                    .filter(|origin| {
+                        status
+                            .direct_origins
+                            .iter()
+                            .any(|entry| entry.as_str() == *origin)
+                    })
             })
             .or_else(|| status.direct_origins.first().map(String::as_str))
     }
@@ -1738,9 +1742,12 @@ impl Remote {
         } else if host_ready
             && (!prefs.can_retry()
                 || prefs.transport_lost()
-                || self
-                    .active_backend(&prefs)
-                    .is_some_and(|b| !super::ServerOwner::backend_verified(b)))
+                || if is_local {
+                    prefs.backend.as_ref()
+                } else {
+                    self.server.backend()
+                }
+                .is_some_and(|b| !super::ServerOwner::backend_verified(b)))
         {
             rc = rc.child(rune_theme_codenomad::feedback::inline_error(t(
                 "rune.connect_error",
@@ -1782,10 +1789,7 @@ impl super::opencode::remote::ServerPicker for Remote {
     }
 
     fn choose(&mut self, prefs: &mut Preferences, target: super::opencode::remote::Target) {
-        if self.flight.is_some()
-            || self.starting.is_some()
-            || !self.detached_mutations.is_empty()
-        {
+        if self.flight.is_some() || self.starting.is_some() || !self.detached_mutations.is_empty() {
             self.server.dismiss_picker();
             return;
         }

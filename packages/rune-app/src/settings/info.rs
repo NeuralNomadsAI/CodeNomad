@@ -200,7 +200,6 @@ impl Info {
         support_open.clear();
         let mut diagnostics = std::mem::take(&mut self.diagnostics);
         diagnostics.reset();
-        self.server_admin.close();
         *self = Self {
             release_open,
             support_open,
@@ -233,6 +232,14 @@ impl Info {
             self.refresh = true;
         }
         changed |= self.diagnostics.poll(backend, wake);
+        let local_meta = self.current(prefs).cloned();
+        changed |= self
+            .server_admin
+            .poll(prefs, servers_support, wake, local_meta.as_ref());
+        if self.server_admin.take_local_refresh() {
+            self.refresh = true;
+            changed = true;
+        }
         if let Some((_, reply)) = &self.flight {
             let value = match reply.try_recv() {
                 Ok(value) => value,
@@ -278,10 +285,6 @@ impl Info {
                 !cfg!(any(test, target_os = "ios")) && !rune_theme_codenomad::shell::is_headless();
             changed |= self.poll_desktop_updater(wake, enabled.then_some(start_check), backend);
         }
-        let local_meta = self.current(prefs).cloned();
-        changed |= self
-            .server_admin
-            .poll(prefs, servers_support, wake, local_meta.as_ref());
         changed
     }
 
@@ -621,10 +624,10 @@ impl Info {
         remote: Option<fn(&mut S)>,
     ) -> El {
         let prefs = shared.borrow();
-        let selector = self
-            .server_admin
-            .picker
-            .selector_view(&prefs, servers_support, shared, layers, edit);
+        let selector =
+            self.server_admin
+                .picker
+                .selector_view(&prefs, servers_support, shared, layers, edit);
         let body = if self.server_admin.is_local() {
             drop(prefs);
             self.local_view(shared, layers, access, remote)
