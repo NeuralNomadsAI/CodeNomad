@@ -234,7 +234,7 @@ mod tests {
             collect(&tree, &mut all);
             let listbox = all
                 .iter()
-                .find(|n| n["role"] == "listbox")
+                .find(|n| n["role"] == "list-box")
                 .expect("listbox node");
             let mut inside = Vec::new();
             collect(listbox, &mut inside);
@@ -251,9 +251,9 @@ mod tests {
             assert_eq!(
                 roles,
                 vec![
-                    ("option", "Alpha"),
+                    ("list-box-option", "Alpha"),
                     ("button", "Switch to Alpha"),
-                    ("option", "Beta"),
+                    ("list-box-option", "Beta"),
                 ],
                 "unexpected AccessKit nodes inside listbox: {listbox}"
             );
