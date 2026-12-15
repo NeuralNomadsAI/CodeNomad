@@ -222,41 +222,43 @@ pub fn customization_popover<S: 'static>(
         .build()
         .w_full()
         .mt(sm);
-    let popover = col()
-        .key("right-panel-customization-scroll")
-        .w_full()
-        .shrink()
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })
-        .pad(Space::Sm)
-        .child(
-            col()
-                .key("right-panel-customization-grid")
-                .w_full()
-                .gap(sm)
-                .children(rows),
-        )
-        .child(reset_btn)
-        .children(extensions)
-        .hover_scrollbar()
-        .key("right-panel-customization-popover")
-        .role("dialog")
-        .label(title)
-        .focusable(true)
-        .tab_index(-1)
-        .focus_return("right-panel-customize-toggle")
-        .modal_tx(true, on_dismiss)
-        .raise()
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .on_mount(|_: &mut S, tx| {
-            tx.focus("right-panel-customization-popover", tx.focus_visible());
-        })
-        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
-        .instant_changes();
+    let popover = crate::shell::popover::overlay_chrome(
+        col()
+            .key("right-panel-customization-scroll")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .pad(Space::Sm)
+            .child(
+                col()
+                    .key("right-panel-customization-grid")
+                    .w_full()
+                    .gap(sm)
+                    .children(rows),
+            )
+            .child(reset_btn)
+            .children(extensions)
+            .hover_scrollbar()
+            .key("right-panel-customization-popover")
+            .role("dialog")
+            .label(title)
+            .focusable(true)
+            .tab_index(-1)
+            .focus_return("right-panel-customize-toggle")
+            .modal_tx(true, on_dismiss)
+            .raise(),
+        dark,
+        crate::shell::popover::PopoverBorder::Base,
+        true,
+    )
+    .on_mount(|_: &mut S, tx| {
+        tx.focus("right-panel-customization-popover", tx.focus_visible());
+    })
+    .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
+    .instant_changes();
     // Anchor directly below the customize trigger on the shared header action line (matching
     // `right_panel_header_with_action` in docked, floating-drawer, and touch modes), and shrink
     // to scroll before the bottom edge.
