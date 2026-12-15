@@ -886,34 +886,26 @@ impl Servers {
             let remove_shared = shared.clone();
             let remove_wake = wake.clone();
             content = content.child(
-                col()
-                    .key("server-confirm-remove")
-                    .full_width()
-                    .separate(Space::Xs)
-                    .child(rune_theme_codenomad::feedback::inline_alert(prompt))
-                    .child(rune_theme_codenomad::button::confirm_footer(
-                        chrome::secondary_action(
-                            t("folderSelection.servers.dialog.cancel"),
-                            !interactive || self.busy,
-                            move |s: &mut S| access(s).confirm_remove = None,
-                        )
-                        .autofocus(),
-                        layout::danger_button(
-                            t("folderSelection.servers.remove"),
-                            !interactive || !state_loaded || self.busy,
-                            move |s: &mut S| {
-                                if !interactive {
-                                    return;
-                                }
-                                let prefs = remove_shared.borrow();
-                                access(s).remove_server(
-                                    remove_profile.clone(),
-                                    &prefs,
-                                    remove_wake.clone(),
-                                );
-                            },
-                        ),
-                    )),
+                rune_theme_codenomad::window_frame::InlineConfirm::new(
+                    "server-confirm-remove",
+                    prompt,
+                )
+                .heading(rune_theme_codenomad::window_frame::InlineConfirmHeading::Alert)
+                .busy(self.busy || !interactive)
+                .click_outside(false)
+                .cancel(
+                    t("folderSelection.servers.dialog.cancel"),
+                    move |s: &mut S| access(s).confirm_remove = None,
+                )
+                .confirm_danger(t("folderSelection.servers.remove"), move |s: &mut S| {
+                    if !interactive {
+                        return;
+                    }
+                    let prefs = remove_shared.borrow();
+                    access(s).remove_server(remove_profile.clone(), &prefs, remove_wake.clone());
+                })
+                .confirm_disabled(!state_loaded)
+                .build(),
             );
         }
 

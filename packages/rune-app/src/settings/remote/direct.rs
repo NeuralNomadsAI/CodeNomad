@@ -11,8 +11,8 @@ use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, form_controls, info_trigger,
     layout::{self, Layout},
-    section_header::{self, HeaderScale},
     settings as chrome,
+    window_frame::{InlineConfirm, InlineConfirmHeading},
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -836,45 +836,35 @@ impl DirectAccess {
             };
             let confirm_shared = shared.clone();
             card = card.child(
-                rune_theme_codenomad::card::Card::inset()
-                    .key("remote-listening-confirm")
-                    .separate(Space::Xs)
-                    .child(section_header::heading(t(title_key), HeaderScale::Title))
-                    .child(
-                        text(t("remoteAccess.restart.errorManual"))
-                            .text_role(TextRole::Small)
-                            .wrap(),
+                InlineConfirm::new("remote-listening-confirm", t(title_key))
+                    .heading(InlineConfirmHeading::Title)
+                    .message(t("remoteAccess.restart.errorManual"))
+                    .busy(applying)
+                    .click_outside(false)
+                    .focus_return("remote-listening-mode-switch")
+                    .cancel(
+                        t("remoteAccess.listeningMode.restartConfirm.cancelLabel"),
+                        move |s: &mut S| {
+                            if let Some(state) = access(s) {
+                                state.direct.confirm_mode = None;
+                            }
+                        },
                     )
-                    .child(rune_theme_codenomad::button::confirm_footer(
-                        chrome::secondary_action(
-                            t("remoteAccess.listeningMode.restartConfirm.cancelLabel"),
-                            applying,
-                            move |s: &mut S| {
-                                if let Some(state) = access(s) {
-                                    state.direct.confirm_mode = None;
-                                }
-                            },
-                        )
-                        .key("remote-listening-confirm-cancel"),
-                        chrome::primary_action(
-                            t("alertDialog.actions.confirm"),
-                            !available || loading || applying || !self.meta_verified,
-                            move |s: &mut S| {
-                                let Some(state) = access(s) else { return };
-                                let prefs = confirm_shared.borrow();
-                                if let Some(backend) =
-                                    prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                                    && let Some(wake) =
-                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                                {
-                                    state
-                                        .direct
-                                        .start_listening_mode(&prefs, backend, wake, target);
-                                }
-                            },
-                        )
-                        .key("remote-listening-confirm-apply"),
-                    ))
+                    .cancel_key("remote-listening-confirm-cancel")
+                    .confirm_primary(t("alertDialog.actions.confirm"), move |s: &mut S| {
+                        let Some(state) = access(s) else { return };
+                        let prefs = confirm_shared.borrow();
+                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                            && let Some(wake) =
+                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                        {
+                            state
+                                .direct
+                                .start_listening_mode(&prefs, backend, wake, target);
+                        }
+                    })
+                    .confirm_key("remote-listening-confirm-apply")
+                    .confirm_disabled(!available || loading || !self.meta_verified)
                     .build(),
             );
         }
