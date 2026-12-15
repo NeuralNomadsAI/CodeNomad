@@ -122,7 +122,7 @@ fn transient_or_pinned(state: &ActiveHints, key: &str) -> bool {
         .is_some_and(|id| id == key)
 }
 
-fn hint(
+fn hint<S: 'static>(
     key: &str,
     trigger: El,
     hints: &Hints,
@@ -182,6 +182,7 @@ fn hint(
                 .min_h(0.0)
                 .role("tooltip")
                 .preserve_focus_on_press(true)
+                .on_background_press(|_: &mut S, tx: &mut Tx| tx.live_only())
                 .child(
                     popover::fit_scroll(paragraphs)
                         .key(format!("{content_key}-scroll"))
@@ -271,7 +272,7 @@ pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, re
     };
     let paragraphs = [("", body), ("", reason)];
     let count = if reason.is_empty() { 1 } else { 2 };
-    let (trigger, scroll) = hint(
+    let (trigger, scroll) = hint::<S>(
         key,
         trigger,
         &hints,
@@ -298,7 +299,7 @@ pub(crate) fn row_hint<S: 'static>(
     let paragraphs: Vec<_> = std::iter::once((heading, ""))
         .chain(details.lines().map(|line| ("", line)))
         .collect();
-    let (mut trigger, scroll) = hint(key, trigger, &hints, &paragraphs, kind);
+    let (mut trigger, scroll) = hint::<S>(key, trigger, &hints, &paragraphs, kind);
     if kind == HintKind::Command {
         let secondary_key = key.to_owned();
         let secondary = hints.clone();
@@ -362,7 +363,7 @@ pub(crate) fn attach_info_popover<S: 'static>(
     open: bool,
     activate: crate::primitives::TxAction<S>,
 ) -> El {
-    let (button, scroll) = hint(key, button, hints, paragraphs, HintKind::Info);
+    let (button, scroll) = hint::<S>(key, button, hints, paragraphs, HintKind::Info);
     let dismiss = open.then(|| {
         let hints = hints.clone();
         Rc::new(move |_: &mut S, _: &mut Tx| {
