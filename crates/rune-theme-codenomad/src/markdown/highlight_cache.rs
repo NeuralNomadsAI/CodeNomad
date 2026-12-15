@@ -17,15 +17,13 @@ pub(super) const MAX_SYNTAX_CACHE_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct PaletteFingerprint {
     dark: bool,
-    source_palette: bool,
     palette: Option<crate::palettes::PaletteKey>,
 }
 
 pub(super) fn palette_fingerprint(dark: bool) -> PaletteFingerprint {
     PaletteFingerprint {
         dark,
-        source_palette: crate::layout::source_palette(),
-        palette: crate::palettes::active(dark).map(|p| p.cache_key()),
+        palette: crate::palettes::effective(dark).map(|p| p.cache_key()),
     }
 }
 

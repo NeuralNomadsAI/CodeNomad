@@ -95,31 +95,18 @@ fn document() -> &'static Value {
     DOCUMENT.get_or_init(|| serde_json::from_str(THEME).expect("generated CodeNomad theme"))
 }
 pub(crate) fn theme(dark: bool) -> ThemeRef {
-    if let Some(palette) = palettes::active(dark) {
+    if let Some(palette) = palettes::effective(dark) {
         return match palette {
             palettes::ResolvedPalette::BuiltIn(palette) => ThemeRef::Static(palette.theme()),
             palettes::ResolvedPalette::Custom(palette) => ThemeRef::Dynamic(palette),
         };
     }
-    static THEMES: [OnceLock<Theme>; 4] = [const { OnceLock::new() }; 4];
-    ThemeRef::Static(THEMES[palette_index(dark)].get_or_init(|| {
-        let doc = document();
-        if layout::source_palette() {
-            let product = serde_json::json!({
-                "blend": doc["blend"],
-                "name": doc["name"],
-                "light": doc["product"]["light"]["colors"],
-                "dark": doc["product"]["dark"]["colors"],
-            });
-            Theme::from_value(&product, dark)
-        } else {
-            Theme::from_value(doc, dark)
-        }
-        .expect("generated CodeNomad colors")
-    }))
-}
-fn palette_index(dark: bool) -> usize {
-    2 * usize::from(layout::source_palette()) + usize::from(dark)
+    static THEMES: [OnceLock<Theme>; 2] = [const { OnceLock::new() }; 2];
+    ThemeRef::Static(
+        THEMES[usize::from(dark)].get_or_init(|| {
+            Theme::from_value(document(), dark).expect("generated CodeNomad colors")
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -152,12 +139,7 @@ mod tests {
         let doc = document();
         assert!(doc.get("gaps").is_none(), "unexpected top-level gaps");
         assert!(doc.get("layout").is_none(), "unexpected top-level layout");
-        for mode in ["light", "dark"] {
-            assert!(
-                doc["product"][mode].get("shadows").is_none(),
-                "unexpected product.{mode}.shadows"
-            );
-        }
+        assert!(doc.get("product").is_none(), "unexpected top-level product");
 
         let shared_numbers = doc["numbers"]["shared"]
             .as_object()

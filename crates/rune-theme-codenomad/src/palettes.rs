@@ -22,9 +22,9 @@ pub struct Palette {
     high_contrast: bool,
     source: &'static Value,
     theme: OnceLock<Theme>,
-    pub(crate) kit: OnceLock<Box<Kit>>,
-    pub(crate) field: OnceLock<Box<Kit>>,
-    pub(crate) code: OnceLock<Box<Kit>>,
+    kit: OnceLock<Box<Kit>>,
+    field: OnceLock<Box<Kit>>,
+    code: OnceLock<Box<Kit>>,
 }
 
 pub(super) fn base_tokens(dark: bool) -> &'static serde_json::Map<String, Value> {
@@ -60,6 +60,26 @@ impl Palette {
                 (mode): derived,
             });
             Theme::from_value(&document, self.dark).expect("derived palette tokens")
+        })
+    }
+
+    pub(crate) fn kit(&self) -> &Kit {
+        self.kit
+            .get_or_init(|| crate::kit::build_from(self.dark, &|name| self.theme().color(name)))
+    }
+
+    pub(crate) fn field_kit(&self) -> &Kit {
+        self.field
+            .get_or_init(|| crate::kit::build_field_kit(self.kit()))
+    }
+
+    pub(crate) fn code_kit(&self) -> &Kit {
+        self.code.get_or_init(|| {
+            crate::document_reader::editor::build_code_kit(
+                self.dark,
+                self.kit(),
+                self.theme().color("surface-inset"),
+            )
         })
     }
 }
@@ -224,6 +244,15 @@ pub fn built_in() -> &'static [Palette] {
     variants(false)
 }
 
+/// The built-in product default palette for `dark` (`"mist"`) or light (`"porcelain"`).
+pub fn product_default(dark: bool) -> &'static Palette {
+    let id = if dark { "mist" } else { "porcelain" };
+    built_in()
+        .iter()
+        .find(|palette| palette.dark == dark && palette.id == id)
+        .expect("built-in product default palette")
+}
+
 pub fn increased_contrast(palette: Option<&Palette>, dark: bool) -> Option<&'static Palette> {
     let id = palette.map_or(if dark { "classic" } else { "light" }, |palette| palette.id);
     variants(true)
@@ -264,27 +293,59 @@ fn variants(high_contrast: bool) -> &'static [Palette] {
 #[test]
 fn both_palette_variants_cover_the_source_colours() {
     for palette in variants(false).iter().chain(variants(true)) {
-        let mode = if palette.dark { "dark" } else { "light" };
+        let base = base_tokens(palette.dark);
         let derived = derive::derive_palette_colors(
             Some(palette.id),
             palette.dark,
             palette.high_contrast,
             &palette.colors(),
-            base_tokens(palette.dark),
+            base,
         );
-        for key in crate::document()["product"][mode]["colors"]
-            .as_object()
-            .unwrap()
-            .keys()
-        {
+        for key in base.keys() {
             assert!(derived[key].is_string(), "{} is missing {key}", palette.id);
         }
         let _ = palette.theme();
     }
 }
 
+#[cfg(test)]
+#[test]
+fn source_palette_resolves_product_default_without_shadowing_active_palette() {
+    for (dark, expected_id) in [(false, "porcelain"), (true, "mist")] {
+        let default = product_default(dark);
+        assert_eq!(default.id, expected_id);
+        assert_eq!(default.dark, dark);
+        assert!(effective(dark).is_none());
+
+        let fallback_key = crate::layout::with_source_palette(|| {
+            let resolved = effective(dark).expect("source palette resolves product default");
+            assert_eq!(resolved.id(), expected_id);
+            assert_eq!(resolved.dark(), dark);
+            resolved.cache_key()
+        });
+        let explicit_key = with_palette(Some(default), || {
+            effective(dark).expect("explicit default").cache_key()
+        });
+        assert_eq!(fallback_key, explicit_key);
+
+        let contrast = increased_contrast(Some(default), dark).expect("high-contrast variant");
+        with_palette(Some(contrast), || {
+            crate::layout::with_source_palette(|| {
+                let resolved = effective(dark).expect("active palette wins over source fallback");
+                assert_eq!(resolved.cache_key(), PaletteKey::BuiltIn(contrast.id, true));
+            });
+        });
+    }
+}
+
 pub(crate) fn active(dark: bool) -> Option<ResolvedPalette> {
     current().filter(|palette| palette.dark() == dark)
+}
+
+pub(crate) fn effective(dark: bool) -> Option<ResolvedPalette> {
+    active(dark).or_else(|| {
+        crate::layout::source_palette().then(|| ResolvedPalette::BuiltIn(product_default(dark)))
+    })
 }
 
 pub(crate) fn current() -> Option<ResolvedPalette> {

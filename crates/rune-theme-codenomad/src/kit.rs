@@ -56,30 +56,24 @@ impl AsRef<Kit> for KitRef {
 }
 
 pub fn kit(dark: bool) -> KitRef {
-    if let Some(palette) = crate::palettes::active(dark) {
+    if let Some(palette) = crate::palettes::effective(dark) {
         return match palette {
-            ResolvedPalette::BuiltIn(palette) => {
-                KitRef::static_kit(palette.kit.get_or_init(|| build(dark)))
-            }
+            ResolvedPalette::BuiltIn(palette) => KitRef::static_kit(palette.kit()),
             ResolvedPalette::Custom(palette) => KitRef::dynamic(palette, DynamicKit::Base),
         };
     }
-    static KITS: [OnceLock<Box<Kit>>; 4] = [const { OnceLock::new() }; 4];
-    KitRef::static_kit(KITS[crate::palette_index(dark)].get_or_init(|| build(dark)))
+    static KITS: [OnceLock<Box<Kit>>; 2] = [const { OnceLock::new() }; 2];
+    KitRef::static_kit(KITS[usize::from(dark)].get_or_init(|| build(dark)))
 }
 pub fn field_kit(dark: bool) -> KitRef {
-    if let Some(palette) = crate::palettes::active(dark) {
+    if let Some(palette) = crate::palettes::effective(dark) {
         return match palette {
-            ResolvedPalette::BuiltIn(palette) => {
-                KitRef::static_kit(palette.field.get_or_init(|| build_field_kit(&kit(dark))))
-            }
+            ResolvedPalette::BuiltIn(palette) => KitRef::static_kit(palette.field_kit()),
             ResolvedPalette::Custom(palette) => KitRef::dynamic(palette, DynamicKit::Field),
         };
     }
-    static FIELDS: [OnceLock<Box<Kit>>; 4] = [const { OnceLock::new() }; 4];
-    KitRef::static_kit(
-        FIELDS[crate::palette_index(dark)].get_or_init(|| build_field_kit(&kit(dark))),
-    )
+    static FIELDS: [OnceLock<Box<Kit>>; 2] = [const { OnceLock::new() }; 2];
+    KitRef::static_kit(FIELDS[usize::from(dark)].get_or_init(|| build_field_kit(&kit(dark))))
 }
 #[inline(never)]
 pub(crate) fn build_field_kit(base: &Kit) -> Box<Kit> {
