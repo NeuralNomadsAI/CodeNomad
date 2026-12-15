@@ -4160,8 +4160,8 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          PINNED_REF="8eea95fd5d84ba71b79965c9d33f30a6abca6cce"
-          EXPECTED_SHA256="b2206929516c05e9ff082d1b76041ae8fca48ec0fd437a6cada30fb3c866980b"
+          PINNED_REF="d0c6a10a78280d22137dbcf08ab1938f26a33fbd"
+          EXPECTED_SHA256="468b1c20abf821fc2661be55013b1ce811742d33d44e922e9bc93d8f541da51f"
           UPDATER_SCRIPT=$(mktemp --suffix=.mjs "${RUNNER_TEMP}/updater-artifacts-XXXXXX")
           status=$(curl -sSL -o "$UPDATER_SCRIPT" -w '%{http_code}' \
             -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -4264,7 +4264,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          EXPECTED_SHA256="b2206929516c05e9ff082d1b76041ae8fca48ec0fd437a6cada30fb3c866980b"
+          EXPECTED_SHA256="468b1c20abf821fc2661be55013b1ce811742d33d44e922e9bc93d8f541da51f"
           if [[ -z "$UPDATER_SCRIPT" || ! -f "$UPDATER_SCRIPT" || -L "$UPDATER_SCRIPT" ]]; then
             echo "Pinned updater script is missing or invalid" >&2
             exit 1
@@ -4375,7 +4375,7 @@ jobs:
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
-          EXPECTED_SHA256="b2206929516c05e9ff082d1b76041ae8fca48ec0fd437a6cada30fb3c866980b"
+          EXPECTED_SHA256="468b1c20abf821fc2661be55013b1ce811742d33d44e922e9bc93d8f541da51f"
           read -r ACTUAL_SHA256 _ < <(sha256sum "$UPDATER_SCRIPT")
           if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
             echo "SHA-256 mismatch for pinned updater-artifacts.mjs before verification" >&2
