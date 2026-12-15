@@ -3,7 +3,7 @@ import type { Goal } from "@opencode/schema/goal"
 import type { Session } from "@opencode/schema/session"
 import { type MissionAutonomy, activeRun } from "./autonomy"
 import {
-  confirmChildDelivery, matchesChildWait, pendingChildRepair, restartedChildWake, wakeForChildren,
+  canResumeRestartedWait, confirmChildDelivery, matchesChildWait, pendingChildRepair, wakeForChildren,
 } from "./child-wait"
 import { beforeArming, confirmsCreation, contradictedReadback, decideGoalRecovery, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
@@ -437,7 +437,8 @@ export class MissionReconciler {
       // identity of a replacement Goal; keep the fence against late reports.
       const replaced = current?.id !== mission.goal.goalID
       if (wait && !wait.interrupted && (current === null || replaced || (current.status === "paused"
-        && current.reason === "Paused by the user" && current.updatedAt > (wait.pausedAt ?? wait.pauseWindow?.to ?? Infinity)))) {
+        && current.reason === "Paused by the user"
+        && current.updatedAt > (wait.pausedAt ?? wait.pauseWindow?.to ?? (wait.resumeWindow || wait.resumeAt !== undefined ? -Infinity : Infinity))))) {
         let changed = false
         const updated = await this.host.store.update(mission.id, undefined, cur => {
           if (cur.status !== "running" || cur.sessionID !== sessionID || activeRun(cur)?.id !== activeRun(mission)?.id
@@ -451,7 +452,8 @@ export class MissionReconciler {
       }
       if (beforeArming(mission, current)) return "noop"
       if (mission.goal.childResult && isRestartResumable(mission, current) && replaced) return "noop"
-      if (wait && (current?.status !== "active" || current.id !== mission.goal.goalID) && !restartedChildWake(mission, current)) return "noop"
+      if (wait && (current?.status !== "active" || current.id !== mission.goal.goalID)
+        && !await canResumeRestartedWait(this.host.passContext, mission, current)) return "noop"
       if (pendingChildRepair(mission, current)) {
         const repaired = await wakeForChildren(this.host.passContext, mission, this.host.now)
         if (repaired.mission.revision !== mission.revision) this.host.emit(repaired.mission)
@@ -511,6 +513,7 @@ export class MissionReconciler {
     if (
       mission.goal
       && !mission.goal.childWait
+      && !(mission.goal.childResult && goal?.status !== "active")
       && mission.goal.armingAt === undefined && !mission.goal.creation
       && mission.goal.activatedAt === activatedAt
       && mission.goal.goalID === goal?.id

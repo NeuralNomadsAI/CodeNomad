@@ -321,7 +321,7 @@ export function lastAdmittedRun(doc: MissionDocV3): MissionRunV3 | undefined {
   return latest
 }
 
-function isCommandRun(doc: MissionDocV3, run: MissionRunV3): boolean {
+export function isCommandRun(doc: MissionDocV3, run: MissionRunV3): boolean {
   return Boolean(run.shell || (run.trigger === "schedule" && doc.schedules.some(s => s.id === run.scheduleID && s.kind === "shell")))
 }
 

@@ -5,11 +5,22 @@ import { beforeArming, matchesArming, queueID } from "./goal-observation"
 import { goalSnapshot, isRestartResumable, issuedGoal } from "./runtime-helpers"
 import { childWakeCheck, commandActivation, confirmGoalActivation, markGoalControl, replayPendingReports, withGoalControl } from "./runtime-locks"
 import type { ScheduleTickContext } from "./runtime-schedule"
-import { activeRun, type MissionDocV3 } from "./schema"
+import { activeRun, isCommandRun, type MissionDocV3, type MissionRunV3 } from "./schema"
 
 type Context = Pick<ScheduleTickContext, "store" | "native">
 type ChildWait = NonNullable<MissionDocV3["goal"]>["childWait"]
 const userPause = "Paused by the user"
+
+function passBound(doc: MissionDocV3, wait: NonNullable<ChildWait>) {
+  const run = activeRun(doc)
+  return doc.status === "running" && !doc.pendingStopSessionIDs && doc.sessionID === wait.sessionID
+    && !!run && !run.shell && run.id === wait.runID
+}
+
+export function childWaitBoundToPass(doc: MissionDocV3) {
+  const wait = doc.goal?.childWait
+  return !!wait && passBound(doc, wait)
+}
 
 export function matchesChildWait(doc: MissionDocV3, live: Goal.State | null) {
   const wait = doc.goal?.childWait
@@ -21,7 +32,7 @@ export function matchesChildWait(doc: MissionDocV3, live: Goal.State | null) {
 
 export function pendingChildRepair(doc: MissionDocV3, live: Goal.State | null) {
   const wait = doc.goal?.childWait
-  if (!wait || live?.status !== "active" || live.id !== doc.goal?.goalID) return false
+  if (!wait || !passBound(doc, wait) || live?.status !== "active" || live.id !== doc.goal?.goalID) return false
   const window = wait.resumeWindow
   return window ? live.updatedAt >= window.from && live.updatedAt <= window.to : live.updatedAt === wait.resumeAt
 }
@@ -51,15 +62,38 @@ export function restartedChildWake(doc: MissionDocV3, live: Goal.State | null) {
   const retry = wait.resumeWindow?.restart
   if (retry && retry.boot === live.boot) return live.updatedAt === retry.pausedAt
   const since = wait.queuedIn ? saved.dispatchedAt : wait.resumeAt ?? wait.resumeWindow?.to
-  return wait.queuedIn !== queueID && since !== undefined && live.updatedAt >= since
+  if (since !== undefined) return wait.queuedIn !== queueID && live.updatedAt >= since
+  const paused = wait.pausedAt ?? wait.pauseWindow?.to
+  return !!saved.childResult && paused !== undefined && live.updatedAt > paused
+}
+
+/** Also recover a restart pause when all eligible children already left before any wake was sent. */
+export async function canResumeRestartedWait(ctx: Context, doc: MissionDocV3, live: Goal.State | null) {
+  if (restartedChildWake(doc, live)) return true
+  const saved = doc.goal
+  const wait = saved?.childWait
+  if (!wait || !live || !bound(doc, live) || !isRestartResumable(doc, live)) return false
+  if (wait.queuedIn || wait.resumeAt !== undefined || wait.resumeWindow) return false
+  const paused = wait.pausedAt ?? wait.pauseWindow?.to
+  if (paused === undefined || live.updatedAt <= paused) return false
+  return !await hasReportingChild(ctx, doc)
 }
 
 function bound(doc: MissionDocV3, live: Goal.State) {
   const wait = doc.goal?.childWait
-  const run = activeRun(doc)
-  return !!wait && !wait.interrupted && doc.status === "running" && !doc.pendingStopSessionIDs && doc.sessionID === wait.sessionID
-    && !!run && !run.shell && run.id === wait.runID
+  return !!wait && !wait.interrupted && passBound(doc, wait)
     && live.id === doc.goal?.goalID && live.rounds < live.maxRounds
+}
+
+function childCanAdvance(child: MissionDocV3, pass: MissionRunV3) {
+  if (child.autonomy) return true
+  const goal = child.goal
+  if (!goal) return true
+  if (goal.childWait && goal.childWait.runID === pass.id) return !goal.childWait.interrupted
+  // A freshly started or reticked pass may not have armed or activated its Goal yet.
+  if ((goal.dispatchedAt ?? -1) < pass.startedAt && (goal.activatedAt ?? -1) < pass.startedAt) return true
+  return goal.status === "active" || goal.armingAt !== undefined || !!goal.restartPending || !!goal.blockedRestart
+    || (goal.status === "paused" && !!goal.childResult)
 }
 
 /** Reserve the wait in the progress write. A child can report while /goal pause is in flight. */
@@ -79,7 +113,7 @@ async function hasReportingChild(ctx: Context, doc: MissionDocV3) {
     const child = await ctx.store.get(node.childMissionID, true)
     const pass = child && activeRun(child)
     if (child?.parentID === doc.id && child.autoReport && child.status === "running" && child.sessionID
-      && child.sessionID === node.sessionID && pass && !pass.shell) return true
+      && child.sessionID === node.sessionID && pass && !isCommandRun(child, pass) && childCanAdvance(child, pass)) return true
   }
   return false
 }
@@ -100,27 +134,35 @@ async function pauseAndConfirm(ctx: Context, doc: MissionDocV3, now: () => numbe
   let wait: typeof reservation | undefined
   if (live !== "unavailable" && live?.status === "active" && !beforeArming(doc, live)
     && issuedGoal(doc, live) && live.rounds < live.maxRounds) {
-    const from = now()
-    const sent = await native.sendGoalCommand(sessionID, "pause")
-    const to = now()
-    let seen = await native.readGoal(sessionID)
-    if (seen === "unavailable") seen = await native.readGoal(sessionID)
-    // A lost acknowledgement can still leave the matching command's write.
-    // Later user pauses must fall outside this interval.
-    if (seen === "unavailable" && sent) wait = { ...reservation, pauseWindow: { from, to } }
-    else if (seen !== "unavailable" && seen?.status === "paused" && seen.id === live.id
-      && seen.reason === userPause && seen.updatedAt >= from && seen.updatedAt <= to
-      && seen.rounds === live.rounds) wait = { ...reservation, pausedAt: seen.updatedAt }
+    const latest = await store.get(doc.id, true)
+    if (latest && passBound(latest, reservation) && latest.goal?.childWait && !latest.goal.childWait.interrupted
+      && !latest.goal.childResult && await hasReportingChild(ctx, latest)) {
+      const from = now()
+      const sent = await native.sendGoalCommand(sessionID, "pause")
+      const to = now()
+      let seen = await native.readGoal(sessionID)
+      if (seen === "unavailable") seen = await native.readGoal(sessionID)
+      // A lost acknowledgement can still leave the matching command's write.
+      // Later user pauses must fall outside this interval.
+      if (seen === "unavailable" && sent) wait = { ...reservation, pauseWindow: { from, to } }
+      else if (seen !== "unavailable" && seen?.status === "paused" && seen.id === live.id
+        && seen.reason === userPause && seen.updatedAt >= from && seen.updatedAt <= to
+        && seen.rounds === live.rounds) wait = { ...reservation, pausedAt: seen.updatedAt }
+    }
   }
-  return store.update(doc.id, undefined, cur => ({
-    ...cur, goal: wait && live && live !== "unavailable" ? {
-      ...goalSnapshot(cur, live, now()), status: "paused", dispatchedAt: cur.goal?.dispatchedAt, activatedAt: live.updatedAt,
-      childWait: wait, childResult: cur.goal?.childResult,
-    } : { ...cur.goal!, childWait: undefined },
-  }), "retry")
+  return store.update(doc.id, undefined, cur => {
+    if (!cur.goal?.childWait || !passBound(cur, reservation)) return cur
+    return {
+      ...cur, goal: wait && live && live !== "unavailable" ? {
+        ...goalSnapshot(cur, live, now()), status: "paused", dispatchedAt: cur.goal?.dispatchedAt, activatedAt: live.updatedAt,
+        childWait: { ...wait, ...(cur.goal.childWait.interrupted ? { interrupted: true } : {}) },
+        childResult: cur.goal?.childResult,
+      } : { ...cur.goal, childWait: undefined },
+    }
+  }, "retry")
 }
 
-type Wake = { mission: MissionDocV3; outcome: "skipped" | "unavailable" | "queued" | "active" }
+type Wake = { mission: MissionDocV3; outcome: "skipped" | "unavailable" | "queued" | "active" | "restart"; live?: Goal.State }
 
 /** Replayed reports can supersede the command's document even on refusal. */
 export async function wakeForChildren(ctx: Context, doc: MissionDocV3, now: () => number): Promise<Wake> {
@@ -132,7 +174,7 @@ export async function wakeForChildren(ctx: Context, doc: MissionDocV3, now: () =
   if (!doc.goal?.childResult && !wait.queuedIn && wait.resumeAt === undefined && !wait.resumeWindow
     && await hasReportingChild(ctx, doc)) return { mission: doc, outcome: "skipped" }
   const { result, mission } = await withGoalControl(ctx.store, doc, () => resumeAndConfirm(ctx, doc, now))
-  return { mission: mission ?? result.mission, outcome: result.outcome }
+  return { mission: mission ?? result.mission, outcome: result.outcome, live: result.live }
 }
 
 // The write may have failed. Only retry against the very same receipt,
@@ -164,6 +206,9 @@ async function resumeAndConfirm(ctx: Context, doc: MissionDocV3, now: () => numb
     return finish("skipped")
   }
   if (pendingChildRepair(doc, initial)) return confirmChildDelivery(ctx, doc, now, initial, wait.resumeWindow)
+  if (!matchesChildWait(doc, initial) && await canResumeRestartedWait(ctx, doc, initial)) {
+    return { mission: doc, outcome: "restart", live: initial }
+  }
   if (wait.resumeAt !== undefined || !matchesChildWait(doc, initial)) return finish("skipped")
   // The command left the original pause intact. A new child can now satisfy the wait.
   if (wait.resumeWindow && !doc.goal?.childResult && await hasReportingChild(ctx, doc)) return finish("skipped")
