@@ -182,8 +182,8 @@ export class MissionWakeCoordinator {
         }
         // A requeue can reach the session before Resume loses its reply.
         // Roll back the control state, retaining that new delivery boundary.
-        const autonomy = before.autonomy && cur.autonomy!.openingSince !== doc.autonomy!.openingSince
-          ? { ...before.autonomy, openingSince: cur.autonomy!.openingSince } : before.autonomy
+        const autonomy = before.autonomy && cur.autonomy && doc.autonomy && cur.autonomy.openingSince !== doc.autonomy.openingSince
+          ? { ...before.autonomy, openingSince: cur.autonomy.openingSince } : before.autonomy
         return { ...cur, status: "paused", autonomy, schedules: before.schedules,
           calendarSuspended: before.calendarSuspended, gracefulPause: before.gracefulPause }
       }, "retry")
