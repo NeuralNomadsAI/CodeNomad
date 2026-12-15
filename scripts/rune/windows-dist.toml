@@ -36,7 +36,6 @@ png.opt-level = 3
 zune-jpeg.opt-level = 3
 rav1d.opt-level = 3
 yuv.opt-level = 3
-rune-resvg.opt-level = 3
 # HTTP, SSE and TLS.
 reqwest.opt-level = 3
 rustls.opt-level = 3

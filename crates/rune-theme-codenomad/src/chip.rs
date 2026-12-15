@@ -364,6 +364,12 @@ impl Chip {
             badge = badge.font(font);
         } else if let Some(role) = self.text_role {
             badge = badge.font(resolved.t.text(role));
+        } else if self.fit == TextFit::WrapAnywhere {
+            let size = resolved.t.number("font-size-xs").px();
+            badge = badge.font(TextStyle::new(
+                size,
+                resolved.t.number("font-weight-medium").px(),
+            ));
         }
         badge = match self.fit {
             TextFit::Natural => badge,
@@ -373,7 +379,10 @@ impl Chip {
         if self.auto_direction {
             badge = badge.dir(Direction::Auto);
         }
-        let has_a11y_label = self.a11y_label.is_some();
+        let has_a11y_label = self
+            .a11y_label
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
         if let Some(a11y) = self.a11y_label {
             badge = badge.a11y_label(a11y);
         }
