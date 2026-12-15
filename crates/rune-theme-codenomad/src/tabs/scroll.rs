@@ -1,13 +1,10 @@
 //! Horizontal tab-strip overlay scrolling and pointer drag-to-reorder state.
 //! Shared by both project tabs and right-panel tabs.
 //!
-//! Styled `rune_kit::TabStrip` (`50ee34cb1`, tracked upstream in `anomalyco/rune#7911`) still
-//! hardcodes rounded 6pt pill tabs (`RADIUS = 6.0`), has no top overlay scrollbar lane, and omits
-//! keyboard tab reordering. Headless `rune_kit::headless::TabStrip` hardcodes a 4pt drag slop
-//! (CodeNomad requires 6pt), an English `"Close "` label prefix, and nests the close button inside
-//! `role="tab"`. This module and [`super::interaction`] compose the usable `rune_kit` primitives
-//! (`RovingFocus`, `landing_slot_along`, `aria_tab_list`, `aria_tab`, `AutoScrollConfig`,
-//! `compute_auto_scroll_axis`, `ScrollBarStyle`) with CodeNomad's square bordered tab strips.
+//! Composes `rune_kit` primitives (`RovingFocus`, `landing_slot_along`, `aria_tab_list`,
+//! `aria_tab`, `AutoScrollConfig`, `compute_auto_scroll_axis`, `ScrollBarStyle::top`) with
+//! CodeNomad's square bordered tab strips, 6 pt drag threshold, keyboard tab reordering, and
+//! localized close controls.
 pub use super::interaction::{DRAGGED_TAB_OPACITY, DRAGGED_TAB_PAINT_ORDER};
 pub(crate) use super::interaction::{
     TabKeyConfig, apply_drag_transform, attach_tab_list_keys, drag_transform, sibling_slide_offset,
@@ -83,7 +80,7 @@ pub(crate) fn horizontal_scroller<S: 'static>(
     } else {
         base.child(list)
     };
-    scroller.scroll_bar_styled(overlay_scrollbar_style(dark, tab_height))
+    scroller.scroll_bar_styled(overlay_scrollbar_style(dark))
 }
 
 /// Live horizontal drag-reorder transform matching Solid's sortable tab strips:
@@ -681,14 +678,13 @@ pub(crate) fn scrollbar_lane(dark: bool) -> f32 {
 }
 
 /// Shared transparent overlay horizontal scrollbar placed in the top lane directly above a tab
-/// strip of height `tab_height`, capturing drags only on the thumb itself.
-fn overlay_scrollbar_style(dark: bool, tab_height: f32) -> rune_kit::ScrollBarStyle {
+/// strip via [`rune_kit::ScrollBarStyle::top`], capturing drags only on the thumb itself.
+fn overlay_scrollbar_style(dark: bool) -> rune_kit::ScrollBarStyle {
     let k = kit(dark);
     let lane = scrollbar_lane(dark);
     rune_kit::ScrollBarStyle::scroll_view(&k)
-        .horizontal()
+        .top()
         .webkit_parts(lane, 2.0, 4.0)
-        .track_offset(0.0, tab_height)
         .thumb(k.c.border_strong.alpha(0.55))
         .thumb_hover(k.c.border_strong.alpha(0.9))
 }

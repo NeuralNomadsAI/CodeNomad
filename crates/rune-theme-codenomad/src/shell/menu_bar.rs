@@ -1,17 +1,8 @@
 //! The window's titlebar menus as native top-level menus (the macOS system menu bar).
 //!
-//! Kept distinct from the in-window titlebar [`super::titlebar_menubar`] and context/action menus.
-//!
-//! Verified `rune-kit` (`51bc5b5`) gaps preventing `rune_kit::native_menu_bar` /
-//! `Menubar::from_menu_items` drop-in across native and in-window bars:
-//! - `overlays/menu/menubar/native.rs:328-341, 370`: `Menubar::from_menu_items` groups by
-//!   `MenuLocation::Named` and localizes top-level titles only via `rune::Label::Menu`, not
-//!   CodeNomad's 10-locale catalogue (`window.menu.*`).
-//! - `overlays/menu/menubar/native.rs:394-410`: `native_menu_bar` builds triggers and overlays in
-//!   one `.build(kit, layer)` call with no split `build_triggers`/`build_overlay` or compact mode.
-//! - `overlays/menu/menubar/native.rs:249-265, 388-389`: `from_menu_items` derives shortcut labels
-//!   only from executable `MenuItem::key_equivalent` and installs global shortcut handlers directly,
-//!   whereas CodeNomad displays custom hints while keeping execution in its guarded hotkey layer.
+//! Kept distinct from the in-window titlebar [`super::titlebar_menubar`] and context/action menus
+//! so native menus use CodeNomad's 10-locale catalogue while shortcut execution stays in the
+//! guarded hotkey layer.
 use super::TitlebarMenuEntry;
 use rune::{AppHandle, MenuItem, Tx};
 
