@@ -2,7 +2,7 @@ use super::super::view;
 use super::{sample_active, sample_shell, settle_list};
 use crate::{
     State,
-    files::test_http::{Http, wait},
+    files::test_http::{Http, settle_until, wait, wake_signal},
     platform,
     strings::t,
 };
@@ -444,11 +444,13 @@ fn automations_section_bulk_clears_done() {
             )
             .await;
         });
+        let (wake, wake_notify) = wake_signal();
         rt.update(|s, _| {
+            s.wake = wake;
             let wake = s.wake.clone();
             s.status_services.automations.clear_done(&wake);
         });
-        for _ in 0..50 {
+        settle_until(&wake_notify, "bulk clear done automations", || {
             let mut tx = Tx::default();
             let done = rt.state.status_services.automations.poll_at(
                 1000.0,
@@ -457,11 +459,9 @@ fn automations_section_bulk_clears_done() {
                 &rt.state.wake,
                 &mut tx,
             );
-            if done && rt.state.status_services.automations.clearing_done.is_none() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+            done && rt.state.status_services.automations.clearing_done.is_none()
+        })
+        .await;
         server.await.unwrap();
         assert_eq!(rt.state.status_services.automations.items.len(), 1);
         assert_eq!(rt.state.status_services.automations.items[0].id, "aut_1");

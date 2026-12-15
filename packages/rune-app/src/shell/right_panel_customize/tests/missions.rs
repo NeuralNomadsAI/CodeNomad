@@ -2,13 +2,23 @@ use super::super::{
     SECTION_MCP, SECTION_TOKENS, current, poll, popover_view, reset,
     state::{dispatch_missions_activation, missions_save_error_message},
 };
-use crate::{State, backend::Backend, workspace::RightPanelTab};
+use crate::{
+    State,
+    backend::Backend,
+    files::test_http::{settle_until, wake_signal},
+    workspace::RightPanelTab,
+};
 use codenomad_client::plugins::MISSIONS_PLUGIN_ID;
 use rune::Tx;
 use rune_theme_codenomad::layout::Layout;
+use std::sync::Arc;
 
-fn missions_popover_runtime(backend: Option<Backend>) -> rune::Runtime<State> {
+fn missions_popover_runtime(
+    backend: Option<Backend>,
+) -> (rune::Runtime<State>, Arc<tokio::sync::Notify>) {
     let mut state = crate::init();
+    let (wake, wake_notify) = wake_signal();
+    state.wake = wake;
     if let Some(backend) = backend {
         state.status_services.bind(&backend);
     }
@@ -35,7 +45,7 @@ fn missions_popover_runtime(backend: Option<Backend>) -> rune::Runtime<State> {
         rune::Env::new(false, 1.0),
     );
     rt.frame(0.02);
-    rt
+    (rt, wake_notify)
 }
 
 fn sample_missions_activation_reply(dir: &str, enabled: bool) -> serde_json::Value {
@@ -67,29 +77,16 @@ fn sample_missions_activation_reply(dir: &str, enabled: bool) -> serde_json::Val
     })
 }
 
-async fn wait_missions_activation_settled(state: &mut State) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while state
-        .status_services
-        .customize
-        .missions_activation
-        .is_some()
-    {
+async fn wait_missions_activation_settled(state: &mut State, wake_notify: &tokio::sync::Notify) {
+    settle_until(wake_notify, "Missions plugin activation", || {
         let _ = crate::strings::with_locale("en", || poll(state));
-        if state
+        state
             .status_services
             .customize
             .missions_activation
             .is_none()
-        {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for Missions plugin activation"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    })
+    .await;
 }
 
 #[test]
@@ -99,7 +96,7 @@ fn missions_disable_confirm_and_reenable_mutate_global_plugin_activation() {
         let http = crate::files::test_http::Http::new().await;
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo".into());
-        let mut rt = missions_popover_runtime(Some(backend));
+        let (mut rt, wake_notify) = missions_popover_runtime(Some(backend));
 
         // Click Missions -> opens confirmation dialog without sending any HTTP request yet.
         let (x, y) = rt.find("customize-tab-missions").unwrap();
@@ -142,7 +139,7 @@ fn missions_disable_confirm_and_reenable_mutate_global_plugin_activation() {
         disable_req
             .reply(200, sample_missions_activation_reply("/repo", false))
             .await;
-        wait_missions_activation_settled(&mut rt.state).await;
+        wait_missions_activation_settled(&mut rt.state, &wake_notify).await;
         assert!(rt.state.notifications.queued_messages().is_empty());
 
         // Direct re-enable -> dispatches PATCH /api/workspaces/owned/plugin-controls (enabled: true).
@@ -173,7 +170,7 @@ fn missions_disable_confirm_and_reenable_mutate_global_plugin_activation() {
         enable_req
             .reply(200, sample_missions_activation_reply("/repo", true))
             .await;
-        wait_missions_activation_settled(&mut rt.state).await;
+        wait_missions_activation_settled(&mut rt.state, &wake_notify).await;
         assert!(rt.state.notifications.queued_messages().is_empty());
     });
     reset();
@@ -186,7 +183,7 @@ fn missions_activation_failure_emits_opencode_error_notification_and_fences_scop
         let http = crate::files::test_http::Http::new().await;
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo".into());
-        let mut rt = missions_popover_runtime(Some(backend.clone()));
+        let (mut rt, wake_notify) = missions_popover_runtime(Some(backend.clone()));
 
         // 1. Confirmed disable fails with HTTP 500 -> emits formatted save error toast.
         let (x, y) = rt.find("customize-tab-missions").unwrap();
@@ -202,7 +199,7 @@ fn missions_activation_failure_emits_opencode_error_notification_and_fences_scop
         disable_req
             .reply(500, serde_json::json!({ "error": "boom" }))
             .await;
-        wait_missions_activation_settled(&mut rt.state).await;
+        wait_missions_activation_settled(&mut rt.state, &wake_notify).await;
 
         let expected_msg = crate::strings::with_locale("en", missions_save_error_message);
         assert_eq!(expected_msg, "Could not save Missions in Global.");
@@ -223,7 +220,7 @@ fn missions_activation_failure_emits_opencode_error_notification_and_fences_scop
         enable_req
             .reply(500, serde_json::json!({ "error": "boom" }))
             .await;
-        wait_missions_activation_settled(&mut rt.state).await;
+        wait_missions_activation_settled(&mut rt.state, &wake_notify).await;
         assert_eq!(
             rt.state.notifications.queued_messages(),
             vec![
@@ -239,6 +236,8 @@ fn missions_activation_failure_emits_opencode_error_notification_and_fences_scop
         );
 
         // 3. Switching workspace while a Missions mutation is in flight fences out late errors.
+        let (stale_wake, stale_done) = wake_signal();
+        rt.state.wake = stale_wake;
         let (x, y) = rt.find("customize-tab-missions").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
@@ -255,7 +254,9 @@ fn missions_activation_failure_emits_opencode_error_notification_and_fences_scop
         stale_req
             .reply(500, serde_json::json!({ "error": "late" }))
             .await;
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), stale_done.notified())
+            .await
+            .expect("stale Missions activation task did not finish");
         let _ = crate::strings::with_locale("en", || poll(&mut rt.state));
         assert_eq!(rt.state.notifications.queued_messages().len(), 2);
     });
@@ -264,11 +265,6 @@ fn missions_activation_failure_emits_opencode_error_notification_and_fences_scop
 
 #[test]
 fn missions_activation_fallback_dispatches_plugins_revalidation_in_same_poll_tick() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
     reset();
     crate::platform::block_on(async {
         let http = crate::files::test_http::Http::new().await;
@@ -297,11 +293,8 @@ fn missions_activation_fallback_dispatches_plugins_revalidation_in_same_poll_tic
             "right panel must be visible for status_services::poll"
         );
 
-        let woken = Arc::new(AtomicBool::new(false));
-        let wake_flag = woken.clone();
-        s.wake = Arc::new(move || {
-            wake_flag.store(true, Ordering::Release);
-        });
+        let (wake, wake_notify) = wake_signal();
+        s.wake = wake;
 
         // 1. Complete the sole initial PluginsPanel GET so it is settled and idle.
         let _ = crate::strings::with_locale("en", || {
@@ -317,21 +310,17 @@ fn missions_activation_fallback_dispatches_plugins_revalidation_in_same_poll_tic
         );
         let snapshot = sample_missions_activation_reply("/repo", true)["snapshot"].clone();
         initial_get.reply(200, snapshot).await;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !woken.load(Ordering::Acquire) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for initial plugin controls snapshot"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        tokio::time::timeout(std::time::Duration::from_secs(3), wake_notify.notified())
+            .await
+            .expect("timed out waiting for initial plugin controls snapshot");
         let _ = crate::strings::with_locale("en", || {
             crate::shell::status_services::poll(&mut s, 1.1, &mut tx)
         });
         assert!(!s.status_services.plugins.reading());
 
         // 2. Dispatch Missions Global disable PATCH and return HTTP 500 (fallback Err(_) path).
-        woken.store(false, Ordering::Release);
+        let (patch_wake, patch_notify) = wake_signal();
+        s.wake = patch_wake;
         dispatch_missions_activation(&mut s, false);
         let patch_req = http.accept().await;
         assert!(
@@ -346,14 +335,9 @@ fn missions_activation_fallback_dispatches_plugins_revalidation_in_same_poll_tic
             .await;
 
         // Wait for the background task's single wake().
-        let wake_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !woken.load(Ordering::Acquire) {
-            assert!(
-                std::time::Instant::now() < wake_deadline,
-                "timed out waiting for Missions activation wake"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        tokio::time::timeout(std::time::Duration::from_secs(3), patch_notify.notified())
+            .await
+            .expect("timed out waiting for Missions activation wake");
 
         // 3. A SINGLE status_services::poll call must settle Missions AND immediately start
         //    the follow-up GET /api/workspaces/owned/plugin-controls in the same tick.

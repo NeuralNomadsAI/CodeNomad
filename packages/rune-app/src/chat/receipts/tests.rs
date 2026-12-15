@@ -274,6 +274,8 @@ fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
         backend.workspace = "workspace".into();
         backend.session = "ses_fixture".into();
         let mut s = crate::init();
+        let (wake, wake_notify) = crate::files::test_http::wake_signal();
+        s.wake = wake;
         s.screen = crate::screen::Screen::Chat {
             launcher: Some(Box::new(crate::launcher::Launcher::new(
                 std::sync::Arc::new(|| {}),
@@ -330,20 +332,17 @@ fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
         );
         rt.poll = Some(crate::poll);
         rt.frame(0.0);
-        for _ in 0..40 {
+        crate::files::test_http::settle_until(&wake_notify, "launcher chat receipts", || {
             rt.frame(1.0 / 60.0);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            if rt
-                .state
-                .transcript_display
-                .receipts
-                .entries
-                .get(&Some("msg_1".into()))
+            let entries = &rt.state.transcript_display.receipts.entries;
+            entries
+                .get(&None)
                 .is_some_and(|entry| !entry.dirty && entry.job.is_none())
-            {
-                break;
-            }
-        }
+                && entries
+                    .get(&Some("msg_1".into()))
+                    .is_some_and(|entry| !entry.dirty && entry.job.is_none())
+        })
+        .await;
         assert!(
             rt.state
                 .transcript_display
@@ -406,6 +405,8 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
         backend.workspace = "workspace".into();
         backend.session = "ses_fixture".into();
         let mut s = crate::init();
+        let (wake, wake_notify) = crate::files::test_http::wake_signal();
+        s.wake = wake;
         s.phase = crate::Phase::Ready;
         for row in [
             json!({ "id": "msg_user", "type": "user", "text": "User prompt" }),
@@ -463,20 +464,20 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
         );
         rt.poll = Some(crate::poll);
         rt.frame(0.0);
-        for _ in 0..30 {
-            rt.frame(1.0 / 60.0);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            if rt
-                .state
-                .transcript_display
-                .receipts
-                .entries
-                .get(&Some("msg_asst".into()))
-                .is_some_and(|entry| !entry.dirty && entry.job.is_none())
-            {
-                break;
-            }
-        }
+        crate::files::test_http::settle_until(
+            &wake_notify,
+            "assistant permission receipts",
+            || {
+                rt.frame(1.0 / 60.0);
+                rt.state
+                    .transcript_display
+                    .receipts
+                    .entries
+                    .get(&Some("msg_asst".into()))
+                    .is_some_and(|entry| !entry.dirty && entry.job.is_none())
+            },
+        )
+        .await;
         let entries = &rt.state.transcript_display.receipts.entries;
         assert!(
             entries.contains_key(&Some("msg_asst".into())),

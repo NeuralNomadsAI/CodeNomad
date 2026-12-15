@@ -20,6 +20,52 @@ pub async fn wait<T>(task: impl std::future::Future<Output = T>) -> T {
         .await
         .expect("fixture deadline")
 }
+
+pub fn wake_signal() -> (rune::Waker, Arc<tokio::sync::Notify>) {
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let signal = Arc::clone(&notify);
+    (Arc::new(move || signal.notify_one()), notify)
+}
+
+pub async fn settle_until(
+    notify: &tokio::sync::Notify,
+    label: &str,
+    mut poll_done: impl FnMut() -> bool,
+) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !poll_done() {
+            notify.notified().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {label}"));
+}
+
+pub fn wake_channel() -> (rune::Waker, std::sync::mpsc::Receiver<()>) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    (
+        Arc::new(move || {
+            let _ = tx.try_send(());
+        }),
+        rx,
+    )
+}
+
+pub fn wait_woken(
+    rx: &std::sync::mpsc::Receiver<()>,
+    timeout: Duration,
+    label: &str,
+    mut poll_done: impl FnMut() -> bool,
+) {
+    let deadline = std::time::Instant::now() + timeout;
+    while !poll_done() {
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .unwrap_or_else(|| panic!("timed out waiting for {label}"));
+        rx.recv_timeout(remaining)
+            .unwrap_or_else(|_| panic!("timed out waiting for {label}"));
+    }
+}
 impl Http {
     pub async fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
