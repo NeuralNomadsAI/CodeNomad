@@ -276,3 +276,111 @@ fn cancel_jump_preserves_centered_search_position_until_manual_scroll() {
         }
     );
 }
+
+#[test]
+fn manual_scroll_clears_restored_resize_anchor_without_eviction_rescue() {
+    use super::Bookmark;
+
+    let mut reading = Reading::default();
+    reading.apply_restored(
+        &Bookmark::Message {
+            id: "long-a".into(),
+            offset: -120.0,
+        },
+        2,
+        true,
+    );
+    assert!(reading.resize_anchor.is_some());
+    assert_eq!(
+        reading.bookmark(false),
+        Bookmark::Message {
+            id: "long-a".into(),
+            offset: -120.0,
+        }
+    );
+
+    // Manual scroll after apply_restored (where resize_anchor.observed is None) must expire
+    // resize_anchor instead of mistaking a later row at the probe for a width-growth eviction.
+    reading.bump_manual_scroll();
+    assert_eq!(
+        reading.record_for_revision(
+            2,
+            "row-after",
+            100.0,
+            [0.0, 95.0, 500.0, 50.0],
+            |anchor, id| anchor == "long-a" && id == "row-after",
+        ),
+        None
+    );
+    assert!(reading.resize_anchor.is_none());
+    assert_eq!(
+        reading.bookmark(false),
+        Bookmark::Message {
+            id: "row-after".into(),
+            offset: -5.0,
+        }
+    );
+
+    // Same guarantee for rescue_target_if_evicted.
+    reading.apply_restored(
+        &Bookmark::Message {
+            id: "long-a".into(),
+            offset: -120.0,
+        },
+        3,
+        true,
+    );
+    let (_alive, rect) = reading.live_row_handle("row-after");
+    rect.set([0.0, 100.0, 500.0, 50.0]);
+    let rows = [row("long-a"), row("row-after")];
+    reading.bump_manual_scroll();
+    assert_eq!(
+        reading.rescue_target_if_evicted(&rows, [0.0, 100.0, 500.0, 300.0]),
+        None
+    );
+    assert!(reading.resize_anchor.is_none());
+}
+
+#[test]
+fn session_switch_a_b_a_drops_lookup_and_clears_stale_jump_and_resize_anchor() {
+    use super::{Bookmark, Jump};
+
+    let mut s = crate::init();
+    s.transcript_display.bind("server", "workspace", "ses-a");
+    let (send, recv) = codenomad_client::bounded(1);
+    {
+        let reading = s.transcript_display.reading_mut();
+        reading.arm_deferred_passage(("row-a".into(), -24.0));
+        reading.set_jump("u-old".into());
+        reading.apply_restored(
+            &Bookmark::Message {
+                id: "anchor-a".into(),
+                offset: -80.0,
+            },
+            4,
+            true,
+        );
+        reading.lookup = Some(Jump {
+            scope: s.input_scope.clone(),
+            position: Some("u-old".into()),
+            manual_seq: reading.manual_scroll_seq(),
+            steps: vec![true],
+            result: recv,
+        });
+    }
+
+    // Leaving A for B must immediately cancel A's in-flight outline lookup.
+    s.transcript_display.bind("server", "workspace", "ses-b");
+    assert!(
+        send.is_closed(),
+        "leaving session A must cancel its in-flight outline lookup immediately"
+    );
+
+    // Returning from B to A must not revive stale deferred reflow, jump target, lookup, or resize anchor.
+    s.transcript_display.bind("server", "workspace", "ses-a");
+    let reading = s.transcript_display.reading();
+    assert!(reading.deferred_passage.is_none());
+    assert!(reading.jump_target().is_none());
+    assert!(reading.lookup.is_none());
+    assert!(reading.resize_anchor.is_none());
+}

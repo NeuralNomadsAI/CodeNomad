@@ -221,7 +221,7 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
                 apply_alignment(s, tx);
             }
             JumpLanding::Filtered => refuse_filtered_with_origin(s, !target.id.is_empty()),
-            JumpLanding::Missing => owner(s).jump.retry = Some(target),
+            JumpLanding::Missing => retry_jump(s, target),
         }
         return;
     }
@@ -236,7 +236,7 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
         cancelled: cancelled.clone(),
     });
     let Some(commands) = s.commands.clone().filter(|_| owner(s).online) else {
-        owner(s).jump.retry = Some(target);
+        retry_jump(s, target);
         return;
     };
     reader::await_pending_anchor(s);
@@ -250,18 +250,28 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
             });
         }
         Err(_) => {
-            if let Some(reader) = &mut s.reader {
-                reader.release_pending_anchor();
-            }
-            owner(s).jump.retry = Some(target);
+            retry_jump(s, target);
             return;
         }
     }
+    let reading = s.transcript_display.reading_mut();
+    reading.discard_passage();
+    reading.clear_active_jump();
     let j = &mut owner(s).jump;
     j.browse = false;
     j.requested_active = (!target.id.is_empty()).then(|| target.id.clone());
     j.flight = Some((cancel, target));
     super::filters::reselect(s);
+}
+
+fn retry_jump(s: &mut State, target: Marker) {
+    if let Some(reader) = &mut s.reader {
+        reader.release_pending_anchor();
+    }
+    if target.id.is_empty() {
+        s.transcript_display.search_highlight = None;
+    }
+    owner(s).jump.retry = Some(target);
 }
 
 pub(super) fn refuse_filtered(s: &mut State) {
@@ -270,7 +280,10 @@ pub(super) fn refuse_filtered(s: &mut State) {
 
 fn refuse_filtered_with_origin(s: &mut State, from_rail: bool) {
     s.transcript_display.search_highlight = None;
-    owner(s).jump.filtered_by_rail = from_rail;
+    let j = &mut owner(s).jump;
+    j.locked = false;
+    j.active_version = None;
+    j.filtered_by_rail = from_rail;
     set_filtered(s, true);
 }
 
@@ -380,6 +393,7 @@ fn settle(s: &mut State, m: &Marker, (align_message, key, steps): (String, Strin
         s.transcript_display.mark_search_revealed(&key);
     }
     let resume_hit = hit.filter(|_| s.reader.as_ref().is_some_and(reader::Reader::is_resuming));
+    s.transcript_display.reading_mut().discard_passage();
     let t = owner(s);
     t.changed = true;
     t.jump.align = Some(Alignment::Row(align_message, key, hit));
@@ -389,58 +403,23 @@ fn settle(s: &mut State, m: &Marker, (align_message, key, steps): (String, Strin
     super::filters::reselect(s);
 }
 
-#[test]
-fn filtered_outline_continuation_lands_on_the_native_tail_with_or_without_a_gap() {
-    use codenomad_client::timeline::{WindowPosition, project};
-    use serde_json::json;
-    let mut s = crate::init();
-    crate::settings::fixture_transcript(
-        &mut s,
-        json!({"toolCallExpansionDefaults":{"tools":{"read":"hidden"}}}),
-    );
-    let index = [serde_json::from_value(json!({
-        "id":"a","seq":2,"type":"assistant","tools":1,"toolName":"read","text":1000,"reasoning":0,
-        "layout":"T-TX","omitted":{"text":0,"reasoning":0,"continues":true}
-    }))
-    .unwrap()];
-    let raw = project(&index, &[], WindowPosition::Historical).unwrap();
-    let (markers, _) = super::filters::project(&s, raw);
-    let target = markers.iter().find(|m| m.continued).unwrap();
-    for (count, native, fragment) in [
-        (1000, 501, 501),
-        (1000, 1001, 999),
-        (1001, 502, 502),
-        (1002, 503, 503),
-    ] {
-        let mut content = vec![json!({"type":"text","text":"visible"}); count];
-        if fragment == 999 {
-            for part in &mut content[1..999] {
-                part["text"] = json!("");
-            }
-            content[999]["partIndex"] = json!(native);
-        }
-        let page = crate::history::decode(json!({"status":"window","latest":true,"messages":[{
-            "id":"a","type":"assistant","time":{"completed":3},"content":content,
-            "continuationPartIndex":native,"priorTurnUsage":{"tokens":{"input":120}}
-        }]}))
-        .unwrap();
-        let local = anchors::blocks(&page.rows[0], 0, false);
-        assert_eq!(local.len(), if count > 1000 { 2 } else { 1 });
-        if count > 1000 {
-            let marker = Marker::from(local[1].marker);
-            let JumpLanding::Visible(_, key, 0) =
-                locate(&s, &page.rows, 0, false, &marker, Origin::Resident)
-            else {
-                panic!("missing local continuation");
-            };
-            assert_eq!(key, format!("fragment-a:{}", count - 500));
-        }
-        let JumpLanding::Visible(_, key, 0) =
-            locate(&s, &page.rows, 0, false, target, Origin::Outline)
-        else {
-            panic!("missing continuation at native part {native}");
-        };
-        assert_eq!(key, format!("fragment-a:{fragment}"));
+#[cfg(test)]
+pub(super) fn locate_visible_key(
+    s: &State,
+    rows: &[crate::history::Row],
+    row_index: usize,
+    at_tail: bool,
+    m: &Marker,
+    from_outline: bool,
+) -> Option<(String, usize)> {
+    let origin = if from_outline {
+        Origin::Outline
+    } else {
+        Origin::Resident
+    };
+    match locate(s, rows, row_index, at_tail, m, origin) {
+        JumpLanding::Visible(_, key, reveal) => Some((key, reveal)),
+        _ => None,
     }
 }
 
@@ -493,10 +472,7 @@ pub(super) fn admit_window(s: &mut State, serial: u64, page: Page, accept: impl 
                 reader::install_anchor(s, page);
                 settle(s, &target, (message, key, steps));
             } else {
-                if let Some(reader) = &mut s.reader {
-                    reader.release_pending_anchor();
-                }
-                owner(s).jump.retry = Some(target);
+                retry_jump(s, target);
             }
         }
         JumpLanding::Filtered => {
@@ -505,24 +481,15 @@ pub(super) fn admit_window(s: &mut State, serial: u64, page: Page, accept: impl 
             }
             refuse_filtered_with_origin(s, !target.id.is_empty());
         }
-        _ => {
-            if let Some(reader) = &mut s.reader {
-                reader.release_pending_anchor();
-            }
-            owner(s).jump.retry = Some(target);
-        }
+        _ => retry_jump(s, target),
     }
 }
 
 pub(crate) fn failed(s: &mut State, serial: u64) {
-    let j = &mut owner(s).jump;
-    if j.serial == serial
-        && let Some((_, target)) = j.flight.take()
+    if owner(s).jump.serial == serial
+        && let Some((_, target)) = owner(s).jump.flight.take()
     {
-        j.retry = Some(target);
-        if let Some(reader) = &mut s.reader {
-            reader.release_pending_anchor();
-        }
+        retry_jump(s, target);
     }
 }
 
@@ -632,10 +599,20 @@ pub(crate) fn restore_search(s: &mut State) {
         Landing::Visible(key, steps) => {
             anchors::reveal_parts(s, &hit.message, steps);
             s.transcript_display.mark_search_revealed(&key);
-            owner(s).jump.align = Some(Alignment::Row(hit.message, key, Some(hit.id)));
+            s.transcript_display.reading_mut().discard_passage();
+            let j = &mut owner(s).jump;
+            j.align = Some(Alignment::Row(hit.message, key, Some(hit.id)));
+            j.requested_active = None;
+            j.locked = true;
+            j.active_version = None;
         }
         Landing::Filtered => refuse_filtered(s),
-        Landing::Missing => {}
+        Landing::Missing => {
+            s.transcript_display.search_highlight = None;
+            let j = &mut owner(s).jump;
+            j.locked = false;
+            j.active_version = None;
+        }
     }
 }
 
@@ -649,6 +626,7 @@ pub(super) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
             .is_some_and(reader::Reader::has_pending_scroll)
     {
         owner(s).jump.align = Some(alignment);
+        tx.wake_after(std::time::Duration::ZERO);
         return false;
     }
     let (message, key, hit) = match alignment {
@@ -659,6 +637,7 @@ pub(super) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
             }
             if clock == tx.clock() || tx.input_waiting() {
                 owner(s).jump.align = Some(alignment);
+                tx.wake_after(std::time::Duration::ZERO);
                 return false;
             }
             let Some(target) = s
@@ -694,11 +673,11 @@ pub(super) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
             hit,
             clock: tx.clock(),
         });
-        s.transcript_display
-            .reading_mut()
-            .note_programmatic_scroll();
         tx.wake_after(std::time::Duration::ZERO);
     }
+    s.transcript_display
+        .reading_mut()
+        .note_programmatic_scroll();
     reader::set_timeline_position(s, message);
     true
 }

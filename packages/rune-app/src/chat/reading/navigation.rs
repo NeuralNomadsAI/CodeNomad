@@ -43,9 +43,14 @@ pub(crate) fn passage_target(s: &State) -> Option<(String, f32)> {
 }
 
 pub(crate) fn keep_passage(s: &State, tx: &mut Tx) {
-    if s.reader
-        .as_ref()
-        .is_some_and(crate::chat::reader::Reader::defers_scroll)
+    if s.paging
+        || s.reader
+            .as_ref()
+            .is_some_and(crate::chat::reader::Reader::defers_scroll)
+        || s.transcript_display.reading().awaiting_wheel_replay()
+        || s.transcript_display.reading().active_jump().is_some()
+        || s.transcript_display.reading().has_paging_key_at(tx.clock())
+        || s.transcript_display.timeline.blocks_passage_reflow()
     {
         return;
     }
@@ -217,6 +222,9 @@ fn reveal(s: &mut State, id: String, tx: &mut Tx) {
     reading.resize_anchor = None;
     reading.frame_restore = None;
     if resident {
+        reading.following = false;
+        reading.top = Some((id.clone(), 0.0, 0.0));
+        reading.top_manual_seq = reading.scroll_state.get().manual_seq;
         reading.note_programmatic_scroll();
         crate::chat::reader::retarget_pending_resume(s, &id);
         tx.scroll_key_to(id, 0.0);

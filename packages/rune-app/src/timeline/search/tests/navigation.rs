@@ -649,3 +649,101 @@ fn history_search_nav_keeps_input_focus_and_escape_respects_ime_and_modifiers() 
         "plain Escape must close history search"
     );
 }
+
+#[test]
+fn settled_search_does_not_hijack_pending_rail_or_paging_jump() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    crate::timeline::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    s.messages = vec![
+        crate::history::decode_message(&serde_json::json!({
+            "id": "m-1",
+            "type": "user",
+            "text": "needle match"
+        }))
+        .unwrap()
+        .into(),
+    ];
+    s.phase = crate::Phase::Ready;
+    let (cmd_tx, cmd_rx) = bounded(2);
+    s.commands = Some(cmd_tx);
+    let make_results = || Ranked::Ranked {
+        version: 1,
+        capped: false,
+        examined_before: 0,
+        exclusions: Vec::new(),
+        page: Page {
+            hits: vec![Hit {
+                session: "here".into(),
+                message: "m-1".into(),
+                role: "user".into(),
+                part: 0,
+                kind: Kind::Text,
+                excerpt: "needle match".into(),
+            }],
+            cursor: None,
+            scanned: 1,
+            skipped: 0,
+        },
+    };
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.update(|s, tx| {
+        // Put a remote rail jump in flight while search completes.
+        crate::timeline::owner(s)
+            .markers
+            .push(crate::timeline::Marker::from(
+                codenomad_client::timeline::Marker {
+                    message: "distant-target",
+                    kind: codenomad_client::timeline::MarkerKind::User,
+                    ordinal: 0,
+                    continued: false,
+                    omitted_before: false,
+                    tool_name: None,
+                },
+            ));
+        crate::timeline::navigation::select(s, "distant-target:User:0:false", tx);
+        assert!(crate::timeline::owner(s).jump.has_flight());
+        let crate::transport::Command::Anchor(anchor) = cmd_rx.try_recv().unwrap() else {
+            panic!("expected anchor")
+        };
+
+        let m = state(s);
+        m.open = true;
+        m.query = TextEdit::new("needle");
+        m.text = "needle".into();
+        let (cancel, _cancelled) = bounded(1);
+        let (out, complete) = bounded(1);
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
+        out.try_send(Ok(make_results())).unwrap();
+        assert!(poll(s, 0.5, tx));
+        assert!(
+            state(s).selected.is_none(),
+            "settled search must not auto-select over an in-flight rail jump"
+        );
+        assert!(
+            !anchor.cancelled.is_closed(),
+            "settled search must not cancel an in-flight rail jump"
+        );
+
+        // Once the rail jump is cleared, a fresh search still auto-selects the resident first hit.
+        crate::timeline::cancel_jump(s);
+        let m = state(s);
+        m.auto_placed = None;
+        let (cancel, _cancelled) = bounded(1);
+        let (out, complete) = bounded(1);
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
+        out.try_send(Ok(make_results())).unwrap();
+        assert!(poll(s, 1.0, tx));
+        assert_eq!(state(s).selected, Some(0));
+    });
+}

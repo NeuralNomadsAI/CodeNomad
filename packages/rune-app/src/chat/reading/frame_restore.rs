@@ -121,7 +121,7 @@ impl Reading {
             })
     }
 
-    pub(in crate::chat) fn awaiting_wheel_replay(&self) -> bool {
+    pub(crate) fn awaiting_wheel_replay(&self) -> bool {
         self.pending_resize_wheel_replay()
             || self.frame_restore.as_ref().is_some_and(|fr| {
                 !fr.handled

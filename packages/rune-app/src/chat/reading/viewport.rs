@@ -385,8 +385,10 @@ pub(crate) fn history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut
             && (s.transcript_display.reading().history_hovered
                 || (!hovered_in_other_scroller && tree_fallback_is_history)));
     let clock = tx.clock();
-    let reading = s.transcript_display.reading_mut();
     if targets_history {
+        crate::timeline::cancel_jump(s);
+        let reading = s.transcript_display.reading_mut();
+        reading.discard_passage();
         reading.paging_key_clock = Some(clock);
         reading.clear_sync_undo_gesture();
         if reading.on_history_input_pending(clock, true, false) {
@@ -407,7 +409,11 @@ pub(crate) fn history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut
             }
             return true;
         }
-    } else if reading.on_history_input_pending(clock, false, false) {
+    } else if s
+        .transcript_display
+        .reading_mut()
+        .on_history_input_pending(clock, false, false)
+    {
         tx.wake_after(std::time::Duration::ZERO);
     }
     false

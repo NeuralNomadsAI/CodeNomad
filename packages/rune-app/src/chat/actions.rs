@@ -357,8 +357,9 @@ impl Display {
             let mut next = self.saved.remove(session).unwrap_or_default();
             next.reading.clear_row_guard();
             let previous = std::mem::replace(&mut self.session, session.into());
-            let prev_active = std::mem::replace(&mut self.active, next);
+            let mut prev_active = std::mem::replace(&mut self.active, next);
             if !previous.is_empty() {
+                prev_active.reading.clear_row_guard();
                 self.saved.insert(previous, prev_active);
             }
             self.stream = StreamRender::default();

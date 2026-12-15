@@ -458,6 +458,15 @@ pub(crate) fn resume(s: &mut State, tx: &mut Tx) {
     }
 }
 
+pub(crate) fn latest_local(s: &mut State, tx: &mut Tx) {
+    crate::chat::reading::release_long_reply(s);
+    crate::timeline::cancel_jump(s);
+    s.transcript_display
+        .reading_mut()
+        .reset_to_latest(s.revision);
+    Reading::restore(&Bookmark::Latest, tx);
+}
+
 pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
     crate::chat::reading::release_long_reply(s);
     cancel_page(s);

@@ -5,6 +5,7 @@ mod filters;
 mod navigation;
 mod preview;
 mod reading_line;
+mod reflow;
 pub(crate) mod search;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -16,6 +17,10 @@ pub(crate) use navigation::{
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(crate) use reading_line::watch as watch_block;
+pub(in crate::timeline) use reflow::apply_width;
+#[cfg(test)]
+pub(in crate::timeline) use reflow::defer_keep_passage;
+use reflow::{flush_deferred_keep_passage, on_rail_visibility_change};
 #[cfg(test)]
 pub(crate) use view::first_disabled;
 pub(crate) use view::{
@@ -370,7 +375,7 @@ fn suspend_view(s: &mut State, keep_outline: bool) {
     }
     cancel_jump(s);
     navigation::clear_browse(s);
-    s.transcript_display.reading_mut().deferred_passage = None;
+    s.transcript_display.reading_mut().discard_passage();
     let t = owner(s);
     t.visible = false;
     t.live = false;
@@ -404,6 +409,7 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
                     && old.session == backend.session
                     && old.session_directory == backend.session_directory
             });
+            let had_paging = !same && t.paging.is_some();
             if !same {
                 let width = t.width;
                 let outline_lane = t.outline_lane.clone();
@@ -424,7 +430,22 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             t.backend = Some(backend.clone());
             t.refresh = true;
             if !same {
-                s.transcript_display.reading_mut().discard_passage();
+                if had_paging {
+                    s.paging = false;
+                }
+                if let Some(reader) = &mut s.reader {
+                    reader.release_pending_anchor();
+                }
+                if s.transcript_display
+                    .search_highlight
+                    .as_ref()
+                    .is_some_and(|hit| !hit.restore_pending)
+                {
+                    s.transcript_display.search_highlight = None;
+                }
+                let reading = s.transcript_display.reading_mut();
+                reading.cancel_user_lookup();
+                reading.discard_passage();
             }
         }
         Event::HistoryInvalidated | Event::SessionDeleted | Event::RevertChanged => {
@@ -541,38 +562,6 @@ fn web_preview_yields_the_timeline_column_until_closed() {
 pub(crate) fn rail_pageable(s: &State) -> bool {
     let t = &s.transcript_display.timeline;
     t.rail_shown && t.scroll.get().at.max[1] > 0.5
-}
-
-pub(super) fn apply_width(s: &mut State, width: f32, tx: &mut rune::Tx) -> bool {
-    if !width.is_finite() || width <= 0.0 {
-        return false;
-    }
-    let t = owner(s);
-    if t.width == width {
-        return false;
-    }
-    let was_shown = t.rail_shown;
-    t.width = width;
-    let shown = demanded(s) && (owner(s).has_raw_markers || !owner(s).markers.is_empty());
-    if !shown {
-        owner(s).rail_bounds.0.set([0.0; 4]);
-    }
-    if shown != was_shown {
-        owner(s).rail_shown = shown;
-        if owner(s).jump.align.is_none() {
-            if owner(s).poll_input_waiting
-                || tx.input_waiting()
-                || owner(s).scroll.get().wheel_last_rail == Some(false)
-            {
-                defer_keep_passage(s, tx);
-            } else {
-                tx.instant();
-                crate::chat::reading::keep_passage(s, tx);
-            }
-        }
-    }
-    (s.wake)();
-    true
 }
 
 pub(crate) fn rebind_state(s: &State) -> RebindState {
@@ -776,48 +765,6 @@ fn reproject(s: &mut State) -> bool {
     }
 }
 
-pub(super) fn defer_keep_passage(s: &mut State, tx: &mut rune::Tx) {
-    if s.reader
-        .as_ref()
-        .is_some_and(crate::chat::reader::Reader::defers_scroll)
-    {
-        return;
-    }
-    if s.transcript_display.reading().deferred_passage.is_none() {
-        s.transcript_display.reading_mut().deferred_passage =
-            crate::chat::reading::passage_target(s);
-    }
-    if s.transcript_display.reading().deferred_passage.is_some() {
-        tx.wake_after(std::time::Duration::ZERO);
-    }
-}
-
-fn flush_deferred_keep_passage(s: &mut State, tx: &mut rune::Tx, input_waiting: bool) -> bool {
-    let Some((key, offset)) = s.transcript_display.reading_mut().deferred_passage.take() else {
-        return false;
-    };
-    let on_conversation = conversation_shown(s);
-    let deferring = s
-        .reader
-        .as_ref()
-        .is_some_and(crate::chat::reader::Reader::defers_scroll);
-    let t = owner(s);
-    let scroll = t.scroll.get();
-    let scrolled =
-        scroll.transcript != t.jump.last.transcript || scroll.wheel_last_rail == Some(false);
-    if deferring || scrolled || !on_conversation || t.jump.align.is_some() {
-        return false;
-    }
-    if input_waiting {
-        s.transcript_display.reading_mut().deferred_passage = Some((key, offset));
-        tx.wake_after(std::time::Duration::ZERO);
-        return false;
-    }
-    s.transcript_display.reading().note_programmatic_scroll();
-    tx.scroll_key_to(key, offset);
-    true
-}
-
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let input_waiting = tx.input_waiting();
     owner(s).poll_input_waiting = input_waiting;
@@ -844,12 +791,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
             return changed | navigation::apply_alignment(s, tx);
         }
-        if was_shown && owner(s).jump.align.is_none() {
-            if input_waiting {
-                defer_keep_passage(s, tx);
-            } else {
-                crate::chat::reading::keep_passage(s, tx);
-            }
+        if was_shown {
+            on_rail_visibility_change(s, tx, input_waiting, false);
         }
         if std::mem::take(&mut owner(s).live) || was_visible {
             cancel_scan(owner(s));
@@ -980,13 +923,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let was_shown = std::mem::replace(&mut owner(s).rail_shown, shown);
     if shown != was_shown {
         changed = true;
-        if owner(s).jump.align.is_none() {
-            if input_waiting {
-                defer_keep_passage(s, tx);
-            } else {
-                crate::chat::reading::keep_passage(s, tx);
-            }
-        }
+        on_rail_visibility_change(s, tx, input_waiting, false);
     }
     changed | navigation::poll(s, tx) | preview::poll(s, tx)
 }

@@ -335,12 +335,12 @@ fn request_older(s: &mut State, tx: &mut Tx) {
 }
 fn latest(s: &mut State, tx: &mut Tx) {
     if s.stream_offline || s.phase.reconnecting() {
-        timeline::cancel_jump(s);
-        s.transcript_display.reading_mut().discard_passage();
-        tx.scroll_to_bottom_instant("history");
+        chat::reader::latest_local(s, tx);
         return;
     }
     if s.reader.is_none() && s.history_detached {
+        timeline::cancel_jump(s);
+        s.transcript_display.reading_mut().discard_passage();
         if s.commands
             .as_ref()
             .is_some_and(|c| c.try_send(Command::Latest).is_ok())
@@ -459,7 +459,13 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     platform::web_form_cap::sync(agent::focused_form_editor_utf16(s));
     #[cfg(target_arch = "wasm32")]
     {
+        let was_pairing_required = platform::pairing::required(s);
         changed |= platform::pairing::poll(s, tx);
+        if !was_pairing_required && platform::pairing::required(s) {
+            timeline::cancel_jump(s);
+            timeline::search::invalidate(s);
+            s.transcript_display.reading_mut().discard_passage();
+        }
     }
     changed |= launcher::poll(s, tx);
     git::defer_panel_reads(s);
