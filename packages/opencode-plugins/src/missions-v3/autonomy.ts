@@ -268,7 +268,7 @@ export class MissionAutonomy {
   }
 
   forget(doc: MissionDocV3) {
-    this.native.releaseOpening({ ...doc, status: "stopped", pendingInstruction: undefined }, true)
+    this.native.releaseOpening(doc, true)
     this.watchedTurns.delete(doc.id)
     this.cancel(doc.id)
     if (doc.sessionID && this.owners.get(doc.sessionID)?.id === doc.id) this.owners.delete(doc.sessionID)

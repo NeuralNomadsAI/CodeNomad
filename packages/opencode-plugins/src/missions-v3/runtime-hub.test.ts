@@ -6,7 +6,10 @@ import { openingAcknowledgements, readOpeningAck, writeOpeningAck } from "./open
 import { movingCalendar, withRegistrationMove } from "./registration-batches"
 import { MissionNativeBridge } from "./runtime-helpers"
 import { hubSlot, hubSlotKey, type MissionHubSlot } from "./runtime-hub"
-import { idleReads, lifecycleBusy, withMissionLifecycleLock, withScheduleActivity } from "./runtime-locks"
+import {
+  idleReads, lifecycleBusy, nextObservation, openingReadKey, openingReads,
+  withMissionLifecycleLock, withScheduleActivity, type OpeningIdle,
+} from "./runtime-locks"
 import { MISSION_V3_VERSION, projectTokenFor, type MissionDocV3 } from "./schema"
 import { MissionSessionBridge } from "./session-bridge"
 import { MissionStoreV3, openingDispatches, type MissionStorageAdapter } from "./store"
@@ -464,6 +467,260 @@ it("guards owners.delete in MissionAutonomy.track and forget when another Missio
     autonomy.forget(storedB)
     assert.equal(autonomy.queueUsage(work => work(), sharedSessionID, now() + 400, 10, 0.01), undefined)
   } finally {
+    await h.dispose()
+  }
+})
+
+it("drops openingReads on delete so finishOpeningCheck does not reinsert openingAcknowledgements while preserving live transient idles", async () => {
+  const makeIdle = (at: number): OpeningIdle => ({
+    at,
+    observed: nextObservation(),
+    owned: true,
+    adopt: () => {},
+    discard: () => {},
+    record: async () => false,
+    replay: async () => {},
+    takeOver: () => false,
+  })
+
+  // 1. Deleted Mission: delete runs while acceptsOpeningSignal awaits sessionInfo, which then returns undefined.
+  let time = 20_000
+  const now = () => ++time
+  const hDeleted = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  const msgDeleted = "msg_idle_finish_delete_race"
+  let releaseSession!: () => void
+  const sessionGate = new Promise<void>(resolve => { releaseSession = resolve })
+  let readKeyDeleted = ""
+  let hubKeyDeleted = ""
+  try {
+    const created = await hDeleted.callRpc("create", { title: "IdleDelete", objective: "Purge openingReads on delete" }) as MissionDocV3
+    const token = projectTokenFor(created.projectID, created.projectCanonical)
+    hubKeyDeleted = `${token}:${created.id}`
+    const runID = created.runs[0]!.id
+    const pendingInstruction = { sessionID: created.sessionID!, runID, messageID: msgDeleted, text: "Go" }
+    readKeyDeleted = openingReadKey(token, created.id, pendingInstruction)
+    const storedKey = `missions-v3/${token}/${created.id}`
+    const stored = hDeleted.storageData.get(storedKey) as unknown as MissionDocV3
+    const withPending: MissionDocV3 = { ...stored, pendingInstruction, acknowledgedOpeningID: msgDeleted }
+    hDeleted.storageData.set(storedKey, withPending as unknown as Schema.Json)
+    openingDispatches.set(msgDeleted, { at: 20_000, created: 20_001, confirmed: true })
+
+    const origSessionGet = hDeleted.ctx.session.get
+    let gated = false
+    let enteredSession!: () => void
+    const sessionStarted = new Promise<void>(resolve => { enteredSession = resolve })
+    Object.assign(hDeleted.ctx.session, {
+      get: (input: Parameters<typeof origSessionGet>[0]) => {
+        if (!gated) {
+          gated = true
+          return Effect.promise(async () => {
+            enteredSession()
+            await sessionGate
+            throw new Error("session removed")
+          })
+        }
+        return origSessionGet(input)
+      },
+    })
+
+    const native = new MissionNativeBridge(hDeleted.ctx, harnessStore(hDeleted, withPending), now)
+    const idle = makeIdle(20_050)
+    const acceptsPromise = native.acceptsOpeningSignal(withPending, undefined, idle)
+    await sessionStarted
+    assert.equal(openingReads.has(readKeyDeleted), true)
+
+    await hDeleted.callRpc("delete", { missionID: created.id })
+    assert.equal(openingReads.has(readKeyDeleted), false)
+    assert.equal(openingAcknowledgements.has(hubKeyDeleted), false)
+
+    releaseSession()
+    const outcome = await acceptsPromise
+    assert.equal(outcome, false)
+    assert.equal(openingAcknowledgements.has(hubKeyDeleted), false)
+    assert.equal(openingReads.has(readKeyDeleted), false)
+  } finally {
+    releaseSession()
+    if (readKeyDeleted) openingReads.delete(readKeyDeleted)
+    if (hubKeyDeleted) openingAcknowledgements.delete(hubKeyDeleted)
+    openingDispatches.delete(msgDeleted)
+    await hDeleted.dispose()
+  }
+
+  // 2. Counter-test (living Mission): transient sessionInfo failure still retains the idle in openingAcknowledgements.
+  const hLive = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  const msgLive = "msg_idle_live_unavailable"
+  let readKeyLive = ""
+  let hubKeyLive = ""
+  try {
+    const created = await hLive.callRpc("create", { title: "IdleLive", objective: "Retain transient idle" }) as MissionDocV3
+    const token = projectTokenFor(created.projectID, created.projectCanonical)
+    hubKeyLive = `${token}:${created.id}`
+    const runID = created.runs[0]!.id
+    const pendingInstruction = { sessionID: created.sessionID!, runID, messageID: msgLive, text: "Go" }
+    readKeyLive = openingReadKey(token, created.id, pendingInstruction)
+    const storedKey = `missions-v3/${token}/${created.id}`
+    const stored = hLive.storageData.get(storedKey) as unknown as MissionDocV3
+    const withPending: MissionDocV3 = { ...stored, pendingInstruction, acknowledgedOpeningID: msgLive }
+    hLive.storageData.set(storedKey, withPending as unknown as Schema.Json)
+    openingDispatches.set(msgLive, { at: 20_100, created: 20_101, confirmed: true })
+
+    Object.assign(hLive.ctx.session, {
+      get: () => Effect.fail(new Error("transient session outage")),
+    })
+
+    const native = new MissionNativeBridge(hLive.ctx, harnessStore(hLive, withPending), now)
+    const idle = makeIdle(20_150)
+    assert.equal(openingAcknowledgements.has(hubKeyLive), false)
+    const outcome = await native.acceptsOpeningSignal(withPending, undefined, idle)
+    assert.equal(outcome, "confirm")
+    assert.equal(readOpeningAck(token, withPending)?.idle, idle)
+  } finally {
+    if (readKeyLive) openingReads.delete(readKeyLive)
+    if (hubKeyLive) openingAcknowledgements.delete(hubKeyLive)
+    openingDispatches.delete(msgLive)
+    await hLive.dispose()
+  }
+})
+
+it("does not reinsert openingAcknowledgements when restoreInstruction joins an active openingMessage read after delete", async () => {
+  let time = 30_000
+  const now = () => ++time
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  const msgID = "msg_joined_read_delete_race"
+  let releaseReader1!: () => void
+  const reader1Gate = new Promise<void>(resolve => { releaseReader1 = resolve })
+  let releaseAssert!: () => void
+  const assertGate = new Promise<void>(resolve => { releaseAssert = resolve })
+  let readKey = ""
+  let hubKey = ""
+  try {
+    const created = await h.callRpc("create", { title: "JoinedReadRace", objective: "Guard read.result join and changed exit" }) as MissionDocV3
+    const token = projectTokenFor(created.projectID, created.projectCanonical)
+    hubKey = `${token}:${created.id}`
+    const runID = created.runs[0]!.id
+    const pendingInstruction = { sessionID: created.sessionID!, runID, messageID: msgID, text: "Go" }
+    readKey = openingReadKey(token, created.id, pendingInstruction)
+    const storedKey = `missions-v3/${token}/${created.id}`
+    const stored = h.storageData.get(storedKey) as unknown as MissionDocV3
+    // Undated acknowledgedOpeningID lets restoreInstruction enter proof && read.idle (attested = true) and then call inspect().
+    const withPending: MissionDocV3 = { ...stored, pendingInstruction, acknowledgedOpeningID: msgID }
+    h.storageData.set(storedKey, withPending as unknown as Schema.Json)
+
+    let enteredSession!: () => void
+    const sessionStarted = new Promise<void>(resolve => { enteredSession = resolve })
+    const origSessionGet = h.ctx.session.get
+    let gatedSession = false
+    Object.assign(h.ctx.session, {
+      context: () => Effect.succeed([{ type: "user", id: msgID, time: { created: DateTime.makeUnsafe(30_050) } }]),
+      get: (input: Parameters<typeof origSessionGet>[0]) => {
+        if (!gatedSession) {
+          gatedSession = true
+          return Effect.promise(async () => {
+            enteredSession()
+            await reader1Gate
+            throw new Error("session offline")
+          })
+        }
+        return origSessionGet(input)
+      },
+    })
+
+    const store = harnessStore(h, withPending)
+    const native = new MissionNativeBridge(h.ctx, store, now)
+    const idle: OpeningIdle = {
+      at: 30_100,
+      observed: nextObservation(),
+      owned: true,
+      adopt: () => {},
+      discard: () => {},
+      record: async () => false,
+      replay: async () => {},
+      takeOver: () => false,
+    }
+    // Reader 1 passes store.get before delete and blocks inside recordOpeningIdles with read.result active.
+    const reader1 = native.acceptsOpeningSignal(withPending, undefined, idle)
+    await sessionStarted
+    const sharedRead = openingReads.get(readKey)
+    assert.ok(sharedRead?.result)
+    assert.equal(sharedRead.proof?.created, 30_050)
+    sharedRead.restoring = true
+    // Make restoreInstruction's initial proof undated while read.result stays active.
+    openingAcknowledgements.delete(hubKey)
+    openingDispatches.delete(msgID)
+
+    // Gate restoreInstruction's first assertCoordinator return (attested = true) so we delete right before inspect().
+    const origAssert = store.assertCoordinator.bind(store)
+    let enteredAssert!: () => void
+    const assertStarted = new Promise<void>(resolve => { enteredAssert = resolve })
+    let gatedAssert = false
+    store.assertCoordinator = async (mission, intent, opening) => {
+      const res = await origAssert(mission, intent, opening)
+      if (!gatedAssert) {
+        gatedAssert = true
+        enteredAssert()
+        await assertGate
+      }
+      return res
+    }
+
+    // Clear read.proof.created temporarily only for the pre-inspect check isn't needed: pass a doc without created proof
+    // and ensure restoreInstruction skips the initial wait loop by clearing checks before calling restoreInstruction,
+    // then restore read.proof before inspect() joins read.result.
+    sharedRead.checks = 0
+    sharedRead.proof = { created: undefined }
+    const restorePromise = native.restoreInstruction(withPending, undefined, () => {}, async () => {}, "confirm", "retry")
+    await assertStarted
+
+    // Simulate the narrow window where store.take removed the doc and forget cleared openingAcknowledgements
+    // while read.result is still active (before or overlapping forget), then restore read.proof.created.
+    sharedRead.proof = { created: 30_050 }
+    await store.take(created.id, false)
+    openingAcknowledgements.delete(hubKey)
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+
+    releaseAssert()
+    await restorePromise
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+    assert.equal(openingReads.has(readKey), false)
+
+    releaseReader1()
+    await reader1
+    assert.equal(openingAcknowledgements.has(hubKey), false)
+
+    // 2. check === "changed" after delete also clears any residual openingAcknowledgements entry.
+    const created2 = await h.callRpc("create", { title: "ChangedExitRace", objective: "Clear ack on changed after delete" }) as MissionDocV3
+    const hubKey2 = `${token}:${created2.id}`
+    const runID2 = created2.runs[0]!.id
+    const msgID2 = "msg_changed_exit_delete_race"
+    const pending2 = { sessionID: created2.sessionID!, runID: runID2, messageID: msgID2, text: "Go" }
+    const storedKey2 = `missions-v3/${token}/${created2.id}`
+    const stored2 = h.storageData.get(storedKey2) as unknown as MissionDocV3
+    const withPending2: MissionDocV3 = { ...stored2, pendingInstruction: pending2 }
+    h.storageData.set(storedKey2, withPending2 as unknown as Schema.Json)
+    writeOpeningAck(token, withPending2, { at: 30_200, created: 30_201 })
+    assert.equal(openingAcknowledgements.has(hubKey2), true)
+
+    const store2 = harnessStore(h, withPending2)
+    const origAssert2 = store2.assertCoordinator.bind(store2)
+    store2.assertCoordinator = async (mission, intent, opening) => {
+      await store2.take(created2.id, false)
+      return origAssert2(mission, intent, opening)
+    }
+    const native2 = new MissionNativeBridge(h.ctx, store2, now)
+    try {
+      const outcome2 = await native2.restoreInstruction(withPending2, undefined, () => {}, async () => {}, "confirm", "retry")
+      assert.equal(outcome2, undefined)
+      assert.equal(openingAcknowledgements.has(hubKey2), false)
+    } finally {
+      openingAcknowledgements.delete(hubKey2)
+      openingDispatches.delete(msgID2)
+    }
+  } finally {
+    releaseAssert()
+    releaseReader1()
+    if (readKey) openingReads.delete(readKey)
+    if (hubKey) openingAcknowledgements.delete(hubKey)
+    openingDispatches.delete(msgID)
     await h.dispose()
   }
 })

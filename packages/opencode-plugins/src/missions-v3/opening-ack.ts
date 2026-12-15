@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { activeRun, deliveryOwner, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import { hubSlot } from "./runtime-hub"
-import { type OpeningIdle, type OpeningRead } from "./runtime-locks"
+import { openingReads, type OpeningIdle, type OpeningRead } from "./runtime-locks"
 import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
 import { MissionStoreError, openingDispatches, type MissionStoreV3 } from "./store"
 
@@ -164,6 +164,36 @@ export function retainOpeningProof(input: {
     read.retainIdle = idle => {
       if (readOpeningAck(projectToken, doc)) writeOpeningAck(projectToken, doc, { at: dispatchAt, created, idle, owner })
     }
+  }
+}
+
+export function purgeOpeningReads(projectToken: string, missionID: string) {
+  const prefix = `${JSON.stringify([projectToken, missionID]).slice(0, -1)},`
+  for (const [key, read] of openingReads) {
+    if (!key.startsWith(prefix)) continue
+    openingReads.delete(key)
+    const { idle, unproved, drained } = read
+    read.idle = read.unproved = read.retainIdle = read.drained = undefined
+    read.proof = undefined
+    idle?.discard(false)
+    unproved?.discard(false)
+    drained?.()
+  }
+}
+
+export async function clearInvalidatedOpeningAck(input: {
+  projectToken: string
+  doc: MissionDocV3
+  owner: DeliveryOwner
+  store: MissionStoreV3
+  purgeOpening: (doc: MissionDocV3) => void
+  releaseOpening: (doc: MissionDocV3) => void
+}) {
+  if (!readOpeningAck(input.projectToken, input.doc)) return
+  const existing = await input.store.get(input.doc.id).catch(() => "unavailable" as const)
+  if (existing === undefined) input.purgeOpening(input.doc)
+  else if (existing !== "unavailable" && classifyOpeningOwner(input.doc, existing, input.owner) === "invalid") {
+    input.releaseOpening(existing)
   }
 }
 

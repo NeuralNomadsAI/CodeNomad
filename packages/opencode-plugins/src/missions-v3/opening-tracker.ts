@@ -6,7 +6,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect } from "effect"
 import { activeRun, deliveryOwner, pendingText, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import {
-  openingAcknowledgements, preserveInherited, readOpeningAck, writeOpeningAck,
+  openingAcknowledgements, preserveInherited, purgeOpeningReads, readOpeningAck, writeOpeningAck,
   type OpeningAck,
 } from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
@@ -16,7 +16,7 @@ import {
 } from "./runtime-locks"
 import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
 import { type MissionSessionBridge } from "./session-bridge"
-import { openingDispatches, type MissionStoreV3 } from "./store"
+import { MissionStoreError, openingDispatches, type MissionStoreV3 } from "./store"
 
 export { type OpeningAck } from "./opening-ack"
 
@@ -116,6 +116,12 @@ export class MissionOpeningTracker {
       if (force || !this.openingAck(doc)) openingAcknowledgements.delete(key)
       else if (doc.status !== "running" || doc.autonomy?.phase === "interrupted") ack.background = undefined
     }
+    if (force) {
+      purgeOpeningReads(this.store.projectToken, doc.id)
+      if (doc.pendingInstruction) openingDispatches.delete(doc.pendingInstruction.messageID)
+      for (const item of doc.runs) openingDispatches.delete(item.id)
+      return
+    }
     const state = doc.autonomy
     // The retry lock ends at suspension. Keep an unresolved completion
     // with its exact receipt so explicit Resume can verify it again.
@@ -212,8 +218,16 @@ export class MissionOpeningTracker {
       // Resume may join after recognition, while the idle still checks
       // the session. Publish the original boundary before confirmation.
       if (read.restoring && read.proof && doc.autonomy) {
-        this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
-        if (attested) this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
+        if (attested) {
+          const current = await this.store.get(doc.id).catch(() => "unavailable" as const)
+          if (current === undefined) { this.releaseOpening(doc, true); return }
+          if (current !== "unavailable" && isTerminalMissionStatus(current.status)) { this.releaseOpening(current); return }
+          if (openingReads.get(key) !== read || !read.proof) return
+          this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
+          this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
+        } else {
+          this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
+        }
       }
       return read.result
     }
@@ -249,13 +263,14 @@ export class MissionOpeningTracker {
         }
         return
       }
+      if (openingReads.get(key) !== read) return
       // The exact message can disappear before the idle's session check or
       // wait write finishes. Neither operation determines delivery.
       if (doc.autonomy) {
         if (!read.restoring || attested) {
           const current = await this.store.get(doc.id).catch(() => "unavailable" as const)
           if (current === undefined) {
-            this.releaseOpening({ ...doc, status: "stopped", pendingInstruction: undefined }, true)
+            this.releaseOpening(doc, true)
             read.proof = undefined
             return
           }
@@ -264,6 +279,7 @@ export class MissionOpeningTracker {
             read.proof = undefined
             return
           }
+          if (openingReads.get(key) !== read) return
         }
         read.proof = proof
         if (read.restoring) {
@@ -462,7 +478,12 @@ export class MissionOpeningTracker {
             reserved.checks = 1
             openingReads.set(key, reserved)
           }
-          const owner = await this.store.assertCoordinator(doc, activate ? "activate" : undefined).catch(() => undefined)
+          const owner = await this.store.assertCoordinator(doc, activate ? "activate" : undefined).catch(error =>
+            error instanceof MissionStoreError && error.code === "conflict" ? "invalid" as const : undefined)
+          if (owner === "invalid") {
+            if (reserved) { const done = reserved; reserved = undefined; this.finishOpeningCheck(key, done) }
+            return false
+          }
           if (!owner) {
             // Relay any authorized hook that joined our reservation while we waited.
             if (reserved?.idle && !reserved.result && reserved.checks === 1) {

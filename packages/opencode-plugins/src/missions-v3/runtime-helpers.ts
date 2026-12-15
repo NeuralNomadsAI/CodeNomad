@@ -10,7 +10,7 @@ import { activeRun, canSettleOpening, deliveryOwner, newPass, sameDeliveryOwner,
 import { moveCoordinatorSession } from "./coordinator-move"
 import { MissionGoalBridge, issuedGoal, matchesOpening, type ArmGoalResult } from "./goal-bridge"
 import {
-  classifyOpeningOwner, clearLiveBackground, confirmOpeningInstruction, preserveInherited, retainLiveOpeningProof, validAckBackground,
+  classifyOpeningOwner, clearInvalidatedOpeningAck, clearLiveBackground, confirmOpeningInstruction, preserveInherited, retainLiveOpeningProof, validAckBackground,
 } from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
 import { MissionOpeningTracker } from "./opening-tracker"
@@ -332,7 +332,7 @@ export class MissionNativeBridge {
   }
 
   private purgeOpening(doc: MissionDocV3) {
-    this.openings.releaseOpening({ ...doc, status: "stopped", pendingInstruction: undefined }, true)
+    this.openings.releaseOpening(doc, true)
   }
 
   autonomousBrief(doc: MissionDocV3, text: string, emit: (doc: MissionDocV3) => void) {
@@ -568,6 +568,12 @@ export class MissionNativeBridge {
       return { delivered }
     } finally {
       if (deleted) this.purgeOpening(doc)
+      else if (invalidated && !confirmed && doc.autonomy) {
+        await clearInvalidatedOpeningAck({
+          projectToken: this.store.projectToken, doc, owner, store: this.store,
+          purgeOpening: d => this.purgeOpening(d), releaseOpening: d => this.openings.releaseOpening(d),
+        })
+      }
       if (confirmed || invalidated || !doc.autonomy) { if (read) read.retainIdle = undefined }
       else await retainLiveOpeningProof({
         projectToken: this.store.projectToken, doc, saved, read, initialAck: ack, poppedIdle, owner,
