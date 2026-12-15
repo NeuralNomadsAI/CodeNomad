@@ -6,7 +6,7 @@ use codenomad_client::{
     Receiver, TryRecvError, bounded,
     plugins::{self, ActionError, ActivationResult, MISSIONS_PLUGIN_ID, Scope},
 };
-use rune::{El, Tx, col, text};
+use rune::{El, Tx, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue,
     layout::{self, Layout},
@@ -727,23 +727,12 @@ pub(super) fn popover_view(
                     let cancel_scope = s.input_scope.clone();
                     let modal_scope = s.input_scope.clone();
                     rows.push(
-                        col()
+                        rune_theme_codenomad::card::Card::inset()
                             .key("customize-missions-disable-confirm-dialog")
-                            .full_width()
-                            .inset_surface()
-                            .pad(Space::Sm)
                             .separate(Space::Xs)
                             .role("alertdialog")
                             .label(title)
                             .description(message)
-                            .focus_return("customize-tab-missions")
-                            .modal_tx(true, move |s: &mut State, tx| {
-                                if s.current_scope(&modal_scope) {
-                                    s.status_services.customize.confirm_disable_missions = false;
-                                    tx.return_focus("customize-tab-missions", tx.focus_visible());
-                                    tx.instant();
-                                }
-                            })
                             .child(section_header::heading(title, HeaderScale::Service))
                             .child(text(message).text_role(TextRole::Small).wrap())
                             .child(rune_theme_codenomad::button::confirm_footer(
@@ -788,7 +777,16 @@ pub(super) fn popover_view(
                                     },
                                 )
                                 .key("customize-missions-disable-confirm"),
-                            )),
+                            ))
+                            .build()
+                            .focus_return("customize-tab-missions")
+                            .modal_tx(true, move |s: &mut State, tx| {
+                                if s.current_scope(&modal_scope) {
+                                    s.status_services.customize.confirm_disable_missions = false;
+                                    tx.return_focus("customize-tab-missions", tx.focus_visible());
+                                    tx.instant();
+                                }
+                            }),
                     );
                 }
             }

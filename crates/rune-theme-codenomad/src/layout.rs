@@ -638,11 +638,7 @@ pub fn thin_scroll_bar(viewport: El) -> El {
 
 /// 1 px vertical border separating docked panels from the conversation column (BA18).
 pub fn panel_divider() -> El {
-    rune::el()
-        .w(1.0)
-        .h_full()
-        .fill(tokens(dark()).color("border-base"))
-        .a11y_hidden()
+    crate::primitives::vertical_divider_with("border-base").a11y_hidden()
 }
 
 pub fn composer<S>(editor: El, scroll_stack: Option<&rune::Cx<S>>) -> El {
@@ -698,7 +694,6 @@ pub trait Layout {
     fn separate(self, space: Space) -> Self;
     fn reading_surface(self) -> Self;
     fn field_surface(self) -> Self;
-    fn inset_surface(self) -> Self;
     fn secondary_surface(self) -> Self;
     fn text_role(self, role: TextRole) -> Self;
     fn hint(self, label: &str) -> Self;
@@ -1397,9 +1392,6 @@ impl Layout for El {
     }
     fn field_surface(self) -> Self {
         self.fill(tokens(dark()).color("surface-field"))
-    }
-    fn inset_surface(self) -> Self {
-        self.fill(tokens(dark()).color("surface-inset"))
     }
     fn secondary_surface(self) -> Self {
         self.fill(tokens(dark()).color("surface-secondary"))

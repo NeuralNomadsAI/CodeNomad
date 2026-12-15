@@ -915,19 +915,11 @@ pub(super) fn view<S: 'static>(
         let cancel = status_mut.clone();
         let dismiss_modal = status_mut.clone();
         card = card.child(
-            col()
+            rune_theme_codenomad::card::Card::inset()
                 .key("opencode-legacy-confirm")
                 .role("alertdialog")
-                .label(&title)
-                .description(&desc)
-                .focus_return("opencode-install")
-                .modal_tx(true, move |s: &mut S, _| {
-                    dismiss_modal(s).confirm = None;
-                })
-                .full_width()
-                .inset_surface()
-                .pad(Space::Sm)
-                .separate(Space::Sm)
+                .label(title.as_str())
+                .description(desc.as_str())
                 .child(section_header::heading(&title, HeaderScale::Service))
                 .child(text(&desc).text_role(TextRole::Small).wrap())
                 .child(rune_theme_codenomad::button::confirm_footer(
@@ -957,7 +949,12 @@ pub(super) fn view<S: 'static>(
                         },
                     )
                     .key("opencode-legacy-confirm-proceed"),
-                )),
+                ))
+                .build()
+                .focus_return("opencode-install")
+                .modal_tx(true, move |s: &mut S, _| {
+                    dismiss_modal(s).confirm = None;
+                }),
         );
     }
     card = card.child(
@@ -1069,19 +1066,11 @@ pub(super) fn view<S: 'static>(
             let dismiss_modal = status_mut.clone();
             let desc = t(desc_key);
             troubleshooting_body = troubleshooting_body.child(
-                col()
+                rune_theme_codenomad::card::Card::inset()
                     .key("opencode-troubleshooting-confirm")
                     .role("alertdialog")
                     .label(t(confirm_label_key))
                     .description(desc)
-                    .focus_return(trigger_key)
-                    .modal_tx(true, move |s: &mut S, _| {
-                        dismiss_modal(s).confirm = None;
-                    })
-                    .full_width()
-                    .inset_surface()
-                    .pad(Space::Sm)
-                    .separate(Space::Sm)
                     .child(text(desc).text_role(TextRole::Small).wrap())
                     .child(rune_theme_codenomad::button::confirm_footer(
                         chrome::secondary_action(
@@ -1103,7 +1092,12 @@ pub(super) fn view<S: 'static>(
                             },
                         )
                         .key("opencode-confirm-proceed"),
-                    )),
+                    ))
+                    .build()
+                    .focus_return(trigger_key)
+                    .modal_tx(true, move |s: &mut S, _| {
+                        dismiss_modal(s).confirm = None;
+                    }),
             );
         }
 

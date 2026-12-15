@@ -119,14 +119,17 @@ pub(super) fn view<S: 'static>(
         )
         .children(qr_element)
         .child(
-            col().full_width().inset_surface().pad(Space::Sm).child(
-                text(&pairing.url)
-                    .full_width()
-                    .text_role(TextRole::Mono)
-                    .wrap_anywhere()
-                    .literal_direction()
-                    .selectable(true),
-            ),
+            rune_theme_codenomad::card::Card::inset()
+                .no_gap()
+                .child(
+                    text(&pairing.url)
+                        .full_width()
+                        .text_role(TextRole::Mono)
+                        .wrap_anywhere()
+                        .literal_direction()
+                        .selectable(true),
+                )
+                .build(),
         )
         .child(layout::action_row().child(chrome::secondary_action_tx(
             label,

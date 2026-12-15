@@ -836,12 +836,9 @@ impl DirectAccess {
             };
             let confirm_shared = shared.clone();
             card = card.child(
-                col()
-                    .full_width()
-                    .inset_surface()
-                    .pad(Space::Sm)
-                    .separate(Space::Xs)
+                rune_theme_codenomad::card::Card::inset()
                     .key("remote-listening-confirm")
+                    .separate(Space::Xs)
                     .child(section_header::heading(t(title_key), HeaderScale::Title))
                     .child(
                         text(t("remoteAccess.restart.errorManual"))
@@ -877,7 +874,8 @@ impl DirectAccess {
                             },
                         )
                         .key("remote-listening-confirm-apply"),
-                    )),
+                    ))
+                    .build(),
             );
         }
         if self.restart_needed() {
