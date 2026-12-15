@@ -696,7 +696,8 @@ fn recent_row_content(item: RecentRow<'_>, primary: El, pad_right: f32) -> El {
         .center_y()
         .separate(Space::Xs)
         .min_w(0.0)
-        .key(format!("{}-meta", item.key));
+        .key(format!("{}-meta", item.key))
+        .a11y_hidden();
     if let Some(prefix) = item.source_prefix {
         meta_content = meta_content.child(
             text(prefix)
@@ -731,6 +732,7 @@ fn recent_row_content(item: RecentRow<'_>, primary: El, pad_right: f32) -> El {
         .center_y()
         .separate(Space::Sm)
         .min_w(0.0)
+        .a11y_hidden()
         .child(rune::el().w(icon_size).h(1.0).a11y_hidden())
         .child(meta_content);
 

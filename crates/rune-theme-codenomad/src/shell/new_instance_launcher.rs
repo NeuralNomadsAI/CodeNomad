@@ -219,6 +219,44 @@ mod tests {
                 .find(|e| e["t"] == "Switch to Alpha")
                 .expect("independent open badge button");
             assert_eq!(badge["k"], "button");
+
+            // AccessKit must not emit unnamed group nodes or duplicate labels inside listbox.
+            let tree = rt.accessibility_json();
+            fn collect<'a>(node: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+                out.push(node);
+                if let Some(children) = node["children"].as_array() {
+                    for child in children {
+                        collect(child, out);
+                    }
+                }
+            }
+            let mut all = Vec::new();
+            collect(&tree, &mut all);
+            let listbox = all
+                .iter()
+                .find(|n| n["role"] == "listbox")
+                .expect("listbox node");
+            let mut inside = Vec::new();
+            collect(listbox, &mut inside);
+            let roles: Vec<_> = inside
+                .iter()
+                .skip(1)
+                .map(|n| {
+                    (
+                        n["role"].as_str().unwrap_or(""),
+                        n["name"].as_str().unwrap_or(""),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                roles,
+                vec![
+                    ("option", "Alpha"),
+                    ("button", "Switch to Alpha"),
+                    ("option", "Beta"),
+                ],
+                "unexpected AccessKit nodes inside listbox: {listbox}"
+            );
         }
         // Full-width hit target covers side padding, name, path, and the open-elsewhere dot,
         // while the inline open badge remains an independent click target.
