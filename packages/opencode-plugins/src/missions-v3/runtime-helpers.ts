@@ -327,8 +327,8 @@ export class MissionNativeBridge {
     return this.openings.openingStart(doc, busyAt, created)
   }
 
-  releaseOpening(doc: MissionDocV3) {
-    return this.openings.releaseOpening(doc)
+  releaseOpening(doc: MissionDocV3, force = false) {
+    return this.openings.releaseOpening(doc, force)
   }
 
   autonomousBrief(doc: MissionDocV3, text: string, emit: (doc: MissionDocV3) => void) {

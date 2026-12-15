@@ -257,7 +257,7 @@ export class MissionAutonomy {
     this.native.releaseOpening(doc)
     if (!this.watching(doc)) this.watchedTurns.delete(doc.id)
     if (doc.status === "running") this.owners.set(doc.sessionID, { id: doc.id, runID: activeRun(doc)?.id })
-    else this.owners.delete(doc.sessionID)
+    else if (this.owners.get(doc.sessionID)?.id === doc.id) this.owners.delete(doc.sessionID)
     if (doc.status !== "running" || doc.autonomy.phase !== "quota") this.cancel(doc.id)
     const key = `${this.store.projectToken}:${doc.id}`
     const usage = pendingUsage.get(key)
@@ -265,6 +265,16 @@ export class MissionAutonomy {
       || (doc.autonomy.tokens >= usage.tokens && doc.autonomy.cost >= usage.cost))) pendingUsage.delete(key)
     const receipt = deliveries.get(key)
     if (receipt && doc.revision >= receipt.revision && !matchesTurn(doc, receipt)) deliveries.delete(key)
+  }
+
+  forget(doc: MissionDocV3) {
+    this.native.releaseOpening({ ...doc, status: "stopped", pendingInstruction: undefined }, true)
+    this.watchedTurns.delete(doc.id)
+    this.cancel(doc.id)
+    if (doc.sessionID && this.owners.get(doc.sessionID)?.id === doc.id) this.owners.delete(doc.sessionID)
+    const key = `${this.store.projectToken}:${doc.id}`
+    pendingUsage.delete(key)
+    deliveries.delete(key)
   }
 
   private cancel(id: string) {

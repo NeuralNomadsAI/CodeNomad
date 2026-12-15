@@ -515,8 +515,9 @@ export class MissionRuntimeV3 {
         }
         const deleted = await this.store.take(latest.id, !deleteSessions && !!latest.sessionID && !survivingSessions.has(latest.sessionID))
         if (deleted) removed.push(deleted)
-        this.autonomy.track({ ...latest, status: "stopped" })
+        this.autonomy.forget(latest)
         this.armedInThisProcess.delete(latest.id)
+        for (const [sid, parent] of this.deliveryParents) if (parent === latest.id) this.deliveryParents.delete(sid)
         if (latest.sessionID) this.idlePublication.cancel(latest.sessionID, latest.id)
         this.options.onChanged?.({ missionID: latest.id, rootID: latest.rootID, revision: latest.revision + 1 })
       }

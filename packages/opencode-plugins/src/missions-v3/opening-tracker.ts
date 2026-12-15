@@ -109,11 +109,11 @@ export class MissionOpeningTracker {
     return Math.max(created ?? dispatch?.created ?? dispatch?.at ?? state.openingSince ?? state.since, run?.startedAt ?? 0)
   }
 
-  releaseOpening(doc: MissionDocV3) {
+  releaseOpening(doc: MissionDocV3, force = false) {
     const key = `${this.store.projectToken}:${doc.id}`
     const ack = openingAcknowledgements.get(key)
-    if (ack && doc.revision >= ack.revision) {
-      if (!this.openingAck(doc)) openingAcknowledgements.delete(key)
+    if (ack && (force || doc.revision >= ack.revision)) {
+      if (force || !this.openingAck(doc)) openingAcknowledgements.delete(key)
       else if (doc.status !== "running" || doc.autonomy?.phase === "interrupted") ack.background = undefined
     }
     const state = doc.autonomy

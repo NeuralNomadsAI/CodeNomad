@@ -84,7 +84,7 @@ export class MissionSessionBridge {
       }
       return { ...activity, notified: read.renewed, retried, goal }
     } finally {
-      if (!current) idleReads.delete(key)
+      if (!current && idleReads.get(key) === read) idleReads.delete(key)
     }
   }
 

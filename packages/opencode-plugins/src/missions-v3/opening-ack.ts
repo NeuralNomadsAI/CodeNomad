@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import { activeRun, deliveryOwner, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import { hubSlot } from "./runtime-hub"
 import { type OpeningIdle, type OpeningRead } from "./runtime-locks"
-import { type MissionDocV3 } from "./schema"
+import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
 import { openingDispatches } from "./store"
 
 export type OpeningBackground = { busyAt: number; at?: number; since?: number; turns?: number }
@@ -19,7 +19,7 @@ export function preserveInherited(owner: DeliveryOwner, inherited: string | null
 }
 
 export function sameOpeningAck(doc: MissionDocV3, ack: OpeningAck) {
-  return !!doc.pendingInstruction && sameDeliveryOwner(doc, ack)
+  return !isTerminalMissionStatus(doc.status) && !!doc.pendingInstruction && sameDeliveryOwner(doc, ack)
     && isDeepStrictEqual(ack.pendingInstruction, doc.pendingInstruction)
 }
 
