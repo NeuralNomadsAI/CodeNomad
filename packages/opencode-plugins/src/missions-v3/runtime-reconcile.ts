@@ -3,7 +3,7 @@ import type { Goal } from "@opencode/schema/goal"
 import type { Session } from "@opencode/schema/session"
 import { type MissionAutonomy, activeRun } from "./autonomy"
 import {
-  confirmChildDelivery, matchesChildWait, pendingChildRepair, restartedChildWake, wakeForChildren,
+  canResumeRestartedWait, confirmChildDelivery, matchesChildWait, pendingChildRepair, wakeForChildren,
 } from "./child-wait"
 import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
@@ -440,7 +440,8 @@ export class MissionReconciler {
       }
       if (beforeArming(mission, current)) return "noop"
       if (mission.goal.childResult && isRestartResumable(mission, current) && replaced) return "noop"
-      if (wait && (current?.status !== "active" || current.id !== mission.goal.goalID) && !restartedChildWake(mission, current)) return "noop"
+      if (wait && (current?.status !== "active" || current.id !== mission.goal.goalID)
+        && !await canResumeRestartedWait(this.host.passContext, mission, current)) return "noop"
       if (pendingChildRepair(mission, current)) {
         const repaired = await wakeForChildren(this.host.passContext, mission, this.host.now)
         if (repaired.mission.revision !== mission.revision) this.host.emit(repaired.mission)

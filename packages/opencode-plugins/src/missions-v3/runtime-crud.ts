@@ -598,16 +598,20 @@ export class MissionCrudHandler {
       const requested = target.waitRevision === fresh.revision && !recovery
       const wait = requested && !fresh.autonomy ? await reserveChildWait(this.host.passContext, fresh) : undefined
 
+      let reserved = false
       let next = await this.host.store.update(fresh.id, undefined, cur => {
+        reserved = false
         cur = withPendingUsage(projectToken, cur)
         checkCompletion(cur)
+        const reserve = !!wait && cur.revision === fresh.revision
+        reserved = reserve
         return {
           ...append(cur), status: nextStatus, summary: reportEntry.summary, coordinatorReportID: reportEntry.id,
           ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
           ...(cur.autonomy && outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
           ...(isFinal ? { reportedRunID: target.runID } : {}),
-          ...(wait && cur.revision === fresh.revision ? { goal: { ...cur.goal!, childWait: wait, childResult: undefined } } : {}),
-          ...(isFinal && cur.goal?.childWait ? { goal: { ...cur.goal, childWait: undefined } } : {}),
+          ...(reserve ? { goal: { ...cur.goal!, childWait: wait, childResult: undefined } } : {}),
+          ...(isFinal && (cur.goal?.childWait || cur.goal?.childResult) ? { goal: { ...cur.goal, childWait: undefined, childResult: undefined } } : {}),
           ...(pendingGoalClear ? { pendingGoalClear } : {}),
           runs: isFinal ? cur.runs.map(run =>
             run.id === target.runID && run.status === "running"
@@ -621,7 +625,7 @@ export class MissionCrudHandler {
         next = await this.host.autonomy.pauseWorkers(next)
         if (blocked) blocked = next
       }
-      if (wait && next.goal?.childWait) {
+      if (reserved && next.goal?.childWait) {
         const waiting = next
         const paused = await pauseForChildren(this.host.passContext, next, this.host.now)
         next = (await this.host.wake.wakeParentLocked(paused)).mission

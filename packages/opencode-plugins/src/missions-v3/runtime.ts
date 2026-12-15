@@ -4,7 +4,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import { MissionAutonomy, activeRun, newPass, openingInstruction } from "./autonomy"
-import { canCheckChildWake, matchesChildWait, pendingChildRepair } from "./child-wait"
+import { canCheckChildWake, childWaitBoundToPass, matchesChildWait, pendingChildRepair } from "./child-wait"
 import { collectResumeOpenings, decideResumeNode } from "./delivery-decision"
 import type { EventEvaluatorDeps } from "./events"
 import { beforeArming } from "./goal-observation"
@@ -68,6 +68,8 @@ export interface ReconcileStartupOptions {
   readonly retryDelayMs?: number
   readonly maxUnavailableRetries?: number
 }
+
+const MISSING_PARENT_LINK = Symbol("missing-parent-link")
 
 function awaitedChildren(doc: MissionDocV3) {
   return doc.status === "running" && doc.autonomy?.phase === "children" ? doc.autonomy.waiting : undefined
@@ -348,14 +350,14 @@ export class MissionRuntimeV3 {
     const last = options.reconcileResult && settled && !beforeFirstPass(child) && !activeRun(child)
       ? lastAdmittedRun(child) : undefined
     const change = last ? { status, summary: child.autoReport && last.status === status ? last.summary : undefined } : { status }
-    const parent = await this.updateParentNode(child, ts, change, options.committed, options.store, options.summary)
+    const parent = await this.updateParentNode(child, ts, change, options.committed, options.store, options.summary, options.reconcileResult)
     // A scheduled pass can settle at idle without a coordinator report.
     // Release the child lock independently of the parent's lifecycle lock.
     if (parent?.autonomy && child.status !== "running") {
       // The publisher can still hold the child's lock. Carry confirmed
       // absence into this wait instead of consulting the inventory again.
       if (!options.inline) await this.wake.checkAutonomousParent(parent, status === "failed" ? child : undefined)
-    } else if (settled && parent?.goal?.childResult === child.id) {
+    } else if (settled && !options.reconcileResult && parent?.goal?.childResult === child.id) {
       void this.wake.wakeParent(parent).catch(() => undefined)
     } else if (parent && (child.status === "paused" || child.status === "stopped")) {
       // A retried control may be publishing an already committed departure.
@@ -365,7 +367,7 @@ export class MissionRuntimeV3 {
 
   private async updateParentNode(
     child: MissionDocV3, ts: number, change: { status?: MissionNodeStatus; summary?: string },
-    replay = false, store = this.store, passSummary?: string,
+    replay = false, store = this.store, passSummary?: string, reconcileResult = false,
   ): Promise<MissionDocV3 | undefined> {
     if (!child.parentID) return
     // A settled child is already committed. Retry only its parent update,
@@ -384,21 +386,33 @@ export class MissionRuntimeV3 {
     }
     const betweenPasses = (child.status === "idle" || child.status === "paused")
       && child.runs.at(-1)?.status !== "running" && change.summary === undefined && !settled
-    const updated = await store.update(parent.id, undefined, cur => ({
-      ...cur,
-      ...((change.summary !== undefined || settled) && child.autoReport && cur.goal?.childWait
-        ? { goal: { ...cur.goal, childResult: child.id } } : {}),
-      nodes: cur.nodes.map(n =>
-        n.kind === "mission" && n.childMissionID === child.id
-          ? { ...n, title: child.title, brief: trimText(child.objective, 240), ...change,
-              ...(betweenPasses && !first && (n.status === "completed" || n.status === "failed")
-                ? { status: n.status } : {}),
-              ...(settled && child.autoReport && change.summary === undefined
-                && (cur.goal?.childWait || awaitedChildren(cur)?.includes(child.id)) ? { summary: passSummary } : {}),
-              ...(child.sessionID ? { sessionID: child.sessionID } : {}), updatedAt: ts }
-          : n,
-      ),
-    }), committed ? "retry" : change.status === "running" ? "confirm" : undefined)
+    let updated: MissionDocV3
+    try {
+      updated = await store.update(parent.id, undefined, cur => {
+        const currentLink = cur.nodes.find(n => n.kind === "mission" && n.childMissionID === child.id)
+        if (!currentLink) throw MISSING_PARENT_LINK
+        const sameSession = !currentLink.sessionID || !child.sessionID || currentLink.sessionID === child.sessionID
+        const reportsWait = !reconcileResult && (change.summary !== undefined || settled) && child.autoReport
+          && sameSession && childWaitBoundToPass(cur)
+        return {
+          ...cur,
+          ...(reportsWait ? { goal: { ...cur.goal!, childResult: child.id } } : {}),
+          nodes: cur.nodes.map(n =>
+            n.kind === "mission" && n.childMissionID === child.id
+              ? { ...n, title: child.title, brief: trimText(child.objective, 240), ...change,
+                  ...(betweenPasses && !first && (n.status === "completed" || n.status === "failed")
+                    ? { status: n.status } : {}),
+                  ...(settled && child.autoReport && change.summary === undefined
+                    && (reportsWait || awaitedChildren(cur)?.includes(child.id)) ? { summary: passSummary } : {}),
+                  ...(child.sessionID ? { sessionID: child.sessionID } : {}), updatedAt: ts }
+              : n,
+          ),
+        }
+      }, committed ? "retry" : change.status === "running" ? "confirm" : undefined)
+    } catch (error) {
+      if (error === MISSING_PARENT_LINK) return undefined
+      throw error
+    }
     this.emit(updated)
     return updated
   }
@@ -673,7 +687,7 @@ export class MissionRuntimeV3 {
           ...(cur.autonomy ? { autonomy: begin(runID, startedAt, cur.autonomy.tokenBudget) } : {}),
           schedules: launchBudgetSpent(cur, startedAt, 1) ? cur.schedules.map(s => ({ ...s, enabled: false }))
             : liveRules ? reactivatedSchedules(cur, liveRules) : cur.schedules,
-          ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: startedAt } } : {}),
+          ...(cur.goal ? { goal: { ...cur.goal, childWait: undefined, childResult: undefined, restartResumes: 0, updatedAt: startedAt } } : {}),
           runs: [...cur.runs, { id: runID, trigger: "manual", status: "running", startedAt }],
         }
       }).catch(async error => {

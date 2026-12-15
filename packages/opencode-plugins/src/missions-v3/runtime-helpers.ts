@@ -668,7 +668,7 @@ export class MissionNativeBridge {
       }
       const { current, suspendedCalendar } = admission
       if (current?.status !== "running" || current.sessionID !== mission.sessionID
-        || activeRun(current)?.id !== activeRun(mission)?.id) return "cancelled"
+        || activeRun(current)?.id !== activeRun(mission)?.id || (!brief && current.goal?.childWait)) return "cancelled"
       const signal = this.signal ? AbortSignal.any([controller.signal, this.signal]) : controller.signal
       const sessionID = Session.ID.make(mission.sessionID)
       const saved = mission.pendingInstruction

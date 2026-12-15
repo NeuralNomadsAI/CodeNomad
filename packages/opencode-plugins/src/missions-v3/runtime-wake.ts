@@ -368,7 +368,9 @@ export class MissionWakeCoordinator {
 
   async recheckAutonomousParent(parentID: string) {
     const parent = await this.host.store.withReadRetry(2).get(parentID)
-    if (parent?.autonomy) await this.checkAutonomousParent(parent)
+    if (!parent) return
+    if (parent.autonomy) await this.checkAutonomousParent(parent)
+    else this.recheckChildWait(parent)
   }
 
   /** An execution retaining its pre-reload tool table can still commit the
