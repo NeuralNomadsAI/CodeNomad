@@ -558,11 +558,9 @@ fn git_ui_real_8192_limit_truncation_blocks_commit_amend_stage_and_discard_direc
         if i != 0 {
             payload.push(',');
         }
-        use std::fmt::Write as _;
-        let _ = write!(
-            payload,
+        payload.push_str(&format!(
             r#"{{"path":"f{i:04}.txt","stagedStatus":"added","stagedAdditions":1,"stagedDeletions":0}}"#
-        );
+        ));
     }
     payload.push(']');
     let body = payload.into_bytes();
