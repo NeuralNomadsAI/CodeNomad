@@ -416,10 +416,7 @@ impl ServerAdmin {
                     false,
                 ));
             }
-            if let Some(os) = meta["system"]["name"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
+            if let Some(os) = super::connectivity::server_os(meta) {
                 rows = rows.child(chrome::info_row(t("settings.info.server.os"), os, false));
             }
             if let Some(arch) = meta["system"]["arch"]
