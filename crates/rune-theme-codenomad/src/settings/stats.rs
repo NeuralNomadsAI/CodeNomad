@@ -5,12 +5,12 @@ use crate::{
     tokens,
 };
 use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::headless::table::{TableRole, aria_cell, aria_column_header, aria_row, aria_table};
 
 const BAR_HEIGHT_PX: f32 = 12.0;
 const ACTIVITY_MAX_H_PX: f32 = 256.0;
 const DATE_COL_W_PX: f32 = 84.0;
 const COUNT_COL_MIN_W_PX: f32 = 44.0;
-const MODEL_BAR_LABEL_MAX_W_PX: f32 = 220.0;
 
 pub fn caption(value: impl Into<String>) -> El {
     text(value.into()).wrap().text_role(TextRole::Small)
@@ -85,32 +85,36 @@ pub fn metric(label: &str, value: String, info: Option<El>, detail: Option<El>) 
         .children(detail)
 }
 
+pub fn model_table(label: &str, header: [String; 5], rows: impl IntoIterator<Item = El>) -> El {
+    aria_table(col(), TableRole::Table, Some(label), None, None)
+        .full_width()
+        .child(model_row(header, true))
+        .children(rows)
+}
+
 pub fn model_row(cells: [String; 5], header: bool) -> El {
     let t = tokens(layout::dark());
-    row()
-        .role("row")
+    aria_row(row(), None, None, None)
         .full_width()
         .separate(Space::Xs)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
         .children(cells.into_iter().enumerate().map(|(i, value)| {
-            let role = if header {
-                "columnheader"
+            let cell = if header {
+                aria_column_header(col(), value.clone(), None, None)
             } else if i == 0 {
-                "rowheader"
+                // `rune_kit::headless::table` (pin 51bc5b5) has no `aria_row_header` helper.
+                col().role("rowheader").label(value.clone())
             } else {
-                "cell"
+                aria_cell(col(), false, None, None).label(value.clone())
             };
-            col()
-                .role(role)
-                .label(value.clone())
-                .grow(if i == 0 { 2.0 } else { 1.0 })
+            cell.grow(if i == 0 { 2.0 } else { 1.0 })
                 .min_w(0.0)
                 .py(t.space(Space::Sm).px())
                 .child(caption(value).a11y_hidden())
         }))
 }
 
-fn bar_track(fraction: f32, fill_token: &str) -> El {
+fn bar_track(fraction: f32) -> El {
     let t = tokens(layout::dark());
     let clamped = if fraction.is_finite() {
         fraction.clamp(0.0, 1.0)
@@ -125,53 +129,16 @@ fn bar_track(fraction: f32, fill_token: &str) -> El {
         .border(1.0, t.color("border-base"))
         .a11y_hidden();
     if clamped > 0.0 {
-        track = track.child(el().grow(clamped).full_height().fill(t.color(fill_token)));
+        track = track.child(
+            el().grow(clamped)
+                .full_height()
+                .fill(t.color("accent-primary")),
+        );
     }
     if clamped < 1.0 {
         track = track.child(el().grow(1.0 - clamped).full_height());
     }
     track
-}
-
-pub fn model_bars(items: impl IntoIterator<Item = El>) -> El {
-    let t = tokens(layout::dark());
-    col()
-        .key("stats-model-bars")
-        .full_width()
-        .min_w(0.0)
-        .pad(Space::Sm)
-        .separate(Space::Xs)
-        .border(1.0, t.color("border-base"))
-        .children(items)
-        .hover_scrollbar()
-}
-
-pub fn model_bar(model: &str, steps: String, fraction: f32, name: String) -> El {
-    row()
-        .role("group")
-        .label(name)
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Sm)
-        .child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .max_w(MODEL_BAR_LABEL_MAX_W_PX)
-                .child(
-                    text(model)
-                        .truncate()
-                        .text_role(TextRole::Small)
-                        .a11y_hidden(),
-                ),
-        )
-        .child(bar_track(fraction, "accent-primary"))
-        .child(
-            row()
-                .min_w(COUNT_COL_MIN_W_PX)
-                .justify_end()
-                .child(caption(steps).a11y_hidden()),
-        )
 }
 
 pub fn activity_chart(items: impl IntoIterator<Item = El>) -> El {
@@ -199,7 +166,7 @@ pub fn activity(date: &str, steps: String, fraction: f32, name: String) -> El {
         .center_y()
         .separate(Space::Sm)
         .child(el().w(DATE_COL_W_PX).child(caption(date).a11y_hidden()))
-        .child(bar_track(fraction, "accent-primary"))
+        .child(bar_track(fraction))
         .child(
             row()
                 .min_w(COUNT_COL_MIN_W_PX)

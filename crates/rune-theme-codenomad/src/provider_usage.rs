@@ -54,6 +54,71 @@ pub fn provider_footer(name: &str) -> El {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuotaLevel {
+    Normal,
+    Warning,
+    Critical,
+}
+
+fn clamp_percent(percent: f64) -> f64 {
+    if percent.is_nan() {
+        0.0
+    } else {
+        percent.clamp(0.0, 100.0)
+    }
+}
+
+fn quota_level(percent: f64) -> QuotaLevel {
+    let clamped = clamp_percent(percent);
+    if clamped >= 80.0 {
+        QuotaLevel::Critical
+    } else if clamped >= 50.0 {
+        QuotaLevel::Warning
+    } else {
+        QuotaLevel::Normal
+    }
+}
+
+fn quota_level_token(level: QuotaLevel) -> &'static str {
+    match level {
+        QuotaLevel::Critical => "status-error",
+        QuotaLevel::Warning => "status-warning",
+        QuotaLevel::Normal => "status-success",
+    }
+}
+
+// Deliberately bypasses `rune_kit::Progress` (pin `51bc5b5` lacks a11y-only labels,
+// threshold fill color, and custom track height); migrate once upstream `Progress`
+// exposes those knobs.
+fn quota_bar_track(label: impl Into<String>, percent: f64, height: f32) -> El {
+    let t = tokens(layout::dark());
+    let clamped = clamp_percent(percent);
+    let ratio = (clamped / 100.0) as f32;
+    let bar_color = t.color(quota_level_token(quota_level(clamped)));
+    let mut track = row()
+        .h(height)
+        .fill(t.color("surface-inset"))
+        .border(1.0, t.color("border-base").alpha(0.5))
+        .border_layout()
+        .role("progressbar")
+        .range_value(clamped, 0.0, 100.0)
+        .label(label);
+    if ratio > 0.0 {
+        track = track.child(
+            el().h_full()
+                .grow(ratio)
+                .min_w(0.0)
+                .fill(bar_color)
+                .a11y_hidden(),
+        );
+    }
+    if ratio < 1.0 {
+        track = track.child(el().h_full().grow(1.0 - ratio).min_w(0.0).a11y_hidden());
+    }
+    track
+}
+
 pub fn reading(
     label: &str,
     value: String,
@@ -95,37 +160,7 @@ pub fn reading(
     );
     if let Some((name, percent)) = meter {
         // Thin 8px square progress bar (`h-2 border border-base bg-surface-inset` in Solid).
-        let clamped = percent.clamp(0.0, 100.0);
-        let ratio = (clamped / 100.0) as f32;
-        let bar_color = t.color(if percent >= 80.0 {
-            "status-error"
-        } else if percent >= 50.0 {
-            "status-warning"
-        } else {
-            "status-success"
-        });
-        let mut track = row()
-            .full_width()
-            .h(8.0)
-            .fill(t.color("surface-inset"))
-            .border(1.0, t.color("border-base").alpha(0.5))
-            .border_layout()
-            .role("progressbar")
-            .range_value(clamped, 0.0, 100.0)
-            .label(name);
-        if ratio > 0.0 {
-            track = track.child(
-                el().h_full()
-                    .grow(ratio)
-                    .min_w(0.0)
-                    .fill(bar_color)
-                    .a11y_hidden(),
-            );
-        }
-        if ratio < 1.0 {
-            track = track.child(el().h_full().grow(1.0 - ratio).min_w(0.0).a11y_hidden());
-        }
-        block = block.child(track);
+        block = block.child(quota_bar_track(name, percent, 8.0).full_width());
     }
     block
 }
@@ -133,40 +168,12 @@ pub fn reading(
 /// Compact quota bar rendered inside the collapsed Usage section header.
 pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
     let t = tokens(layout::dark());
-    let clamped = percent.clamp(0.0, 100.0);
-    let ratio = (clamped / 100.0) as f32;
-    let bar_color = t.color(if percent >= 80.0 {
-        "status-error"
-    } else if percent >= 50.0 {
-        "status-warning"
-    } else {
-        "status-success"
-    });
-    let mut track = row()
+    let track = quota_bar_track(label, percent, 6.0)
         .key("status-usage-header-quota-bar")
         .grow(1.0)
         .shrink()
         .min_w(48.0)
-        .max_w(112.0)
-        .h(6.0)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .border_layout()
-        .role("progressbar")
-        .range_value(clamped, 0.0, 100.0)
-        .label(label);
-    if ratio > 0.0 {
-        track = track.child(
-            el().h_full()
-                .grow(ratio)
-                .min_w(0.0)
-                .fill(bar_color)
-                .a11y_hidden(),
-        );
-    }
-    if ratio < 1.0 {
-        track = track.child(el().h_full().grow(1.0 - ratio).min_w(0.0).a11y_hidden());
-    }
+        .max_w(112.0);
     row()
         .key("status-usage-header-quota")
         .grow(1.0)
@@ -190,9 +197,9 @@ pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
 fn quota_bars_announce_percentage() {
     use serde_json::{Value, json};
 
-    fn meters<'a>(tree: &'a Value, found: &mut Vec<&'a Value>) {
+    fn meters<'a>(tree: &'a Value, found: &mut Vec<(&'a str, &'a Value)>) {
         if tree["role"] == "progress-indicator" {
-            found.push(&tree["range"]);
+            found.push((tree["name"].as_str().unwrap_or_default(), &tree["range"]));
         }
         for child in tree["children"].as_array().into_iter().flatten() {
             meters(child, found);
@@ -210,17 +217,40 @@ fn quota_bars_announce_percentage() {
                         Some(("Usage".into(), 64.25)),
                     ))
                     .child(compact_quota_bar("Compact", 64.25, "64%"))
+                    .child(compact_quota_bar("Overflow", 140.0, "100%"))
+                    .child(compact_quota_bar("NaN", f64::NAN, "0%"))
             })
         },
-        (320.0, 160.0),
+        (320.0, 200.0),
         rune::Env::new(false, 1.0),
     );
     rt.frame(0.0);
     let tree = rt.accessibility_json();
     let mut bars = Vec::new();
     meters(&tree, &mut bars);
-    let expected = json!([64.25, 0.0, 100.0, null]);
-    assert_eq!(bars, [&expected; 2]);
+    assert_eq!(
+        bars,
+        [
+            ("Usage", &json!([64.25, 0.0, 100.0, null])),
+            ("Compact", &json!([64.25, 0.0, 100.0, null])),
+            ("Overflow", &json!([100.0, 0.0, 100.0, null])),
+            ("NaN", &json!([0.0, 0.0, 100.0, null])),
+        ]
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn quota_level_preserves_exact_thresholds_and_clamps_bounds() {
+    assert_eq!(quota_level(f64::NAN), QuotaLevel::Normal);
+    assert_eq!(quota_level(-10.0), QuotaLevel::Normal);
+    assert_eq!(quota_level(0.0), QuotaLevel::Normal);
+    assert_eq!(quota_level(49.99), QuotaLevel::Normal);
+    assert_eq!(quota_level(50.0), QuotaLevel::Warning);
+    assert_eq!(quota_level(79.99), QuotaLevel::Warning);
+    assert_eq!(quota_level(80.0), QuotaLevel::Critical);
+    assert_eq!(quota_level(100.0), QuotaLevel::Critical);
+    assert_eq!(quota_level(150.0), QuotaLevel::Critical);
 }
 
 #[cfg(test)]

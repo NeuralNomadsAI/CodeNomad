@@ -340,3 +340,208 @@ fn auth_dialog_close_button_invokes_on_dismiss() {
     rt.frame(0.02);
     assert!(rt.state.0, "header close button must invoke on_dismiss");
 }
+
+fn collect_roles(tree: &Value, out: &mut Vec<(String, String)>) {
+    if let Some(role) = tree["role"].as_str() {
+        let name = tree["name"].as_str().unwrap_or_default().to_owned();
+        out.push((role.to_owned(), name));
+    }
+    for child in tree["children"].as_array().into_iter().flatten() {
+        collect_roles(child, out);
+    }
+}
+
+#[test]
+fn setting_table_preserves_table_roles_and_cell_control_interaction() {
+    #[derive(Default)]
+    struct State {
+        clicks: usize,
+    }
+    let mut rt = rune::Runtime::new(
+        State::default(),
+        |_, cx| {
+            layout::render(cx, |_| {
+                setting_table_frame(
+                    "Expansion defaults",
+                    setting_table_header("Item", "Default state", false),
+                    [setting_table_row_with_icon(
+                        "read",
+                        "read",
+                        secondary_action("Collapsed", false, |s: &mut State| s.clicks += 1)
+                            .key("row-control"),
+                        false,
+                        true,
+                    )],
+                )
+            })
+        },
+        (480.0, 200.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let mut roles = Vec::new();
+    collect_roles(&rt.accessibility_json(), &mut roles);
+    assert!(roles.contains(&("table".into(), "Expansion defaults".into())));
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|(r, _)| r == "column-header")
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Item", "Default state"]
+    );
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|(r, _)| r == "row-header")
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>(),
+        vec!["read"]
+    );
+    assert_eq!(roles.iter().filter(|(r, _)| r == "row").count(), 2);
+    assert_eq!(roles.iter().filter(|(r, _)| r == "cell").count(), 1);
+
+    rt.click("row-control");
+    rt.frame(0.02);
+    assert_eq!(rt.state.clicks, 1);
+}
+
+#[test]
+fn checkbox_table_preserves_aria_roles_and_checkbox_toggles_in_wide_and_stacked_layouts() {
+    for stacked in [false, true] {
+        #[derive(Default)]
+        struct State {
+            checked: bool,
+        }
+        let mut rt = rune::Runtime::new(
+            State::default(),
+            move |s, cx| {
+                layout::render(cx, |_| {
+                    with_stacked(stacked, || {
+                        checkbox_table_frame(
+                            "Notification routing",
+                            checkbox_table_header_with_info(
+                                "Category",
+                                [("Screen", el()), ("History", el()), ("System", el())],
+                            ),
+                            [checkbox_table_row(
+                                "Needs input",
+                                [
+                                    crate::selection_controls::Checkbox::cell(
+                                        "Needs input · Screen",
+                                        s.checked,
+                                    )
+                                    .on_toggle(|s: &mut State| s.checked = !s.checked)
+                                    .build()
+                                    .key("cell-screen"),
+                                    crate::selection_controls::Checkbox::cell(
+                                        "Needs input · History",
+                                        false,
+                                    )
+                                    .build()
+                                    .key("cell-history"),
+                                    crate::selection_controls::Checkbox::cell(
+                                        "Needs input · System",
+                                        false,
+                                    )
+                                    .build()
+                                    .key("cell-system"),
+                                ],
+                            )],
+                        )
+                    })
+                })
+            },
+            (if stacked { 320.0 } else { 640.0 }, 220.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let mut roles = Vec::new();
+        collect_roles(&rt.accessibility_json(), &mut roles);
+        assert!(roles.contains(&("table".into(), "Notification routing".into())));
+        assert_eq!(
+            roles
+                .iter()
+                .filter(|(r, _)| r == "column-header")
+                .map(|(_, n)| n.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Category", "Screen", "History", "System"]
+        );
+        assert_eq!(
+            roles
+                .iter()
+                .filter(|(r, _)| r == "row-header")
+                .map(|(_, n)| n.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Needs input"]
+        );
+        assert_eq!(roles.iter().filter(|(r, _)| r == "row").count(), 2);
+        assert_eq!(roles.iter().filter(|(r, _)| r == "cell").count(), 3);
+
+        rt.click("cell-screen");
+        rt.frame(0.02);
+        assert!(rt.state.checked, "checkbox must toggle (stacked={stacked})");
+    }
+}
+
+#[test]
+fn stats_model_table_emits_table_columnheader_rowheader_and_cell_roles() {
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                stats::model_table(
+                    "Models",
+                    [
+                        "Model".into(),
+                        "Steps".into(),
+                        "Input".into(),
+                        "Output".into(),
+                        "Cost".into(),
+                    ],
+                    [stats::model_row(
+                        [
+                            "openai/gpt-5".into(),
+                            "12".into(),
+                            "1,000".into(),
+                            "500".into(),
+                            "$0.05".into(),
+                        ],
+                        false,
+                    )],
+                )
+            })
+        },
+        (560.0, 180.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let mut roles = Vec::new();
+    collect_roles(&rt.accessibility_json(), &mut roles);
+    assert!(roles.contains(&("table".into(), "Models".into())));
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|(r, _)| r == "column-header")
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Model", "Steps", "Input", "Output", "Cost"]
+    );
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|(r, _)| r == "row-header")
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>(),
+        vec!["openai/gpt-5"]
+    );
+    assert_eq!(
+        roles
+            .iter()
+            .filter(|(r, _)| r == "cell")
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>(),
+        vec!["12", "1,000", "500", "$0.05"]
+    );
+    assert_eq!(roles.iter().filter(|(r, _)| r == "row").count(), 2);
+}
