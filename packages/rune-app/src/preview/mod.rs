@@ -60,21 +60,7 @@ mod web;
 
 #[cfg(target_os = "android")]
 use android::PlatformHost;
-#[cfg(any(
-    target_os = "windows",
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
-use codenomad_desktop_webview::{ViewKind, WebViewEvent};
-use host_common::event_init_error_key;
-#[cfg(not(any(
-    target_os = "windows",
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-)))]
-use host_common::{ViewKind, WebViewEvent};
+use host_common::{ViewKind, WebViewEvent, event_init_error_key};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use native::PlatformHost;
 #[cfg(all(
