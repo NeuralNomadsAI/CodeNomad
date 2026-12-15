@@ -5,7 +5,7 @@ use super::{
 };
 use codenomad_client::settings::memory::{Kind, valid_title};
 use rune::{edit::TextEdit, text};
-use rune_theme_codenomad::{Space, TextRole, field_kit};
+use rune_theme_codenomad::{Space, TextRole, form_controls};
 
 #[derive(Default)]
 pub(in crate::settings) struct Editor {
@@ -218,20 +218,19 @@ impl Editor {
                     .text_role(TextRole::Small)
                     .role("status")
             }))
-            .child(text(title).text_role(TextRole::Label))
-            .child(
-                layout::field(&self.title)
-                    .label(title)
-                    .invalid(!title_valid)
-                    .disabled(disabled)
-                    .on_edit(move |s| &mut access(s).title)
-                    .build(&field_kit(dark))
-                    .key("memory-title"),
-            )
-            .child(count(&self.title.text, 60))
-            .children((!title_valid).then(|| {
-                rune_theme_codenomad::feedback::inline_error(t("settings.memory.titleInvalid"))
-            }))
+            .child(form_controls::labeled_field_with(
+                title,
+                form_controls::build_text_input(
+                    layout::field(&self.title)
+                        .label(title)
+                        .invalid(!title_valid)
+                        .disabled(disabled)
+                        .on_edit(move |s| &mut access(s).title),
+                )
+                .key("memory-title"),
+                Some(&count_text(&self.title.text, 60)),
+                (!title_valid).then(|| t("settings.memory.titleInvalid")),
+            ))
             .child(chrome::segments(
                 t("settings.memory.entryType"),
                 &values,
@@ -239,21 +238,20 @@ impl Editor {
                 disabled,
                 move |s, index| access(s).kind = KINDS.get(index).copied(),
             ))
-            .child(text(body).text_role(TextRole::Label))
-            .child(
-                layout::textarea(&self.text)
-                    .rows(8)
-                    .label(body)
-                    .invalid(!text_valid)
-                    .disabled(disabled)
-                    .on_edit(move |s| &mut access(s).text)
-                    .build(&field_kit(dark))
-                    .key("memory-text"),
-            )
-            .child(count(&self.text.text, 2000))
-            .children((!text_valid).then(|| {
-                rune_theme_codenomad::feedback::inline_error(t("settings.memory.textInvalid"))
-            }))
+            .child(form_controls::labeled_field_with(
+                body,
+                form_controls::build_textarea(
+                    layout::textarea(&self.text)
+                        .rows(8)
+                        .label(body)
+                        .invalid(!text_valid)
+                        .disabled(disabled)
+                        .on_edit(move |s| &mut access(s).text),
+                )
+                .key("memory-text"),
+                Some(&count_text(&self.text.text, 2000)),
+                (!text_valid).then(|| t("settings.memory.textInvalid")),
+            ))
             .children(error.map(|error| rune_theme_codenomad::feedback::inline_error(t(error))))
             .child(
                 layout::action_row()
@@ -326,13 +324,10 @@ impl Editor {
     }
 }
 
-fn count(value: &str, limit: usize) -> El {
-    text(
-        t("settings.memory.characters")
-            .replace("{count}", &value.chars().count().to_string())
-            .replace("{limit}", &limit.to_string()),
-    )
-    .text_role(TextRole::Small)
+fn count_text(value: &str, limit: usize) -> String {
+    t("settings.memory.characters")
+        .replace("{count}", &value.chars().count().to_string())
+        .replace("{limit}", &limit.to_string())
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit, info_trigger,
+    Space, TextRole, form_controls, info_trigger,
     layout::{self, Layout},
     section_header::{self, HeaderScale},
     settings as chrome,
@@ -963,39 +963,39 @@ impl DirectAccess {
             let confirm_label = t("remoteAccess.password.form.confirmPassword");
             let submit_shared = shared.clone();
             let save_shared = shared.clone();
-            let password_input =
+            let password_input = form_controls::build_text_input(
                 layout::hinted_field(&self.password, t("remoteAccess.password.form.placeholder"))
                     .label(new_label)
                     .secure()
                     .autofill(rune::Autofill::NewPassword)
                     .disabled(saving)
-                    .on_edit(move |s: &mut S| &mut edit(s).direct.password)
-                    .build(&field_kit(layout::dark()))
-                    .literal_direction()
-                    .key("remote-password-new");
-            let confirm_input = layout::literal_field(&self.confirm)
-                .label(confirm_label)
-                .secure()
-                .autofill(rune::Autofill::NewPassword)
-                .disabled(saving)
-                .on_edit(move |s: &mut S| &mut edit(s).direct.confirm)
-                .on_submit(move |s: &mut S, _| {
-                    let Some(state) = access(s) else { return };
-                    let prefs = submit_shared.borrow();
-                    if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                    {
-                        state.direct.submit_password(&prefs, backend, wake);
-                    }
-                })
-                .build(&field_kit(layout::dark()))
-                .key("remote-password-confirm");
+                    .on_edit(move |s: &mut S| &mut edit(s).direct.password),
+            )
+            .literal_direction()
+            .key("remote-password-new");
+            let confirm_input = form_controls::build_text_input(
+                layout::literal_field(&self.confirm)
+                    .label(confirm_label)
+                    .secure()
+                    .autofill(rune::Autofill::NewPassword)
+                    .disabled(saving)
+                    .on_edit(move |s: &mut S| &mut edit(s).direct.confirm)
+                    .on_submit(move |s: &mut S, _| {
+                        let Some(state) = access(s) else { return };
+                        let prefs = submit_shared.borrow();
+                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                            && let Some(wake) =
+                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                        {
+                            state.direct.submit_password(&prefs, backend, wake);
+                        }
+                    }),
+            )
+            .key("remote-password-confirm");
 
             card = card
-                .child(text(new_label).text_role(TextRole::Label))
-                .child(password_input)
-                .child(text(confirm_label).text_role(TextRole::Label))
-                .child(confirm_input)
+                .child(form_controls::labeled_field(new_label, password_input))
+                .child(form_controls::labeled_field(confirm_label, confirm_input))
                 .children(
                     self.password_error
                         .as_ref()

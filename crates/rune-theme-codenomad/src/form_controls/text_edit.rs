@@ -6,6 +6,19 @@ use super::{
 };
 use crate::{Space, layout, tokens};
 use rune::{El, col};
+use std::borrow::Cow;
+
+/// Builds a `rune_kit::TextInput` against CodeNomad's active `field_kit` (`surface-field`,
+/// square corners, inset border and focus ring).
+pub fn build_text_input(input: rune_kit::TextInput) -> El {
+    input.build(&crate::field_kit(layout::dark()))
+}
+
+/// Builds a `rune_kit::TextArea` against CodeNomad's active `field_kit` (`surface-field`,
+/// square corners, inset border and focus ring).
+pub fn build_textarea(area: rune_kit::TextArea) -> El {
+    area.build(&crate::field_kit(layout::dark()))
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn form_textarea<S: 'static>(
@@ -18,14 +31,26 @@ pub fn form_textarea<S: 'static>(
     invalid: bool,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
-    form_text_field_inner(
+    if !required {
+        return kit_textarea(
+            key,
+            edit,
+            label,
+            None,
+            description,
+            disabled,
+            invalid,
+            MAX_FORM_EDITOR_UTF16,
+            on_edit,
+        );
+    }
+    required_text_field_fallback(
         key,
         edit,
         label,
         None,
         description,
         disabled,
-        required,
         invalid,
         false,
         MAX_FORM_EDITOR_UTF16,
@@ -33,7 +58,8 @@ pub fn form_textarea<S: 'static>(
     )
 }
 
-/// Multiline text area with placeholder and explicit UTF-16 length cap.
+/// Multiline text area with placeholder and explicit UTF-16 length cap, built on
+/// `rune_kit::TextArea` and `field_kit`.
 #[allow(clippy::too_many_arguments)]
 pub fn bounded_textarea<S: 'static>(
     key: &str,
@@ -44,15 +70,13 @@ pub fn bounded_textarea<S: 'static>(
     max_utf16: usize,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
-    form_text_field_inner(
+    kit_textarea(
         key,
         edit,
         label,
         Some(placeholder),
         None,
         disabled,
-        false,
-        false,
         false,
         max_utf16,
         on_edit,
@@ -72,14 +96,26 @@ pub fn form_text_input<S: 'static>(
     invalid: bool,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
-    form_text_field_inner(
+    if !required {
+        return kit_text_input(
+            key,
+            edit,
+            label,
+            Some(placeholder),
+            description,
+            disabled,
+            invalid,
+            MAX_FORM_EDITOR_UTF16,
+            on_edit,
+        );
+    }
+    required_text_field_fallback(
         key,
         edit,
         label,
         Some(placeholder),
         description,
         disabled,
-        required,
         invalid,
         true,
         MAX_FORM_EDITOR_UTF16,
@@ -87,15 +123,139 @@ pub fn form_text_input<S: 'static>(
     )
 }
 
+fn display_edit<'a>(
+    edit: &'a rune::TextEdit,
+    disabled: bool,
+    max_utf16: usize,
+) -> Cow<'a, rune::TextEdit> {
+    if edit_exceeds_cap(edit, max_utf16) {
+        Cow::Owned(build_bounded_text_edit(edit, disabled, max_utf16))
+    } else if disabled && edit.focused {
+        let mut unfocused = edit.clone();
+        unfocused.focused = false;
+        Cow::Owned(unfocused)
+    } else {
+        Cow::Borrowed(edit)
+    }
+}
+
+fn form_selection_style(dark: bool) -> rune::SelectionStyle {
+    let t = tokens(dark);
+    let sel_bg = t.color("accent-primary");
+    let sel_ink = t.color("text-on-accent");
+    rune::SelectionStyle::new(sel_bg)
+        .ink(sel_ink)
+        .inactive(sel_bg, Some(sel_ink))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn form_text_field_inner<S: 'static>(
+fn kit_textarea<S: 'static>(
     key: &str,
     edit: &rune::TextEdit,
     label: &str,
     placeholder: Option<&str>,
     description: Option<&str>,
     disabled: bool,
-    required: bool,
+    invalid: bool,
+    max_utf16: usize,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
+    let dark = layout::dark();
+    let k = crate::field_kit(dark);
+    let shown_edit = display_edit(edit, disabled, max_utf16);
+    let mut area = rune_kit::TextArea::new(&shown_edit)
+        .width(None)
+        .auto_grow(1, 1)
+        .label(label)
+        .disabled(disabled)
+        .invalid(invalid)
+        .selection_style(form_selection_style(dark));
+    if let Some(hint) = placeholder.filter(|h| !h.trim().is_empty()) {
+        area = area.placeholder(hint);
+    }
+    if let Some(desc) = non_empty(description) {
+        area = area.description(desc);
+    }
+    if !disabled {
+        let access = std::rc::Rc::new(on_edit);
+        let edit_access = access.clone();
+        area = area
+            .input_budget(rune::InputBudget::utf16_user(max_utf16))
+            .on_edit(move |s: &mut S| edit_access(s))
+            .on_change(move |s: &mut S, _| {
+                clamp_text_edit_utf16(access(s), max_utf16);
+            });
+    }
+    area.build(&k).key(key.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kit_text_input<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: Option<&str>,
+    description: Option<&str>,
+    disabled: bool,
+    invalid: bool,
+    max_utf16: usize,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
+    let dark = layout::dark();
+    let k = crate::field_kit(dark);
+    let metrics = k
+        .metrics
+        .text_area
+        .unwrap_or_else(|| rune_kit::TextAreaMetrics::kit(&k));
+    let shown_edit = display_edit(edit, disabled, max_utf16);
+    let mut input = rune_kit::TextInput::new(&shown_edit)
+        .width(None)
+        .text_style(metrics.style)
+        .label(label)
+        .disabled(disabled)
+        .invalid(invalid)
+        .selection_style(form_selection_style(dark));
+    if let Some(hint) = placeholder.filter(|h| !h.trim().is_empty()) {
+        input = input.placeholder(hint);
+    }
+    if let Some(desc) = non_empty(description) {
+        input = input.description(desc);
+    }
+    if !disabled {
+        let access = std::rc::Rc::new(on_edit);
+        let edit_access = access.clone();
+        let change_access = access.clone();
+        input = input
+            .input_budget(rune::InputBudget::utf16_user(max_utf16))
+            .on_edit(move |s: &mut S| edit_access(s))
+            .on_change(move |s: &mut S, _| {
+                clamp_text_edit_utf16(change_access(s), max_utf16);
+            })
+            .on_key(|_: &mut S, ev, _| ev.key == rune::Key::Enter && !ev.mods.ctrl && !ev.mods.cmd)
+            .on_input_paste(move |s: &mut S, content, _| {
+                let raw = content.text();
+                if !raw.contains(['\r', '\n']) {
+                    return false;
+                }
+                access(s).paste(&raw.replace("\r\n", " ").replace(['\r', '\n'], " "));
+                true
+            });
+    }
+    input.build(&k).key(key.to_string())
+}
+
+// Temporary fallback for `required == true`: pinned `rune-kit` (`51bc5b5`) `TextInput`,
+// `TextArea`, and `rune_headless::TextField` do not expose `.required(bool)` to set
+// `aria-required` on the inner `key("input")` editor (setting `.required(true)` on the
+// built outer `role("textbox")` does not propagate). Remove once `rune-kit` adds `.required(bool)`.
+#[allow(clippy::too_many_arguments)]
+fn required_text_field_fallback<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: Option<&str>,
+    description: Option<&str>,
+    disabled: bool,
     invalid: bool,
     compact: bool,
     max_utf16: usize,
@@ -118,36 +278,20 @@ fn form_text_field_inner<S: 'static>(
         t.color("text-primary")
     };
     let sel_bg = t.color("accent-primary");
-    let sel_ink = t.color("text-on-accent");
     let focus_color = t.color("focus-ring-color");
     let metrics = k
         .metrics
         .text_area
         .unwrap_or_else(|| rune_kit::TextAreaMetrics::kit(&k));
-    let mut bounded_edit;
-    let needs_clamp = edit_exceeds_cap(edit, max_utf16);
-    let shown_edit = if needs_clamp {
-        bounded_edit = build_bounded_text_edit(edit, disabled, max_utf16);
-        &bounded_edit
-    } else if disabled && edit.focused {
-        bounded_edit = edit.clone();
-        bounded_edit.focused = false;
-        &bounded_edit
-    } else {
-        edit
-    };
-    let mut input = rune::text_input(shown_edit, metrics.style)
+    let shown_edit = display_edit(edit, disabled, max_utf16);
+    let mut input = rune::text_input(&shown_edit, metrics.style)
         .key("input")
         .w_full()
         .color(ink)
         .caret(ink, sel_bg)
-        .selection_style(
-            rune::SelectionStyle::new(sel_bg)
-                .ink(sel_ink)
-                .inactive(sel_bg, Some(sel_ink)),
-        )
+        .selection_style(form_selection_style(dark))
         .label(label)
-        .required(required)
+        .required(true)
         .invalid(invalid)
         .disabled(disabled);
     if compact {

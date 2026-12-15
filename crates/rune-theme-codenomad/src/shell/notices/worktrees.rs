@@ -82,7 +82,7 @@ pub fn create_dialog<S: 'static>(
         .on_press_tx(move |s, tx| cancel_press(s, tx))
         .build();
 
-    let mut body = col()
+    let body = col()
         .full_width()
         .pad(Space::Md)
         .separate(Space::Sm)
@@ -98,18 +98,13 @@ pub fn create_dialog<S: 'static>(
                 .color(t.color("text-muted"))
                 .truncate(),
         )
-        .child(
-            text(field_label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        )
-        .child(input);
-
-    if let Some(err) = error.filter(|e| !e.is_empty()) {
-        body = body.child(crate::feedback::inline_error(err));
-    }
-
-    let body = body.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
+        .child(crate::form_controls::labeled_field_with(
+            field_label,
+            input,
+            None,
+            error,
+        ))
+        .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
 
     let card = WindowFrame::new(title)
         .key(CREATE_DIALOG)

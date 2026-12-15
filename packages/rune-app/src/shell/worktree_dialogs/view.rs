@@ -10,7 +10,7 @@ use crate::{
 use codenomad_client::worktrees::valid_new_worktree_slug;
 use rune::{El, Key, KeyEvent, Mods, Tx};
 use rune_theme_codenomad::{
-    catalogue, field_kit, layout,
+    catalogue, form_controls, layout,
     shell::notices::worktrees::{self as theme, DeleteErrorView, WorktreeOption},
 };
 
@@ -49,39 +49,42 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     let viewport = s.shell.worktree_dialogs.viewport;
     if let Some(dialog) = s.shell.worktree_dialogs.create.as_ref() {
         let scope = dialog.scope.clone();
-        let input = layout::hinted_field(
-            &dialog.input,
-            t("instanceShell.worktree.create.placeholder"),
-        )
-        .label(t("instanceShell.worktree.create.name"))
-        .autofill(rune::Autofill::Off)
-        .on_edit({
-            let scope = scope.clone();
-            move |s: &mut State| {
-                if s.current_scope(&scope)
-                    && let Some(d) = s.shell.worktree_dialogs.create.as_mut()
-                {
-                    &mut d.input
-                } else {
-                    &mut s.rejected_edit
+        let input = form_controls::build_text_input(
+            layout::hinted_field(
+                &dialog.input,
+                t("instanceShell.worktree.create.placeholder"),
+            )
+            .label(t("instanceShell.worktree.create.name"))
+            .invalid(dialog.error.is_some())
+            .autofill(rune::Autofill::Off)
+            .on_edit({
+                let scope = scope.clone();
+                move |s: &mut State| {
+                    if s.current_scope(&scope)
+                        && let Some(d) = s.shell.worktree_dialogs.create.as_mut()
+                    {
+                        &mut d.input
+                    } else {
+                        &mut s.rejected_edit
+                    }
                 }
-            }
-        })
-        .on_change(screen::action_tx(&scope, |s, _| {
-            if let Some(d) = s.shell.worktree_dialogs.create.as_mut() {
-                d.error = None;
-            }
-        }))
-        .on_key({
-            let scope = scope.clone();
-            move |s: &mut State, event, tx| {
-                s.current_scope(&scope) && with_locale(render_locale, || handle_key(s, event, tx))
-            }
-        })
-        .on_submit(screen::action_tx(&scope, |s, tx| {
-            with_locale(render_locale, || submit_create(s, tx));
-        }))
-        .build(&field_kit(layout::dark()))
+            })
+            .on_change(screen::action_tx(&scope, |s, _| {
+                if let Some(d) = s.shell.worktree_dialogs.create.as_mut() {
+                    d.error = None;
+                }
+            }))
+            .on_key({
+                let scope = scope.clone();
+                move |s: &mut State, event, tx| {
+                    s.current_scope(&scope)
+                        && with_locale(render_locale, || handle_key(s, event, tx))
+                }
+            })
+            .on_submit(screen::action_tx(&scope, |s, tx| {
+                with_locale(render_locale, || submit_create(s, tx));
+            })),
+        )
         .key(CREATE_INPUT_KEY);
         use rune_theme_codenomad::window_control::{CloseKind, close_button};
         let close_control = close_button(

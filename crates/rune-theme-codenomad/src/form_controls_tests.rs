@@ -486,3 +486,264 @@ fn radio_group_and_checkbox_option_forward_invalid_description_and_space_toggle(
         "Space must toggle focused checkbox_option"
     );
 }
+
+#[test]
+fn labeled_field_with_associates_suffix_and_assertive_error_with_inner_editor() {
+    #[derive(Default)]
+    struct FieldState {
+        title: rune::TextEdit,
+        notes: rune::TextEdit,
+        title_error: Option<String>,
+        read_only: bool,
+    }
+
+    fn view(s: &FieldState, cx: &mut Cx<FieldState>) -> El {
+        layout::render(cx, |_| {
+            col()
+                .w_full()
+                .h_full()
+                .child(
+                    labeled_field_with(
+                        "Title",
+                        build_text_input(
+                            layout::field(&s.title)
+                                .label("Title")
+                                .invalid(s.title_error.is_some())
+                                .read_only(s.read_only)
+                                .on_edit(|s: &mut FieldState| &mut s.title),
+                        )
+                        .key("title-box"),
+                        Some("Up to 60 characters"),
+                        s.title_error.as_deref(),
+                    )
+                    .key("title-field"),
+                )
+                .child(
+                    labeled_field(
+                        "Notes",
+                        build_textarea(
+                            layout::textarea(&s.notes)
+                                .rows(3)
+                                .label("Notes")
+                                .return_inserts_newline(true)
+                                .on_edit(|s: &mut FieldState| &mut s.notes),
+                        )
+                        .key("notes-box"),
+                    )
+                    .key("notes-field"),
+                )
+        })
+    }
+
+    let mut rt = Runtime::new(
+        FieldState::default(),
+        view,
+        (360.0, 320.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // 1. Valid state: group exposes name and suffix description, no error live region.
+    let tree = rt.accessibility_json();
+    let grp = node(&tree, "title-field").expect("title-field group");
+    assert_eq!(grp["role"], "group");
+    assert_eq!(grp["name"], "Title");
+    assert_eq!(grp["description"].as_str(), Some("Up to 60 characters"));
+    assert!(node(grp, "error").is_none());
+    let title_input = node(grp, "input").expect("title inner input");
+    assert_eq!(title_input["name"], "Title");
+    assert!(title_input["description"].is_null());
+    assert!(!has_state(title_input, "invalid"));
+    assert!(!has_state(title_input, "read-only"));
+
+    // 2. Error appears: assertive live region replaces suffix and attaches to inner editor.
+    rt.update(|s, _| s.title_error = Some("Title is required".into()));
+    rt.frame(1.0 / 60.0);
+    let tree = rt.accessibility_json();
+    let grp = node(&tree, "title-field").expect("title-field group");
+    assert!(grp["description"].is_null());
+    let err = node(grp, "error").expect("assertive error live region");
+    assert_eq!(err["name"], "Title is required");
+    assert!(has_state(err, "live-assertive"));
+    let title_input = node(grp, "input").expect("title inner input");
+    assert_eq!(
+        title_input["description"].as_str(),
+        Some("Title is required")
+    );
+    assert!(has_state(title_input, "invalid"));
+
+    // 3. Clearing error restores suffix and removes error from editor description.
+    rt.update(|s, _| s.title_error = None);
+    rt.frame(2.0 / 60.0);
+    let tree = rt.accessibility_json();
+    let grp = node(&tree, "title-field").expect("title-field group");
+    assert_eq!(grp["description"].as_str(), Some("Up to 60 characters"));
+    assert!(node(grp, "error").is_none());
+    let title_input = node(grp, "input").expect("title inner input");
+    assert!(title_input["description"].is_null());
+    assert!(!has_state(title_input, "invalid"));
+
+    // 4. Read-only keeps focus while blocking edits and exposing read-only state.
+    let (tx, ty) = rt.find("title-box").expect("title-box");
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.update(|s, _| {
+        s.title = rune::TextEdit::new("Fixed");
+        s.read_only = true;
+    });
+    rt.frame(3.0 / 60.0);
+    let tree = rt.accessibility_json();
+    let title_input = node(node(&tree, "title-field").unwrap(), "input").unwrap();
+    assert!(has_state(title_input, "read-only"));
+    rt.key(KeyEvent::from(Key::Text("X".into())));
+    rt.frame(4.0 / 60.0);
+    assert_eq!(rt.state.title.text, "Fixed");
+
+    // 5. Multiline TextArea built via build_textarea accepts newline insertion.
+    let (nx, ny) = rt.find("notes-box").expect("notes-box");
+    rt.pointer_down(nx, ny);
+    rt.pointer_up(nx, ny);
+    rt.frame(5.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Text("line1".into())));
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.key(KeyEvent::from(Key::Text("line2".into())));
+    rt.frame(6.0 / 60.0);
+    assert_eq!(rt.state.notes.text, "line1\nline2");
+}
+
+#[test]
+fn form_text_controls_preserve_aria_and_disabled_semantics_across_required_and_optional() {
+    #[derive(Default)]
+    struct Inputs {
+        optional_input: rune::TextEdit,
+        required_input: rune::TextEdit,
+        optional_area: rune::TextEdit,
+        required_area: rune::TextEdit,
+        reason: rune::TextEdit,
+        disabled: bool,
+    }
+
+    fn view(s: &Inputs, cx: &mut Cx<Inputs>) -> El {
+        layout::render(cx, |_| {
+            col()
+                .w_full()
+                .h_full()
+                .child(form_text_input(
+                    "opt-input",
+                    &s.optional_input,
+                    "Optional custom",
+                    "Enter custom value",
+                    Some("Optional hint"),
+                    s.disabled,
+                    false,
+                    true,
+                    |s: &mut Inputs| &mut s.optional_input,
+                ))
+                .child(form_text_input(
+                    "req-input",
+                    &s.required_input,
+                    "Required custom",
+                    "Enter value",
+                    Some("Required hint"),
+                    s.disabled,
+                    true,
+                    true,
+                    |s: &mut Inputs| &mut s.required_input,
+                ))
+                .child(form_textarea(
+                    "opt-area",
+                    &s.optional_area,
+                    "Optional details",
+                    Some("Detail hint"),
+                    s.disabled,
+                    false,
+                    false,
+                    |s: &mut Inputs| &mut s.optional_area,
+                ))
+                .child(form_textarea(
+                    "req-area",
+                    &s.required_area,
+                    "Required details",
+                    None,
+                    s.disabled,
+                    true,
+                    false,
+                    |s: &mut Inputs| &mut s.required_area,
+                ))
+                .child(bounded_textarea(
+                    "reason-box",
+                    &s.reason,
+                    "Reject reason",
+                    "Why reject?",
+                    s.disabled,
+                    12,
+                    |s: &mut Inputs| &mut s.reason,
+                ))
+        })
+    }
+
+    let mut rt = Runtime::new(Inputs::default(), view, (320.0, 480.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+
+    let opt_in = node(node(&tree, "opt-input").expect("opt-input"), "input").expect("inner");
+    assert_eq!(opt_in["name"], "Optional custom");
+    assert_eq!(opt_in["description"].as_str(), Some("Optional hint"));
+    assert!(has_state(opt_in, "invalid"));
+    assert!(!has_state(opt_in, "required"));
+
+    let req_in = node(node(&tree, "req-input").expect("req-input"), "input").expect("inner");
+    assert_eq!(req_in["name"], "Required custom");
+    assert_eq!(req_in["description"].as_str(), Some("Required hint"));
+    assert!(has_state(req_in, "invalid"));
+    assert!(has_state(req_in, "required"));
+
+    let opt_area = node(node(&tree, "opt-area").expect("opt-area"), "input").expect("inner");
+    assert_eq!(opt_area["name"], "Optional details");
+    assert_eq!(opt_area["description"].as_str(), Some("Detail hint"));
+    assert!(!has_state(opt_area, "required"));
+
+    let req_area = node(node(&tree, "req-area").expect("req-area"), "input").expect("inner");
+    assert_eq!(req_area["name"], "Required details");
+    assert!(has_state(req_area, "required"));
+
+    let reason_in = node(node(&tree, "reason-box").expect("reason-box"), "input").expect("inner");
+    assert_eq!(reason_in["name"], "Reject reason");
+    assert!(!has_state(reason_in, "disabled"));
+
+    // Plain Enter is consumed without inserting a newline in compact form_text_input.
+    let (ox, oy) = rt.find("opt-input").expect("opt-input bounds");
+    rt.pointer_down(ox, oy);
+    rt.pointer_up(ox, oy);
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Text("abc".into())));
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(2.0 / 60.0);
+    assert_eq!(rt.state.optional_input.text, "abc");
+
+    // Disabled state propagates to every migrated control and blocks edits.
+    let (rx, ry) = rt.find("reason-box").expect("reason-box bounds");
+    rt.pointer_down(rx, ry);
+    rt.pointer_up(rx, ry);
+    rt.frame(2.5 / 60.0);
+    rt.key(KeyEvent::from(Key::Text("ok".into())));
+    rt.frame(2.75 / 60.0);
+    assert_eq!(rt.state.reason.text, "ok");
+
+    rt.update(|s, _| s.disabled = true);
+    rt.frame(3.0 / 60.0);
+    let tree = rt.accessibility_json();
+    for key in [
+        "opt-input",
+        "req-input",
+        "opt-area",
+        "req-area",
+        "reason-box",
+    ] {
+        let inner = node(node(&tree, key).unwrap(), "input").unwrap();
+        assert!(has_state(inner, "disabled"), "{key} must expose disabled");
+    }
+    rt.key(KeyEvent::from(Key::Text("Z".into())));
+    rt.frame(4.0 / 60.0);
+    assert_eq!(rt.state.reason.text, "ok");
+}

@@ -8,7 +8,7 @@ use crate::{
     strings::{locale, t, with_locale},
 };
 use rune::{El, Key, KeyEvent, Mods, Tx};
-use rune_theme_codenomad::{catalogue, field_kit, layout, shell::dialogs as theme};
+use rune_theme_codenomad::{catalogue, form_controls, layout, shell::dialogs as theme};
 
 pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if blocked_by_higher_modal(s) {
@@ -64,33 +64,34 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             "sessionRenameDialog.description.withLabel",
             &[("label", dialog.label.as_str())],
         );
-        let input = layout::hinted_field(&dialog.input, t("sessionRenameDialog.input.placeholder"))
-            .label(t("sessionRenameDialog.input.label"))
-            .autofill(rune::Autofill::Off)
-            .on_edit({
-                let scope = scope.clone();
-                move |s: &mut State| {
-                    if s.current_scope(&scope)
-                        && s.session_actions
-                            .rename
-                            .as_ref()
-                            .is_some_and(|d| !d.submitting)
-                    {
-                        &mut s.session_actions.rename.as_mut().unwrap().input
-                    } else {
-                        &mut s.rejected_edit
+        let input = form_controls::build_text_input(
+            layout::hinted_field(&dialog.input, t("sessionRenameDialog.input.placeholder"))
+                .label(t("sessionRenameDialog.input.label"))
+                .autofill(rune::Autofill::Off)
+                .on_edit({
+                    let scope = scope.clone();
+                    move |s: &mut State| {
+                        if s.current_scope(&scope)
+                            && s.session_actions
+                                .rename
+                                .as_ref()
+                                .is_some_and(|d| !d.submitting)
+                        {
+                            &mut s.session_actions.rename.as_mut().unwrap().input
+                        } else {
+                            &mut s.rejected_edit
+                        }
                     }
-                }
-            })
-            .on_key({
-                let scope = scope.clone();
-                move |s: &mut State, event, tx| {
-                    s.current_scope(&scope)
-                        && with_locale(render_locale, || handle_key(s, event, tx))
-                }
-            })
-            .build(&field_kit(layout::dark()))
-            .key(RENAME_INPUT_KEY);
+                })
+                .on_key({
+                    let scope = scope.clone();
+                    move |s: &mut State, event, tx| {
+                        s.current_scope(&scope)
+                            && with_locale(render_locale, || handle_key(s, event, tx))
+                    }
+                }),
+        )
+        .key(RENAME_INPUT_KEY);
         use rune_theme_codenomad::window_control::{CloseKind, close_button};
         let close_control = close_button(
             CloseKind::Window,

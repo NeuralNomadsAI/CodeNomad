@@ -8,7 +8,7 @@ use crate::{
     workspace,
 };
 use rune::{El, Key, KeyEvent, Mods, Tx, edit::TextEdit};
-use rune_theme_codenomad::{field_kit, layout, shell::tab_rename as theme};
+use rune_theme_codenomad::{form_controls, layout, shell::tab_rename as theme};
 use std::rc::Rc;
 
 const INPUT_KEY: &str = "tab-rename-input";
@@ -288,27 +288,29 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         .clone()
         .unwrap_or_else(|| s.input_scope.clone());
     let render_locale = locale();
-    let input = layout::hinted_field(&rename.input, t("projectRenameDialog.input.placeholder"))
-        .label(t("projectRenameDialog.input.label"))
-        .autofill(INPUT_AUTOFILL)
-        .on_edit({
-            let scope = scope.clone();
-            move |s: &mut State| {
-                if s.current_scope(&scope) {
-                    &mut s.tab_rename.input
-                } else {
-                    &mut s.rejected_edit
+    let input = form_controls::build_text_input(
+        layout::hinted_field(&rename.input, t("projectRenameDialog.input.placeholder"))
+            .label(t("projectRenameDialog.input.label"))
+            .autofill(INPUT_AUTOFILL)
+            .on_edit({
+                let scope = scope.clone();
+                move |s: &mut State| {
+                    if s.current_scope(&scope) {
+                        &mut s.tab_rename.input
+                    } else {
+                        &mut s.rejected_edit
+                    }
                 }
-            }
-        })
-        .on_key({
-            let scope = scope.clone();
-            move |s: &mut State, event, tx| {
-                s.current_scope(&scope) && with_locale(render_locale, || handle_key(s, event, tx))
-            }
-        })
-        .build(&field_kit(layout::dark()))
-        .key(INPUT_KEY);
+            })
+            .on_key({
+                let scope = scope.clone();
+                move |s: &mut State, event, tx| {
+                    s.current_scope(&scope)
+                        && with_locale(render_locale, || handle_key(s, event, tx))
+                }
+            }),
+    )
+    .key(INPUT_KEY);
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
     let close_control = close_button(
         CloseKind::Window,
