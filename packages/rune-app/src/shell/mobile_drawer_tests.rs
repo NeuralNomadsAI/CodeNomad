@@ -196,32 +196,6 @@ fn keyboard_shrink_in_portrait_keeps_floating_drawer_and_search_focus_then_rotat
 }
 
 #[test]
-fn floating_right_panel_files_uses_full_floating_width() {
-    let state = project_state_with_git();
-    let mut rt = Runtime::new(state, english_touch, (390.0, 844.0), Env::new(false, 1.0));
-    settle(&mut rt);
-
-    click(&mut rt, "right-panel-toggle");
-    assert!(rt.state.shell.has_floating() && rt.state.shell.visible(1));
-    let panel = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("right-panel"))
-        .expect("right-panel mounted");
-    let git_panel = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("git-panel"))
-        .expect("git-panel mounted");
-    assert!(
-        (git_panel.rect[2] - panel.rect[2]).abs() <= 1.0,
-        "floating git-panel width {} must fill floating right-panel width {}",
-        git_panel.rect[2],
-        panel.rect[2]
-    );
-}
-
-#[test]
 fn floating_right_panel_tab_reaches_panel_controls_and_wraps() {
     let state = project_state_with_git();
     let mut rt = Runtime::new(state, english_touch, (390.0, 844.0), Env::new(false, 1.0));

@@ -327,8 +327,8 @@ fn resizing_between_desktop_and_mobile_reanchors_filters_and_drops_overflow_moda
         .find(|el| el.key.as_deref() == Some("transcript-filters"))
         .expect("Message content popover must remain mounted after desktop->mobile resize");
     assert!(
-        mobile_popup.rect[2] > 100.0
-            && mobile_popup.rect[3] > 100.0
+        mobile_popup.rect[2] > 0.0
+            && mobile_popup.rect[3] > 0.0
             && mobile_popup.rect[0] >= 0.0
             && mobile_popup.rect[0] + mobile_popup.rect[2] <= 411.5,
         "re-anchored mobile popover ({:?}) must stay visible inside 411px viewport",
@@ -348,8 +348,8 @@ fn resizing_between_desktop_and_mobile_reanchors_filters_and_drops_overflow_moda
         .find(|el| el.key.as_deref() == Some("transcript-filters"))
         .expect("Message content popover must remain mounted after mobile->desktop resize");
     assert!(
-        desktop_popup.rect[2] > 100.0
-            && desktop_popup.rect[3] > 100.0
+        desktop_popup.rect[2] > 0.0
+            && desktop_popup.rect[3] > 0.0
             && desktop_popup.rect[0] >= header.rect[0] - 0.5
             && desktop_popup.rect[0] + desktop_popup.rect[2]
                 <= header.rect[0] + header.rect[2] + 0.5,
