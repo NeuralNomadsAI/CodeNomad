@@ -487,8 +487,8 @@ export class MissionNativeBridge {
         if (delivery !== "queued" && dispatch?.at !== undefined && doc.autonomy) {
           const openingSince = dispatch.at
           const retained = await this.store.update(id, undefined, cur => {
-            if (!this.sameOpeningTurn(doc, cur, undefined, owner)) return cur
-            return { ...cur, autonomy: { ...cur.autonomy!, openingSince } }
+            if (!cur.autonomy || !this.sameOpeningTurn(doc, cur, undefined, owner)) return cur
+            return { ...cur, autonomy: { ...cur.autonomy, openingSince } }
           }, "retry").catch(error =>
             error instanceof MissionStoreError && error.code === "not-found" ? "not-found" as const : undefined)
           if (retained === "not-found") {

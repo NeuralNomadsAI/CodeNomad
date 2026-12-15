@@ -71,7 +71,7 @@ function unconfirmedUsage(project: string, doc: MissionDocV3) {
 
 export function withPendingUsage(project: string, doc: MissionDocV3) {
   const usage = unconfirmedUsage(project, doc)
-  return usage ? { ...doc, autonomy: chargedState(doc.autonomy!, usage) } : doc
+  return usage && doc.autonomy ? { ...doc, autonomy: chargedState(doc.autonomy, usage) } : doc
 }
 
 function matchesTurn(doc: MissionDocV3, receipt: TurnIdentity) {
@@ -86,8 +86,8 @@ function matchesTurn(doc: MissionDocV3, receipt: TurnIdentity) {
 // write. Only publication of the saved document retires its receipt.
 export function deliveredTurn(project: string, doc: MissionDocV3): MissionDocV3 | undefined {
   const receipt = deliveries.get(`${project}:${doc.id}`)
-  if (!receipt || doc.revision < receipt.revision || doc.pendingInstruction || !matchesTurn(doc, receipt)) return
-  const { waiting, retryAt, backgroundAt, pendingPrompt, openingSince, ...working } = doc.autonomy!
+  if (!doc.autonomy || !receipt || doc.revision < receipt.revision || doc.pendingInstruction || !matchesTurn(doc, receipt)) return
+  const { waiting, retryAt, backgroundAt, pendingPrompt, openingSince, ...working } = doc.autonomy
   return { ...doc, autonomy: { ...working, ...receipt.after, phase: "working" } }
 }
 
@@ -510,7 +510,8 @@ export class MissionAutonomy {
     if (decision.action === "record-opening-background") { await this.recordOpeningBackground(doc, decision.background); return }
     // OpenCode's completion notice wakes this session, even across a Location reload.
     if (decision.action === "record-background") return this.save(doc, current => ({ ...current, backgroundAt: renewedBackgroundAt(current, this.now()) }))
-    const state = doc.autonomy!
+    const state = doc.autonomy
+    if (!state) return
     let priorWait: number | undefined
     if (decision.clearBackground) {
       priorWait = state.backgroundAt
@@ -713,7 +714,7 @@ export class MissionAutonomy {
         // A Location can see an end without the context hook. Only this
         // fallback needs a live check; a bound final step can arrive late.
         if (!bound && await this.native.ownsExecution(doc, created) !== true) return
-        const base = withPendingUsage(this.store.projectToken, doc).autonomy!
+        const base = withPendingUsage(this.store.projectToken, doc).autonomy ?? state
         const usage = { runID, sessionID: doc.sessionID, revision: doc.revision, tokens: base.tokens + tokens, cost: base.cost + cost }
         let charged: MissionDocV3
         try {
@@ -759,15 +760,15 @@ export class MissionAutonomy {
   // Called with this Mission's lifecycle lock, including on a peer's startup.
   async recoverUsage(doc: MissionDocV3) {
     const usage = unconfirmedUsage(this.store.projectToken, doc)
-    if (!usage) return doc
-    if (doc.autonomy!.tokens >= usage.tokens && doc.autonomy!.cost >= usage.cost) {
+    const state = doc.autonomy
+    if (!usage || !state) return doc
+    if (state.tokens >= usage.tokens && state.cost >= usage.cost) {
       this.track(doc)
       return doc
     }
     // Both the accounting write and the verified terminal write may have
     // failed. Replay the decision only on its original, still-active turn.
     const { terminal } = usage
-    const state = doc.autonomy!
     if (terminal && doc.status === "running" && state.phase === terminal.phase && state.since === terminal.since
       && state.turns === terminal.turns && state.attempts === terminal.attempts) {
       const current = withPendingUsage(this.store.projectToken, doc)
@@ -780,7 +781,8 @@ export class MissionAutonomy {
     const saved = await this.store.update(doc.id, undefined, cur => {
       if (!matchesUsage(cur, usage)) throw new Error("Mission pass changed")
       const current = deliveredTurn(this.store.projectToken, cur) ?? cur
-      return { ...current, autonomy: chargedState(current.autonomy!, usage) }
+      if (!current.autonomy) throw new Error("Mission pass changed")
+      return { ...current, autonomy: chargedState(current.autonomy, usage) }
     }, policy)
     this.emit(saved, doc)
     return saved
@@ -888,7 +890,8 @@ export class MissionAutonomy {
 
   private async settleEvent(doc: MissionDocV3, { event, retryAt, message }: Terminal) {
     if (retryAt !== undefined) {
-      const state = doc.autonomy!
+      const state = doc.autonomy
+      if (!state) return doc
       const saved = await this.save(doc, { ...state, phase: "quota", attempts: state.attempts + 1, retryAt }, doc.status, "retry")
       this.schedule(saved)
       return saved
@@ -909,7 +912,8 @@ export class MissionAutonomy {
   }
 
   private watch(doc: MissionDocV3, busyAt: number) {
-    const { turns, since, retryAt } = doc.autonomy!
+    if (!doc.autonomy) return
+    const { turns, since, retryAt } = doc.autonomy
     this.watchedTurns.set(doc.id, { turns, since, retryAt })
     this.watchBusy(doc, busyAt)
   }
@@ -923,10 +927,10 @@ export class MissionAutonomy {
   }
 
   async confirmIdle(doc: MissionDocV3, busyAt: number, current: () => boolean) {
-    if (!this.watching(doc)) return "done" as const
-    const state = doc.autonomy!
+    if (!this.watching(doc) || !doc.autonomy || !doc.sessionID) return "done" as const
+    const state = doc.autonomy
     if (await this.repairDelivery(doc)) return "done" as const
-    const activity = await this.native.sessionActivity(doc.sessionID!, doc)
+    const activity = await this.native.sessionActivity(doc.sessionID, doc)
     if (!current() || this.signal?.aborted) return "done" as const
     if (activity === "unavailable") return "unavailable" as const
     if (activity.busyAt !== busyAt) return "done" as const
@@ -957,7 +961,7 @@ export class MissionAutonomy {
     const pre = decideAutonomyReconcilePre(doc, boot)
     if (pre.action === "noop") return
     if (pre.action === "schedule-quota") {
-      if (pre.clearPendingInstruction) doc = await this.save(doc, doc.autonomy!, doc.status, "retry")
+      if (pre.clearPendingInstruction && doc.autonomy) doc = await this.save(doc, doc.autonomy, doc.status, "retry")
       return this.schedule(doc)
     }
     const activity = await this.native.sessionActivity(doc.sessionID!, doc)
