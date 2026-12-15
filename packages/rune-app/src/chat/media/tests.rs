@@ -679,7 +679,34 @@ fn shared_decoded_image_deduplicates_accounting_and_eviction() {
         pictures.images["c"].image.is_none() && pictures.images["d"].image.is_none(),
         "all offscreen holders of an evicted unique Image must be cleared together"
     );
+    assert!(
+        !pictures.images["c"].settled && !pictures.images["d"].settled,
+        "evicted holders must reset settled so they reload when scrolled back into view"
+    );
+    assert_eq!(pictures.images["c"].last_size, Some([8, 4]));
+    assert_eq!(pictures.images["d"].last_size, Some([8, 4]));
     assert_eq!(pictures.retained_bytes(), 4 + shared_bytes);
+
+    // Once `a` scrolls offscreen, an open preview still protects the shared allocation without
+    // double-counting it; closing the preview makes both holders evictable together.
+    pictures.images.get_mut("a").unwrap().visible = false;
+    pictures.preview = Some(("a-enlarge".into(), "shared.png".into(), shared.clone()));
+    assert_eq!(pictures.retained_bytes(), 4 + shared_bytes);
+    assert!(!pictures.evict_offscreen_decoded(None, 0));
+    assert!(
+        pictures.images["a"].image.is_some() && pictures.images["b"].image.is_some(),
+        "open preview must keep all holders of the shared Image protected"
+    );
+    pictures.preview = None;
+    assert!(pictures.evict_offscreen_decoded(None, 0));
+    assert!(
+        pictures.images["a"].image.is_none() && pictures.images["b"].image.is_none(),
+        "once no visible or preview owner remains, all holders of the shared Image are evicted together"
+    );
+    assert!(!pictures.images["a"].settled && !pictures.images["b"].settled);
+    assert_eq!(pictures.images["a"].last_size, Some([8, 4]));
+    assert_eq!(pictures.images["b"].last_size, Some([8, 4]));
+    assert_eq!(pictures.retained_bytes(), 4);
 }
 
 #[test]

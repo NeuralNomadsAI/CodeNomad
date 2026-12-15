@@ -825,15 +825,15 @@ impl Pictures {
         let mut protected_ids = HashSet::new();
         let mut offscreen_by_id: HashMap<_, (u64, Vec<String>)> = HashMap::new();
         for (key, entry) in &self.images {
-            let Some(image) = entry.image.as_ref().filter(|image| image.is_ready()) else {
+            let Some(image) = entry.image.as_ref() else {
                 continue;
             };
             let id = image.id();
             let bytes = decoded_bytes(image, entry.frames);
-            bytes_by_id
-                .entry(id)
-                .and_modify(|existing: &mut usize| *existing = (*existing).max(bytes))
-                .or_insert(bytes);
+            if bytes > 0 {
+                let slot = bytes_by_id.entry(id).or_insert(0usize);
+                *slot = (*slot).max(bytes);
+            }
             if entry_in_view(entry, view)
                 || preview_key == Some(key.as_str())
                 || hover_key == Some(key.as_str())
@@ -849,16 +849,14 @@ impl Pictures {
                     .or_insert_with(|| (entry.last_seen, vec![key.clone()]));
             }
         }
-        if let Some((_, _, image)) = &self.preview
-            && image.is_ready()
-        {
+        if let Some((_, _, image)) = &self.preview {
             let id = image.id();
-            let bytes = decoded_bytes(image, 1);
-            bytes_by_id
-                .entry(id)
-                .and_modify(|existing: &mut usize| *existing = (*existing).max(bytes))
-                .or_insert(bytes);
             protected_ids.insert(id);
+            let bytes = decoded_bytes(image, 1);
+            if bytes > 0 {
+                let slot = bytes_by_id.entry(id).or_insert(0usize);
+                *slot = (*slot).max(bytes);
+            }
         }
         let mut total = bytes_by_id
             .values()
@@ -867,19 +865,19 @@ impl Pictures {
         if total <= budget {
             return false;
         }
-        let mut candidates: Vec<(u64, usize, Vec<String>)> = offscreen_by_id
+        let mut candidates: Vec<(u64, _, usize, Vec<String>)> = offscreen_by_id
             .into_iter()
             .filter_map(|(id, (last_seen, keys))| {
                 if protected_ids.contains(&id) {
                     return None;
                 }
                 let bytes = bytes_by_id.get(&id).copied().filter(|&bytes| bytes > 0)?;
-                Some((last_seen, bytes, keys))
+                Some((last_seen, id, bytes, keys))
             })
             .collect();
-        candidates.sort_by_key(|(last_seen, _, _)| *last_seen);
+        candidates.sort_by_key(|(last_seen, id, _, _)| (*last_seen, *id));
         let mut evicted = false;
-        for (_, bytes, keys) in candidates {
+        for (_, _, bytes, keys) in candidates {
             if total <= budget {
                 break;
             }
