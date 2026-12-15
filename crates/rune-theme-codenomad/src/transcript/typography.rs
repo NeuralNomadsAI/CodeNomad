@@ -1,30 +1,18 @@
-use crate::{Space, layout::dark, tokens};
+use crate::{Space, TextRole, layout::dark, tokens};
 use rune::{El, Span, TextStyle, rich, row, text};
 
-pub(super) const TIMESTAMP_FONT_SIZE: f32 = 11.0;
 pub(super) const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
 
 pub(super) fn header_type_font() -> TextStyle {
-    let t = tokens(dark());
-    let size = t.number("font-size-sm").px();
-    let weight = t.number("font-weight-medium").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
-    TextStyle::new(size, weight).lh(lh)
+    tokens(dark()).text(TextRole::Title)
 }
 
 pub(super) fn header_title_font() -> TextStyle {
-    let t = tokens(dark());
-    let size = t.number("font-size-sm").px();
-    let weight = t.number("font-weight-regular").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
-    TextStyle::new(size, weight).lh(lh)
+    tokens(dark()).text_tight(TextRole::UiSmall)
 }
 
 pub(super) fn duration_font() -> TextStyle {
-    let t = tokens(dark());
-    let weight = t.number("font-weight-regular").px();
-    let lh = (TIMESTAMP_FONT_SIZE * t.number("line-height-tight").px()).ceil();
-    TextStyle::new(TIMESTAMP_FONT_SIZE, weight).lh(lh)
+    tokens(dark()).text_tight(TextRole::Small)
 }
 
 pub(super) fn header_mono() -> TextStyle {
@@ -37,26 +25,17 @@ pub(super) fn header_mono() -> TextStyle {
 
 pub(super) fn header_label_font() -> TextStyle {
     let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-medium").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
-    TextStyle::new(size, weight).lh(lh)
+    t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium")
 }
 
 pub(super) fn reasoning_model_font() -> TextStyle {
-    let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-regular").px();
-    TextStyle::new(size, weight).lh(size)
+    let base = tokens(dark()).text(TextRole::Small);
+    base.lh(base.size)
 }
 
 /// Reasoning body typography matching Solid `.message-reasoning-text` (mono, xs, tight line height).
 pub fn reasoning_text_style() -> TextStyle {
-    let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-regular").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
-    TextStyle::new(size, weight).lh(lh).mono()
+    tokens(dark()).text_tight(TextRole::Small).mono()
 }
 
 /// Applies Solid `.message-reasoning-text` typography and primary text color to a reasoning body element.
@@ -68,11 +47,8 @@ pub fn reasoning_text(el: El) -> El {
 
 /// System message body typography matching Solid `system-message.tsx` `<pre>` (`font-mono text-xs`).
 pub fn system_text_style() -> TextStyle {
-    let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-regular").px();
-    let lh = (size * t.number("line-height-normal").px()).ceil();
-    TextStyle::new(size, weight).lh(lh).mono()
+    let base = tokens(dark()).text(TextRole::Small);
+    base.lh(base.line_px().ceil()).mono()
 }
 
 /// Applies Solid `system-message.tsx` `<pre>` typography and secondary text color to a system body element.

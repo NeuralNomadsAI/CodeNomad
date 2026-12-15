@@ -1,20 +1,15 @@
 use super::{
     icons::ARROW_DOWN,
-    typography::{HEADER_BAR_MIN_HEIGHT, TIMESTAMP_FONT_SIZE, hover_actions},
+    typography::{HEADER_BAR_MIN_HEIGHT, header_label_font, hover_actions},
 };
 use crate::{
-    Space,
+    Length, Space, TextRole,
     layout::{Layout, dark},
     shell::icons as shell_icons,
     timeline::icons as timeline_icons,
     tokens,
 };
 use rune::{El, TextStyle, Tx, col, icon, row, text};
-
-const SPEAKER_ICON_SIZE: f32 = 14.0;
-const SCROLL_BUTTON_SIZE: f32 = 28.0;
-pub(super) const SCROLL_BUTTON_RADIUS: f32 = 14.0;
-const SCROLL_ICON_SIZE: f32 = 14.0;
 
 pub fn message_header(
     is_user: bool,
@@ -40,17 +35,18 @@ pub fn message_header_with_status(
     } else {
         (&timeline_icons::BOT, t.color("message-assistant-border"))
     };
-    let speaker_size = t.number("font-size-sm").px();
-    let speaker_style = TextStyle::new(speaker_size, t.number("font-weight-semibold").px())
-        .lh((speaker_size * t.number("line-height-tight").px()).ceil());
-    let timestamp_style = TextStyle::new(TIMESTAMP_FONT_SIZE, t.number("font-weight-regular").px())
-        .lh((TIMESTAMP_FONT_SIZE * t.number("line-height-tight").px()).ceil());
+    let speaker_style = t.with_weight(t.text(TextRole::Title), "font-weight-semibold");
+    let timestamp_style = t.text_tight(TextRole::Small);
     let speaker_group = row()
         .items_center()
         .shrink()
         .min_w(0.0)
         .gap(t.space(Space::Xxs).px())
-        .child(icon(glyph, SPEAKER_ICON_SIZE).color(accent).a11y_hidden())
+        .child(
+            icon(glyph, t.length(Length::Icon).px())
+                .color(accent)
+                .a11y_hidden(),
+        )
         .child(text(speaker).font(speaker_style).color(accent).truncate());
     let left = row()
         .grow(1.0)
@@ -162,10 +158,8 @@ pub fn system_card<S: 'static>(
     body: Option<El>,
 ) -> El {
     let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
-    let label_font = TextStyle::new(size, t.number("font-weight-medium").px()).lh(lh);
-    let desc_font = TextStyle::new(size, t.number("font-weight-regular").px()).lh(lh);
+    let label_font = header_label_font();
+    let desc_font = t.text_tight(TextRole::Small);
     let fg = t.color("text-secondary");
     let toggle = crate::disclosure::DisclosureHeader::new(expanded)
         .key(format!("toggle-{key}"))
@@ -175,7 +169,7 @@ pub fn system_card<S: 'static>(
         .py(t.space(Space::Sm).px())
         .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(
-            icon(&timeline_icons::INFO, SPEAKER_ICON_SIZE)
+            icon(&timeline_icons::INFO, t.length(Length::Icon).px())
                 .color(fg)
                 .a11y_hidden(),
         )
@@ -219,15 +213,16 @@ pub fn scroll_button<S: 'static>(
 ) -> El {
     let dark = dark();
     let t = tokens(dark);
+    let button_size = t.length(Length::Control).px();
     let glyph = if up { &shell_icons::UP } else { &ARROW_DOWN };
     // Match Solid `.message-scroll-button` (transparent fill over transcript text) while sharing
     // the unified Action icon-button rollover (`icon_muted` -> `icon_base` + hover/press fill).
     let inner = crate::icon_button::IconButton::action(glyph, label)
         .key(key)
-        .size(SCROLL_BUTTON_SIZE)
-        .radius(SCROLL_BUTTON_RADIUS)
+        .size(button_size)
+        .radius(button_size * 0.5)
         .custom_glyph(
-            icon(glyph, SCROLL_ICON_SIZE)
+            icon(glyph, t.length(Length::Icon).px())
                 .motion(rune::Spring::NONE)
                 .a11y_hidden(),
         )

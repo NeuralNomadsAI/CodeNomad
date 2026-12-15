@@ -1,6 +1,6 @@
 //! Notification history popover, filter toolbar, date groups and items aligned with Solid `toast-history-panel.tsx`.
 use crate::{
-    Length, Space,
+    Length, Space, TextRole,
     icons::TRASH_2,
     layout::{self, Layout, enter_action},
     tokens,
@@ -11,8 +11,6 @@ use std::rc::Rc;
 const MOBILE_BREAKPOINT: f32 = 720.0;
 const DESKTOP_WIDTH: f32 = 380.0;
 const INDICATOR_SIZE: f32 = 6.0;
-const HEADER_ICON_SIZE: f32 = 14.0;
-const ACTION_ICON_SIZE: f32 = 14.0;
 const ITEM_ACTION_ICON_SIZE: f32 = 12.0;
 const EMPTY_ICON_SIZE: f32 = 24.0;
 const BADGE_HEIGHT: f32 = 16.0;
@@ -155,8 +153,7 @@ pub fn history<S: 'static>(
     let lg = t.space(Space::Lg).px();
     let chrome_h = t.length(Length::Chrome).px();
     let control_h = t.length(Length::Control).px();
-    let title_size = t.number("font-size-sm").px();
-    let title_lh = (title_size * t.number("line-height-tight").px()).ceil();
+    let icon_size = t.length(Length::Icon).px();
 
     let mut header_left = row()
         .center_y()
@@ -164,13 +161,13 @@ pub fn history<S: 'static>(
         .min_w(0.0)
         .shrink()
         .child(
-            icon(&super::super::icons::BELL, HEADER_ICON_SIZE)
+            icon(&super::super::icons::BELL, icon_size)
                 .color(t.color("text-muted"))
                 .a11y_hidden(),
         )
         .child(
             text(chrome.title)
-                .font(TextStyle::new(title_size, 500.0).lh(title_lh))
+                .font(t.text(TextRole::Title))
                 .color(t.color("text-primary"))
                 .truncate()
                 .min_w(0.0)
@@ -184,7 +181,7 @@ pub fn history<S: 'static>(
                 .tone(crate::chip::ChipTone::AccentSolid)
                 .padding(xs, 0.0)
                 .square()
-                .font(TextStyle::new(10.0, 500.0).lh(10.0))
+                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
                 .a11y_label(aria_label)
                 .hide_inner_text()
                 .build()
@@ -263,6 +260,7 @@ pub fn actions_toolbar<S: 'static>(
     let md = t.space(Space::Md).px();
     let control_h = t.length(Length::Control).px();
     let btn_h = t.length(Length::ControlSmall).px();
+    let icon_size = t.length(Length::Icon).px();
 
     let mut bar = row()
         .key("notification-actions-toolbar")
@@ -293,7 +291,7 @@ pub fn actions_toolbar<S: 'static>(
             .profile(crate::icon_button::IconButtonProfile::Compact)
             .key("notification-clear-all")
             .size(btn_h)
-            .icon_size(ACTION_ICON_SIZE)
+            .icon_size(icon_size)
             .activate_on_space(false)
             .on_press_tx(on_clear_all)
             .build();
@@ -306,7 +304,7 @@ pub fn actions_toolbar<S: 'static>(
             .profile(crate::icon_button::IconButtonProfile::Compact)
             .key("notification-open-settings")
             .size(btn_h)
-            .icon_size(ACTION_ICON_SIZE)
+            .icon_size(icon_size)
             .activate_on_space(false)
             .on_press_tx(on_settings)
             .build();
@@ -321,17 +319,17 @@ pub fn filter_bar<S: 'static>(
     select: impl Fn(&mut S, Filter, &mut Tx) + Clone + 'static,
 ) -> El {
     let t = tokens(layout::dark());
+    let xxs = t.space(Space::Xxs).px();
     let xs = t.space(Space::Xs).px();
     let sm = t.space(Space::Sm).px();
     let md = t.space(Space::Md).px();
     let control_h = t.length(Length::Control).px();
     let btn_h = t.length(Length::ControlSmall).px();
-    let font_size = t.number("font-size-xs").px();
-    let font_lh = (font_size * t.number("line-height-tight").px()).ceil();
+    let filter_font = t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium");
     let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
     let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
 
-    let filter_px = (xs + 2.0).min(sm);
+    let filter_px = (xs + xxs).min(sm);
     let container = row()
         .key("notification-filter-bar")
         .full_width()
@@ -373,7 +371,7 @@ pub fn filter_bar<S: 'static>(
             .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
             .child(
                 text(label)
-                    .font(TextStyle::new(font_size, 500.0).lh(font_lh))
+                    .font(filter_font)
                     .color(t.color(if is_active {
                         "text-primary"
                     } else {
@@ -399,8 +397,7 @@ pub fn empty_state(message: &str, key: &'static str) -> El {
     let t = tokens(layout::dark());
     // Solid's `text-[var(--font-size-xs)]` is treated as an invalid color under Tailwind 3,
     // so the message renders at inherited `--font-size-base`.
-    let font_size = t.number("font-size-base").px();
-    let font_lh = (font_size * t.number("line-height-normal").px()).ceil();
+    let body = t.text(TextRole::Body);
     crate::feedback::EmptyState::panel(message)
         .key(key)
         .icon(
@@ -408,7 +405,7 @@ pub fn empty_state(message: &str, key: &'static str) -> El {
             EMPTY_ICON_SIZE,
             t.color("text-secondary").alpha(0.4),
         )
-        .font(TextStyle::new(font_size, 400.0).lh(font_lh))
+        .font(body.lh(body.line_px().ceil()))
         .title_color(t.color("text-secondary"))
         .live_status(false)
         .build()
@@ -436,7 +433,7 @@ pub fn group_section(
         .child(
             row().full_width().px(xs).py(xs).child(
                 text(label.to_uppercase())
-                    .font(TextStyle::new(10.0, 500.0).lh(14.0))
+                    .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(14.0))
                     .color(t.color("text-muted"))
                     .label(label),
             ),
@@ -451,13 +448,15 @@ pub fn history_item<S: 'static>(
     on_delete: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
+    let xxs = t.space(Space::Xxs).px();
     let xs = t.space(Space::Xs).px();
     let sm = t.space(Space::Sm).px();
     // Solid's `text-[var(--font-size-xs)]` is parsed as `color` by Tailwind 3 (invalid at
     // computed-value time), so item titles and bodies actually render at `--font-size-base`
     // and bodies inherit `text-primary`.
-    let font_size = t.number("font-size-base").px();
-    let font_lh = (font_size * t.number("line-height-normal").px()).ceil();
+    let body = t.text(TextRole::Body);
+    let body_font = body.lh(body.line_px().ceil());
+    let title_font = t.with_weight(body_font, "font-weight-medium");
     let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
     let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
 
@@ -489,7 +488,7 @@ pub fn history_item<S: 'static>(
     if !item.title.is_empty() {
         header_row = header_row.child(
             text(item.title)
-                .font(TextStyle::new(font_size, 500.0).lh(font_lh))
+                .font(title_font)
                 .color(t.color("text-primary"))
                 .wrap_anywhere()
                 .min_w(0.0)
@@ -500,7 +499,7 @@ pub fn history_item<S: 'static>(
         header_row = header_row.child(
             text(item.time)
                 .key(format!("notification-time-{}", item.id))
-                .font(TextStyle::new(10.0, 400.0).lh(14.0))
+                .font(TextStyle::new(10.0, t.number("font-weight-regular").px()).lh(14.0))
                 .color(t.color("text-muted")),
         );
     }
@@ -514,14 +513,14 @@ pub fn history_item<S: 'static>(
         .label(item.read_label)
         .full_width()
         .min_w(0.0)
-        .gap(2.0)
+        .gap(xxs)
         .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| read_press(s, tx))
         .on_key(enter_action(read_act))
         .child(header_row)
         .child(
             text(item.body)
-                .font(TextStyle::new(font_size, 400.0).lh(font_lh))
+                .font(body_font)
                 .color(t.color("text-primary"))
                 .wrap_anywhere(),
         );
