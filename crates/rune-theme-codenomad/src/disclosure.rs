@@ -231,7 +231,7 @@ impl<S: 'static> Disclosure<S> {
         let t = tokens(dark);
         let mut trigger = self.trigger.unwrap_or_else(row);
         if !self.disabled {
-            trigger = self.hover.apply(trigger, t);
+            trigger = self.hover.apply(trigger, t).cursor(rune::Cursor::Pointer);
         }
         trigger = self.focus_ring.apply(trigger, t);
 

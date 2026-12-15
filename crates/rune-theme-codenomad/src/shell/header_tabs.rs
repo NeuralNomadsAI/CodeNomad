@@ -334,6 +334,7 @@ pub fn panel_tabs_interactive_with_badges<S: 'static>(
             .center()
             .radius(0.0)
             .fill(background)
+            .cursor(rune::Cursor::Pointer)
             .hover(hover)
             .border_sides(
                 [

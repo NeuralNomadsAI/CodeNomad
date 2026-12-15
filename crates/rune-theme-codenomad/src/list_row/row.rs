@@ -307,6 +307,7 @@ impl<S: 'static> ListRow<S> {
             }
             return el;
         }
+        el = el.cursor(rune::Cursor::Pointer);
         if let Some(hover) = hover_fill {
             el = el.hover(hover);
         }
