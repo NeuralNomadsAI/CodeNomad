@@ -294,7 +294,8 @@ async fn create(
     let explicit_name = (!body.is_empty())
         .then(|| serde_json::from_slice::<Value>(&body).ok())
         .flatten()
-        .and_then(|v| sanitize_device_name(v["deviceName"].as_str()));
+        .and_then(|v| sanitize_device_name(v["deviceName"].as_str()))
+        .filter(|candidate| !super::is_reserved_server_prefix(candidate));
     let resolved_name = explicit_name.unwrap_or_else(|| device_name(agent));
     let result = with_channel(&app, &channel, |d| {
         if !d.doc.devices.iter().any(|d| d.origin.as_deref() == device_origin(&channel) && d.live()) {

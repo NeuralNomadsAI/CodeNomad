@@ -241,6 +241,10 @@ pub(crate) fn open_ingress_for_test(data: &Path, origin: String) -> Arc<Lock<Dev
     ))
 }
 
+pub(super) fn is_reserved_server_prefix(name: &str) -> bool {
+    name.starts_with("CodeNomad ·")
+}
+
 impl Devices {
     pub(crate) fn paired_name(&self, id: Uuid) -> Option<&str> {
         if self.disabled_by_admin || self.revocation_locked {
@@ -618,7 +622,7 @@ impl Devices {
         Some((id, self.principal_token(id, is_tunnel)))
     }
     pub fn is_server_device(&self, id: Uuid) -> bool {
-        self.doc.devices.iter().any(|d| d.id == id && (d.server || d.name.starts_with("CodeNomad ·")))
+        self.doc.devices.iter().any(|d| d.id == id && (d.server || is_reserved_server_prefix(&d.name)))
     }
 
     fn issue_with_base(&mut self, origin: Option<String>, base: &str) -> Result<Value, Fail> {

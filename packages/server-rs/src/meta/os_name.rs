@@ -132,7 +132,9 @@ pub fn sanitize_hostname(raw: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
         return None;
     }
-    let stripped = if trimmed.len() > 6 && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case(".local") {
+    let stripped = if trimmed.as_bytes().len() > 6
+        && trimmed.as_bytes()[trimmed.len() - 6..].eq_ignore_ascii_case(b".local")
+    {
         trimmed[..trimmed.len() - 6].trim()
     } else {
         trimmed
@@ -234,6 +236,8 @@ mod tests {
     fn sanitize_hostname_strips_bonjour_suffix_and_rejects_generic_or_control_values() {
         assert_eq!(sanitize_hostname("codenomad-2").as_deref(), Some("codenomad-2"));
         assert_eq!(sanitize_hostname("  MacBook-Pro.local  ").as_deref(), Some("MacBook-Pro"));
+        assert_eq!(sanitize_hostname("Café12345").as_deref(), Some("Café12345"));
+        assert_eq!(sanitize_hostname("Café.LOCAL").as_deref(), Some("Café"));
         assert_eq!(sanitize_hostname("localhost"), None);
         assert_eq!(sanitize_hostname("LOCALHOST.local"), None);
         assert_eq!(sanitize_hostname("bad\nname"), None);

@@ -1,6 +1,6 @@
 //! HTTP handlers and response helpers for remote device pairing, listing, revocation, and policy updates.
 use super::{
-    COOKIE, Device, INVITATION_FULL, PAIRING_RATE_LIMITED, approval, direct_origin,
+    COOKIE, Device, INVITATION_FULL, PAIRING_RATE_LIMITED, approval, direct_origin, is_reserved_server_prefix,
     storage::{SyncMode, exchange_async, flush_preview_revocations, mutate_persisted_async, sync_from_disk},
     valid_code_format,
 };
@@ -183,6 +183,13 @@ pub async fn rename(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
         let Some(device) = disk.devices.iter_mut().find(|x| x.id == id && x.live()) else {
             return Err("not_found");
         };
+        let was_server = device.server || is_reserved_server_prefix(&device.name);
+        if !was_server && is_reserved_server_prefix(&name) {
+            return Err("Device name cannot start with 'CodeNomad ·'");
+        }
+        if was_server {
+            device.server = true;
+        }
         device.name = name;
         Ok(device.public())
     })
@@ -220,7 +227,9 @@ pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<C
         let name = if server {
             format!("CodeNomad · {}", hostname.unwrap())
         } else {
-            sanitize_device_name(value["deviceName"].as_str()).unwrap_or_else(|| device_name(&agent))
+            sanitize_device_name(value["deviceName"].as_str())
+                .filter(|candidate| !is_reserved_server_prefix(candidate))
+                .unwrap_or_else(|| device_name(&agent))
         };
         match exchange_async(
             &app,

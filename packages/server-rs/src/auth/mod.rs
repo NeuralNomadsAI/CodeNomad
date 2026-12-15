@@ -57,7 +57,10 @@ pub fn local_routes() -> Router<Shared> {
         .route("/api/remote-control", delete(crate::remote_control::stop_route))
         .route("/api/remote-control/pairings", post(devices::issue).layer(DefaultBodyLimit::max(4096)))
         .route("/api/remote-control/devices", get(devices::list))
-        .route("/api/remote-control/devices/{id}", delete(devices::revoke).patch(devices::rename))
+        .route(
+            "/api/remote-control/devices/{id}",
+            delete(devices::revoke).patch(devices::rename).layer(DefaultBodyLimit::max(4096)),
+        )
         .route("/api/remote-control/previews", put(devices::set_previews).layer(DefaultBodyLimit::max(4096)))
         .route("/api/auth/token", post(token).layer(DefaultBodyLimit::max(4096)))
         .route("/api/auth/password", post(set_password).layer(DefaultBodyLimit::max(24 * 1024)))

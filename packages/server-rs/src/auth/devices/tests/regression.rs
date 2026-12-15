@@ -167,3 +167,69 @@ async fn regression_devices_accept_explicit_device_name_and_support_durable_rena
     drop((app, fresh));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn regression_devices_block_server_prefix_spoofing_and_preserve_legacy_server_flag() {
+    let dir = crate::shared::test_dir("devices-server-prefix");
+    let app = host(&dir);
+    let channel = Channel {
+        origin: ORIGIN.into(),
+        origins: Arc::from(vec![ORIGIN.into()]),
+        ingress: false,
+        socket: Default::default(),
+        principal: Default::default(),
+    };
+    app.devices.as_ref().unwrap().lock().unwrap().pairing = Some(Pairing {
+        hash: hash("spoof"),
+        until: Instant::now() + Duration::from_secs(60),
+        origin: Some(ORIGIN.into()),
+        id: None,
+    });
+    // Non-server client sending a reserved "CodeNomad ·" name falls back to User-Agent label.
+    let request = Request::post("/api/remote-control/pair")
+        .header(header::USER_AGENT, "CodeNomad (Android)")
+        .body(axum::body::Body::from(r#"{"code":"spoof","deviceName":"CodeNomad · EvilHost"}"#))
+        .unwrap();
+    let response = exchange(State(app.clone()), Extension(channel), request).await;
+    assert_eq!(response.status(), Status::OK);
+    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let parsed: Value = serde_json::from_slice(&body).unwrap();
+    let client_id = Uuid::parse_str(parsed["device"]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(parsed["device"]["name"], "Android · CodeNomad");
+    assert!(!app.devices.as_ref().unwrap().lock().unwrap().is_server_device(client_id));
+
+    // Renaming a non-server device to a reserved server prefix is rejected.
+    let bad_rename = rename(
+        State(app.clone()),
+        RoutePath(client_id.to_string()),
+        axum::body::Bytes::from_static(r#"{"name":"CodeNomad · Escalated"}"#.as_bytes()),
+    )
+    .await;
+    assert_eq!(bad_rename.status(), Status::BAD_REQUEST);
+    assert!(!app.devices.as_ref().unwrap().lock().unwrap().is_server_device(client_id));
+
+    // Legacy server device (server: false, name: "CodeNomad · legacy-box") preserves server status on rename.
+    let legacy_id = Uuid::new_v4();
+    let (mut legacy_device, _) = make_device("CodeNomad · legacy-box".into(), Some(ORIGIN), false, None).unwrap();
+    legacy_device.id = legacy_id;
+    app.devices
+        .as_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .mutate_persisted(|doc| doc.devices.push(legacy_device.clone()))
+        .unwrap();
+    assert!(app.devices.as_ref().unwrap().lock().unwrap().is_server_device(legacy_id));
+    let ok_rename = rename(
+        State(app.clone()),
+        RoutePath(legacy_id.to_string()),
+        axum::body::Bytes::from_static(br#"{"name":"Proxmox LXC 202"}"#),
+    )
+    .await;
+    assert_eq!(ok_rename.status(), Status::OK);
+    assert!(app.devices.as_ref().unwrap().lock().unwrap().is_server_device(legacy_id));
+    let fresh = host(&dir);
+    assert!(fresh.devices.as_ref().unwrap().lock().unwrap().is_server_device(legacy_id));
+    drop((app, fresh));
+    let _ = fs::remove_dir_all(dir);
+}

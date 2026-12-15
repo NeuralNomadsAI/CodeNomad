@@ -43,7 +43,8 @@ pub use providers::{
 };
 pub use remote::{
     refresh_icon_button, remote_address_card, remote_address_disclosure_toggle, remote_card_header,
-    remote_device_card, remote_direct_pairing_row, remote_header, remote_status_card,
+    remote_device_actions, remote_device_card, remote_direct_pairing_row, remote_header,
+    remote_status_card,
     remote_summary_row, server_action_icon_button, server_row, server_scope_badge,
 };
 pub(crate) use rows::setting_label_style;

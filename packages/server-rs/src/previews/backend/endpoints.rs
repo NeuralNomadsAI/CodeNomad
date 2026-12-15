@@ -762,6 +762,10 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     .is_some_and(|caps| caps.iter().any(|cap| cap == "saved-profile-open"));
         }
         if !matches!(credential.secret, Secret::None) {
+            let remote_hostname = meta
+                .as_ref()
+                .and_then(|m| m["system"]["hostname"].as_str())
+                .and_then(crate::meta::os_name::sanitize_hostname);
             let file = credentials_path(&app);
             let _locked = app.previews.owners.credentials.lock().unwrap();
             if !current() {
@@ -775,10 +779,6 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             let previous = stored["servers"][&id].take();
             stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
             crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).ok()?;
-            let remote_hostname = meta
-                .as_ref()
-                .and_then(|m| m["system"]["hostname"].as_str())
-                .and_then(crate::meta::os_name::sanitize_hostname);
             if (destination_changed || staged.is_some())
                 && !commit_pairing_profile(
                     &app,
