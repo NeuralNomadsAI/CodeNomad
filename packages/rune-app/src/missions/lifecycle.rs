@@ -281,12 +281,8 @@ impl LifecycleUpdates {
         intent.launch(backend.clone(), wake.clone());
         // The creation task owns the send. The window receives its flight even
         // when the submitting panel has been suspended or dropped.
-        if self
-            .out
-            .send(LifecycleUpdate::AutomaticPlay(Box::new((source, intent))))
-            .await
-            .is_ok()
-        {
+        let update = LifecycleUpdate::AutomaticPlay(Box::new((source, intent)));
+        if self.out.send(update).await.is_ok() {
             wake();
         }
     }

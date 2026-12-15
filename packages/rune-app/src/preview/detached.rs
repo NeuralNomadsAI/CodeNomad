@@ -410,6 +410,16 @@ enum Authority {
     Update(Box<AuthorityUpdate>),
 }
 
+impl Authority {
+    fn update(backend: Option<Backend>, live: bool, connection: Option<Backend>) -> Self {
+        Self::Update(Box::new(AuthorityUpdate {
+            backend,
+            live,
+            connection,
+        }))
+    }
+}
+
 fn owner_tab_left_project(s: &State, detached: &Detached) -> bool {
     match detached.workspace_id.as_deref() {
         Some(ws_id) => {
@@ -511,11 +521,7 @@ fn authority(s: &State) -> Authority {
     });
     match native_browser_hold::target(s) {
         Some(binding) if binding.session == detached.session_id => {
-            Authority::Update(Box::new(AuthorityUpdate {
-                backend: Some(binding),
-                live: true,
-                connection: matching_connection,
-            }))
+            Authority::update(Some(binding), true, matching_connection)
         }
         Some(binding) => {
             let kept = detached.backend.as_ref().is_some_and(|confirmed| {
@@ -523,11 +529,7 @@ fn authority(s: &State) -> Authority {
                     && confirmed.base == binding.base
                     && confirmed.workspace == binding.workspace
             });
-            Authority::Update(Box::new(AuthorityUpdate {
-                backend: detached.backend.clone(),
-                live: kept,
-                connection: matching_connection,
-            }))
+            Authority::update(detached.backend.clone(), kept, matching_connection)
         }
         None => {
             let live = detached.backend.as_ref().is_some_and(|confirmed| {
@@ -538,11 +540,7 @@ fn authority(s: &State) -> Authority {
                         && backend.client.same_connection(&confirmed.client)
                 })
             });
-            Authority::Update(Box::new(AuthorityUpdate {
-                backend: detached.backend.clone(),
-                live,
-                connection: matching_connection,
-            }))
+            Authority::update(detached.backend.clone(), live, matching_connection)
         }
     }
 }

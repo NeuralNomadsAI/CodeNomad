@@ -13,6 +13,13 @@ use crate::backend::Backend;
     target_os = "android"
 ))]
 use codenomad_desktop_webview::{CookieSeed, WebViewError};
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
+pub(super) use codenomad_desktop_webview::{ViewKind, WebViewEvent};
 
 #[cfg(any(
     target_os = "windows",
