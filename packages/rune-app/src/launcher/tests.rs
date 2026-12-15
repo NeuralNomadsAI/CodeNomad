@@ -1815,7 +1815,12 @@ fn reauthentication_hydrates_unbound_restored_attachment_draft() {
                     rows: vec![],
                     next: None
                 },
-                Restored::Bound(bound_backend.clone(), "Title".into(), "root".into(), None),
+                Restored::Bound(Box::new((
+                    bound_backend.clone(),
+                    "Title".into(),
+                    "root".into(),
+                    None,
+                ))),
             )))
             .is_ok()
     );

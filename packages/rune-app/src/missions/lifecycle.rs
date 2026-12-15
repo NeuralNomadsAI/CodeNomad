@@ -254,7 +254,7 @@ impl Default for Lifecycle {
 }
 
 enum LifecycleUpdate {
-    AutomaticPlay(Source, Intent),
+    AutomaticPlay(Box<(Source, Intent)>),
     Deleted(MissionKey),
 }
 
@@ -283,7 +283,7 @@ impl LifecycleUpdates {
         // when the submitting panel has been suspended or dropped.
         if self
             .out
-            .send(LifecycleUpdate::AutomaticPlay(source, intent))
+            .send(LifecycleUpdate::AutomaticPlay(Box::new((source, intent))))
             .await
             .is_ok()
         {
@@ -701,7 +701,8 @@ impl Lifecycle {
     pub fn poll(&mut self) -> Vec<(MissionKey, LifecycleTarget, LifecycleOutcome)> {
         while let Ok(update) = self.updates_in.try_recv() {
             match update {
-                LifecycleUpdate::AutomaticPlay(source, mut intent) => {
+                LifecycleUpdate::AutomaticPlay(play) => {
+                    let (source, mut intent) = *play;
                     intent.automatic_play = true;
                     self.intents.entry(source.mission).or_insert(intent);
                 }

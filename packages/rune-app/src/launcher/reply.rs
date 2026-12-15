@@ -723,7 +723,8 @@ fn finish_opened(
     let auth_required = l.authentication_required;
     crate::workspace::opened(s, &project);
     match restored {
-        Restored::Bound(backend, title, slug, proof) if !auth_required && !stopped_in_flight => {
+        Restored::Bound(bound) if !auth_required && !stopped_in_flight => {
+            let (backend, title, slug, proof) = *bound;
             if stale_connection {
                 choose_destination(s, backend.session, None, tx);
             } else {

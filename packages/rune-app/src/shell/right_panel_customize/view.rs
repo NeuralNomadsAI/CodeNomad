@@ -52,7 +52,7 @@ pub(in crate::shell) fn popover_view(
     let config = current();
     enum CustomizeTab {
         Core(RightPanelTab),
-        Script(codenomad_client::panel_scripts::Package),
+        Script(Box<codenomad_client::panel_scripts::Package>),
     }
     let raw_tab_entries: Vec<(String, CustomizeTab)> = {
         let core = available_tabs
@@ -64,7 +64,7 @@ pub(in crate::shell) fn popover_view(
                 .installed()
                 .iter()
                 .cloned()
-                .map(|pkg| (pkg.id.clone(), CustomizeTab::Script(pkg))),
+                .map(|pkg| (pkg.id.clone(), CustomizeTab::Script(Box::new(pkg)))),
         )
         .collect()
     };

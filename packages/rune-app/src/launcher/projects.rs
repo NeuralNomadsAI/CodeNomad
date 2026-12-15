@@ -180,12 +180,12 @@ async fn bind_saved_session(
         let fence = super::selection::placement_fence(backend, project, id);
         match backend.bind_history_selection(project, id, false).await {
             Ok((session_backend, session, slug, stamp)) => {
-                bound = Restored::Bound(
+                bound = Restored::Bound(Box::new((
                     session_backend,
                     session.title,
                     slug,
                     fence.map(|fence| (fence, stamp)),
-                );
+                )));
                 break;
             }
             Err(err) if err.is::<SessionMissing>() => {
