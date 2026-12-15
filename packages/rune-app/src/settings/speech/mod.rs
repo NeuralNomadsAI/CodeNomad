@@ -24,16 +24,16 @@ use codenomad_client::{
 use rune::{TextEdit, Waker};
 use serde_json::Value;
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static CAPABILITIES_CHANGE_EPOCH: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn capabilities_change_epoch() -> u64 {
-    CAPABILITIES_CHANGE_EPOCH.load(Ordering::Acquire)
+pub(crate) fn capabilities_change_epoch(s: &crate::State) -> u64 {
+    s.settings.shared.borrow().voice_capabilities_change_epoch()
 }
 
-pub(crate) fn bump_capabilities_change_epoch() {
-    CAPABILITIES_CHANGE_EPOCH.fetch_add(1, Ordering::Release);
+#[cfg(test)]
+pub(crate) fn bump_capabilities_change_epoch(s: &crate::State) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .bump_voice_capabilities_change_epoch();
 }
 
 fn permission_error_key() -> &'static str {
@@ -847,7 +847,7 @@ impl Speech {
         self.cap_error = false;
         self.cancel_cap_flight();
         self.cap_reload_epoch = self.cap_reload_epoch.wrapping_add(1);
-        bump_capabilities_change_epoch();
+        prefs.bump_voice_capabilities_change_epoch();
         self.cap_seen_key = None;
         if self.cap_state == CapState::Unsupported {
             self.cap_state = CapState::Idle;

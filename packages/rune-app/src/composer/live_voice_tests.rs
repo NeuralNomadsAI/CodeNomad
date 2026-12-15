@@ -863,7 +863,7 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
         speech::loaded_capabilities(&rt.state).is_some_and(|c| !c.available),
         "initial session capabilities should reflect unconfigured provider"
     );
-    crate::settings::bump_voice_capabilities_change_epoch();
+    crate::settings::bump_voice_capabilities_change_epoch(&rt.state);
     rt.frame(0.02);
     assert!(
         rt.state.composer.voice.capabilities_read_pending(),

@@ -30,6 +30,7 @@ pub(in crate::settings) struct ServerEffects {
     pub invalidate: bool,
     pub changed: bool,
     pub settled: bool,
+    pub capabilities_changed: bool,
 }
 
 enum Reply {
@@ -68,7 +69,6 @@ impl Shared {
     fn confirm_save(&mut self) {
         self.clear_error();
         self.saved_generation = self.saved_generation.wrapping_add(1);
-        super::bump_capabilities_change_epoch();
     }
 
     pub(super) fn clear_error(&mut self) {
@@ -253,6 +253,7 @@ impl Shared {
             PatchOutcome::Applied(snapshot) => {
                 self.confirm_save();
                 effects.applied = Some((snapshot, guard));
+                effects.capabilities_changed = true;
             }
             PatchOutcome::Rejected => {
                 self.failed = true;

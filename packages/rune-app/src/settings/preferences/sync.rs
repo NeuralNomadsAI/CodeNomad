@@ -126,6 +126,9 @@ impl Preferences {
                     .apply_external_snapshot(snapshot, expected_seq, expected_pub);
             }
         }
+        if effects.capabilities_changed {
+            self.bump_voice_capabilities_change_epoch();
+        }
         if effects.invalidate {
             self.server.invalidate();
         }
@@ -403,6 +406,7 @@ impl Preferences {
         if self.speech.needs_reconciliation() {
             if let Some(snapshot) = self.server.confirmed().cloned() {
                 if self.speech.reconcile_snapshot(&snapshot) {
+                    self.bump_voice_capabilities_change_epoch();
                     speech_changed = true;
                 }
                 speech_settled = true;
