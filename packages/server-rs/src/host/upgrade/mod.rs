@@ -4,14 +4,12 @@
 //! minisign Ed25519 signature and SHA-256 digest of the host's `*-server` archive against the
 //! build-pinned `TAURI_UPDATER_PUBKEY`, and atomically replaces `codenomad-rs`, `public/`, and
 //! `plugins/` with automatic rollback on failure.
-
 mod api;
 mod archive;
 mod minisign;
 #[cfg(test)]
 mod tests;
-
-pub(crate) use api::{capability, restart_requested, routes};
+pub(crate) use api::{capability, restart_requested, restart_supported, routes};
 
 use std::{
     env, fs,
@@ -408,7 +406,10 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     artifact_sig.verify_bytes(&pubkey, &archive_bytes, &entry.version)?;
 
     let is_zip = entry.url.path().to_ascii_lowercase().ends_with(".zip");
-    install_staged(&ctx.exe_path, &archive_bytes, is_zip)?;
+    let exe = ctx.exe_path.clone();
+    tokio::task::spawn_blocking(move || install_staged(&exe, &archive_bytes, is_zip))
+        .await
+        .map_err(|e| format!("upgrade install task failed: {e}"))??;
     Ok(Outcome::Upgraded { from: ctx.current_version.clone(), to: entry.version, tag: candidate.tag_name.clone() })
 }
 

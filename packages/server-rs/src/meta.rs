@@ -16,15 +16,6 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/meta", get(read))
 }
 
-pub(crate) fn strip_server_admin(meta: &mut Value) {
-    if let Some(obj) = meta.as_object_mut() {
-        obj.remove("serverSelfUpdate");
-    }
-    if let Some(caps) = meta.get_mut("capabilities").and_then(Value::as_array_mut) {
-        caps.retain(|c| c != "server-self-update" && c != "server-restart");
-    }
-}
-
 async fn read(
     State(app): State<Shared>,
     channel: Option<Extension<tls::Channel>>,
@@ -66,7 +57,7 @@ async fn read(
             meta["previewsUnavailable"] = json!(true);
         }
         if server_admin.is_none() {
-            strip_server_admin(&mut meta);
+            crate::auth::remote::strip_server_admin_meta(&mut meta);
         }
     }
     if device.is_some()
@@ -123,7 +114,7 @@ pub fn document(
     if self_update["supported"] == true {
         capabilities.push("server-self-update");
     }
-    if config::serve() {
+    if crate::host::upgrade::restart_supported() {
         capabilities.push("server-restart");
     }
     let mut meta = json!({

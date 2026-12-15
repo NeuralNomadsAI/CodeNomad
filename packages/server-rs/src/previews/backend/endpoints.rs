@@ -136,6 +136,7 @@ pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, 
         return deny();
     }
     let Some(p) = proof(request.headers()) else { return refused() };
+    let remote = crate::auth::tls::https_only(&request).is_some();
     let principal = request.extensions().get::<Principal>().unwrap();
     let observe = async {
         if !id_ok(&id) {
@@ -206,7 +207,7 @@ pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, 
                 cookie = Some(login(&client, &dest.origin, username, password, credential.server_id.as_deref()).await?);
                 meta = remote_metadata(&client, &dest, &credential, &cookie).await;
             }
-            let meta = meta?;
+            let mut meta = meta?;
             if let Some(expected) = &credential.server_id
                 && server_id(&meta)? != expected
             {
@@ -217,6 +218,9 @@ pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, 
                 return Err(ssh::Error::Identity);
             }
             let owner = publish_generation(&app, &id, dest.clone(), &credential, &meta, cookie, forward)?;
+            if remote {
+                crate::auth::remote::strip_server_admin_meta(&mut meta);
+            }
             Ok(([(PROOF, owner.proof.clone()), ("cache-control", "no-store".into())], Json(meta)).into_response())
         };
         tokio::select! {

@@ -1,6 +1,6 @@
 //! HTTP administration endpoints for standalone `codenomad-rs serve` self-update and restart.
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         LazyLock,
         atomic::{AtomicBool, Ordering},
@@ -58,21 +58,36 @@ pub(crate) fn capability() -> Value {
     }
 }
 
-fn capability_check() -> Result<(), &'static str> {
+/// True when the server runs as a standalone supervised daemon (neither desktop-parented nor colocated
+/// with desktop-app binaries) and may safely request a supervisor restart.
+pub(crate) fn restart_supported() -> bool {
+    standalone_mode().is_ok()
+}
+
+fn standalone_mode() -> Result<PathBuf, &'static str> {
     if !crate::config::serve() {
         return Err("not_standalone");
     }
-    if crate::config::UPDATER_PUBKEY.map(str::trim).filter(|s| !s.is_empty()).is_none() {
-        return Err("no_pubkey");
-    }
-    if current_server_target().is_none() {
-        return Err("unsupported_target");
+    if crate::host::native_parent::available() {
+        return Err("desktop_managed");
     }
     let exe = std::env::current_exe().map_err(|_| "exe_unavailable")?;
     let exe_dir = exe.parent().ok_or("exe_unavailable")?;
     if desktop_managed_dir(exe_dir) {
         return Err("desktop_managed");
     }
+    Ok(exe)
+}
+
+fn capability_check() -> Result<(), &'static str> {
+    let exe = standalone_mode()?;
+    if crate::config::UPDATER_PUBKEY.map(str::trim).filter(|s| !s.is_empty()).is_none() {
+        return Err("no_pubkey");
+    }
+    if current_server_target().is_none() {
+        return Err("unsupported_target");
+    }
+    let exe_dir = exe.parent().ok_or("exe_unavailable")?;
     if !dir_writable(exe_dir) {
         return Err("unwritable");
     }
@@ -80,14 +95,11 @@ fn capability_check() -> Result<(), &'static str> {
 }
 
 fn build_context(app: &Shared, check_only: bool) -> Result<Context, &'static str> {
+    let exe_path = standalone_mode()?;
     let pubkey_raw =
         crate::config::UPDATER_PUBKEY.map(str::trim).filter(|s| !s.is_empty()).ok_or("no_pubkey")?.to_owned();
     let target = current_server_target().ok_or("unsupported_target")?.to_owned();
-    let exe_path = std::env::current_exe().map_err(|_| "exe_unavailable")?;
     let exe_dir = exe_path.parent().ok_or("exe_unavailable")?;
-    if !check_only && desktop_managed_dir(exe_dir) {
-        return Err("desktop_managed");
-    }
     if !check_only && !dir_writable(exe_dir) {
         return Err("unwritable");
     }
@@ -184,7 +196,13 @@ async fn check(State(app): State<Shared>) -> Response {
                 "tag": tag,
             }),
         ),
-        Err(err) => no_store_json(Status::BAD_GATEWAY, json!({ "error": err })),
+        Err(err) => {
+            crate::host::log_file::error("upgrade", &format!("Server update check failed: {err}"));
+            no_store_json(
+                Status::BAD_GATEWAY,
+                json!({ "error": "Failed to check for server updates", "code": "check_failed" }),
+            )
+        }
     }
 }
 
@@ -252,16 +270,24 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken) -> Respon
                 "restarting": false,
             }),
         ),
-        Err(err) => no_store_json(Status::BAD_GATEWAY, json!({ "error": err })),
+        Err(err) => {
+            crate::host::log_file::error("upgrade", &format!("Server update failed: {err}"));
+            no_store_json(
+                Status::BAD_GATEWAY,
+                json!({ "error": "Failed to install server update", "code": "update_failed" }),
+            )
+        }
     }
 }
 
 async fn restart(State(_app): State<Shared>, shutdown: CancellationToken) -> Response {
-    if !crate::config::serve() {
-        return no_store_json(
-            Status::CONFLICT,
-            json!({ "error": "Server restart requires standalone serve mode", "code": "not_standalone" }),
-        );
+    if let Err(reason) = standalone_mode() {
+        let message = if reason == "desktop_managed" {
+            "Server restart is unavailable for desktop-managed servers"
+        } else {
+            "Server restart requires standalone serve mode"
+        };
+        return no_store_json(Status::CONFLICT, json!({ "error": message, "code": reason }));
     }
     let Ok(_guard) = UPDATE_LOCK.try_lock() else {
         return no_store_json(
@@ -294,6 +320,7 @@ mod tests {
             let cap = capability();
             assert_eq!(cap["supported"], false);
             assert_eq!(cap["reason"], "not_standalone");
+            assert!(!restart_supported());
         }
     }
 

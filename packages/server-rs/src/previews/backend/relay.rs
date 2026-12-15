@@ -304,7 +304,8 @@ pub(super) async fn business(
     let remote = crate::auth::tls::https_only(&req).is_some();
     let voice = req.headers().contains_key(header::UPGRADE);
     if !id_ok(raw_id)
-        || !super::relay_admin::allowed_for(req.method(), &path, remote)
+        || !(allowed(req.method(), &path)
+            || super::relay_admin::is_local_server_admin_relay(req.method(), &path, remote))
         || (voice && (req.method() != Method::GET || path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
     {
         return refused();

@@ -200,6 +200,9 @@ impl ServerAdmin {
                                 };
                                 self.update_check = Some(check);
                             }
+                            Err(server_admin::Error::InProgress) => {
+                                self.notice = Some(AdminNotice::Updating);
+                            }
                             Err(server_admin::Error::Unavailable(_)) => {
                                 self.notice = Some(AdminNotice::Unavailable);
                             }
@@ -239,6 +242,9 @@ impl ServerAdmin {
                                 } else {
                                     self.notice = None;
                                 }
+                            }
+                            Err(server_admin::Error::InProgress) => {
+                                self.notice = Some(AdminNotice::Updating);
                             }
                             Err(server_admin::Error::Unavailable(_)) => {
                                 self.notice = Some(AdminNotice::Unavailable);
@@ -471,16 +477,22 @@ impl ServerAdmin {
         let mut actions = layout::action_row();
         if can_update {
             let update_shared = shared.clone();
+            let update_disabled = busy || matches!(self.notice, Some(AdminNotice::UpToDate));
             actions = actions.child(
-                chrome::primary_action(t("settings.info.server.update"), busy, move |s: &mut S| {
-                    let Some(info) = access(s) else { return };
-                    let prefs = update_shared.borrow();
-                    if let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.clone().or(prefs.main_wake.clone())
-                    {
-                        info.server_admin.start_apply(backend, wake);
-                    }
-                })
+                chrome::primary_action(
+                    t("settings.info.server.update"),
+                    update_disabled,
+                    move |s: &mut S| {
+                        let Some(info) = access(s) else { return };
+                        let prefs = update_shared.borrow();
+                        if let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
+                            && let Some(wake) =
+                                prefs.window_wake.clone().or(prefs.main_wake.clone())
+                        {
+                            info.server_admin.start_apply(backend, wake);
+                        }
+                    },
+                )
                 .key("info-server-update"),
             );
             let check_shared = shared.clone();

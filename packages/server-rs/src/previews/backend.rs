@@ -27,6 +27,7 @@ mod endpoints;
 #[cfg(test)]
 mod limits_tests;
 mod relay;
+mod relay_admin;
 #[cfg(test)]
 mod tests;
 mod upstream;

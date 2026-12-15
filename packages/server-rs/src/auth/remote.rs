@@ -94,7 +94,7 @@ pub(crate) fn in_catalog(method: &Method, path: &str) -> bool {
 #[path = "remote_admin.rs"]
 mod admin;
 use admin::is_host_only_path;
-pub(crate) use admin::{ServerAdmin, is_server_admin_route};
+pub(crate) use admin::{ServerAdmin, is_server_admin_route, strip_server_admin_meta};
 
 pub(crate) use crate::auth_types::{BrowserDevice, MemoryOptInRequired};
 

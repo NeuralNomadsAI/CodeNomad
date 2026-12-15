@@ -39,6 +39,17 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
 }
 
+/// Strips server-administration capability metadata before sending `/api/meta` to non-`ServerAdmin`
+/// remote callers (paired browsers, mobile clients, or remote browsers relayed through a paired host).
+pub(crate) fn strip_server_admin_meta(meta: &mut serde_json::Value) {
+    if let Some(obj) = meta.as_object_mut() {
+        obj.remove("serverSelfUpdate");
+    }
+    if let Some(caps) = meta.get_mut("capabilities").and_then(serde_json::Value::as_array_mut) {
+        caps.retain(|c| c != "server-self-update" && c != "server-restart");
+    }
+}
+
 /// Marker inserted on requests authenticated as a paired CodeNomad server (`server: true`).
 #[derive(Clone, Copy)]
 pub(crate) struct ServerAdmin;
