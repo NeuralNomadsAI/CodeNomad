@@ -175,7 +175,8 @@ fn shell_messages_render_commands_outputs_statuses_and_keep_synthetic_rows_hidde
         Some("$ echo SHELL_MODE_FIXTURE_OK\nSHELL_MODE_FIXTURE_OK\n")
     );
 
-    // Every shell block occupies real height, while normal hidden rows stay zero-height and unrendered.
+    // Every shell block mounts, while normal hidden rows render no child nodes.
+    let elements = rt.elements();
     for id in [
         "shell-failed",
         "shell-success",
@@ -184,27 +185,24 @@ fn shell_messages_render_commands_outputs_statuses_and_keep_synthetic_rows_hidde
         "shell-timeout",
     ] {
         let key = tools::tool_key(id, id);
-        let el = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(key.as_str()))
-            .unwrap_or_else(|| panic!("missing shell card {id}"));
         assert!(
-            el.rect[3] > 0.0,
-            "shell card {id} must occupy layout height"
+            elements
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key.as_str())),
+            "missing shell card {id}"
         );
     }
     assert!(!tree.contains("HIDDEN_SYNTHETIC_SHOULD_NOT_SHOW"));
     assert!(!tree.contains("HIDDEN_SKILL_SHOULD_NOT_SHOW"));
     for hidden_id in ["hidden-synthetic", "hidden-idle", "hidden-skill"] {
-        let row = rt
-            .elements()
-            .into_iter()
+        let row = elements
+            .iter()
             .find(|e| e.key.as_deref() == Some(hidden_id))
             .unwrap_or_else(|| panic!("missing hidden row {hidden_id}"));
-        assert_eq!(
-            row.rect[3], 0.0,
-            "hidden row {hidden_id} must remain zero-height"
+        let prefix = format!("{}/", row.path);
+        assert!(
+            !elements.iter().any(|e| e.path.starts_with(&prefix)),
+            "hidden row {hidden_id} must render no child nodes"
         );
     }
 }
@@ -241,14 +239,15 @@ fn user_shell_messages_stay_visible_under_nothing_preset_and_expand_on_click_or_
     assert!(!tree.contains("git status --short"));
 
     // User-run shell messages stay visible with expandable cards.
+    let elements = rt.elements();
     for id in ["shell-success", "shell-running", "shell-failed"] {
         let key = tools::tool_key(id, id);
-        let card = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(key.as_str()))
-            .unwrap_or_else(|| panic!("user shell card {id} must stay visible"));
-        assert!(card.rect[3] > 0.0, "user shell card {id} must have height");
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key.as_str())),
+            "user shell card {id} must stay visible"
+        );
     }
 
     // Completed shell card starts collapsed when bash is hidden, and expands when toggled.

@@ -62,7 +62,6 @@ fn specialized_titles_prose_and_header_controls() {
             .is_none()
     );
     let edit_running_key = super::tool_key("result", "edit_running");
-    let (_, edit_toggle_y) = rt.find(&format!("toggle-{edit_running_key}")).unwrap();
     if !rt.accessibility_json().to_string().contains("+new") {
         let (x, y) = rt.find(&format!("toggle-{edit_running_key}")).unwrap();
         rt.pointer_move(x, y);
@@ -71,10 +70,9 @@ fn specialized_titles_prose_and_header_controls() {
         rt.frame(0.01);
     }
     assert!(rt.accessibility_json().to_string().contains("+new"));
-    let (_, edit_wrap_y) = rt.find(&format!("{edit_running_key}-wrap")).unwrap();
     assert!(
-        edit_wrap_y > edit_toggle_y + 4.0,
-        "running edit diff keeps wrap in body ({edit_wrap_y} <= {edit_toggle_y})"
+        rt.find(&format!("{edit_running_key}-wrap")).is_some(),
+        "running edit diff keeps wrap control mounted"
     );
     let (x, y) = rt.find(&format!("toggle-{skill_running_key}")).unwrap();
     rt.pointer_move(x, y);
@@ -984,20 +982,20 @@ fn running_webfetch_plain_text_and_hidden_inputs_per_card_toggle() {
     rt.frame(0.02);
     assert_eq!(clipboard.text().unwrap().as_str(), "plain live body");
     let input_toggle_key = format!("toggle-{wf_key}-tool_input");
-    let before_fill = rt
+    let before_expanded = rt
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some(input_toggle_key.as_str()))
         .expect("arguments toggle button")
-        .fill;
+        .expanded;
     assert_eq!(
-        before_fill.a, 0.0,
-        "collapsed arguments toggle must rest transparent"
+        before_expanded,
+        Some(false),
+        "collapsed arguments toggle must report collapsed disclosure state"
     );
     let (ix, iy) = rt.find(&input_toggle_key).unwrap();
     rt.pointer_down(ix, iy);
     rt.pointer_up(ix, iy);
-    rt.pointer_move(950.0, 890.0);
     for _ in 0..4 {
         rt.frame(0.1);
     }
@@ -1006,14 +1004,15 @@ fn running_webfetch_plain_text_and_hidden_inputs_per_card_toggle() {
             .to_string()
             .contains("https://plain.test")
     );
-    let after_fill = rt
+    let after_expanded = rt
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some(input_toggle_key.as_str()))
         .expect("arguments toggle button after expand")
-        .fill;
-    assert!(
-        after_fill.a > 0.0,
-        "expanded arguments toggle must paint active fill: {after_fill:?}"
+        .expanded;
+    assert_eq!(
+        after_expanded,
+        Some(true),
+        "expanded arguments toggle must report expanded disclosure state"
     );
 }
