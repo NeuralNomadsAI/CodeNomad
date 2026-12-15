@@ -3,7 +3,7 @@ use super::{
     scan::{for_each_json_array_item, for_each_json_object_field, parse_short_string, parse_string},
     syntax::JsonSyntax,
 };
-pub(crate) use crate::shared::json_bounds::{json_bounds_within, json_bounds_within_while, json_node_count_within};
+pub(crate) use crate::shared::json_bounds::{json_bounds_within_while, json_node_count_within};
 
 /// Validates full RFC 8259 JSON syntax on a native `GET /api/session/:id` response and extracts
 /// only `id`, `projectID`, `location.{directory,workspaceID}`, and `revert` without allocating a

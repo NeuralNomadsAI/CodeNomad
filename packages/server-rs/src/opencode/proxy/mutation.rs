@@ -71,7 +71,7 @@ impl InputRecheck<'_> {
                 .as_ref()
                 .zip(self.input_checkout.as_ref())
                 .is_some_and(|((resolved, _, _), checkout)| checkout.live(resolved))
-            && crate::sessions::permission_mode::workspace_current(self.app, self.workspace)
+            && self.app.workspace_current(self.workspace)
     }
 
     pub(super) async fn verify(&self) -> Result<(Value, crate::worktrees::ownership::DirectoryProof), Error> {
@@ -146,16 +146,6 @@ pub(super) struct MutationContext<'a> {
     pub target: &'a mut reqwest::Url,
 }
 
-async fn wait_workspace_closed(app: &Shared, workspace: &Workspace) {
-    loop {
-        let notified = app.workspace_closed.notified();
-        if !app.inner.lock().unwrap().workspaces.iter().any(|w| w.id == workspace.id && w.path == workspace.path) {
-            return;
-        }
-        notified.await;
-    }
-}
-
 pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<MutationOutcome, Error> {
     let MutationContext {
         recheck,
@@ -221,7 +211,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 biased;
                 _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                 res = crate::opencode::proxy_body::read(
                     pending_body.take().ok_or_else(|| upstream_error())?,
                     body_limit,
@@ -831,13 +821,13 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-            _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
             res = tokio::time::timeout_at(recheck.proof_budget.deadline, verify_under_fence) => {
                 res.map_err(|_| upstream_error())??;
             },
         }
         principal.live()?;
-        if !crate::sessions::permission_mode::workspace_current(app, workspace) {
+        if !app.workspace_current(workspace) {
             return Err(foreign());
         }
         if !app.native.endpoint().is_some_and(|current| std::sync::Arc::ptr_eq(&current, endpoint)) {

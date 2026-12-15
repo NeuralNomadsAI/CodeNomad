@@ -111,16 +111,6 @@ pub async fn read_subagent_depth(
     Ok(snapshot)
 }
 
-pub async fn set_subagent_depth(
-    backend: &Backend,
-    workspace: &str,
-    directory: &str,
-    depth: Option<u64>,
-    expectation: &str,
-) -> std::result::Result<(), SubagentDepthError> {
-    set_subagent_depth_checked(backend, workspace, directory, depth, expectation, || true).await
-}
-
 pub async fn set_subagent_depth_checked(
     backend: &Backend,
     workspace: &str,

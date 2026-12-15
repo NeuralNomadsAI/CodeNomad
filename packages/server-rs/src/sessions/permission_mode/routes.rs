@@ -151,7 +151,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                 (dispatched.is_cancelled() || (!disconnected.is_cancelled() && Instant::now() < deadline))
                     && p_task.live().is_ok()
                     && current(&app_task, &endpoint_task)
-                    && workspace_current(&app_task, &workspace)
+                    && app_task.workspace_current(&workspace)
                     && paths.iter().all(|(path, identity)| fs_util::host_identity(path).as_ref().ok() == Some(identity))
             };
             let target = Target {
@@ -183,7 +183,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
             Instant::now() < deadline
                 && p.live().is_ok()
                 && current(app, &endpoint)
-                && workspace_current(app, &workspace)
+                && app.workspace_current(&workspace)
                 && paths.iter().all(|(path, identity)| fs_util::host_identity(path).as_ref().ok() == Some(identity))
         };
         let target = Target {
@@ -204,8 +204,4 @@ async fn owned_location(app: &App, workspace: &Workspace, dir: &str) -> Option<o
         return None;
     }
     ownership::resolve(app, workspace, dir).await
-}
-
-pub(crate) fn workspace_current(app: &App, w: &Workspace) -> bool {
-    app.workspace_current(w)
 }

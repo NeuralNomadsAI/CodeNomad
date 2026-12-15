@@ -60,7 +60,7 @@ pub(crate) async fn panel_method(
             created_id,
             &block,
             false,
-            || crate::sessions::permission_mode::workspace_current(app, workspace),
+            || app.workspace_current(workspace),
         )
         .await
         .map_err(|_| ())?;
@@ -127,7 +127,7 @@ pub(crate) async fn panel_images_lookup(
         let mut displays = vec![fence::capture_display(&fence::identity(&workspace.path))];
         let is_current = |displays: &[Arc<AtomicBool>]| {
             app.native.current(endpoint)
-                && crate::sessions::permission_mode::workspace_current(app, workspace)
+                && app.workspace_current(workspace)
                 && displays.iter().all(|d| d.load(Relaxed))
         };
         let target = match target {
@@ -173,7 +173,7 @@ pub(crate) async fn panel_session_directory(
         tokio::time::timeout_at(deadline, panel_target(app, workspace, endpoint, Some(session_id), remaining))
             .await
             .map_err(|_| ())??;
-    (app.native.current(endpoint) && crate::sessions::permission_mode::workspace_current(app, workspace))
+    (app.native.current(endpoint) && app.workspace_current(workspace))
         .then_some(directory)
         .ok_or(())
 }

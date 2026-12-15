@@ -1,6 +1,6 @@
 use super::{
     Blocks, OWNER, current, directory, key, maybe_supervised, owns_root, recorded, refresh_before_send, remember, root,
-    rules, saved, session_lock, unavailable, workspace_current,
+    rules, saved, session_lock, unavailable,
 };
 use crate::{
     App, Error, Shared, Workspace, fs_util,
@@ -108,7 +108,7 @@ async fn observe(
         || rules::parse(&live["permissions"]).ok().as_ref() != Some(&rules)
         || rules::parse(&direct["permissions"]).ok().as_ref() != Some(&rules)
         || !current(app, endpoint)
-        || !workspace_current(app, workspace)
+        || !app.workspace_current(workspace)
         || !child_place.current()
         || !source_place.current()
     {
@@ -151,7 +151,7 @@ async fn owner(app: &App, row: &Value) -> Option<(Workspace, Place)> {
 async fn refresh(app: &App, endpoint: &Arc<Endpoint>, row: &Value, live: impl Fn() -> bool + Sync) {
     let Some((w, place)) = owner(app, row).await else { return };
     let Some(_fence) = fence::enter(std::slice::from_ref(&place.checkout)) else { return };
-    let _ = refresh_before_send(app, endpoint, row, || live() && workspace_current(app, &w) && place.current()).await;
+    let _ = refresh_before_send(app, endpoint, row, || live() && app.workspace_current(&w) && place.current()).await;
 }
 
 fn same_directory(a: &str, b: &str) -> bool {

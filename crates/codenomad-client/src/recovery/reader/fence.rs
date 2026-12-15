@@ -80,7 +80,6 @@ pub(super) enum PageFailure {
 
 #[derive(Clone, Copy)]
 pub(super) enum Fence<'a> {
-    #[cfg_attr(not(test), allow(dead_code))]
     Live(u64),
     History(u64),
     Navigation(u64, u64),

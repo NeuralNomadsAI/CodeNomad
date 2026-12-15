@@ -7,7 +7,6 @@ use axum::{
 };
 use serde_json::Value;
 
-use super::wait_workspace_closed;
 use crate::opencode::{Endpoint, read_json, upstream_error};
 use crate::{Error, Shared, Workspace, not_found};
 
@@ -26,7 +25,7 @@ pub(super) async fn read_filtered_project_list(
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+        _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
         body = tokio::time::timeout(crate::opencode::PROXY_IDLE, read_json(response, MAX_PROXY_JSON_BYTES)) => {
             body.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
         }
@@ -109,7 +108,6 @@ pub(super) async fn read_filtered_project_list(
     let mut out = Json(projects).into_response();
     out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::opencode::proxy::stream_abort(
         app.clone(),
-        id.to_owned(),
         workspace.clone(),
         endpoint.clone(),
         principal.0.clone(),

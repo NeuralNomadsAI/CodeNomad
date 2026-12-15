@@ -93,8 +93,8 @@ daemon instances away from its database.
 - **UI**: A prune event invalidates the affected display and clears the
   live reader's resident rows, pending tool updates and overlap state before
   scheduling a fresh native history read for an active reader. Warm displays
-  carry a history fence (`crates/codenomad-client/src/recovery/transport.rs`,
-  `crates/codenomad-client/src/recovery/reader.rs`).
+  carry a history fence (`crates/codenomad-client/src/recovery/transport/`,
+  `crates/codenomad-client/src/recovery/reader/`).
 - **Model context**: future primary reads omit deleted technical blocks when that
   history is in the context window. Copied summaries, native checkpoints and forks
   keep their content. Provider-specific state continuation and budget estimates

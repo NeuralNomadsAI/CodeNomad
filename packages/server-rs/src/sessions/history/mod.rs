@@ -322,21 +322,9 @@ pub async fn handle(
             Err(_) => return blocked("unavailable"),
         };
         let acquire_slot = || async {
-            let workspace_closed = async {
-                loop {
-                    let notified = app.workspace_closed.notified();
-                    if !app
-                        .workspace(&id)
-                        .is_ok_and(|w| w.id == initial_workspace.id && w.path == initial_workspace.path)
-                    {
-                        return;
-                    }
-                    notified.await;
-                }
-            };
             tokio::select! {
                 biased;
-                _ = workspace_closed => None,
+                _ = app.wait_workspace_closed(&initial_workspace) => None,
                 permit = slots.acquire() => permit.ok(),
             }
         };

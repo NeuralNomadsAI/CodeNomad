@@ -43,15 +43,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         media_authority,
         upstream,
     } = ctx;
-    let workspace_closed = || async {
-        loop {
-            let notified = app.workspace_closed.notified();
-            if !app.workspace(id).is_ok_and(|current| current.id == workspace.id && current.path == workspace.path) {
-                return;
-            }
-            notified.await;
-        }
-    };
+    let workspace_closed = || app.wait_workspace_closed(workspace);
     // Banker's admission budget for deadlock-free concurrency: `ResponsePool::List` is 256 MiB,
     // `DEFER_SLOTS = 4` (acquired before `upstream.send()` and held across building + draining),
     // `FAIR_LIST_SHARE = 32 MiB`, and `OUTPUT_LIMIT = 160 MiB`. Up to 3 other active/draining
@@ -65,7 +57,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         || std::sync::Arc::clone(LARGE_DEFER_SLOT.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1))));
     const FAIR_LIST_SHARE: usize = 32 * 1024 * 1024;
     let interrupted = || error(Status::BAD_GATEWAY, "OpenCode response was interrupted");
-    if !app.native.current(endpoint) || !crate::sessions::permission_mode::workspace_current(app, workspace) {
+    if !app.native.current(endpoint) || !app.workspace_current(workspace) {
         return Err(upstream_error());
     }
     principal.live()?;
@@ -86,7 +78,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
             true,
         ),
     };
-    if !app.native.current(endpoint) || !crate::sessions::permission_mode::workspace_current(app, workspace) {
+    if !app.native.current(endpoint) || !app.workspace_current(workspace) {
         return Err(upstream_error());
     }
     principal.live()?;
@@ -120,7 +112,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         if !live {
             return Err(foreign());
         }
-        if !app.native.current(endpoint) || !crate::sessions::permission_mode::workspace_current(app, workspace) {
+        if !app.native.current(endpoint) || !app.workspace_current(workspace) {
             return Err(upstream_error());
         }
         returned_slot

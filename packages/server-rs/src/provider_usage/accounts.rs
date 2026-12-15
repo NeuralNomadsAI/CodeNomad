@@ -209,7 +209,7 @@ async fn write_policy(
                         *rejected = Some(unavailable());
                         return Err(crate::settings::Failure::Unreadable);
                     }
-                    if !crate::sessions::permission_mode::workspace_current(&app_write, &workspace_write) {
+                    if !app_write.workspace_current(&workspace_write) {
                         *rejected = Some(error(Status::FORBIDDEN, "Location does not belong to workspace"));
                         return Err(crate::settings::Failure::HostOnly);
                     }
@@ -282,7 +282,7 @@ async fn snapshot_for_owned(
     checkout: &std::path::Path,
 ) -> Result<Snapshot, Error> {
     let foreign = || error(Status::FORBIDDEN, "Location does not belong to workspace");
-    if !crate::sessions::permission_mode::workspace_current(app, workspace) {
+    if !app.workspace_current(workspace) {
         return Err(foreign());
     }
     if !app.native.current(endpoint) {
@@ -292,7 +292,7 @@ async fn snapshot_for_owned(
         if !crate::worktrees::ownership::resolve(app, workspace, directory)
             .await
             .is_some_and(|latest| latest.directory == directory && latest.checkout == checkout)
-            || !crate::sessions::permission_mode::workspace_current(app, workspace)
+            || !app.workspace_current(workspace)
         {
             return Err(foreign());
         }
@@ -345,7 +345,7 @@ async fn snapshot_for_owned(
     if !crate::worktrees::ownership::resolve(app, workspace, directory)
         .await
         .is_some_and(|latest| latest.directory == directory && latest.checkout == checkout)
-        || !crate::sessions::permission_mode::workspace_current(app, workspace)
+        || !app.workspace_current(workspace)
     {
         return Err(foreign());
     }

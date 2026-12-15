@@ -10,7 +10,6 @@ use tokio::sync::Semaphore;
 
 use super::guards::{directory_identity, foreign, resolve_media_path_async, same_directory};
 use super::request::ParsedRequest;
-use super::wait_workspace_closed;
 use crate::opencode::{
     SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
     session_record_list_at, upstream_error,
@@ -44,7 +43,6 @@ pub(super) async fn admit_location_and_session(
     let ParsedRequest {
         head,
         principal,
-        id,
         workspace,
         endpoint,
         opened,
@@ -91,7 +89,7 @@ pub(super) async fn admit_location_and_session(
                 biased;
                 _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                 permit = tokio::time::timeout_at(list_deadline, list_admission_slots().acquire_owned()) => {
                     permit.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
                 }
@@ -239,7 +237,7 @@ pub(super) async fn admit_location_and_session(
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-            _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
             result = tokio::time::timeout_at(list_deadline, admission_work) => {
                 result.map_err(|_| upstream_error())??
             }
@@ -249,7 +247,7 @@ pub(super) async fn admit_location_and_session(
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-            _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
             result = admission_work => result?,
         }
     };
@@ -295,7 +293,7 @@ pub(super) async fn admit_location_and_session(
                 biased;
                 _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                 res = tokio::time::timeout_at(
                     list_deadline,
                     tokio::task::spawn_blocking(move || {
@@ -325,7 +323,7 @@ pub(super) async fn admit_location_and_session(
                 biased;
                 _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+                _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                 proof = tokio::time::timeout_at(
                     list_deadline,
                     Box::pin(crate::worktrees::ownership::media_directory_with_slot(
@@ -349,7 +347,7 @@ pub(super) async fn admit_location_and_session(
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-            _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
             proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
                 app, workspace, physical, true,
             )) => {
@@ -375,7 +373,7 @@ pub(super) async fn admit_location_and_session(
                     biased;
                     _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                    _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+                    _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                     res = tokio::time::timeout_at(
                         list_deadline,
                         Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])),
@@ -386,7 +384,7 @@ pub(super) async fn admit_location_and_session(
                     biased;
                     _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-                    _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+                    _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
                     res = Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])) => res,
                 }
             };
