@@ -17,31 +17,62 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+const FAST_SWEEP_INTERVAL: Duration = Duration::from_millis(250);
 const DISK_SYNC_INTERVAL: Duration = Duration::from_secs(1);
+const IDLE_LOCAL_SYNC_INTERVAL: Duration = Duration::from_secs(5);
+
+pub(super) fn sweep_interval(needs_fast: bool, has_remote_surface: bool) -> Duration {
+    if needs_fast {
+        FAST_SWEEP_INTERVAL
+    } else if has_remote_surface {
+        DISK_SYNC_INTERVAL
+    } else {
+        IDLE_LOCAL_SYNC_INTERVAL
+    }
+}
 
 /// Expired pairings and sessions leave the registry within 250 ms; changes written by other
-/// processes sharing the same data folder are picked up within ~1 s.
+/// processes sharing the same data folder are picked up within ~1 s when remote access or a
+/// persisted registry is active, and backed off to 5 s when local-only and idle.
 pub async fn sweep(app: Shared, stop: CancellationToken) {
+    let Some(devices) = app.devices.clone() else { return };
+    let wake = devices.lock().unwrap().sweep_wake();
     let mut last_sync = Instant::now();
     loop {
+        let notified = wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let (delay, sync_interval) = {
+            let d = devices.lock().unwrap();
+            let fast = d.needs_fast_sweep();
+            let remote = d.has_remote_surface();
+            (sweep_interval(fast, remote), if remote { DISK_SYNC_INTERVAL } else { IDLE_LOCAL_SYNC_INTERVAL })
+        };
         tokio::select! {
+            biased;
             _ = stop.cancelled() => break,
-            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+            _ = notified => {}
+            _ = tokio::time::sleep(delay) => {}
         }
-        if last_sync.elapsed() >= DISK_SYNC_INTERVAL {
+        if last_sync.elapsed() >= sync_interval {
             sync_from_disk(&app, SyncMode::Sweep).await;
             last_sync = Instant::now();
         }
-        if let Some(devices) = &app.devices {
-            let expired_approvals = {
-                let mut d = devices.lock().unwrap();
+        let (expired_approvals, needs_preview_flush) = {
+            let mut d = devices.lock().unwrap();
+            if d.needs_fast_sweep() {
                 d.prune();
-                d.approvals.prune(Instant::now())
-            };
-            flush_preview_revocations(&app, devices).await;
-            if expired_approvals {
-                approval::changed(&app);
+                let expired = d.approvals.prune(Instant::now());
+                (expired, d.has_pending_preview_revocations())
+            } else {
+                (false, false)
             }
+        };
+        if needs_preview_flush {
+            flush_preview_revocations(&app, &devices).await;
+        }
+        if expired_approvals {
+            approval::changed(&app);
         }
     }
 }
@@ -122,7 +153,11 @@ pub(super) async fn sync_from_disk(app: &Shared, mode: SyncMode) {
         d.apply_disk_sync(doc, digest, next_persisted);
     }
     drop(io);
-    flush_preview_revocations(app, &devices).await;
+    let should_flush =
+        matches!(mode, SyncMode::LocalRead) || devices.lock().unwrap().has_pending_preview_revocations();
+    if should_flush {
+        flush_preview_revocations(app, &devices).await;
+    }
 }
 
 pub(super) fn make_device(

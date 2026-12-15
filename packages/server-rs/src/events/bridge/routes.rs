@@ -38,15 +38,17 @@ impl Held {
         self.sessions.get(session).is_some_and(|s| s.contains(&w))
     }
     pub(super) fn remember(&mut self, session: &str, w: Uuid) {
-        if !self.sessions.contains_key(session) {
-            self.order.push_back(session.to_owned());
-            if self.order.len() > SESSION_RECIPIENT_LIMIT
-                && let Some(oldest) = self.order.pop_front()
-            {
-                self.sessions.remove(&oldest);
-            }
+        if let Some(set) = self.sessions.get_mut(session) {
+            set.insert(w);
+            return;
         }
-        self.sessions.entry(session.to_owned()).or_default().insert(w);
+        self.order.push_back(session.to_owned());
+        if self.order.len() > SESSION_RECIPIENT_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.sessions.remove(&oldest);
+        }
+        self.sessions.insert(session.to_owned(), HashSet::from([w]));
     }
     pub(super) fn forget(&mut self, session: &str, w: Uuid) {
         if let Some(set) = self.sessions.get_mut(session) {
@@ -61,7 +63,7 @@ impl Held {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CachedLocation {
-    Directory(String),
+    Directory(Arc<str>),
     ForeignWorkspace,
 }
 
@@ -157,14 +159,14 @@ fn pty_info_location(kind: &str, data: &Value) -> Option<CachedLocation> {
     if !matches!(kind, "pty.created" | "pty.updated") {
         return None;
     }
-    data["info"]["cwd"].as_str().filter(|s| !s.is_empty()).map(|dir| CachedLocation::Directory(dir.to_owned()))
+    data["info"]["cwd"].as_str().filter(|s| !s.is_empty()).map(|dir| CachedLocation::Directory(Arc::from(dir)))
 }
 
 fn shell_info_location(kind: &str, data: &Value) -> Option<CachedLocation> {
     if kind != "shell.created" {
         return None;
     }
-    data["info"]["cwd"].as_str().filter(|s| !s.is_empty()).map(|dir| CachedLocation::Directory(dir.to_owned()))
+    data["info"]["cwd"].as_str().filter(|s| !s.is_empty()).map(|dir| CachedLocation::Directory(Arc::from(dir)))
 }
 
 #[derive(Default)]
@@ -323,7 +325,7 @@ impl Routes {
             event["location"]["directory"]
                 .as_str()
                 .filter(|s| !s.is_empty())
-                .map(|dir| CachedLocation::Directory(dir.to_owned()))
+                .map(|dir| CachedLocation::Directory(Arc::from(dir)))
         };
         let pty = pty_id(kind, data);
         let shell = shell_id(kind, data);

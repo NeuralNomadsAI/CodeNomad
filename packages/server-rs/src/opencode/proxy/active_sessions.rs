@@ -514,12 +514,10 @@ pub(super) async fn handle_active_sessions(
     let initial_page_budget_armed = page_budget_armed;
     let initial_page_deadline = page_deadline;
     {
-        let batch = &batch;
+        let (batch, dir_proofs) = (&batch, paged::DirProofCache::default());
+        let dir_proofs = &dir_proofs;
         let mut checks = stream::iter(ids.iter().cloned().map(|sid| {
-            let app = &app;
-            let workspace = &workspace;
-            let endpoint = &endpoint;
-            let proof_budget = &filter_points;
+            let (app, workspace, endpoint, proof_budget) = (&app, &workspace, &endpoint, &filter_points);
             async move {
                 if let Some(outcome) = batch.resolved(&sid) {
                     let mapped = match outcome {
@@ -533,7 +531,7 @@ pub(super) async fn handle_active_sessions(
                     std::future::pending::<()>().await;
                 }
                 let outcome = match session_location_checked(app, endpoint, &sid, proof_budget).await {
-                    Ok(Some(dir)) => match crate::worktrees::owns_proof(app, workspace, &dir).await {
+                    Ok(Some(dir)) => match dir_proofs.resolve(app, workspace, dir).await {
                         Ok(Some(proof)) => ActiveOutcome::Owned(proof),
                         Ok(None) => ActiveOutcome::Foreign,
                         Err(()) => ActiveOutcome::Uncertain,

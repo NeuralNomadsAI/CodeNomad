@@ -40,6 +40,7 @@ pub(crate) struct Holds {
     registry: Mutex<Registry>,
     source: watch::Sender<Option<Arc<EventSource>>>,
     connections: Mutex<HashMap<Uuid, Arc<attachment::Controls>>>,
+    wake: tokio::sync::Notify,
     #[cfg(test)]
     fixture_host: std::sync::atomic::AtomicBool,
 }
@@ -176,6 +177,8 @@ impl Holds {
             registry.workers.spawn(attachment::run(app.clone(), session, rx, self.source.subscribe()));
         }
         registry.sync(now);
+        drop(registry);
+        self.wake.notify_one();
         Ok(())
     }
 
@@ -232,12 +235,26 @@ impl Holds {
     }
 
     pub(crate) async fn run(app: Shared, shutdown: CancellationToken) {
-        let mut sweep = tokio::time::interval(SWEEP);
         loop {
+            let notified = app.native_browser.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let active = {
+                let registry = app.native_browser.registry.lock().unwrap();
+                !registry.views.is_empty() || !registry.sessions.is_empty() || !registry.workers.is_empty()
+            };
+            if !active {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => break,
+                    _ = notified => {}
+                }
+                continue;
+            }
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => break,
-                _ = sweep.tick() => app.native_browser.registry.lock().unwrap().sync(Instant::now()),
+                _ = tokio::time::sleep(SWEEP) => app.native_browser.registry.lock().unwrap().sync(Instant::now()),
             }
         }
         let mut workers = {

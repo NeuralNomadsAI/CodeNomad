@@ -127,6 +127,7 @@ pub struct Auth {
     open: Principal,
     /// Lock order: `credentials` before `sessions` whenever both are needed.
     sessions: Lock<SessionState>,
+    session_added: tokio::sync::Notify,
     login_budget: tokio::sync::Semaphore,
     password_change: tokio::sync::Mutex<()>,
 }
@@ -183,6 +184,7 @@ impl Auth {
             token: Lock::new(token),
             open: Principal(CancellationToken::new()),
             sessions: Lock::default(),
+            session_added: tokio::sync::Notify::new(),
             login_budget: tokio::sync::Semaphore::new(4),
             password_change: Default::default(),
         })
@@ -221,9 +223,28 @@ impl Auth {
             live
         });
     }
-    pub async fn sweep(app: Shared) {
+    pub async fn sweep(app: Shared, stop: CancellationToken) {
+        if app.auth.settings.skip {
+            return;
+        }
         loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            let notified = app.auth.session_added.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let empty = app.auth.sessions.lock().unwrap().sessions.is_empty();
+            if empty {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => break,
+                    _ = notified => {}
+                }
+                continue;
+            }
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
             let mut state = app.auth.sessions.lock().unwrap();
             app.auth.prune_expired(&mut state);
         }
@@ -275,6 +296,7 @@ impl Auth {
             id.clone(),
             Session { born: now, seen: now, username, principal: Principal(CancellationToken::new()) },
         );
+        self.session_added.notify_one();
         Ok(id)
     }
     fn open_session(&self, username: String) -> Result<String, Error> {
