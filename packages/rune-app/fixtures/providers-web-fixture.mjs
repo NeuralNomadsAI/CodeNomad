@@ -507,10 +507,21 @@ const server = createServer(async (req,res) => {
       return setTimeout(()=>res.destroy(),50)
     }
     if (cleanupSession && p === `${base}session/${cleanupSession}`) return json({data:{id:cleanupSession,title:'Tidy up',location:{directory},time:{}}})
+    if (cleanupSession && p === `/api/workspaces/${project.id}/session-history/window` && req.method === 'POST') {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      assert.equal(JSON.parse(body).sessionID,cleanupSession)
+      return json({status:'window',messages:[],older:null,newer:null,resume:{kind:'latest'},latest:true})
+    }
     if (p === `${base}session`) return json({data:[],cursor:{}})
     if (req.method === 'GET') {
       if (p === `${base}session/active`) return json({paginated:true,data:{}})
-      if (p === `${base}form` || (cleanupSession && [
+      if (cleanupSession && p === `/api/workspaces/${project.id}/sessions/${cleanupSession}/permission-receipts`) {
+        return json({receipts:[],next:null})
+      }
+      if (p === `${base}command` || p === `${base}form` || (cleanupSession && [
+        `${base}agent`,
+        `${base}session/${cleanupSession}/inbox`,
         `${base}session/${cleanupSession}/permission`, `${base}session/${cleanupSession}/form`,
       ].includes(p))) return json({location:{directory},data:[]})
       if (p === '/api/speech/capabilities') return json({available:false,configured:false})
@@ -609,13 +620,15 @@ try {
       return Promise.resolve()
     }
   })
-  const click = name => activateControl(page,page.getByRole('button',{name,exact:true}),{timeout:15000})
+  // The canvas also exposes a separate active-descendant proxy for the focused control.
+  const controls = page.locator('[data-rune-a11y]')
+  const click = name => activateControl(page,controls.getByRole('button',{name,exact:true}),{timeout:15000})
   const afterPaint = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const radio = name => page.getByRole('radio',{name,exact:true})
   const pick = async (label,name) => {
-    await page.getByRole('combobox',{name:label,exact:true}).press('Enter')
-    await page.getByRole('option',{name,exact:true}).press('Enter')
+    await controls.getByRole('combobox',{name:label,exact:true,disabled:false}).press('Enter')
+    await controls.getByRole('option',{name,exact:true}).press('Enter')
   }
   const section = name => pick('Settings sections',name)
   const visible = name => page.getByText(name,{exact:true}).waitFor({state:'attached',timeout:15000})
@@ -1097,7 +1110,7 @@ try {
     const bubble = page.getByText(message,{exact:true})
     await bubble.waitFor({state:'attached'})
     const unreadBell = 'Notification History · 1 unread'
-    const bell = page.getByRole('button',{name:unreadBell,exact:true})
+    const bell = controls.getByRole('button',{name:unreadBell,exact:true})
     await bell.waitFor({state:'attached'})
     assert.equal(await favicon.getAttribute('href'),unreadIcon)
     await page.evaluate(async src => {
@@ -1312,7 +1325,8 @@ try {
   await disabledSave.waitFor({state:'attached',timeout:15000})
   const editedTitle = 'Edited project memory'
   await fillField('Title',editedTitle)
-  await visible(`${[...editedTitle].length}/60`)
+  await controls.getByRole('group',{name:'Title',exact:true})
+    .and(page.locator(`[aria-description="${[...editedTitle].length}/60"]`)).waitFor({state:'attached'})
   const save = page.getByRole('button',{name:'Save',exact:true}).and(page.locator(':not([disabled], [aria-disabled="true"])'))
   await save.click({force:true,timeout:15000})
   await page.getByRole('button',{name:'Edited project memory',exact:true}).waitFor({state:'attached'})
@@ -1407,7 +1421,7 @@ try {
   }
   await section('Chat')
   await visible('Transcript detail presets')
-  const presetGroup = page.getByRole('radiogroup',{name:'Transcript detail presets',exact:true})
+  const presetGroup = controls.getByRole('radiogroup',{name:'Transcript detail presets',exact:true})
   await presetGroup.waitFor({state:'attached'})
   const preset = name => presetGroup.getByRole('radio',{name,exact:true})
   const checkPreset = async (name,state) => {
@@ -1426,7 +1440,7 @@ try {
   await checkPreset('Nothing')
   await afterPaint()
   await page.getByRole('rowheader',{name:'Tool groups',exact:true}).waitFor({state:'attached'})
-  const groupsPicker = page.getByRole('combobox',{name:'Default state for Tool groups',exact:true})
+  const groupsPicker = controls.getByRole('combobox',{name:'Default state for Tool groups',exact:true})
   assert.equal(await groupsPicker.textContent(),'Collapsed')
   await page.setViewportSize({width:1100,height:760})
   await afterPaint()
@@ -1481,7 +1495,7 @@ try {
   // Concurrent edits on the server before a manual read edit must survive its merge patch.
   transcriptSettings.toolCallExpansionDefaults.tools.skill = 'expanded'
   transcriptSettings.showThinkingBlocks = true
-  const readTrigger = page.getByRole('combobox',{name:'Default state for read',exact:true})
+  const readTrigger = controls.getByRole('combobox',{name:'Default state for read',exact:true})
   await readTrigger.filter({hasText:/^Hidden$/}).waitFor({state:'attached'})
   await readTrigger.click({force:true})
   const savedRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
