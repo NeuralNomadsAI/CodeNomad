@@ -303,12 +303,17 @@ pub(crate) fn palette_option_row<S: 'static>(
                 .a11y_hidden(),
         );
     }
-    row_builder
+    let row = row_builder
         .child(details)
         .on_hover_change(on_hover)
         .on_press_tx(on_press)
         .build_for(dark)
-        .preserve_focus_on_press(true)
+        .preserve_focus_on_press(true);
+    if disabled {
+        row.on_background_press(|_: &mut S, tx: &mut Tx| tx.live_only())
+    } else {
+        row
+    }
 }
 
 #[cfg(test)]
