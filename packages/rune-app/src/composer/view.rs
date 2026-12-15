@@ -125,12 +125,6 @@ pub(super) fn thinking_menu_eligible(s: &State) -> bool {
 }
 
 fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key == Key::Tab
-        && !(event.mods.alt || event.mods.ctrl || event.mods.cmd || event.mods.logo)
-    {
-        s.composer.thinking_picker = None;
-        return false;
-    }
     if event.mods != rune::Mods::default() {
         return false;
     }
@@ -162,25 +156,13 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Some(active) => {
             let current = active.min(len - 1);
             match event.key {
-                Key::Down => {
-                    let next = (current + 1) % len;
-                    s.composer.thinking_picker = Some(next);
-                    tx.scroll_into_view_in("thinking-list", format!("thinking-option-{next}"));
-                    true
-                }
-                Key::Up => {
-                    let next = (current + len - 1) % len;
-                    s.composer.thinking_picker = Some(next);
-                    tx.scroll_into_view_in("thinking-list", format!("thinking-option-{next}"));
-                    true
-                }
-                Key::Home => {
-                    s.composer.thinking_picker = Some(0);
-                    tx.scroll_into_view_in("thinking-list", "thinking-option-0");
-                    true
-                }
-                Key::End => {
-                    let next = len - 1;
+                Key::Down | Key::Up | Key::Home | Key::End => {
+                    let next = match event.key {
+                        Key::Down => (current + 1) % len,
+                        Key::Up => (current + len - 1) % len,
+                        Key::Home => 0,
+                        _ => len - 1,
+                    };
                     s.composer.thinking_picker = Some(next);
                     tx.scroll_into_view_in("thinking-list", format!("thinking-option-{next}"));
                     true
@@ -385,6 +367,7 @@ pub fn view(
         let thinking_open =
             s.composer.thinking_picker.is_some() && !thinking_disabled && !agent.picker;
         let key_scope = scope.clone();
+        let focus_scope = scope.clone();
         context = context.child(theme_composer::context_divider()).child(
             theme_composer::selector_trigger_with_keys(
                 Selector {
@@ -421,7 +404,18 @@ pub fn view(
                 move |s: &mut State, event, tx| {
                     s.current_scope(&key_scope) && thinking_selector_key(s, event, tx)
                 },
-            ),
+            )
+            .on_focus_change(move |s: &mut State, focused, tx| {
+                if !focused
+                    && s.current_scope(&focus_scope)
+                    && s.composer.thinking_picker.is_some()
+                    && !tx.focus_within("composer-thinking-menu")
+                {
+                    s.composer.thinking_picker = None;
+                } else {
+                    tx.live_only();
+                }
+            }),
         );
     }
     if crate::git::placement_hold(s).is_some_and(|hold| hold.answered) {
@@ -930,33 +924,36 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
             let chosen_ref = reference.clone();
             let press_scope = scope.clone();
             let hover_scope = scope.clone();
-            list = list.child(model_picker::model_picker_row(
-                format!("thinking-option-{index}"),
-                name,
-                None,
-                selected,
-                is_highlighted,
-                false,
-                move |s: &mut State, tx| {
-                    if !s.current_scope(&press_scope) {
-                        return;
-                    }
-                    s.composer.thinking_picker = None;
-                    if thinking_can_open(s) {
-                        apply_thinking(s, chosen_ref.clone());
-                    }
-                    tx.focus("composer-thinking-selector", false);
-                },
-                move |s: &mut State, inside, tx| {
-                    if inside
-                        && s.current_scope(&hover_scope)
-                        && s.composer.thinking_picker.is_some()
-                    {
-                        s.composer.thinking_picker = Some(index);
-                        tx.live_only();
-                    }
-                },
-            ));
+            list = list.child(
+                model_picker::model_picker_row(
+                    format!("thinking-option-{index}"),
+                    name,
+                    None,
+                    selected,
+                    is_highlighted,
+                    false,
+                    move |s: &mut State, tx| {
+                        if !s.current_scope(&press_scope) {
+                            return;
+                        }
+                        s.composer.thinking_picker = None;
+                        if thinking_can_open(s) {
+                            apply_thinking(s, chosen_ref.clone());
+                        }
+                        tx.focus("composer-thinking-selector", false);
+                    },
+                    move |s: &mut State, inside, tx| {
+                        if inside
+                            && s.current_scope(&hover_scope)
+                            && s.composer.thinking_picker.is_some()
+                        {
+                            s.composer.thinking_picker = Some(index);
+                            tx.live_only();
+                        }
+                    },
+                )
+                .tab_index(-1),
+            );
         }
         let key_scope = scope.clone();
         let dismiss_scope = scope.clone();
@@ -966,9 +963,11 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
             move |s: &mut State, event, tx| {
                 s.current_scope(&key_scope) && thinking_selector_key(s, event, tx)
             },
-            move |s: &mut State, _tx| {
-                if s.current_scope(&dismiss_scope) {
+            move |s: &mut State, tx| {
+                if s.current_scope(&dismiss_scope) && s.composer.thinking_picker.is_some() {
                     s.composer.thinking_picker = None;
+                } else {
+                    tx.live_only();
                 }
             },
             list,

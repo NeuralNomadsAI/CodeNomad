@@ -453,17 +453,17 @@ impl Picker {
         let range = match token {
             Query::Command(range) | Query::Mention(range) => range,
         };
-        if self.token(edit).as_ref() != Some(token)
-            || edit.text.get(range.start + 1..range.end) != Some(query.as_str())
-        {
+        if edit.text.get(range.start + 1..range.end) != Some(query.as_str()) {
             return false;
         }
         let Some(item) = self.entries.get(index) else {
             return false;
         };
         match (token, item) {
-            (Query::Command(_), Item::Command(command)) => self.commands.choose(edit, command),
-            (Query::Mention(range), _) => {
+            (Query::Command(_), Item::Command(command)) if edit.text.starts_with('/') => {
+                self.commands.choose(edit, command)
+            }
+            (Query::Mention(range), _) if self.token(edit).as_ref() == Some(token) => {
                 let mode = if !self.attachments_supported {
                     mentions::Mode::Text
                 } else if path_only {

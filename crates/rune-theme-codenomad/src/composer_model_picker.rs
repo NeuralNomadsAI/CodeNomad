@@ -295,8 +295,19 @@ pub fn thinking_picker_popover<S: 'static>(
 
     let max_width = clamped_popover_width(320.0, viewport_width);
     let min_width = 200.0_f32.min(max_width);
+    let dismiss = std::rc::Rc::new(on_dismiss);
+    let blur_dismiss = dismiss.clone();
+    let scrim_dismiss = dismiss;
+    let anchor_key = anchor.to_owned();
     let surface = overlay_listbox("composer-thinking-menu", label)
         .on_key_preview(on_key_preview)
+        .on_focus_within_change(move |s: &mut S, within, tx| {
+            if !within && tx.focused() != Some(anchor_key.as_str()) {
+                blur_dismiss(s, tx);
+            } else {
+                tx.live_only();
+            }
+        })
         .min_w(min_width)
         .max_w(max_width)
         .on_press(|_: &mut S| {})
@@ -309,7 +320,7 @@ pub fn thinking_picker_popover<S: 'static>(
         Placement::TopStart,
         crate::tokens::POPOVER_ATTACHED_GAP,
         true,
-        on_dismiss,
+        move |s: &mut S, tx| scrim_dismiss(s, tx),
         layer,
     );
 }
