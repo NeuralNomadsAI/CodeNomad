@@ -11,7 +11,7 @@ use crate::{
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, field_kit,
+    Space, form_controls,
     layout::{self, Layout},
     section_header::{self, HeaderScale},
     shell::directory_browser as browser_theme,
@@ -131,40 +131,42 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
     let nav_toolbar = browser_theme::toolbar(toolbar_leading, Some(new_folder_btn));
 
     let create_panel = browser.create_open.then(|| {
-        let name_field = layout::hinted_field(
-            &browser.create_name,
-            t("directoryBrowser.createFolder.inputPlaceholder"),
+        let name_field = form_controls::build_text_input(
+            layout::hinted_field(
+                &browser.create_name,
+                t("directoryBrowser.createFolder.inputPlaceholder"),
+            )
+            .label(t("directoryBrowser.createFolder.inputLabel"))
+            .autofill(PATH_AUTOFILL)
+            .on_edit({
+                let scope = scope.clone();
+                move |s: &mut State| {
+                    if s.current_scope(&scope) && !s.shell.directory_browser.is_creating() {
+                        &mut s.shell.directory_browser.create_name
+                    } else {
+                        &mut s.rejected_edit
+                    }
+                }
+            })
+            .on_change(screen::action_tx(&scope, |s, _| {
+                s.shell.directory_browser.create_error = None;
+            }))
+            .on_submit({
+                let scope = scope.clone();
+                move |s: &mut State, tx| {
+                    if s.current_scope(&scope) {
+                        with_locale(render_locale, || submit_create_folder(s, tx));
+                    }
+                }
+            })
+            .on_key({
+                let scope = scope.clone();
+                move |s: &mut State, event, tx| {
+                    s.current_scope(&scope)
+                        && with_locale(render_locale, || handle_key(s, event, tx))
+                }
+            }),
         )
-        .label(t("directoryBrowser.createFolder.inputLabel"))
-        .autofill(PATH_AUTOFILL)
-        .on_edit({
-            let scope = scope.clone();
-            move |s: &mut State| {
-                if s.current_scope(&scope) && !s.shell.directory_browser.is_creating() {
-                    &mut s.shell.directory_browser.create_name
-                } else {
-                    &mut s.rejected_edit
-                }
-            }
-        })
-        .on_change(screen::action_tx(&scope, |s, _| {
-            s.shell.directory_browser.create_error = None;
-        }))
-        .on_submit({
-            let scope = scope.clone();
-            move |s: &mut State, tx| {
-                if s.current_scope(&scope) {
-                    with_locale(render_locale, || submit_create_folder(s, tx));
-                }
-            }
-        })
-        .on_key({
-            let scope = scope.clone();
-            move |s: &mut State, event, tx| {
-                s.current_scope(&scope) && with_locale(render_locale, || handle_key(s, event, tx))
-            }
-        })
-        .build(&field_kit(layout::dark()))
         .key(NEW_FOLDER_INPUT)
         .literal_direction();
 

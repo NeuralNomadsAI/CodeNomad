@@ -234,6 +234,11 @@ pub fn clipped_path(path: impl Into<String>) -> El {
         .help(help)
 }
 
+/// Inner content width of a panel padded horizontally by `Space::Md` on both sides.
+pub fn panel_inner_width(panel: f32) -> f32 {
+    panel - 2.0 * tokens(layout::dark()).space(Space::Md).px()
+}
+
 /// Full-width padded panel band separated by a 1px bottom border (`Space::Md` padding, `Space::Sm` gap).
 pub fn panel_band() -> El {
     let t = tokens(layout::dark());

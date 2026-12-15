@@ -28,7 +28,7 @@ fn note_engine_changed() {
 }
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, form_controls,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -606,29 +606,30 @@ impl VoiceConversation {
             .on_change(move |s: &mut S, _| {
                 access(s).conversation.draft_mut(provider).clear_key = false;
             });
-            let key_el = key_field
-                .build(&field_kit(layout::dark()))
-                .key("speech-conversation-api-key");
+            let key_el =
+                form_controls::build_text_input(key_field).key("speech-conversation-api-key");
 
-            let model_el = layout::literal_field(&draft.model)
-                .label(t("settings.voice.conversation.model"))
-                .disabled(edit_disabled)
-                .on_edit(move |s: &mut S| &mut access(s).conversation.draft_mut(provider).model)
-                .on_change(move |s: &mut S, _| {
-                    access(s).conversation.draft_mut(provider).model_edited = true;
-                })
-                .build(&field_kit(layout::dark()))
-                .key("speech-conversation-model");
+            let model_el = form_controls::build_text_input(
+                layout::literal_field(&draft.model)
+                    .label(t("settings.voice.conversation.model"))
+                    .disabled(edit_disabled)
+                    .on_edit(move |s: &mut S| &mut access(s).conversation.draft_mut(provider).model)
+                    .on_change(move |s: &mut S, _| {
+                        access(s).conversation.draft_mut(provider).model_edited = true;
+                    }),
+            )
+            .key("speech-conversation-model");
 
-            let voice_el = layout::literal_field(&draft.voice)
-                .label(t("settings.voice.conversation.voice"))
-                .disabled(edit_disabled)
-                .on_edit(move |s: &mut S| &mut access(s).conversation.draft_mut(provider).voice)
-                .on_change(move |s: &mut S, _| {
-                    access(s).conversation.draft_mut(provider).voice_edited = true;
-                })
-                .build(&field_kit(layout::dark()))
-                .key("speech-conversation-voice");
+            let voice_el = form_controls::build_text_input(
+                layout::literal_field(&draft.voice)
+                    .label(t("settings.voice.conversation.voice"))
+                    .disabled(edit_disabled)
+                    .on_edit(move |s: &mut S| &mut access(s).conversation.draft_mut(provider).voice)
+                    .on_change(move |s: &mut S, _| {
+                        access(s).conversation.draft_mut(provider).voice_edited = true;
+                    }),
+            )
+            .key("speech-conversation-voice");
 
             let mut fields = col()
                 .full_width()

@@ -358,8 +358,7 @@ fn confirmation_layer<S: 'static>(
     access: fn(&mut S) -> Option<&mut Panel>,
 ) -> El {
     let (_, message, confirm_label) = pending.install.prompt();
-    rune_theme_codenomad::document_reader::editor::confirmation(
-        layout::dark(),
+    layout::confirmation(
         &message,
         t("alertDialog.actions.cancel"),
         confirm_label,

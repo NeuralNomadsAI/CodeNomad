@@ -6,7 +6,7 @@ use codenomad_client::{
 };
 use rune::{El, Waker, col, edit::TextEdit, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, form_controls,
     layout::{self, Layout, literal_field},
     section_header::{self, HeaderScale},
     settings as chrome,
@@ -218,21 +218,22 @@ pub(super) fn view<S: 'static>(
             } else {
                 &empty
             };
-            let field = literal_field(code)
-                .label(t("remoteControl.approval.code"))
-                .disabled(!ready)
-                .on_edit(move |s: &mut S| {
-                    let draft = &mut edit(s).approval_draft;
-                    if draft.id != edit_id {
-                        *draft = Draft {
-                            id: edit_id.clone(),
-                            ..Default::default()
-                        };
-                    }
-                    &mut draft.code
-                })
-                .build(&field_kit(layout::dark()))
-                .key(&format!("device-approval-code-{id}"));
+            let field = form_controls::build_text_input(
+                literal_field(code)
+                    .label(t("remoteControl.approval.code"))
+                    .disabled(!ready)
+                    .on_edit(move |s: &mut S| {
+                        let draft = &mut edit(s).approval_draft;
+                        if draft.id != edit_id {
+                            *draft = Draft {
+                                id: edit_id.clone(),
+                                ..Default::default()
+                            };
+                        }
+                        &mut draft.code
+                    }),
+            )
+            .key(&format!("device-approval-code-{id}"));
             let control = |approve, label, disabled| {
                 let shared = shared.clone();
                 let id = id.clone();

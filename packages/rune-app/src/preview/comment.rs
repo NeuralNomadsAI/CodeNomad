@@ -2,7 +2,7 @@ use super::{ViewKind, active_session_id, bridge::Element, conflict_for_active, i
 use crate::{State as App, screen, strings::t};
 use rune::{El, Key, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, field_kit,
+    Space, form_controls,
     layout::{self, Layout},
     web_preview as theme,
 };
@@ -218,31 +218,32 @@ pub(crate) fn overlay(s: &App, layer: &mut Vec<El>) {
     let target_summary = theme::comment_target_summary(&primary, target.selector.as_deref());
     let scope = s.input_scope.clone();
     let edit_scope = scope.clone();
-    let input = layout::hinted_field(&s.preview.comment.draft, t("sessionPreview.comment.prompt"))
-        .label(t("sessionPreview.comment.label"))
-        .on_edit(move |s: &mut App| {
-            if s.current_scope(&edit_scope) && is_open(s) {
-                &mut s.preview.comment.draft
-            } else {
-                &mut s.rejected_edit
-            }
-        })
-        .on_key({
-            let confirm = screen::action_tx(&scope, confirm);
-            move |s: &mut App, event, tx| {
-                if event.key == Key::Enter
-                    && event.mods == Mods::default()
-                    && !tx.key_repeat()
-                    && !s.preview.comment.draft.is_composing()
-                {
-                    confirm(s, tx);
-                    return true;
+    let input = form_controls::build_text_input(
+        layout::hinted_field(&s.preview.comment.draft, t("sessionPreview.comment.prompt"))
+            .label(t("sessionPreview.comment.label"))
+            .on_edit(move |s: &mut App| {
+                if s.current_scope(&edit_scope) && is_open(s) {
+                    &mut s.preview.comment.draft
+                } else {
+                    &mut s.rejected_edit
                 }
-                false
-            }
-        })
-        .build(&field_kit(layout::dark()))
-        .key(INPUT);
+            })
+            .on_key({
+                let confirm = screen::action_tx(&scope, confirm);
+                move |s: &mut App, event, tx| {
+                    if event.key == Key::Enter
+                        && event.mods == Mods::default()
+                        && !tx.key_repeat()
+                        && !s.preview.comment.draft.is_composing()
+                    {
+                        confirm(s, tx);
+                        return true;
+                    }
+                    false
+                }
+            }),
+    )
+    .key(INPUT);
     let body = rune::col()
         .full_width()
         .pad(Space::Md)

@@ -248,6 +248,62 @@ pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
 pub fn mount_dialog(dialog: rune_kit::Dialog, layers: &mut Vec<El>) {
     dialog.build(&crate::kit(dark()), layers);
 }
+
+/// Centered confirmation modal resolved against the active appearance.
+pub fn confirmation<S: 'static>(
+    message: &str,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut rune::Tx) + 'static,
+) -> El {
+    crate::document_reader::editor::confirmation(dark(), message, cancel, confirm, decide)
+}
+
+/// Destructive centered confirmation modal resolved against the active appearance.
+pub fn confirmation_danger<S: 'static>(
+    message: &str,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut rune::Tx) + 'static,
+) -> El {
+    crate::document_reader::editor::confirmation_danger(dark(), message, cancel, confirm, decide)
+}
+
+/// Centered confirmation modal with extra rows resolved against the active appearance.
+pub fn confirmation_with<S: 'static>(
+    message: &str,
+    extra: Vec<El>,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut rune::Tx) + 'static,
+) -> El {
+    crate::document_reader::editor::confirmation_with(
+        dark(),
+        message,
+        extra,
+        cancel,
+        confirm,
+        decide,
+    )
+}
+
+/// Destructive centered confirmation modal with extra rows resolved against the active appearance.
+pub fn confirmation_with_danger<S: 'static>(
+    message: &str,
+    extra: Vec<El>,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut rune::Tx) + 'static,
+) -> El {
+    crate::document_reader::editor::confirmation_with_danger(
+        dark(),
+        message,
+        extra,
+        cancel,
+        confirm,
+        decide,
+    )
+}
 pub use crate::select::Combobox;
 pub use rune_kit::{ComboboxOption, ComboboxState};
 

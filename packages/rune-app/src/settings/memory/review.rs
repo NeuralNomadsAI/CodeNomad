@@ -524,8 +524,7 @@ impl Review {
         } else {
             "settings.memory.project"
         });
-        Some(rune_theme_codenomad::document_reader::editor::confirmation(
-            layout::dark(),
+        Some(layout::confirmation(
             &t("settings.memory.tidyConfirm").replace("{scope}", scope),
             t("settings.memory.cancel"),
             t("settings.memory.tidy"),

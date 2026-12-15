@@ -15,9 +15,7 @@ use crate::{
 };
 use codenomad_client::missions::{CalendarLaunch, CalendarView};
 use rune::{El, Tx};
-use rune_theme_codenomad::{
-    document_reader::editor as modal, git_panel as theme, layout, missions as mtheme,
-};
+use rune_theme_codenomad::{feedback, layout, missions as mtheme};
 
 fn criteria_text(calendar: &CalendarView, loc: &str) -> String {
     match &calendar.launch {
@@ -45,12 +43,11 @@ fn append_live_controls<S: 'static>(
         .as_ref()
         .is_some_and(|ed| ed.calendar_id == calendar.id);
     if busy {
-        detail = detail.child(theme::note(
-            t("missions.control.mutation.pending"),
-            "status",
-        ));
-    } else if let Some(feedback) = ui.calendars.feedback {
-        detail = detail.child(theme::note(t(feedback), "alert").key("mission-calendar-feedback"));
+        detail = detail.child(feedback::status_note(t(
+            "missions.control.mutation.pending",
+        )));
+    } else if let Some(message) = ui.calendars.feedback {
+        detail = detail.child(feedback::error_note(t(message)).key("mission-calendar-feedback"));
     }
 
     if editing && let Some(editor) = ui.calendars.editor.as_ref() {
@@ -125,10 +122,9 @@ pub(crate) fn inline_detail<S: 'static>(
         );
 
     if is_retained_policy(calendar) {
-        detail = detail.child(theme::note(
-            t("missions.scheduling.retained.title"),
-            "status",
-        ));
+        detail = detail.child(feedback::status_note(t(
+            "missions.scheduling.retained.title",
+        )));
     }
 
     detail = append_live_controls(detail, ui, calendar, owner, layers);
@@ -150,8 +146,7 @@ pub(crate) fn delete_confirmation<S: 'static>(
     on_confirm: fn(&mut S, bool, &mut Tx),
 ) -> Option<El> {
     let _ = panel.calendars.pending_delete()?;
-    Some(modal::confirmation_danger(
-        layout::dark(),
+    Some(layout::confirmation_danger(
         t("missions.scheduling.stopConfirm"),
         t("missions.control.cancel"),
         t("missions.scheduling.stop"),

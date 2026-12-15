@@ -49,7 +49,7 @@ pub static UNDO_2: rune::Icon = rune::Icon {
 };
 
 pub fn selector_width(panel: f32) -> f32 {
-    panel - 2.0 * tokens(dark()).space(Space::Md).px()
+    crate::primitives::panel_inner_width(panel)
 }
 
 pub fn panel() -> El {

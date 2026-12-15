@@ -104,7 +104,7 @@ pub fn filter_select<S: 'static>(
 /// Computes `(trigger_width, menu_width)` for two side-by-side filter selects (Sort + Worktree).
 pub fn filter_select_pair_widths(panel_width: f32) -> (f32, f32) {
     let t = tokens(layout::dark());
-    let total = crate::git_panel::selector_width(panel_width).max(160.0);
+    let total = crate::primitives::panel_inner_width(panel_width).max(160.0);
     let gap = t.space(Space::Xs).px();
     let half = ((total - gap) * 0.5).floor().max(76.0);
     (half, total.min(half.max(160.0)))
@@ -135,7 +135,7 @@ pub fn archive_filter_select<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    let selector_w = crate::git_panel::selector_width(panel_width).max(160.0);
+    let selector_w = crate::primitives::panel_inner_width(panel_width).max(160.0);
     filter_select(
         "session-archive-filter",
         labels,
