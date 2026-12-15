@@ -196,24 +196,26 @@ impl Mutation {
     }
 }
 
+pub(super) struct CompletedMutation {
+    pub(super) epoch: u64,
+    pub(super) tree: Worktree,
+    pub(super) source: Backend,
+    pub(super) action: Mutation,
+    pub(super) outcome: Result<()>,
+}
+
 enum Event {
     Read {
         lane: Lane,
         token: Sender<()>,
         outcome: Result<Value>,
     },
-    Mutation {
-        epoch: u64,
-        tree: Worktree,
-        source: Backend,
-        action: Mutation,
-        outcome: Result<()>,
-    },
+    Mutation(Box<CompletedMutation>),
 }
 
 pub(super) enum Completed {
     Read(Lane, Result<Value>),
-    Mutation(u64, Worktree, Backend, Mutation, Result<()>),
+    Mutation(Box<CompletedMutation>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -371,17 +373,14 @@ impl Requests {
         let (backend, out, wake) = (self.backend.clone(), self.out.clone(), self.wake.clone());
         platform::spawn(async move {
             let outcome = action.send(&tree, &backend).await;
-            if out
-                .send(Event::Mutation {
-                    epoch,
-                    tree,
-                    source: backend,
-                    action,
-                    outcome,
-                })
-                .await
-                .is_ok()
-            {
+            let completed = Box::new(CompletedMutation {
+                epoch,
+                tree,
+                source: backend,
+                action,
+                outcome,
+            });
+            if out.send(Event::Mutation(completed)).await.is_ok() {
                 wake();
             }
         });
@@ -405,15 +404,9 @@ impl Requests {
                         return Some(Completed::Read(lane, outcome));
                     }
                 }
-                Event::Mutation {
-                    epoch,
-                    tree,
-                    source,
-                    action,
-                    outcome,
-                } => {
+                Event::Mutation(completed) => {
                     self.mutation = None;
-                    return Some(Completed::Mutation(epoch, tree, source, action, outcome));
+                    return Some(Completed::Mutation(completed));
                 }
             }
         }

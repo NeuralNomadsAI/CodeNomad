@@ -137,7 +137,7 @@ pub(crate) async fn read_detail(response: Response, session: &str, id: &str) -> 
     let row = DetailEnvelope { session }.deserialize(&mut de)?;
     de.end()?;
     match row {
-        RowOutcome::Entry(row) if row.id == id => Ok(row),
+        RowOutcome::Entry(row) if row.id == id => Ok(*row),
         _ => Err("unexpected permission detail".into()),
     }
 }
@@ -359,7 +359,7 @@ impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
                         diff_budget = diff_budget.saturating_sub(text.len());
                     }
                     seen.insert(permission.id.clone(), out.len());
-                    out.push(permission);
+                    out.push(*permission);
                 }
             }
         }
@@ -373,7 +373,7 @@ impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
 enum RowOutcome {
     Skip,
     IdOnly(String),
-    Entry(Permission),
+    Entry(Box<Permission>),
 }
 
 struct DetailEnvelope<'a> {
@@ -612,7 +612,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             }
             (diff, _) => diff,
         };
-        Ok(RowOutcome::Entry(Permission {
+        Ok(RowOutcome::Entry(Box::new(Permission {
             id,
             session_id,
             action,
@@ -622,7 +622,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             can_save,
             tool: explicit_tool.or(fallback_tool),
             diff,
-        }))
+        })))
     }
 }
 

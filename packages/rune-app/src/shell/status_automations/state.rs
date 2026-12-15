@@ -453,7 +453,7 @@ impl AutomationsPanel {
                         if let Some(fresh) = updated
                             && let Some(slot) = self.items.iter_mut().find(|item| item.id == id)
                         {
-                            *slot = fresh;
+                            *slot = *fresh;
                         }
                     }
                     Action::Pause | Action::Resume => {
@@ -464,7 +464,7 @@ impl AutomationsPanel {
                         };
                         if let Some(slot) = self.items.iter_mut().find(|item| item.id == id) {
                             if let Some(fresh) = updated {
-                                *slot = fresh;
+                                *slot = *fresh;
                             } else {
                                 slot.status = next_status;
                                 if next_status == AutomationStatus::Paused {
