@@ -525,6 +525,28 @@ impl<S: 'static> IconButton<S> {
         self.build_inner(dark, false)
     }
 
+    /// Opaque footer actions keep their ink and use an inset focus ring.
+    pub(crate) fn build_filled(
+        self,
+        fill: Color,
+        hover: Color,
+        ink: Color,
+        ring: (f32, Color),
+    ) -> El {
+        let disabled = self.disabled;
+        let button = self
+            .fixed_ink(ink)
+            .build()
+            .fill(fill)
+            .focus_ring(ring.0, -ring.0, ring.1)
+            .motion(rune::Spring::NONE);
+        if disabled {
+            button
+        } else {
+            button.hover(hover).press(Color::TRANSPARENT)
+        }
+    }
+
     /// Validate the active message or file at press time, including on the web.
     pub(crate) fn build_copy(self, dark: bool, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
         self.on_press_tx(press).build_inner(dark, true)

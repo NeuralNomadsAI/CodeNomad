@@ -4,7 +4,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, row, text};
+use rune::{El, text};
 
 pub fn clear_choice_button<S: 'static>(
     key: &str,
@@ -26,40 +26,35 @@ pub fn clear_choice_button<S: 'static>(
     } else {
         t.color("text-primary")
     };
-    let mut button = row()
-        .key(key.to_string())
-        .role("button")
-        .label(accessible_label)
-        .focusable(!disabled)
+    let skin = rune_kit::ButtonSkin::for_variant(
+        &crate::kit(layout::dark()),
+        rune_kit::ButtonVariant::Ghost,
+    )
+    .fill(fill)
+    .hover(hover)
+    .pressed(hover)
+    .ink(label_color)
+    .disabled_opacity(1.0);
+    let label = text(text_label)
+        .key("label")
+        .text_role(TextRole::Button)
+        .color(label_color)
+        .wrap_anywhere();
+    crate::button::Button::secondary(accessible_label)
+        .key(key)
+        .skin(skin)
+        .label_with(move |_, _| label)
         .disabled(disabled)
+        .on_press_tx(press)
+        .build()
         .focus_return(FORM_FOCUS_ANCHOR)
         .self_start()
+        .h_fit()
         .min_h(t.metric("button", "minHeight").px())
-        .px(t.space(Space::Md).px())
         .py(t.space(Space::Xs).px())
-        .center()
-        .radius(0.0)
-        .fill(fill)
         .border(1.0, border)
         .focus_ring(2.0, -4.0, t.color("focus-ring-color"))
         .focus_ring_radius(0.0)
-        .child(
-            text(text_label)
-                .key("label")
-                .text_role(TextRole::Button)
-                .color(label_color)
-                .wrap_anywhere()
-                .a11y_hidden(),
-        );
-    if !disabled {
-        let action = std::rc::Rc::new(press);
-        let click = action.clone();
-        button = button
-            .hover(hover)
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
-            .on_key(crate::primitives::enter_or_space_action(action));
-    }
-    button
 }
 
 pub fn actions_row(actions: impl IntoIterator<Item = El>) -> El {

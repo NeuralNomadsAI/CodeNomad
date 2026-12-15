@@ -820,37 +820,21 @@ pub fn stop_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let h = bar_height();
-    let action: Action<S> = Rc::new(press);
-    let click = action.clone();
-    let mut button = el()
+    IconButton::action(&icons::STOP_SQUARE, label)
         .key("composer-stop")
-        .role("button")
-        .label(label)
-        .description_static(description)
+        .description(description)
         .help(help)
         .disabled(disabled)
-        .focusable(!disabled)
-        .w(h)
-        .h(h)
-        .center()
-        .fill(t.color("button-danger-bg"))
-        .motion(rune::Spring::NONE)
-        .child(
-            rune::icon(&icons::STOP_SQUARE, 14.0)
-                .color(t.color("button-danger-text"))
-                .a11y_hidden(),
-        );
-    if disabled {
-        button = button.opacity(STOP_DISABLED_OPACITY);
-    } else {
-        button = button
-            .hover(t.color("button-danger-hover-bg"))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
-            .on_key(icon_action_key(action));
-    }
-    button.focus_ring(1.0, -1.0, kit.c.border_focus)
+        .disabled_opacity(STOP_DISABLED_OPACITY)
+        .size(bar_height())
+        .icon_size(14.0)
+        .on_press_tx(press)
+        .build_filled(
+            t.color("button-danger-bg"),
+            t.color("button-danger-hover-bg"),
+            t.color("button-danger-text"),
+            (1.0, crate::kit(dark).c.border_focus),
+        )
 }
 
 /// Square Send icon button (`▶` in `--accent-primary`, or `>_` in `--status-success` for shell mode).
@@ -864,7 +848,6 @@ pub fn send_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let h = bar_height();
     let (fill, hover_fill, icon, icon_size, ink) = if shell_mode {
         let (fill, ink) = layout::shell_send_colors(t);
         (fill, fill, &icons::SHELL_PROMPT, 15.0, ink)
@@ -877,36 +860,23 @@ pub fn send_button<S: 'static>(
             t.color("text-on-accent"),
         )
     };
-    let action: Action<S> = Rc::new(press);
-    let click = action.clone();
-    let mut button = el()
+    let mut button = IconButton::action(icon, label)
         .key("send")
-        .role("button")
-        .label(label)
         .help(help)
         .disabled(disabled)
-        .focusable(!disabled)
-        .w(h)
-        .h(h)
-        .center()
-        .fill(fill)
-        .motion(rune::Spring::NONE)
-        .child(rune::icon(icon, icon_size).color(ink).a11y_hidden());
+        .size(bar_height())
+        .icon_size(icon_size)
+        .on_press_tx(press);
     if let Some(description) = description {
-        button = button.description_static(description);
+        button = button.description(description);
     }
     if disabled {
         let submit_disabled =
             rune_kit::ButtonSkin::for_variant(&crate::kit(dark), rune_kit::ButtonVariant::Submit)
                 .disabled_opacity;
-        button = button.opacity(submit_disabled);
-    } else {
-        button = button
-            .hover(hover_fill)
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
-            .on_key(icon_action_key(action));
+        button = button.disabled_opacity(submit_disabled);
     }
-    button.focus_ring(2.0, -2.0, ink)
+    button.build_filled(fill, hover_fill, ink, (2.0, ink))
 }
 
 /// Flat inline worktree trigger matching the composer footer strip (`CO3`/`CO4`).
