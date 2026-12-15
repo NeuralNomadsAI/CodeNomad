@@ -45,32 +45,3 @@ pub(super) async fn read(
     }
     Ok((opened, page))
 }
-
-/// The unpaged HTTP list requires a complete, single-revision inventory.
-pub(super) async fn all(app: &App, wid: &str, view: &str) -> Result<(OpenedWorkspace, Vec<Value>), Error> {
-    let (opened, mut current) = page(app, wid, view, 0).await?;
-    // Retry only the read, never the mutation whose response we are building.
-    let mut restarted = false;
-    let mut offset = current.missions.len();
-    while current.missions.len() < current.total {
-        let (_, next) = page(app, wid, view, offset).await?;
-        opened.verify_fence(app, wid)?;
-        if !next.missions.iter().all(|d| opened.owns_doc(d)) {
-            return Err(error(Status::CONFLICT, "Mission ownership changed"));
-        }
-        if offset == 0 {
-            current = next;
-        } else if next.order != current.order || next.total != current.total {
-            if restarted {
-                return Err(error(Status::CONFLICT, "Mission inventory changed"));
-            }
-            restarted = true;
-            offset = 0;
-            continue;
-        } else {
-            current.missions.extend(next.missions);
-        }
-        offset = current.missions.len();
-    }
-    Ok((opened, current.missions))
-}
