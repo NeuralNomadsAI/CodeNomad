@@ -105,7 +105,7 @@ pub(super) fn profile_matches(app: &crate::App, id: &str, original: Option<&Dest
     }
 }
 
-fn listed_profile(app: &crate::App, id: &str) -> Option<bool> {
+pub(super) fn listed_profile(app: &crate::App, id: &str) -> Option<bool> {
     let ui = app.settings.private_state_owner("ui").ok()?;
     Some(match ui.get("remoteServers") {
         Some(profiles) => profiles.as_array()?.iter().any(|row| row["id"] == id),

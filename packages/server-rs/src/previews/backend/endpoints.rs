@@ -21,7 +21,7 @@ use super::{
         read_credential_file, saved_origin,
     },
     deny, enabled, guard, id_ok,
-    pairing::{StagedProfile, commit_pairing_profile, profile_matches, redeem_pairing},
+    pairing::{StagedProfile, commit_pairing_profile, listed_profile, profile_matches, redeem_pairing},
     proof, refused, ssh,
     upstream::{
         attest_before_credentials, auth_status, login, pairing_destination, remote_metadata, server_id,
