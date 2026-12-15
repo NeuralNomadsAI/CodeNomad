@@ -23,6 +23,7 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     settings as chrome,
 };
 use service::{ConfirmKind, Feedback, ParsedStatus, ServiceAction, SetupExtras};
@@ -927,7 +928,7 @@ pub(super) fn view<S: 'static>(
                 .inset_surface()
                 .pad(Space::Sm)
                 .separate(Space::Sm)
-                .child(text(&title).text_role(TextRole::Button).role("heading"))
+                .child(section_header::heading(&title, HeaderScale::Service))
                 .child(text(&desc).text_role(TextRole::Small).wrap())
                 .child(rune_theme_codenomad::button::confirm_footer(
                     chrome::secondary_action(

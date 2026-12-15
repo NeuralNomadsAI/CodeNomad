@@ -702,9 +702,14 @@ pub fn toggle<S: 'static>(
 }
 
 pub fn panel_title(title: &str) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
     text(title)
-        .font(t.text(TextRole::Small))
+        .font(crate::section_header::heading_style(
+            crate::section_header::HeaderScale::Panel,
+            false,
+            dark,
+        ))
         .color(t.color("text-muted"))
         .truncate()
         .min_w(0.0)

@@ -4,6 +4,7 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -107,11 +108,10 @@ pub(super) fn view<S: 'static>(
     col()
         .full_width()
         .separate(Space::Sm)
-        .child(
-            text(t("remoteControl.pairing.title"))
-                .text_role(TextRole::Title)
-                .role("heading"),
-        )
+        .child(section_header::heading(
+            t("remoteControl.pairing.title"),
+            HeaderScale::Title,
+        ))
         .child(
             text(t("remoteControl.pairing.description"))
                 .text_role(TextRole::Small)

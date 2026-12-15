@@ -24,6 +24,7 @@ use rune_theme_codenomad::{
     button::{Button, ControlSize},
     git_panel, icons,
     layout::Layout,
+    section_header::{self, HeaderScale},
     shell,
     status_panel::{self, PluginStateTone},
 };
@@ -588,7 +589,10 @@ fn integration_state_line(
         let mut choices = col()
             .full_width()
             .separate(Space::Xs)
-            .child(rune::text(t("integrations.attachChoose")).role("heading"));
+            .child(section_header::heading(
+                t("integrations.attachChoose"),
+                HeaderScale::Title,
+            ));
         for item in offers.iter().map(Some).chain([None]) {
             let label = item
                 .map(offer_document)

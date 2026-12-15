@@ -16,7 +16,8 @@ use rune_theme_codenomad::{
     Space, TextRole, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
-    markdown, shell,
+    markdown,
+    section_header::{self, HeaderScale},
 };
 
 #[derive(Default)]
@@ -231,7 +232,10 @@ pub(super) fn view<S: 'static>(
         .separate(Space::Xs)
         .role("region")
         .label(t("missionsPanel.pages.fields"))
-        .child(shell::panel_title(t("missionsPanel.pages.fields")).role("heading"))
+        .child(section_header::heading(
+            t("missionsPanel.pages.fields"),
+            HeaderScale::Panel,
+        ))
         .child(toggles);
     if let Some(part) = fields.part {
         if let Some(page) = &fields.shown {

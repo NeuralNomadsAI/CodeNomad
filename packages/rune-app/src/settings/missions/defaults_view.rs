@@ -9,8 +9,9 @@ use codenomad_client::settings::missions::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, info_trigger,
+    Space, info_trigger,
     layout::{self, Layout},
+    section_header::{HeaderScale, SectionHeader},
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -48,13 +49,9 @@ impl Missions {
                         .workspace_upstream_healthy(t.location().0)
             });
 
-        let header = layout::action_row()
-            .child(
-                text(t("missions.defaults.title"))
-                    .text_role(TextRole::Title)
-                    .role("heading"),
-            )
-            .child(
+        let header = SectionHeader::new(t("missions.defaults.title"))
+            .scale(HeaderScale::Title)
+            .inline_after_title(
                 info_trigger::tip(
                     t("missions.defaults.title"),
                     t("missions.defaults.hint"),
@@ -62,7 +59,8 @@ impl Missions {
                     move |s: &mut S| toggle_info(s, InfoTip::Defaults),
                 )
                 .key("mission-defaults-info"),
-            );
+            )
+            .build();
         let mut defaults_card = col().full_width().separate(Space::Sm).child(header);
 
         let shared_reload = shared.clone();

@@ -17,6 +17,7 @@ use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue, info_trigger,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -914,7 +915,7 @@ impl Speech {
         access: fn(&mut S) -> &mut Self,
     ) -> El {
         if let Some(title) = spec.section_title {
-            body = body.child(text(title).text_role(TextRole::Title).role("heading"));
+            body = body.child(section_header::heading(title, HeaderScale::Title));
         }
         let key_typed = !js_trim(&spec.api_key_edit.text).is_empty();
         let show_saved = spec.has_api_key && !spec.clear_key;

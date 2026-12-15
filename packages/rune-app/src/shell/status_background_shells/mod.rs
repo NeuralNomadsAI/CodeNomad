@@ -16,6 +16,7 @@ use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, git_panel,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     shell_output::{self, ShellRowState},
 };
 
@@ -615,12 +616,7 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
                     .cancel_remove_confirm(tx);
             }
         })
-        .child(
-            text(title)
-                .text_role(TextRole::Button)
-                .role("heading")
-                .wrap(),
-        )
+        .child(section_header::heading(title, HeaderScale::Service))
         .child(text(&message).text_role(TextRole::Small).wrap_anywhere())
         .child(rune_theme_codenomad::button::confirm_footer(
             layout::button_tx(

@@ -11,6 +11,7 @@ use rune_theme_codenomad::{
     Space, TextRole, catalogue,
     layout::{self, Layout},
     search_field::{FieldSize, SearchField},
+    section_header::{self, HeaderScale},
     settings as chrome, status_panel,
     toggle_sweep::{Sweep, Timing},
 };
@@ -743,7 +744,7 @@ pub(super) fn popover_view(
                                     tx.instant();
                                 }
                             })
-                            .child(text(title).text_role(TextRole::Button).role("heading"))
+                            .child(section_header::heading(title, HeaderScale::Service))
                             .child(text(message).text_role(TextRole::Small).wrap())
                             .child(rune_theme_codenomad::button::confirm_footer(
                                 chrome::secondary_action_tx(

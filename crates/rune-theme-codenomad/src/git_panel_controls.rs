@@ -577,7 +577,7 @@ pub fn session_worktree_bar<S: 'static>(
             .max_w(max_width)
             .border_layout()
             .child(create_row)
-            .child(el().w_full().h(1.0).fill(t.color("border-divider")))
+            .child(crate::primitives::horizontal_divider())
             .child(list.hover_scrollbar());
         overlays.push(anchor_overlay(
             surface,

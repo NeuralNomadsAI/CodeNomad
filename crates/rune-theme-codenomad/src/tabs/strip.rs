@@ -340,11 +340,10 @@ pub(super) fn strip_inner<S: 'static>(
             .items_center()
             .gap(t.space(crate::Space::Sm).px())
             .child(
-                rune::el()
+                crate::primitives::vertical_divider_with("border-base")
                     .key("project-tabs-actions-divider")
                     .w(t.metric("tabActive", "borderTopWidth").px())
                     .h(divider_height)
-                    .fill(t.color("border-base"))
                     .a11y_hidden(),
             )
             .child(

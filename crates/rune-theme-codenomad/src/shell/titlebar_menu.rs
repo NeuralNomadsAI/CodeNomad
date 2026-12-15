@@ -183,14 +183,7 @@ pub fn titlebar_menu_popover<S: 'static>(
     for (idx, entry) in entries.into_iter().enumerate() {
         match entry {
             TitlebarMenuEntry::Separator => {
-                rows.push(
-                    el().key(format!("titlebar-sep-{idx}"))
-                        .w_full()
-                        .h(1.0)
-                        .my(t.space(Space::Xxs).px())
-                        .fill(t.color("border-divider"))
-                        .a11y_hidden(),
-                );
+                rows.push(menu_separator(format!("titlebar-sep-{idx}")));
             }
             TitlebarMenuEntry::Item {
                 id,
@@ -360,14 +353,7 @@ pub fn titlebar_menu_popover<S: 'static>(
                     |_: &mut S, _, _| {},
                 ));
             } else if matches!(entry, TitlebarMenuEntry::Separator) {
-                sub_rows.push(
-                    el().key(format!("titlebar-sub-sep-{idx}"))
-                        .w_full()
-                        .h(1.0)
-                        .my(t.space(Space::Xxs).px())
-                        .fill(t.color("border-divider"))
-                        .a11y_hidden(),
-                );
+                sub_rows.push(menu_separator(format!("titlebar-sub-sep-{idx}")));
             }
         }
         let sub_surface = Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
@@ -404,6 +390,14 @@ pub fn titlebar_menu_popover<S: 'static>(
             crate::tokens::POPOVER_ATTACHED_GAP,
         ));
     }
+}
+
+fn menu_separator(key: String) -> El {
+    let t = tokens(layout::dark());
+    crate::primitives::horizontal_divider()
+        .key(key)
+        .my(t.space(Space::Xxs).px())
+        .a11y_hidden()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -459,11 +453,11 @@ fn build_item_row<S: 'static>(
                 .truncate()
                 .a11y_hidden(),
         );
-    if let Some(hint) = shortcut {
+    if let Some(hint) = shortcut.filter(|s| !s.trim().is_empty()) {
+        entry = entry.shortcut(&hint);
         item = item.child(
-            text(hint)
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted"))
+            crate::primitives::keybind_hint(&hint)
+                .key("shortcut")
                 .ml(t.space(Space::Md).px())
                 .a11y_hidden(),
         );
@@ -702,5 +696,93 @@ mod tests {
                 "{label} must show visible keyboard focus highlight on first submenu item"
             );
         }
+    }
+
+    #[test]
+    fn titlebar_menu_adopts_kit_divider_and_keybind_shortcut_semantics() {
+        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+                return Some(node);
+            }
+            node.get("children")
+                .and_then(serde_json::Value::as_array)?
+                .iter()
+                .find_map(|child| find_a11y(child, key))
+        }
+
+        let mut rt = Runtime::new(
+            MenuApp::default(),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    let entries = vec![
+                        TitlebarMenuEntry::Item {
+                            id: "item-cmd",
+                            label: "Command Palette".into(),
+                            enabled: true,
+                            checked: None,
+                            shortcut: Some("Ctrl+Shift+P".into()),
+                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
+                        },
+                        TitlebarMenuEntry::Separator,
+                        TitlebarMenuEntry::Item {
+                            id: "item-quit",
+                            label: "Quit".into(),
+                            enabled: true,
+                            checked: None,
+                            shortcut: None,
+                            on_select: Rc::new(|s: &mut MenuApp, _| s.selected += 1),
+                        },
+                    ];
+                    titlebar_menu_popover(
+                        "menu-anchor",
+                        "menu-anchor",
+                        "File",
+                        entries,
+                        |_: &mut MenuApp, _| {},
+                        |_: &mut MenuApp, _, _| {},
+                        &mut layers,
+                    );
+                    let mut root = col().w(400.0).h(300.0).child(anchor_trigger(
+                        trigger_key("menu-anchor"),
+                        Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
+                    ));
+                    for layer in layers {
+                        root = root.child(layer);
+                    }
+                    root
+                })
+            },
+            (400.0, 300.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        let sep = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("titlebar-sep-1"))
+            .expect("menu separator present");
+        assert_eq!(sep.role, "separator");
+
+        let shortcut = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("shortcut"))
+            .expect("keybind shortcut child present");
+        assert_eq!(shortcut.role, "group");
+        assert_eq!(shortcut.label.as_deref(), Some("Ctrl+Shift+P"));
+
+        let a11y = rt.accessibility_json();
+        assert!(
+            find_a11y(&a11y, "titlebar-sep-1").is_none(),
+            "decorative menu separator must stay hidden from AT"
+        );
+        let item_node = find_a11y(&a11y, "item-cmd").expect("menu item in AT tree");
+        assert_eq!(
+            item_node
+                .get("shortcut")
+                .and_then(serde_json::Value::as_str),
+            Some("Ctrl+Shift+P")
+        );
     }
 }

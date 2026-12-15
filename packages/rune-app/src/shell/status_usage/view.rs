@@ -6,7 +6,9 @@ use crate::{
 use codenomad_client::provider_usage::{Consumption, Usage, Window};
 use rune::El;
 use rune_theme_codenomad::{
-    git_panel, info_trigger, provider_usage as chrome, settings as theme_settings, shell,
+    git_panel, info_trigger, provider_usage as chrome,
+    section_header::{self, HeaderScale},
+    settings as theme_settings, shell,
     usage::numbers,
 };
 
@@ -173,7 +175,10 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
                 ));
             }
         }
-        rows.push(shell::panel_title(t("providerUsage.console.models")).role("heading"));
+        rows.push(section_header::heading(
+            t("providerUsage.console.models"),
+            HeaderScale::Panel,
+        ));
         if console.models.is_empty() {
             rows.push(
                 theme_settings::stats::caption(t("providerUsage.console.noRequests"))
@@ -187,7 +192,10 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
             rows.push(chrome::reading(&label, count, None, None).help(tip));
         }
         if console.budgets.status == "unavailable" || !console.budgets.items.is_empty() {
-            rows.push(shell::panel_title(t("providerUsage.console.budgets")).role("heading"));
+            rows.push(section_header::heading(
+                t("providerUsage.console.budgets"),
+                HeaderScale::Panel,
+            ));
             if console.budgets.status != "available" {
                 rows.push(
                     theme_settings::stats::caption(t("providerUsage.console.budgetsUnavailable"))

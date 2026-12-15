@@ -10,6 +10,7 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, info_trigger,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     settings as chrome,
 };
 
@@ -113,11 +114,13 @@ pub(in crate::settings) fn view<S: 'static>(
             ));
         }
 
-        let catalog_col = col().full_width().separate(Space::Sm).child(
-            text(t("integrations.catalog.title"))
-                .text_role(TextRole::Title)
-                .role("heading"),
-        );
+        let catalog_col = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(section_header::heading(
+                t("integrations.catalog.title"),
+                HeaderScale::Title,
+            ));
         body = body.child(chrome::card(catalog_col.child(catalog_body(
             CatalogView {
                 snapshot: Some(snapshot),
@@ -278,7 +281,10 @@ fn recognized_card<S: 'static>(
         let mut choices = col()
             .full_width()
             .separate(Space::Xs)
-            .child(text(t("integrations.attachChoose")).role("heading"));
+            .child(section_header::heading(
+                t("integrations.attachChoose"),
+                HeaderScale::Title,
+            ));
         for offer in &chooser.offers {
             let offer_id = offer.offer_id.clone();
             let doc = offer_document(offer);

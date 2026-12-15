@@ -163,21 +163,17 @@ fn xs_regular() -> TextStyle {
     .lh(t.metric("secondary", "lineHeight").px())
 }
 
-fn horizontal_rule(color_token: &str) -> El {
-    let t = tokens(layout::dark());
-    el().w_full().h(1.0).fill(t.color(color_token))
-}
-
 pub fn context_divider() -> El {
-    let t = tokens(layout::dark());
-    el().w(1.0).h(bar_height()).fill(t.color("border-divider"))
+    crate::primitives::vertical_divider().h(bar_height())
 }
 
 /// Full-width composer container with a 1 px top border and `--surface-field` background.
 pub fn container(label: &str) -> El {
     container_with_top(
         label,
-        horizontal_rule("border-base").key("composer-top-rule"),
+        crate::primitives::horizontal_divider_with("border-base")
+            .key("composer-top-rule")
+            .a11y_hidden(),
     )
 }
 
@@ -287,7 +283,7 @@ pub fn attachments_section(bar: El) -> El {
         .key("composer-attachments-section")
         .w_full()
         .child(bar)
-        .child(horizontal_rule("border-divider"))
+        .child(crate::primitives::horizontal_divider())
 }
 
 /// Bordered writing-area wrapper around the prompt editor matching Solid's compact ~104 px
@@ -493,7 +489,7 @@ pub fn footer_bar(context: El, trailing: El) -> El {
     let mut footer = col()
         .key("composer-footer-section")
         .w_full()
-        .child(horizontal_rule("border-divider"))
+        .child(crate::primitives::horizontal_divider())
         .child(
             row()
                 .key("composer-footer")

@@ -5,10 +5,11 @@ use codenomad_client::plugins::{
     ConfigScope, RemovalTarget, RuntimeSource, RuntimeState, Scope, Snapshot, SystemAttentionEntry,
     SystemAttentionKind,
 };
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit, info_trigger,
+    Space, field_kit, info_trigger,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     settings, shell,
 };
 
@@ -29,11 +30,10 @@ pub(super) fn system_attention_block(
         .separate(Space::Xs)
         .role("status")
         .label(t("instanceServiceStatus.plugins.system.attention"))
-        .child(
-            text(t("instanceServiceStatus.plugins.system.attention"))
-                .text_role(TextRole::Button)
-                .role("heading"),
-        );
+        .child(section_header::heading(
+            t("instanceServiceStatus.plugins.system.attention"),
+            HeaderScale::Service,
+        ));
     for entry in entries {
         box_el = box_el.child(system_attention_row(s, panel, &entry, locked));
     }

@@ -9,10 +9,11 @@ use crate::{
     State, screen,
     strings::{locale, t, with_locale},
 };
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit, kit,
+    Space, field_kit, kit,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     shell::directory_browser as browser_theme,
     window_frame::clamped_modal_width,
 };
@@ -175,11 +176,10 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
             .separate(Space::Sm)
             .role("region")
             .label(t("directoryBrowser.createFolder.title"))
-            .child(
-                text(t("directoryBrowser.createFolder.title"))
-                    .text_role(TextRole::Button)
-                    .role("heading"),
-            )
+            .child(section_header::heading(
+                t("directoryBrowser.createFolder.title"),
+                HeaderScale::Service,
+            ))
             .child(name_field);
         if let Some(err) = &browser.create_error {
             panel = panel.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));

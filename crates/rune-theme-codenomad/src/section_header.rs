@@ -17,10 +17,14 @@ pub enum HeaderScale {
     Card,
     /// Compact panel card heading (`font-size-sm` semibold — Missions briefing, verdict, playbook).
     Compact,
+    /// Inline section or dialog card title (`TextRole::Title`, `text-primary`).
+    Title,
     /// Right-panel service sub-section heading (`TextRole::Button`).
     Service,
     /// Quiet section label (`TextRole::Label`, `text-secondary` — tool/task sections).
     Label,
+    /// Truncated muted panel sub-section heading (`TextRole::Small`, `text-muted`).
+    Panel,
     /// Launcher panel card heading (`12.5px` semibold).
     Launcher,
     /// Uppercase category heading (`TextRole::Small` semibold muted — command palette groups).
@@ -44,8 +48,10 @@ pub(crate) fn heading_style(scale: HeaderScale, legacy: bool, is_dark: bool) -> 
             TextStyle::new(size, t.number("font-weight-semibold").px())
                 .lh(size * t.number("line-height-tight").px())
         }
+        HeaderScale::Title => t.text(TextRole::Title),
         HeaderScale::Service => t.text(TextRole::Button),
         HeaderScale::Label => t.text(TextRole::Label),
+        HeaderScale::Panel => t.text(TextRole::Small),
         HeaderScale::Launcher => {
             TextStyle::new(LAUNCHER_HEADING_SIZE, t.number("font-weight-semibold").px())
                 .lh(LAUNCHER_HEADING_SIZE * t.number("line-height-tight").px())
@@ -63,12 +69,19 @@ pub(crate) fn heading_style(scale: HeaderScale, legacy: bool, is_dark: bool) -> 
 
 fn heading_color_role(scale: HeaderScale) -> &'static str {
     match scale {
-        HeaderScale::Card | HeaderScale::Compact | HeaderScale::Service | HeaderScale::Launcher => {
-            "text-primary"
-        }
+        HeaderScale::Card
+        | HeaderScale::Compact
+        | HeaderScale::Title
+        | HeaderScale::Service
+        | HeaderScale::Launcher => "text-primary",
         HeaderScale::Label => "text-secondary",
-        HeaderScale::Category => "text-muted",
+        HeaderScale::Panel | HeaderScale::Category => "text-muted",
     }
+}
+
+/// Standalone styled heading text using the shared [`HeaderScale`] typography.
+pub fn heading(title: &str, scale: HeaderScale) -> El {
+    heading_text(title, scale, false)
 }
 
 /// Standalone styled heading text using the shared [`HeaderScale`] typography.
@@ -83,12 +96,16 @@ pub fn heading_text_for(title: &str, scale: HeaderScale, legacy: bool, is_dark: 
     } else {
         text(title)
     };
-    rendered
+    let styled = rendered
         .role("heading")
         .font(heading_style(scale, legacy, is_dark))
         .color(t.color(heading_color_role(scale)))
-        .shrink()
-        .wrap()
+        .shrink();
+    if matches!(scale, HeaderScale::Panel) {
+        styled.truncate().min_w(0.0)
+    } else {
+        styled.wrap()
+    }
 }
 
 /// Shared section/card header row: optional leading control or icon, heading + optional
@@ -415,5 +432,111 @@ impl SectionHeader {
             1 => header.child(right_items.pop().unwrap()),
             _ => header.child(row().center_y().separate(self.gap).children(right_items)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn heading_scales_preserve_role_wrapping_truncation_and_category_label() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    col()
+                        .w(320.0)
+                        .child(heading("Catalog", HeaderScale::Title).key("h-title"))
+                        .child(heading("Attention", HeaderScale::Service).key("h-service"))
+                        .child(heading("Models", HeaderScale::Panel).key("h-panel"))
+                        .child(heading("Navigation", HeaderScale::Category).key("h-cat"))
+                })
+            },
+            (360.0, 240.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        let title = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("h-title"))
+            .expect("title heading");
+        assert_eq!(title.role, "heading");
+        assert!(title.wrap);
+
+        let service = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("h-service"))
+            .expect("service heading");
+        assert_eq!(service.role, "heading");
+        assert!(service.wrap);
+
+        let panel = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("h-panel"))
+            .expect("panel heading");
+        assert_eq!(panel.role, "heading");
+        assert!(panel.truncate);
+
+        let category = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("h-cat"))
+            .expect("category heading");
+        assert_eq!(category.role, "heading");
+        assert_eq!(category.text.as_deref(), Some("NAVIGATION"));
+        assert_eq!(category.label.as_deref(), Some("Navigation"));
+    }
+
+    #[test]
+    fn section_header_composes_inline_trigger_status_and_counter() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    SectionHeader::new("Defaults")
+                        .key("sec-row")
+                        .title_key("sec-title")
+                        .scale(HeaderScale::Title)
+                        .inline_after_title(
+                            el().key("sec-info").role("button").label("Defaults info"),
+                        )
+                        .status("Ready")
+                        .counter("2")
+                        .build()
+                })
+            },
+            (360.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        let title = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("sec-title"))
+            .expect("section title");
+        assert_eq!(title.role, "heading");
+        assert_eq!(title.text.as_deref(), Some("Defaults"));
+
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some("sec-info") && el.role == "button"),
+            "inline_after_title control must render beside the heading"
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.role == "status" && el.text.as_deref() == Some("Ready")),
+            "status text must keep role=status"
+        );
+        assert!(
+            elements.iter().any(|el| el.text.as_deref() == Some("2")),
+            "counter chip must render"
+        );
     }
 }

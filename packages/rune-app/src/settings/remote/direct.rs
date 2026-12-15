@@ -11,6 +11,7 @@ use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     settings as chrome,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -841,11 +842,7 @@ impl DirectAccess {
                     .pad(Space::Sm)
                     .separate(Space::Xs)
                     .key("remote-listening-confirm")
-                    .child(
-                        text(t(title_key))
-                            .text_role(TextRole::Title)
-                            .role("heading"),
-                    )
+                    .child(section_header::heading(t(title_key), HeaderScale::Title))
                     .child(
                         text(t("remoteAccess.restart.errorManual"))
                             .text_role(TextRole::Small)

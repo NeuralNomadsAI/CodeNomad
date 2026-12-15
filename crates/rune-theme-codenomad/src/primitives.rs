@@ -1,6 +1,6 @@
 //! Internal shared UI primitives reused across theme modules.
 use crate::{layout, tokens};
-use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
+use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, icon, row};
 use std::rc::Rc;
 
 pub(crate) type TxAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -159,7 +159,150 @@ pub(crate) fn secondary_title_style() -> TextStyle {
     .lh(t.metric("secondary", "lineHeight").px())
 }
 
+pub(crate) fn horizontal_divider_with(color_token: &str) -> El {
+    let dark = layout::dark();
+    let k = crate::kit(dark);
+    let mut rule = rune_kit::Divider::horizontal().build(&k);
+    if color_token != "border-base" {
+        rule = rule.fill(tokens(dark).color(color_token));
+    }
+    rule
+}
+
 pub(crate) fn horizontal_divider() -> El {
-    let t = tokens(layout::dark());
-    el().w_full().h(1.0).fill(t.color("border-divider"))
+    horizontal_divider_with("border-divider")
+}
+
+pub(crate) fn vertical_divider_with(color_token: &str) -> El {
+    let dark = layout::dark();
+    let k = crate::kit(dark);
+    let mut rule = rune_kit::Divider::vertical().build(&k);
+    if color_token != "border-base" {
+        rule = rule.fill(tokens(dark).color(color_token));
+    }
+    rule
+}
+
+pub(crate) fn vertical_divider() -> El {
+    vertical_divider_with("border-divider")
+}
+
+/// Ghost keybind hint backed by `rune_kit::Keybind` (keeps authored case and enforces LTR).
+pub(crate) fn keybind_hint(hint: &str) -> El {
+    let k = crate::kit(layout::dark());
+    rune_kit::Keybind::new(&[hint])
+        .keep_case()
+        .variant(rune_kit::KeybindVariant::Ghost)
+        .build(&k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime, col};
+
+    fn tree_has_key(node: &serde_json::Value, key: &str) -> bool {
+        if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+            return true;
+        }
+        node.get("children")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|children| children.iter().any(|child| tree_has_key(child, key)))
+    }
+
+    #[test]
+    fn dividers_adopt_kit_separator_role_and_hide_decorative_keyed_rules() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    col()
+                        .w(200.0)
+                        .h(100.0)
+                        .child(horizontal_divider())
+                        .child(
+                            horizontal_divider_with("border-base")
+                                .key("hidden-h-div")
+                                .a11y_hidden(),
+                        )
+                        .child(vertical_divider().key("hidden-v-div").h(24.0).a11y_hidden())
+                })
+            },
+            (240.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        let hidden_h = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("hidden-h-div"))
+            .expect("horizontal divider present");
+        assert_eq!(hidden_h.role, "separator");
+
+        let hidden_v = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("hidden-v-div"))
+            .expect("vertical divider present");
+        assert_eq!(hidden_v.role, "separator");
+
+        let separator_count = elements.iter().filter(|el| el.role == "separator").count();
+        assert_eq!(
+            separator_count, 3,
+            "all three dividers should carry rune_kit::Divider's separator role"
+        );
+
+        let a11y = rt.accessibility_json();
+        assert!(
+            !tree_has_key(&a11y, "hidden-h-div"),
+            "decorative keyed horizontal divider must stay hidden from AT"
+        );
+        assert!(
+            !tree_has_key(&a11y, "hidden-v-div"),
+            "decorative keyed vertical divider must stay hidden from AT"
+        );
+    }
+
+    #[test]
+    fn keybind_hint_preserves_authored_case_and_group_label() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    col()
+                        .w(200.0)
+                        .child(keybind_hint("g").key("kb-lower"))
+                        .child(keybind_hint("Ctrl+Shift+P").key("kb-chord"))
+                })
+            },
+            (240.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        let lower = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("kb-lower"))
+            .expect("lower keybind present");
+        assert_eq!(lower.role, "group");
+        assert_eq!(lower.label.as_deref(), Some("g"));
+        assert!(
+            elements.iter().any(|el| el.text.as_deref() == Some("g")),
+            "keep_case must preserve single lowercase keycap"
+        );
+
+        let chord = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("kb-chord"))
+            .expect("chord keybind present");
+        assert_eq!(chord.role, "group");
+        assert_eq!(chord.label.as_deref(), Some("Ctrl+Shift+P"));
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.text.as_deref() == Some("Ctrl+Shift+P")),
+            "chord label must render verbatim"
+        );
+    }
 }
