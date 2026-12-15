@@ -22,7 +22,6 @@ pub(super) fn frame(
     wrap: El,
     copy: El,
 ) -> El {
-    let dark = layout::dark();
     let body_key = format!("{key}-diagram-body");
     let diagram = if matches!(state, Fence::Incomplete) || source_only {
         None
@@ -30,10 +29,10 @@ pub(super) fn frame(
         Some(Err(document_reader::MermaidFallback::Failed))
     } else if let Fence::Streaming { line_ended } = state {
         Some(document_reader::streaming_mermaid(
-            dark, source, &body_key, line_ended,
+            source, &body_key, line_ended,
         ))
     } else {
-        Some(document_reader::mermaid(dark, source, &body_key))
+        Some(document_reader::mermaid(source, &body_key))
     };
     let preview = matches!(diagram, Some(Ok(_)));
     let mut actions = Vec::new();
@@ -54,7 +53,6 @@ pub(super) fn frame(
     actions.push(copy);
     let body = if let Some(Ok(diagram)) = diagram {
         document_reader::mermaid_frame(
-            dark,
             diagram
                 .key(format!("{key}-diagram"))
                 .label(t("markdown.mermaid.diagram")),

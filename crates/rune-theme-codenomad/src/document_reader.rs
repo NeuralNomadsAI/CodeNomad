@@ -470,14 +470,15 @@ fn gutter_style(
 pub fn source_width(dark: bool, view: f32) -> f32 {
     view - 2.0 * tokens(dark).space(Space::Sm).px()
 }
-pub fn mermaid_frame(dark: bool, content: El) -> El {
+pub fn mermaid_frame(content: El) -> El {
     rune::col()
         .w_full()
-        .fill(tokens(dark).color("surface-inset"))
+        .fill(tokens(crate::layout::dark()).color("surface-inset"))
         .pad(Space::Md)
         .child(content)
 }
-pub fn mermaid_fallback(dark: bool, message: Option<&str>, source: &str) -> El {
+pub fn mermaid_fallback(message: Option<&str>, source: &str) -> El {
+    let dark = crate::layout::dark();
     let t = tokens(dark);
     rune::col()
         .children(message.map(|message| {
@@ -644,15 +645,11 @@ fn mermaid_style(dark: bool, key: &str) -> MarkdownStyle {
 /// Keep the outer code frame's source, copy action and search highlights. Kit
 /// owns the live drawing and retains the last valid frame for this fence only.
 #[inline(never)]
-pub fn streaming_mermaid(
-    dark: bool,
-    text: &str,
-    key: &str,
-    line_ended: bool,
-) -> Result<El, MermaidFallback> {
+pub fn streaming_mermaid(text: &str, key: &str, line_ended: bool) -> Result<El, MermaidFallback> {
     if mermaid_limit::over_limit(text) || !rune_kit::mermaid::may_draw(text) {
         return Err(MermaidFallback::Loading);
     }
+    let dark = crate::layout::dark();
     // Keep the entire source inside one open fence, including embedded backticks.
     let longest = text
         .lines()
@@ -678,10 +675,11 @@ pub fn streaming_mermaid(
         .ok_or(MermaidFallback::Loading)
 }
 
-pub fn mermaid(dark: bool, text: &str, key: &str) -> Result<El, MermaidFallback> {
+pub fn mermaid(text: &str, key: &str) -> Result<El, MermaidFallback> {
     if mermaid_limit::over_limit(text) {
         return Err(MermaidFallback::Failed);
     }
+    let dark = crate::layout::dark();
     rune_kit::mermaid::try_render(text, &mermaid_style(dark, key)).map_err(|error| match error {
         rune_kit::mermaid::MermaidError::ModuleUnavailable => MermaidFallback::Loading,
         _ => MermaidFallback::Failed,
@@ -702,9 +700,9 @@ mod mermaid_tests {
 
     #[test]
     fn mermaid_renders_500_edges_and_keeps_501_as_source() {
-        assert!(mermaid(false, &chain_flowchart(500), "chart").is_ok());
+        assert!(mermaid(&chain_flowchart(500), "chart").is_ok());
         assert!(matches!(
-            mermaid(false, &chain_flowchart(501), "chart"),
+            mermaid(&chain_flowchart(501), "chart"),
             Err(MermaidFallback::Failed)
         ));
 
