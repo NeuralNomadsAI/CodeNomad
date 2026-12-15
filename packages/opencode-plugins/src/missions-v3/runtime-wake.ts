@@ -284,11 +284,23 @@ export class MissionWakeCoordinator {
 
   async wakeParentLocked(parent: MissionDocV3, retries = DEFAULT_RECONCILE_UNAVAILABLE_RETRIES) {
     const wake = await wakeForChildren(this.host.passContext, parent, this.host.now)
+    if (wake.outcome === "restart" && wake.live && canCheckChildWake(wake.mission.goal?.childWait)
+      && wake.mission.goal?.goalID === parent.goal?.goalID) {
+      const { result, mission } = await withGoalControl(this.host.store, wake.mission, () =>
+        this.host.reconciler.applyGoalChangeLocked(wake.mission, wake.live!))
+      const latest = mission ?? await this.host.store.get(parent.id, true) ?? wake.mission
+      const outcome = result === "unavailable" ? "unavailable" as const
+        : result === "reconciled" && !latest.goal?.childWait ? "active" as const : "skipped" as const
+      if (outcome === "unavailable" && retries > 0 && canCheckChildWake(latest.goal?.childWait)) {
+        void this.retryChildWake(latest, retries - 1).catch(() => undefined)
+      }
+      return { mission: latest, outcome, emitted: true }
+    }
     if (wake.outcome === "unavailable" && retries > 0 && canCheckChildWake(wake.mission.goal?.childWait)) {
       // A refused command may already have saved an activation or a readback window.
       void this.retryChildWake(wake.mission, retries - 1).catch(() => undefined)
     }
-    return wake
+    return { ...wake, emitted: false }
   }
 
   // Release the lifecycle lock and any replay reservation between reads.
@@ -312,7 +324,7 @@ export class MissionWakeCoordinator {
         || !sameChildWake(wait, current.goal?.childWait)) return false
       if (parent.goal?.childResult !== current.goal?.childResult) return false
       const resumed = await this.wakeParentLocked(current, retries)
-      if (resumed.mission.revision !== current.revision) this.host.emit(resumed.mission)
+      if (!resumed.emitted && resumed.mission.revision !== current.revision) this.host.emit(resumed.mission)
       return resumed.outcome === "queued" || resumed.outcome === "active"
     }, { replay: recovery, duringControl: async () => {
       deferForTree(projectToken, parent.id, replay => this.wakeParent(parent, replay, retries))

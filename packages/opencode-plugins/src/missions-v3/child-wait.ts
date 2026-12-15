@@ -5,7 +5,7 @@ import { beforeArming, matchesArming, queueID } from "./goal-observation"
 import { goalSnapshot, isRestartResumable, issuedGoal } from "./runtime-helpers"
 import { childWakeCheck, commandActivation, confirmGoalActivation, markGoalControl, replayPendingReports, withGoalControl } from "./runtime-locks"
 import type { ScheduleTickContext } from "./runtime-schedule"
-import { activeRun, isCommandRun, type MissionDocV3 } from "./schema"
+import { activeRun, isCommandRun, type MissionDocV3, type MissionRunV3 } from "./schema"
 
 type Context = Pick<ScheduleTickContext, "store" | "native">
 type ChildWait = NonNullable<MissionDocV3["goal"]>["childWait"]
@@ -85,12 +85,15 @@ function bound(doc: MissionDocV3, live: Goal.State) {
     && live.id === doc.goal?.goalID && live.rounds < live.maxRounds
 }
 
-function childCanAdvance(child: MissionDocV3) {
+function childCanAdvance(child: MissionDocV3, pass: MissionRunV3) {
   if (child.autonomy) return true
   const goal = child.goal
-  if (!goal) return false
-  if (goal.childWait) return !goal.childWait.interrupted
+  if (!goal) return true
+  if (goal.childWait && goal.childWait.runID === pass.id) return !goal.childWait.interrupted
+  // A freshly started or reticked pass may not have armed or activated its Goal yet.
+  if ((goal.dispatchedAt ?? -1) < pass.startedAt && (goal.activatedAt ?? -1) < pass.startedAt) return true
   return goal.status === "active" || goal.armingAt !== undefined || !!goal.restartPending || !!goal.blockedRestart
+    || (goal.status === "paused" && !!goal.childResult)
 }
 
 /** Reserve the wait in the progress write. A child can report while /goal pause is in flight. */
@@ -110,7 +113,7 @@ async function hasReportingChild(ctx: Context, doc: MissionDocV3) {
     const child = await ctx.store.get(node.childMissionID, true)
     const pass = child && activeRun(child)
     if (child?.parentID === doc.id && child.autoReport && child.status === "running" && child.sessionID
-      && child.sessionID === node.sessionID && pass && !isCommandRun(child, pass) && childCanAdvance(child)) return true
+      && child.sessionID === node.sessionID && pass && !isCommandRun(child, pass) && childCanAdvance(child, pass)) return true
   }
   return false
 }
@@ -159,7 +162,7 @@ async function pauseAndConfirm(ctx: Context, doc: MissionDocV3, now: () => numbe
   }, "retry")
 }
 
-type Wake = { mission: MissionDocV3; outcome: "skipped" | "unavailable" | "queued" | "active" }
+type Wake = { mission: MissionDocV3; outcome: "skipped" | "unavailable" | "queued" | "active" | "restart"; live?: Goal.State }
 
 /** Replayed reports can supersede the command's document even on refusal. */
 export async function wakeForChildren(ctx: Context, doc: MissionDocV3, now: () => number): Promise<Wake> {
@@ -171,7 +174,7 @@ export async function wakeForChildren(ctx: Context, doc: MissionDocV3, now: () =
   if (!doc.goal?.childResult && !wait.queuedIn && wait.resumeAt === undefined && !wait.resumeWindow
     && await hasReportingChild(ctx, doc)) return { mission: doc, outcome: "skipped" }
   const { result, mission } = await withGoalControl(ctx.store, doc, () => resumeAndConfirm(ctx, doc, now))
-  return { mission: mission ?? result.mission, outcome: result.outcome }
+  return { mission: mission ?? result.mission, outcome: result.outcome, live: result.live }
 }
 
 // The write may have failed. Only retry against the very same receipt,
@@ -203,6 +206,9 @@ async function resumeAndConfirm(ctx: Context, doc: MissionDocV3, now: () => numb
     return finish("skipped")
   }
   if (pendingChildRepair(doc, initial)) return confirmChildDelivery(ctx, doc, now, initial, wait.resumeWindow)
+  if (!matchesChildWait(doc, initial) && await canResumeRestartedWait(ctx, doc, initial)) {
+    return { mission: doc, outcome: "restart", live: initial }
+  }
   if (wait.resumeAt !== undefined || !matchesChildWait(doc, initial)) return finish("skipped")
   // The command left the original pause intact. A new child can now satisfy the wait.
   if (wait.resumeWindow && !doc.goal?.childResult && await hasReportingChild(ctx, doc)) return finish("skipped")

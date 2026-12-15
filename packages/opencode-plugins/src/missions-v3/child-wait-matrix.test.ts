@@ -558,3 +558,112 @@ for (const terminal of ["completed", "stopped"] as const) {
     } finally { await h.dispose() }
   })
 }
+
+for (const stage of ["before armGoal", "pass 2 prior complete", "refused restart with childResult"] as const) {
+  it(`keeps parent waiting for a native child still starting or pending restart (${stage})`, async () => {
+    const now = makeClock()
+    const h = await createMockPluginHarness({ skipStartupReconcile: true, now })
+    try {
+      const { parent, childA, childB, sid } = await nativeTeam(h)
+      const token = projectTokenFor(parent.projectID, parent.projectCanonical)
+      const childBKey = missionDocKey(token, childB.id)
+      const storedB = structuredClone(h.storageData.get(childBKey)) as MissionDocV3
+      if (stage === "before armGoal") {
+        // Fresh child before armGoal persists its goal snapshot (or readGoal === unavailable with delivered opening).
+        const { goal: _, ...withoutGoal } = storedB
+        h.storageData.set(childBKey, withoutGoal as any)
+      } else if (stage === "pass 2 prior complete") {
+        // Pass 2 started after pass 1 completed, before armGoal has written pass 2's dispatchedAt/activatedAt.
+        const pass1End = storedB.runs[0]!.startedAt + 10
+        const pass2Start = now()
+        h.storageData.set(childBKey, {
+          ...storedB,
+          runs: [
+            { ...storedB.runs[0]!, status: "completed", endedAt: pass1End },
+            { id: "run_pass2", trigger: "manual", status: "running", startedAt: pass2Start },
+          ],
+          goal: {
+            goalID: "goal_pass1", status: "complete", dispatchedAt: storedB.runs[0]!.startedAt,
+            activatedAt: pass1End, restartResumes: 0, updatedAt: pass1End,
+          },
+        } as any)
+      } else {
+        // Refused restart resume saved status:"paused" with childResult pending next retry.
+        h.storageData.set(childBKey, {
+          ...storedB,
+          goal: { ...storedB.goal!, status: "paused", childResult: "msn_leaf" },
+        } as any)
+      }
+
+      // Stop sibling A: child B is still legitimately advancing, so parent must accept wait and stay paused.
+      await h.callRpc("control", { missionID: childA.id, action: "stop" })
+      assert.equal((await h.callTool("mission_report", waitReport, sid)).waitingForChildren, true)
+      assert.equal(h.goals.get(sid)?.status, "paused")
+      assert.equal(resumes(h, sid), 0)
+
+      // When B reports completion, parent wakes exactly once.
+      assert.equal((await h.callTool("mission_report", doneReport, childB.sessionID!)).notifiedParent, true)
+      const doc = await read(h, parent.id)
+      assert.equal(h.goals.get(sid)?.status, "active")
+      assert.equal(doc.goal?.childWait, undefined)
+      assert.equal(doc.goal?.childResult, childB.id)
+      assert.equal(resumes(h, sid), 1)
+    } finally { await h.dispose() }
+  })
+}
+
+for (const event of ["report", "stop"] as const) {
+  it(`wakes a parent waiting under MISSION_GOAL_RESTART_REASON once when the last active sibling finishes (${event})`, async () => {
+    const now = makeClock()
+    const first = await createMockPluginHarness({ skipStartupReconcile: true, now })
+    const parent: MissionDocV3 = await first.callRpc("create", { title: "Parent", objective: "Coordinate", start: true })
+    const childA: MissionDocV3 = await first.callRpc("create", { parentID: parent.id, title: "A", objective: "Work A" })
+    const childB: MissionDocV3 = await first.callRpc("create", { parentID: parent.id, title: "B", objective: "Work B" })
+    const sid = parent.sessionID!
+    try {
+      assert.equal((await first.callTool("mission_report", waitReport, sid)).waitingForChildren, true)
+      const token = projectTokenFor(parent.projectID, parent.projectCanonical)
+      const childAKey = missionDocKey(token, childA.id)
+      const storedA = structuredClone(first.storageData.get(childAKey)) as MissionDocV3
+      const endedAt = now()
+      first.storageData.set(childAKey, {
+        ...storedA, status: "completed", summary: "A done", revision: storedA.revision + 1, updatedAt: endedAt,
+        runs: storedA.runs.map(r => ({ ...r, status: "completed" as const, endedAt, summary: "A done" })),
+      } as any)
+    } finally { await first.dispose() }
+
+    // OpenCode restarted: parent's paused goal now carries MISSION_GOAL_RESTART_REASON.
+    const prev = first.goals.get(sid)!
+    first.goals.set(sid, { ...prev, status: "paused", reason: MISSION_GOAL_RESTART_REASON, boot: "boot_2", updatedAt: now() })
+    const second = await createMockPluginHarness({
+      skipStartupReconcile: true, now, storageData: first.storageData, goals: first.goals, sessions: first.sessions,
+    })
+    try {
+      const runtime = new MissionRuntimeV3(second.ctx, storeFor(second, parent, now), { now })
+      await runtime.reconcileStartup({ retryDelayMs: 0 })
+      await flushMicrotasks()
+      // Sibling B is still running: parent must stay paused under MISSION_GOAL_RESTART_REASON.
+      assert.equal(second.goals.get(sid)?.status, "paused")
+      assert.ok((await read(second, parent.id)).goal?.childWait)
+      assert.equal(resumes(second, sid), 0)
+
+      // Now the last sibling B finishes (via report or stop): parent must wake exactly once.
+      if (event === "report") {
+        assert.equal((await second.callTool("mission_report", doneReport, childB.sessionID!)).notifiedParent, true)
+      } else {
+        await second.callRpc("control", { missionID: childB.id, action: "stop" })
+        await flushMicrotasks()
+      }
+      const after = await read(second, parent.id)
+      assert.equal(second.goals.get(sid)?.status, "active")
+      assert.equal(after.goal?.childWait, undefined)
+      assert.equal(after.goal?.childResult, event === "report" ? childB.id : undefined)
+      assert.equal(after.goal?.restartResumes, 1)
+      assert.equal(resumes(second, sid), 1)
+
+      // Subsequent reconciliation must not send a second resume.
+      assert.equal(await runtime.reconcileStartup({ retryDelayMs: 0 }), 0)
+      assert.equal(resumes(second, sid), 1)
+    } finally { await second.dispose() }
+  })
+}
