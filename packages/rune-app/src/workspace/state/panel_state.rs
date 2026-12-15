@@ -38,6 +38,7 @@ fn view_state(ui: &Ui) -> Option<&super::super::ViewState> {
     }
 }
 
+#[cfg(test)]
 pub fn files_tab(s: &State) -> bool {
     right_panel_tab(s) == RightPanelTab::Files
 }

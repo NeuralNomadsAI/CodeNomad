@@ -3,9 +3,9 @@ use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
     has_tab_key, hidden_temporary_recent_folders, local_temporary_recent_folder, new_tab,
-    open_tab_for_folder, open_tab_for_workspace, open_tab_for_workspace_or_unbound_folder,
-    remove_closed_recent, rename_folder, rename_tab, select, select_index, select_relative,
-    tab_folder, tab_rename_seed, workspace_recent_folders,
+    open_tab_for_folder, open_tab_for_workspace_or_unbound_folder, remove_closed_recent,
+    rename_folder, rename_tab, select, select_index, select_relative, tab_folder, tab_rename_seed,
+    workspace_recent_folders,
 };
 pub(crate) use tabs::{
     active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
@@ -101,10 +101,12 @@ pub(crate) use notification::{
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use observation::poll_cached_notifications;
+#[cfg(test)]
+pub(crate) use panel_state::files_tab;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use panel_state::set_files_tab;
 pub use panel_state::{
-    capture_files_mode, file_wrap, files_tab, panel_width, restore_files_mode, toggle_file_wrap,
+    capture_files_mode, file_wrap, panel_width, restore_files_mode, toggle_file_wrap,
 };
 pub(crate) use panel_state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, has_detached_panels,
@@ -117,6 +119,8 @@ pub(crate) use panel_state::{
 pub(crate) use polling::event_workspace_id;
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
 pub use strip::strip;
+#[cfg(test)]
+pub(crate) use tabs::open_tab_for_workspace;
 
 use super::{Snapshot, Tab, Workspace, cache::Cache, persistence::Persistence};
 use crate::{

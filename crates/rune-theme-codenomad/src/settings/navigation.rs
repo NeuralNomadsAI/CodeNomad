@@ -65,29 +65,6 @@ pub fn nav<S: 'static>(
     sidebar.build(&kit)
 }
 
-pub(super) fn header_icon_button<S: 'static>(
-    glyph: &'static rune::Icon,
-    label: &str,
-    help: &str,
-    touch: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    let mut button = crate::icon_button::IconButton::action(glyph, label)
-        .help(help)
-        .control_size(if touch {
-            rune_kit::ControlSize::Regular
-        } else {
-            rune_kit::ControlSize::Small
-        })
-        .activate_on_space(false)
-        .on_press_tx(press)
-        .build();
-    if touch {
-        button = button.min_w(44.0).min_h(44.0);
-    }
-    button
-}
-
 /// D12 compact mobile header bar (< 600 pt): `[gear] [section picker with icons] [×]`.
 #[allow(clippy::too_many_arguments)]
 pub fn compact_bar<S: 'static>(
