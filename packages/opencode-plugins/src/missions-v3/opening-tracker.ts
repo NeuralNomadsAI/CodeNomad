@@ -6,7 +6,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect } from "effect"
 import { activeRun, deliveryOwner, pendingText, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import {
-  openingAcknowledgements, preserveInherited, purgeOpeningReads, readOpeningAck, writeOpeningAck,
+  adoptOpeningIdle, classifyOpeningAuthority, openingAcknowledgements, preserveInherited, purgeOpeningReads, readOpeningAck, writeOpeningAck,
   type OpeningAck,
 } from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
@@ -14,7 +14,7 @@ import {
   openingReadKey, openingReads, releaseOpeningRead,
   type OpeningIdle, type OpeningRead,
 } from "./runtime-locks"
-import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
+import { type MissionDocV3 } from "./schema"
 import { type MissionSessionBridge } from "./session-bridge"
 import { MissionStoreError, openingDispatches, type MissionStoreV3 } from "./store"
 
@@ -23,15 +23,15 @@ export { type OpeningAck } from "./opening-ack"
 type RunSafe = <A>(effect: Effect.Effect<A, unknown>, fallback: A, signal?: AbortSignal) => Promise<A>
 
 type OpeningDispatchFact = NonNullable<ReturnType<typeof openingDispatches.get>>
-type OpeningIdleSample = number | false | "unavailable" | { readonly busyAt: number }
-type OpeningIdleOutcome =
+export type OpeningIdleSample = number | false | "unavailable" | { readonly busyAt: number }
+export type OpeningIdleOutcome =
   | { readonly kind: "unproved" }
   | { readonly kind: "unavailable" }
   | { readonly kind: "record"; readonly start: number }
   | { readonly kind: "reject" }
 
 /** Monotonic dispatch fence: only a dated proof earlier than `dispatch.at` can claim a pre-dispatch observation. */
-function fencedByOpeningDispatch(
+export function fencedByOpeningDispatch(
   observed: number,
   dispatch: Pick<OpeningDispatchFact, "at" | "monotonicAt"> | undefined,
   provedCreated: number | undefined,
@@ -41,12 +41,12 @@ function fencedByOpeningDispatch(
 }
 
 /** Whether an opening check still needs `session.context` before verifying session activity. */
-function needsOpeningContext(dispatchAt: number | undefined, provedCreated: number | undefined, confirmed = false): boolean {
+export function needsOpeningContext(dispatchAt: number | undefined, provedCreated: number | undefined, confirmed = false): boolean {
   return dispatchAt === undefined && provedCreated === undefined && !confirmed
 }
 
 /** Decide whether a verified opening idle sample records activity, stays unproved/unavailable, or rejects stale work. */
-function decideOpeningIdleOutcome(input: {
+export function decideOpeningIdleOutcome(input: {
   readonly idleAt: number
   readonly idleObserved: number
   readonly sample: OpeningIdleSample
@@ -126,6 +126,20 @@ export class MissionOpeningTracker {
     // The retry lock ends at suspension. Keep an unresolved completion
     // with its exact receipt so explicit Resume can verify it again.
     const saved = doc.pendingInstruction
+    const run = activeRun(doc)
+    if (doc.status !== "running" && doc.status !== "paused") {
+      purgeOpeningReads(this.store.projectToken, doc.id)
+    } else if (doc.status === "running") {
+      if (saved) {
+        const liveKey = openingReadKey(this.store.projectToken, doc.id, saved)
+        purgeOpeningReads(this.store.projectToken, doc.id, readKey => readKey === liveKey)
+      } else if (state && state.turns > 0) {
+        purgeOpeningReads(this.store.projectToken, doc.id)
+      } else if (run && doc.sessionID) {
+        const passPrefix = `${JSON.stringify([this.store.projectToken, doc.id, doc.sessionID, run.id]).slice(0, -1)},`
+        purgeOpeningReads(this.store.projectToken, doc.id, readKey => readKey.startsWith(passPrefix))
+      }
+    }
     if (doc.status === "paused" && saved && doc.acknowledgedOpeningID === saved.messageID && state?.backgroundAt !== undefined) {
       const read = openingReads.get(openingReadKey(this.store.projectToken, doc.id, saved))
       const retained = this.openingAck(doc)?.idle
@@ -136,7 +150,6 @@ export class MissionOpeningTracker {
       }
     }
     if (!openingDispatches.size) return
-    const run = activeRun(doc)
     const active = run && doc.status === "running" && !doc.pendingInstruction && state?.turns === 0
       && (state.phase === "working" || state.phase === "children") ? run.id : undefined
     for (const item of doc.runs) {
@@ -221,8 +234,10 @@ export class MissionOpeningTracker {
       if (read.restoring && read.proof && doc.autonomy) {
         if (attested) {
           const current = await this.store.get(doc.id).catch(() => "unavailable" as const)
-          if (current === undefined) { this.releaseOpening(doc, true); return }
-          if (current !== "unavailable" && isTerminalMissionStatus(current.status)) { this.releaseOpening(current); return }
+          const authority = classifyOpeningAuthority(doc, current, { owner: attested, sameCoordinator: (a, b) => this.sessions.sameCoordinator(a, b) })
+          if (authority === "deleted") { this.releaseOpening(doc, true); return }
+          if (authority === "invalid") { this.releaseOpening(current as MissionDocV3); return }
+          if (authority === "confirmed") { this.releaseOpening(current as MissionDocV3); return pending }
           if (openingReads.get(key) !== read || !read.proof) return
           this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
           this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
@@ -268,25 +283,40 @@ export class MissionOpeningTracker {
       // The exact message can disappear before the idle's session check or
       // wait write finishes. Neither operation determines delivery.
       if (doc.autonomy) {
+        let alreadyConfirmed = false
         if (!read.restoring || attested) {
           const current = await this.store.get(doc.id).catch(() => "unavailable" as const)
-          if (current === undefined) {
+          const authority = classifyOpeningAuthority(doc, current, { owner: attested, sameCoordinator: (a, b) => this.sessions.sameCoordinator(a, b) })
+          if (authority === "deleted") {
             this.releaseOpening(doc, true)
             read.proof = undefined
             return
           }
-          if (current !== "unavailable" && isTerminalMissionStatus(current.status)) {
-            this.releaseOpening(current)
+          if (authority === "invalid") {
+            this.releaseOpening(current as MissionDocV3)
             read.proof = undefined
+            if (!read.confirmed) {
+              const staleIdle = read.idle
+              const staleUnproved = read.unproved
+              read.idle = read.unproved = undefined
+              staleIdle?.discard(false)
+              staleUnproved?.discard(false)
+            }
             return
+          }
+          if (authority === "confirmed") {
+            this.releaseOpening(current as MissionDocV3)
+            alreadyConfirmed = true
           }
           if (openingReads.get(key) !== read) return
         }
         read.proof = proof
-        if (read.restoring) {
-          this.recognizeOpening(saved.messageID, proof.created, ack?.at)
-          if (attested) this.rememberOpening(doc, undefined, proof.created, undefined, attested)
-        } else this.rememberOpening(doc, undefined, proof.created, undefined, attested)
+        if (!alreadyConfirmed) {
+          if (read.restoring) {
+            this.recognizeOpening(saved.messageID, proof.created, ack?.at)
+            if (attested) this.rememberOpening(doc, undefined, proof.created, undefined, attested)
+          } else this.rememberOpening(doc, undefined, proof.created, undefined, attested)
+        }
       } else {
         read.proof = proof
       }
@@ -306,9 +336,9 @@ export class MissionOpeningTracker {
     try { return await read.result }
     finally {
       read.result = undefined
-      const retain = !read.confirmed && read.proof
+      const retain = !read.confirmed && read.proof && doc.autonomy
         ? (idle: OpeningIdle) => {
-            if (!doc.autonomy || this.openingAck(doc)) this.rememberOpening(doc, undefined, read.proof!.created, idle, attested)
+            if (this.openingAck(doc)) this.rememberOpening(doc, undefined, read.proof!.created, idle, attested)
           }
         : undefined
       releaseOpeningRead(key, read, this.signal?.aborted, retain)
@@ -416,8 +446,12 @@ export class MissionOpeningTracker {
     if (read.checks) return false
     read.drained?.()
     read.drained = undefined
-    const retain = !read.confirmed && read.proof && doc
-      ? (idle: OpeningIdle) => this.rememberOpening(doc, undefined, read.proof!.created, idle, owner)
+    const retain = !read.confirmed && read.proof && doc?.autonomy
+      ? (idle: OpeningIdle) => {
+          if (this.openingAck(doc) || (doc.pendingInstruction && openingDispatches.has(doc.pendingInstruction.messageID))) {
+            this.rememberOpening(doc, undefined, read.proof!.created, idle, owner)
+          }
+        }
       : undefined
     return releaseOpeningRead(key, read, this.signal?.aborted, retain)
   }
@@ -496,7 +530,7 @@ export class MissionOpeningTracker {
               if (relayed || relayedProof !== undefined) read.proof = { created: relayedProof }
               if (!this.signal?.aborted) {
                 if (ack?.idle) {
-                  if (!read.idle || ack.idle.observed > read.idle.observed) read.idle = ack.idle
+                  adoptOpeningIdle(read, ack.idle, "gt")
                   ack.idle = undefined
                 }
                 read.recorded = false
@@ -546,12 +580,7 @@ export class MissionOpeningTracker {
           if (read.unproved && candidate.observed < read.unproved.observed) return false
           read.unproved?.discard(false)
           read.unproved = undefined
-          if (!read.idle || candidate.observed >= read.idle.observed) {
-            const prev = read.idle
-            candidate.adopt()
-            read.idle = candidate
-            if (prev !== candidate) prev?.discard(false)
-          }
+          adoptOpeningIdle(read, candidate, "gte")
           if (joining) return false
           read.recorded = false
           if (!reserved) {
@@ -621,6 +650,7 @@ export class MissionOpeningTracker {
     if (this.signal?.aborted || read?.idle !== verifying) return false
     if (!info) return "unavailable" as const
     if (await this.sessions.verifySessionInfo(info, doc.sessionID, doc) === "unavailable") return false
+    if (this.signal?.aborted || read?.idle !== verifying) return false
     const busyAt = info.time.busy === undefined ? undefined : DateTime.toEpochMillis(info.time.busy)
     if (busyAt !== undefined && created !== undefined && busyAt > created) return false
     const saved = doc.pendingInstruction

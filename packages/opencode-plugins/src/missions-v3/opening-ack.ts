@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import { activeRun, deliveryOwner, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import { hubSlot } from "./runtime-hub"
 import { openingReads, type OpeningIdle, type OpeningRead } from "./runtime-locks"
-import { isTerminalMissionStatus, type MissionDocV3 } from "./schema"
+import { type MissionDocV3 } from "./schema"
 import { MissionStoreError, openingDispatches, type MissionStoreV3 } from "./store"
 
 export type OpeningBackground = { busyAt: number; at?: number; since?: number; turns?: number }
@@ -18,8 +18,14 @@ export function preserveInherited(owner: DeliveryOwner, inherited: string | null
   if (owner.nativeParentSessionID === undefined && inherited !== undefined) owner.inherited = inherited
 }
 
+export function isLiveOpeningDoc(doc: MissionDocV3): boolean {
+  const saved = doc.pendingInstruction
+  return !!saved && (doc.status === "running" || doc.status === "paused")
+    && doc.sessionID === saved.sessionID && activeRun(doc)?.id === saved.runID
+}
+
 export function sameOpeningAck(doc: MissionDocV3, ack: OpeningAck) {
-  return !isTerminalMissionStatus(doc.status) && !!doc.pendingInstruction && sameDeliveryOwner(doc, ack)
+  return isLiveOpeningDoc(doc) && sameDeliveryOwner(doc, ack)
     && isDeepStrictEqual(ack.pendingInstruction, doc.pendingInstruction)
 }
 
@@ -56,6 +62,44 @@ export function classifyOpeningOwner(
   return "same"
 }
 
+export type OpeningAuthority = "deleted" | "unavailable" | "same" | "paused" | "confirmed" | "invalid"
+
+/** Authoritative decision for an observed opening snapshot against a fresh store read. */
+export function classifyOpeningAuthority(
+  before: MissionDocV3,
+  current: MissionDocV3 | undefined | "unavailable",
+  options?: { owner?: DeliveryOwner; sameCoordinator?: (a: MissionDocV3, b: MissionDocV3) => boolean },
+): OpeningAuthority {
+  if (current === undefined) return "deleted"
+  if (current === "unavailable") return "unavailable"
+  const owner = options?.owner
+  const state = classifyOpeningOwner(before, current, owner)
+  if (state !== "invalid") {
+    if (!owner && options?.sameCoordinator && !options.sameCoordinator(before, current)) return "invalid"
+    return state
+  }
+  const saved = before.pendingInstruction
+  const sameOwner = owner ? sameDeliveryOwner(current, owner) : (options?.sameCoordinator?.(before, current) ?? current.sessionID === before.sessionID)
+  if (saved && !current.pendingInstruction && current.status === "running"
+    && sameOwner && current.sessionID === saved.sessionID
+    && activeRun(current)?.id === saved.runID
+    && current.autonomy?.turns === before.autonomy?.turns) {
+    return "confirmed"
+  }
+  return "invalid"
+}
+
+/** Installs a newer idle onto `read.idle`, keeping `adopt`/`discard` balanced so
+ * a displaced idle never leaks an unresolved entry in `idleOrders`. */
+export function adoptOpeningIdle(read: OpeningRead, candidate: OpeningIdle, mode: "gte" | "gt" = "gte"): boolean {
+  const prev = read.idle
+  if (prev && (mode === "gt" ? candidate.observed <= prev.observed : candidate.observed < prev.observed)) return false
+  candidate.adopt()
+  read.idle = candidate
+  if (prev !== candidate) prev?.discard(false)
+  return true
+}
+
 function mergeOpeningIdle(prev: OpeningIdle | undefined, next: OpeningIdle | undefined): OpeningIdle | undefined {
   if (!prev || !next) return next ?? prev
   if (next.observed > prev.observed) return next
@@ -78,7 +122,7 @@ export function writeOpeningAck(
   },
 ) {
   const { pendingInstruction, revision } = doc
-  if (!pendingInstruction || isTerminalMissionStatus(doc.status)) return
+  if (!pendingInstruction || !isLiveOpeningDoc(doc)) return
   const key = `${projectToken}:${doc.id}`
   const existing = openingAcknowledgements.get(key)
   const same = !!existing && sameOpeningAck(doc, existing)
@@ -145,7 +189,9 @@ export function retainOpeningProof(input: {
   if (read) read.retainIdle = undefined
   if (!doc.autonomy) return
   const dispatch = openingDispatches.get(saved.messageID)
-  const currentAck = readOpeningAck(projectToken, doc) ?? initialAck
+  const storedAck = openingAcknowledgements.get(`${projectToken}:${doc.id}`)
+  const currentAck = readOpeningAck(projectToken, doc)
+    ?? (initialAck && storedAck && isDeepStrictEqual(storedAck.pendingInstruction, saved) ? initialAck : undefined)
   if (!dispatch?.confirmed && !read?.proof && !currentAck) return
   const at = dispatch?.at ?? currentAck?.at
   const created = dispatch?.created ?? read?.proof?.created ?? currentAck?.created
@@ -167,10 +213,10 @@ export function retainOpeningProof(input: {
   }
 }
 
-export function purgeOpeningReads(projectToken: string, missionID: string) {
+export function purgeOpeningReads(projectToken: string, missionID: string, keep?: (key: string, read: OpeningRead) => boolean) {
   const prefix = `${JSON.stringify([projectToken, missionID]).slice(0, -1)},`
   for (const [key, read] of openingReads) {
-    if (!key.startsWith(prefix)) continue
+    if (!key.startsWith(prefix) || keep?.(key, read)) continue
     openingReads.delete(key)
     const { idle, unproved, drained } = read
     read.idle = read.unproved = read.retainIdle = read.drained = undefined
@@ -200,20 +246,30 @@ export async function clearInvalidatedOpeningAck(input: {
 export async function retainLiveOpeningProof(input: Parameters<typeof retainOpeningProof>[0] & {
   store: MissionStoreV3
   purgeOpening: (doc: MissionDocV3) => void
+  releaseOpening: (doc: MissionDocV3) => void
 }) {
-  const { projectToken, doc, saved, read, initialAck, owner, store, purgeOpening } = input
+  const { projectToken, doc, saved, read, initialAck, owner, store, purgeOpening, releaseOpening } = input
   if (!doc.autonomy) { if (read) read.retainIdle = undefined; return }
   const dispatch = openingDispatches.get(saved.messageID)
   if (dispatch?.confirmed || read?.proof || readOpeningAck(projectToken, doc) || initialAck) {
     const existing = await store.get(doc.id).catch(() => "unavailable" as const)
-    if (existing === undefined) {
+    const decision = classifyOpeningAuthority(doc, existing, { owner })
+    if (decision === "deleted") {
       purgeOpening(doc)
       if (read) read.retainIdle = undefined
       return
     }
-    if (existing !== "unavailable" && classifyOpeningOwner(doc, existing, owner) === "invalid") {
+    if (decision === "confirmed" || decision === "invalid") {
+      releaseOpening(existing as MissionDocV3)
       if (read) read.retainIdle = undefined
       return
+    }
+    if (decision === "unavailable" && initialAck) {
+      const stored = openingAcknowledgements.get(`${projectToken}:${doc.id}`)
+      if (!stored || !isDeepStrictEqual(stored.pendingInstruction, saved)) {
+        if (read) read.retainIdle = undefined
+        return
+      }
     }
   }
   retainOpeningProof(input)
@@ -236,7 +292,8 @@ export function applyConfirmOpening(input: {
 }): MissionDocV3 {
   const { doc, cur, saved, hold, since, dispatchAt, created, waitSince } = input
   if (!doc.autonomy) {
-    if (!isDeepStrictEqual(cur.pendingInstruction, saved) || !input.sameCoordinator(doc, cur) || activeRun(cur)?.id !== saved.runID) return cur
+    if ((cur.status !== "running" && cur.status !== "paused") || !isDeepStrictEqual(cur.pendingInstruction, saved)
+      || !input.sameCoordinator(doc, cur) || activeRun(cur)?.id !== saved.runID) return cur
     return { ...cur, pendingInstruction: undefined }
   }
   if (!input.sameOpeningTurn(doc, cur)) return cur
@@ -295,14 +352,18 @@ export async function confirmOpeningInstruction(input: {
   // dispatch is still shared. Its execution can predate that Resume.
   const since = Math.max(doc.autonomy?.since ?? 0, dispatchAt ?? 0)
   let verify: MissionDocV3 | undefined
-  const updated = await store.confirmOpening(doc.id, cur => applyConfirmOpening({
-    doc, cur, saved, hold, since, dispatchAt, created, waitSince,
-    sameCoordinator: input.sameCoordinator,
-    sameOpeningTurn: input.sameOpeningTurn,
-    openingStart: input.openingStart,
-    interrupted: input.interrupted,
-    onVerify: c => { verify = c },
-  }), input.interrupted).catch(error => {
+  let beforeRev: number | undefined
+  const updated = await store.confirmOpening(doc.id, cur => {
+    beforeRev = cur.revision
+    return applyConfirmOpening({
+      doc, cur, saved, hold, since, dispatchAt, created, waitSince,
+      sameCoordinator: input.sameCoordinator,
+      sameOpeningTurn: input.sameOpeningTurn,
+      openingStart: input.openingStart,
+      interrupted: input.interrupted,
+      onVerify: c => { verify = c },
+    })
+  }, input.interrupted).catch(error => {
     if (verify) return { verify } as const
     if (!doc.autonomy) throw error
     if (error instanceof MissionStoreError && error.code === "not-found") {
@@ -312,7 +373,7 @@ export async function confirmOpeningInstruction(input: {
     return "unavailable" as const
   })
   if (!updated || updated === "unavailable" || "verify" in updated) return updated
-  emit(updated)
+  if (beforeRev === undefined || updated.revision !== beforeRev) emit(updated)
   // The execution can finish before either context recognition or the
   // queue acknowledgement. Recheck only the execution we just confirmed.
   if (doc.autonomy && updated.status === "running" && !updated.pendingInstruction

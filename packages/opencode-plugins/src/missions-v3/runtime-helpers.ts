@@ -10,7 +10,7 @@ import { activeRun, canSettleOpening, deliveryOwner, newPass, sameDeliveryOwner,
 import { moveCoordinatorSession } from "./coordinator-move"
 import { MissionGoalBridge, issuedGoal, matchesOpening, type ArmGoalResult } from "./goal-bridge"
 import {
-  classifyOpeningOwner, clearInvalidatedOpeningAck, clearLiveBackground, confirmOpeningInstruction, preserveInherited, retainLiveOpeningProof, validAckBackground,
+  adoptOpeningIdle, classifyOpeningOwner, clearInvalidatedOpeningAck, clearLiveBackground, confirmOpeningInstruction, preserveInherited, retainLiveOpeningProof, validAckBackground,
 } from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
 import { MissionOpeningTracker } from "./opening-tracker"
@@ -421,7 +421,7 @@ export class MissionNativeBridge {
       ?? (doc.acknowledgedOpeningID === saved.messageID ? { created: pending?.created } : undefined)
     let poppedIdle: OpeningIdle | undefined
     if (read && ack?.idle) {
-      if (!read.idle || ack.idle.observed > read.idle.observed) read.idle = poppedIdle = ack.idle
+      if (adoptOpeningIdle(read, ack.idle, "gt")) poppedIdle = ack.idle
       ack.idle = undefined
     }
     const recognize = (created?: number, at?: number) => {
@@ -578,7 +578,7 @@ export class MissionNativeBridge {
       else await retainLiveOpeningProof({
         projectToken: this.store.projectToken, doc, saved, read, initialAck: ack, poppedIdle, owner,
         interrupted: this.interrupted(doc), openingStart: (d, b, c) => this.openingStart(d, b, c),
-        store: this.store, purgeOpening: d => this.purgeOpening(d),
+        store: this.store, purgeOpening: d => this.purgeOpening(d), releaseOpening: d => this.openings.releaseOpening(d),
       })
     }
   }

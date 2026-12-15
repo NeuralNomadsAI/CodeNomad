@@ -1,5 +1,24 @@
-import type { DeliveryOwner } from "./autonomy"
 import { activeRun, type MissionDocV3 } from "./schema"
+
+// The lifecycle lock serializes Locations, but a successful native enqueue
+// can outlive both storage attempts and the Location that sent it.
+export type DeliveryOwner = Pick<MissionDocV3, "sessionID" | "adoptedMarkerID" | "nativeParentSessionID" | "parentID"> & {
+  inherited?: string | null
+}
+
+export function deliveryOwner(doc: MissionDocV3): DeliveryOwner {
+  const { sessionID, adoptedMarkerID, nativeParentSessionID, parentID } = doc
+  return { sessionID, adoptedMarkerID, nativeParentSessionID, parentID }
+}
+
+// The first move pins the old parent's session, or null for a root.
+// Only accept the pin witnessed by the original admission.
+export function sameDeliveryOwner(doc: MissionDocV3, owner: DeliveryOwner): boolean {
+  if (doc.sessionID !== owner.sessionID || doc.adoptedMarkerID !== owner.adoptedMarkerID) return false
+  if (owner.nativeParentSessionID !== undefined) return doc.nativeParentSessionID === owner.nativeParentSessionID
+  if (doc.nativeParentSessionID === undefined) return doc.parentID === owner.parentID
+  return doc.nativeParentSessionID === (owner.parentID === null ? null : owner.inherited)
+}
 
 export type IdleTarget = {
   missionID: string
@@ -9,6 +28,7 @@ export type IdleTarget = {
   since: number
   messageID?: string
   pausedWait?: number
+  owner?: DeliveryOwner
 }
 
 export type IdlePrior = {
@@ -38,12 +58,16 @@ function sameTurn(seen: MissionDocV3, base?: MissionDocV3): boolean {
   return !!base?.autonomy && seen.autonomy?.turns === base.autonomy.turns && seen.autonomy.since === base.autonomy.since
 }
 
-/** Accepts a reentrant idle capture only for the admitting pass and either the
- * restored turn or a child's provisional `next` turn. */
-export function matchesIdleCapture(seen: MissionDocV3, doc: MissionDocV3, next?: MissionDocV3): boolean {
-  return seen.id === doc.id && seen.sessionID === doc.sessionID
-    && activeRun(seen)?.id === activeRun(doc)?.id
-    && (sameTurn(seen, doc) || sameTurn(seen, next))
+/** Accepts a reentrant idle capture only for the admitting running pass, its
+ * delivery owner, and either the restored turn or a child's provisional `next` turn. */
+export function matchesIdleCapture(
+  seen: MissionDocV3, doc: MissionDocV3, next?: MissionDocV3, owner?: DeliveryOwner,
+): boolean {
+  const run = activeRun(seen)
+  if (seen.id !== doc.id || seen.status !== "running" || run?.shell || seen.sessionID !== doc.sessionID
+    || run?.id !== activeRun(doc)?.id) return false
+  if (owner ? !sameDeliveryOwner(seen, owner) : seen.adoptedMarkerID !== doc.adoptedMarkerID) return false
+  return sameTurn(seen, doc) || sameTurn(seen, next)
 }
 
 /** Verifies the restored Mission identity before replaying a captured idle
@@ -56,6 +80,8 @@ export function matchesIdleTarget(mission: MissionDocV3 | undefined, target: Idl
   if (!mission || mission.id !== target.missionID || mission.sessionID !== target.sessionID
     || mission.status !== "running" || shell || activeRun(mission)?.id !== target.runID
     || !mission.autonomy || mission.autonomy.turns !== target.turns) return false
+  if (mission.autonomy.phase === "finished" || mission.autonomy.phase === "interrupted" || mission.autonomy.phase === "budget") return false
+  if (target.owner && !sameDeliveryOwner(mission, target.owner)) return false
   if (target.messageID === undefined) return mission.autonomy.since === target.since
   const saved = mission.pendingInstruction
   if (saved) {
@@ -71,14 +97,15 @@ export function matchesIdleTarget(mission: MissionDocV3 | undefined, target: Idl
  * entry per reader instance and ordered by observation sequence. */
 export function createIdleCapture(
   doc: MissionDocV3, next: MissionDocV3 | undefined, floor: number,
-  initiator: object | undefined, nextObserved: () => number,
+  initiator: object | undefined, nextObserved: () => number, owner?: DeliveryOwner,
 ) {
   let latest: { owned: boolean; at: number; observed: number } | undefined
+  let replayed = false
   const readers = new Map<object, { replay: (handoff?: IdleHandoff) => void; alive: () => boolean; observed: number }>()
   const read = {
     renewed: false,
     onIdle: (owned: boolean, at: number, replay: (handoff?: IdleHandoff) => void, capture?: IdleCapture): boolean | "stale" => {
-      if (capture && !matchesIdleCapture(capture.mission, doc, next)) return false
+      if (capture && !matchesIdleCapture(capture.mission, doc, next, owner)) return false
       const observed = capture?.observed ?? nextObserved()
       if (observed < floor) return "stale"
       if (!latest || observed >= latest.observed) latest = { owned, at, observed }
@@ -89,10 +116,12 @@ export function createIdleCapture(
     },
   }
   const replay = (restored: MissionDocV3, reconcileBusyAt?: number) => {
-    if (!latest || !restored.sessionID || !restored.autonomy) return false
+    const run = activeRun(restored)
+    if (replayed || !latest || restored.status !== "running" || run?.shell || !restored.sessionID || !restored.autonomy) return false
     const target: IdleTarget = {
-      missionID: restored.id, sessionID: restored.sessionID, runID: activeRun(restored)?.id,
+      missionID: restored.id, sessionID: restored.sessionID, runID: run?.id,
       turns: restored.autonomy.turns, since: restored.autonomy.since,
+      owner: owner ?? deliveryOwner(restored),
     }
     let chosen: { replay: (handoff?: IdleHandoff) => void; observed: number; peer: boolean } | undefined
     for (const [reader, entry] of readers) {
@@ -103,6 +132,7 @@ export function createIdleCapture(
       }
     }
     if (!chosen) return false
+    replayed = true
     chosen.replay({ ...latest, target, reconcileBusyAt })
     return true
   }

@@ -1022,16 +1022,16 @@ export class MissionStoreV3 {
         (state.phase === "working" || state.phase === "children" || state.phase === "quota")) {
         candidate = { ...candidate, autonomy: { ...state, phase: "interrupted" } }
       }
-      // A pause can outlive the sender and its deferred acknowledgement.
-      // Keep the execution fence and any positive receipt on every pause path.
+      // Keep the execution fence and positive receipt on every pause path; skip no-op confirm writes.
       if (candidate.status === "paused" && candidate.autonomy && candidate.pendingInstruction
         && isDeepStrictEqual(candidate.pendingInstruction, current.pendingInstruction)) {
         const { messageID } = candidate.pendingInstruction
         const dispatch = openingDispatches.get(messageID)
         const at = dispatch?.created ?? dispatch?.at
-        if (at !== undefined) candidate = { ...candidate, autonomy: { ...candidate.autonomy, openingSince: at } }
-        if (dispatch?.confirmed) candidate = { ...candidate, acknowledgedOpeningID: messageID }
+        if (at !== undefined && candidate.autonomy.openingSince !== at) candidate = { ...candidate, autonomy: { ...candidate.autonomy, openingSince: at } }
+        if (dispatch?.confirmed && candidate.acknowledgedOpeningID !== messageID) candidate = { ...candidate, acknowledgedOpeningID: messageID }
       }
+      if (interrupted && candidate === current) return { doc: current, changedDocs: [], waiting: [] }
       if (candidate.id !== current.id) throw new MissionStoreError("invalid", "Cannot change mission id")
       let rootID = current.rootID
       let docsSnapshot: MissionDocV3[] | undefined

@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import { firstLaunchStatus, isRunningShellPass, lastPassOutcome, type MissionNativeBridge } from "./runtime-helpers"
 import { hubSlot } from "./runtime-hub"
-import { createIdleCapture } from "./idle-handoff"
+import { createIdleCapture, deliveryOwner, sameDeliveryOwner, type DeliveryOwner } from "./idle-handoff"
 import { calendarCheck, idleReads, nextObservation, withMissionLifecycleLock } from "./runtime-locks"
 import { MISSION_SUMMARY_MAX, activeRun, trimText, type Autonomy, type MissionDocV3 } from "./schema"
 import { requireRevision, type MissionStoreV3 } from "./store"
@@ -18,25 +18,7 @@ const QUOTA_PASS_SUMMARY = "Provider quota retries exhausted"
 const INACTIVITY_PASS_SUMMARY = "Coordinator execution timed out for inactivity"
 type ExecutionEvent = "interrupt" | "inactivity" | "quota" | "error"
 
-// The lifecycle lock serializes Locations, but a successful native enqueue
-// can outlive both storage attempts and the Location that sent it.
-export type DeliveryOwner = Pick<MissionDocV3, "sessionID" | "adoptedMarkerID" | "nativeParentSessionID" | "parentID"> & {
-  inherited?: string | null
-}
-
-export function deliveryOwner(doc: MissionDocV3): DeliveryOwner {
-  const { sessionID, adoptedMarkerID, nativeParentSessionID, parentID } = doc
-  return { sessionID, adoptedMarkerID, nativeParentSessionID, parentID }
-}
-
-// The first move pins the old parent's session, or null for a root.
-// Only accept the pin witnessed by the original admission.
-export function sameDeliveryOwner(doc: MissionDocV3, owner: DeliveryOwner) {
-  if (doc.sessionID !== owner.sessionID || doc.adoptedMarkerID !== owner.adoptedMarkerID) return false
-  if (owner.nativeParentSessionID !== undefined) return doc.nativeParentSessionID === owner.nativeParentSessionID
-  if (doc.nativeParentSessionID === undefined) return doc.parentID === owner.parentID
-  return doc.nativeParentSessionID === (owner.parentID === null ? null : owner.inherited)
-}
+export { deliveryOwner, sameDeliveryOwner, type DeliveryOwner } from "./idle-handoff"
 
 type TurnIdentity = DeliveryOwner & {
   runID?: string
@@ -360,7 +342,7 @@ export class MissionAutonomy {
     const owner = next ? undefined : deliveryOwner(doc)
     // Scope reentrant capture only to admission and its work check; bound per reader instance.
     const key = `${this.store.projectToken}:${doc.id}`
-    const capture = createIdleCapture(doc, next, initiatingObserved ?? -Infinity, initiator, nextObservation)
+    const capture = createIdleCapture(doc, next, initiatingObserved ?? -Infinity, initiator, nextObservation, owner)
     const ownRead = !idleReads.has(key)
     let admission: Awaited<ReturnType<MissionNativeBridge["autonomousAdmission"]>>
     let renewedWork: number | "unavailable" | "abort" | undefined
