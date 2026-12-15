@@ -10,10 +10,12 @@ pub mod new_instance_launcher;
 pub mod notices;
 pub(crate) mod popover;
 mod popup_fallback;
+pub(crate) mod splitter;
 pub mod tab_rename;
 pub mod temporary_close;
 mod titlebar_menu;
 pub use menu_bar::{MenuBar, MenuBarPick};
+pub use splitter::{Resize, SplitDragOutcome, SplitterDrag};
 pub mod transcript_filters;
 use crate::{
     Length, Space, TextRole, kit,
@@ -42,13 +44,6 @@ pub fn default_right_panel(window_width: f32) -> f32 {
     (window_width * 0.35).max(PANEL_MIN[1])
 }
 
-pub enum Resize {
-    Start,
-    Set(f32),
-    Nudge(f32),
-    End,
-}
-
 pub fn panel_grip<S: 'static>(
     key: &str,
     label: &str,
@@ -58,16 +53,14 @@ pub fn panel_grip<S: 'static>(
     desired: f32,
     min: f32,
     max: f32,
-    resize: impl Fn(&mut S, Resize, &mut Tx) + Clone + 'static,
+    resize: impl Fn(&mut S, Resize, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
     let zero = Some(0.0);
     let width = t.space(Space::Xs).px();
     let accent = t.color("accent-primary");
-    let drag_resize = resize.clone();
-    let sign = if leading != rtl { 1.0 } else { -1.0 };
-    let step = t.space(Space::Sm).px();
-    el().key(key)
+    let fine = t.space(Space::Sm).px();
+    let base = el()
         .w(width)
         .pin(
             (!leading).then_some(0.0),
@@ -75,10 +68,6 @@ pub fn panel_grip<S: 'static>(
             leading.then_some(0.0),
             zero,
         )
-        .role("separator")
-        .label(label)
-        .range_value(f64::from(desired), f64::from(min), f64::from(max))
-        .focusable(true)
         .focus_ring(
             t.metric("windowIconFocus", "outlineWidth").px(),
             0.0,
@@ -89,32 +78,25 @@ pub fn panel_grip<S: 'static>(
         } else {
             rune::Color::TRANSPARENT
         })
-        .hover(accent)
-        .cursor(rune::Cursor::ResizeColumn)
-        .touch_drags_at_once()
-        .on_drag(move |s, drag, tx| {
-            let event = match drag.phase {
-                rune::Phase::Down => {
-                    drag.data = desired;
-                    Resize::Start
-                }
-                rune::Phase::Move => Resize::Set(drag.data + sign * drag.dx),
-                rune::Phase::Up => Resize::End,
-            };
-            drag_resize(s, event, tx);
-        })
-        .on_key(move |s, event, tx| {
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            let delta = match event.key {
-                rune::Key::Left => -step,
-                rune::Key::Right => step,
-                _ => return false,
-            };
-            resize(s, Resize::Nudge(desired + delta * sign), tx);
-            true
-        })
+        .hover(accent);
+    splitter::attach_splitter(
+        base,
+        splitter::SplitterSpec {
+            key,
+            label,
+            help: None,
+            axis: splitter::SplitterAxis::Horizontal,
+            direction: splitter::panel_direction(leading, rtl),
+            value: desired,
+            min,
+            max,
+            fine_step: fine,
+            coarse_step: fine * splitter::COARSE_STEP_MULTIPLIER,
+            disabled: false,
+            touch_drags_at_once: true,
+        },
+        resize,
+    )
 }
 
 fn titlebar_height() -> f32 {
@@ -493,6 +475,11 @@ pub fn panel(width: f32, floating: bool) -> El {
         .min_h(0.0)
         .fill(tokens(layout::dark()).color("surface-secondary"));
     if floating { cover(base) } else { base.w(width) }
+}
+
+/// Applies the `surface-overlay` background role to a narrow floating drawer body.
+pub fn overlay_surface(element: El) -> El {
+    element.fill(tokens(layout::dark()).color("surface-overlay"))
 }
 
 pub fn cover(element: El) -> El {

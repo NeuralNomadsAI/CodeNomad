@@ -46,8 +46,8 @@ pub struct Owner {
     pub(super) model_picker_id: Option<(String, String)>,
     pub(super) model_picker_cache: std::cell::RefCell<Option<super::model_picker::CatalogCache>>,
     pub(crate) height_ratio: Option<f32>,
-    pub(super) resizing: bool,
-    pub(super) resize_start_height: f32,
+    pub(super) resize_drag: rune_theme_codenomad::shell::SplitterDrag,
+    pub(super) resize_restore_ratio: Option<f32>,
     pub(super) resize_viewport_height: std::cell::Cell<f32>,
     pub(crate) draft_was_empty: std::cell::Cell<bool>,
     pub(crate) running_revision: u64,
@@ -139,8 +139,8 @@ impl Default for Owner {
             model_picker_id: None,
             model_picker_cache: std::cell::RefCell::new(None),
             height_ratio: None,
-            resizing: false,
-            resize_start_height: 0.0,
+            resize_drag: rune_theme_codenomad::shell::SplitterDrag::default(),
+            resize_restore_ratio: None,
             resize_viewport_height: std::cell::Cell::new(640.0),
             draft_was_empty: std::cell::Cell::new(true),
             running_revision: 0,
@@ -350,7 +350,8 @@ impl Owner {
         self.agent_search = TextEdit::new("");
         self.thinking_picker = None;
         self.model_picker_active = None;
-        self.resizing = false;
+        self.resize_drag.cancel();
+        self.resize_restore_ratio = None;
         self.aside.close_and_reset();
         self.voice.reset();
         self.live_voice.reset();

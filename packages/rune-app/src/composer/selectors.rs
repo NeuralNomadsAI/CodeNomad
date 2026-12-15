@@ -2,9 +2,10 @@ use crate::{Phase, State, screen, strings::t};
 use rune::{El, Key, KeyEvent, Tx, col, edit::TextEdit};
 use rune_theme_codenomad::{
     Space, catalogue,
-    composer::{self as theme_composer, ResizeGesture, Selector, model_picker},
+    composer::{self as theme_composer, Selector, model_picker},
     interruption,
     layout::Layout,
+    shell::{Resize, SplitDragOutcome},
 };
 
 fn truncate_description(desc: &str) -> String {
@@ -540,84 +541,74 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
 
 pub(super) fn resize_handle(s: &State) -> El {
     let scope = s.input_scope.clone();
-    let drag_scope = scope.clone();
-    let key_scope = scope.clone();
     let disabled = s
         .agent
         .as_ref()
         .is_some_and(|agent| !agent.ids().is_empty() && !agent.dock_collapsed);
+    let viewport = s.composer.resize_viewport_height.get().max(240.0);
+    let (min_h, max_h) = interruption::composer_height_bounds(viewport);
+    let current = s
+        .composer
+        .height_ratio
+        .map(|ratio| (viewport * ratio).round().clamp(min_h, max_h))
+        .unwrap_or_else(|| {
+            interruption::default_composer_height(
+                s.tool_diff_preferences.composer_bounds.get()[3],
+                viewport,
+            )
+        });
     theme_composer::resize_handle(
         t("promptInput.resizeHandle.title"),
         disabled,
-        s.composer.resizing,
-        move |s: &mut State, gesture: ResizeGesture, saved: &mut f32, _tx: &mut Tx| {
-            if !s.current_scope(&drag_scope) {
+        s.composer.resize_drag.is_active(),
+        current,
+        min_h,
+        max_h,
+        move |s: &mut State, event: Resize, tx: &mut Tx| {
+            if !s.current_scope(&scope) {
                 return;
             }
             let viewport = s.composer.resize_viewport_height.get().max(240.0);
-            match gesture {
-                ResizeGesture::Down { .. } => {
-                    let measured = s.tool_diff_preferences.composer_bounds.get()[3];
-                    let base = if measured.is_finite() && measured >= 44.0 {
-                        measured
-                    } else {
-                        104.0
-                    };
-                    s.composer.resizing = true;
-                    s.composer.resize_start_height = base;
-                    *saved = s.composer.height_ratio.unwrap_or(-1.0);
-                }
-                ResizeGesture::Move { dy } => {
-                    if !s.composer.resizing {
-                        return;
+            let (min_h, max_h) = interruption::composer_height_bounds(viewport);
+            match event {
+                Resize::Start { clicks } => {
+                    let base = interruption::default_composer_height(
+                        s.tool_diff_preferences.composer_bounds.get()[3],
+                        viewport,
+                    );
+                    if s.composer.resize_drag.start(base, min_h, max_h, clicks) {
+                        s.composer.resize_restore_ratio = s.composer.height_ratio;
                     }
-                    let target = s.composer.resize_start_height - dy;
+                }
+                Resize::Move { travel, .. } => {
+                    if let Some(target) = s.composer.resize_drag.move_by(travel) {
+                        let (clamped, _) = interruption::clamp_composer_height(target, viewport);
+                        s.composer.height_ratio =
+                            Some(interruption::composer_height_ratio(clamped, viewport));
+                        tx.instant();
+                    }
+                }
+                Resize::End { cancelled } => {
+                    if let Some(outcome) = s.composer.resize_drag.end(cancelled) {
+                        if matches!(outcome, SplitDragOutcome::Cancelled { .. }) {
+                            s.composer.height_ratio = s.composer.resize_restore_ratio;
+                        }
+                        s.composer.resize_restore_ratio = None;
+                        tx.instant();
+                    }
+                }
+                Resize::Set(target) => {
                     let (clamped, _) = interruption::clamp_composer_height(target, viewport);
-                    s.composer.height_ratio = Some((clamped / viewport).clamp(0.08, 0.60));
+                    s.composer.height_ratio =
+                        Some(interruption::composer_height_ratio(clamped, viewport));
+                    tx.instant();
                 }
-                ResizeGesture::Up { cancelled } => {
-                    if cancelled {
-                        s.composer.height_ratio = (*saved > 0.0).then_some(*saved);
-                    }
-                    s.composer.resizing = false;
-                }
-            }
-        },
-        move |s: &mut State, event: &KeyEvent, _tx: &mut Tx| {
-            if !s.current_scope(&key_scope) || event.mods != rune::Mods::default() {
-                return false;
-            }
-            let viewport = s.composer.resize_viewport_height.get().max(240.0);
-            let current = s
-                .composer
-                .height_ratio
-                .map(|ratio| (viewport * ratio).round())
-                .unwrap_or_else(|| {
-                    let measured = s.tool_diff_preferences.composer_bounds.get()[3];
-                    if measured.is_finite() && measured >= 44.0 {
-                        measured
-                    } else {
-                        104.0
-                    }
-                });
-            match event.key {
-                Key::Up => {
-                    let (clamped, _) =
-                        interruption::clamp_composer_height(current + 24.0, viewport);
-                    s.composer.height_ratio = Some((clamped / viewport).clamp(0.08, 0.60));
-                    true
-                }
-                Key::Down => {
-                    let (clamped, _) =
-                        interruption::clamp_composer_height(current - 24.0, viewport);
-                    s.composer.height_ratio = Some((clamped / viewport).clamp(0.08, 0.60));
-                    true
-                }
-                Key::Home => {
+                Resize::Reset => {
+                    s.composer.resize_drag.cancel();
+                    s.composer.resize_restore_ratio = None;
                     s.composer.height_ratio = None;
-                    true
+                    tx.instant();
                 }
-                _ => false,
             }
         },
     )

@@ -69,7 +69,7 @@ fn hover_resolves_the_unkeyed_search_preview_age_and_worktree() {
 
 #[test]
 fn drag_accepts_native_splitters_for_panel_and_composer_resize() {
-    use crate::{composer::ResizeGesture, shell::Resize};
+    use crate::shell::Resize;
 
     #[derive(Default, Debug)]
     struct State {
@@ -88,8 +88,8 @@ fn drag_accepts_native_splitters_for_panel_and_composer_resize() {
                 40.0,
                 300.0,
                 |s: &mut State, event, _| match event {
-                    Resize::Set(w) => s.moved |= w > 100.0,
-                    Resize::End => s.ended = true,
+                    Resize::Move { value, .. } => s.moved |= value > 100.0,
+                    Resize::End { cancelled } => s.ended = !cancelled,
                     _ => {}
                 },
             );
@@ -97,12 +97,14 @@ fn drag_accepts_native_splitters_for_panel_and_composer_resize() {
                 "Resize composer",
                 false,
                 false,
-                |s: &mut State, event, _, _| match event {
-                    ResizeGesture::Move { dy } => s.moved |= dy < 0.0,
-                    ResizeGesture::Up { cancelled } => s.ended = !cancelled,
+                104.0,
+                44.0,
+                320.0,
+                |s: &mut State, event, _| match event {
+                    Resize::Move { travel, .. } => s.moved |= travel > 0.0,
+                    Resize::End { cancelled } => s.ended = !cancelled,
                     _ => {}
                 },
-                |_, _, _| false,
             );
             rune::row()
                 .child(el().size(100.0, 160.0).child(panel))
