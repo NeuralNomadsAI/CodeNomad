@@ -8,6 +8,7 @@ use rune::{El, Waker, col, edit::TextEdit, text};
 use rune_theme_codenomad::{
     Space, TextRole, field_kit,
     layout::{self, Layout, literal_field},
+    section_header::{self, HeaderScale},
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -273,11 +274,10 @@ pub(super) fn view<S: 'static>(
                     .inset_surface()
                     .pad(Space::Sm)
                     .separate(Space::Xs)
-                    .child(
-                        text(t("remoteControl.approval.title"))
-                            .text_role(TextRole::Title)
-                            .role("heading"),
-                    )
+                    .child(section_header::heading(
+                        t("remoteControl.approval.title"),
+                        HeaderScale::Title,
+                    ))
                     .child(text(&pending.device).literal_direction().wrap())
                     .child(text(&last_seen(&pending.created_at)))
                     .child(field)

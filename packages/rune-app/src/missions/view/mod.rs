@@ -21,10 +21,8 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
     search_field::{FieldSize, SearchField},
-    shell::{
-        self,
-        notices::sidebar::{self, SessionBadgeKind},
-    },
+    section_header::{self, HeaderScale},
+    shell::notices::sidebar::{self, SessionBadgeKind},
 };
 use std::{any::Any, rc::Rc};
 
@@ -290,7 +288,10 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         let mut cleanups = mtheme::section_band()
             .role("region")
             .label(t("missions.progress.cleanupHistory"))
-            .child(shell::panel_title(t("missions.progress.cleanupHistory")).role("heading"));
+            .child(section_header::heading(
+                t("missions.progress.cleanupHistory"),
+                HeaderScale::Panel,
+            ));
         for cleanup in &pending_cleanups {
             let counts = catalogue::format(
                 locale(),

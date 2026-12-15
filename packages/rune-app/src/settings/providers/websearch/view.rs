@@ -7,6 +7,7 @@ use rune::{El, Key, TextEdit, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     select::SelectOption,
     settings as chrome,
 };
@@ -344,12 +345,7 @@ fn configured_list<S: 'static>(
         let mut card = col()
             .full_width()
             .separate(Space::Xs)
-            .child(
-                text(&item.name)
-                    .text_role(TextRole::Title)
-                    .role("heading")
-                    .wrap_anywhere(),
-            )
+            .child(section_header::heading(&item.name, HeaderScale::Title).wrap_anywhere())
             .child(text(&summary).wrap().text_role(TextRole::Small));
         if has_credentials {
             card = card.child(actions);

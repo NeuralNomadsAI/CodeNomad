@@ -20,6 +20,7 @@ use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
+    section_header::{self, HeaderScale},
     settings,
     status_panel::{self, AutomationBadgeTone},
 };
@@ -890,7 +891,7 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
                 s.status_services.automations.cancel_delete_confirm(tx);
             }
         })
-        .child(text(title).text_role(TextRole::Button).role("heading"))
+        .child(section_header::heading(title, HeaderScale::Service))
         .child(settings::stats::caption(&message))
         .child(rune_theme_codenomad::button::confirm_footer(
             layout::button_tx(
@@ -1005,12 +1006,7 @@ fn detail_card(s: &State, item: &SessionAutomation) -> El {
         .separate(Space::Xs)
         .role("region")
         .label(&item.name)
-        .child(
-            text(&item.name)
-                .text_role(TextRole::Button)
-                .role("heading")
-                .wrap(),
-        )
+        .child(section_header::heading(&item.name, HeaderScale::Service))
         .child(settings::stats::caption(rows.join("\n")))
         .child(
             layout::action_row().child(
@@ -1046,12 +1042,7 @@ fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
                 s.status_services.automations.cancel_clear_done_confirm(tx);
             }
         })
-        .child(
-            text(title)
-                .text_role(TextRole::Button)
-                .role("heading")
-                .wrap(),
-        )
+        .child(section_header::heading(title, HeaderScale::Service))
         .child(text(&message).text_role(TextRole::Small).wrap())
         .child(rune_theme_codenomad::button::confirm_footer(
             layout::button_tx(

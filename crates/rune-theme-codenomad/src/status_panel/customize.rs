@@ -477,13 +477,11 @@ pub fn customization_item_row<S: 'static>(
 /// Solid's `.panel-extension-divider` between Reset and the Extensions section.
 pub fn customization_divider() -> El {
     let t = tokens(layout::dark());
-    row()
+    crate::primitives::horizontal_divider()
         .key("right-panel-customize-divider")
-        .w_full()
         .min_h(1.0)
         .max_h(1.0)
         .my(t.space(Space::Sm).px())
-        .fill(t.color("border-divider"))
         .a11y_hidden()
 }
 

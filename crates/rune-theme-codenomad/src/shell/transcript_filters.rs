@@ -1,6 +1,6 @@
 //! Conversation header "Message content" icon trigger, anchored popover, and filter rows.
 use crate::{
-    Length, Space, TextRole,
+    Length, Space,
     icon_button::IconButton,
     layout::{self, Layout},
     select::Select,
@@ -187,11 +187,8 @@ pub fn popup<S: 'static>(
         .py(t.space(Space::Sm).px())
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base").alpha(0.5))
         .child(
-            text(label)
-                .role("heading")
-                .key("transcript-filters-title")
-                .font(t.text(TextRole::Label))
-                .color(t.color("text-secondary")),
+            crate::section_header::heading(label, crate::section_header::HeaderScale::Label)
+                .key("transcript-filters-title"),
         );
     let body = super::popup_surface(anchor, dismiss)
         .key("transcript-filters")
