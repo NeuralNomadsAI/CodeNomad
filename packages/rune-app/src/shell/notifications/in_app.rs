@@ -7,16 +7,18 @@ use rune_theme_codenomad::{layout, shell::notices as theme};
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 
 const HISTORY: usize = 50;
-const BUBBLES: usize = 3;
+const BUBBLES: usize = theme::VISIBLE_TOASTS;
 const LIFETIME: Duration = Duration::from_secs(10);
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn test_update_bubbles(s: &State) -> Vec<(&str, bool)> {
     s.notifications
         .in_app
-        .bubbles
+        .toasts
+        .entries()
         .iter()
-        .map(|(record, _)| (record.body.as_str(), record.action.is_some()))
+        .rev()
+        .map(|entry| (entry.options.body.as_str(), entry.options.action.is_some()))
         .collect()
 }
 
@@ -28,12 +30,11 @@ pub(super) enum BubbleOptions {
     Persistent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum BubbleDeadline {
-    Remaining(Duration),
-    At(f64),
-    #[cfg(not(target_arch = "wasm32"))]
-    Persistent,
+fn compaction_key(target: &Target) -> String {
+    match &target.server {
+        Some(server) => format!("compaction:s:{server}\0{}", target.session),
+        None => format!("compaction:u:{}\0{}", target.backend_url, target.session),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,8 +74,10 @@ struct Record {
 pub(super) struct Inbox {
     next: u64,
     history: VecDeque<(Rc<Record>, bool)>,
-    bubbles: VecDeque<(Rc<Record>, BubbleDeadline)>,
+    toasts: theme::ToastStack<Rc<Record>>,
     opened: bool,
+    hovered: bool,
+    focused_within: bool,
     filter: theme::Filter,
     scheduled_wake: Option<f64>,
     viewport: (f32, f32),
@@ -137,8 +140,9 @@ impl Inbox {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn replace_desktop_notice(&mut self, screen: bool) {
-        if let Some(id) = self.desktop_notice.take() {
-            self.bubbles.retain(|(record, _)| record.id != id);
+        if let Some(id) = self.desktop_notice.take()
+            && self.dismiss_where(0.0, |entry| entry.options.id == id)
+        {
             self.dirty = true;
         }
         self.desktop_notice = screen.then_some(self.next);
@@ -146,11 +150,11 @@ impl Inbox {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_apk_notice(&mut self) -> bool {
-        let count = self.bubbles.len();
-        self.bubbles
-            .retain(|(record, _)| !matches!(record.action, Some(RecordAction::DownloadApk { .. })));
-        self.dirty |= count != self.bubbles.len();
-        count != self.bubbles.len()
+        let removed = self.dismiss_where(0.0, |entry| {
+            matches!(entry.options.action, Some(RecordAction::DownloadApk { .. }))
+        });
+        self.dirty |= removed;
+        removed
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -186,31 +190,43 @@ impl Inbox {
                 self.history.pop_back();
             }
         }
-        if record.replace
-            && let Some(target) = &record.target
+        let compaction_scope = record
+            .replace
+            .then(|| record.target.as_ref().map(compaction_key))
+            .flatten();
+        if !route.screen
+            && let Some(scope) = &compaction_scope
         {
-            self.bubbles.retain(|(current, _)| {
-                !current.replace
-                    || current
-                        .target
-                        .as_ref()
-                        .is_none_or(|old| !old.same_event_scope(target))
-            });
+            self.dismiss_where(0.0, |entry| entry.key == *scope);
         }
         if route.screen {
-            let deadline = match options {
+            let secs = match options {
                 // A supplied zero falls back to the Solid Toaster's eight-second default.
-                BubbleOptions::Toast(0) => BubbleDeadline::Remaining(Duration::from_secs(8)),
-                BubbleOptions::Toast(ms) => {
-                    BubbleDeadline::Remaining(Duration::from_millis(u64::from(ms)))
-                }
+                BubbleOptions::Toast(0) => Some(8.0),
+                BubbleOptions::Toast(ms) => Some(f64::from(ms) / 1000.0),
                 #[cfg(not(target_arch = "wasm32"))]
-                BubbleOptions::Persistent => BubbleDeadline::Persistent,
-                _ => BubbleDeadline::Remaining(LIFETIME),
+                BubbleOptions::Persistent => None,
+                _ => Some(LIFETIME.as_secs_f64()),
             };
-            self.bubbles.push_front((record, deadline));
-            if self.bubbles.len() > BUBBLES {
-                self.bubbles.pop_back();
+            let key = compaction_scope.unwrap_or_else(|| format!("record-{}", record.id));
+            let _ = self.toasts.step(theme::ToastEvent::Shown {
+                key,
+                options: record,
+                secs,
+                now: 0.0,
+            });
+            if let Some(secs) = secs
+                && let Some(front) = self.toasts.entries_mut().last_mut()
+            {
+                // Newly pushed bubbles anchor on the next tick or resume when the clock is known.
+                front.timer = theme::ToastTimer::Paused { left: secs };
+            }
+            while self.toasts.entries().len() > BUBBLES {
+                let oldest = self.toasts.entries()[0].id;
+                let _ = self.toasts.step(theme::ToastEvent::Dismissed {
+                    id: Some(oldest),
+                    now: 0.0,
+                });
             }
         }
     }
@@ -252,25 +268,20 @@ impl Inbox {
             return None;
         }
         let mut pending = self
-            .bubbles
+            .toasts
+            .entries()
             .iter()
-            .rev()
-            .filter(|(record, _)| !record.announced.replace(true))
-            .map(|(record, _)| format!("{}\n{}", record.title, record.body))
+            .filter(|entry| !entry.options.announced.replace(true))
+            .map(|entry| format!("{}\n{}", entry.options.title, entry.options.body))
             .peekable();
         pending.peek()?;
         // A transaction keeps one announcement. Preserve every new bubble in that update.
         Some(pending.collect::<Vec<_>>().join("\n"))
     }
 
+    #[cfg(test)]
     fn next_expiration(&self) -> Option<f64> {
-        self.bubbles
-            .iter()
-            .filter_map(|(_, deadline)| match *deadline {
-                BubbleDeadline::At(at) => Some(at),
-                _ => None,
-            })
-            .min_by(f64::total_cmp)
+        self.toasts.next_due()
     }
 
     pub(super) fn take_change(&mut self) -> bool {
@@ -282,7 +293,7 @@ impl Inbox {
     }
 
     pub(super) fn has_visible_bubbles(&self) -> bool {
-        !self.bubbles.is_empty() && !self.opened
+        !self.toasts.entries().is_empty() && !self.opened
     }
 
     pub(super) fn forget_tab(&mut self, tab: &str) {
@@ -293,11 +304,11 @@ impl Inbox {
                 .and_then(|target| target.tab.as_deref())
                 != Some(tab)
         };
-        let prior = (self.history.len(), self.bubbles.len());
-        self.bubbles.retain(|(record, _)| keep(record));
+        let prior = (self.history.len(), self.toasts.entries().len());
+        self.dismiss_where(0.0, |entry| !keep(&entry.options));
         self.history
             .retain(|(record, _)| !record.relayed || keep(record));
-        self.dirty |= prior != (self.history.len(), self.bubbles.len());
+        self.dirty |= prior != (self.history.len(), self.toasts.entries().len());
     }
 
     pub(super) fn unread(&self) -> usize {
@@ -326,22 +337,119 @@ impl Inbox {
         }
     }
 
+    fn paused(&self) -> bool {
+        self.opened || self.hovered || self.focused_within
+    }
+
+    fn reconcile_stack_pause(&mut self, now: f64) {
+        if self.toasts.entries().is_empty() {
+            self.hovered = false;
+            self.focused_within = false;
+            self.scheduled_wake = None;
+            if self.toasts.stack().expanded() {
+                let _ = self.toasts.step(theme::ToastEvent::PointerLeft { now });
+            }
+            return;
+        }
+        let interact_paused = !self.opened && (self.hovered || self.focused_within);
+        if interact_paused && !self.toasts.stack().expanded() {
+            let _ = self.toasts.step(theme::ToastEvent::PointerOver { now });
+        } else if !interact_paused && self.toasts.stack().expanded() {
+            let _ = self.toasts.step(theme::ToastEvent::PointerLeft { now });
+        }
+    }
+
+    fn dismiss_where(
+        &mut self,
+        now: f64,
+        mut predicate: impl FnMut(&theme::ToastEntry<Rc<Record>>) -> bool,
+    ) -> bool {
+        let ids: Vec<u64> = self
+            .toasts
+            .entries()
+            .iter()
+            .filter(|entry| predicate(entry))
+            .map(|entry| entry.id)
+            .collect();
+        if ids.is_empty() {
+            return false;
+        }
+        for id in ids {
+            let _ = self
+                .toasts
+                .step(theme::ToastEvent::Dismissed { id: Some(id), now });
+        }
+        self.reconcile_stack_pause(now);
+        true
+    }
+
+    fn sync_wake(&mut self, tx: &mut Tx) {
+        if let Some(deadline) = self.toasts.next_due() {
+            if self.scheduled_wake != Some(deadline) {
+                self.scheduled_wake = Some(deadline);
+                tx.wake_at(deadline);
+            }
+        } else {
+            self.scheduled_wake = None;
+        }
+    }
+
+    fn set_hovered(&mut self, over: bool, now: f64, tx: &mut Tx) {
+        if self.hovered == over {
+            tx.live_only();
+            return;
+        }
+        self.hovered = over;
+        if !self.opened && !self.toasts.entries().is_empty() {
+            self.reconcile_stack_pause(now);
+            self.sync_wake(tx);
+        }
+        tx.live_only();
+    }
+
+    fn set_focused_within(&mut self, inside: bool, now: f64, tx: &mut Tx) {
+        if self.focused_within == inside {
+            tx.live_only();
+            return;
+        }
+        self.focused_within = inside;
+        if !self.opened && !self.toasts.entries().is_empty() {
+            self.reconcile_stack_pause(now);
+            self.sync_wake(tx);
+        }
+        tx.live_only();
+    }
+
+    fn dismiss_record(&mut self, id: u64, now: f64, tx: &mut Tx) {
+        if self.dismiss_where(now, |entry| entry.options.id == id) {
+            self.sync_wake(tx);
+            tx.instant();
+        }
+    }
+
     fn anchor_bubbles(&mut self, now: f64) {
-        for (_, deadline) in &mut self.bubbles {
-            if let BubbleDeadline::Remaining(duration) = *deadline {
-                *deadline = BubbleDeadline::At(now + duration.as_secs_f64());
+        if self.paused() {
+            return;
+        }
+        for entry in self.toasts.entries_mut() {
+            if let theme::ToastTimer::Paused { left } = entry.timer {
+                entry.timer = theme::ToastTimer::Running { due: now + left };
             }
         }
     }
 
     fn pause_bubbles(&mut self, now: f64) {
         self.opened = true;
+        self.hovered = false;
+        self.focused_within = false;
         self.filter = theme::Filter::All;
         self.scheduled_wake = None;
-        for (_, deadline) in &mut self.bubbles {
-            if let BubbleDeadline::At(at) = *deadline {
-                *deadline = BubbleDeadline::Remaining(Duration::from_secs_f64((at - now).max(0.0)));
-            }
+        let _ = self.toasts.step(theme::ToastEvent::Page {
+            page: theme::ToastPage::Hidden,
+            now,
+        });
+        if self.toasts.stack().expanded() {
+            let _ = self.toasts.step(theme::ToastEvent::PointerLeft { now });
         }
     }
 
@@ -349,7 +457,10 @@ impl Inbox {
         if self.opened {
             self.opened = false;
             self.scheduled_wake = None;
-            self.anchor_bubbles(now);
+            let _ = self.toasts.step(theme::ToastEvent::Page {
+                page: theme::ToastPage::Shown,
+                now,
+            });
         }
     }
 }
@@ -409,40 +520,28 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let seeded = maybe_load_fixture(s, &mut inbox);
     #[cfg(not(all(feature = "test-support", not(target_arch = "wasm32"))))]
     let seeded = false;
-    let prior = (inbox.history.len(), inbox.bubbles.len());
+    let prior = (inbox.history.len(), inbox.toasts.entries().len());
     let current = |record: &Record| {
         record
             .target
             .as_ref()
             .is_none_or(|target| crate::workspace::owns_notification(s, target))
     };
-    let visible = !inbox.opened;
     inbox
         .history
         .retain(|(record, _)| !record.relayed || current(record));
-    if visible {
-        inbox.anchor_bubbles(now);
+    inbox.dismiss_where(now, |entry| !current(&entry.options));
+    inbox.anchor_bubbles(now);
+    let _ = inbox.toasts.step(theme::ToastEvent::Tick { now });
+    if inbox.toasts.entries().is_empty() {
+        inbox.reconcile_stack_pause(now);
     }
-    inbox.bubbles.retain(|(record, deadline)| {
-        let alive = match *deadline {
-            BubbleDeadline::At(at) => !visible || at > now,
-            _ => true,
-        };
-        alive && current(record)
-    });
-    if visible && let Some(deadline) = inbox.next_expiration() {
-        if inbox.scheduled_wake != Some(deadline) {
-            inbox.scheduled_wake = Some(deadline);
-            tx.wake_at(deadline);
-        }
-    } else {
-        inbox.scheduled_wake = None;
-    }
+    inbox.sync_wake(tx);
     #[cfg(target_arch = "wasm32")]
     if let Some(announcement) = inbox.announcement() {
         layout::announce_polite(tx, announcement);
     }
-    let changed = seeded || prior != (inbox.history.len(), inbox.bubbles.len());
+    let changed = seeded || prior != (inbox.history.len(), inbox.toasts.entries().len());
     s.notifications.in_app = inbox;
     if changed {
         s.notifications.sync_badge();
@@ -524,23 +623,33 @@ pub(crate) fn open_history(s: &mut State, tx: &mut Tx) {
 
 fn close(s: &mut State, tx: &mut Tx) {
     s.notifications.in_app.resume_bubbles(tx.clock());
+    s.notifications.in_app.sync_wake(tx);
     tx.return_focus(theme::ANCHOR, tx.focus_visible());
     tx.instant();
 }
 
 pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     let inbox = &s.notifications.in_app;
-    if !inbox.bubbles.is_empty() && !inbox.opened {
-        output.push(
-            theme::bubbles(
-                inbox
-                    .bubbles
-                    .iter()
-                    .map(|(record, _)| bubble_card(s, record, inbox.viewport.1)),
-                inbox.viewport.0,
-            )
-            .key("notification-bubbles"),
-        );
+    if !inbox.toasts.entries().is_empty() && !inbox.opened {
+        output.push(theme::toast_region(
+            "notification-bubbles",
+            t("settings.nav.notifications"),
+            inbox
+                .toasts
+                .entries()
+                .iter()
+                .rev()
+                .map(|entry| bubble_card(s, &entry.options, inbox.viewport.1)),
+            inbox.viewport.0,
+            |s: &mut State, over, tx| {
+                s.notifications.in_app.set_hovered(over, tx.clock(), tx);
+            },
+            |s: &mut State, inside, tx| {
+                s.notifications
+                    .in_app
+                    .set_focused_within(inside, tx.clock(), tx);
+            },
+        ));
     }
     if inbox.opened {
         let unread = inbox.unread();
@@ -574,6 +683,7 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
             },
             |s: &mut State, tx| {
                 s.notifications.in_app.resume_bubbles(tx.clock());
+                s.notifications.in_app.sync_wake(tx);
                 tx.instant();
                 crate::settings::open_notifications(s);
             },
@@ -671,10 +781,7 @@ pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordActio
     if let Some(id) = id {
         s.notifications.in_app.read(id);
         s.notifications.sync_badge();
-        s.notifications
-            .in_app
-            .bubbles
-            .retain(|(record, _)| record.id != id);
+        s.notifications.in_app.dismiss_record(id, tx.clock(), tx);
     }
     let url: &str = match action {
         RecordAction::OpenUpdate { url } => {
@@ -779,10 +886,7 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
                         }
                         s.notifications.in_app.read(id);
                         s.notifications.sync_badge();
-                        s.notifications
-                            .in_app
-                            .bubbles
-                            .retain(|(record, _)| record.id != id);
+                        s.notifications.in_app.dismiss_record(id, tx.clock(), tx);
                         activate_notice(s, target.clone());
                     }),
                 }
@@ -820,7 +924,6 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
 fn bubble_card(s: &State, record: &Record, height: f32) -> El {
     let skip_tab = s.shell.has_floating();
     let id = record.id;
-    let title = theme::title(&record.title);
     let mut toolbar = layout::action_row();
     if let Some(action) = &record.action {
         let action = release_action(s, action, id);
@@ -842,30 +945,36 @@ fn bubble_card(s: &State, record: &Record, height: f32) -> El {
             "interruption.viewConversation"
         };
         toolbar = toolbar.child(
-            layout::button_tx(t(label), false, move |s: &mut State, _| {
+            layout::button_tx(t(label), false, move |s: &mut State, tx| {
                 s.notifications.in_app.read(id);
                 s.notifications.sync_badge();
-                s.notifications
-                    .in_app
-                    .bubbles
-                    .retain(|(record, _)| record.id != id);
+                s.notifications.in_app.dismiss_record(id, tx.clock(), tx);
                 activate_notice(s, target.clone());
             })
             .tab_index(if skip_tab { -1 } else { 0 }),
         );
     }
     toolbar = toolbar.child(
-        layout::button(t("toastHistory.close"), false, move |s: &mut State| {
-            s.notifications
-                .in_app
-                .bubbles
-                .retain(|(record, _)| record.id != id);
+        layout::button_tx(t("toastHistory.close"), false, move |s: &mut State, tx| {
+            s.notifications.in_app.dismiss_record(id, tx.clock(), tx);
         })
         .tab_index(if skip_tab { -1 } else { 0 })
         .key(format!("notification-dismiss-{id}")),
     );
-    theme::record(title, &record.body, toolbar, Some(height), skip_tab)
-        .key(format!("notification-{id}"))
+    theme::toast(
+        theme::ToastCard {
+            key: format!("notification-{id}"),
+            variant: record.variant,
+            title: &record.title,
+            body: &record.body,
+            toolbar,
+            bubble_height: Some(height),
+            skip_tab,
+        },
+        move |s: &mut State, tx| {
+            s.notifications.in_app.dismiss_record(id, tx.clock(), tx);
+        },
+    )
 }
 
 #[cfg(test)]
