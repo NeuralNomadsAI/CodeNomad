@@ -229,6 +229,7 @@ pub fn window<S: 'static>(spec: rune::WindowSpec<S>) -> rune::WindowSpec<S> {
 }
 
 /// A shared secondary window drawing its text as the app's main window does, with standard OS chrome.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) fn shared_window<S: 'static>(
     spec: rune::SharedWindowSpec<S>,
 ) -> rune::SharedWindowSpec<S> {
