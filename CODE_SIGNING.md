@@ -45,7 +45,7 @@ keep their own signatures (the OpenJS Foundation's `node.exe`).
 2. The signing job uploads the unsigned installer as a GitHub Actions artifact and
    submits it to the SignPath project `CodeNomad` (`.github/actions/signpath-sign`),
    which verifies the artifact's origin before signing: one request per release.
-3. The artifact configuration `rune-windows-installer` in
+3. The artifact configuration `windows-installer` in
    `.signpath/artifact-configurations/` (kept identical to the one in SignPath)
    lists the exact file and requires the product name `CodeNomad` and the
    full release version as its product version.
