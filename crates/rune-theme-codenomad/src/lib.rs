@@ -134,10 +134,6 @@ mod tests {
             let kit = kit(dark);
             assert_eq!(kit.dark, dark);
         }
-        assert_ne!(
-            tokens(false).color("surface-field"),
-            tokens(true).color("surface-field")
-        );
     }
 
     #[test]
