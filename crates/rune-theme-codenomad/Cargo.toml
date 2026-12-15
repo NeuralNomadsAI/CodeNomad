@@ -15,7 +15,7 @@ required-features = ["test-support"]
 [dependencies]
 miniz_oxide = "0.9"
 rune = { workspace = true }
-rune-kit = { workspace = true, features = ["markdown", "sortable"] }
+rune-kit = { workspace = true, features = ["ansi-log", "code-editor", "markdown", "sortable"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_json = { workspace = true }
 
