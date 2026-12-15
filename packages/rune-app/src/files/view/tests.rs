@@ -136,11 +136,14 @@ fn eye_opens_real_reader_and_return_preserves_chat_draft_without_prompt() {
             .complete(read, Ok(vec![entry.clone(), other.clone()]), Ok);
         ui.rows = vec![entry, other]
             .into_iter()
-            .map(|entry| Row {
+            .enumerate()
+            .map(|(index, entry)| Row {
                 entry,
                 parent: ".".into(),
                 depth: 1,
                 expanded: None,
+                pos_in_set: index + 1,
+                set_size: 2,
                 busy: false,
             })
             .collect();

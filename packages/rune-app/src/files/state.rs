@@ -60,6 +60,8 @@ pub struct Row<'a> {
     pub parent: &'a str,
     pub depth: usize,
     pub expanded: Option<bool>,
+    pub pos_in_set: usize,
+    pub set_size: usize,
 }
 pub struct Tree {
     owner: Arc<()>,
@@ -156,7 +158,11 @@ impl Tree {
     }
     pub fn rows(&self) -> Vec<Row<'_>> {
         fn visit<'a>(state: &'a Snapshot, path: &'a str, depth: usize, rows: &mut Vec<Row<'a>>) {
-            for entry in state.directories.get(path).into_iter().flatten() {
+            let Some(entries) = state.directories.get(path) else {
+                return;
+            };
+            let set_size = entries.len();
+            for (index, entry) in entries.iter().enumerate() {
                 let expanded = (entry.kind == EntryKind::Directory)
                     .then(|| state.expanded.contains(&entry.path));
                 rows.push(Row {
@@ -164,6 +170,8 @@ impl Tree {
                     parent: path,
                     depth,
                     expanded,
+                    pos_in_set: index + 1,
+                    set_size,
                 });
                 if expanded == Some(true) {
                     visit(state, &entry.path, depth + 1, rows);

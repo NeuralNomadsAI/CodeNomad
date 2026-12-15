@@ -106,6 +106,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                         depth: row.depth as u32,
                         selected: ui.tree.selected() == Some(path.as_str()),
                         expanded: row.expanded,
+                        pos_in_set: Some((row.pos_in_set, row.set_size)),
                         icon: workspace_tree::entry_icon(
                             &row.entry.name,
                             folder.then_some(row.expanded.unwrap_or(false)),
@@ -125,7 +126,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                             && s.current_scope(&scope)
                             && s.files
                                 .as_mut()
-                                .is_some_and(|ui| ui.navigate(&path, &key.key, rtl, tx))
+                                .is_some_and(|ui| ui.navigate_event(&path, key, rtl, tx))
                     }
                 })
                 .on_press(screen::action(&row_scope, move |s| {

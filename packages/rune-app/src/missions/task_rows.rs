@@ -243,15 +243,17 @@ impl TaskRows {
         // Keep ordinary task pages (<= 60 rows) in a direct flow column so intrinsic
         // row heights never collide with sibling mission rows inside the shared panel
         // scroller; keep virtual_rows for oversized plans (e.g. 2,400 tasks).
-        if visible_indices.len() <= 60 {
+        let total_visible = visible_indices.len();
+        if total_visible <= 60 {
             let mut list = mtheme::column()
                 .role("tree")
                 .label(t("missionsPanel.tasks"));
-            for index in visible_indices {
+            for (visible_pos, index) in visible_indices.into_iter().enumerate() {
                 let task = &self.displayed()[index];
                 let row_el = crate::strings::with_locale(language, || {
                     self.row(
                         index,
+                        Some((visible_pos + 1, total_visible)),
                         task,
                         selected_task_id.as_deref(),
                         on_select.as_ref(),
@@ -281,6 +283,7 @@ impl TaskRows {
                 crate::strings::with_locale(language, || {
                     rows.row(
                         index,
+                        Some((i + 1, indices.len())),
                         task,
                         selected_task_id.as_deref(),
                         on_select.as_ref(),
@@ -300,6 +303,7 @@ impl TaskRows {
     fn row<S: 'static>(
         &self,
         index: usize,
+        pos_in_set: Option<(usize, usize)>,
         task: &Task,
         selected_task_id: Option<&str>,
         on_select: Option<&TaskSelect<S>>,
@@ -355,6 +359,7 @@ impl TaskRows {
         let row = mtheme::task_row(
             format!("mission-task-{}", task.id),
             format!("mission-task-select-{}", task.id),
+            pos_in_set,
             selected,
             node_state == GraphNodeState::Retired,
             meta.glyph,
@@ -518,12 +523,35 @@ mod tests {
         assert!(rt.find("mission-task-tsk-0").is_some());
         assert!(rt.find("mission-task-rail-tsk-0").is_some());
         assert!(rt.find("mission-task-tsk-2399").is_none());
+        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if node["key"] == key {
+                return Some(node);
+            }
+            node["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| find_a11y(child, key))
+        }
+        let first_a11y = rt.accessibility_json();
+        let first_task =
+            find_a11y(&first_a11y, "mission-task-select-tsk-0").expect("first task treeitem");
+        assert_eq!(first_task["role"], "tree-item");
+        assert_eq!(first_task["level"], 1);
+        assert_eq!(first_task["position"], 1);
+        assert_eq!(first_task["setSize"], 2400);
+
         rt.update(|_, tx| tx.scroll_into_view("mission-task-tsk-2399"));
         for _ in 0..8 {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.find("mission-task-tsk-2399").is_some());
         assert!(rt.find("mission-task-tsk-0").is_none());
+        let last_a11y = rt.accessibility_json();
+        let last_task =
+            find_a11y(&last_a11y, "mission-task-select-tsk-2399").expect("last task treeitem");
+        assert_eq!(last_task["level"], 1);
+        assert_eq!(last_task["position"], 2400);
+        assert_eq!(last_task["setSize"], 2400);
     }
 
     #[test]

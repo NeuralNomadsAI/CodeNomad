@@ -62,6 +62,8 @@ pub(super) struct VisibleRow {
     pub(super) expanded: bool,
     pub(super) parent_archived: bool,
     pub(super) descendants: Vec<(String, bool)>,
+    pub(super) pos_in_set: usize,
+    pub(super) set_size: usize,
 }
 
 struct ProjectedNode {
@@ -180,34 +182,43 @@ fn project_node(
     })
 }
 
-fn flatten_projected_node(
+fn flatten_projected_siblings(
     s: &State,
-    node: ProjectedNode,
+    siblings: Vec<ProjectedNode>,
     emitted: &mut HashSet<String>,
     out: &mut Vec<VisibleRow>,
 ) {
-    if !emitted.insert(node.id.clone()) {
-        return;
-    }
-    let has_children = node
-        .children
-        .iter()
-        .any(|child| !emitted.contains(&child.id));
-    let expanded = has_children && session_actions::is_expanded(s, &node.id);
-    out.push(VisibleRow {
-        id: node.id,
-        title: node.title,
-        depth: node.depth,
-        is_subsession: node.is_subsession,
-        has_children,
-        expanded,
-        parent_archived: node.archived,
-        descendants: node.descendants,
-    });
-    if expanded {
-        for child in node.children {
-            flatten_projected_node(s, child, emitted, out);
+    let mut sibling_slots = Vec::with_capacity(siblings.len());
+    for node in siblings {
+        if !emitted.insert(node.id.clone()) {
+            continue;
         }
+        let has_children = node
+            .children
+            .iter()
+            .any(|child| !emitted.contains(&child.id));
+        let expanded = has_children && session_actions::is_expanded(s, &node.id);
+        sibling_slots.push(out.len());
+        out.push(VisibleRow {
+            id: node.id,
+            title: node.title,
+            depth: node.depth,
+            is_subsession: node.is_subsession,
+            has_children,
+            expanded,
+            parent_archived: node.archived,
+            descendants: node.descendants,
+            pos_in_set: 0,
+            set_size: 0,
+        });
+        if expanded {
+            flatten_projected_siblings(s, node.children, emitted, out);
+        }
+    }
+    let set_size = sibling_slots.len();
+    for (index, slot) in sibling_slots.into_iter().enumerate() {
+        out[slot].pos_in_set = index + 1;
+        out[slot].set_size = set_size;
     }
 }
 
@@ -612,9 +623,7 @@ fn compute_visible_rows(
         });
         let mut emitted = HashSet::new();
         let mut rows = Vec::with_capacity(projected_roots.len());
-        for projected in projected_roots {
-            flatten_projected_node(s, projected, &mut emitted, &mut rows);
-        }
+        flatten_projected_siblings(s, projected_roots, &mut emitted, &mut rows);
         return (rows, 0);
     }
 
@@ -734,9 +743,11 @@ fn compute_visible_rows(
     } else {
         0
     };
+    let set_size = matches.len();
     let rows = matches
         .into_iter()
-        .map(|c| VisibleRow {
+        .enumerate()
+        .map(|(index, c)| VisibleRow {
             id: c.id,
             title: c.title,
             depth: 0,
@@ -745,6 +756,8 @@ fn compute_visible_rows(
             expanded: false,
             parent_archived: c.archived,
             descendants: Vec::new(),
+            pos_in_set: index + 1,
+            set_size,
         })
         .collect();
     (rows, hidden_match_count)

@@ -18,6 +18,9 @@ pub struct ListRow<S: 'static> {
     description: Option<String>,
     help: Option<String>,
     selected: bool,
+    tree_level: Option<u32>,
+    tree_expanded: Option<bool>,
+    tree_position: Option<(usize, usize)>,
     disabled: bool,
     disabled_opacity: Option<f32>,
     focusable: Option<bool>,
@@ -51,6 +54,9 @@ impl<S: 'static> ListRow<S> {
             description: None,
             help: None,
             selected: false,
+            tree_level: None,
+            tree_expanded: None,
+            tree_position: None,
             disabled: false,
             disabled_opacity: None,
             focusable: None,
@@ -116,6 +122,27 @@ impl<S: 'static> ListRow<S> {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub fn tree_level(mut self, level: u32) -> Self {
+        self.tree_level = Some(level.max(1));
+        self
+    }
+
+    pub fn tree_expanded(mut self, expanded: Option<bool>) -> Self {
+        self.tree_expanded = expanded;
+        self
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn tree_position(mut self, pos_in_set: usize, set_size: usize) -> Self {
+        self.tree_position = Some((pos_in_set, set_size));
+        self
+    }
+
+    pub fn maybe_tree_position(mut self, position: Option<(usize, usize)>) -> Self {
+        self.tree_position = position;
         self
     }
 
@@ -211,7 +238,23 @@ impl<S: 'static> ListRow<S> {
 
     pub fn build_for(self, dark: bool) -> El {
         let (rest_fill, hover_fill, selected_border) = self.selection.resolve(dark, self.selected);
-        let mut el = self.role.apply(row(), self.selected).min_w(0.0);
+        let mut el = if self.role == RowRole::TreeItem {
+            super::tree_item_aria(
+                row(),
+                self.label.as_deref(),
+                self.tree_level.unwrap_or(1),
+                self.tree_expanded,
+                self.selected,
+                self.tree_position,
+            )
+            .min_w(0.0)
+        } else {
+            let mut el = self.role.apply(row(), self.selected).min_w(0.0);
+            if let Some(label) = self.label {
+                el = el.label(label);
+            }
+            el
+        };
         if self.full_width {
             el = el.w_full();
         } else if self.remaining {
@@ -222,9 +265,6 @@ impl<S: 'static> ListRow<S> {
         }
         if let Some(key) = self.key {
             el = el.key(key);
-        }
-        if let Some(label) = self.label {
-            el = el.label(label);
         }
         if let Some(desc) = self.description {
             el = el.description(desc);

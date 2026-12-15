@@ -30,6 +30,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                     depth: 1,
                     selected: s.selected,
                     expanded: s.expanded,
+                    pos_in_set: Some((2, 4)),
                     icon: &icons::CHEVRON_RIGHT,
                     busy: s.busy,
                     actions: Some(
@@ -100,6 +101,8 @@ fn row_retains_names_levels_selection_and_lazy_branch_semantics() {
                 let row = find(&tree, "tree-item").unwrap_or_else(|| panic!("{tree}"));
                 assert_eq!(row["name"], "src");
                 assert_eq!(row["level"], 1);
+                assert_eq!(row["position"], 2);
+                assert_eq!(row["setSize"], 4);
                 let states = row["states"].as_array().unwrap();
                 assert!(states.iter().any(|s| s == "selected"));
                 assert_eq!(

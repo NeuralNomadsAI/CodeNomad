@@ -49,6 +49,8 @@ pub fn mission_row<S: 'static>(
         container_key,
         select_key,
         0,
+        None,
+        None,
         selected,
         chevron,
         flag_glyph,
@@ -69,6 +71,8 @@ pub fn mission_row_indented<S: 'static>(
     container_key: String,
     select_key: String,
     depth: usize,
+    expanded: Option<bool>,
+    pos_in_set: Option<(usize, usize)>,
     selected: bool,
     chevron: Option<El>,
     flag_glyph: &'static Icon,
@@ -94,6 +98,9 @@ pub fn mission_row_indented<S: 'static>(
     let leading = chevron.unwrap_or_else(crate::shell::notices::sidebar::row_expander_spacer);
     let mut select_btn = crate::list_row::ListRow::tree_item(title, selected)
         .key(select_key)
+        .tree_level(depth as u32 + 1)
+        .tree_expanded(expanded)
+        .maybe_tree_position(pos_in_set)
         .description(description)
         .remaining()
         .gap(t.space(Space::Xs).px())
@@ -133,6 +140,7 @@ pub fn mission_row_indented<S: 'static>(
 pub fn task_row<S: 'static>(
     container_key: String,
     select_key: String,
+    pos_in_set: Option<(usize, usize)>,
     selected: bool,
     retired: bool,
     status_glyph: &'static Icon,
@@ -172,6 +180,8 @@ pub fn task_row<S: 'static>(
     let leading = rail.unwrap_or_else(|| rune::el().w(MISSION_GRAPH_WIDTH).h(MISSION_ROW_HEIGHT));
     let select_btn = crate::list_row::ListRow::tree_item(title, selected)
         .key(select_key)
+        .tree_level(1)
+        .maybe_tree_position(pos_in_set)
         .description(description)
         .help(description)
         .remaining()

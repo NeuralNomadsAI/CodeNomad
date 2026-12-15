@@ -624,3 +624,104 @@ fn long_title_desktop_row_folds_actions_into_overflow_menu_instead_of_overlappin
         "Right arrow on a long-title row must focus the compact overflow trigger"
     );
 }
+
+#[test]
+fn session_tree_exposes_aria_hierarchy_and_supports_home_end_navigation() {
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.client.record_session_children(
+        &project.id,
+        vec![
+            codenomad_client::http::ChildSession {
+                id: "sub_a".into(),
+                title: "Sub A".into(),
+                parent_id: "ses_1".into(),
+                updated: 200,
+            },
+            codenomad_client::http::ChildSession {
+                id: "sub_b".into(),
+                title: "Sub B".into(),
+                parent_id: "ses_1".into(),
+                updated: 150,
+            },
+        ],
+    );
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend);
+        l.sessions = vec![
+            Session {
+                id: "ses_1".into(),
+                title: "First".into(),
+            },
+            Session {
+                id: "ses_2".into(),
+                title: "Second".into(),
+            },
+            Session {
+                id: "ses_3".into(),
+                title: "Third".into(),
+            },
+        ];
+    }
+
+    let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    click(&mut rt, "session-expand-ses_1");
+    settle(&mut rt);
+
+    let a11y = rt.accessibility_json();
+    let root_1 = super::find_node(&a11y, "session-ses_1").expect("ses_1 treeitem");
+    assert_eq!(root_1["role"], "tree-item");
+    assert_eq!(root_1["level"], 1);
+    assert_eq!(root_1["position"], 1);
+    assert_eq!(root_1["setSize"], 3);
+    assert!(
+        root_1["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == "expanded"))
+    );
+
+    let child_a = super::find_node(&a11y, "session-sub_a").expect("sub_a treeitem");
+    assert_eq!(child_a["level"], 2);
+    assert_eq!(child_a["position"], 1);
+    assert_eq!(child_a["setSize"], 2);
+
+    let child_b = super::find_node(&a11y, "session-sub_b").expect("sub_b treeitem");
+    assert_eq!(child_b["level"], 2);
+    assert_eq!(child_b["position"], 2);
+    assert_eq!(child_b["setSize"], 2);
+
+    let root_3 = super::find_node(&a11y, "session-ses_3").expect("ses_3 treeitem");
+    assert_eq!(root_3["level"], 1);
+    assert_eq!(root_3["position"], 3);
+    assert_eq!(root_3["setSize"], 3);
+
+    rt.update(|_, tx| tx.focus("session-ses_1", true));
+    settle(&mut rt);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::End,
+        mods: rune::Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("session-ses_3")),
+        "End must focus the last visible session row"
+    );
+
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Home,
+        mods: rune::Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("session-ses_1")),
+        "Home must focus the first visible session row"
+    );
+}
