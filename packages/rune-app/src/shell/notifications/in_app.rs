@@ -8,7 +8,6 @@ use rune::{Tx, WakeKey};
 use rune_theme_codenomad::layout;
 use rune_theme_codenomad::shell::notices as theme;
 use std::{collections::VecDeque, rc::Rc, time::Duration};
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) use view::invoke_update;
 pub(crate) use view::{direct_entry, entry, layers, open_history};
 
