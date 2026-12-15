@@ -9,7 +9,7 @@ use rune::{El, col};
 use rune_theme_codenomad::{
     Space,
     button::Button,
-    field_kit, info_trigger,
+    form_controls, info_trigger,
     layout::{self, Layout},
     primitives,
     section_header::{self, HeaderScale},
@@ -233,8 +233,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
             ],
         ))
         .child(
-            input
-                .build(&field_kit(layout::dark()))
+            form_controls::build_text_input(input)
                 .literal_direction()
                 .key("plugins-add-spec"),
         )
