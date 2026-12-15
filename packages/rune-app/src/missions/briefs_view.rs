@@ -7,7 +7,7 @@ use crate::strings::{locale, t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     button::{self, Button},
-    catalogue, feedback, field_kit, layout,
+    catalogue, feedback, form_controls, layout,
     missions::{self as mtheme, CalloutTone},
     window_control::{CloseKind, close_button_with_disabled},
 };
@@ -130,21 +130,22 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
         }
         Mode::Save(save) => {
             let name_owner = owner.clone();
-            let field = layout::hinted_field(&save.name, t("missions.models.name"))
-                .label(t("missions.models.name"))
-                .disabled(ui.briefs.saving())
-                .on_edit(move |state: &mut S| {
-                    let (panel, fallback) = name_owner.get(state);
-                    if let Some(panel) = panel {
-                        panel.briefs.clear_confirmation();
-                        if let Some(Mode::Save(save)) = &mut panel.briefs.mode {
-                            return &mut save.name;
+            let field = form_controls::build_text_input(
+                layout::hinted_field(&save.name, t("missions.models.name"))
+                    .label(t("missions.models.name"))
+                    .disabled(ui.briefs.saving())
+                    .on_edit(move |state: &mut S| {
+                        let (panel, fallback) = name_owner.get(state);
+                        if let Some(panel) = panel {
+                            panel.briefs.clear_confirmation();
+                            if let Some(Mode::Save(save)) = &mut panel.briefs.mode {
+                                return &mut save.name;
+                            }
                         }
-                    }
-                    fallback
-                })
-                .build(&field_kit(layout::dark()))
-                .key("mission-brief-name");
+                        fallback
+                    }),
+            )
+            .key("mission-brief-name");
             let confirming = ui.briefs.confirming();
             let save_label = if confirming.is_some() {
                 "missions.models.replace"

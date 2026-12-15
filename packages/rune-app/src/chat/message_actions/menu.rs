@@ -13,7 +13,7 @@ use codenomad_client::{inbox::QueuedPrompt, prompt::Delivery};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu, MenuTrigger},
-    catalogue, document_reader, layout,
+    catalogue, layout,
     transcript::{self, QueuedActionIcon},
 };
 use std::rc::Rc;
@@ -655,8 +655,7 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
                 ("reasoningCount", &reasoning.to_string()),
             ],
         );
-        layers.push(document_reader::editor::confirmation_danger(
-            layout::dark(),
+        layers.push(layout::confirmation_danger(
             &message,
             t("alertDialog.actions.cancel"),
             t("messageItem.actions.deleteTechnicalParts.confirmLabel"),

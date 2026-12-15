@@ -9,7 +9,7 @@ use crate::strings::{locale, t};
 use rune::{El, TextEdit, col, row, text};
 #[cfg(not(target_arch = "wasm32"))]
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, form_controls,
     layout::{self, Layout},
     settings as chrome,
     window_frame::{InlineConfirm, InlineConfirmHeading},
@@ -445,33 +445,35 @@ impl DataProfiles {
             let new_name_label = t("settings.appearance.startup.profiles.newName");
             let submit_disabled = self.busy || listing.pinned;
             actions = chrome::input_with_actions(
-                layout::hinted_literal_field(&self.draft, new_name_label)
-                    .label(new_name_label)
-                    .invalid(self.draft_invalid)
-                    .disabled(submit_disabled)
-                    .on_edit(move |s: &mut S| {
-                        let p = access(s);
-                        p.draft_invalid = false;
-                        &mut p.draft
-                    })
-                    .on_submit(move |s: &mut S, _| {
-                        access(s).submit_create(submit_wake.clone());
-                    })
-                    .on_key(move |s: &mut S, event, tx| {
-                        if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
-                            if !tx.key_repeat() {
-                                let p = access(s);
-                                p.creating = false;
-                                p.draft = TextEdit::default();
-                                p.draft_invalid = false;
+                form_controls::build_text_input(
+                    layout::hinted_literal_field(&self.draft, new_name_label)
+                        .label(new_name_label)
+                        .invalid(self.draft_invalid)
+                        .disabled(submit_disabled)
+                        .on_edit(move |s: &mut S| {
+                            let p = access(s);
+                            p.draft_invalid = false;
+                            &mut p.draft
+                        })
+                        .on_submit(move |s: &mut S, _| {
+                            access(s).submit_create(submit_wake.clone());
+                        })
+                        .on_key(move |s: &mut S, event, tx| {
+                            if event.key == rune::Key::Escape && event.mods == rune::Mods::default()
+                            {
+                                if !tx.key_repeat() {
+                                    let p = access(s);
+                                    p.creating = false;
+                                    p.draft = TextEdit::default();
+                                    p.draft_invalid = false;
+                                }
+                                true
+                            } else {
+                                false
                             }
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                    .build(&rune_theme_codenomad::field_kit(layout::dark()))
-                    .key("data-profile-new-input"),
+                        }),
+                )
+                .key("data-profile-new-input"),
                 [
                     chrome::primary_action(
                         t("settings.appearance.startup.profiles.create"),

@@ -10,7 +10,7 @@ use crate::{
 use codenomad_client::workspaces_clone::{parent_directory, suggest_clone_destination};
 use codenomad_client::{Receiver, bounded};
 use rune::{El, Key, KeyEvent, Mods, Tx, edit::TextEdit};
-use rune_theme_codenomad::{field_kit, launcher::dialogs, layout};
+use rune_theme_codenomad::{form_controls, launcher::dialogs, layout};
 use std::{rc::Rc, time::Duration};
 
 pub(crate) const CLONE_BUTTON_KEY: &str = "clone-repository";
@@ -581,59 +581,61 @@ pub(crate) fn overlay(s: &State, viewport: (f32, f32)) -> Option<El> {
     let render_locale = locale();
     let busy = l.clone.in_flight.is_some();
 
-    let repo_field = layout::hinted_literal_field(
-        &l.clone.repository_url,
-        t("folderSelection.clone.dialog.repositoryUrlPlaceholder"),
-    )
-    .disabled(busy)
-    .label(t("folderSelection.clone.dialog.repositoryUrl"))
-    .input_mode(rune::InputMode::Url)
-    .on_edit({
-        let scope = scope.clone();
-        move |s: &mut State| {
-            if s.current_scope(&scope)
-                && let Some(l) = s.screen.launcher_mut()
-            {
-                &mut l.clone.repository_url
-            } else {
-                &mut s.rejected_edit
+    let repo_field = form_controls::build_text_input(
+        layout::hinted_literal_field(
+            &l.clone.repository_url,
+            t("folderSelection.clone.dialog.repositoryUrlPlaceholder"),
+        )
+        .disabled(busy)
+        .label(t("folderSelection.clone.dialog.repositoryUrl"))
+        .input_mode(rune::InputMode::Url)
+        .on_edit({
+            let scope = scope.clone();
+            move |s: &mut State| {
+                if s.current_scope(&scope)
+                    && let Some(l) = s.screen.launcher_mut()
+                {
+                    &mut l.clone.repository_url
+                } else {
+                    &mut s.rejected_edit
+                }
             }
-        }
-    })
-    .on_change(screen::action_tx(&scope, |s, _| {
-        on_repository_url_changed(s);
-    }))
-    .on_submit(screen::action_tx(&scope, move |s, tx| {
-        with_locale(render_locale, || submit(s, tx));
-    }))
-    .build(&field_kit(layout::dark()))
+        })
+        .on_change(screen::action_tx(&scope, |s, _| {
+            on_repository_url_changed(s);
+        }))
+        .on_submit(screen::action_tx(&scope, move |s, tx| {
+            with_locale(render_locale, || submit(s, tx));
+        })),
+    )
     .key(dialogs::CLONE_REPO_FIELD);
 
-    let dest_field = layout::hinted_literal_field(
-        &l.clone.destination_path,
-        t("folderSelection.clone.dialog.destinationPathPlaceholder"),
-    )
-    .disabled(busy)
-    .label(t("folderSelection.clone.dialog.destinationPath"))
-    .on_edit({
-        let scope = scope.clone();
-        move |s: &mut State| {
-            if s.current_scope(&scope)
-                && let Some(l) = s.screen.launcher_mut()
-            {
-                &mut l.clone.destination_path
-            } else {
-                &mut s.rejected_edit
+    let dest_field = form_controls::build_text_input(
+        layout::hinted_literal_field(
+            &l.clone.destination_path,
+            t("folderSelection.clone.dialog.destinationPathPlaceholder"),
+        )
+        .disabled(busy)
+        .label(t("folderSelection.clone.dialog.destinationPath"))
+        .on_edit({
+            let scope = scope.clone();
+            move |s: &mut State| {
+                if s.current_scope(&scope)
+                    && let Some(l) = s.screen.launcher_mut()
+                {
+                    &mut l.clone.destination_path
+                } else {
+                    &mut s.rejected_edit
+                }
             }
-        }
-    })
-    .on_change(screen::action_tx(&scope, |s, _| {
-        on_destination_changed(s);
-    }))
-    .on_submit(screen::action_tx(&scope, move |s, tx| {
-        with_locale(render_locale, || submit(s, tx));
-    }))
-    .build(&field_kit(layout::dark()))
+        })
+        .on_change(screen::action_tx(&scope, |s, _| {
+            on_destination_changed(s);
+        }))
+        .on_submit(screen::action_tx(&scope, move |s, tx| {
+            with_locale(render_locale, || submit(s, tx));
+        })),
+    )
     .key(dialogs::CLONE_DEST_FIELD);
 
     let submit_label = if busy {

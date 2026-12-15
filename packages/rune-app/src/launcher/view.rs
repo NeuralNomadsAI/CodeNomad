@@ -11,7 +11,7 @@ use rune::{Cx, El, Tx, col, text};
 use rune_theme_codenomad::{
     Space,
     action_menu::{self, MenuTrigger},
-    field_kit, launcher as theme,
+    form_controls, launcher as theme,
     layout::{self, Layout, literal_field},
     search_field::SearchField,
     shell::icons,
@@ -240,14 +240,15 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
     let address_label = t("folderSelection.browseMenu.addField");
     let action_busy = busy || l.is_qr_scan_pending();
 
-    let address_input = literal_field(&l.address)
-        .disabled(address_disabled)
-        .label(address_label)
-        .input_mode(rune::InputMode::Url)
-        .on_edit(screen::edit(&scope, screen::Editor::Address))
-        .on_submit(screen::action_tx(&scope, launcher::connect))
-        .build(&field_kit(layout::dark()))
-        .key("server-address");
+    let address_input = form_controls::build_text_input(
+        literal_field(&l.address)
+            .disabled(address_disabled)
+            .label(address_label)
+            .input_mode(rune::InputMode::Url)
+            .on_edit(screen::edit(&scope, screen::Editor::Address))
+            .on_submit(screen::action_tx(&scope, launcher::connect)),
+    )
+    .key("server-address");
     #[cfg(not(target_arch = "wasm32"))]
     let address_control = theme::connect_address_row(
         address_input,
@@ -271,14 +272,15 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
         .child(address_control);
     if password {
         form = form.child(text(t("authRecovery.password"))).child(
-            literal_field(&l.password)
-                .label(t("authRecovery.password"))
-                .secure()
-                .autofill(rune::Autofill::CurrentPassword)
-                .on_edit(screen::edit(&scope, screen::Editor::Password))
-                .on_submit(screen::action_tx(&scope, launcher::connect))
-                .build(&field_kit(layout::dark()))
-                .key("server-password"),
+            form_controls::build_text_input(
+                literal_field(&l.password)
+                    .label(t("authRecovery.password"))
+                    .secure()
+                    .autofill(rune::Autofill::CurrentPassword)
+                    .on_edit(screen::edit(&scope, screen::Editor::Password))
+                    .on_submit(screen::action_tx(&scope, launcher::connect)),
+            )
+            .key("server-password"),
         );
     }
     let actions = layout::action_row().separate(Space::Sm).child(

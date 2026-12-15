@@ -7,7 +7,7 @@ use crate::strings::t;
 use codenomad_client::settings::provider_auth::{Connection, ListedProvider};
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, field_kit, info_trigger,
+    Space, form_controls, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -226,16 +226,17 @@ fn accounts_controls<S: 'static>(
         let prov_cancel = provider.id.clone();
         let cred_cancel = id.clone();
         let can_save = !busy && draft.new_label().is_some();
-        let input = layout::literal_field(&draft.text)
-            .label(t("settings.accounts.label"))
-            .autofill(RENAME_AUTOFILL)
-            .disabled(busy)
-            .on_edit(move |s: &mut S| access(s).manager.rename_text_mut(&prov_edit, &cred_edit))
-            .on_submit(move |s: &mut S, _| {
-                access(s).manager.submit_rename(&prov_submit, &cred_submit);
-            })
-            .build(&field_kit(layout::dark()))
-            .key(format!("provider-account-rename-input-{}", provider.id));
+        let input = form_controls::build_text_input(
+            layout::literal_field(&draft.text)
+                .label(t("settings.accounts.label"))
+                .autofill(RENAME_AUTOFILL)
+                .disabled(busy)
+                .on_edit(move |s: &mut S| access(s).manager.rename_text_mut(&prov_edit, &cred_edit))
+                .on_submit(move |s: &mut S, _| {
+                    access(s).manager.submit_rename(&prov_submit, &cred_submit);
+                }),
+        )
+        .key(format!("provider-account-rename-input-{}", provider.id));
         section = section.child(
             col().full_width().separate(Space::Xs).child(input).child(
                 layout::action_row()

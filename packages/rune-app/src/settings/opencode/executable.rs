@@ -6,7 +6,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, col};
 use rune_theme_codenomad::{
-    Space, field_kit,
+    Space, form_controls,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -370,26 +370,27 @@ impl State {
                 .full_width()
                 .separate(Space::Sm)
                 .child(chrome::input_action_row(
-                    layout::hinted_field(&self.custom_path, &placeholder)
-                        .label(&placeholder)
-                        .disabled(disabled || self.submit_flight.is_some())
-                        .on_edit(move |s| &mut access(s).executable.custom_path)
-                        .build(&field_kit(layout::dark()))
-                        .key("opencode-binary-path")
-                        .on_key(move |s, event, tx| {
-                            if event.key == rune::Key::Enter
-                                && event.mods == rune::Mods::default()
-                                && !tx.key_repeat()
-                            {
-                                let prefs = enter_shared.borrow();
-                                access(s)
-                                    .executable
-                                    .submit_custom(&prefs, enter_wake.clone());
-                                true
-                            } else {
-                                false
-                            }
-                        }),
+                    form_controls::build_text_input(
+                        layout::hinted_field(&self.custom_path, &placeholder)
+                            .label(&placeholder)
+                            .disabled(disabled || self.submit_flight.is_some())
+                            .on_edit(move |s| &mut access(s).executable.custom_path),
+                    )
+                    .key("opencode-binary-path")
+                    .on_key(move |s, event, tx| {
+                        if event.key == rune::Key::Enter
+                            && event.mods == rune::Mods::default()
+                            && !tx.key_repeat()
+                        {
+                            let prefs = enter_shared.borrow();
+                            access(s)
+                                .executable
+                                .submit_custom(&prefs, enter_wake.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    }),
                     chrome::primary_action(
                         t("opencodeBinarySelector.actions.add"),
                         !can_add,

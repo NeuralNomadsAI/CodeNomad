@@ -15,7 +15,7 @@ use codenomad_client::missions::Template;
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     button::{self, Button},
-    catalogue, feedback, field_kit, layout,
+    catalogue, feedback, form_controls, layout,
     missions::{self as mtheme, ActionTone, CalloutTone},
     settings as chrome,
 };
@@ -58,7 +58,6 @@ pub(crate) fn delete_confirmation<S: 'static>(
     toggle_dont_ask: fn(&mut S),
 ) -> Option<El> {
     let draft = ui.one_time.delete_dialog()?;
-    let dark = layout::dark();
     let message = catalogue::format(
         locale(),
         "missions.control.deleteConfirm",
@@ -79,8 +78,7 @@ pub(crate) fn delete_confirmation<S: 'static>(
         .key("mission-delete-dont-ask"),
     );
     Some(
-        rune_theme_codenomad::document_reader::editor::confirmation_with_danger(
-            dark,
+        layout::confirmation_with_danger(
             &message,
             extra,
             t("missions.control.cancel"),
@@ -118,7 +116,6 @@ fn form_view<S: 'static>(
     let editable =
         !busy && !calendar_held && draft.uncertain_request.is_none() && ui.briefs.mode.is_none();
     let locked = !editable || edit.is_some_and(|e| e.locked());
-    let dark = layout::dark();
 
     let close_owner = owner.clone();
     use rune_theme_codenomad::window_control::{CloseKind, close_button_with_disabled};
@@ -138,7 +135,7 @@ fn form_view<S: 'static>(
 
     let obj_owner = owner.clone();
     let obj_submit = owner.clone();
-    let objective_field =
+    let objective_field = form_controls::build_textarea(
         layout::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
             .label(t("missions.create.objective"))
             .disabled(locked)
@@ -154,43 +151,45 @@ fn form_view<S: 'static>(
                 {
                     d.objective.insert("\n");
                 }
-            })
-            .build(&field_kit(dark))
-            .key("mission-one-time-objective");
+            }),
+    )
+    .key("mission-one-time-objective");
 
     let title_owner = owner.clone();
-    let title_field = layout::field(&draft.title)
-        .label(t("missions.create.title"))
-        .disabled(locked)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = title_owner.get(state);
-            panel
-                .and_then(|p| p.one_time.form_mut().map(|d| &mut d.title))
-                .unwrap_or(fallback)
-        })
-        .build(&field_kit(dark))
-        .key("mission-one-time-title");
+    let title_field = form_controls::build_text_input(
+        layout::field(&draft.title)
+            .label(t("missions.create.title"))
+            .disabled(locked)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = title_owner.get(state);
+                panel
+                    .and_then(|p| p.one_time.form_mut().map(|d| &mut d.title))
+                    .unwrap_or(fallback)
+            }),
+    )
+    .key("mission-one-time-title");
 
     let notes_owner = owner.clone();
     let notes_submit = owner.clone();
-    let notes_field = layout::hinted_textarea(&draft.notes, t("missions.control.notes"))
-        .label(t("missions.control.notes"))
-        .disabled(locked)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = notes_owner.get(state);
-            panel
-                .and_then(|p| p.one_time.form_mut().map(|d| &mut d.notes))
-                .unwrap_or(fallback)
-        })
-        .on_submit(move |state: &mut S, _| {
-            if let Some(panel) = notes_submit.get(state).0
-                && let Some(d) = panel.one_time.form_mut()
-            {
-                d.notes.insert("\n");
-            }
-        })
-        .build(&field_kit(dark))
-        .key("mission-one-time-notes");
+    let notes_field = form_controls::build_textarea(
+        layout::hinted_textarea(&draft.notes, t("missions.control.notes"))
+            .label(t("missions.control.notes"))
+            .disabled(locked)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = notes_owner.get(state);
+                panel
+                    .and_then(|p| p.one_time.form_mut().map(|d| &mut d.notes))
+                    .unwrap_or(fallback)
+            })
+            .on_submit(move |state: &mut S, _| {
+                if let Some(panel) = notes_submit.get(state).0
+                    && let Some(d) = panel.one_time.form_mut()
+                {
+                    d.notes.insert("\n");
+                }
+            }),
+    )
+    .key("mission-one-time-notes");
 
     let template_labels: Vec<&'static str> =
         ALL_TEMPLATES.into_iter().map(template_label).collect();

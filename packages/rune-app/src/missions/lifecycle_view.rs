@@ -6,7 +6,6 @@ use crate::{State, strings::t};
 use codenomad_client::missions::{LifecycleAction, RunState, Status};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    document_reader::editor,
     layout,
     missions::{self as mtheme, CalloutTone},
 };
@@ -206,8 +205,7 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
 
 pub(crate) fn confirmation(owner: &Lifecycle, act: Act) -> Option<El> {
     let (source, _) = owner.confirmation.clone()?;
-    Some(editor::confirmation_danger(
-        layout::dark(),
+    Some(layout::confirmation_danger(
         t("missions.control.run.stopConfirm"),
         t("missions.control.cancel"),
         t("missions.control.run.stop"),

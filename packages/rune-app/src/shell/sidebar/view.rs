@@ -14,8 +14,9 @@ use crate::{
 };
 use rune::{El, ScrollSpec, col};
 use rune_theme_codenomad::{
-    Space, action_menu, field_kit, git_panel,
+    Space, action_menu, feedback, form_controls,
     layout::{self, Layout, hinted_field},
+    primitives,
     shell::{
         self,
         icons::{BACK, FORWARD, PLUS_SQUARE},
@@ -210,46 +211,41 @@ pub fn view(
     let search_pending = Search::pending(s, l);
     let can_continue_search = Search::can_advance(s, l);
     if search_pending {
-        items = items
-            .child(git_panel::note(t("rune.loading"), "status").key("sessions-search-loading"));
-    } else if search_failed || !searching && l.linked.failed {
         items =
-            items.child(git_panel::note(t("rune.list_error"), "alert").key("sessions-list-error"));
+            items.child(feedback::status_note(t("rune.loading")).key("sessions-search-loading"));
+    } else if search_failed || !searching && l.linked.failed {
+        items = items.child(feedback::error_note(t("rune.list_error")).key("sessions-list-error"));
     } else if !can_continue_search
         && active_favorites_only
         && count == 0
         && !(l.pending || l.linked.pending() || session_actions::is_auto_paging(s))
     {
         items = items.child(
-            git_panel::note(t("sessionList.favorite.empty"), "status")
-                .key("sessions-favorites-empty"),
+            feedback::status_note(t("sessionList.favorite.empty")).key("sessions-favorites-empty"),
         );
     } else if !can_continue_search
         && filter_empty_state
         && count == 0
         && !(l.pending || l.linked.pending() || session_actions::is_auto_paging(s))
     {
-        items = items.child(
-            git_panel::note(t("unifiedPicker.empty"), "status").key("sessions-search-empty"),
-        );
+        items = items
+            .child(feedback::status_note(t("unifiedPicker.empty")).key("sessions-search-empty"));
     } else if !searching
         && count == 0
         && (l.pending || l.linked.pending() || session_actions::is_auto_paging(s))
         && l.error.is_none()
     {
-        items = items.child(
-            git_panel::note(t("sessionList.loading.initial"), "status").key("sessions-loading"),
-        );
+        items = items
+            .child(feedback::status_note(t("sessionList.loading.initial")).key("sessions-loading"));
     } else if !can_continue_search && !filter_empty_state && count == 0 && l.error.is_none() {
-        items =
-            items.child(git_panel::note(t("rune.empty_sessions"), "status").key("sessions-empty"));
+        items = items.child(feedback::status_note(t("rune.empty_sessions")).key("sessions-empty"));
     } else if !searching && count > 0 && l.error.is_none() && session_actions::is_auto_paging(s) {
         items = items.child(
-            git_panel::note(t("sessionList.loading.more"), "status").key("sessions-more-loading"),
+            feedback::status_note(t("sessionList.loading.more")).key("sessions-more-loading"),
         );
     }
     if let Some(error) = l.error {
-        items = items.child(git_panel::note(t(error), "alert").key("sessions-error"));
+        items = items.child(feedback::error_note(t(error)).key("sessions-error"));
     }
     let catalogue_retry =
         !l.show_search && (l.error.is_some() || l.creation_uncertain || l.linked.failed);
@@ -296,17 +292,18 @@ pub fn view(
     pane = pane.child(header.key("sessions-toolbar")).children(search);
     if l.show_title {
         pane = pane.child(
-            git_panel::context()
+            primitives::panel_band()
                 .key("session-create-form")
                 .child(
-                    hinted_field(&l.title, t("rune.session_title"))
-                        .label(t("rune.session_title"))
-                        .autofill(rune::Autofill::Off)
-                        .on_edit(screen::edit(scope, Editor::Title))
-                        .on_key(editor_keys)
-                        .on_submit(screen::action_tx(scope, launcher::create))
-                        .build(&field_kit(layout::dark()))
-                        .key("session-title"),
+                    form_controls::build_text_input(
+                        hinted_field(&l.title, t("rune.session_title"))
+                            .label(t("rune.session_title"))
+                            .autofill(rune::Autofill::Off)
+                            .on_edit(screen::edit(scope, Editor::Title))
+                            .on_key(editor_keys)
+                            .on_submit(screen::action_tx(scope, launcher::create)),
+                    )
+                    .key("session-title"),
                 )
                 .child(
                     layout::button_tx(

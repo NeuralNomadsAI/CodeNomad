@@ -15,13 +15,9 @@ use rune::{El, col, edit::TextEdit};
 use rune_theme_codenomad::{
     Space,
     button::{self, Button as ThemeButton},
-    catalogue, field_kit,
-    file_row_actions::icons as row_icons,
-    git_panel::{
-        self as theme,
-        ButtonLook::{Neutral, Submit},
-    },
+    catalogue, feedback, form_controls,
     icon_button::{IconButton, IconButtonProfile},
+    icons,
     layout::{self, Layout},
     missions as mtheme, settings as chrome,
     window_control::{CloseKind, close_button_with_disabled},
@@ -45,7 +41,6 @@ pub(super) fn editor_view<S: 'static>(
     owner: Scoped<S>,
     layers: &mut Vec<El>,
 ) -> El {
-    let dark = layout::dark();
     let title_owner = owner.clone();
     let objective_owner = owner.clone();
     let objective_submit = owner.clone();
@@ -53,19 +48,20 @@ pub(super) fn editor_view<S: 'static>(
     let notes_submit = owner.clone();
     let brief_target = BriefEditor::Calendar(editor.calendar_id.clone());
 
-    let title_field = layout::hinted_field(&editor.title, t("missions.create.title"))
-        .label(t("missions.create.title"))
-        .disabled(busy)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = title_owner.get(state);
-            panel
-                .and_then(|panel| panel.calendars.editor.as_mut())
-                .map_or(fallback, |ed| &mut ed.title)
-        })
-        .build(&field_kit(dark))
-        .key("mission-calendar-edit-title");
+    let title_field = form_controls::build_text_input(
+        layout::hinted_field(&editor.title, t("missions.create.title"))
+            .label(t("missions.create.title"))
+            .disabled(busy)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = title_owner.get(state);
+                panel
+                    .and_then(|panel| panel.calendars.editor.as_mut())
+                    .map_or(fallback, |ed| &mut ed.title)
+            }),
+    )
+    .key("mission-calendar-edit-title");
 
-    let objective_field =
+    let objective_field = form_controls::build_textarea(
         layout::hinted_textarea(&editor.objective, t("missions.create.objectivePlaceholder"))
             .label(t("missions.create.objective"))
             .disabled(busy)
@@ -81,28 +77,29 @@ pub(super) fn editor_view<S: 'static>(
                 {
                     ed.objective.insert("\n");
                 }
-            })
-            .build(&field_kit(dark))
-            .key("mission-calendar-edit-objective");
+            }),
+    )
+    .key("mission-calendar-edit-objective");
 
-    let notes_field = layout::hinted_textarea(&editor.notes, t("missions.control.notes"))
-        .label(t("missions.control.notes"))
-        .disabled(busy)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = notes_owner.get(state);
-            panel
-                .and_then(|panel| panel.calendars.editor.as_mut())
-                .map_or(fallback, |ed| &mut ed.notes)
-        })
-        .on_submit(move |state: &mut S, _| {
-            if let Some(panel) = notes_submit.get(state).0
-                && let Some(ed) = panel.calendars.editor.as_mut()
-            {
-                ed.notes.insert("\n");
-            }
-        })
-        .build(&field_kit(dark))
-        .key("mission-calendar-edit-notes");
+    let notes_field = form_controls::build_textarea(
+        layout::hinted_textarea(&editor.notes, t("missions.control.notes"))
+            .label(t("missions.control.notes"))
+            .disabled(busy)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = notes_owner.get(state);
+                panel
+                    .and_then(|panel| panel.calendars.editor.as_mut())
+                    .map_or(fallback, |ed| &mut ed.notes)
+            })
+            .on_submit(move |state: &mut S, _| {
+                if let Some(panel) = notes_submit.get(state).0
+                    && let Some(ed) = panel.calendars.editor.as_mut()
+                {
+                    ed.notes.insert("\n");
+                }
+            }),
+    )
+    .key("mission-calendar-edit-notes");
 
     let close_owner = owner.clone();
     let close_btn = close_button_with_disabled(
@@ -134,41 +131,37 @@ pub(super) fn editor_view<S: 'static>(
         .child(schedule_view(&editor.schedule, busy, owner.clone(), layers));
 
     if let Some(error_key) = editor.validation_error {
-        body = body.child(theme::note(t(error_key), "alert").key("mission-calendar-edit-error"));
+        body = body.child(feedback::error_note(t(error_key)).key("mission-calendar-edit-error"));
     }
 
     let cancel_owner = owner.clone();
-    let cancel_btn = theme::button(
-        t("missions.control.cancel"),
-        Neutral,
-        busy,
-        move |state, tx| {
+    let cancel_btn = ThemeButton::secondary(t("missions.control.cancel"))
+        .disabled(busy)
+        .on_press_tx(move |state: &mut S, tx| {
             if let Some(panel) = cancel_owner.get(state).0 {
                 panel.calendars.close_editor();
                 panel.briefs.close();
                 tx.instant();
             }
-        },
-    )
-    .key("mission-calendar-cancel");
+        })
+        .build()
+        .key("mission-calendar-cancel");
     let save_brief = briefs_view::save_button(
         brief_target,
         busy || editor.objective.text.trim().is_empty(),
         owner.clone(),
     );
     let save_owner = owner.clone();
-    let save_btn = theme::button(
-        t("missions.control.save"),
-        Submit,
-        busy || editor.objective.text.trim().is_empty(),
-        move |state, tx| {
+    let save_btn = ThemeButton::primary(t("missions.control.save"))
+        .disabled(busy || editor.objective.text.trim().is_empty())
+        .on_press_tx(move |state: &mut S, tx| {
             if let Some(panel) = save_owner.get(state).0 {
                 panel.save_calendar_editor();
                 tx.instant();
             }
-        },
-    )
-    .key("mission-calendar-save");
+        })
+        .build()
+        .key("mission-calendar-save");
     let footer = button::modal_footer([cancel_btn, save_brief, save_btn]);
     let escape_owner = owner;
 
@@ -216,26 +209,23 @@ pub(in crate::missions) fn schedule_view<S: 'static>(
     if schedule.retained_opaque {
         let replace_owner = owner.clone();
         form = form
-            .child(theme::note(
-                t("missions.scheduling.retained.retired"),
-                "status",
-            ))
+            .child(feedback::status_note(t(
+                "missions.scheduling.retained.retired",
+            )))
             .child(
                 layout::action_row().child(
-                    theme::button(
-                        t("missions.scheduling.retained.replace"),
-                        Neutral,
-                        busy,
-                        move |state, tx| {
+                    ThemeButton::secondary(t("missions.scheduling.retained.replace"))
+                        .disabled(busy)
+                        .on_press_tx(move |state: &mut S, tx| {
                             if let Some(panel) = replace_owner.get(state).0
                                 && let Some(ed) = panel.calendar_criteria_mut()
                             {
                                 ed.replace_retained();
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key("mission-calendar-replace-retained"),
+                        })
+                        .build()
+                        .key("mission-calendar-replace-retained"),
                 ),
             );
     } else {
@@ -258,7 +248,7 @@ pub(in crate::missions) fn schedule_view<S: 'static>(
         form = form.child(
             layout::action_row().child(
                 ThemeButton::secondary(t("missions.scheduling.addCriterion"))
-                    .icon(&theme::PLUS)
+                    .icon(&icons::PLUS)
                     .disabled(busy || count >= MISSION_LAUNCH_CRITERIA_MAX)
                     .on_press_tx(move |state: &mut S, tx| {
                         if let Some(panel) = add_owner.get(state).0
@@ -417,20 +407,19 @@ fn criterion_card<S: 'static>(
         &[("number", &number)],
     );
     header_actions = header_actions.child(
-        theme::danger_icon_button(
-            &row_icons::TRASH,
-            remove_label,
-            busy || total <= 1,
-            move |state, tx| {
+        IconButton::danger(&icons::TRASH, remove_label)
+            .profile(IconButtonProfile::Toolbar)
+            .disabled(busy || total <= 1)
+            .on_press_tx(move |state: &mut S, tx| {
                 if let Some(panel) = remove_owner.get(state).0
                     && let Some(ed) = panel.calendar_criteria_mut()
                 {
                     ed.remove_criterion(index);
                     tx.instant();
                 }
-            },
-        )
-        .key(format!("mission-calendar-criterion-remove-{index}")),
+            })
+            .build()
+            .key(format!("mission-calendar-criterion-remove-{index}")),
     );
 
     let card = mtheme::inset_box()
@@ -726,18 +715,19 @@ fn criterion_field<S: 'static>(
     busy: bool,
     select: fn(&mut CriterionDraft) -> &mut TextEdit,
 ) -> El {
-    let field = layout::hinted_field(edit, label)
-        .label(label)
-        .disabled(busy)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = owner.get(state);
-            panel
-                .and_then(|panel| panel.calendar_criteria_mut())
-                .and_then(|ed| ed.criteria.get_mut(index))
-                .map_or(fallback, select)
-        })
-        .build(&field_kit(layout::dark()))
-        .key(key);
+    let field = form_controls::build_text_input(
+        layout::hinted_field(edit, label)
+            .label(label)
+            .disabled(busy)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = owner.get(state);
+                panel
+                    .and_then(|panel| panel.calendar_criteria_mut())
+                    .and_then(|ed| ed.criteria.get_mut(index))
+                    .map_or(fallback, select)
+            }),
+    )
+    .key(key);
     mtheme::column()
         .child(mtheme::editor_field_label(label))
         .child(field)
@@ -754,26 +744,27 @@ fn criterion_textarea<S: 'static>(
 ) -> El {
     let edit_owner = owner.clone();
     let submit_owner = owner;
-    let field = layout::hinted_textarea(edit, label)
-        .label(label)
-        .disabled(busy)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = edit_owner.get(state);
-            panel
-                .and_then(|panel| panel.calendar_criteria_mut())
-                .and_then(|ed| ed.criteria.get_mut(index))
-                .map_or(fallback, select)
-        })
-        .on_submit(move |state: &mut S, _| {
-            if let Some(panel) = submit_owner.get(state).0
-                && let Some(ed) = panel.calendar_criteria_mut()
-                && let Some(row) = ed.criteria.get_mut(index)
-            {
-                select(row).insert("\n");
-            }
-        })
-        .build(&field_kit(layout::dark()))
-        .key(key);
+    let field = form_controls::build_textarea(
+        layout::hinted_textarea(edit, label)
+            .label(label)
+            .disabled(busy)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = edit_owner.get(state);
+                panel
+                    .and_then(|panel| panel.calendar_criteria_mut())
+                    .and_then(|ed| ed.criteria.get_mut(index))
+                    .map_or(fallback, select)
+            })
+            .on_submit(move |state: &mut S, _| {
+                if let Some(panel) = submit_owner.get(state).0
+                    && let Some(ed) = panel.calendar_criteria_mut()
+                    && let Some(row) = ed.criteria.get_mut(index)
+                {
+                    select(row).insert("\n");
+                }
+            }),
+    )
+    .key(key);
     mtheme::column()
         .child(mtheme::editor_field_label(label))
         .child(field)

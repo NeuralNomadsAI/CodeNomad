@@ -8,7 +8,7 @@ use crate::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, field_kit, launcher as theme,
+    Space, form_controls, launcher as theme,
     layout::{self, Layout, literal_field},
 };
 
@@ -95,37 +95,40 @@ fn connect_controls(
     if saved_server::secrets(l) {
         if supports_pairing_link(&selected.profile.base_url) {
             content = content.child(text(t("remoteBrowse.pairingLink"))).child(
-                literal_field(&selected.pairing)
-                    .label(t("remoteBrowse.pairingLink"))
-                    .secure()
-                    .disabled(busy)
-                    .on_edit(screen::edit(&scope, screen::Editor::ServerPairing))
-                    .on_submit(screen::action_tx(&scope, launcher::connect))
-                    .build(&field_kit(layout::dark()))
-                    .key("saved-server-pairing"),
+                form_controls::build_text_input(
+                    literal_field(&selected.pairing)
+                        .label(t("remoteBrowse.pairingLink"))
+                        .secure()
+                        .disabled(busy)
+                        .on_edit(screen::edit(&scope, screen::Editor::ServerPairing))
+                        .on_submit(screen::action_tx(&scope, launcher::connect)),
+                )
+                .key("saved-server-pairing"),
             );
         }
         if !is_opentunnel(&selected.profile.base_url) {
             content = content
                 .child(text(t("authRecovery.username")))
                 .child(
-                    literal_field(&selected.username)
-                        .label(t("authRecovery.username"))
-                        .disabled(busy)
-                        .on_edit(screen::edit(&scope, screen::Editor::ServerUsername))
-                        .build(&field_kit(layout::dark()))
-                        .key("saved-server-username"),
+                    form_controls::build_text_input(
+                        literal_field(&selected.username)
+                            .label(t("authRecovery.username"))
+                            .disabled(busy)
+                            .on_edit(screen::edit(&scope, screen::Editor::ServerUsername)),
+                    )
+                    .key("saved-server-username"),
                 )
                 .child(text(t("authRecovery.password")))
                 .child(
-                    literal_field(&l.password)
-                        .label(t("authRecovery.password"))
-                        .secure()
-                        .disabled(busy)
-                        .on_edit(screen::edit(&scope, screen::Editor::Password))
-                        .on_submit(screen::action_tx(&scope, launcher::connect))
-                        .build(&field_kit(layout::dark()))
-                        .key("server-password"),
+                    form_controls::build_text_input(
+                        literal_field(&l.password)
+                            .label(t("authRecovery.password"))
+                            .secure()
+                            .disabled(busy)
+                            .on_edit(screen::edit(&scope, screen::Editor::Password))
+                            .on_submit(screen::action_tx(&scope, launcher::connect)),
+                    )
+                    .key("server-password"),
                 );
         }
     }
