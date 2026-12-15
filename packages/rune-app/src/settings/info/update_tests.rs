@@ -276,7 +276,7 @@ fn busy_or_failed_recheck_keeps_the_verified_installer_in_info() {
         let busy = transient == CheckResult::Busy;
         finish_check(&mut info, check, transient);
         assert!(
-            matches!(&info.updater_release, Some(DesktopRelease::Available(retained)) if retained == &offer)
+            matches!(&info.updater_release, Some(DesktopRelease::Available(retained)) if retained.as_ref() == &offer)
         );
         if busy {
             assert_eq!(info.updater_status, None);
