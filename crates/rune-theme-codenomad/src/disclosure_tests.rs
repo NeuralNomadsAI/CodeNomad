@@ -255,3 +255,121 @@ fn header_wraps_long_title_and_keeps_trailing_actions_outside_toggle() {
         "clicking trigger must toggle disclosure"
     );
 }
+
+#[test]
+fn panel_script_section_toggles_on_enter_and_space_and_hides_body_when_collapsed() {
+    #[derive(Default)]
+    struct State {
+        open: bool,
+    }
+
+    fn view(s: &State, cx: &mut Cx<State>) -> El {
+        layout::render(cx, |_| {
+            crate::panel_script::section(
+                "Handoffs",
+                s.open,
+                Some("2"),
+                |s: &mut State, _| s.open = !s.open,
+                vec![text("Body item")],
+            )
+        })
+    }
+
+    let mut rt = Runtime::new(State::default(), view, (320.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let trigger = find_a11y(&tree, "panel-section-Handoffs").expect("panel script section trigger");
+    assert_eq!(trigger["role"].as_str(), Some("button"));
+    assert_eq!(trigger["name"].as_str(), Some("Handoffs (2)"));
+    assert!(
+        trigger["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|v| v == "collapsed"))
+    );
+    assert!(!tree.to_string().contains("Body item"));
+
+    rt.update(|_, tx| tx.focus("panel-section-Handoffs", true));
+    rt.frame(0.01);
+    send_key(&mut rt, Key::Enter);
+    assert!(rt.state.open, "Enter must open panel script section");
+    let open_tree = rt.accessibility_json();
+    let trigger = find_a11y(&open_tree, "panel-section-Handoffs").expect("section after Enter");
+    assert!(
+        trigger["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|v| v == "expanded"))
+    );
+    assert!(open_tree.to_string().contains("Body item"));
+
+    send_key(&mut rt, Key::Text(" ".into()));
+    assert!(!rt.state.open, "Space must close panel script section");
+    let closed_tree = rt.accessibility_json();
+    assert!(!closed_tree.to_string().contains("Body item"));
+}
+
+#[test]
+fn interruption_external_preview_activates_on_enter_and_space() {
+    #[derive(Default)]
+    struct State {
+        toggles: usize,
+        opens: usize,
+    }
+
+    fn view(_: &State, cx: &mut Cx<State>) -> El {
+        layout::render(cx, |_| {
+            crate::interruption::dock_header(crate::interruption::DockHeader::<State> {
+                kind: crate::interruption::DockKind::Permission,
+                heading: crate::interruption::DockHeading::Own {
+                    title: "Permission required",
+                    session_title: None,
+                },
+                collapsed: true,
+                toggle_label: "Toggle",
+                toggle_tooltip: "Toggle",
+                on_toggle: std::rc::Rc::new(|s: &mut State| s.toggles += 1),
+                collapsed_pill: None,
+                navigation: None,
+                origin_actions: None,
+                external_preview: Some(crate::interruption::DockExternalPreview {
+                    aria_label: "Open external request",
+                    origin_label: "Subagent",
+                    count: 2,
+                    on_open: std::rc::Rc::new(|s: &mut State| s.opens += 1),
+                }),
+            })
+        })
+    }
+
+    let mut rt = Runtime::new(State::default(), view, (360.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let preview =
+        find_a11y(&tree, "pending-external-preview").expect("external preview disclosure");
+    assert_eq!(preview["role"].as_str(), Some("button"));
+    assert!(
+        preview["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|v| v == "collapsed"))
+    );
+
+    rt.update(|_, tx| tx.focus("pending-external-preview", true));
+    rt.frame(0.01);
+    send_key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.opens, 1, "Enter must activate external preview");
+    send_key(&mut rt, Key::Text(" ".into()));
+    assert_eq!(rt.state.opens, 2, "Space must activate external preview");
+
+    let (px, py) = rt
+        .find("pending-external-preview")
+        .expect("external preview rect");
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(0.02);
+    assert_eq!(rt.state.opens, 3, "click must activate external preview");
+    assert_eq!(
+        rt.state.toggles, 0,
+        "activating external preview must not toggle dock header"
+    );
+}

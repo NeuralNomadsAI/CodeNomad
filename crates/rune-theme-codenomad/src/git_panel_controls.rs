@@ -202,46 +202,6 @@ pub fn fit_modes<S: 'static>(
         .build()
 }
 
-pub fn section_button<S: 'static>(
-    name: &str,
-    count: usize,
-    open: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = crate::tokens(dark());
-    let title = |property| t.metric("gitSectionTitle", property).px();
-    let title_font =
-        rune::TextStyle::new(title("fontSize"), title("fontWeight")).lh(title("lineHeight"));
-    let label = format!("{name} · {count}");
-    let name = name.to_owned();
-    let counter = crate::chip::section_counter(count, false);
-    ThemeButton::ghost(label)
-        .muted(true)
-        .control_size(ControlSize::Regular)
-        .expanded(open)
-        .label_with(move |_, ink| {
-            row()
-                .full_width()
-                .items_center()
-                .gap(t.metric("gitSection", "columnGap").px())
-                .child(
-                    crate::disclosure::chevron(open, t.length(crate::Length::Icon).px()).color(ink),
-                )
-                .child(
-                    text(name)
-                        .key("git-section-title")
-                        .font(title_font)
-                        .color(ink)
-                        .truncate()
-                        .remaining(),
-                )
-                .child(counter)
-        })
-        .on_press_tx(press)
-        .build()
-        .full_width()
-}
-
 pub fn worktree_picker<S: 'static>(
     labels: &[String],
     current: Option<&str>,

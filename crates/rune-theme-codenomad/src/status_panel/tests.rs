@@ -277,3 +277,124 @@ fn customization_popover_is_modal_dialog_with_escape_and_focus_return() {
         "focus must return to right-panel-customize-toggle after dismiss"
     );
 }
+
+#[test]
+fn status_section_header_toggles_on_enter_and_space_and_isolates_trailing_controls() {
+    #[derive(Default)]
+    struct State {
+        expanded: bool,
+        info_clicks: usize,
+        drags: usize,
+        moves: i8,
+    }
+
+    fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if node["key"].as_str() == Some(key) {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find_a11y(child, key))
+    }
+
+    let send_key = |rt: &mut Runtime<State>, key: rune::Key| {
+        let ev = rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(1.0 / 60.0);
+    };
+
+    let mut rt = Runtime::new(
+        State::default(),
+        |s, cx| {
+            layout::render(cx, |_| {
+                let info = layout::button("Info", false, |s: &mut State| s.info_clicks += 1)
+                    .key("status-info-tokens");
+                status_section_header(
+                    "tokens",
+                    "Tokens",
+                    s.expanded,
+                    None,
+                    Some("12K"),
+                    Some(info),
+                    "Reorder",
+                    false,
+                    |s: &mut State, _| s.expanded = !s.expanded,
+                    |s: &mut State, _, _| s.drags += 1,
+                    |s: &mut State, step, _| s.moves += step,
+                )
+            })
+        },
+        (360.0, 160.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let header = find_a11y(&tree, "status-section-header-tokens").expect("section header group");
+    assert_eq!(header["role"].as_str(), Some("group"));
+    let trigger = find_a11y(header, "trigger").expect("section trigger inside header");
+    assert_eq!(trigger["role"].as_str(), Some("button"));
+    assert!(
+        trigger["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|v| v == "collapsed"))
+    );
+
+    rt.update(|_, tx| tx.focus("trigger", true));
+    rt.frame(0.01);
+    send_key(&mut rt, rune::Key::Enter);
+    assert!(rt.state.expanded, "Enter must expand section header");
+    let expanded_tree = rt.accessibility_json();
+    let trigger = find_a11y(&expanded_tree, "trigger").expect("section trigger after Enter");
+    assert!(
+        trigger["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|v| v == "expanded"))
+    );
+
+    send_key(&mut rt, rune::Key::Text(" ".into()));
+    assert!(!rt.state.expanded, "Space must collapse section header");
+
+    let (ix, iy) = rt.find("status-info-tokens").expect("info button rect");
+    rt.pointer_down(ix, iy);
+    rt.pointer_up(ix, iy);
+    rt.frame(0.02);
+    assert_eq!(rt.state.info_clicks, 1);
+    assert!(
+        !rt.state.expanded,
+        "clicking info action must not toggle section"
+    );
+
+    let (gx, gy) = rt.find("status-grip-tokens").expect("grip rect");
+    rt.pointer_down(gx, gy);
+    rt.frame(0.03);
+    rt.pointer_move(gx, gy + 12.0);
+    rt.frame(0.04);
+    rt.pointer_up(gx, gy + 12.0);
+    rt.frame(0.05);
+    assert!(rt.state.drags > 0);
+    assert!(
+        !rt.state.expanded,
+        "dragging reorder grip must not toggle section"
+    );
+
+    rt.update(|_, tx| tx.focus("status-grip-tokens", true));
+    rt.frame(0.06);
+    send_key(&mut rt, rune::Key::Down);
+    assert_eq!(rt.state.moves, 1);
+    assert!(
+        !rt.state.expanded,
+        "keyboard reorder on grip must not toggle section"
+    );
+
+    let (tx, ty) = rt.find("trigger").expect("trigger rect");
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.07);
+    assert!(rt.state.expanded, "clicking trigger must toggle section");
+}

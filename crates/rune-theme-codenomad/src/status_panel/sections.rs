@@ -1,7 +1,7 @@
 use super::{GRIP_VERTICAL, SHIELD, ZAP, section_drag};
 use crate::{
     Length, Space, TextRole, kit,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
 use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
@@ -170,8 +170,6 @@ pub fn status_section_header_with_extra<S: 'static>(
         t.number("font-size-sm").px(),
         t.number("font-weight-regular").px(),
     );
-    let action = Rc::new(toggle);
-    let on_press = action.clone();
     let has_inline_chips = inline_chips.is_some();
     let section_left = row()
         .shrink()
@@ -193,9 +191,14 @@ pub fn status_section_header_with_extra<S: 'static>(
     } else {
         36.0
     };
-    let mut trigger = row()
-        .key("trigger")
-        .label(title)
+    let (a11y_label, help) = match summary {
+        Some(summary_text) => (
+            format!("{title} · {summary_text}"),
+            Some(summary_text.to_owned()),
+        ),
+        None => (title.to_owned(), None),
+    };
+    let mut trigger_row = row()
         .grow(1.0)
         .min_w(0.0)
         .min_h(trigger_min_h)
@@ -204,32 +207,16 @@ pub fn status_section_header_with_extra<S: 'static>(
         .pl(t.space(Space::Md).px())
         .pr(t.space(Space::Sm).px())
         .py(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("focus-ring-color"),
-        )
-        .hover(t.color("surface-hover-overlay"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(enter_action(action))
         .child(section_left);
     if let Some(chips) = inline_chips {
-        if let Some(summary_text) = summary {
-            trigger = trigger
-                .label(format!("{title} · {summary_text}"))
-                .help(summary_text);
-        }
         if expanded {
             // Solid `status-tokens.css`: expanded chips start right beside `Tokens` and wrap
             // cleanly on the title row.
-            trigger = trigger.flex_wrap().children(chips);
+            trigger_row = trigger_row.flex_wrap().children(chips);
         } else {
             // Solid `status-tokens.css`: collapsed chips stay inline on one clipped strip,
             // spaced cleanly away from the title.
-            trigger = trigger.child(
+            trigger_row = trigger_row.child(
                 row()
                     .key("status-session-usage-strip")
                     .grow(1.0)
@@ -244,12 +231,7 @@ pub fn status_section_header_with_extra<S: 'static>(
             );
         }
     } else if let Some(extra) = header_extra {
-        if let Some(summary_text) = summary {
-            trigger = trigger
-                .label(format!("{title} · {summary_text}"))
-                .help(summary_text);
-        }
-        trigger = trigger.child(
+        trigger_row = trigger_row.child(
             row()
                 .key(format!("status-section-extra-{section_id}"))
                 .grow(1.0)
@@ -262,30 +244,34 @@ pub fn status_section_header_with_extra<S: 'static>(
                 .child(extra),
         );
     } else if let Some(summary) = summary {
-        trigger = trigger
-            .label(format!("{title} · {summary}"))
-            .help(summary)
-            .child(
-                row()
-                    .key(format!("status-section-summary-{section_id}"))
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .pl(t.space(Space::Md).px())
-                    .items_center()
-                    .justify_end()
-                    .child(
-                        text(summary)
-                            .text_role(TextRole::Small)
-                            .color(t.color("text-muted"))
-                            .truncate()
-                            .shrink()
-                            .min_w(0.0),
-                    ),
-            );
+        trigger_row = trigger_row.child(
+            row()
+                .key(format!("status-section-summary-{section_id}"))
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .pl(t.space(Space::Md).px())
+                .items_center()
+                .justify_end()
+                .child(
+                    text(summary)
+                        .text_role(TextRole::Small)
+                        .color(t.color("text-muted"))
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0),
+                ),
+        );
     } else {
-        trigger = trigger.child(el().grow(1.0).min_w(0.0));
+        trigger_row = trigger_row.child(el().grow(1.0).min_w(0.0));
     }
+    let trigger = crate::disclosure::Disclosure::<S>::new(expanded)
+        .key("trigger")
+        .label(a11y_label)
+        .maybe_help(help)
+        .trigger(trigger_row)
+        .on_toggle_tx(toggle)
+        .build_trigger();
 
     let grip_key = format!("status-grip-{section_id}");
     let dragged_key = section_id.to_owned();
