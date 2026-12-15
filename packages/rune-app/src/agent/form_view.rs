@@ -580,12 +580,13 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                 let id = identity.clone();
                 let editor_desc = join_notes(&[field_desc, error_text.as_deref()]);
                 let field_editor = if matches!(field["type"].as_str(), Some("number" | "integer")) {
-                    form_controls::form_text_input(
+                    form_controls::form_number_input(
                         &agent_forms::field_editor_key(key),
                         &d.edit,
                         &field_name,
                         "",
                         editor_desc.as_deref(),
+                        field["type"] == "integer",
                         locked,
                         required,
                         is_invalid,

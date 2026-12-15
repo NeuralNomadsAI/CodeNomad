@@ -21,7 +21,8 @@ pub use options::{
     checkbox_option, option_description_window, radio_group, radio_option,
 };
 pub use text_edit::{
-    bounded_textarea, build_text_input, build_textarea, form_text_input, form_textarea,
+    bounded_textarea, build_text_input, build_textarea, form_number_input, form_text_input,
+    form_textarea,
 };
 
 #[cfg(test)]

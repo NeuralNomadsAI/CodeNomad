@@ -72,12 +72,20 @@ impl SideCarsSection {
             },
         );
         let port_binding = current_owner.clone();
-        let port_field = chrome::text_field(
+        let port_trimmed = self.port.text.trim();
+        let port_invalid = !port_trimmed.is_empty()
+            && port_trimmed
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .is_none();
+        let port_field = chrome::number_text_field(
             &self.port,
             "sidecars-form-port",
             t("sidecars.form.port"),
             "3000",
             true,
+            port_invalid,
             form_disabled,
             move |s: &mut S| {
                 let state = access(s);

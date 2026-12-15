@@ -1,6 +1,16 @@
 //! Recurrence shortcut controls and cron/time-zone inputs for a Cron criterion card.
+//!
+//! Pinned `rune-kit` (`51bc5b5`) `DateField`, `DatePicker`, `TimeField`, and `NumberField` are
+//! not dropped in here: `DateLabels::default()` (`rune-headless/src/date_time/labels.rs:73-147`)
+//! ships English-only labels without a 10-locale catalogue mapping; `DateField`/`TimeField`
+//! segments omit `Escape` cancel (`keys.rs:90-190`) and clipboard paste (`wiring.rs:374-416`);
+//! and `DateField`/`TimeField`/`NumberField` clamp/revert invalid drafts on commit instead of
+//! preserving typed values (`"2026-02-30"`, `"25:99"`, `"32"`) for save-time validation errors.
 use super::{
-    cron_shortcut::{CronShortcut, HOUR_INTERVALS, MINUTE_INTERVALS, WEEKDAYS},
+    cron_shortcut::{
+        CronShortcut, HOUR_INTERVALS, MINUTE_INTERVALS, WEEKDAYS, parse_date, parse_month_day,
+        parse_time,
+    },
     editor::{CriterionDraft, SchedulePicker},
 };
 use crate::{
@@ -9,7 +19,7 @@ use crate::{
 };
 use rune::{El, edit::TextEdit};
 use rune_theme_codenomad::{
-    catalogue, field_kit, layout, missions as mtheme, selection_controls::Checkbox,
+    catalogue, form_controls, layout, missions as mtheme, selection_controls::Checkbox,
     settings as chrome,
 };
 
@@ -108,6 +118,8 @@ pub(super) fn cron_fields<S: 'static>(
                 &cron_accessible,
                 t("missions.scheduling.cron"),
                 format!("mission-calendar-criterion-primary-{index}"),
+                None,
+                false,
                 owner.clone(),
                 index,
                 busy,
@@ -307,11 +319,14 @@ fn time_field<S: 'static>(
         "missions.scheduling.criterionTime",
         &[("number", &number)],
     );
+    let invalid = parse_time(&draft.shortcut_time.text).is_none();
     tracked_cron_field(
         &draft.shortcut_time,
         &accessible,
         "09:00",
         format!("mission-calendar-criterion-time-{index}"),
+        None,
+        invalid,
         owner,
         index,
         busy,
@@ -332,11 +347,14 @@ fn date_field<S: 'static>(
         "missions.scheduling.criterionDate",
         &[("number", &number)],
     );
+    let invalid = parse_date(&draft.shortcut_date.text).is_none();
     tracked_cron_field(
         &draft.shortcut_date,
         &accessible,
         "2026-12-31",
         format!("mission-calendar-criterion-date-{index}"),
+        None,
+        invalid,
         owner,
         index,
         busy,
@@ -357,11 +375,14 @@ fn month_day_field<S: 'static>(
         "missions.scheduling.criterionMonthDay",
         &[("number", &number)],
     );
+    let invalid = parse_month_day(&draft.shortcut_month_day.text).is_none();
     tracked_cron_field(
         &draft.shortcut_month_day,
         &accessible,
         "1",
         format!("mission-calendar-criterion-month-day-{index}"),
+        Some(rune::InputMode::Numeric),
+        invalid,
         owner,
         index,
         busy,
@@ -376,6 +397,8 @@ fn tracked_cron_field<S: 'static>(
     label: &str,
     placeholder: &str,
     key: String,
+    input_mode: Option<rune::InputMode>,
+    invalid: bool,
     owner: Scoped<S>,
     index: usize,
     busy: bool,
@@ -383,8 +406,10 @@ fn tracked_cron_field<S: 'static>(
     on_change: fn(&mut CriterionDraft),
 ) -> El {
     let edit_owner = owner.clone();
-    layout::hinted_literal_field(edit, placeholder)
+    let mut input = layout::hinted_literal_field(edit, placeholder)
         .label(label)
+        .autofill(rune::Autofill::Off)
+        .invalid(invalid)
         .disabled(busy)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = edit_owner.get(state);
@@ -400,9 +425,11 @@ fn tracked_cron_field<S: 'static>(
             {
                 on_change(row);
             }
-        })
-        .build(&field_kit(layout::dark()))
-        .key(key)
+        });
+    if let Some(mode) = input_mode {
+        input = input.input_mode(mode);
+    }
+    form_controls::build_text_input(input).key(key)
 }
 
 fn literal_field<S: 'static>(
@@ -414,16 +441,18 @@ fn literal_field<S: 'static>(
     busy: bool,
     select: fn(&mut CriterionDraft) -> &mut TextEdit,
 ) -> El {
-    layout::hinted_literal_field(edit, label)
-        .label(label)
-        .disabled(busy)
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = owner.get(state);
-            panel
-                .and_then(|panel| panel.calendar_criteria_mut())
-                .and_then(|ed| ed.criteria.get_mut(index))
-                .map_or(fallback, select)
-        })
-        .build(&field_kit(layout::dark()))
-        .key(key)
+    form_controls::build_text_input(
+        layout::hinted_literal_field(edit, label)
+            .label(label)
+            .autofill(rune::Autofill::Off)
+            .disabled(busy)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = owner.get(state);
+                panel
+                    .and_then(|panel| panel.calendar_criteria_mut())
+                    .and_then(|ed| ed.criteria.get_mut(index))
+                    .map_or(fallback, select)
+            }),
+    )
+    .key(key)
 }

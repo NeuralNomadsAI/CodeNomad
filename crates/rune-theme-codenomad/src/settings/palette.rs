@@ -1,9 +1,18 @@
 //! Palette swatch strip, responsive workbench layout, and interactive color editor chrome.
+//!
+//! Pinned `rune-kit` (`51bc5b5`) `ColorPicker` is not adopted here:
+//! - `rune-kit-core/src/controls/color_picker/mod.rs:254-363` forces a 2D HSV plane + hue strip +
+//!   mode-switching Hex/RGB spinbuttons instead of CodeNomad's Hex + simultaneous sRGB sliders;
+//! - `color_picker/mod.rs:283, 286, 307` hardcodes round thumb/strip radii and a drop shadow,
+//!   violating CodeNomad's square-corner rule;
+//! - `color_picker/mod.rs:41-43` notes 1/4095 HSV drag-cancel quantization drift vs exact 8-bit
+//!   sRGB; `color_picker/mod.rs:188-190, 443, 473` overwrites partial hex on blur under key
+//!   `"hex"` with English-only default labels (`rune-headless/src/color_picker.rs:94-120`).
 use crate::{
     Space, TextRole,
     card::{CardBorder, CardPadding},
     layout::{self, Layout},
-    palettes::parse_rgb,
+    palettes::{normalize_hex, parse_rgb},
     tokens,
     window_control::CloseKind,
     window_frame::{HeaderSurface, UtilityHeader, WindowFrame, centered_backdrop},
@@ -124,6 +133,7 @@ pub fn swatch_strip<S: 'static>(
             .center()
             .role("button")
             .label(item.accessible_label.clone())
+            .checked(item.selected)
             .help(item.label)
             .disabled(item.disabled)
             .child(swatch);
@@ -137,7 +147,9 @@ pub fn swatch_strip<S: 'static>(
                     if event.mods != rune::Mods::default() || tx.key_repeat() {
                         return false;
                     }
-                    if event.key == rune::Key::Enter {
+                    if event.key == rune::Key::Enter
+                        || matches!(&event.key, rune::Key::Text(txt) if txt == " ")
+                    {
                         key_press(s, index);
                         return true;
                     }
@@ -177,11 +189,15 @@ pub fn color_editor<S: 'static>(
         .w(PREVIEW_SIZE)
         .h(PREVIEW_SIZE)
         .fill(Color::srgb_u8(rgb[0], rgb[1], rgb[2]))
-        .border(1.0, t.color("border-base"));
+        .border(1.0, t.color("border-base"))
+        .a11y_hidden();
     let close_modal = on_close.clone();
     let close_btn = on_close;
+    let hex_invalid = normalize_hex(&hex_input.text).is_none();
     let hex_field = layout::hinted_literal_field(hex_input, "#RRGGBB")
         .label(title)
+        .autofill(rune::Autofill::Off)
+        .invalid(hex_invalid)
         .on_edit(on_hex_edit)
         .on_change(move |s: &mut S, _| on_hex_change(s))
         .build(&field_kit)
@@ -193,7 +209,7 @@ pub fn color_editor<S: 'static>(
             .full_width()
             .center_y()
             .separate(Space::Xs)
-            .child(text(name).text_role(TextRole::Mono).w(16.0))
+            .child(text(name).text_role(TextRole::Mono).w(16.0).a11y_hidden())
             .child(
                 Slider::new(format!("palette-channel-{name}"), f32::from(value))
                     .range(0.0..=255.0)
@@ -207,7 +223,12 @@ pub fn color_editor<S: 'static>(
                     })
                     .build(&kit),
             )
-            .child(text(format!("{value:3}")).text_role(TextRole::Mono).w(28.0))
+            .child(
+                text(format!("{value:3}"))
+                    .text_role(TextRole::Mono)
+                    .w(28.0)
+                    .a11y_hidden(),
+            )
     });
     let header = UtilityHeader::new(title)
         .surface(HeaderSurface::Plain)
@@ -255,6 +276,7 @@ pub fn name_editor<S: 'static>(
             el().grow(1.0).shrink().child(
                 layout::field(edit)
                     .label(label)
+                    .autofill(rune::Autofill::Off)
                     .disabled(disabled)
                     .on_edit(on_edit)
                     .on_change(move |s: &mut S, _| on_change(s))
