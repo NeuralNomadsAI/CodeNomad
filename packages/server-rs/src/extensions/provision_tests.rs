@@ -343,3 +343,31 @@ fn missions_provisions_without_optional_provider_and_parses_runtime_only_artifac
     dispose(&[installed]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn check_ready_marker_verifies_bundle_sha256_attestation_and_nudge_preserves_shim() {
+    let dir = scratch();
+    let p = paths(&dir);
+    let installed = install("codenomad", A, None, &p, "").unwrap();
+    let expected = installed.sha256.clone();
+    let other = artifact::sha256_hex(b"other bundle");
+
+    assert_eq!(check_ready_marker(&installed.lease, &expected), ReadyState::Missing);
+
+    let marker = ready_marker(&installed.lease);
+    fs::write(&marker, b"").unwrap();
+    assert_eq!(check_ready_marker(&installed.lease, &expected), ReadyState::Stale(None));
+
+    fs::write(&marker, json!({"version": 1, "sha256": other}).to_string()).unwrap();
+    assert_eq!(check_ready_marker(&installed.lease, &expected), ReadyState::Stale(Some(other)));
+
+    fs::write(&marker, json!({"version": 1, "sha256": expected}).to_string()).unwrap();
+    assert_eq!(check_ready_marker(&installed.lease, &expected), ReadyState::Matching);
+
+    let before = fs::read_to_string(&installed.entry).unwrap();
+    installed.nudge_shim().unwrap();
+    assert_eq!(fs::read_to_string(&installed.entry).unwrap(), before);
+
+    dispose(&[installed]);
+    fs::remove_dir_all(dir).unwrap();
+}

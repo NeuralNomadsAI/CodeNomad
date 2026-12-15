@@ -28,7 +28,8 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 const PRESENCE_INTERVAL: Duration = Duration::from_secs(2);
-const READY_WAIT: Duration = Duration::from_secs(5);
+const READY_WAIT: Duration = Duration::from_secs(15);
+const READY_NUDGE_AFTER: Duration = Duration::from_secs(4);
 
 struct Installation {
     paths: provision::Paths,
@@ -36,6 +37,9 @@ struct Installation {
     written: Vec<String>,
     readiness: Option<Arc<Owner>>,
     ready: Vec<bool>,
+    active_sha256: Vec<Option<String>>,
+    nudged: Vec<bool>,
+    stale: Vec<bool>,
     since: tokio::time::Instant,
 }
 
@@ -214,10 +218,18 @@ fn status(app: &App, state: &State) -> (u64, std::path::PathBuf, Vec<u8>) {
         .map(|i| {
             i.features
                 .iter()
-                .zip(&i.ready)
-                .map(|(f, r)| {
-                    json!({"feature":f.feature,"sha256":f.sha256,"provider":f.provider,
-                "entry":f.entry,"lease":f.lease.file_name().map(|n|n.to_string_lossy().into_owned()),"ready":r})
+                .enumerate()
+                .map(|(idx, f)| {
+                    json!({
+                        "feature": f.feature,
+                        "sha256": f.sha256,
+                        "activeSha256": i.active_sha256[idx],
+                        "provider": f.provider,
+                        "entry": f.entry,
+                        "lease": f.lease.file_name().map(|n| n.to_string_lossy().into_owned()),
+                        "ready": i.ready[idx],
+                        "stale": i.stale[idx],
+                    })
                 })
                 .collect()
         })
@@ -365,12 +377,18 @@ async fn connection_at(
                                 println!("plugin-provision {} {}", i.feature, i.sha256);
                             }
                             let ready = vec![false; done.len()];
+                            let active_sha256 = vec![None; done.len()];
+                            let nudged = vec![false; done.len()];
+                            let stale = vec![false; done.len()];
                             state.installations.push(Installation {
                                 paths: target,
                                 features: done,
                                 written,
                                 readiness,
                                 ready,
+                                active_sha256,
+                                nudged,
+                                stale,
                                 since: tokio::time::Instant::now(),
                             });
                             Ok((state.installations.len() - 1, true))
@@ -509,10 +527,22 @@ async fn sync(app: &Shared, renew: bool) {
         let state = STATE.lock().unwrap();
         let mut jobs = Vec::new();
         for (inst_idx, installation) in state.installations.iter().enumerate() {
-            let check_ready_window = installation.since.elapsed() <= READY_WAIT;
+            let elapsed = installation.since.elapsed();
+            let in_window = elapsed <= READY_WAIT;
             for (feat_idx, feature) in installation.features.iter().enumerate() {
-                let check_ready = check_ready_window && !installation.ready[feat_idx];
-                jobs.push((inst_idx, feat_idx, feature.clone(), installation.written[feat_idx].clone(), check_ready));
+                let not_ready = !installation.ready[feat_idx];
+                let check_ready = not_ready && (in_window || renew);
+                let should_nudge = not_ready && !installation.nudged[feat_idx] && elapsed >= READY_NUDGE_AFTER;
+                let mark_stale = not_ready && !installation.stale[feat_idx] && elapsed >= READY_WAIT;
+                jobs.push((
+                    inst_idx,
+                    feat_idx,
+                    feature.clone(),
+                    installation.written[feat_idx].clone(),
+                    check_ready,
+                    should_nudge,
+                    mark_stale,
+                ));
             }
         }
         jobs
@@ -523,11 +553,11 @@ async fn sync(app: &Shared, renew: bool) {
     let sync_app = app.clone();
     let results = tokio::task::spawn_blocking(move || {
         let mut out = Vec::with_capacity(plan.len());
-        for (inst_idx, feat_idx, installed, prev_written, check_ready) in plan {
+        for (inst_idx, feat_idx, installed, prev_written, check_ready, should_nudge, mark_stale) in plan {
             let lease = &installed.lease;
             let wanted = content(&sync_app, installed.feature);
             let rewrite = (wanted != prev_written).then_some(wanted);
-            if rewrite.is_none() && !renew && !check_ready {
+            if rewrite.is_none() && !renew && !check_ready && !should_nudge && !mark_stale {
                 continue;
             }
             let written = {
@@ -553,9 +583,17 @@ async fn sync(app: &Shared, renew: bool) {
                     None
                 }
             };
-            let became_ready = check_ready && provision::ready_marker(lease).exists();
-            if written.is_some() || became_ready {
-                out.push((inst_idx, feat_idx, installed.lease, written, became_ready));
+            let ready_state =
+                if check_ready { Some(provision::check_ready_marker(lease, &installed.sha256)) } else { None };
+            let matched = matches!(ready_state, Some(provision::ReadyState::Matching));
+            let did_nudge = if should_nudge && !matched {
+                let _ = installed.nudge_shim();
+                true
+            } else {
+                false
+            };
+            if written.is_some() || ready_state.is_some() || did_nudge || mark_stale {
+                out.push((inst_idx, feat_idx, installed.lease, written, ready_state, did_nudge, mark_stale));
             }
         }
         out
@@ -568,7 +606,7 @@ async fn sync(app: &Shared, renew: bool) {
     let snapshot = {
         let mut state = STATE.lock().unwrap();
         let mut changed = false;
-        for (inst_idx, feat_idx, lease, written, became_ready) in results {
+        for (inst_idx, feat_idx, lease, written, ready_state, did_nudge, mark_stale) in results {
             let Some(installation) = state.installations.get_mut(inst_idx) else { continue };
             let Some(feature) = installation.features.get(feat_idx) else { continue };
             if feature.lease != lease {
@@ -577,9 +615,38 @@ async fn sync(app: &Shared, renew: bool) {
             if let Some(written) = written {
                 installation.written[feat_idx] = written;
             }
-            if became_ready && !installation.ready[feat_idx] {
-                installation.ready[feat_idx] = true;
+            if did_nudge {
+                installation.nudged[feat_idx] = true;
+            }
+            match ready_state {
+                Some(provision::ReadyState::Matching) => {
+                    if !installation.ready[feat_idx]
+                        || installation.stale[feat_idx]
+                        || installation.active_sha256[feat_idx].as_deref() != Some(feature.sha256.as_str())
+                    {
+                        installation.ready[feat_idx] = true;
+                        installation.stale[feat_idx] = false;
+                        installation.active_sha256[feat_idx] = Some(feature.sha256.clone());
+                        changed = true;
+                    }
+                }
+                Some(provision::ReadyState::Stale(observed)) => {
+                    if installation.active_sha256[feat_idx] != observed {
+                        installation.active_sha256[feat_idx] = observed;
+                        changed = true;
+                    }
+                }
+                Some(provision::ReadyState::Missing) | None => {}
+            }
+            if !installation.ready[feat_idx] && mark_stale && !installation.stale[feat_idx] {
+                installation.stale[feat_idx] = true;
                 changed = true;
+                eprintln!(
+                    "plugin-provision stale {} expected={} active={}",
+                    feature.feature,
+                    feature.sha256,
+                    installation.active_sha256[feat_idx].as_deref().unwrap_or("none")
+                );
             }
         }
         changed.then(|| status(app, &state))

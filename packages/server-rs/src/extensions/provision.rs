@@ -210,7 +210,54 @@ pub struct Installed {
     pub provider: Option<String>,
     pub entry: PathBuf,
     pub lease: PathBuf,
+    shim_source: String,
     storage_id: artifact::Identity,
+}
+
+/// Attestation read from `<lease>.ready` against the expected bundle SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadyState {
+    Missing,
+    Matching,
+    Stale(Option<String>),
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Reads `<lease>.ready` and checks whether the active daemon plugin attests `expected_sha256`.
+pub fn check_ready_marker(lease: &Path, expected_sha256: &str) -> ReadyState {
+    let marker = ready_marker(lease);
+    let Some(bytes) = artifact::read_regular_nofollow(&marker, 1024) else {
+        return ReadyState::Missing;
+    };
+    if bytes.is_empty() {
+        return ReadyState::Stale(None);
+    }
+    let Some(doc) = serde_json::from_slice::<Value>(&bytes).ok() else {
+        return ReadyState::Stale(None);
+    };
+    if doc.get("version").and_then(Value::as_u64) != Some(1) {
+        return ReadyState::Stale(None);
+    }
+    match doc.get("sha256").and_then(Value::as_str).filter(|s| is_sha256_hex(s)) {
+        Some(active) if active == expected_sha256 => ReadyState::Matching,
+        Some(active) => ReadyState::Stale(Some(active.to_owned())),
+        None => ReadyState::Stale(None),
+    }
+}
+
+impl Installed {
+    /// Atomically rewrites the managed shim with identical content to re-trigger OpenCode's
+    /// plugin watcher without disturbing active sessions or terminals.
+    pub fn nudge_shim(&self) -> io::Result<()> {
+        crate::bench::checked_fixture_path(&self.entry)?;
+        if read_regular_shim(&self.entry)?.as_deref() == Some(self.shim_source.as_str()) {
+            artifact::write_replacing(&self.entry, self.shim_source.as_bytes())?;
+        }
+        Ok(())
+    }
 }
 
 /// `installDesktopPluginPresence` without the readiness challenge files
@@ -409,8 +456,15 @@ pub fn install_checked(
         return Err(fail("OpenCode connection replaced before writing plugin lease".into()));
     }
     let lease = leases.join(format!("{}.lease", uuid::Uuid::new_v4()));
-    let installed =
-        Installed { feature, sha256: hash.clone(), provider: provider_hash.clone(), entry, lease, storage_id };
+    let installed = Installed {
+        feature,
+        sha256: hash.clone(),
+        provider: provider_hash.clone(),
+        entry,
+        lease,
+        shim_source: source.clone(),
+        storage_id,
+    };
     installed.check_presence(false)?;
     artifact::write_replacing(&installed.lease, lease_content.as_bytes())?;
     let published = (|| {
