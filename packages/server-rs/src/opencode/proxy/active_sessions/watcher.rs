@@ -483,14 +483,14 @@ impl CheckoutWatcherRegistry {
         let mut newly_added: Vec<WatchKey> = Vec::new();
         for (key, os_path) in &watch_paths {
             let is_stale = self.subscriptions.lock().unwrap().stale_paths.contains(key);
-            let current_identity = crate::fs_util::directory_identity(os_path).ok();
             let needs_watch = match state.entries.get(key) {
                 None => true,
                 Some(entry) => {
                     !state.has_live_watch(key)
                         || is_stale
-                        || current_identity.is_none()
-                        || entry.identity != current_identity
+                        || crate::fs_util::directory_identity(os_path)
+                            .ok()
+                            .is_none_or(|id| entry.identity.as_deref() != Some(id.as_str()))
                 }
             };
             if needs_watch {

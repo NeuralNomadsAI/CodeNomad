@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream};
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
@@ -396,6 +396,37 @@ pub(super) async fn confirm_placements_batched(
         return confirm_per_id(app, endpoint, direct_targets, proof_budget).await;
     }
     true
+}
+
+type DirProofFlight =
+    futures_util::future::Shared<futures_util::future::BoxFuture<'static, Result<Option<OwnedProof>, ()>>>;
+
+/// Request-local coalescer for `worktrees::owns_proof` so concurrent per-ID checks in Step 2
+/// sharing the same checkout directory run one proof instead of N.
+#[derive(Default)]
+pub(super) struct DirProofCache {
+    flights: std::sync::Mutex<HashMap<String, DirProofFlight>>,
+}
+
+impl DirProofCache {
+    pub(super) async fn resolve(
+        &self,
+        app: &Shared,
+        workspace: &Workspace,
+        dir: String,
+    ) -> Result<Option<OwnedProof>, ()> {
+        let flight = {
+            let mut map = self.flights.lock().unwrap();
+            map.entry(dir.clone())
+                .or_insert_with(|| {
+                    let app = Arc::clone(app);
+                    let workspace = workspace.clone();
+                    async move { worktrees::owns_proof(&app, &workspace, &dir).await }.boxed().shared()
+                })
+                .clone()
+        };
+        flight.await
+    }
 }
 
 pub(super) fn trace(step: &str, started: Instant) {

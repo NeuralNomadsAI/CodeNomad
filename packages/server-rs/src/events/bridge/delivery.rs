@@ -50,7 +50,7 @@ async fn resolve_session_location(
     session: &str,
 ) -> SessionLocationLookup {
     let to_loc = |found: Option<String>| match found {
-        Some(dir) => CachedLocation::Directory(dir),
+        Some(dir) => CachedLocation::Directory(Arc::from(dir)),
         None => CachedLocation::ForeignWorkspace,
     };
     let read = || crate::diagnostics::suppress(crate::opencode::session_location_at(app, endpoint, session));
@@ -223,17 +223,20 @@ pub(super) async fn route_with_raw(
                 unresolved_session = true;
             }
         }
-    } else if !stream_live(app, &endpoint, app_generation) {
-        return;
     }
     let foreign_workspace = matches!(resolved, Some(CachedLocation::ForeignWorkspace));
     let directory: Option<Arc<str>> = match resolved {
-        Some(CachedLocation::Directory(dir)) => Some(Arc::from(dir)),
+        Some(CachedLocation::Directory(dir)) => Some(dir),
         _ => None,
     };
     let session_id: Option<Arc<str>> = session.map(Arc::from);
-    crate::sessions::favorites::deleted(app, &event);
-    crate::sessions::cleanup::deleted(app, &event);
+    if kind == "session.deleted" {
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
+        crate::sessions::favorites::deleted(app, &event);
+        crate::sessions::cleanup::deleted(app, &event);
+    }
     let is_moved = kind == "session.moved"
         && session_id.is_some()
         && event["data"]["location"]["directory"]
@@ -247,6 +250,9 @@ pub(super) async fn route_with_raw(
     let foreign_held_resync =
         !eligible && session_id.is_some() && (foreign_workspace || event["location"].get("workspaceID").is_some());
     if !eligible && !foreign_held_resync {
+        if !stream_live(app, &endpoint, app_generation) {
+            return;
+        }
         if unresolved_session
             && let Some(sid) = session_id.as_deref()
             && app.native.current(&endpoint)
@@ -265,12 +271,70 @@ pub(super) async fn route_with_raw(
         }
         return;
     }
-    // Fan out onto per-(workspace, lane) delivery queues (matching TS `instance-events.ts:288-311`)
-    // so a slow ownership check on one workspace never stalls subsequent deltas for another, and
-    // foreign-workspace refusals stay strictly FIFO-ordered behind earlier local events of the lane.
-    let workspaces = app.inner.lock().unwrap().workspaces.clone();
-    let resolved_directory: Option<Arc<std::path::Path>> = if workspaces.len() > 1
-        && !foreign_workspace
+    // Snapshot live stream authority and open workspaces under one lock.
+    let workspaces = {
+        let store = app.inner.lock().unwrap();
+        if !stream_live_in_store(store.status, store.generation, app, &endpoint, app_generation) {
+            return;
+        }
+        store.workspaces.clone()
+    };
+    if workspaces.is_empty() {
+        return;
+    }
+    // Single-workspace fast path: deliver directly inline on the `Route` lane (avoiding a second
+    // `tokio::spawn`, queue lock, and timeout registration per event) unless a prior `deliver:`
+    // queue for this workspace and lane is still draining from a multi-workspace fan-out.
+    if workspaces.len() == 1 {
+        let workspace = workspaces.into_iter().next().unwrap();
+        let workspace_id = workspace.id;
+        match lanes.enqueue_deliver_if_active(workspace_id, &lane_key, || Job {
+            received_at: received.0,
+            lease: Arc::clone(&lease),
+            work: JobWork::Deliver {
+                workspace: workspace.clone(),
+                event: Arc::clone(&event),
+                raw_event: raw_event.clone(),
+                endpoint: Arc::clone(&endpoint),
+                received,
+                directory: directory.clone(),
+                resolved_directory: None,
+                foreign_workspace,
+                session_id: session_id.clone(),
+                app_generation,
+            },
+        }) {
+            Ok(true) => return,
+            Ok(false) => {
+                let _lease = lease;
+                deliver_with_resolved(
+                    app,
+                    routes,
+                    workspace,
+                    event,
+                    raw_event,
+                    endpoint,
+                    received,
+                    directory,
+                    None,
+                    foreign_workspace,
+                    session_id,
+                    app_generation,
+                )
+                .await;
+                return;
+            }
+            Err(()) => {
+                lanes.failed.cancel();
+                return;
+            }
+        }
+    }
+    // Multi-workspace fan-out onto per-(workspace, lane) delivery queues (matching TS
+    // `instance-events.ts:288-311`) so a slow ownership check on one workspace never stalls
+    // subsequent deltas for another, and foreign-workspace refusals stay strictly FIFO-ordered
+    // behind earlier local events of the lane.
+    let resolved_directory: Option<Arc<std::path::Path>> = if !foreign_workspace
         && !kind.starts_with("session.inbox.")
         && let Some(dir) = directory.as_deref()
     {
@@ -531,10 +595,10 @@ pub(super) async fn deliver_with_resolved(
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
             }
-            if !workspace_live(app, &endpoint, &workspace, app_generation) {
-                break;
-            }
             if !owned {
+                if !workspace_live(app, &endpoint, &workspace, app_generation) {
+                    break;
+                }
                 if lookup_failed
                     || (directory.is_some()
                         && session_id.as_deref().is_some_and(|sid| routes.held.lock().unwrap().has(sid, workspace.id)))
@@ -544,6 +608,9 @@ pub(super) async fn deliver_with_resolved(
                 break;
             }
             if inbox {
+                if !workspace_live(app, &endpoint, &workspace, app_generation) {
+                    break;
+                }
                 let Some((physical, identity, proof)) = inbox_proof else { break };
                 let scope = app.scope.clone();
                 let workspace_path = workspace.path.clone();

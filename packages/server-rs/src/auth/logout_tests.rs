@@ -439,3 +439,67 @@ async fn remote_logout_clears_paired_browser_device_cookie_and_admits_temporary_
     ingress_server.abort();
     server.abort();
 }
+
+#[tokio::test(start_paused = true)]
+async fn auth_sweep_exits_when_skip_enabled_and_parks_while_sessions_are_empty() {
+    let dir = TempDir::new("cn-auth-sweep-idle");
+    let make_app = |skip: bool| {
+        let auth = auth::Auth::new(auth::Settings {
+            username: "codenomad".into(),
+            password: (!skip).then(|| "local-secret-password".into()),
+            file: None,
+            cookie: auth::DEFAULT_COOKIE.into(),
+            token: false,
+            managed_local: false,
+            skip,
+            idle: Duration::ZERO,
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(4);
+        Arc::new(App::new(
+            auth,
+            0,
+            dir.0.clone(),
+            dir.0.clone(),
+            false,
+            settings::Settings::new(settings::document::Location::resolve(dir.0.join("config.yaml").to_str().unwrap())),
+            Value::Null,
+            opencode::Native::test_connection("127.0.0.1:0".parse().unwrap()),
+            PathBuf::new(),
+            None,
+            files::watch::Watches::new(tx),
+        ))
+    };
+
+    // 1. `--dangerously-skip-auth` exits immediately without keeping a background sweep task alive.
+    let skip_app = make_app(true);
+    let stop = CancellationToken::new();
+    let skip_task = tokio::spawn(auth::Auth::sweep(skip_app, stop.clone()));
+    skip_task.await.unwrap();
+
+    // 2. Active auth parks cleanly while empty, wakes on session insertion, prunes expired sessions,
+    //    and exits promptly on cancellation.
+    let app = make_app(false);
+    let sweep_task = tokio::spawn(auth::Auth::sweep(Arc::clone(&app), stop.clone()));
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!sweep_task.is_finished(), "sweep should stay parked waiting for sessions or shutdown");
+
+    let sid = app.auth.open_session("codenomad".into()).unwrap();
+    let principal = {
+        let state = app.auth.sessions.lock().unwrap();
+        state.sessions.get(&sid).unwrap().principal.clone()
+    };
+
+    tokio::time::advance(Duration::from_secs(2)).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
+    assert!(principal.live().is_err(), "expired session must be revoked after waking sweep");
+    assert!(app.auth.sessions.lock().unwrap().sessions.is_empty());
+
+    stop.cancel();
+    sweep_task.await.unwrap();
+}

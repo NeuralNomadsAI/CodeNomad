@@ -13,6 +13,8 @@
 //! (`memory: true`), and desktop automation (`automation: true`); rewritten
 //! only when they change and otherwise renewed every two seconds.
 
+mod sync_schedule;
+
 use crate::{
     App, Shared,
     extensions::{artifact, provision, readiness::Owner},
@@ -373,6 +375,7 @@ async fn connection_at(
                                 ready,
                                 since: tokio::time::Instant::now(),
                             });
+                            SYNC_NOW.notify_one();
                             Ok((state.installations.len() - 1, true))
                         })
                         .await
@@ -611,19 +614,15 @@ pub fn start(
         let sync_app = app.clone();
         let sync_stop = stop.clone();
         let sync_task = tokio::spawn(async move {
-            let mut renewed = tokio::time::Instant::now();
-            while !sync_stop.is_cancelled() {
-                tokio::select! {
-                    _ = sync_stop.cancelled() => break,
-                    _ = SYNC_NOW.notified() => {}
-                    _ = tokio::time::sleep(Duration::from_millis(100)) => {}
-                }
-                let renew = renewed.elapsed() >= PRESENCE_INTERVAL;
-                if renew {
-                    renewed = tokio::time::Instant::now();
-                }
-                sync(&sync_app, renew).await;
-            }
+            let schedule = || {
+                let state = STATE.lock().unwrap();
+                let checking = sync_schedule::checking_ready(
+                    state.installations.iter().map(|i| (i.since, i.ready.as_slice())),
+                    tokio::time::Instant::now(),
+                );
+                (!state.installations.is_empty(), checking)
+            };
+            sync_schedule::run_sync_loop(sync_stop, &SYNC_NOW, schedule, |renew| sync(&sync_app, renew)).await;
         });
         // A discovered daemon is first provisioned when its event stream connects.
         if let Some(endpoint) = app.native.endpoint() {

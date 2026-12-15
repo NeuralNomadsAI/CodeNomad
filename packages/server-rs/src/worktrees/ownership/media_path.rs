@@ -38,20 +38,73 @@ pub(crate) fn directory_anchor(path: &Path) -> Result<Option<&Path>, ()> {
     Ok(None)
 }
 
+fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn flush_canonicalize(
+    scope: &Path,
+    scope_comps: &[std::path::Component<'_>],
+    anchor: Option<&Path>,
+    cur: &mut PathBuf,
+    missing: &mut bool,
+    needs_canonicalize: &mut bool,
+) -> Result<Option<()>, ()> {
+    if !*needs_canonicalize {
+        return Ok(Some(()));
+    }
+    *needs_canonicalize = false;
+    match paths::canonicalize(&*cur) {
+        Ok(real) => {
+            if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err()
+                || (!scope_comps.is_empty() && !real.starts_with(scope))
+            {
+                return Ok(None);
+            }
+            *cur = real;
+            Ok(Some(()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            *missing = true;
+            Ok(Some(()))
+        }
+        Err(_) => Err(()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn resolve_media_step(
     scope: &Path,
     scope_comps: &[std::path::Component<'_>],
     anchor: Option<&Path>,
     cur: &mut PathBuf,
     missing: &mut bool,
+    needs_canonicalize: &mut bool,
+    last_is_dir: &mut bool,
     hops_left: &mut usize,
     component: std::path::Component<'_>,
 ) -> Result<Option<()>, ()> {
     use std::path::Component;
     match component {
-        Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
+        Component::Prefix(prefix) => {
+            cur.push(prefix.as_os_str());
+            *last_is_dir = false;
+        }
         Component::RootDir => {
             cur.push(component.as_os_str());
+            *last_is_dir = false;
             #[cfg(windows)]
             if scope_comps.is_empty()
                 && matches!(
@@ -80,13 +133,27 @@ fn resolve_media_step(
             cur.push(seg);
             if !*missing {
                 match std::fs::symlink_metadata(&*cur) {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => *missing = true,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        if *needs_canonicalize {
+                            cur.pop();
+                            if flush_canonicalize(scope, scope_comps, anchor, cur, missing, needs_canonicalize)?
+                                .is_none()
+                            {
+                                return Ok(None);
+                            }
+                            cur.push(seg);
+                        }
+                        *missing = true;
+                        *last_is_dir = false;
+                    }
                     Err(_) => return Err(()),
-                    Ok(_) => {
+                    Ok(meta) => {
                         // Follow symlinks/junctions hop-by-hop BEFORE `canonicalize` so a chain of
                         // local links ending in a UNC share or mapped drive outside `scope` never
                         // triggers SMB I/O.
-                        if let Ok(target) = std::fs::read_link(&*cur) {
+                        if is_symlink_or_reparse(&meta)
+                            && let Ok(target) = std::fs::read_link(&*cur)
+                        {
                             let Some(rem) = hops_left.checked_sub(1) else {
                                 return Ok(None);
                             };
@@ -103,6 +170,7 @@ fn resolve_media_step(
                                 }
                                 let mut next = PathBuf::new();
                                 let mut t_comps = simplified.components();
+                                let mut next_is_dir = false;
                                 if !scope_comps.is_empty() {
                                     let mut matched = 0usize;
                                     while matched < scope_comps.len() {
@@ -120,7 +188,13 @@ fn resolve_media_step(
                                         }
                                     }
                                     match std::fs::symlink_metadata(&next) {
-                                        Ok(m) if !m.file_type().is_symlink() && std::fs::read_link(&next).is_err() => {}
+                                        Ok(m)
+                                            if !is_symlink_or_reparse(&m)
+                                                || (!m.file_type().is_symlink()
+                                                    && std::fs::read_link(&next).is_err()) =>
+                                        {
+                                            next_is_dir = m.is_dir();
+                                        }
                                         Ok(_) => return Ok(None),
                                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                                         Err(_) => return Err(()),
@@ -136,6 +210,7 @@ fn resolve_media_step(
                                     next = real_root;
                                 }
                                 let mut next_missing = false;
+                                let mut next_needs_canon = false;
                                 for c in t_comps {
                                     if resolve_media_step(
                                         scope,
@@ -143,6 +218,8 @@ fn resolve_media_step(
                                         anchor,
                                         &mut next,
                                         &mut next_missing,
+                                        &mut next_needs_canon,
+                                        &mut next_is_dir,
                                         hops_left,
                                         c,
                                     )?
@@ -151,6 +228,18 @@ fn resolve_media_step(
                                         return Ok(None);
                                     }
                                 }
+                                if flush_canonicalize(
+                                    scope,
+                                    scope_comps,
+                                    anchor,
+                                    &mut next,
+                                    &mut next_missing,
+                                    &mut next_needs_canon,
+                                )?
+                                .is_none()
+                                {
+                                    return Ok(None);
+                                }
                                 if next_missing {
                                     // A dangling symlink is never treated as a missing subfolder
                                     // (TS `worktree-directory.ts:166-193`).
@@ -158,20 +247,46 @@ fn resolve_media_step(
                                 }
                                 *cur = next;
                                 *missing = false;
+                                *needs_canonicalize = false;
+                                *last_is_dir = next_is_dir;
                                 return Ok(Some(()));
                             } else {
                                 if !cur.pop() {
                                     return Ok(None);
                                 }
+                                if flush_canonicalize(scope, scope_comps, anchor, cur, missing, needs_canonicalize)?
+                                    .is_none()
+                                {
+                                    return Ok(None);
+                                }
+                                if *missing {
+                                    return Ok(None);
+                                }
                                 if !scope_comps.is_empty() && !cur.starts_with(scope) {
                                     return Ok(None);
                                 }
+                                *last_is_dir = false;
                                 for c in simplified.components() {
-                                    if resolve_media_step(scope, scope_comps, anchor, cur, missing, hops_left, c)?
-                                        .is_none()
+                                    if resolve_media_step(
+                                        scope,
+                                        scope_comps,
+                                        anchor,
+                                        cur,
+                                        missing,
+                                        needs_canonicalize,
+                                        last_is_dir,
+                                        hops_left,
+                                        c,
+                                    )?
+                                    .is_none()
                                     {
                                         return Ok(None);
                                     }
+                                }
+                                if flush_canonicalize(scope, scope_comps, anchor, cur, missing, needs_canonicalize)?
+                                    .is_none()
+                                {
+                                    return Ok(None);
                                 }
                                 if *missing {
                                     return Ok(None);
@@ -179,20 +294,12 @@ fn resolve_media_step(
                                 return Ok(Some(()));
                             }
                         }
-                        match paths::canonicalize(&*cur) {
-                            Ok(real) => {
-                                if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err()
-                                    || (!scope_comps.is_empty() && !real.starts_with(scope))
-                                {
-                                    return Ok(None);
-                                }
-                                *cur = real;
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => *missing = true,
-                            Err(_) => return Err(()),
-                        }
+                        *needs_canonicalize = true;
+                        *last_is_dir = meta.is_dir();
                     }
                 }
+            } else {
+                *last_is_dir = false;
             }
         }
         Component::ParentDir => {
@@ -204,6 +311,11 @@ fn resolve_media_step(
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => *missing = true,
                     Err(_) => return Err(()),
                 }
+                if !*missing
+                    && flush_canonicalize(scope, scope_comps, anchor, cur, missing, needs_canonicalize)?.is_none()
+                {
+                    return Ok(None);
+                }
             }
             if !scope_comps.is_empty() && *cur == scope {
                 return Ok(None);
@@ -214,6 +326,7 @@ fn resolve_media_step(
             if !scope_comps.is_empty() && !cur.starts_with(scope) {
                 return Ok(None);
             }
+            *last_is_dir = false;
             if *missing {
                 match paths::canonicalize(&*cur) {
                     Ok(real) => {
@@ -339,11 +452,14 @@ pub(crate) fn resolve_media_path_checked(
             _ => return Ok(None),
         }
     }
+    let mut last_is_dir = false;
     if !scope_comps.is_empty() {
         // Reject a configured `scope` root replaced by a symlink/junction BEFORE `canonicalize`
         // so we never perform filesystem I/O against an external target volume.
         match std::fs::symlink_metadata(&cur) {
-            Ok(m) if !m.file_type().is_symlink() && std::fs::read_link(&cur).is_err() => {}
+            Ok(m) if !is_symlink_or_reparse(&m) || (!m.file_type().is_symlink() && std::fs::read_link(&cur).is_err()) => {
+                last_is_dir = m.is_dir();
+            }
             Ok(_) => return Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(()),
@@ -362,15 +478,33 @@ pub(crate) fn resolve_media_path_checked(
     // `/workspace/link_to_foreign/..` resolves through `link_to_foreign` into `/foreign`
     // rather than being lexically collapsed back into `/workspace`.
     let mut missing = false;
+    let mut needs_canonicalize = false;
     let mut hops_left = 40usize;
     for component in comps {
-        if resolve_media_step(scope, &scope_comps, anchor, &mut cur, &mut missing, &mut hops_left, component)?.is_none()
+        if resolve_media_step(
+            scope,
+            &scope_comps,
+            anchor,
+            &mut cur,
+            &mut missing,
+            &mut needs_canonicalize,
+            &mut last_is_dir,
+            &mut hops_left,
+            component,
+        )?
+        .is_none()
         {
             return Ok(None);
         }
     }
+    if flush_canonicalize(scope, &scope_comps, anchor, &mut cur, &mut missing, &mut needs_canonicalize)?.is_none() {
+        return Ok(None);
+    }
     if !scope_comps.is_empty() && !cur.starts_with(scope) {
         return Ok(None);
+    }
+    if !missing && last_is_dir {
+        return Ok(Some((cur.clone(), cur)));
     }
     let Some(anchor) = directory_anchor(&cur)?.map(Path::to_path_buf) else {
         return Ok(None);

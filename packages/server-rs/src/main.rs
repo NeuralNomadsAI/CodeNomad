@@ -307,7 +307,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     .layer(from_fn_with_state(state.clone(), previews::admit_local))
     .layer(from_fn(panic_guard::catch))
     .with_state(state.clone());
-    tokio::spawn(auth::Auth::sweep(state.clone()));
+    tokio::spawn(auth::Auth::sweep(state.clone(), shutdown.clone()));
     tokio::spawn(events::bridge(state.clone(), shutdown.clone()));
     tokio::spawn(meta::releases::run(state.clone(), shutdown.clone()));
     let local_url = format!("http://127.0.0.1:{port}");
