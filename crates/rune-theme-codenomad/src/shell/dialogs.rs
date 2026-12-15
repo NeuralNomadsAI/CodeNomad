@@ -12,9 +12,9 @@ use crate::{
 use rune::{El, KeyEvent, ScrollSpec, Tx, col, text};
 use std::rc::Rc;
 
-pub const RENAME_DIALOG: &str = "session-rename-dialog";
+const RENAME_DIALOG: &str = "session-rename-dialog";
 pub const RENAME_CANCEL: &str = "session-rename-cancel";
-pub const RENAME_CONFIRM: &str = "session-rename-confirm";
+const RENAME_CONFIRM: &str = "session-rename-confirm";
 pub const DELETE_DIALOG: &str = "session-delete-dialog";
 pub const DELETE_CANCEL: &str = "session-delete-cancel";
 pub const DELETE_CONFIRM: &str = "session-delete-confirm";

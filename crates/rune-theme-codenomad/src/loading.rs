@@ -6,7 +6,7 @@ use crate::{
 };
 use rune::{Color, El, col, el, row, text};
 
-pub const DEFAULT_SPIN_SECONDS: f64 = 1.0;
+const DEFAULT_SPIN_SECONDS: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LoaderSize {
@@ -118,7 +118,7 @@ pub fn card(message: impl Into<String>) -> El {
 /// Non-black progressive loading placeholder inside the conversation reading area:
 /// uses `--surface-canvas` with understated square-cornered `--surface-inset` skeleton rows
 /// and a screen-reader-accessible `role="status"` loading indicator.
-pub fn conversation_skeleton(loading_label: &'static str) -> El {
+pub(crate) fn conversation_skeleton(loading_label: &'static str) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let k = crate::kit(dark);

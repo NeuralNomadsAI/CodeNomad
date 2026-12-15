@@ -19,16 +19,18 @@ mod tests;
 pub(crate) use normalize::{file_markdown, literal_breaks};
 use normalize::{literal_breaks_with_images, push_escaped_image_fallback, push_escaped_markdown};
 pub use panes::{
-    STEP_DETACH_THRESHOLD, code, copy_button, diff_pane, follow_tool_pane, hold_frame,
-    language_for_path, link_menu, search_code, steps_pane, tool_pane,
+    code, copy_button, diff_pane, hold_frame, language_for_path, link_menu, search_code,
+    steps_pane, tool_pane,
 };
 pub(crate) use panes::{code_body, code_viewport};
 #[cfg(target_arch = "wasm32")]
 pub use panes::{wake_on_web_renderer_load, web_renderers};
+#[cfg(test)]
+use search::prose_has_match;
 use search::prose_ranges_with_images;
 pub use search::{
-    ImageSearch, LiftedImage, prose_has_highlight_with_images, prose_has_match,
-    prose_has_match_with_images, prose_lifted_images,
+    ImageSearch, LiftedImage, prose_has_highlight_with_images, prose_has_match_with_images,
+    prose_lifted_images,
 };
 pub use style::{ProseAccent, with_prose_accent};
 pub(crate) use style::{blockquote_frame, codenomad_markdown_style, prose_style};

@@ -397,11 +397,6 @@ pub fn status_section_item(section_key: &'static str, header: El, body: Option<E
     item
 }
 
-/// Flush-left gray italic empty-state copy matching Solid `.right-panel-empty-text` (no card).
-pub fn empty_state_note(message: &str) -> El {
-    crate::feedback::EmptyState::note(message).build()
-}
-
 /// MCP server status card on `--surface-secondary` with a subtle border, matching Solid `InstanceServiceStatus`.
 pub fn mcp_server_card(help_text: &str, child: El) -> El {
     crate::card::Card::secondary()
@@ -432,12 +427,14 @@ pub fn mcp_status_note(message: &str, warning: bool) -> El {
 
 /// Compact small-caps token metric chip matching Solid `usage-metrics.css`
 /// (`ENTRÉE 669K`, `SORTIE 31K`, `RAISONNEMENT 32K`, `COÛT Inclus`).
-pub fn token_metric_chip(label: &str, value: &str, full: &str) -> El {
+#[cfg(test)]
+pub(super) fn token_metric_chip(label: &str, value: &str, full: &str) -> El {
     crate::chip::metric(label, value, full)
 }
 
 /// Wrapping row of compact small-caps token chips for the Status tab.
-pub fn token_metrics_row(key: &str, chips: impl IntoIterator<Item = El>) -> El {
+#[cfg(test)]
+pub(super) fn token_metrics_row(key: &str, chips: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
     row()
         .key(key)

@@ -35,7 +35,7 @@ use crate::{
 use rune::{Color, El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 
 /// Mirrors `@media (max-width: 639px)` in `styles/components/folder-home.css`.
-pub const MOBILE_BREAKPOINT: f32 = 640.0;
+const MOBILE_BREAKPOINT: f32 = 640.0;
 const SHELL_MAX_WIDTH: f32 = 960.0;
 const LOGO_SIZE: f32 = 64.0;
 const HERO_TITLE_SIZE: f32 = 28.0;
@@ -585,7 +585,7 @@ pub fn browse_row<S: 'static>(
     item.build_for(dark)
 }
 
-pub fn inline_row(field: El, action: El) -> El {
+pub(super) fn inline_row(field: El, action: El) -> El {
     row()
         .full_width()
         .center_y()

@@ -34,7 +34,7 @@ pub(super) fn reasoning_model_font() -> TextStyle {
 }
 
 /// Reasoning body typography matching Solid `.message-reasoning-text` (mono, xs, tight line height).
-pub fn reasoning_text_style() -> TextStyle {
+fn reasoning_text_style() -> TextStyle {
     tokens(dark()).text_tight(TextRole::Small).mono()
 }
 
@@ -46,7 +46,7 @@ pub fn reasoning_text(el: El) -> El {
 }
 
 /// System message body typography matching Solid `system-message.tsx` `<pre>` (`font-mono text-xs`).
-pub fn system_text_style() -> TextStyle {
+fn system_text_style() -> TextStyle {
     let base = tokens(dark()).text(TextRole::Small);
     base.lh(base.line_px().ceil()).mono()
 }
@@ -68,7 +68,7 @@ pub(super) fn hover_actions(actions: Vec<El>, reveal: bool) -> El {
 }
 
 /// Compact muted duration caption matching Solid `.message-duration` and `.message-reasoning-duration`.
-pub fn duration_text(label: String) -> El {
+fn duration_text(label: String) -> El {
     let t = tokens(dark());
     text(label)
         .font(duration_font())
@@ -98,7 +98,7 @@ pub fn part_header_title(el: El) -> El {
 }
 
 /// Combined tool type + detail headline using Solid's two-tier sans typography while keeping one accessible name.
-pub fn part_header_text(tool_type: &str, detail: Option<&str>) -> El {
+pub(crate) fn part_header_text(tool_type: &str, detail: Option<&str>) -> El {
     let t = tokens(dark());
     let type_color = t.color("message-part-header-type");
     let title_color = t.color("text-primary");

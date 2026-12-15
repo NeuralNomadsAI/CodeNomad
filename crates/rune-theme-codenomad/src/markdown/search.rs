@@ -1,4 +1,6 @@
-use super::normalize::{literal_breaks, literal_breaks_with_images};
+#[cfg(test)]
+use super::normalize::literal_breaks;
+use super::normalize::literal_breaks_with_images;
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use rune_kit::markdown::{Block, parse_cached};
 
@@ -19,7 +21,8 @@ pub enum ImageSearch {
     Fallback { key: String, label: String },
 }
 
-pub fn prose_has_match(source: &str, query: crate::timeline::search::Query<'_>) -> bool {
+#[cfg(test)]
+pub(super) fn prose_has_match(source: &str, query: crate::timeline::search::Query<'_>) -> bool {
     let source = literal_breaks(source);
     let (ranges, active_image, unhighlighted_image) =
         prose_ranges_with_images(&source, query, 1, &|_| ImageSearch::Inline);

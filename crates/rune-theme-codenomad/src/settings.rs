@@ -25,15 +25,15 @@ pub use actions::{
     secondary_action, secondary_action_icon, secondary_action_icon_tx, secondary_action_tx,
     text_link_button,
 };
+#[cfg(test)]
+pub(crate) use choices::committing_segments;
 use choices::{LANGUAGE_PICKER_WIDTH, table_width};
 pub use choices::{
-    build_picker, build_stacked_picker, committing_segments, full_picker, language_picker,
-    palette_picker, picker, preset_buttons, preset_columns, segments, stepping_picker,
-    table_picker, theme_segments, wide_options_picker, wide_picker, wide_stepping_picker,
+    build_picker, build_stacked_picker, full_picker, language_picker, palette_picker, picker,
+    preset_buttons, preset_columns, segments, stepping_picker, table_picker, theme_segments,
+    wide_options_picker, wide_picker, wide_stepping_picker,
 };
-pub use disclosure::{
-    disclosure, disclosure_with_badges, disclosure_with_meta, profile_entry_row, profile_tag,
-};
+pub use disclosure::{disclosure, disclosure_with_badges, disclosure_with_meta, profile_entry_row};
 pub use language_picker::build_language_picker_in;
 pub use navigation::{compact_bar, compact_bar_in, nav};
 pub use picker::{SettingsPicker, SettingsSelect};
@@ -58,22 +58,21 @@ pub use rows::{
 };
 pub use sections::{
     binary_list, binary_row_item, code_editor, color_scheme, config_files_toolbar,
-    contrast_controls, memory_badge, memory_tidy_group, memory_toolbar, startup_state_card,
+    contrast_controls, memory_badge, memory_tidy_group, memory_toolbar,
     startup_state_card_with_profiles,
 };
-use shell::legacy_scale;
 #[cfg(not(target_arch = "wasm32"))]
 pub use shell::placed_window;
 pub(crate) use shell::settings_kit;
 #[cfg(target_os = "windows")]
 pub use shell::with_caption;
 pub use shell::{
-    NARROW_BREAKPOINT, STACK_BREAKPOINT, WINDOW_MIN, WINDOW_SIZE, authentication_dialog,
-    authentication_dialog_with_dismiss, embedded_narrow_frame, embedded_section, frame, heading,
-    heading_with_icon, is_legacy_stacked, is_narrow, is_stacked, log_block, modal_dialog,
-    narrow_frame, narrow_pane, pane, render, save_warning_spec, spec, stacked_controls,
+    WINDOW_SIZE, authentication_dialog_with_dismiss, embedded_narrow_frame, embedded_section,
+    frame, heading, heading_with_icon, is_legacy_stacked, is_narrow, is_stacked, log_block,
+    modal_dialog, narrow_frame, narrow_pane, pane, render, save_warning_spec, spec,
     with_legacy_scale, with_stacked,
 };
+use shell::{legacy_scale, stacked_controls};
 pub use tables::{
     checkbox_table_frame, checkbox_table_header_with_info, checkbox_table_row, setting_table_frame,
     setting_table_header, setting_table_row_with_icon, shortcut_row,

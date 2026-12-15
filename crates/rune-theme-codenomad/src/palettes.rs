@@ -1,9 +1,6 @@
 //! Built-in and runtime-derived custom palettes resolved by the same Solid CSS pipeline.
 mod derive;
-pub use derive::{
-    ColorField, ColorSchemeColors, format_hex, high_contrast_colors, is_canonical_hex, luminance,
-    normalize_hex, parse_rgb,
-};
+pub use derive::{ColorField, ColorSchemeColors, format_hex, luminance, normalize_hex, parse_rgb};
 pub(crate) use derive::{mix_oklab_color, mix_srgb_color};
 
 use rune::Theme;
@@ -245,7 +242,7 @@ pub fn built_in() -> &'static [Palette] {
 }
 
 /// The built-in product default palette for `dark` (`"mist"`) or light (`"porcelain"`).
-pub fn product_default(dark: bool) -> &'static Palette {
+fn product_default(dark: bool) -> &'static Palette {
     let id = if dark { "mist" } else { "porcelain" };
     built_in()
         .iter()

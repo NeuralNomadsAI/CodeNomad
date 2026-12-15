@@ -212,7 +212,8 @@ pub(super) fn table_width(compact: bool) -> f32 {
 }
 
 /// Segments whose selection commits a change. Navigation only moves focus.
-pub fn committing_segments<S: 'static>(
+#[cfg(test)]
+pub(crate) fn committing_segments<S: 'static>(
     label: &str,
     options: &[&str],
     selected: Option<usize>,

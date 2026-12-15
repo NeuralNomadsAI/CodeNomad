@@ -12,9 +12,7 @@ pub(crate) use crate::list_row::{
 const MENU_ITEM_GLYPH: f32 = 14.0;
 
 pub use crate::list_row::RowActionTone;
-pub use crate::shell::dialogs::{
-    DELETE_CANCEL, DELETE_CONFIRM, DELETE_DIALOG, RENAME_CANCEL, RENAME_CONFIRM, RENAME_DIALOG,
-};
+pub use crate::shell::dialogs::{DELETE_CANCEL, DELETE_CONFIRM, DELETE_DIALOG, RENAME_CANCEL};
 pub use badges::{
     ClearAction, SessionBadgeKind, dim_session_status_pill, session_archived_pill,
     session_status_pill,
@@ -26,7 +24,7 @@ pub use filters::{
     select_all_button,
 };
 pub use row::{
-    MarkTreeRead, SessionRowSlots, compact_desktop_actions, favorite_indicator, header_center,
-    inline_actions_budget, menu_favorite, overflow_trigger, row_action, row_expander,
-    row_expander_spacer, row_favorite, session_row, title,
+    MarkTreeRead, SessionRowSlots, compact_desktop_actions, favorite_indicator, menu_favorite,
+    overflow_trigger, row_action, row_expander, row_expander_spacer, row_favorite, session_row,
+    title,
 };

@@ -86,16 +86,7 @@ pub fn message_rows_with_estimates<S: 'static, V: std::hash::Hash>(
         .virtual_row_estimates_version(estimates_version)
 }
 
-pub fn message_rows<S: 'static>(
-    count: usize,
-    estimated_row_height: Option<f32>,
-    key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
-    build: impl Fn(&S, usize) -> El + 'static,
-) -> El {
-    message_rows_with_mode(count, estimated_row_height, false, key, build)
-}
-
-pub fn message_rows_with_mode<S: 'static>(
+fn message_rows_with_mode<S: 'static>(
     count: usize,
     estimated_row_height: Option<f32>,
     instant: bool,

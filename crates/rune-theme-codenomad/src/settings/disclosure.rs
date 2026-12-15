@@ -10,7 +10,7 @@ use rune::{El, col, row, text};
 use rune_kit::{Collapsible, ControlSize};
 
 /// Compact muted pill tag for profile badges (`Ouvert`, `Suivant`).
-pub fn profile_tag(label: &str, accent: bool) -> El {
+fn profile_tag(label: &str, accent: bool) -> El {
     Chip::new(label)
         .tone(if accent {
             ChipTone::AccentInset

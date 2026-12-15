@@ -35,16 +35,6 @@ pub fn editor_body() -> El {
         .separate(Space::Sm)
 }
 
-/// Truncated single-line small label filling remaining space inside an inline action row.
-pub fn truncated_small(label: &str) -> El {
-    text(label)
-        .text_role(TextRole::Small)
-        .color(tokens(dark()).color("text-secondary"))
-        .truncate()
-        .remaining()
-        .min_w(0.0)
-}
-
 /// Compare mission verdict card (`MissionComparisonVerdict` parity).
 pub fn compare_verdict_card(heading: &str, verdict_text: &str, model_a: &str, model_b: &str) -> El {
     let t = tokens(dark());
@@ -128,7 +118,8 @@ pub fn editor_field_label(label: &str) -> El {
 }
 
 /// Clickable template/playbook chip button inside the Mission detail bar.
-pub fn playbook_chip<S: 'static>(
+#[cfg(test)]
+pub(super) fn playbook_chip<S: 'static>(
     label: &str,
     tooltip: &str,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,

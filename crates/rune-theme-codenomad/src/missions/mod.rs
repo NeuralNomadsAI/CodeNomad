@@ -25,23 +25,24 @@ pub use chrome::{
     action_bar, action_button, header_band, idle_action_bar, selection_toolbar,
     toolbar_icon_button, toolbar_menu_trigger,
 };
+#[cfg(test)]
+use editor::playbook_chip;
 pub use editor::{
-    compare_verdict_card, editor_body, editor_card, editor_field_label, playbook_chip,
-    playbook_role_row, playbook_section, truncated_small,
+    compare_verdict_card, editor_body, editor_card, editor_field_label, playbook_role_row,
+    playbook_section,
 };
 pub use graph::{
     FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailLane, RailVertical,
     RowRail, STUB_LANE, STUB_LEN, mirror_x, task_rail_gutter,
 };
 pub use icons::{
-    ALERT_CIRCLE, ALERT_TRIANGLE, ARROW_DOWN, ARROW_UP, ARROW_UP_RIGHT, BOOK_OPEN, CHECK,
-    CHECK_CIRCLE, CIRCLE, CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS,
-    LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SQUARE, X_CIRCLE,
-    X_MARK,
+    ALERT_TRIANGLE, ARROW_DOWN, ARROW_UP, ARROW_UP_RIGHT, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE,
+    CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK,
+    MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SQUARE, X_CIRCLE, X_MARK,
 };
 pub use panel::{
-    column, inset_box, panel, panel_scroll, panel_with_overlay, panel_with_overlays,
-    past_runs_section, programming_section, schedule_facts, section_band, selected_detail_shell,
+    column, inset_box, panel, panel_scroll, panel_with_overlays, past_runs_section,
+    programming_section, schedule_facts, section_band, selected_detail_shell,
 };
 pub use reader::{
     reader_column, reader_disclosure_trigger, reader_header, reader_info_row,
