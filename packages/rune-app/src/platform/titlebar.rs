@@ -16,11 +16,16 @@ use std::rc::Rc;
 mod accelerators;
 #[cfg(any(windows, target_os = "linux"))]
 mod devtools;
+mod hooks;
 #[cfg(target_os = "macos")]
 mod native_macos;
 
-#[derive(Default)]
+pub(crate) use hooks::Hooks;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) use hooks::MenuHooks;
+
 pub(crate) struct MenuState {
+    pub(super) hooks: Hooks,
     #[cfg(any(windows, target_os = "linux"))]
     devtools: Option<devtools::Window>,
     #[cfg(target_os = "macos")]
@@ -129,7 +134,7 @@ pub(crate) fn toggle_full_screen(tx: &mut Tx) {
 fn close_window_with_cause(s: &mut State, tx: &mut Tx, cause: super::close_reason::CloseCause) {
     super::close_reason::arm(cause);
     if matches!(
-        crate::settings::close_request(s, tx),
+        (s.titlebar_menu.hooks.close_request)(s, tx),
         shell::CloseResponse::Close
     ) {
         tx.close_window();
@@ -151,7 +156,7 @@ fn native_close_request(s: &mut State, tx: &mut Tx) -> shell::CloseResponse {
     super::close_reason::arm(super::close_reason::CloseCause::CloseRequested {
         focused: super::close_reason::is_focused(),
     });
-    crate::settings::close_request(s, tx)
+    (s.titlebar_menu.hooks.close_request)(s, tx)
 }
 
 pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
@@ -169,9 +174,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
         .on_open_url(crate::launcher::open_url)
         .on_popup_menu(crate::shell::render::open_popup_fallback);
     #[cfg(windows)]
-    let app = app.on_window_event(|s, event, tx| {
-        crate::settings::shortcuts::dead_key_shortcut(Some(s), event, tx)
-    });
+    let app = app.on_window_event(hooks::handle_dead_key);
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let app = if super::window_restore::open_inactive() {
         app.open_inactive()
@@ -221,10 +224,9 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             super::window_restore::ready(window);
             let window = window.clone();
             handle.update(move |s, _| {
-                crate::settings::register_opener(s, window.clone());
+                (s.titlebar_menu.hooks.on_main_window_ready)(s, window.clone());
                 s.notifications.attach_window(window.clone());
-                crate::preview::attach_window(s, window.clone());
-                crate::platform::launch::attach(s, window);
+                crate::preview::attach_window(s, window);
             });
         })
     };
@@ -247,14 +249,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
                 #[cfg(target_os = "macos")]
                 native_macos::attach(s, bar);
                 #[cfg(not(mobile))]
-                crate::settings::register_opener(s, window.clone());
+                (s.titlebar_menu.hooks.on_main_window_ready)(s, window.clone());
                 s.notifications.attach_window(window.clone());
-                #[cfg(not(mobile))]
-                {
-                    crate::preview::attach_window(s, window.clone());
-                    crate::platform::launch::attach(s, window);
-                }
-                #[cfg(mobile)]
                 crate::preview::attach_window(s, window);
             });
         })
@@ -456,7 +452,7 @@ fn reload_view(s: &mut State, force: bool, tx: &mut Tx) {
     }
     if force && s.screen.launcher().is_some_and(|l| l.connection.is_some()) {
         s.revision = s.revision.wrapping_add(1);
-        crate::settings::refresh(s);
+        (s.titlebar_menu.hooks.menu.refresh_settings)(s);
         if let Some(a) = s.agent.as_mut() {
             a.refresh_controls();
         }
@@ -485,7 +481,7 @@ fn new_window(_: &mut State, _: &mut Tx) {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn hotkey_hint(s: &State, action: &str) -> Option<String> {
-    let label = crate::settings::shortcut_label(s, action);
+    let label = (s.titlebar_menu.hooks.menu.shortcut_label)(s, action);
     (!label.is_empty()).then_some(label)
 }
 
@@ -511,7 +507,9 @@ fn menu_item(
                 .as_ref()
                 .is_none_or(|captured| s.current_scope(captured))
             {
-                crate::strings::with_locale(crate::settings::app_locale(s), || run(s, tx));
+                crate::strings::with_locale((s.titlebar_menu.hooks.menu.app_locale)(s), || {
+                    run(s, tx)
+                });
             }
             tx.instant();
         }),
@@ -683,7 +681,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                             #[cfg(any(windows, target_os = "linux"))]
                             {
                                 super::close_reason::arm(super::close_reason::CloseCause::FileQuit);
-                                crate::settings::request_quit(s, tx);
+                                (s.titlebar_menu.hooks.menu.request_quit)(s, tx);
                             }
                         } else {
                             close_from_menu(s, tx);
@@ -789,10 +787,10 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     "titlebar-menu-timeline",
                     t("window.menu.timeline"),
                     timeline_enabled,
-                    Some(crate::settings::show_timeline(s)),
+                    Some((s.titlebar_menu.hooks.menu.show_timeline)(s)),
                     None,
                     |s, _tx| {
-                        crate::settings::toggle_message_timeline(s);
+                        (s.titlebar_menu.hooks.menu.toggle_message_timeline)(s);
                     },
                 ),
                 TitlebarMenuEntry::Separator,
@@ -985,7 +983,7 @@ fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             true,
             None,
             None,
-            |s, _| crate::settings::open_info(s),
+            |s, _| (s.titlebar_menu.hooks.menu.open_info)(s),
         ),
     ]
 }

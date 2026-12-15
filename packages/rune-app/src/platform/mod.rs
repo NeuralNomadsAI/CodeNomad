@@ -415,7 +415,13 @@ pub fn preferences_window<S: 'static>(
     let spec = spec
         .titlebar(rune_theme_codenomad::settings::caption::spec())
         .on_window_event(|_, event, tx| {
-            crate::settings::shortcuts::dead_key_shortcut(None, event, tx)
+            let Some((key, repeat)) = keyboard::dead_key_event(event) else {
+                return false;
+            };
+            if !repeat {
+                tx.send_key(key);
+            }
+            true
         });
     preferences_placement::open(spec, owner)
 }

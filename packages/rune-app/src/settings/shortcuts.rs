@@ -1,4 +1,5 @@
 use super::{Preferences, State};
+use crate::platform::keyboard::physical_slot;
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Keybind, PhysicalKeyCode, Tx};
 use serde_json::Value;
 
@@ -342,67 +343,6 @@ fn matches(
         });
     }
     physical.is_none() && chord.matches(event)
-}
-
-// A dead key can reach the Windows host without producing a logical KeyEvent.
-// Route modified physical slots through normal focus, overlay and binding handling.
-#[cfg(windows)]
-pub(crate) fn dead_key_shortcut(
-    s: Option<&mut State>,
-    event: &rune::WindowEvent,
-    tx: &mut Tx,
-) -> bool {
-    let rune::WindowEvent::Key(raw) = event else {
-        return false;
-    };
-    if !raw.pressed
-        || !raw.mods.ctrl
-        || raw.mods.alt
-        || raw.mods.logo
-        || !matches!(
-            raw.logical_key,
-            rune::LogicalKey::Dead(_) | rune::LogicalKey::Unidentified(_)
-        )
-    {
-        return false;
-    }
-    let rune::PhysicalKey::Code(code) = raw.physical_key else {
-        return false;
-    };
-    let Some(slot) = physical_slot(code) else {
-        return false;
-    };
-    let key = KeyEvent {
-        key: Key::Command(slot),
-        mods: raw.mods,
-    };
-    if raw.repeat {
-        if let Some(s) = s
-            && !crate::shell::shortcuts::modal_open(s)
-        {
-            crate::shell::shortcuts::dispatch(s, &key, tx, true);
-        }
-    } else {
-        tx.send_key(key);
-    }
-    true
-}
-
-fn physical_slot(key: PhysicalKeyCode) -> Option<char> {
-    use PhysicalKeyCode::{
-        BracketLeft, BracketRight, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7,
-        Digit8, Digit9,
-    };
-    match key {
-        BracketLeft => Some('['),
-        BracketRight => Some(']'),
-        _ => [
-            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
-        ]
-        .iter()
-        .position(|digit| *digit == key)
-        .and_then(|i| char::from_digit(i as u32, 10)),
-    }
 }
 
 #[cfg(test)]

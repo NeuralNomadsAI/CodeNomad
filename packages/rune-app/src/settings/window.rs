@@ -212,6 +212,20 @@ pub(super) fn warn_save_failed(locale: &'static str) {
     crate::platform::preferences_save_warning(locale, view::save_warning);
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) fn titlebar_menu_hooks() -> crate::platform::titlebar::MenuHooks {
+    crate::platform::titlebar::MenuHooks {
+        app_locale: super::app_locale,
+        refresh_settings: super::refresh,
+        shortcut_label: super::shortcut_label,
+        show_timeline: super::show_timeline,
+        toggle_message_timeline: super::toggle_message_timeline,
+        open_info,
+        #[cfg(any(windows, target_os = "linux"))]
+        request_quit,
+    }
+}
+
 pub(crate) fn close_request(
     s: &mut State,
     _tx: &mut rune::Tx,
@@ -225,7 +239,7 @@ pub(crate) fn close_request(
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub(crate) fn request_quit(s: &mut State, tx: &mut rune::Tx) {
+fn request_quit(s: &mut State, tx: &mut rune::Tx) {
     if !defer_main_exit(s, view::MainExit::Quit) {
         finish_main_exit(s, view::MainExit::Quit, tx);
     }

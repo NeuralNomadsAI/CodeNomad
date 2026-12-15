@@ -540,10 +540,8 @@ fn is_attached_secondary_window(s: &State) -> bool {
 }
 
 #[cfg(any(not(mobile), test))]
-pub(crate) fn should_focus_existing(s: &State) -> bool {
-    !is_attached_secondary_window(s)
-        && crate::platform::wake_lock::is_local_window(s)
-        && crate::settings::focus_existing_window_on_second_launch(s)
+pub(crate) fn should_focus_existing(s: &State, local_window: bool, focus: bool) -> bool {
+    !is_attached_secondary_window(s) && local_window && focus
 }
 
 /// Checks whether a running instance for this scope wants to take focus or hand off its local
@@ -633,27 +631,26 @@ fn ensure_takeover_coordinator(s: &mut State) {
 
 /// Registers this live window for focus delivery and starts a takeover coordinator once boot settles.
 #[cfg(not(mobile))]
-pub(crate) fn attach(s: &mut State, window: rune::WindowHandle) {
+pub(crate) fn attach(s: &mut State, window: rune::WindowHandle, focus_existing: bool) {
     if cfg!(any(test, feature = "test-support")) {
         return;
     }
     if let Ok(mut slot) = window_handle_slot().lock() {
         *slot = Some(window);
     }
-    owner_focus_slot().store(should_focus_existing(s), Ordering::Release);
+    owner_focus_slot().store(focus_existing, Ordering::Release);
     ensure_takeover_coordinator(s);
 }
 
-pub(crate) fn sync(s: &mut State) {
+pub(crate) fn sync(s: &mut State, focus_existing: bool) {
     #[cfg(not(mobile))]
     {
-        let focus = should_focus_existing(s);
-        owner_focus_slot().store(focus, Ordering::Release);
+        owner_focus_slot().store(focus_existing, Ordering::Release);
         ensure_takeover_coordinator(s);
     }
     #[cfg(mobile)]
     {
-        let _ = &s.launch;
+        let _ = (&s.launch, focus_existing);
     }
 }
 
@@ -780,7 +777,7 @@ mod tests {
             "http://127.0.0.1:9898/",
             json!({"focusExistingWindowOnSecondLaunch": true}),
         );
-        assert!(should_focus_existing(&state));
+        assert!(crate::should_focus_existing(&state));
         let usual_scope = resolve_scope_id(ScopeInputs::default()).unwrap();
         let args = vec!["--new-window".into()];
         assert!(
@@ -857,28 +854,28 @@ mod tests {
     #[test]
     fn focus_existing_requires_confirmed_true_on_local_window() {
         let mut s = crate::init();
-        assert!(!should_focus_existing(&s));
+        assert!(!crate::should_focus_existing(&s));
 
         crate::settings::fixture_config(
             &mut s,
             "http://127.0.0.1:9898/",
             json!({"focusExistingWindowOnSecondLaunch": true}),
         );
-        assert!(should_focus_existing(&s));
+        assert!(crate::should_focus_existing(&s));
 
         crate::settings::fixture_config(
             &mut s,
             "https://remote.example.com:9898/",
             json!({"focusExistingWindowOnSecondLaunch": true}),
         );
-        assert!(!should_focus_existing(&s));
+        assert!(!crate::should_focus_existing(&s));
 
         crate::settings::fixture_config(
             &mut s,
             "http://127.0.0.1:9898/",
             json!({"focusExistingWindowOnSecondLaunch": false}),
         );
-        assert!(!should_focus_existing(&s));
+        assert!(!crate::should_focus_existing(&s));
 
         // An attached M1 secondary window must never claim focus or coordinator takeover.
         #[cfg(not(mobile))]
@@ -894,7 +891,7 @@ mod tests {
                 "http://127.0.0.1:9898/",
                 json!({"focusExistingWindowOnSecondLaunch": true}),
             );
-            assert!(!should_focus_existing(&s));
+            assert!(!crate::should_focus_existing(&s));
             assert!(!eligible_for_takeover_coordinator(&s, false));
             assert!(!eligible_for_takeover_coordinator(&s, true));
         }

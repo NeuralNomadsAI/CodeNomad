@@ -23,7 +23,7 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
         return;
     }
     tx.read_elements(|s: &mut State, elements, _| {
-        let locale = crate::settings::app_locale(s);
+        let locale = (s.titlebar_menu.hooks.menu.app_locale)(s);
         let mut snapshot = Snapshot {
             locale,
             ..Snapshot::default()

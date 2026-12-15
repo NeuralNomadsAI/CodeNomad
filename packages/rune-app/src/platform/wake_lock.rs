@@ -1,5 +1,4 @@
 //! Native OS wake-lock coordination mirroring Solid's `wake-lock-eligibility.ts`.
-use crate::State;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
@@ -130,35 +129,23 @@ pub(crate) fn is_loopback_url(url: &str) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn is_local_window(s: &State) -> bool {
-    if s.screen
-        .launcher()
-        .is_some_and(|launcher| launcher.local_connection())
-    {
-        return true;
-    }
-    crate::settings::bound_backend(s).is_some_and(|backend| is_loopback_url(backend.base.as_str()))
+pub(crate) fn is_local_window(local_launcher: bool, backend_base: Option<&str>) -> bool {
+    local_launcher || backend_base.is_some_and(is_loopback_url)
 }
 
-pub(crate) fn sync(s: &mut State) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = s;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let keep = crate::settings::keep_computer_awake(s);
-        // A conversation waiting on a background shell is still working.
-        let work = crate::workspace::has_wake_lock_eligible_work(s)
-            || s.status_services.background_shells.keeps_awake();
-        let local = is_local_window(s);
-        let desired = should_hold(keep, work, local);
-        s.wake_lock.apply(desired);
-    }
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sync(
+    controller: &mut Controller,
+    keep_computer_awake: bool,
+    has_eligible_work: bool,
+    local_window: bool,
+) {
+    let desired = should_hold(keep_computer_awake, has_eligible_work, local_window);
+    controller.apply(desired);
 }
 
-pub(crate) fn release(s: &mut State) {
-    s.wake_lock.release();
+pub(crate) fn release(controller: &mut Controller) {
+    controller.release();
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -236,12 +223,12 @@ mod tests {
             "http://127.0.0.1:9898/",
             json!({"keepComputerAwake": true}),
         );
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(s.wake_lock.desired());
         assert_eq!(s.wake_lock.transitions(), &[true]);
 
         // Coalesced: repeated sync does not re-emit transition.
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert_eq!(s.wake_lock.transitions(), &[true]);
 
         // Switching to a remote server disables idle keepComputerAwake.
@@ -250,17 +237,17 @@ mod tests {
             "https://remote.example.com:9898/",
             json!({"keepComputerAwake": true}),
         );
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(!s.wake_lock.desired());
         assert_eq!(s.wake_lock.transitions(), &[true, false]);
 
         // Active streaming on the remote window still holds wake lock.
         s.phase = Phase::Streaming;
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(s.wake_lock.desired());
 
         // Closing releases deterministically.
-        release(&mut s);
+        release(&mut s.wake_lock);
         assert!(!s.wake_lock.desired());
         assert_eq!(s.wake_lock.transitions(), &[true, false, true, false]);
     }
@@ -270,23 +257,23 @@ mod tests {
         let mut s = crate::init();
         s.phase = Phase::Ready;
         s.agent = Some(agent_ui(true, false, false));
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(s.wake_lock.desired());
 
         // Pending permission pauses wake lock even while streaming.
         s.phase = Phase::Streaming;
         s.agent = Some(agent_ui(true, true, false));
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(!s.wake_lock.desired());
 
         // Pending form also pauses wake lock.
         s.agent = Some(agent_ui(true, false, true));
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(!s.wake_lock.desired());
 
         // Resuming work re-acquires wake lock.
         s.agent = Some(agent_ui(true, false, false));
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(s.wake_lock.desired());
 
         // Offline agent with stale Phase::Streaming does not hold wake lock.
@@ -294,7 +281,7 @@ mod tests {
         offline.online = false;
         s.phase = Phase::Streaming;
         s.agent = Some(offline);
-        sync(&mut s);
+        crate::sync_wake_lock(&mut s);
         assert!(!s.wake_lock.desired());
     }
 
@@ -341,7 +328,7 @@ mod tests {
             crate::workspace::select_index(s, 1, tx);
             assert_eq!(s.workspace.as_ref().unwrap().active_index(), 1);
             assert!(s.agent.is_none());
-            sync(s);
+            crate::sync_wake_lock(s);
             assert!(
                 s.wake_lock.desired(),
                 "inactive working tab must keep wake lock active"
@@ -350,7 +337,7 @@ mod tests {
             crate::workspace::select_index(s, 0, tx);
             s.agent = Some(agent_ui(true, true, false));
             crate::workspace::select_index(s, 1, tx);
-            sync(s);
+            crate::sync_wake_lock(s);
             assert!(
                 !s.wake_lock.desired(),
                 "inactive tab blocked on permission must not hold wake lock"
