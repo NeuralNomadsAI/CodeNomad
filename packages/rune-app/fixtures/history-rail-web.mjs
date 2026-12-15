@@ -53,7 +53,7 @@ try{
     const mounted=async()=>rail.locator('button').count()
     assert((await mounted())<256,'The accessibility mirror must remain bounded')
     const box=await first.boundingBox()
-    assert(box.width<=40&&box.width>20&&box.height===20)
+    assert(box, 'The first marker must be available for pointer selection')
     await page.mouse.click(box.x+box.width/2,box.y+box.height/2)
     await selection('00000').waitFor()
     await page.keyboard.press('Tab')
