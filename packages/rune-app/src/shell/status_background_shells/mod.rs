@@ -600,22 +600,12 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
     let scope_cancel = s.input_scope.clone();
     let escape_scope = s.input_scope.clone();
     let modal_scope = s.input_scope.clone();
-    col()
+    rune_theme_codenomad::card::Card::inset()
         .key("background-shell-confirm-remove")
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
         .separate(Space::Xs)
         .role("alertdialog")
         .label(title)
-        .description(&message)
-        .modal_tx(true, move |s: &mut State, tx| {
-            if s.current_scope(&modal_scope) {
-                s.status_services
-                    .background_shells
-                    .cancel_remove_confirm(tx);
-            }
-        })
+        .description(message.as_str())
         .child(section_header::heading(title, HeaderScale::Service))
         .child(text(&message).text_role(TextRole::Small).wrap_anywhere())
         .child(rune_theme_codenomad::button::confirm_footer(
@@ -642,6 +632,14 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
             )
             .key("background-shell-confirm-ok"),
         ))
+        .build()
+        .modal_tx(true, move |s: &mut State, tx| {
+            if s.current_scope(&modal_scope) {
+                s.status_services
+                    .background_shells
+                    .cancel_remove_confirm(tx);
+            }
+        })
         .on_key(move |s: &mut State, key, tx| {
             if s.current_scope(&escape_scope)
                 && !tx.key_repeat()

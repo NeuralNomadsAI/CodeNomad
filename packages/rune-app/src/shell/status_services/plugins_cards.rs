@@ -23,10 +23,8 @@ pub(super) fn system_attention_block(
         return None;
     }
     let locked = panel.mutations_locked();
-    let mut box_el = col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
+    let mut box_el = rune_theme_codenomad::card::Card::inset()
+        .key("plugins-system-attention")
         .separate(Space::Xs)
         .role("status")
         .label(t("instanceServiceStatus.plugins.system.attention"))
@@ -37,7 +35,7 @@ pub(super) fn system_attention_block(
     for entry in entries {
         box_el = box_el.child(system_attention_row(s, panel, &entry, locked));
     }
-    Some(box_el.key("plugins-system-attention"))
+    Some(box_el.build())
 }
 
 fn system_attention_row(
@@ -213,10 +211,8 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
         s.status_services.plugins.submit_add(&wake);
     }));
 
-    let mut form = col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
+    let mut form = rune_theme_codenomad::card::Card::inset()
+        .key("plugins-add-card")
         .separate(Space::Xs)
         .child(shell::service_heading_row(
             t("instanceServiceStatus.plugins.sources.addTitle"),
@@ -302,7 +298,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
         )
         .key("plugins-add-submit"),
     );
-    form.key("plugins-add-card")
+    form.build()
 }
 
 pub(super) fn remove_confirm_card(

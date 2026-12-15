@@ -269,10 +269,7 @@ pub(super) fn view<S: 'static>(
                 }
             };
             list = list.child(
-                col()
-                    .full_width()
-                    .inset_surface()
-                    .pad(Space::Sm)
+                rune_theme_codenomad::card::Card::inset()
                     .separate(Space::Xs)
                     .child(section_header::heading(
                         t("remoteControl.approval.title"),
@@ -289,19 +286,18 @@ pub(super) fn view<S: 'static>(
                                 !ready || code.text.trim().len() != 6,
                             ))
                             .child(control(false, t("remoteControl.approval.refuse"), !ready)),
-                    ),
+                    )
+                    .build(),
             );
         }
         for device in &snapshot.devices {
             let detail = device.approved_by.as_ref().map(|name| approved_by(name));
             list = list.child(
-                col()
-                    .full_width()
-                    .inset_surface()
-                    .pad(Space::Sm)
+                rune_theme_codenomad::card::Card::inset()
                     .separate(Space::Xs)
                     .child(text(&device.name).literal_direction().wrap())
-                    .children(detail.map(|line| text(&line).text_role(TextRole::Small).wrap())),
+                    .maybe_child(detail.map(|line| text(&line).text_role(TextRole::Small).wrap()))
+                    .build(),
             );
         }
     }

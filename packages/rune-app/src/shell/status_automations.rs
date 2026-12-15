@@ -16,7 +16,7 @@ use codenomad_client::{
     },
     bounded,
 };
-use rune::{El, Tx, col, text};
+use rune::{El, Tx, text};
 use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
@@ -876,21 +876,12 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
     let return_key = format!("automation-delete-{}", item.id);
     let modal_scope = s.input_scope.clone();
     let escape_scope = s.input_scope.clone();
-    col()
+    rune_theme_codenomad::card::Card::inset()
         .key("automation-delete-confirm")
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
         .separate(Space::Xs)
         .role("alertdialog")
         .label(title)
-        .description(&message)
-        .focus_return(return_key)
-        .modal_tx(true, move |s: &mut State, tx| {
-            if s.current_scope(&modal_scope) {
-                s.status_services.automations.cancel_delete_confirm(tx);
-            }
-        })
+        .description(message.as_str())
         .child(section_header::heading(title, HeaderScale::Service))
         .child(settings::stats::caption(&message))
         .child(rune_theme_codenomad::button::confirm_footer(
@@ -917,6 +908,13 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
             )
             .key("automation-delete-accept"),
         ))
+        .build()
+        .focus_return(return_key)
+        .modal_tx(true, move |s: &mut State, tx| {
+            if s.current_scope(&modal_scope) {
+                s.status_services.automations.cancel_delete_confirm(tx);
+            }
+        })
         .on_key(move |s: &mut State, key, tx| {
             if s.current_scope(&escape_scope)
                 && !tx.key_repeat()
@@ -998,14 +996,11 @@ fn detail_card(s: &State, item: &SessionAutomation) -> El {
         ));
     }
 
-    col()
+    rune_theme_codenomad::card::Card::inset()
         .key("automation-detail-card")
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
         .separate(Space::Xs)
         .role("region")
-        .label(&item.name)
+        .label(item.name.as_str())
         .child(section_header::heading(&item.name, HeaderScale::Service))
         .child(settings::stats::caption(rows.join("\n")))
         .child(
@@ -1020,6 +1015,7 @@ fn detail_card(s: &State, item: &SessionAutomation) -> El {
                 .key("automation-detail-close"),
             ),
         )
+        .build()
 }
 
 fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
@@ -1028,20 +1024,12 @@ fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
         t("instanceShell.automations.clearDone.message").replace("{count}", &count.to_string());
     let escape_scope = s.input_scope.clone();
     let modal_scope = s.input_scope.clone();
-    col()
+    rune_theme_codenomad::card::Card::inset()
         .key("automation-clear-done-confirm")
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
         .separate(Space::Xs)
         .role("alertdialog")
         .label(title)
-        .description(&message)
-        .modal_tx(true, move |s: &mut State, tx| {
-            if s.current_scope(&modal_scope) {
-                s.status_services.automations.cancel_clear_done_confirm(tx);
-            }
-        })
+        .description(message.as_str())
         .child(section_header::heading(title, HeaderScale::Service))
         .child(text(&message).text_role(TextRole::Small).wrap())
         .child(rune_theme_codenomad::button::confirm_footer(
@@ -1064,6 +1052,12 @@ fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
             )
             .key("automation-clear-done-accept"),
         ))
+        .build()
+        .modal_tx(true, move |s: &mut State, tx| {
+            if s.current_scope(&modal_scope) {
+                s.status_services.automations.cancel_clear_done_confirm(tx);
+            }
+        })
         .on_key(move |s: &mut State, key, tx| {
             if s.current_scope(&escape_scope)
                 && !tx.key_repeat()
@@ -1234,6 +1228,7 @@ mod tests {
     use super::*;
     use crate::files::test_http::{Http, wait};
     use codenomad_client::automations::AutomationTrigger;
+    use rune::col;
 
     fn sample_active(due_ms: Option<f64>) -> SessionAutomation {
         SessionAutomation {
