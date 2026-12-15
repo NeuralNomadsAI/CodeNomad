@@ -1,6 +1,7 @@
 use super::*;
 use crate::files::test_http::Http;
 use rune::{Env, Runtime};
+use rune_theme_codenomad::layout;
 use serde_json::{Value, json};
 
 fn sample_shell(id: &str, command: &str, status: &str) -> ShellInfo {

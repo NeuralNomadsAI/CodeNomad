@@ -18,8 +18,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    Space,
-    layout::{self, Layout},
+    Space, layout,
     section_header::{self, HeaderScale},
     settings,
     status_panel::{self, AutomationBadgeTone},
@@ -1173,6 +1172,7 @@ mod tests {
     use crate::files::test_http::{Http, wait};
     use codenomad_client::automations::AutomationTrigger;
     use rune::col;
+    use rune_theme_codenomad::layout::Layout;
 
     fn sample_active(due_ms: Option<f64>) -> SessionAutomation {
         SessionAutomation {
