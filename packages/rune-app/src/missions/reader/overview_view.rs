@@ -43,7 +43,7 @@ pub(super) fn overview_body<S: 'static>(
             .replace("{state}", label)
             .replace("{turns}", &turns.to_string())
             .replace("{tokens}", &tokens.to_string());
-        body = body.child(rune_theme_codenomad::git_panel::note(line, "status"));
+        body = body.child(rune_theme_codenomad::feedback::status_note(line));
     } else if let Some(goal_el) = coordinator_goal_line(panel, scoped) {
         body = body.child(goal_el);
     }

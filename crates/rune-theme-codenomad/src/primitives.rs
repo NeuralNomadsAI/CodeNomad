@@ -1,7 +1,13 @@
-//! Internal shared UI primitives reused across theme modules.
-use crate::{layout, tokens};
-use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, icon, row};
-use std::rc::Rc;
+//! Shared UI primitives reused across theme modules and application screens.
+use crate::{
+    Space, TextRole,
+    layout::{self, Layout},
+    tokens,
+};
+use rune::{
+    El, Icon, Key, KeyEvent, Mods, ScrollSpec, Spring, TextStyle, Tx, col, icon, row, text,
+};
+use std::{cell::Cell, rc::Rc};
 
 pub(crate) type TxAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
@@ -196,10 +202,95 @@ pub(crate) fn keybind_hint(hint: &str) -> El {
         .build(&k)
 }
 
+/// Wrapping small caption text (`TextRole::Small`, inherited ink).
+pub fn caption(value: impl Into<String>) -> El {
+    text(value.into()).wrap().text_role(TextRole::Small)
+}
+
+/// Small muted counter label (`TextRole::Small`, `text-muted`).
+pub fn muted_count(label: impl Into<String>) -> El {
+    let t = tokens(layout::dark());
+    text(label.into())
+        .text_role(TextRole::Small)
+        .color(t.color("text-muted"))
+        .opacity(t.metric("gitCount", "opacity").px())
+}
+
+/// Single-line truncated text using `role`.
+pub fn clipped(value: impl Into<String>, role: TextRole) -> El {
+    text(value.into()).text_role(role).truncate()
+}
+
+/// Truncated LTR path label that fills remaining horizontal width with a full-path help tooltip.
+pub fn clipped_path(path: impl Into<String>) -> El {
+    let path = path.into();
+    let help = path.clone();
+    text(path)
+        .truncate()
+        .literal_direction()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .help(help)
+}
+
+/// Full-width padded panel band separated by a 1px bottom border (`Space::Md` padding, `Space::Sm` gap).
+pub fn panel_band() -> El {
+    let t = tokens(layout::dark());
+    let pad = t.space(Space::Md).px();
+    col()
+        .full_width()
+        .px(pad)
+        .py(pad)
+        .separate(Space::Sm)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_layout()
+}
+
+/// Full-width remaining vertical scroll container.
+pub fn scroll() -> El {
+    col().full_width().remaining().scroll(ScrollSpec {
+        stick_bottom: false,
+    })
+}
+
+/// Scroll-offset bookmark preserved across view remounts.
+#[derive(Default)]
+pub struct ScrollBookmark(pub(crate) Rc<Cell<(f32, bool)>>);
+
+impl ScrollBookmark {
+    pub fn retain_for_remount(&self) {
+        self.0.set((self.0.get().0, true));
+    }
+
+    pub fn apply<S: 'static>(&self, viewport: El, key: &'static str) -> El {
+        let save = self.0.clone();
+        let restore = self.0.clone();
+        viewport
+            .key(key)
+            .on_scroll_offset(move |position| {
+                if !save.get().1 {
+                    save.set((position.offset[1], false));
+                }
+            })
+            .on_layout_tx(move |_: &mut S, _, tx| {
+                let (offset, queued) = restore.get();
+                if queued {
+                    restore.set((offset, false));
+                    tx.scroll_to_instant(key, 0.0, offset);
+                }
+            })
+    }
+}
+
+pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) -> El {
+    bookmark.apply::<S>(scroll(), key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime, col};
+    use rune::{Env, Runtime};
 
     fn tree_has_key(node: &serde_json::Value, key: &str) -> bool {
         if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
@@ -208,6 +299,61 @@ mod tests {
         node.get("children")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|children| children.iter().any(|child| tree_has_key(child, key)))
+    }
+
+    #[test]
+    fn text_and_band_primitives_preserve_content_and_roles() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    panel_band()
+                        .key("band")
+                        .role("group")
+                        .label("Filters")
+                        .child(caption("Caption copy").role("status").key("cap"))
+                        .child(muted_count("2 / 5").key("cnt"))
+                        .child(clipped("Session title", TextRole::Label).key("clip"))
+                        .child(clipped_path("packages/rune-app/src/lib.rs").key("path"))
+                })
+            },
+            (320.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        let band = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("band"))
+            .expect("panel_band present");
+        assert_eq!(band.role, "group");
+        assert_eq!(band.label.as_deref(), Some("Filters"));
+
+        let cap = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("cap"))
+            .expect("caption present");
+        assert_eq!(cap.role, "status");
+        assert_eq!(cap.text.as_deref(), Some("Caption copy"));
+
+        let cnt = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("cnt"))
+            .expect("muted_count present");
+        assert_eq!(cnt.text.as_deref(), Some("2 / 5"));
+
+        let clip = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("clip"))
+            .expect("clipped present");
+        assert_eq!(clip.text.as_deref(), Some("Session title"));
+
+        let path = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("path"))
+            .expect("clipped_path present");
+        assert_eq!(path.text.as_deref(), Some("packages/rune-app/src/lib.rs"));
     }
 
     #[test]

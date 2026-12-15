@@ -55,7 +55,7 @@ pub fn tool_icon_button<S: 'static>(
         "trash" => &icons::TRASH_2,
         "lock" => &icons::LOCK,
         "save" => &icons::SAVE,
-        "reload" => &crate::git_panel::REFRESH_CW,
+        "reload" => &crate::icons::REFRESH_CW,
         "back" => &icons::ARROW_LEFT,
         "mic" => &icons::MIC,
         "volume" => &icons::VOLUME_2,

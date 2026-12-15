@@ -3,7 +3,7 @@ use crate::{State, platform, screen, strings::t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
-    composer as theme_composer, git_panel,
+    composer as theme_composer, icons,
     shell::icons as shell_icons,
 };
 use std::rc::Rc;
@@ -97,7 +97,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     let queue_glyph = if queues_follow_ups {
         &shell_icons::FORWARD
     } else {
-        &git_panel::ROWS
+        &icons::ROWS
     };
     queue.icon = Some(Rc::new(move || action_menu::item_icon(queue_glyph)));
     queue.disabled = !can_queue(s);

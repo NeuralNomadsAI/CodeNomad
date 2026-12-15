@@ -8,8 +8,9 @@ use crate::{
 };
 use rune::{El, KeyEvent, Tx};
 use rune_theme_codenomad::{
-    catalogue, git_panel,
+    catalogue,
     layout::hinted_field,
+    primitives,
     search_field::SearchField,
     shell::notices::sidebar::{self as theme, SelectAllState},
 };
@@ -302,7 +303,7 @@ pub(super) fn filter_bar(
             screen::action_tx(scope, session_actions::clear_selection),
         )
     });
-    git_panel::context()
+    primitives::panel_band()
         .key("session-search-bar")
         .role("group")
         .label(name)

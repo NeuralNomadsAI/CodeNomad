@@ -281,6 +281,20 @@ pub fn inline_status(message: impl Into<String>) -> El {
     Feedback::inline(FeedbackTone::Neutral, message).build()
 }
 
+/// Padded panel status announcement (`TextRole::Small`, `text-muted`, `Space::Md` padding, `role="status"`).
+pub fn status_note(message: impl Into<String>) -> El {
+    Feedback::inline(FeedbackTone::Neutral, message)
+        .padded(Space::Md)
+        .build()
+}
+
+/// Padded panel error announcement (`TextRole::Small`, `status-error`, `Space::Md` padding, `role="alert"`).
+pub fn error_note(message: impl Into<String>) -> El {
+    Feedback::inline(FeedbackTone::Error, message)
+        .padded(Space::Md)
+        .build()
+}
+
 /// Neutral high-visibility alert text (confirmation prompts, pairing notices; `role="alert"`).
 pub fn inline_alert(message: impl Into<String>) -> El {
     let t = tokens(layout::dark());
@@ -465,5 +479,38 @@ mod tests {
             .find(|e| e.key.as_deref() == Some("n-box"))
             .unwrap();
         assert_eq!(note.role, "note");
+    }
+
+    #[test]
+    fn padded_notes_expose_status_and_alert_roles() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    col()
+                        .full_width()
+                        .child(status_note("Loading items").key("n-status"))
+                        .child(error_note("Request failed").key("n-error"))
+                })
+            },
+            (360.0, 160.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        let status = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("n-status"))
+            .expect("status_note present");
+        assert_eq!(status.role, "status");
+        assert_eq!(status.text.as_deref(), Some("Loading items"));
+
+        let err = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("n-error"))
+            .expect("error_note present");
+        assert_eq!(err.role, "alert");
+        assert_eq!(err.text.as_deref(), Some("Request failed"));
     }
 }

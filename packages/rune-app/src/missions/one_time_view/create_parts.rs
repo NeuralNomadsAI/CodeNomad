@@ -13,8 +13,8 @@ use codenomad_client::settings::missions::{
 };
 use rune::El;
 use rune_theme_codenomad::{
-    git_panel::{self as theme, ButtonLook::Neutral},
-    layout,
+    button::Button,
+    feedback, layout,
     missions::{self as mtheme, CalloutTone},
     settings as chrome,
 };
@@ -128,7 +128,7 @@ pub(super) fn coordinator_picker<S: 'static>(
     });
     group = group.child(chrome::build_stacked_picker(picker, layers));
     if choice.busy() {
-        group = group.child(theme::note(t("missions.control.form.loading"), "status"));
+        group = group.child(feedback::status_note(t("missions.control.form.loading")));
     } else if choice.failed || choice.has_more() || choice.rows.is_empty() {
         let label = if choice.failed {
             "missionsPanel.reader.retry"
@@ -137,17 +137,19 @@ pub(super) fn coordinator_picker<S: 'static>(
         } else {
             "missions.control.refresh"
         };
-        group = group.child(layout::action_row().child(theme::button(
-            t(label),
-            Neutral,
-            locked,
-            move |state, tx| {
-                if let Some(panel) = owner.get(state).0 {
-                    panel.load_calendar_coordinators();
-                    tx.instant();
-                }
-            },
-        )));
+        group = group.child(
+            layout::action_row().child(
+                Button::secondary(t(label))
+                    .disabled(locked)
+                    .on_press_tx(move |state, tx| {
+                        if let Some(panel) = owner.get(state).0 {
+                            panel.load_calendar_coordinators();
+                            tx.instant();
+                        }
+                    })
+                    .build(),
+            ),
+        );
     }
     group
 }
@@ -163,7 +165,7 @@ pub(super) fn profiles_section<S: 'static>(
     let ctrl = &ui.one_time;
     let mut box_el = mtheme::inset_box().key("mission-one-time-profiles");
     if ctrl.catalog_loading {
-        return box_el.child(theme::note(t("missions.control.form.loading"), "status"));
+        return box_el.child(feedback::status_note(t("missions.control.form.loading")));
     }
     if ctrl.catalog_failed {
         let retry_owner = owner.clone();
@@ -175,18 +177,15 @@ pub(super) fn profiles_section<S: 'static>(
             ))
             .child(
                 layout::action_row().child(
-                    theme::button(
-                        t("missionsPanel.reader.retry"),
-                        Neutral,
-                        false,
-                        move |state: &mut S, tx| {
+                    Button::secondary(t("missionsPanel.reader.retry"))
+                        .on_press_tx(move |state: &mut S, tx| {
                             if let Some(panel) = retry_owner.get(state).0 {
                                 panel.ensure_one_time_catalog();
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key("mission-one-time-catalog-retry"),
+                        })
+                        .key("mission-one-time-catalog-retry")
+                        .build(),
                 ),
             );
     }

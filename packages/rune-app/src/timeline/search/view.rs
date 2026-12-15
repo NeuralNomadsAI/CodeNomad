@@ -6,10 +6,10 @@ use crate::{
 use codenomad_client::search::{Kind, Ranked};
 use rune::{Cx, El, Tx};
 use rune_theme_codenomad::{
-    TextRole, catalogue, git_panel,
+    TextRole, catalogue, feedback,
     layout::{self, Layout},
+    primitives,
     search_field::{FieldSize, SearchField},
-    settings,
     timeline::search,
 };
 
@@ -313,7 +313,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     match &model.results {
         Some(Ranked::Unsupported) => {
             frame = frame.child(
-                git_panel::note(t("history.rankedUnsupported"), "status")
+                feedback::status_note(t("history.rankedUnsupported"))
                     .key("history-search-unsupported"),
             )
         }
@@ -325,7 +325,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                     .child(
                         layout::action_row()
                             .child(
-                                settings::stats::caption(t("history.rankedRestart"))
+                                primitives::caption(t("history.rankedRestart"))
                                     .role("status")
                                     .key("history-search-restart")
                                     .remaining(),
@@ -348,7 +348,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             ..
         }) => {
             frame = frame.child(
-                settings::stats::caption(catalogue::format(
+                primitives::caption(catalogue::format(
                     locale(),
                     if model.ranked {
                         "history.rankedProgress"
@@ -372,7 +372,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                     "history.rankedRange"
                 };
                 frame = frame.child(
-                    settings::stats::caption(catalogue::format(
+                    primitives::caption(catalogue::format(
                         locale(),
                         note,
                         &[
@@ -386,19 +386,17 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             }
             if *capped {
                 frame = frame.child(
-                    settings::stats::caption(t("history.rankedCapped"))
-                        .key("history-search-capped"),
+                    primitives::caption(t("history.rankedCapped")).key("history-search-capped"),
                 );
             }
             if !exclusions.is_empty() {
                 frame = frame.child(
-                    settings::stats::caption(t("history.rankedExcluded"))
-                        .key("history-search-excluded"),
+                    primitives::caption(t("history.rankedExcluded")).key("history-search-excluded"),
                 );
             }
             if page.skipped > 0 {
                 frame = frame.child(
-                    settings::stats::caption(catalogue::format(
+                    primitives::caption(catalogue::format(
                         locale(),
                         "history.skipped",
                         &[("count", &page.skipped.to_string())],
@@ -453,7 +451,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                                         .role("heading")
                                         .label(label)
                                         .child(
-                                            git_panel::clipped(title, TextRole::Label).remaining(),
+                                            primitives::clipped(title, TextRole::Label).remaining(),
                                         )
                                         .children(worktree.map(|wt| {
                                             let tip = catalogue::format(
@@ -628,7 +626,7 @@ fn preview(
         .map(|created| super::preview::age(created, crate::platform::storage::unix_millis()));
     let body = search::preview_blocks()
         .children(model.preview.pending().then(|| {
-            settings::stats::caption(t("messageSection.search.searching"))
+            primitives::caption(t("messageSection.search.searching"))
                 .role("status")
                 .key("history-preview-searching")
         }))

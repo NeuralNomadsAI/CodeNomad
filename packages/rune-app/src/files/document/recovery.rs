@@ -1,7 +1,8 @@
 use rune::{Cx, El, ScrollSpec, col, row};
 use rune_theme_codenomad::{
-    Space, git_panel,
+    Space, feedback,
     layout::{self, Layout},
+    primitives,
 };
 
 type Drafts = Vec<(String, String)>;
@@ -30,14 +31,11 @@ fn view(drafts: &Drafts, cx: &mut Cx<Drafts>) -> El {
             .reading_surface()
             .pad(Space::Lg)
             .separate(Space::Md)
-            .child(git_panel::note(
-                t(if drafts.is_empty() {
-                    "rune.save_error"
-                } else {
-                    "filesPanel.draftLimit"
-                }),
-                "alert",
-            ))
+            .child(feedback::error_note(t(if drafts.is_empty() {
+                "rune.save_error"
+            } else {
+                "filesPanel.draftLimit"
+            })))
             .child(
                 col()
                     .full_width()
@@ -48,7 +46,7 @@ fn view(drafts: &Drafts, cx: &mut Cx<Drafts>) -> El {
                     .children(drafts.iter().enumerate().map(|(index, (path, _))| {
                         row()
                             .separate(Space::Sm)
-                            .child(git_panel::clipped_path(path))
+                            .child(primitives::clipped_path(path))
                             .child(
                                 layout::button_tx(
                                     t("markdown.copy"),

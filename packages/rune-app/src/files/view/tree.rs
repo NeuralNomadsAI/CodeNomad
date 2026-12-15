@@ -1,7 +1,7 @@
 use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
-    Space, document_reader as theme, git_panel,
+    Space, document_reader as theme, feedback,
     layout::{self, Layout},
     workspace_tree,
 };
@@ -150,10 +150,11 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         .collect();
     let mut status = Vec::new();
     if let Some((success, message)) = &ui.actions.notice {
-        status.push(git_panel::note(
-            message,
-            if *success { "status" } else { "alert" },
-        ));
+        status.push(if *success {
+            feedback::status_note(message)
+        } else {
+            feedback::error_note(message)
+        });
     }
     let directory = ui.tree.directory();
     let name = codenomad_client::server_path_basename(directory);
@@ -169,7 +170,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
             }
         }));
         let press = retry.clone();
-        status.push(git_panel::note(message, "alert"));
+        status.push(feedback::error_note(message));
         let control = layout::button_tx(
             t("instanceShell.rightPanel.actions.refresh"),
             ui.stopped,
@@ -184,7 +185,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         status.push(layout::action_row().pad(Space::Md).child(control));
     }
     if ui.tree.busy(".") {
-        status.push(git_panel::note(t("instanceInfo.loading"), "status"));
+        status.push(feedback::status_note(t("instanceInfo.loading")));
     }
     let contents = workspace_tree::workspace_body(
         workspace_tree::root(dark, name, directory).key("file-tree-root"),
@@ -197,7 +198,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         .key("files-panel")
         .children(
             (ui.shell_managed && !super::actions::has_session(s))
-                .then(|| git_panel::note(t("filesPanel.noSessionSelected"), "status")),
+                .then(|| feedback::status_note(t("filesPanel.noSessionSelected"))),
         )
         .child(
             ui.tree_scroll

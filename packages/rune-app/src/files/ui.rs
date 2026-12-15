@@ -32,7 +32,7 @@ pub struct Ui {
     pub(super) rows_version: u64,
     pub panel: bool,
     pub(super) shell_managed: bool,
-    pub(super) tree_scroll: rune_theme_codenomad::git_panel::ScrollBookmark,
+    pub(super) tree_scroll: rune_theme_codenomad::primitives::ScrollBookmark,
     pub(super) local: bool,
     pub(super) actions: Box<super::view::Actions>,
     pub host_width: Option<f32>,

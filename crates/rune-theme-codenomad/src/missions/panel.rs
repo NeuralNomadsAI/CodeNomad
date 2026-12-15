@@ -25,7 +25,7 @@ pub fn column() -> El {
 }
 
 pub fn panel_scroll() -> El {
-    crate::git_panel::scroll().instant_changes()
+    crate::primitives::scroll().instant_changes()
 }
 
 pub fn section_band() -> El {

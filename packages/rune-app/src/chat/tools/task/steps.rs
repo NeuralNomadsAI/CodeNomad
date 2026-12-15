@@ -14,7 +14,7 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     TextRole, catalogue,
     layout::{self, Layout},
-    markdown,
+    markdown, tool_card,
 };
 use std::{borrow::Cow, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -194,9 +194,11 @@ pub(super) fn append_steps(
             child: cid.to_owned(),
         };
         let action_target = copy_target.clone();
-        let mut row = layout::action_row().child(
-            markdown::copy_button(
+        if let Some(footer) = tool_card::CopyFooter::new()
+            .copy_action(
+                copy_id,
                 t("toolCall.io.copyOutputAriaLabel"),
+                false,
                 screen::action_tx(&s.input_scope, move |s, tx| {
                     if !Children::commit_ready_copy(s, &action_target, tx)
                         && let CopyKey::Steps { key, parent, child } = &action_target
@@ -205,21 +207,18 @@ pub(super) fn append_steps(
                     }
                 }),
             )
-            .key(copy_id),
-        );
-        if s.transcript_display.children.copy_failed(&copy_target) {
-            row = row.child(text(t("messageSection.quote.copyFailed")).role("status"));
-        } else if s.transcript_display.children.copy_copied(&copy_target) {
-            row = row.child(text(t("markdown.codeBlock.copy.copied")).role("status"));
-        } else if s.transcript_display.children.copy_ready(&copy_target) {
-            row = row.child(text(t("toolCall.io.copyOutputAriaLabel")).role("status"));
+            .maybe_feedback(super::super::clipboard::copy_feedback(s, &copy_target))
+            .build()
+        {
+            result = result.child(footer);
         }
-        result = result.child(row);
     } else if legacy_truncated {
         let snapshot = Arc::clone(tool);
-        result = result.child(
-            markdown::copy_button(
+        if let Some(footer) = tool_card::CopyFooter::new()
+            .copy_action(
+                format!("copy-{key}-steps"),
                 t("toolCall.io.copyOutputAriaLabel"),
+                false,
                 screen::action_tx(&s.input_scope, move |s, tx| {
                     s.transcript_display.children.cancel_copy();
                     if let Some(json) = format::bounded_json(
@@ -238,8 +237,10 @@ pub(super) fn append_steps(
                     }
                 }),
             )
-            .key(format!("copy-{key}-steps")),
-        );
+            .build()
+        {
+            result = result.child(footer);
+        }
     }
     if rendered_steps > 0 {
         let remaining_step_budget = step_budget.min(STEP_LIMIT).saturating_sub(rendered_steps);

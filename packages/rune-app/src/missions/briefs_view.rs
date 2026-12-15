@@ -6,12 +6,8 @@ use super::{
 use crate::strings::{locale, t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    button, catalogue, field_kit,
-    git_panel::{
-        self as theme,
-        ButtonLook::{Neutral, Submit},
-    },
-    layout,
+    button::{self, Button},
+    catalogue, feedback, field_kit, layout,
     missions::{self as mtheme, CalloutTone},
     window_control::{CloseKind, close_button_with_disabled},
 };
@@ -84,20 +80,18 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
     )
     .key("mission-brief-close");
     let cancel_owner = owner.clone();
-    let cancel_btn = theme::button(
-        t("missions.control.cancel"),
-        Neutral,
-        ui.briefs.saving(),
-        move |state: &mut S, tx| {
+    let cancel_btn = Button::secondary(t("missions.control.cancel"))
+        .disabled(ui.briefs.saving())
+        .on_press_tx(move |state: &mut S, tx| {
             if let Some(panel) = cancel_owner.get(state).0 {
                 let trigger = close_trigger(panel);
                 panel.briefs.close();
                 tx.focus(trigger, tx.focus_visible());
                 tx.instant();
             }
-        },
-    )
-    .key("mission-brief-cancel");
+        })
+        .key("mission-brief-cancel")
+        .build();
     let mut body = mtheme::editor_body();
     match mode {
         Mode::Choose(_) => {
@@ -117,18 +111,20 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
                     model.name.clone()
                 };
                 body = body.child(
-                    theme::button(label, Neutral, false, move |state: &mut S, tx| {
-                        if let Some(panel) = choose_owner.get(state).0 {
-                            panel.apply_brief(&id);
-                            tx.focus("mission-brief-choose", tx.focus_visible());
-                            tx.instant();
-                        }
-                    })
-                    .key(format!("mission-brief-pick-{}", model.id)),
+                    Button::secondary(label)
+                        .on_press_tx(move |state: &mut S, tx| {
+                            if let Some(panel) = choose_owner.get(state).0 {
+                                panel.apply_brief(&id);
+                                tx.focus("mission-brief-choose", tx.focus_visible());
+                                tx.instant();
+                            }
+                        })
+                        .key(format!("mission-brief-pick-{}", model.id))
+                        .build(),
                 );
             }
             if ui.briefs.models.is_empty() && !ui.briefs.busy() && ui.briefs.error.is_none() {
-                body = body.child(theme::note(t("missions.create.brief.none"), "status"));
+                body = body.child(feedback::status_note(t("missions.create.brief.none")));
             }
             body = body.child(button::modal_footer([cancel_btn]));
         }
@@ -156,36 +152,31 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
                 "missions.models.save"
             };
             let save_owner = owner.clone();
-            let submit_btn = theme::button(
-                t(save_label),
-                Submit,
-                !ui.briefs.ready_to_save(),
-                move |state: &mut S, tx| {
+            let submit_btn = Button::primary(t(save_label))
+                .disabled(!ui.briefs.ready_to_save())
+                .on_press_tx(move |state: &mut S, tx| {
                     if let Some(panel) = save_owner.get(state).0 {
                         panel.briefs.submit(&panel.backend, &panel.wake);
                         tx.instant();
                     }
-                },
-            )
-            .key("mission-brief-submit");
+                })
+                .key("mission-brief-submit")
+                .build();
             body = body
                 .child(field)
                 .child(button::modal_footer([cancel_btn, submit_btn]));
             if let Some(name) = confirming {
-                body = body.child(theme::note(
-                    &catalogue::format(
-                        locale(),
-                        "missions.models.replaceConfirm",
-                        &[("name", name)],
-                    ),
-                    "status",
-                ));
+                body = body.child(feedback::status_note(catalogue::format(
+                    locale(),
+                    "missions.models.replaceConfirm",
+                    &[("name", name)],
+                )));
             } else if !save.name.text.trim().is_empty()
                 && let Err(key) = ui.briefs.save_state()
                 && !ui.briefs.busy()
                 && ui.briefs.error.is_none()
             {
-                body = body.child(theme::note(t(key), "alert"));
+                body = body.child(feedback::error_note(t(key)));
             }
         }
     }
@@ -195,7 +186,7 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
         } else {
             "missions.models.reloading"
         };
-        body = body.child(theme::note(t(label), "status"));
+        body = body.child(feedback::status_note(t(label)));
     }
     if let Some(key) = ui.briefs.error {
         body = body.child(mtheme::callout(t(key), CalloutTone::Danger, "alert"));
@@ -203,18 +194,15 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
     if ui.briefs.needs_reload() {
         let reload_owner = owner.clone();
         body = body.child(
-            theme::button(
-                t("missions.models.reload"),
-                Neutral,
-                false,
-                move |state: &mut S, tx| {
+            Button::secondary(t("missions.models.reload"))
+                .on_press_tx(move |state: &mut S, tx| {
                     if let Some(panel) = reload_owner.get(state).0 {
                         panel.briefs.load(&panel.backend, &panel.wake);
                         tx.instant();
                     }
-                },
-            )
-            .key("mission-brief-reload"),
+                })
+                .key("mission-brief-reload")
+                .build(),
         );
     }
     let escape_owner = owner;

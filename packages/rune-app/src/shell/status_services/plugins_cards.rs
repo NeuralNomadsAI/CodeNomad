@@ -11,8 +11,9 @@ use rune_theme_codenomad::{
     button::Button,
     field_kit, info_trigger,
     layout::{self, Layout},
+    primitives,
     section_header::{self, HeaderScale},
-    settings, shell,
+    shell,
 };
 
 pub(super) fn system_attention_block(
@@ -327,7 +328,7 @@ pub(super) fn remove_confirm_card(
     let body = col()
         .full_width()
         .separate(Space::Sm)
-        .child(settings::stats::caption(&detail))
+        .child(primitives::caption(&detail))
         .child(rune_theme_codenomad::button::confirm_footer(
             layout::button_tx(
                 t("settings.providers.actions.close"),

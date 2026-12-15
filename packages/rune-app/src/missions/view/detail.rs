@@ -8,8 +8,8 @@ use crate::{
 use codenomad_client::missions::{ActorState, CalendarView, RunState, Status, Summary, Template};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    catalogue,
-    git_panel::{self as theme, ButtonLook::Flat},
+    button::Button,
+    catalogue, feedback,
     missions::{self as mtheme, CalloutTone, StatusTone},
 };
 use std::rc::Rc;
@@ -77,19 +77,21 @@ pub(super) fn detail<S: 'static>(
         let nav_owner = owner.clone();
         result = result.child(
             mtheme::action_bar().child(
-                theme::button(&label, Flat, false, move |s, tx| {
-                    if let Some(panel) = nav_owner.get(s).0 {
-                        let on_page = panel.summaries.iter().any(|row| row.id == target_id);
-                        panel.select_mission(&target_id);
-                        panel.ensure_ancestors_expanded(&target_id);
-                        if !on_page {
-                            panel.refresh();
+                Button::ghost(&label)
+                    .on_press_tx(move |s, tx| {
+                        if let Some(panel) = nav_owner.get(s).0 {
+                            let on_page = panel.summaries.iter().any(|row| row.id == target_id);
+                            panel.select_mission(&target_id);
+                            panel.ensure_ancestors_expanded(&target_id);
+                            if !on_page {
+                                panel.refresh();
+                            }
+                            tx.instant();
                         }
-                        tx.instant();
-                    }
-                })
-                .key("mission-parent-nav")
-                .description(t("missions.nav.parentMission")),
+                    })
+                    .key("mission-parent-nav")
+                    .build()
+                    .description(t("missions.nav.parentMission")),
             ),
         );
     }
@@ -148,20 +150,18 @@ pub(super) fn detail<S: 'static>(
                 let attention_owner = owner.clone();
                 result = result.child(
                     mtheme::action_bar().child(
-                        theme::button(
-                            &label,
-                            Flat,
-                            detail.busy() || detail.failed,
-                            move |s, tx| {
+                        Button::ghost(&label)
+                            .disabled(detail.busy() || detail.failed)
+                            .on_press_tx(move |s, tx| {
                                 if let Some(panel) = attention_owner.get(s).0 {
                                     panel.detail.attention();
                                     tx.instant();
                                 }
-                            },
-                        )
-                        .key("mission-attention-more")
-                        .help(&help)
-                        .description(help),
+                            })
+                            .key("mission-attention-more")
+                            .build()
+                            .help(&help)
+                            .description(help),
                     ),
                 );
             }
@@ -226,7 +226,7 @@ pub(super) fn detail<S: 'static>(
         ));
     }
     if detail.busy() || detail.snapshot.is_none() && !detail.failed {
-        result = result.child(theme::note(t("missions.control.loading"), "status"));
+        result = result.child(feedback::status_note(t("missions.control.loading")));
     } else if detail.failed {
         result = result
             .child(mtheme::callout(
@@ -236,18 +236,15 @@ pub(super) fn detail<S: 'static>(
             ))
             .child(
                 mtheme::action_bar().child(
-                    theme::button(
-                        t("missionsPanel.reader.retry"),
-                        Flat,
-                        false,
-                        move |s, tx| {
+                    Button::ghost(t("missionsPanel.reader.retry"))
+                        .on_press_tx(move |s, tx| {
                             if let Some(panel) = owner.get(s).0 {
                                 panel.detail.retry();
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key("mission-detail-retry"),
+                        })
+                        .key("mission-detail-retry")
+                        .build(),
                 ),
             );
     }

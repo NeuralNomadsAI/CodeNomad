@@ -5,10 +5,11 @@ use codenomad_client::missions::{
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, catalogue,
-    git_panel::{self as theme, ButtonLook::Flat},
+    Space,
+    button::Button,
+    catalogue, feedback,
     layout::{self, Layout},
-    markdown, missions as mtheme,
+    markdown, missions as mtheme, primitives,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -126,9 +127,9 @@ pub(super) fn remote_section<S: 'static>(
     if view.status == BodyStatus::Error {
         section = section.child(body_status_note(BodyStatus::Error, key, section_id, scoped));
     } else if view.status == BodyStatus::Missing {
-        section = section.child(theme::note(t("missions.control.reader.missing"), "status"));
+        section = section.child(feedback::status_note(t("missions.control.reader.missing")));
     } else if !rendered_page {
-        section = section.child(theme::note(t("missions.control.reader.loading"), "status"));
+        section = section.child(feedback::status_note(t("missions.control.reader.loading")));
     }
     section
 }
@@ -246,35 +247,31 @@ fn section_toolbar<S: 'static>(
         );
         bar = bar
             .child(
-                theme::button(
-                    t("missionsPanel.pages.previous"),
-                    Flat,
-                    page == 0,
-                    move |s: &mut S, tx| {
+                Button::ghost(t("missionsPanel.pages.previous"))
+                    .disabled(page == 0)
+                    .on_press_tx(move |s: &mut S, tx| {
                         if let Some(p) = prev_owner.get(s) {
                             p.reader.set_page(&prev_id, page.saturating_sub(1));
                             p.wake();
                             tx.instant();
                         }
-                    },
-                )
-                .key(format!("mission-reader-prev-{section_id}")),
+                    })
+                    .key(format!("mission-reader-prev-{section_id}"))
+                    .build(),
             )
-            .child(theme::count(page_text))
+            .child(primitives::muted_count(page_text))
             .child(
-                theme::button(
-                    t("missionsPanel.pages.next"),
-                    Flat,
-                    page + 1 >= total,
-                    move |s: &mut S, tx| {
+                Button::ghost(t("missionsPanel.pages.next"))
+                    .disabled(page + 1 >= total)
+                    .on_press_tx(move |s: &mut S, tx| {
                         if let Some(p) = next_owner.get(s) {
                             p.reader.set_page(&next_id, (page + 1).min(total - 1));
                             p.wake();
                             tx.instant();
                         }
-                    },
-                )
-                .key(format!("mission-reader-next-{section_id}")),
+                    })
+                    .key(format!("mission-reader-next-{section_id}"))
+                    .build(),
             );
     }
     if can_copy {
@@ -347,33 +344,29 @@ pub(super) fn body_status_note<S: 'static>(
 ) -> El {
     match status {
         BodyStatus::Loading | BodyStatus::Ready => {
-            theme::note(t("missions.control.reader.loading"), "status")
+            feedback::status_note(t("missions.control.reader.loading"))
         }
-        BodyStatus::Missing => theme::note(t("missions.control.reader.missing"), "status"),
+        BodyStatus::Missing => feedback::status_note(t("missions.control.reader.missing")),
         BodyStatus::Error => {
             let owner = scoped.clone();
             col()
                 .full_width()
                 .separate(Space::Xs)
-                .child(theme::note(
-                    t("missions.control.reader.unavailable"),
-                    "alert",
-                ))
+                .child(feedback::error_note(t(
+                    "missions.control.reader.unavailable",
+                )))
                 .child(
                     layout::action_row().child(
-                        theme::button(
-                            t("missionsPanel.reader.retry"),
-                            Flat,
-                            false,
-                            move |s: &mut S, tx| {
+                        Button::ghost(t("missionsPanel.reader.retry"))
+                            .on_press_tx(move |s: &mut S, tx| {
                                 if let Some(p) = owner.get(s) {
                                     p.reader.retry(&key);
                                     p.wake();
                                     tx.instant();
                                 }
-                            },
-                        )
-                        .key(format!("mission-reader-body-retry-{section_id}")),
+                            })
+                            .key(format!("mission-reader-body-retry-{section_id}"))
+                            .build(),
                     ),
                 )
         }

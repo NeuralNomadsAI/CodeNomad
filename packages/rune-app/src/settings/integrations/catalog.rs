@@ -8,7 +8,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, git_panel, info_trigger,
+    Space, TextRole, icons, info_trigger,
     layout::{self, Layout},
     missions::BOOK_OPEN,
     settings, status_panel,
@@ -54,7 +54,7 @@ pub(crate) fn catalog_body<S: 'static>(
                 )
                 .child(
                     status_panel::compact_icon_action(
-                        &git_panel::REFRESH_CW,
+                        &icons::REFRESH_CW,
                         t("integrations.refresh"),
                         view.reading,
                         move |s: &mut S, _| refresh(s),

@@ -1,6 +1,7 @@
 use crate::{
     Space, TextRole,
-    git_panel::{REFRESH_CW, icon_button},
+    icon_button::{IconButton, IconButtonProfile},
+    icons::REFRESH_CW,
     layout::{self, Layout},
     tokens,
 };
@@ -13,7 +14,7 @@ const DATE_COL_W_PX: f32 = 84.0;
 const COUNT_COL_MIN_W_PX: f32 = 44.0;
 
 pub fn caption(value: impl Into<String>) -> El {
-    text(value.into()).wrap().text_role(TextRole::Small)
+    crate::primitives::caption(value)
 }
 
 pub fn heading(value: &str) -> El {
@@ -28,7 +29,12 @@ pub fn refresh<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    icon_button(&REFRESH_CW, label, disabled, None, press).key("stats-refresh")
+    IconButton::action(&REFRESH_CW, label)
+        .profile(IconButtonProfile::Toolbar)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .key("stats-refresh")
+        .build()
 }
 
 pub fn period(label: &str, picker: El, refresh: El) -> El {

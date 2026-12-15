@@ -109,11 +109,7 @@ pub fn history_meta(author: String, short: String) -> El {
 }
 
 pub fn count(label: String) -> El {
-    let t = tokens(dark());
-    text(label)
-        .text_role(TextRole::Small)
-        .color(t.color("text-muted"))
-        .opacity(t.metric("gitCount", "opacity").px())
+    crate::primitives::muted_count(label)
 }
 
 pub fn branch(name: String) -> El {

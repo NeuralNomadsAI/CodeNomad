@@ -10,7 +10,8 @@ use codenomad_client::missions::Template;
 use rune::{El, text};
 use rune_theme_codenomad::{
     Space, TextRole,
-    git_panel::{self as theme, ButtonLook::Neutral},
+    button::Button,
+    feedback,
     layout::{self, Layout},
     missions::{self as mtheme, CalloutTone},
 };
@@ -34,7 +35,7 @@ pub(super) fn render_playbook<S: 'static>(
     let failed = panel.reader.playbook_failed();
 
     if details.is_none() && !failed {
-        return content.child(theme::note(t("missions.playbook.loading"), "status"));
+        return content.child(feedback::status_note(t("missions.playbook.loading")));
     }
     if failed && details.is_none() {
         let retry_owner = scoped.clone();
@@ -46,19 +47,16 @@ pub(super) fn render_playbook<S: 'static>(
             ))
             .child(
                 layout::action_row().child(
-                    theme::button(
-                        t("missionsPanel.reader.retry"),
-                        Neutral,
-                        false,
-                        move |s: &mut S, tx| {
+                    Button::secondary(t("missionsPanel.reader.retry"))
+                        .on_press_tx(move |s: &mut S, tx| {
                             if let Some(p) = retry_owner.get(s) {
                                 p.reader.retry_playbook();
                                 p.wake();
                                 tx.instant();
                             }
-                        },
-                    )
-                    .key("mission-playbook-retry"),
+                        })
+                        .key("mission-playbook-retry")
+                        .build(),
                 ),
             );
     }

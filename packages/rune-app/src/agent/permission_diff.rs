@@ -5,7 +5,8 @@ use crate::{
 };
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
-    Space, catalogue, form_controls, git_panel, icon_button,
+    Space, catalogue, form_controls,
+    icon_button::{self, IconButton, IconButtonProfile},
     layout::{self, Layout},
     shell, tool_card, transcript,
 };
@@ -223,14 +224,12 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
             (&shell::icons::BACK, &shell::icons::FORWARD)
         };
         controls.extend([
-            git_panel::icon_button(
-                back,
-                t("toolCall.permission.diff.previous"),
-                review.page == 0,
-                None,
-                step(false),
-            )
-            .key("permission-diff-previous"),
+            IconButton::action(back, t("toolCall.permission.diff.previous"))
+                .profile(IconButtonProfile::Toolbar)
+                .disabled(review.page == 0)
+                .on_press_tx(step(false))
+                .key("permission-diff-previous")
+                .build(),
             form_controls::field_description(&catalogue::format(
                 locale(),
                 "toolCall.permission.diff.page",
@@ -240,14 +239,12 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
                 ],
             ))
             .role("status"),
-            git_panel::icon_button(
-                forward,
-                t("toolCall.permission.diff.next"),
-                review.page + 1 == review.starts.len(),
-                None,
-                step(true),
-            )
-            .key("permission-diff-next"),
+            IconButton::action(forward, t("toolCall.permission.diff.next"))
+                .profile(IconButtonProfile::Toolbar)
+                .disabled(review.page + 1 == review.starts.len())
+                .on_press_tx(step(true))
+                .key("permission-diff-next")
+                .build(),
         ]);
     }
     let mut body = col().full_width().separate(Space::Xs);
