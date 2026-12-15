@@ -34,7 +34,7 @@ pub fn merge_page_if_needed(live: &[crate::history::Row], rows: &mut Vec<crate::
 /// Merge open fragments without making an older persisted prefix replace live text.
 pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]) -> Result<()> {
     if live.is_empty() || page.is_empty() {
-        return Ok(());
+        return crate::history::check(page);
     }
     let mut live_by_id: std::collections::HashMap<&str, &crate::history::Row> =
         std::collections::HashMap::with_capacity(live.len());

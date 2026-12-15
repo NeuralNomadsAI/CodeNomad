@@ -716,3 +716,19 @@ fn merge_page_needed_and_indexed_merge_preserve_live_rows_without_duplicates() {
     assert_eq!(page[2].id, "m_done");
     assert_eq!(page[2].body, "finished");
 }
+
+#[test]
+fn merge_page_with_empty_live_still_validates_page_invariants() {
+    let dup: history::Row = row(json!([{"type": "text", "text": "hello"}])).into();
+    let mut dup_page = vec![dup.clone(), dup];
+    assert!(content::merge_page(&[], &mut dup_page).is_err());
+
+    let mut huge = row(json!([]));
+    huge.body = "x".repeat(history::MAX_BYTES + 1);
+    let mut huge_page = vec![std::sync::Arc::new(huge)];
+    assert!(content::merge_page(&[], &mut huge_page).is_err());
+
+    let mut valid_page = vec![row(json!([{"type": "text", "text": "ok"}])).into()];
+    content::merge_page(&[], &mut valid_page).unwrap();
+    assert_eq!(valid_page[0].body, "ok");
+}

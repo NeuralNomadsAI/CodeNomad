@@ -175,7 +175,10 @@ fn resolve_media_step(
                                             }
                                         }
                                         match std::fs::symlink_metadata(&next) {
-                                            Ok(m) if !is_symlink_or_reparse(&m) => {}
+                                            Ok(m)
+                                                if !is_symlink_or_reparse(&m)
+                                                    || (!m.file_type().is_symlink()
+                                                        && std::fs::read_link(&next).is_err()) => {}
                                             Ok(_) => return Ok(None),
                                             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                                             Err(_) => return Err(()),
@@ -440,7 +443,9 @@ pub(crate) fn resolve_media_path_checked(
         // Reject a configured `scope` root replaced by a symlink/junction BEFORE `canonicalize`
         // so we never perform filesystem I/O against an external target volume.
         match std::fs::symlink_metadata(&cur) {
-            Ok(m) if !is_symlink_or_reparse(&m) => {}
+            Ok(m)
+                if !is_symlink_or_reparse(&m)
+                    || (!m.file_type().is_symlink() && std::fs::read_link(&cur).is_err()) => {}
             Ok(_) => return Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(()),

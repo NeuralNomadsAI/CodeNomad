@@ -333,16 +333,23 @@ impl Catalogue {
 
     /// Classifies an already-canonicalized directory path against this catalogue, optionally
     /// reusing an already-verified common Git directory from the same blocking pass.
+    /// `dir_already_canonical` may only be `true` when `canonical_path` was canonicalized
+    /// in the same synchronous blocking pass without an intervening `.await`.
     pub(crate) fn classify_canonical_directory(
         &self,
         canonical_path: &Path,
         verified_common: Option<&Physical>,
+        dir_already_canonical: bool,
     ) -> Result<Option<&Tree>, ()> {
         let Some(&idx) = self.by_path.get(canonical_path) else {
             return Ok(None);
         };
         let tree = &self.trees[idx];
-        if tree.owns_path_with_common(canonical_path, verified_common, true) { Ok(Some(tree)) } else { Err(()) }
+        if tree.owns_path_with_common(canonical_path, verified_common, dir_already_canonical) {
+            Ok(Some(tree))
+        } else {
+            Err(())
+        }
     }
 
     /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
@@ -361,7 +368,7 @@ impl Catalogue {
             }
             Err(_) => return Err(()),
         };
-        self.classify_canonical_directory(&path, None)
+        self.classify_canonical_directory(&path, None, true)
     }
 
     pub(crate) fn root_layout(&self) -> Option<&Physical> {
