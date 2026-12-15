@@ -387,19 +387,19 @@ impl<S: 'static> IconButton<S> {
         })
     }
 
-    pub fn size(mut self, side: f32) -> Self {
+    pub(crate) fn size(mut self, side: f32) -> Self {
         self.dimensions = Some((side, side));
         self.control_size = None;
         self
     }
 
-    pub fn dimensions(mut self, width: f32, height: f32) -> Self {
+    pub(crate) fn dimensions(mut self, width: f32, height: f32) -> Self {
         self.dimensions = Some((width, height));
         self.control_size = None;
         self
     }
 
-    pub fn icon_size(mut self, size: f32) -> Self {
+    pub(crate) fn icon_size(mut self, size: f32) -> Self {
         self.icon_size = Some(size);
         self
     }
@@ -409,7 +409,7 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub fn radius(mut self, radius: f32) -> Self {
+    pub(crate) fn radius(mut self, radius: f32) -> Self {
         self.radius = Some(radius);
         self
     }
@@ -447,7 +447,7 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub fn disabled_opacity(mut self, opacity: f32) -> Self {
+    pub(crate) fn disabled_opacity(mut self, opacity: f32) -> Self {
         self.disabled_opacity = opacity;
         self
     }

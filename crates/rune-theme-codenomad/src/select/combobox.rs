@@ -101,7 +101,7 @@ impl<S: 'static> Combobox<S> {
         self
     }
 
-    pub fn width(mut self, width: f32) -> Self {
+    pub(crate) fn width(mut self, width: f32) -> Self {
         self.width = width;
         self.inner = self.inner.width(width);
         self
@@ -113,7 +113,7 @@ impl<S: 'static> Combobox<S> {
         self
     }
 
-    pub fn menu_width(mut self, width: f32) -> Self {
+    pub(crate) fn menu_width(mut self, width: f32) -> Self {
         self.inner = self.inner.menu_width(width);
         self
     }
@@ -123,12 +123,12 @@ impl<S: 'static> Combobox<S> {
         self
     }
 
-    pub fn menu_min_width(mut self, width: f32) -> Self {
+    pub(crate) fn menu_min_width(mut self, width: f32) -> Self {
         self.inner = self.inner.menu_min_width(width);
         self
     }
 
-    pub fn max_height(mut self, height: f32) -> Self {
+    pub(crate) fn max_height(mut self, height: f32) -> Self {
         self.inner = self.inner.max_height(height);
         self
     }

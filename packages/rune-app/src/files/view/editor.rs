@@ -325,7 +325,7 @@ pub(super) fn decision(s: &State, ui: &Ui) -> Option<El> {
     };
     let scope = s.input_scope.clone();
     let document = ui.document.scope();
-    Some(theme::editor::confirm_danger(
+    Some(rune_theme_codenomad::layout::confirmation_danger(
         t(message),
         t(cancel),
         t(confirm),

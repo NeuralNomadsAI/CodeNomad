@@ -129,7 +129,7 @@ impl UtilityHeader {
         self
     }
 
-    pub fn title_style(mut self, style: TextStyle) -> Self {
+    pub(crate) fn title_style(mut self, style: TextStyle) -> Self {
         self.title_style = Some(style);
         self
     }
@@ -159,12 +159,12 @@ impl UtilityHeader {
         self
     }
 
-    pub fn height_px(mut self, height: f32) -> Self {
+    pub(crate) fn height_px(mut self, height: f32) -> Self {
         self.height = Some(HeaderHeight::Fixed(height));
         self
     }
 
-    pub fn min_height_px(mut self, min_height: f32) -> Self {
+    pub(crate) fn min_height_px(mut self, min_height: f32) -> Self {
         self.min_height = Some(min_height);
         self
     }
@@ -426,7 +426,7 @@ impl WindowFrame {
         self
     }
 
-    pub fn width_px(mut self, width: f32) -> Self {
+    pub(crate) fn width_px(mut self, width: f32) -> Self {
         self.card = self.card.width_px(width);
         self
     }
@@ -436,17 +436,17 @@ impl WindowFrame {
         self.width_px(preset.clamp(crate::layout::viewport_size().0))
     }
 
-    pub fn max_width_px(mut self, max_width: f32) -> Self {
+    pub(crate) fn max_width_px(mut self, max_width: f32) -> Self {
         self.card = self.card.max_width_px(max_width);
         self
     }
 
-    pub fn min_height_px(mut self, min_height: f32) -> Self {
+    pub(crate) fn min_height_px(mut self, min_height: f32) -> Self {
         self.card = self.card.min_height_px(min_height);
         self
     }
 
-    pub fn max_height_px(mut self, max_height: f32) -> Self {
+    pub(crate) fn max_height_px(mut self, max_height: f32) -> Self {
         self.card = self.card.max_height_px(max_height);
         self
     }
@@ -677,7 +677,11 @@ pub fn centered_backdrop_for(key: impl Into<String>, content: El, is_dark: bool)
 }
 
 /// Computes a responsive modal card width clamped inside viewport horizontal padding.
-pub fn clamped_modal_width(viewport_width: f32, max_width: f32, fallback_viewport: f32) -> f32 {
+pub(crate) fn clamped_modal_width(
+    viewport_width: f32,
+    max_width: f32,
+    fallback_viewport: f32,
+) -> f32 {
     let inset = tokens(dark()).space(Space::Md).px();
     let vw = if viewport_width > 0.0 {
         viewport_width

@@ -88,9 +88,7 @@ fn quota_level_token(level: QuotaLevel) -> &'static str {
     }
 }
 
-// Deliberately bypasses `rune_kit::Progress` (pin `51bc5b5` lacks a11y-only labels,
-// threshold fill color, and custom track height); migrate once upstream `Progress`
-// exposes those knobs.
+// Use Progress once each quota bar can supply its own height and threshold fill.
 fn quota_bar_track(label: impl Into<String>, percent: f64, height: f32) -> El {
     let dark = layout::dark();
     let t = tokens(dark);

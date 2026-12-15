@@ -73,7 +73,8 @@ pub(crate) use kit::{KitRef, field_kit, kit};
 use rune::Theme;
 use serde_json::Value;
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
-pub use tokens::{Dimension, Length, MotionRole, Space, TextRole, Tokens, tokens};
+pub use tokens::{Dimension, Space, TextRole, Tokens, tokens};
+pub(crate) use tokens::{Length, MotionRole};
 
 pub(crate) enum ThemeRef {
     Static(&'static Theme),

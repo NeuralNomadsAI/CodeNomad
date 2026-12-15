@@ -153,7 +153,7 @@ impl<S: 'static> Button<S> {
         self
     }
 
-    pub fn icon_size(mut self, size: f32) -> Self {
+    pub(crate) fn icon_size(mut self, size: f32) -> Self {
         self.icon_size = Some(size);
         self
     }
@@ -173,7 +173,7 @@ impl<S: 'static> Button<S> {
         self
     }
 
-    pub fn label_with(mut self, f: impl FnOnce(TextStyle, Color) -> El + 'static) -> Self {
+    pub(crate) fn label_with(mut self, f: impl FnOnce(TextStyle, Color) -> El + 'static) -> Self {
         self.label_with = Some(Box::new(f));
         self
     }
@@ -253,18 +253,6 @@ impl<S: 'static> Button<S> {
     pub(crate) fn skin(mut self, skin: ButtonSkin) -> Self {
         self.skin = Some(skin);
         self
-    }
-
-    pub(crate) fn primary_colors(self, fill: Color, hover: Color, ink: Color) -> Self {
-        self.skin(
-            ButtonSkin::for_variant(&kit(layout::dark()), KitVariant::Submit)
-                .fill(fill)
-                .sheen(None)
-                .hover(hover)
-                .pressed(hover)
-                .ink(ink)
-                .icon(ink),
-        )
     }
 
     /// Builds the button using the active dark/light mode from [`layout::dark`].

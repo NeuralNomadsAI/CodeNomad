@@ -204,22 +204,22 @@ impl Card {
         self
     }
 
-    pub fn width_px(mut self, width: f32) -> Self {
+    pub(crate) fn width_px(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
     }
 
-    pub fn max_width_px(mut self, max_width: f32) -> Self {
+    pub(crate) fn max_width_px(mut self, max_width: f32) -> Self {
         self.max_width = Some(max_width);
         self
     }
 
-    pub fn min_height_px(mut self, min_height: f32) -> Self {
+    pub(crate) fn min_height_px(mut self, min_height: f32) -> Self {
         self.min_height = Some(min_height);
         self
     }
 
-    pub fn max_height_px(mut self, max_height: f32) -> Self {
+    pub(crate) fn max_height_px(mut self, max_height: f32) -> Self {
         self.max_height = Some(max_height);
         self
     }

@@ -215,7 +215,7 @@ impl SectionHeader {
         self
     }
 
-    pub fn icon_size_px(mut self, size: f32) -> Self {
+    pub(crate) fn icon_size_px(mut self, size: f32) -> Self {
         if let Some(entry) = &mut self.icon {
             entry.2 = Some(size);
         }

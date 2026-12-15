@@ -10,7 +10,7 @@ pub fn touch_controls() -> bool {
     crate::theme_context::touch_controls()
 }
 
-pub fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
+pub(crate) fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
     crate::theme_context::with_touch_controls(touch, render)
 }
 
@@ -27,7 +27,7 @@ pub fn dark() -> bool {
 pub fn viewport_size() -> (f32, f32) {
     crate::theme_context::window_size()
 }
-pub fn appearance_key() -> (bool, Option<crate::palettes::PaletteKey>) {
+pub(crate) fn appearance_key() -> (bool, Option<crate::palettes::PaletteKey>) {
     let dark = dark();
     (
         dark,
@@ -36,7 +36,7 @@ pub fn appearance_key() -> (bool, Option<crate::palettes::PaletteKey>) {
 }
 /// Shared tooltip look aligned with Solid overlays (`--surface-overlay`, `--text-primary`,
 /// 1px `--border-base`, square corners) regardless of host OS appearance.
-pub fn tooltip_look(dark: bool) -> rune::HelpLook {
+pub(crate) fn tooltip_look(dark: bool) -> rune::HelpLook {
     let t = tokens(dark);
     rune::HelpLook::system(dark)
         .on_focus(true)
@@ -137,7 +137,7 @@ pub fn danger_button<S: 'static>(
 ) -> El {
     danger_button_tx(label, disabled, move |s, _| press(s))
 }
-pub fn danger_button_tx<S: 'static>(
+pub(crate) fn danger_button_tx<S: 'static>(
     label: &str,
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
@@ -269,24 +269,6 @@ pub fn confirmation_danger<S: 'static>(
     crate::document_reader::editor::confirmation_danger(dark(), message, cancel, confirm, decide)
 }
 
-/// Centered confirmation modal with extra rows resolved against the active appearance.
-pub fn confirmation_with<S: 'static>(
-    message: &str,
-    extra: Vec<El>,
-    cancel: &str,
-    confirm: &str,
-    decide: impl Fn(&mut S, bool, &mut rune::Tx) + 'static,
-) -> El {
-    crate::document_reader::editor::confirmation_with(
-        dark(),
-        message,
-        extra,
-        cancel,
-        confirm,
-        decide,
-    )
-}
-
 /// Destructive centered confirmation modal with extra rows resolved against the active appearance.
 pub fn confirmation_with_danger<S: 'static>(
     message: &str,
@@ -371,27 +353,6 @@ pub fn editor_menu<S: 'static>(
 pub(crate) fn shell_send_colors(t: &crate::Tokens) -> (rune::Color, rune::Color) {
     (t.color("status-success"), t.color("text-on-success"))
 }
-const SHELL_PROMPT: rune::Icon = rune::Icon {
-    name: "shell-prompt",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 4-5 4"/><path d="M13 16h6"/></g>"#,
-};
-pub fn shell_send_button_tx<S: 'static>(
-    label: &str,
-    aria_label: &str,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let (fill, ink) = shell_send_colors(t);
-    crate::button::Button::primary(label)
-        .icon(&SHELL_PROMPT)
-        .primary_colors(fill, fill, ink)
-        .disabled(disabled)
-        .accessible_label(aria_label)
-        .on_press_tx(press)
-        .build()
-}
 fn caret_pin(key: &'static str, top: f32, height: f32) -> El {
     let top = if top.is_finite() { top.max(0.0) } else { 0.0 };
     let height = if height.is_finite() {
@@ -402,7 +363,7 @@ fn caret_pin(key: &'static str, top: f32, height: f32) -> El {
     rune::el().key(key).absolute(0.0, top).w(0.0).h(height)
 }
 
-pub fn composer_field(
+pub(crate) fn composer_field(
     editor: El,
     bounds: crate::interruption::SessionLayout,
     focused: bool,
@@ -646,7 +607,7 @@ pub fn transcript_rows<S: 'static>(
     transcript_rows_with_mode(count, false, key, build)
 }
 
-pub fn transcript_rows_with_mode<S: 'static>(
+pub(crate) fn transcript_rows_with_mode<S: 'static>(
     count: usize,
     instant: bool,
     key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
@@ -677,7 +638,7 @@ pub fn transcript_rows_with_mode<S: 'static>(
 
 /// Overlay scrollbars surface on viewport hover or scroll. Empty track space
 /// stays available to controls at the edge of the viewport.
-pub fn scroll_bar_style() -> rune_kit::ScrollBarStyle {
+pub(crate) fn scroll_bar_style() -> rune_kit::ScrollBarStyle {
     let t = tokens(dark());
     rune_kit::ScrollBarStyle::scroll_view(&kit(dark()))
         .thumb(t.color("scrollbar-thumb"))
@@ -711,40 +672,6 @@ pub fn thin_scroll_bar(viewport: El) -> El {
 /// 1 px vertical border separating docked panels from the conversation column (BA18).
 pub fn panel_divider() -> El {
     crate::primitives::vertical_divider_with("border-base").a11y_hidden()
-}
-
-pub fn composer<S>(editor: El, scroll_stack: Option<&rune::Cx<S>>) -> El {
-    composer_bounds(editor, 104.0, scroll_stack)
-}
-pub fn compact_composer<S>(editor: El, scroll_stack: Option<&rune::Cx<S>>) -> El {
-    let t = tokens(dark());
-    composer_bounds(
-        editor,
-        t.text(TextRole::Body).line_px() + t.space(Space::Sm).px() * 2.0,
-        scroll_stack,
-    )
-}
-fn composer_bounds<S>(editor: El, minimum: f32, scroll_stack: Option<&rune::Cx<S>>) -> El {
-    const MAX_HEIGHT: f32 = 320.0;
-    let editor = editor.min_h(minimum);
-    if scroll_stack.is_some_and(|cx| {
-        cx.layout_size("composer")
-            .is_none_or(|size| size[1] <= MAX_HEIGHT)
-    }) {
-        return plain_scroll_area(
-            rune::col()
-                .key("scroll")
-                .w_full()
-                .min_h(minimum)
-                .max_h(MAX_HEIGHT)
-                .child(editor),
-        );
-    }
-    // The editor owns the whole painted space, including blank lines above the minimum.
-    rune::auto_grow(editor, 1, usize::MAX)
-        .min_h(minimum)
-        .max_h(MAX_HEIGHT)
-        .hover_scrollbar()
 }
 pub trait Layout {
     /// Apply last, after the viewport key, children and scroll observers.

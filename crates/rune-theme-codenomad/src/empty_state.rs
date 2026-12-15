@@ -39,7 +39,7 @@ pub struct EmptyStateCopy<'a> {
     pub tip_attach_files_prefix: &'a str,
 }
 
-pub fn brand_logo_icon(size: f32) -> El {
+pub(crate) fn brand_logo_icon(size: f32) -> El {
     let glyph = if dark() {
         &LOGO_ON_DARK
     } else {
@@ -48,7 +48,7 @@ pub fn brand_logo_icon(size: f32) -> El {
     icon(glyph, size).a11y_hidden()
 }
 
-pub fn brand_logo(logo_alt: &str, size: f32) -> El {
+pub(crate) fn brand_logo(logo_alt: &str, size: f32) -> El {
     let glyph = if dark() {
         &LOGO_ON_DARK
     } else {
@@ -269,7 +269,7 @@ impl EmptyState {
         self
     }
 
-    pub fn icon(mut self, glyph: &'static Icon, size: f32, color: Color) -> Self {
+    pub(crate) fn icon(mut self, glyph: &'static Icon, size: f32, color: Color) -> Self {
         self.icon = Some((glyph, size, color));
         self
     }
@@ -291,7 +291,7 @@ impl EmptyState {
         self
     }
 
-    pub fn min_height(mut self, min_h: f32) -> Self {
+    pub(crate) fn min_height(mut self, min_h: f32) -> Self {
         self.min_height = Some(min_h);
         self
     }
@@ -301,12 +301,12 @@ impl EmptyState {
         self
     }
 
-    pub fn font(mut self, font: TextStyle) -> Self {
+    pub(crate) fn font(mut self, font: TextStyle) -> Self {
         self.font = Some(font);
         self
     }
 
-    pub fn title_color(mut self, color: Color) -> Self {
+    pub(crate) fn title_color(mut self, color: Color) -> Self {
         self.title_color = Some(color);
         self
     }
