@@ -4,7 +4,7 @@ use axum::Router;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
-use rustls::pki_types::CertificateDer;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, fs, io, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
@@ -40,7 +40,7 @@ pub(super) struct ProxyAliases {
 }
 
 fn leaf(pem: &str) -> Result<CertificateDer<'static>, Failure> {
-    Ok(rustls_pemfile::certs(&mut pem.as_bytes()).next().transpose()?.ok_or("Certificate missing")?)
+    Ok(CertificateDer::pem_slice_iter(pem.as_bytes()).next().transpose()?.ok_or("Certificate missing")?)
 }
 fn fresh(pem: &str, days: i64, names: &[String]) -> bool {
     use x509_parser::prelude::*;
@@ -209,9 +209,10 @@ impl Listener {
             }
         }
         let (key, cert) = material(&settings)?;
-        let certs = rustls_pemfile::certs(&mut cert.as_bytes()).collect::<Result<Vec<_>, _>>()?;
+        let certs = CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<Vec<_>, _>>()?;
         let fingerprint = format!("{:x}", Sha256::digest(certs.first().ok_or("TLS chain empty")?.as_ref()));
-        let private = rustls_pemfile::private_key(&mut key.as_bytes())?.ok_or("TLS private key missing")?;
+        let private =
+            PrivateKeyDer::pem_slice_iter(key.as_bytes()).next().transpose()?.ok_or("TLS private key missing")?;
         let config = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(certs, private)?;
         Ok(Self {
             socket: listener,

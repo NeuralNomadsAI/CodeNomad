@@ -1,5 +1,6 @@
 use super::{Server, client, scratch};
 use futures_util::{SinkExt, StreamExt};
+use rustls_pki_types::{CertificateDer, pem::PemObject};
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use tokio::{process::Command, time::timeout};
@@ -394,7 +395,7 @@ fn device_cookie(response: &reqwest::Response) -> String {
 async fn proxy_connection(remote: &str, profile: &Path) -> hyper::client::conn::http1::SendRequest<axum::body::Body> {
     let mut roots = rustls::RootCertStore::empty();
     let pem = fs::read(profile.join("tls/ca-cert.pem")).unwrap();
-    for cert in rustls_pemfile::certs(&mut pem.as_slice()) {
+    for cert in CertificateDer::pem_slice_iter(pem.as_slice()) {
         roots.add(cert.unwrap()).unwrap();
     }
     let tls =
