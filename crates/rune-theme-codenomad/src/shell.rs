@@ -518,8 +518,9 @@ pub fn header(left: bool, right: bool, touch: bool, actions: impl IntoIterator<I
 /// `.session-header-active-title` (`13px`, weight `500`, `max-width: 32rem`).
 pub fn header_active_title(title: &str) -> El {
     let t = tokens(layout::dark());
-    let font = rune::TextStyle::new(13.0, 500.0).lh(16.0);
+    let font = rune::TextStyle::new(13.0, t.number("font-weight-medium").px()).lh(16.0);
     text(title)
+        .role("heading")
         .font(font)
         .color(t.color("text-secondary"))
         .max_w(512.0)

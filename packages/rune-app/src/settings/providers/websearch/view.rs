@@ -41,10 +41,9 @@ pub(in crate::settings::providers) fn view<S: 'static>(
 
     if expanded {
         if !available {
-            body = body.child(
-                rune_theme_codenomad::feedback::empty_box(t("settings.providers.empty.noInstance"))
-                    .role("status"),
-            );
+            body = body.child(rune_theme_codenomad::feedback::empty_box(t(
+                "settings.providers.empty.noInstance",
+            )));
         } else {
             if state.error {
                 body = body.child(rune_theme_codenomad::feedback::inline_error(t(
@@ -296,12 +295,9 @@ fn configured_list<S: 'static>(
         .collect();
 
     if snapshot.catalog_available && configured.is_empty() {
-        return list.child(
-            rune_theme_codenomad::feedback::empty_box(t(
-                "settings.providers.empty.noConfiguredProviders",
-            ))
-            .role("status"),
-        );
+        return list.child(rune_theme_codenomad::feedback::empty_box(t(
+            "settings.providers.empty.noConfiguredProviders",
+        )));
     }
 
     let disconnect_label = t("settings.providers.actions.disconnect");

@@ -53,7 +53,6 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
             .fill(t.color("surface-canvas"))
             .child(
                 workspace_tree::row(
-                    dark,
                     s.rtl,
                     Row {
                         label: &node.name,

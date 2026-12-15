@@ -15,7 +15,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let Some(ui) = &s.files else {
         return rune::el();
     };
-    let dark = layout::dark();
     let scope = s.input_scope.clone();
     let active_locale = crate::strings::locale();
     let rtl = rune_theme_codenomad::catalogue::direction(active_locale) == "rtl";
@@ -74,7 +73,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                         let click = invoke.clone();
                         let disabled = ui.stopped;
                         theme::eye(
-                            dark,
                             &format!("{} · {}", t("filesPanel.viewer"), path),
                             disabled,
                             active,
@@ -99,7 +97,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                     })
                 };
                 workspace_tree::row(
-                    dark,
                     rtl,
                     workspace_tree::Row {
                         label: &row.entry.name,
@@ -182,7 +179,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         status.push(feedback::status_note(t("instanceInfo.loading")));
     }
     let contents = workspace_tree::workspace_body(
-        workspace_tree::root(dark, name, directory).key("file-tree-root"),
+        workspace_tree::root(name, directory).key("file-tree-root"),
         tree,
         status,
     );

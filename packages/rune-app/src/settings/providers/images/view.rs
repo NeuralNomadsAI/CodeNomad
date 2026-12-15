@@ -67,10 +67,9 @@ pub(in crate::settings::providers) fn view<S: 'static>(
 
     if expanded {
         if !available {
-            body = body.child(
-                rune_theme_codenomad::feedback::empty_box(t("settings.providers.empty.noInstance"))
-                    .role("status"),
-            );
+            body = body.child(rune_theme_codenomad::feedback::empty_box(t(
+                "settings.providers.empty.noInstance",
+            )));
         } else {
             if state.error {
                 let refresh_rc = state_rc.clone();
@@ -93,19 +92,17 @@ pub(in crate::settings::providers) fn view<S: 'static>(
                 );
             }
             if state.unsupported {
-                body = body.child(
-                    rune_theme_codenomad::feedback::empty_box(t("settings.images.unsupported"))
-                        .role("status"),
-                );
+                body = body.child(rune_theme_codenomad::feedback::empty_box(t(
+                    "settings.images.unsupported",
+                )));
             }
             if let Some(snapshot) = &state.snapshot {
                 let blocked = snapshot.blocked_by.is_some();
                 let disabled = state.mutations_disabled() || blocked;
                 if snapshot.generation.is_none() && snapshot.media_storage.is_none() {
-                    body = body.child(
-                        rune_theme_codenomad::feedback::empty_box(t("settings.images.unsupported"))
-                            .role("status"),
-                    );
+                    body = body.child(rune_theme_codenomad::feedback::empty_box(t(
+                        "settings.images.unsupported",
+                    )));
                 }
                 if let Some(blocked_by) = &snapshot.blocked_by {
                     let mut note = text(t("settings.images.blocked"))

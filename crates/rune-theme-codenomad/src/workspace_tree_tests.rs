@@ -12,41 +12,42 @@ struct App {
 }
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.web_focus();
-    rune::col()
-        .w_full()
-        .h_full()
-        .dir(if s.rtl {
-            rune::Direction::Rtl
-        } else {
-            rune::Direction::Ltr
-        })
-        .role("tree")
-        .child(
-            row(
-                cx.system_dark(),
-                s.rtl,
-                Row {
-                    label: "src",
-                    depth: 1,
-                    selected: s.selected,
-                    expanded: s.expanded,
-                    pos_in_set: Some((2, 4)),
-                    icon: &icons::CHEVRON_RIGHT,
-                    busy: s.busy,
-                    actions: Some(
-                        rune::text("Action")
-                            .h(24.0)
-                            .key("action")
-                            .role("button")
-                            .label("Preview")
-                            .focusable(true)
-                            .on_press(|s: &mut App| s.actions += 1),
-                    ),
-                },
+    crate::layout::render(cx, |_| {
+        rune::col()
+            .w_full()
+            .h_full()
+            .dir(if s.rtl {
+                rune::Direction::Rtl
+            } else {
+                rune::Direction::Ltr
+            })
+            .role("tree")
+            .child(
+                row(
+                    s.rtl,
+                    Row {
+                        label: "src",
+                        depth: 1,
+                        selected: s.selected,
+                        expanded: s.expanded,
+                        pos_in_set: Some((2, 4)),
+                        icon: &icons::CHEVRON_RIGHT,
+                        busy: s.busy,
+                        actions: Some(
+                            rune::text("Action")
+                                .h(24.0)
+                                .key("action")
+                                .role("button")
+                                .label("Preview")
+                                .focusable(true)
+                                .on_press(|s: &mut App| s.actions += 1),
+                        ),
+                    },
+                )
+                .key("row")
+                .on_press(|s: &mut App| s.clicks += 1),
             )
-            .key("row")
-            .on_press(|s: &mut App| s.clicks += 1),
-        )
+    })
 }
 
 #[test]
@@ -197,7 +198,6 @@ fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_label
             |(label, rtl, width, actions_w), cx| {
                 crate::layout::render_with_dark(cx, false, |_| {
                     rune::col().w(*width).child(row(
-                        false,
                         *rtl,
                         Row {
                             label,
@@ -289,7 +289,6 @@ fn zero_depth_clamps_accessibility_level_to_one() {
             crate::layout::render_with_dark(cx, false, |_| {
                 rune::col().w_full().role("tree").child(row(
                     false,
-                    false,
                     Row {
                         label: "root-file.rs",
                         depth: 0,
@@ -337,21 +336,22 @@ fn deep_short_name_keeps_the_actions_that_fit_inline() {
     let width = actions::natural_width(&items);
     let mut rt = Runtime::new(
         (actions::State::default(), width),
-        |&(_, width), _| {
-            rune::col().w_full().child(row(
-                false,
-                false,
-                Row {
-                    label: "a.rs",
-                    depth: 14,
-                    selected: false,
-                    expanded: None,
-                    pos_in_set: None,
-                    icon: &icons::FILE_CODE,
-                    busy: false,
-                    actions: Some(rune::el().key("inline").size(width, 24.0)),
-                },
-            ))
+        |&(_, width), cx| {
+            crate::layout::render_with_dark(cx, false, |_| {
+                rune::col().w_full().child(row(
+                    false,
+                    Row {
+                        label: "a.rs",
+                        depth: 14,
+                        selected: false,
+                        expanded: None,
+                        pos_in_set: None,
+                        icon: &icons::FILE_CODE,
+                        busy: false,
+                        actions: Some(rune::el().key("inline").size(width, 24.0)),
+                    },
+                ))
+            })
         },
         (260.0, 80.0),
         Env::new(false, 1.0),
