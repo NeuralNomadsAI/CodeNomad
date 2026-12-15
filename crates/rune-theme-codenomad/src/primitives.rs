@@ -1,6 +1,6 @@
 //! Internal shared UI primitives reused across theme modules.
 use crate::{layout, tokens};
-use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
+use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, icon, row};
 use std::rc::Rc;
 
 pub(crate) type TxAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
