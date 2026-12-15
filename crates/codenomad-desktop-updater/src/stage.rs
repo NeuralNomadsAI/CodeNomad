@@ -374,6 +374,7 @@ enum PreparedInstallPlan {
         extract_dir: PathBuf,
         extracted_app: PathBuf,
         target_app: PathBuf,
+        final_app: PathBuf,
         relaunch: bool,
     },
     #[cfg(target_os = "linux")]
@@ -591,12 +592,24 @@ pub fn prepare_install(
             let _ = fs::remove_dir_all(&extract_dir);
             return Err(error);
         }
+        let final_app = if target_app.file_name().and_then(|n| n.to_str())
+            == Some("CodeNomad Rune.app")
+            && extracted_app.file_name().and_then(|n| n.to_str()) == Some("CodeNomad.app")
+        {
+            target_app
+                .parent()
+                .map(|parent| parent.join("CodeNomad.app"))
+                .unwrap_or_else(|| target_app.clone())
+        } else {
+            target_app.clone()
+        };
         Ok(PreparedInstall {
             stage_directory: staged.stage_directory.clone(),
             plan: PreparedInstallPlan::Macos {
                 extract_dir,
                 extracted_app,
                 target_app,
+                final_app,
                 relaunch: options.relaunch_after_install,
             },
             relaunch_env: options.relaunch_env.clone(),
@@ -653,23 +666,31 @@ pub fn prepare_install(
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn validate_macos_install_bundle(app: &Path) -> Result<(), UpdateError> {
-    for (path, _required_mode) in [
-        ("Contents/Info.plist", 0o400),
-        ("Contents/MacOS/codenomad-rune", 0o500),
-        ("Contents/MacOS/codenomad-rs", 0o500),
-    ] {
-        let valid = fs::symlink_metadata(app.join(path)).is_ok_and(|meta| {
+    let valid_file = |path: &str, _required_mode: u32| {
+        fs::symlink_metadata(app.join(path)).is_ok_and(|meta| {
             #[cfg(unix)]
             if std::os::unix::fs::MetadataExt::mode(&meta) & _required_mode != _required_mode {
                 return false;
             }
             meta.is_file() && meta.len() > 0
-        });
-        if !valid {
+        })
+    };
+    for (path, required_mode) in [
+        ("Contents/Info.plist", 0o400),
+        ("Contents/MacOS/codenomad-rs", 0o500),
+    ] {
+        if !valid_file(path, required_mode) {
             return Err(UpdateError::InvalidInstallOption {
                 reason: format!("missing or invalid macOS bundle file: {path}"),
             });
         }
+    }
+    if !valid_file("Contents/MacOS/codenomad", 0o500)
+        && !valid_file("Contents/MacOS/codenomad-rune", 0o500)
+    {
+        return Err(UpdateError::InvalidInstallOption {
+            reason: "missing or invalid macOS bundle file: Contents/MacOS/codenomad".into(),
+        });
     }
     Ok(())
 }
@@ -709,16 +730,21 @@ pub fn execute_prepared_install(mut prepared: PreparedInstall) -> Result<(), Upd
         let PreparedInstallPlan::Macos {
             extracted_app,
             target_app,
+            final_app,
             relaunch,
             ..
         } = &prepared.plan;
 
-        let swap = super::archive::swap_directory_atomically(extracted_app, target_app);
+        let swap = super::archive::swap_or_rename_directory_atomically(
+            extracted_app,
+            target_app,
+            final_app,
+        );
         let _ = fs::remove_dir_all(&prepared.stage_directory);
-        swap?;
+        let launched_app = swap?;
 
         if *relaunch {
-            let args = build_macos_open_args(target_app, &prepared.relaunch_env);
+            let args = build_macos_open_args(&launched_app, &prepared.relaunch_env);
             Command::new("/usr/bin/open")
                 .args(args)
                 .stdin(Stdio::null())

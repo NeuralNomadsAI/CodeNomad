@@ -176,6 +176,16 @@ impl ReleaseCandidate {
         self.download_url(repository, &android_apk_name(&self.version))
     }
 
+    /// Returns the accepted release APK asset URLs (`CodeNomad-android-arm64-...` and legacy
+    /// `CodeNomad-Rune-android-arm64-...`).
+    pub fn android_apk_urls(&self, repository: &str) -> Result<[Url; 2], UpdateError> {
+        let [primary, legacy] = android_apk_names(&self.version);
+        Ok([
+            self.download_url(repository, &primary)?,
+            self.download_url(repository, &legacy)?,
+        ])
+    }
+
     fn download_url(&self, repository: &str, filename: &str) -> Result<Url, UpdateError> {
         let (owner, repo) = parse_repository(repository)?;
         let mut url = Url::parse("https://github.com").expect("static https base URL");
@@ -198,6 +208,13 @@ impl ReleaseCandidate {
 
 pub(crate) fn android_apk_name(version: &str) -> String {
     format!("CodeNomad-Rune-android-arm64-{version}.apk")
+}
+
+pub(crate) fn android_apk_names(version: &str) -> [String; 2] {
+    [
+        format!("CodeNomad-android-arm64-{version}.apk"),
+        format!("CodeNomad-Rune-android-arm64-{version}.apk"),
+    ]
 }
 
 pub(crate) fn latest_rune_release(

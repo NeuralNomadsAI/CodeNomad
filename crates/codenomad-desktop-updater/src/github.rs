@@ -8,7 +8,7 @@ use url::Url;
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
     manifest::{
-        RUNE_STABLE_TAG_PREFIX, android_apk_name, latest_rune_release, parse_repository,
+        RUNE_STABLE_TAG_PREFIX, android_apk_names, latest_rune_release, parse_repository,
         select_release_candidate, validate_update_url,
     },
     stage::build_http_client,
@@ -218,8 +218,8 @@ pub(crate) async fn fetch_release_candidate_with_policy(
 
 fn has_android_apk(release: &GithubRelease) -> bool {
     release.version().is_some_and(|version| {
-        let name = android_apk_name(version);
-        release.asset_names.contains(&name)
+        let names = android_apk_names(version);
+        names.iter().any(|name| release.asset_names.contains(name))
             && release
                 .asset_names
                 .iter()
