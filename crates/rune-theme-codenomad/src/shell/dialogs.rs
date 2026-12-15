@@ -20,7 +20,7 @@ pub const DELETE_CANCEL: &str = "session-delete-cancel";
 pub const DELETE_CONFIRM: &str = "session-delete-confirm";
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::shell) fn rename_dialog_card<S: 'static>(
+fn rename_dialog_card<S: 'static>(
     title: &str,
     description: &str,
     field_label: &str,
@@ -112,7 +112,7 @@ pub fn rename_dialog<S: 'static>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::shell) fn delete_dialog_card<S: 'static>(
+fn delete_dialog_card<S: 'static>(
     title: &str,
     message: &str,
     detail: Option<&str>,

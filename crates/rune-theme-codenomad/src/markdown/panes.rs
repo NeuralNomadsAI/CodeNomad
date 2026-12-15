@@ -148,8 +148,6 @@ pub fn search_code(
             // shared width observer across differently sized transcript rows.
             .wrap_width(Some(f32::MAX))
             .selectable(true)
-            // Match Rune's default selectable text, including unwrapped lines.
-            .selection_color(rune::Color::WHITE.alpha(0.2))
             .wrap_anywhere(true)
             .by_line(true)
             .spans(spans);
@@ -185,11 +183,13 @@ pub(crate) fn code_body(body: El, wrap: bool) -> El {
 
 pub(crate) fn code_viewport(body: El, wrap: bool, font: rune::TextStyle) -> El {
     use crate::layout::Layout;
+    let kit = crate::kit(dark());
     let body = body
         .font(font)
-        .color(crate::kit(dark()).c.text_base)
+        .color(kit.c.text_base)
         .by_line()
         .selectable(true)
+        .selection_color(kit.selection())
         .literal_direction();
     if wrap {
         rune::col()

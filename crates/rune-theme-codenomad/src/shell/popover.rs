@@ -1,16 +1,16 @@
 //! Shared anchored popover, tooltip, and hover-card surface chrome, placement, dismissal, and
 //! focus-return helpers built on `rune_kit::popover` and `rune_kit::headless`.
 //!
-//! Verified `rune-kit` (`51bc5b5`) gaps bridged by this module:
+//! Remaining `rune-kit` (`50ee34cb1`) gaps bridged by this module (tracked upstream in
+//! `anomalyco/rune#7907` and `#7919`):
 //! - `rune_kit::Popover::non_blocking_dismiss(true)` closes on any press outside the surface,
 //!   including the toggle trigger itself, so click-to-toggle triggers close on pointer-down and
 //!   immediately re-open on pointer-up; [`non_blocking_surface`] checks `tx.element_at_in` against
 //!   the anchor so trigger clicks toggle cleanly.
-//! - `rune_kit::Popover` hardcodes `{key}-content`, `Kit::elevation.md`, half-alpha
-//!   `border-base`, and `Kit::popover_escape` without per-instance focusable/key hooks or a
-//!   distinct focus-return target.
-//! - `rune_kit::headless::{Popover, Tooltip, HoverCard}` and `rune_kit::{Tooltip, HoverCard}`
-//!   have no split `build_overlay`/`anchor_key` mode for externally mounted anchors, and
+//! - `rune_kit::Popover` hardcodes `{key}-content`, `Kit::elevation.md`, and `Kit::popover_escape`
+//!   without per-instance focusable/key hooks or a distinct focus-return target.
+//! - `rune_kit::headless::Popover` and `rune_kit::Tooltip` still lack a split
+//!   `build_overlay`/`anchor_key` mode for externally mounted anchors, and
 //!   `TooltipStyle::from_kit(..., Compact)` hardcodes `radius: 4.0` and `layer_01` fill.
 
 use crate::{kit, layout, tokens};
