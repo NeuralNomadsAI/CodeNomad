@@ -173,18 +173,19 @@ impl Checkbox {
             } else {
                 CHECKBOX_CELL_SIZE
             };
-            let mut kit_cb = rune_kit::Checkbox::new(self.checked)
+            let mut cell = rune_kit::Checkbox::new(self.checked)
                 .indeterminate(self.indeterminate)
                 .label(self.label)
-                .hide_label();
-            if let Some(desc) = self.description {
-                kit_cb = kit_cb.description(desc);
-            }
-            let mut cell = kit_cb
+                .hide_label()
                 .build(&k)
                 .size(side, side)
                 .center()
                 .motion(Spring::NONE);
+            // Keep `aria-description` off `rune_kit::Checkbox::description`, which renders
+            // a visible description column even when `.hide_label()` is set.
+            if let Some(desc) = self.description {
+                cell = cell.description(desc);
+            }
             if self.inset_ring {
                 cell = k.focus_ring(cell, 1.0, -1.0);
             }

@@ -292,6 +292,7 @@ impl RadioGroup {
 
     /// Toggle roving focus (`focus_group()`). Set `false` for explicit-commit radio grids or
     /// radio lists whose rows contain sibling action buttons (e.g. Delete/Remove).
+    /// When `false`, attach per-item `on_select` handlers rather than group-level `on_select`.
     pub fn roving(mut self, enabled: bool) -> Self {
         self.roving = enabled;
         self
