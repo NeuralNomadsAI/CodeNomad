@@ -1,24 +1,9 @@
 //! In-window dropdown menus for the desktop titlebar (`role="menubar"` / `role="menu"`).
 //!
-//! Rune Kit's non-modal [`rune_kit::Menu`] keeps adjacent triggers hoverable and consumes outside
-//! presses; triggers use `rune_kit::headless::{Listbox::as_menubar, MenuItem, anchor_trigger}` and
-//! submenus share [`super::popover`] plus `rune_kit::headless::escape_dismiss_tx`.
-//!
-//! Verified `rune-kit` (`51bc5b5`) gaps preventing full styled `rune_kit::Menubar` / `MenuItem`
-//! drop-in:
-//! - `overlays/menu/menubar.rs:542-575`: `Menubar::compact_trigger` opens the first top-level menu
-//!   directly instead of CodeNomad's narrow-viewport top-level menu picker (`OpenMenu::Compact`).
-//! - `overlays/menu/menubar.rs:534-540, 608-616` and `overlays/menu/menubar/input.rs:118, 197`:
-//!   `Menubar` has no `skip_tab` (`tab_index(-1)`) mode for triggers when floating drawers cover
-//!   the shell, and `press_on_down()` conflicts with `titlebar.rs` snapshotting focused editor
-//!   state before focus moves into the menu.
-//! - `overlays/menu/menubar.rs:678-680, 709`: `Menubar` keys each open menu `{menu_key}-menu`
-//!   instead of the single stable `"titlebar-menu-popover"` surface key expected by shell callers.
-//! - `overlays/menu/mod.rs:602`: `MenuEntry::Separator` renders a bare `el().h(1.0)` without
-//!   `role="separator"` (unlike `rune_kit::Divider` / `primitives::horizontal_divider`).
-//! - `overlays/menu/item.rs:516-533`: `MenuItem::shortcut` renders plain `text` instead of
-//!   `rune_kit::Keybind` (`role="group"`), and leading check slots disappear when no item in the
-//!   current menu is checkable (breaking cross-menu label alignment across File/Edit/View).
+//! Triggers use `rune_kit::headless::{Listbox::as_menubar, MenuItem, anchor_trigger}` with
+//! `skip_tab` (`tab_index(-1)`) support when floating drawers cover the shell, stable
+//! `"titlebar-menu-popover"` surface keying, `Keybind` shortcut display, and cross-menu check-slot
+//! alignment; submenus share [`super::popover`] plus `rune_kit::headless::escape_dismiss_tx`.
 use super::popover::{
     PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
 };

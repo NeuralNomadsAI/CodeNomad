@@ -2,21 +2,9 @@
 //! `rune_kit::headless::{Dismiss, Listbox, ListboxItem}`, `rune_kit::popover`, and
 //! [`crate::shell::popover`].
 //!
-//! Remaining `rune-kit` (`50ee34cb1`) gaps preventing full styled `PopupList` / `PopupItem` drop-in
-//! (tracked upstream in `anomalyco/rune#7907` and `#7908`):
-//! - `PopupList` still lacks interleaved non-option section headings, dividers, error/retry blocks,
-//!   and sibling trailing actions outside `role="option"`.
-//! - `PopupList::build` provides no header, embedded search field, or footer slots, hardcodes
-//!   `raised_with` (`surface_raised`, `elevation.md`) and `Transition::scale_anchor(0.96, ...)`,
-//!   and omits per-surface `on_key_preview` / `on_focus_within_change` / `focus_return` hooks.
-//! - Non-blocking outside-press dismissal closes on clicks over the toggle anchor itself, and
-//!   hardcoded keys (`{key}-option-{id}`, `"viewport"`, `"empty"`) plus nested `trailing` slots
-//!   block sibling interactive buttons such as favorite stars and worktree row actions.
-//! - `rune-headless/src/listbox.rs` (`anomalyco/rune#7910`): `Listbox::build` keys items as
-//!   `{key}-item-{id}`, makes every item focusable, and moves keyboard focus onto items on arrows
-//!   (incompatible with external composer/search inputs), and `ListboxItem` has no standalone
-//!   non-positioned option builder (`build_virtual_option` / `build_virtual_option_selected`
-//!   always emit `position_in_set`).
+//! Callers compose custom headers, embedded search bars, error/retry blocks, and sibling trailing
+//! controls around these shared listbox/option primitives while keeping focus in an external
+//! composer or search input.
 
 use crate::{
     Length, Space, TextRole,
@@ -176,11 +164,9 @@ pub(crate) fn picker_badge(label: &str, dark: bool) -> El {
         .a11y_hidden()
 }
 
-/// Applies `role="option"` ARIA metadata onto `visual`.
-///
-/// When `position` is `Some((index, count))`, delegates directly to
-/// `rune_kit::headless::ListboxItem::build_virtual_option` so `aria-posinset` / `aria-setsize`
-/// stay in sync with the surrounding listbox.
+/// Applies `role="option"` ARIA metadata onto `visual` via
+/// `rune_kit::headless::ListboxItem::build_option` (passing `position` for optional
+/// `aria-posinset` / `aria-setsize` metadata).
 pub(crate) fn option_a11y(
     visual: El,
     label: impl Into<String>,
@@ -190,31 +176,16 @@ pub(crate) fn option_a11y(
     disabled: bool,
     position: Option<(usize, usize)>,
 ) -> El {
-    let label = label.into();
-    if let Some((index, count)) = position {
-        let mut item = ListboxItem::new("", label)
-            .disabled(disabled)
-            .visual(visual);
-        if let Some(desc) = description {
-            item = item.description(desc);
-        }
-        if let Some(tip) = help {
-            item = item.help(tip);
-        }
-        return item.build_virtual_option(index, count, selected);
-    }
-    let mut el = visual
-        .role("option")
-        .label(label)
+    let mut item = ListboxItem::new("", label)
         .disabled(disabled)
-        .focus_selected(selected);
-    if let Some(desc) = description.filter(|s| !s.trim().is_empty()) {
-        el = el.description(desc);
+        .visual(visual);
+    if let Some(desc) = description {
+        item = item.description(desc);
     }
-    if let Some(tip) = help.filter(|s| !s.trim().is_empty()) {
-        el = el.help(tip);
+    if let Some(tip) = help {
+        item = item.help(tip);
     }
-    el
+    item.build_option(position, selected)
 }
 
 /// Applies `role="option"` ARIA metadata with optional inline badge suffix (`"{name}, {badge}"`).
