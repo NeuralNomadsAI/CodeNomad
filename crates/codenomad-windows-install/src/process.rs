@@ -52,16 +52,8 @@ impl Running {
     }
 }
 
-/// Every other process whose program lives under `root`, each held open.
-fn under(root: &Path) -> Vec<Running> {
-    // As the disk names it, like the program paths Windows reports: a short name or a junction
-    // in `root` would match no running copy.
-    let prefix = format!(
-        "{}\\",
-        crate::root::real_plain(root)
-            .trim_end_matches('\\')
-            .to_lowercase()
-    );
+/// Every other process whose executable path matches `predicate`, each held open.
+fn matching(predicate: impl Fn(&str) -> bool) -> Vec<Running> {
     // SAFETY: GetCurrentProcessId has no preconditions.
     let me = unsafe { GetCurrentProcessId() };
     let mut found = Vec::new();
@@ -79,7 +71,7 @@ fn under(root: &Path) -> Vec<Running> {
         while more {
             let pid = entry.th32ProcessID;
             if pid != me
-                && let Some(running) = open(pid, &prefix)
+                && let Some(running) = open(pid, &predicate)
             {
                 found.push(running);
             }
@@ -90,9 +82,22 @@ fn under(root: &Path) -> Vec<Running> {
     found
 }
 
-/// Opens `pid` to read its program and, only when that program lives under `prefix`, again to
-/// wait for it and end it: no other process is ever opened with the right to end it.
-fn open(pid: u32, prefix: &str) -> Option<Running> {
+/// Every other process whose program lives under `root`, each held open.
+fn under(root: &Path) -> Vec<Running> {
+    // As the disk names it, like the program paths Windows reports: a short name or a junction
+    // in `root` would match no running copy.
+    let prefix = format!(
+        "{}\\",
+        crate::root::real_plain(root)
+            .trim_end_matches('\\')
+            .to_lowercase()
+    );
+    matching(|program| program.starts_with(&prefix))
+}
+
+/// Opens `pid` to read its program and, only when `predicate` matches, again to wait for it and
+/// end it: no other process is ever opened with the right to end it.
+fn open(pid: u32, predicate: &impl Fn(&str) -> bool) -> Option<Running> {
     // SAFETY: opens handles that `Running` closes.
     let query = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut running = Running {
@@ -101,9 +106,7 @@ fn open(pid: u32, prefix: &str) -> Option<Running> {
         control: None,
     };
     if !image(query).is_some_and(|program| {
-        crate::root::real_plain(Path::new(&program))
-            .to_lowercase()
-            .starts_with(prefix)
+        predicate(&crate::root::real_plain(Path::new(&program)).to_lowercase())
     }) {
         return None;
     }
@@ -144,7 +147,18 @@ pub fn running_under(root: &Path) -> Vec<u32> {
 /// Asks every copy running from `root` to close, as its close button would (so it saves its
 /// windows), and ends those still running after `grace`. True once none runs.
 pub fn close_running(root: &Path, grace: Duration) -> bool {
-    let running = under(root);
+    close_matching(|| under(root), grace)
+}
+
+/// Asks every process running the exact executable `exe` to close, leaving sibling processes in
+/// the same folder (such as `opencode-bun`) untouched.
+pub fn close_executable(exe: &Path, grace: Duration) -> bool {
+    let target = crate::root::real_plain(exe).to_lowercase();
+    close_matching(|| matching(|program| program == target), grace)
+}
+
+fn close_matching(find: impl Fn() -> Vec<Running>, grace: Duration) -> bool {
+    let running = find();
     if running.is_empty() {
         return true;
     }
@@ -164,7 +178,7 @@ pub fn close_running(root: &Path, grace: Duration) -> bool {
         }
     }
     drop(running);
-    under(root).is_empty()
+    find().is_empty()
 }
 
 /// The visible top-level windows of `pids` that no other window owns.

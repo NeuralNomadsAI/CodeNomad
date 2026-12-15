@@ -526,4 +526,13 @@ fn release_product_uses_codenomad_name_and_accepts_legacy_rune_exe() {
         Some(PathBuf::from(r"C:\Apps\CodeNomad\uninstall.exe"))
     );
     assert_eq!(registry::parse_uninstall_exe(""), None);
+
+    assert!(is_legacy_tauri_target(
+        Path::new(r"C:\Users\Test\AppData\Local\CodeNomad\codenomad-tauri.exe"),
+        None
+    ));
+    assert!(!is_legacy_tauri_target(
+        Path::new(r"C:\Apps\Other\other.exe"),
+        None
+    ));
 }

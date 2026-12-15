@@ -116,10 +116,10 @@ pub fn legacy_tauri_install() -> Option<LegacyTauriInstall> {
     if root.as_os_str().is_empty() || crate::root::check_folder(&root).is_err() {
         return None;
     }
-    let exe = root.join(EXE);
-    if !exe.is_file() {
-        return None;
-    }
+    let exe = [crate::LEGACY_TAURI_EXE, crate::EXE]
+        .into_iter()
+        .map(|name| root.join(name))
+        .find(|path| path.is_file())?;
     let uninstall_exe = key
         .get_string("UninstallString")
         .ok()
@@ -134,6 +134,15 @@ pub fn legacy_tauri_install() -> Option<LegacyTauriInstall> {
         exe,
         uninstall_exe,
     })
+}
+
+pub(crate) fn remove_legacy_tauri_entry() -> Option<String> {
+    let key = format!(r"{UNINSTALL}\CodeNomad");
+    CURRENT_USER.open(&key).ok()?;
+    CURRENT_USER
+        .remove_tree(&key)
+        .ok()
+        .map(|()| format!("removed HKCU\\{key}"))
 }
 
 pub(crate) fn parse_uninstall_exe(raw: &str) -> Option<PathBuf> {
