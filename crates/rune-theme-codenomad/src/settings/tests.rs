@@ -549,3 +549,205 @@ fn stats_model_table_emits_table_columnheader_rowheader_and_cell_roles() {
     );
     assert_eq!(roles.iter().filter(|(r, _)| r == "row").count(), 2);
 }
+
+fn has_state(node: &Value, state: &str) -> bool {
+    node["states"]
+        .as_array()
+        .is_some_and(|states| states.iter().any(|s| s == state))
+}
+
+#[test]
+fn palette_swatches_expose_pressed_state_and_activate_on_enter_and_space() {
+    #[derive(Default)]
+    struct SwatchState {
+        selected: usize,
+        picks: Vec<usize>,
+    }
+
+    fn view(s: &SwatchState, cx: &mut Cx<SwatchState>) -> El {
+        layout::render(cx, |_| {
+            let items = [
+                palette::SwatchItem {
+                    key: "accentPrimary",
+                    hex: "#4D7AFE",
+                    label: "Accent",
+                    accessible_label: "Classic · Accent · #4D7AFE".into(),
+                    selected: s.selected == 0,
+                    disabled: false,
+                },
+                palette::SwatchItem {
+                    key: "surfaceBase",
+                    hex: "#111319",
+                    label: "Base",
+                    accessible_label: "Classic · Base · #111319".into(),
+                    selected: s.selected == 1,
+                    disabled: false,
+                },
+                palette::SwatchItem {
+                    key: "locked",
+                    hex: "#222222",
+                    label: "Locked",
+                    accessible_label: "Classic · Locked · #222222".into(),
+                    selected: false,
+                    disabled: true,
+                },
+            ];
+            palette::swatch_strip(&items, false, false, |st: &mut SwatchState, idx| {
+                st.selected = idx;
+                st.picks.push(idx);
+            })
+        })
+    }
+
+    let mut rt = rune::Runtime::new(
+        SwatchState::default(),
+        view,
+        (320.0, 80.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let accent = node(&tree, "palette-swatch-accentPrimary").expect("accent swatch");
+    let base = node(&tree, "palette-swatch-surfaceBase").expect("base swatch");
+    let locked = node(&tree, "palette-swatch-locked").expect("locked swatch");
+    assert_eq!(accent["role"], "button");
+    assert!(has_state(accent, "checked"), "{accent}");
+    assert!(has_state(base, "unchecked"), "{base}");
+    assert!(has_state(locked, "disabled"), "{locked}");
+
+    // Enter activates the focused swatch button.
+    rt.update(|_, tx| tx.focus("palette-swatch-surfaceBase", true));
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert_eq!(rt.state.picks, [1]);
+    let tree = rt.accessibility_json();
+    assert!(has_state(
+        node(&tree, "palette-swatch-surfaceBase").unwrap(),
+        "checked"
+    ));
+
+    // Space also activates the focused swatch button (WAI-ARIA button contract).
+    rt.update(|_, tx| tx.focus("palette-swatch-accentPrimary", true));
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(" ".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert_eq!(rt.state.picks, [1, 0]);
+}
+
+#[test]
+fn palette_color_editor_marks_invalid_hex_exposes_sliders_and_closes_on_escape() {
+    struct EditorState {
+        hex_input: rune::TextEdit,
+        rgb: [u8; 3],
+        closed: bool,
+    }
+
+    fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
+        layout::render(cx, |_| {
+            palette::color_editor(
+                "Accent",
+                "#4D7AFE",
+                s.rgb,
+                &s.hex_input,
+                "Close",
+                |st: &mut EditorState| &mut st.hex_input,
+                |_: &mut EditorState| {},
+                |st: &mut EditorState, idx, val| st.rgb[idx] = val,
+                |st: &mut EditorState| st.closed = true,
+            )
+        })
+    }
+
+    let mut rt = rune::Runtime::new(
+        EditorState {
+            hex_input: rune::TextEdit::new("#4D7AFE"),
+            rgb: [77, 122, 254],
+            closed: false,
+        },
+        view,
+        (420.0, 360.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let hex_in = node(node(&tree, "palette-color-hex").unwrap(), "input").unwrap();
+    assert!(!has_state(hex_in, "invalid"), "{hex_in}");
+
+    let r_slider = node(&tree, "palette-channel-R").expect("R slider");
+    let g_slider = node(&tree, "palette-channel-G").expect("G slider");
+    let b_slider = node(&tree, "palette-channel-B").expect("B slider");
+    assert_eq!(r_slider["role"], "slider");
+    assert_eq!(r_slider["name"], "Accent R");
+    assert_eq!(r_slider["value"], "77");
+    assert_eq!(g_slider["value"], "122");
+    assert_eq!(b_slider["value"], "254");
+
+    // Partial or malformed hex marks the input invalid while preserving the typed draft.
+    rt.update(|s, _| s.hex_input = rune::TextEdit::new("#ZZZ"));
+    rt.frame(0.02);
+    let tree = rt.accessibility_json();
+    let hex_in = node(node(&tree, "palette-color-hex").unwrap(), "input").unwrap();
+    assert!(has_state(hex_in, "invalid"), "{hex_in}");
+    assert_eq!(rt.state.hex_input.text, "#ZZZ");
+
+    // Escape closes the modal cleanly.
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(rt.state.closed);
+}
+
+#[test]
+fn settings_number_text_field_exposes_invalid_and_preserves_partial_input() {
+    struct PortState {
+        port: rune::TextEdit,
+    }
+
+    fn view(s: &PortState, cx: &mut Cx<PortState>) -> El {
+        let trimmed = s.port.text.trim();
+        let invalid =
+            !trimmed.is_empty() && trimmed.parse::<u16>().ok().filter(|p| *p > 0).is_none();
+        layout::render(cx, |_| {
+            number_text_field(
+                &s.port,
+                "port-field",
+                "Port",
+                "3000",
+                true,
+                invalid,
+                false,
+                |st: &mut PortState| &mut st.port,
+            )
+        })
+    }
+
+    let mut rt = rune::Runtime::new(
+        PortState {
+            port: rune::TextEdit::new("3000"),
+        },
+        view,
+        (320.0, 80.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let input = node(node(&tree, "port-field").unwrap(), "input").unwrap();
+    assert_eq!(input["name"], "Port");
+    assert!(!has_state(input, "invalid"));
+
+    rt.update(|s, _| s.port = rune::TextEdit::new("0"));
+    rt.frame(0.02);
+    let tree = rt.accessibility_json();
+    let input = node(node(&tree, "port-field").unwrap(), "input").unwrap();
+    assert!(has_state(input, "invalid"));
+    assert_eq!(rt.state.port.text, "0");
+}

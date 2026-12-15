@@ -180,9 +180,26 @@ fn row_view<S: 'static>(
     let disabled = locked || !row.active;
     let editing = recording == Some(edit_key.as_str()) && !disabled;
     let prefs = shared.clone();
+    // Pinned `rune-kit` (`51bc5b5`) `ShortcutRecorder` / `rune_headless::ShortcutRecorder` cannot
+    // replace this editor: it captures only `PhysicalInput` -> OS global `Shortcut`
+    // (`rune-headless/src/shortcut.rs:199-249, 588`) without logical `KeyEvent` / `tx.key_base()`
+    // layout mapping or Web/composer-scope reserved checks (`reserved.rs`), clears on `Backspace`
+    // (`shortcut.rs:236-238`), captures `Tab` instead of moving focus (`shortcut.rs:231-246`), and
+    // hardcodes English placeholders/errors (`shortcut_recorder.rs:103-132`). Mirror its WAI-ARIA
+    // name/value/pressed/invalid semantics (`shortcut.rs:405-431`) and immediate focus-loss cancel
+    // (`shortcut.rs:201-206`) on the existing capture button instead.
+    let action_label = t("hotkeys.captureFor").replace("{action}", &row.label);
+    let a11y_value = if editing {
+        t("hotkeys.capture")
+    } else if row.binding.is_empty() {
+        t("hotkeys.empty")
+    } else {
+        row.binding.as_str()
+    };
     let press_key = edit_key.clone();
+    let focus_key = edit_key.clone();
     let key_target = edit_key.clone();
-    let edit = layout::button_tx(
+    let mut edit = layout::button_tx(
         t(if editing {
             "hotkeys.capture"
         } else {
@@ -201,6 +218,19 @@ fn row_view<S: 'static>(
         },
     )
     .key(edit_key)
+    .label(action_label)
+    .a11y_value(a11y_value)
+    .checked(editing)
+    .invalid(editing && refused)
+    .on_focus_change(move |s: &mut S, focused, _| {
+        if !focused
+            && let Some((recording, capture)) = access(s)
+            && capture.target.as_deref() == Some(focus_key.as_str())
+        {
+            *recording = false;
+            capture.refused = false;
+        }
+    })
     .on_key(move |s: &mut S, event, tx| {
         let Some((recording, capture)) = access(s) else {
             return false;
@@ -239,6 +269,9 @@ fn row_view<S: 'static>(
         }
         true
     });
+    if editing && refused {
+        edit = edit.description(t("hotkeys.reserved"));
+    }
     let mutate = |value: Value| {
         let prefs = shared.clone();
         move |s: &mut S| {
@@ -374,4 +407,138 @@ fn hotkey_filter_escape_clears_query() {
         rt.state.filter.text.is_empty(),
         "Escape inside non-empty hotkey-filter must clear the query"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn shortcut_capture_exposes_a11y_handles_reserved_escape_tab_and_focus_loss() {
+    fn find<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+        if tree["key"] == key {
+            return Some(tree);
+        }
+        tree["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find(child, key))
+    }
+
+    fn has_state(node: &Value, state: &str) -> bool {
+        node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == state))
+    }
+
+    struct Harness {
+        shared: Rc<RefCell<Preferences>>,
+        filter: TextEdit,
+        recording: bool,
+        capture: Capture,
+    }
+    let shared = Rc::new(RefCell::new(Preferences::default()));
+    {
+        let mut prefs = shared.borrow_mut();
+        prefs.fixture();
+        prefs.fixture_locale("en");
+        prefs.fixture_shortcuts(serde_json::json!({}));
+        prefs.backend =
+            Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    }
+    let mut rt = rune::Runtime::new(
+        Harness {
+            shared,
+            filter: TextEdit::new("Save file"),
+            recording: false,
+            capture: Capture::default(),
+        },
+        |s, cx| {
+            rune_theme_codenomad::settings::render(cx, true, None, |_| {
+                crate::strings::with_locale("en", || {
+                    view(
+                        &s.shared,
+                        &s.filter,
+                        |s: &mut Harness| &mut s.filter,
+                        s.recording,
+                        &s.capture,
+                        |s: &mut Harness| Some((&mut s.recording, &mut s.capture)),
+                    )
+                })
+            })
+        },
+        (720.0, 640.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+
+    let tree = rt.accessibility_json();
+    let edit_btn = find(&tree, "settings-file-save-edit").expect("save edit button");
+    assert_eq!(edit_btn["role"], "button");
+    assert_eq!(edit_btn["name"], "Shortcut for Save file");
+    assert!(has_state(edit_btn, "unchecked"), "{edit_btn}");
+    assert!(!has_state(edit_btn, "invalid"), "{edit_btn}");
+    let initial_value = edit_btn["value"].as_str().unwrap_or_default().to_owned();
+    assert!(!initial_value.is_empty());
+
+    let click_save_edit = |rt: &mut rune::Runtime<Harness>| {
+        let (x, y) = rt
+            .find("settings-file-save-edit")
+            .expect("save edit coords");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    };
+
+    // Entering capture toggles pressed state and announces recording value.
+    click_save_edit(&mut rt);
+    assert!(rt.state.recording);
+    let tree = rt.accessibility_json();
+    let edit_btn = find(&tree, "settings-file-save-edit").unwrap();
+    assert!(has_state(edit_btn, "checked"), "{edit_btn}");
+    assert_eq!(edit_btn["value"], "Press a key combination");
+
+    // Reserved shortcut (F6) keeps recording active, marks invalid, and renders an alert.
+    rt.key(rune::KeyEvent {
+        key: Key::Function(6),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(rt.state.recording);
+    assert!(rt.state.capture.refused);
+    assert!(!rt.state.shared.borrow().shortcuts_pending());
+    let tree = rt.accessibility_json();
+    let edit_btn = find(&tree, "settings-file-save-edit").unwrap();
+    assert!(has_state(edit_btn, "invalid"), "{edit_btn}");
+    assert!(edit_btn["description"].as_str().is_some());
+    assert!(tree.to_string().contains("\"role\":\"alert\""), "{tree}");
+
+    // Escape cancels capture, clears refusal, and preserves the existing shortcut.
+    rt.key(rune::KeyEvent {
+        key: Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.recording);
+    assert!(!rt.state.capture.refused);
+    assert!(!rt.state.shared.borrow().shortcuts_pending());
+    let tree = rt.accessibility_json();
+    let edit_btn = find(&tree, "settings-file-save-edit").unwrap();
+    assert_eq!(edit_btn["value"].as_str(), Some(initial_value.as_str()));
+
+    // Tab exits capture and allows focus to leave without trapping.
+    click_save_edit(&mut rt);
+    assert!(rt.state.recording);
+    rt.key(rune::KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.recording);
+    assert!(!rt.state.capture.refused);
+
+    // Moving focus away cancels capture immediately via on_focus_change (without polling).
+    click_save_edit(&mut rt);
+    assert!(rt.state.recording);
+    rt.update(|_, tx| tx.focus("hotkey-filter", true));
+    rt.frame(0.02);
+    assert!(!rt.state.recording);
+    assert!(!rt.state.capture.refused);
 }

@@ -96,6 +96,36 @@ pub fn text_field<S: 'static>(
         .key(key)
 }
 
+/// Literal numeric settings input (`InputMode::Numeric` for integers, `InputMode::Decimal` for
+/// decimals, `Autofill::Off`, LTR direction, and live `aria-invalid`) backed by
+/// `rune_kit::TextInput` + `field_kit`.
+#[allow(clippy::too_many_arguments)]
+pub fn number_text_field<S: 'static>(
+    edit: &rune::edit::TextEdit,
+    key: &str,
+    label: &str,
+    placeholder: &str,
+    integer: bool,
+    invalid: bool,
+    disabled: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::edit::TextEdit + 'static,
+) -> El {
+    layout::literal_field(edit)
+        .label(label)
+        .placeholder(placeholder)
+        .input_mode(if integer {
+            rune::InputMode::Numeric
+        } else {
+            rune::InputMode::Decimal
+        })
+        .autofill(rune::Autofill::Off)
+        .invalid(invalid)
+        .disabled(disabled)
+        .on_edit(on_edit)
+        .build(&crate::field_kit(layout::dark()))
+        .key(key)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn tracked_text_field<S: 'static>(
     edit: &rune::edit::TextEdit,

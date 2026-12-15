@@ -20,6 +20,13 @@ pub fn build_textarea(area: rune_kit::TextArea) -> El {
     area.build(&crate::field_kit(layout::dark()))
 }
 
+#[derive(Clone, Copy, Default)]
+struct InputSemantics {
+    input_mode: Option<rune::InputMode>,
+    autofill: Option<rune::Autofill>,
+    ltr: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn form_textarea<S: 'static>(
     key: &str,
@@ -53,6 +60,7 @@ pub fn form_textarea<S: 'static>(
         disabled,
         invalid,
         false,
+        InputSemantics::default(),
         MAX_FORM_EDITOR_UTF16,
         on_edit,
     )
@@ -96,6 +104,82 @@ pub fn form_text_input<S: 'static>(
     invalid: bool,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
+    form_single_line_input(
+        key,
+        edit,
+        label,
+        placeholder,
+        description,
+        InputSemantics::default(),
+        disabled,
+        required,
+        invalid,
+        on_edit,
+    )
+}
+
+/// Compact single-line numeric form input (`integer` -> `InputMode::Numeric`, decimal ->
+/// `InputMode::Decimal`, `Autofill::Off`, LTR direction) backed by `rune_kit::TextInput` (when
+/// optional) or the required-editor fallback.
+///
+/// Pinned `rune-kit` (`51bc5b5`) `NumberField` cannot replace this field yet:
+/// - `rune-headless/src/number_field/wiring.rs:122-144` does not propagate `aria-required`;
+/// - `rune-headless/src/number_field/wiring.rs:351-417` omits `Escape` draft cancellation in `f64`
+///   mode (only `bind_codec_input` cancels on `Escape`);
+/// - `rune-headless/src/number_field/spec.rs:217-253` clamps out-of-bounds values, rounds
+///   non-integers, and reverts invalid text on blur/Enter instead of preserving user input for
+///   form-level validation errors (`NotNumber`, `NotInteger`, `BelowMin`, `AboveMax`);
+/// - `rune-kit-core/src/controls/number_field/mod.rs:332-361` does not expose `input_budget`,
+///   `input_mode`, `autofill`, or `dir`.
+#[allow(clippy::too_many_arguments)]
+pub fn form_number_input<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    description: Option<&str>,
+    integer: bool,
+    disabled: bool,
+    required: bool,
+    invalid: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
+    let semantics = InputSemantics {
+        input_mode: Some(if integer {
+            rune::InputMode::Numeric
+        } else {
+            rune::InputMode::Decimal
+        }),
+        autofill: Some(rune::Autofill::Off),
+        ltr: true,
+    };
+    form_single_line_input(
+        key,
+        edit,
+        label,
+        placeholder,
+        description,
+        semantics,
+        disabled,
+        required,
+        invalid,
+        on_edit,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn form_single_line_input<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    description: Option<&str>,
+    semantics: InputSemantics,
+    disabled: bool,
+    required: bool,
+    invalid: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
     if !required {
         return kit_text_input(
             key,
@@ -103,6 +187,7 @@ pub fn form_text_input<S: 'static>(
             label,
             Some(placeholder),
             description,
+            semantics,
             disabled,
             invalid,
             MAX_FORM_EDITOR_UTF16,
@@ -118,6 +203,7 @@ pub fn form_text_input<S: 'static>(
         disabled,
         invalid,
         true,
+        semantics,
         MAX_FORM_EDITOR_UTF16,
         on_edit,
     )
@@ -196,6 +282,7 @@ fn kit_text_input<S: 'static>(
     label: &str,
     placeholder: Option<&str>,
     description: Option<&str>,
+    semantics: InputSemantics,
     disabled: bool,
     invalid: bool,
     max_utf16: usize,
@@ -215,6 +302,15 @@ fn kit_text_input<S: 'static>(
         .disabled(disabled)
         .invalid(invalid)
         .selection_style(form_selection_style(dark));
+    if semantics.ltr {
+        input = input.dir(rune::Direction::Ltr);
+    }
+    if let Some(mode) = semantics.input_mode {
+        input = input.input_mode(mode);
+    }
+    if let Some(fill) = semantics.autofill {
+        input = input.autofill(fill);
+    }
     if let Some(hint) = placeholder.filter(|h| !h.trim().is_empty()) {
         input = input.placeholder(hint);
     }
@@ -258,6 +354,7 @@ fn required_text_field_fallback<S: 'static>(
     disabled: bool,
     invalid: bool,
     compact: bool,
+    semantics: InputSemantics,
     max_utf16: usize,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
@@ -297,6 +394,15 @@ fn required_text_field_fallback<S: 'static>(
     if compact {
         input = input.single_line();
     }
+    if semantics.ltr {
+        input = input.dir(rune::Direction::Ltr);
+    }
+    if let Some(mode) = semantics.input_mode {
+        input = input.input_mode(mode);
+    }
+    if let Some(fill) = semantics.autofill {
+        input = input.autofill(fill);
+    }
     if let Some(hint) = placeholder.filter(|h| !h.trim().is_empty()) {
         input = input.placeholder(hint, t.color("text-muted"));
     }
@@ -329,7 +435,18 @@ fn required_text_field_fallback<S: 'static>(
         }
     }
     let fm = crate::kit::field_metrics(dark);
-    let viewport = rune::auto_grow(input, 1, 1);
+    let content = if compact {
+        // Match `rune_kit::TextInput`'s `{key}/value/input` path so toggling `required` on a field
+        // (e.g. a multiselect custom entry when options arrive) preserves inner editor focus.
+        rune::row()
+            .key("value")
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .child(input.grow(1.0).shrink().min_w(0.0))
+    } else {
+        rune::auto_grow(input, 1, 1)
+    };
     let mut box_el = col()
         .key(key.to_string())
         .w_full()
@@ -337,7 +454,7 @@ fn required_text_field_fallback<S: 'static>(
         .radius(fm.radius)
         .fill(fill)
         .border(1.0, border)
-        .child(viewport);
+        .child(content);
     box_el = if compact {
         box_el.px(fm.padding_x).py(t.space(Space::Xs).px())
     } else {

@@ -20,6 +20,7 @@ use std::sync::{
 #[cfg(not(target_arch = "wasm32"))]
 mod creation;
 mod refresh;
+mod specialized_inputs;
 
 fn test_panel(base: &str) -> Panel {
     let mut backend = Backend::unauthenticated(base).unwrap();

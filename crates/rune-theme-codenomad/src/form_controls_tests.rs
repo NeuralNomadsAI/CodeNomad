@@ -747,3 +747,99 @@ fn form_text_controls_preserve_aria_and_disabled_semantics_across_required_and_o
     rt.frame(4.0 / 60.0);
     assert_eq!(rt.state.reason.text, "ok");
 }
+
+#[test]
+fn form_number_input_exposes_a11y_states_and_preserves_partial_or_invalid_text() {
+    #[derive(Default)]
+    struct Numbers {
+        decimal: rune::TextEdit,
+        integer: rune::TextEdit,
+        disabled: bool,
+    }
+
+    fn view(s: &Numbers, cx: &mut Cx<Numbers>) -> El {
+        layout::render(cx, |_| {
+            col()
+                .w_full()
+                .h_full()
+                .child(form_number_input(
+                    "opt-decimal",
+                    &s.decimal,
+                    "Ratio",
+                    "0.5",
+                    Some("Decimal hint"),
+                    false,
+                    s.disabled,
+                    false,
+                    true,
+                    |s: &mut Numbers| &mut s.decimal,
+                ))
+                .child(form_number_input(
+                    "req-integer",
+                    &s.integer,
+                    "Count",
+                    "1",
+                    Some("Integer hint"),
+                    true,
+                    s.disabled,
+                    true,
+                    false,
+                    |s: &mut Numbers| &mut s.integer,
+                ))
+        })
+    }
+
+    let mut rt = Runtime::new(
+        Numbers::default(),
+        view,
+        (320.0, 240.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+
+    let dec_in = node(node(&tree, "opt-decimal").expect("opt-decimal"), "input").expect("inner");
+    assert_eq!(dec_in["name"], "Ratio");
+    assert_eq!(dec_in["description"].as_str(), Some("Decimal hint"));
+    assert!(has_state(dec_in, "invalid"));
+    assert!(!has_state(dec_in, "required"));
+
+    let int_in = node(node(&tree, "req-integer").expect("req-integer"), "input").expect("inner");
+    assert_eq!(int_in["name"], "Count");
+    assert_eq!(int_in["description"].as_str(), Some("Integer hint"));
+    assert!(!has_state(int_in, "invalid"));
+    assert!(has_state(int_in, "required"));
+
+    // Partial decimal entry ("-1.") stays intact on blur without clamping or reverting.
+    let (dx, dy) = rt.find("opt-decimal").expect("opt-decimal bounds");
+    rt.pointer_down(dx, dy);
+    rt.pointer_up(dx, dy);
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Text("-1.".into())));
+    rt.frame(2.0 / 60.0);
+
+    // Focusing the second field blurs opt-decimal; partial text must remain editable.
+    let (ix, iy) = rt.find("req-integer").expect("req-integer bounds");
+    rt.pointer_down(ix, iy);
+    rt.pointer_up(ix, iy);
+    rt.frame(3.0 / 60.0);
+    assert_eq!(rt.state.decimal.text, "-1.");
+
+    // Non-numeric text stays intact for form validation, and plain Enter does not add a newline.
+    rt.key(KeyEvent::from(Key::Text("abc".into())));
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(4.0 / 60.0);
+    assert_eq!(rt.state.integer.text, "abc");
+
+    // Disabled state propagates and blocks further edits.
+    rt.update(|s, _| s.disabled = true);
+    rt.frame(5.0 / 60.0);
+    let tree = rt.accessibility_json();
+    for key in ["opt-decimal", "req-integer"] {
+        let inner = node(node(&tree, key).unwrap(), "input").unwrap();
+        assert!(has_state(inner, "disabled"), "{key} must expose disabled");
+    }
+    rt.key(KeyEvent::from(Key::Text("9".into())));
+    rt.frame(6.0 / 60.0);
+    assert_eq!(rt.state.integer.text, "abc");
+}
