@@ -354,11 +354,34 @@ pub enum SearchMark {
     Active,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerTone {
+    User,
+    Assistant,
+    Secondary,
+    Tool,
+    Permission,
+    Compaction,
+}
+
+impl MarkerTone {
+    fn color_token(self) -> &'static str {
+        match self {
+            Self::User => "message-user-border",
+            Self::Assistant => "message-assistant-border",
+            Self::Secondary => "text-secondary",
+            Self::Tool => "message-tool-border",
+            Self::Permission => "session-status-permission-fg",
+            Self::Compaction => "session-status-compacting-fg",
+        }
+    }
+}
+
 pub struct Marker<'a> {
     pub label: Cow<'a, str>,
     pub current: &'static str,
     pub glyph: &'static Icon,
-    pub tone: &'static str,
+    pub tone: MarkerTone,
     pub active: bool,
     pub search: SearchMark,
 }
@@ -505,7 +528,7 @@ impl MarkerStyle {
 
 fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
     let t = &style.theme;
-    let color = t.color(marker.tone);
+    let color = t.color(marker.tone.color_token());
     let border = style.border;
     let (icon_color, icon_opacity, hover_fill) = match marker.search {
         SearchMark::Active => (
@@ -632,7 +655,7 @@ mod tests {
                         label: Cow::Borrowed("Earlier message"),
                         current: "Current",
                         glyph: &icons::USER,
-                        tone: "message-user-border",
+                        tone: MarkerTone::User,
                         active: false,
                         search: SearchMark::None,
                     },
@@ -681,7 +704,7 @@ mod tests {
                         label: Cow::Owned(format!("Marker {i}")),
                         current: "Current",
                         glyph: &icons::USER,
-                        tone: "message-user-border",
+                        tone: MarkerTone::User,
                         active: i == 0,
                         search: SearchMark::None,
                     },

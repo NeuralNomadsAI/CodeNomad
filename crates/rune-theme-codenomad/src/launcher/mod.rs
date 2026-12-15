@@ -484,7 +484,7 @@ pub fn server_add_field<S: 'static>(
         .without_leading_icon()
         .row_key("launcher-server-add-row")
         .trailing(submit_btn)
-        .bottom_border("border-row")
+        .bottom_border(crate::search_field::SearchBorder::Row)
         .build();
     let pad_x = t.space(Space::Md).px();
     let mut root = col().full_width().min_w(0.0).child(field_row);

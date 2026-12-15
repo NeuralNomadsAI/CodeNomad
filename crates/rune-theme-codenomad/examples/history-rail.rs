@@ -60,9 +60,9 @@ fn view(s: &Scene, cx: &mut Cx<Scene>) -> El {
                     &timeline::icons::BOT
                 },
                 tone: if i % 2 == 0 {
-                    "message-user-border"
+                    timeline::MarkerTone::User
                 } else {
-                    "message-assistant-border"
+                    timeline::MarkerTone::Assistant
                 },
                 active: s.active == s.ids[i],
                 search: timeline::SearchMark::None,

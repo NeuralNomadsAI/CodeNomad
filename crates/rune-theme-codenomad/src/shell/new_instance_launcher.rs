@@ -102,7 +102,7 @@ pub fn popover<S: 'static>(
             clear_label.unwrap_or_default(),
             on_clear,
         )
-        .bottom_border("border-row")
+        .bottom_border(crate::search_field::SearchBorder::Row)
         .build();
 
     let list =
