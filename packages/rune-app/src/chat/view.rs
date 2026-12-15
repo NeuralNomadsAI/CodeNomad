@@ -6,15 +6,13 @@ use rune_theme_codenomad::{
     layout::Layout,
 };
 
-const NARROW_EMPTY_WIDTH: f32 = 768.0;
-
 fn branded_empty_state(s: &State, cx: &Cx<State>, no_session: bool, viewport_key: &str) -> El {
     let width = cx
         .layout_size("session-stack")
         .map(|size| size[0])
         .filter(|w| w.is_finite() && *w > 0.0)
         .unwrap_or_else(|| s.shell.width());
-    let narrow = width > 0.0 && width < NARROW_EMPTY_WIDTH;
+    let narrow = shell::breakpoints::is_narrow_viewport(width);
     let viewport_height = cx
         .layout_size(viewport_key)
         .map(|size| size[1])
@@ -87,8 +85,11 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer
-        .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
+    s.composer.set_resize_viewport_height(
+        reference_height
+            .or(visible_viewport)
+            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
+    );
     let layout = interruption::session_layout_with_height(
         cx,
         false,
@@ -140,8 +141,11 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer
-        .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
+    s.composer.set_resize_viewport_height(
+        reference_height
+            .or(visible_viewport)
+            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
+    );
     let layout = interruption::session_layout_with_height(
         cx,
         false,
@@ -193,8 +197,11 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer
-        .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
+    s.composer.set_resize_viewport_height(
+        reference_height
+            .or(visible_viewport)
+            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
+    );
     let composer_width = cx
         .layout_size("session-composer")
         .or_else(|| cx.layout_size("session-stack"))

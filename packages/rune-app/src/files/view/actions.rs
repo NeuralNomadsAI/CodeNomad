@@ -282,7 +282,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
     let reveal_at_rest = touch
         || cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
-        || (s.shell.width() > 0.0 && s.shell.width() < 768.0);
+        || crate::shell::breakpoints::is_narrow_viewport(s.shell.width());
     let (buttons, popup) = controls::view(
         ui.actions.rows.get(&row_key).unwrap_or(&empty),
         row_at,

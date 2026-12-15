@@ -18,9 +18,9 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    Space, layout, primitives,
-    section_header::{self, HeaderScale},
+    Space, layout, primitives, shell,
     status_panel::{self, AutomationBadgeTone},
+    window_control::{CloseKind, close_button},
     window_frame::InlineConfirm,
 };
 use std::collections::{HashMap, HashSet};
@@ -970,20 +970,18 @@ fn detail_card(s: &State, item: &SessionAutomation) -> El {
         .separate(Space::Xs)
         .role("region")
         .label(item.name.as_str())
-        .child(section_header::heading(&item.name, HeaderScale::Service))
+        .child(shell::service_heading_row(
+            &item.name,
+            [close_button(
+                CloseKind::Dismiss,
+                t("settings.providers.actions.close"),
+                screen::action_tx(&s.input_scope, |s, _| {
+                    s.status_services.automations.detail_id = None;
+                }),
+            )
+            .key("automation-detail-close")],
+        ))
         .child(primitives::caption(rows.join("\n")))
-        .child(
-            layout::action_row().child(
-                layout::button(
-                    t("settings.providers.actions.close"),
-                    false,
-                    screen::action(&s.input_scope, |s| {
-                        s.status_services.automations.detail_id = None;
-                    }),
-                )
-                .key("automation-detail-close"),
-            ),
-        )
         .build()
 }
 

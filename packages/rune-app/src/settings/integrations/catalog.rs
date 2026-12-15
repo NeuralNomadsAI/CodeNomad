@@ -132,13 +132,9 @@ pub(crate) fn catalog_body<S: 'static>(
         let install = install.clone();
         let scope_label = format!("{} — {name}", t("integrations.catalog.scope"));
         let scope = if entry.family == IntegrationFamily::Native {
-            settings::build_picker(
-                settings::picker(&format!("integration-scope-{id}"), &scope_label, &[global])
-                    .width(112.0)
-                    .current(Some(global))
-                    .disabled_reason(t("integrations.section.scopeGlobalOnly")),
-                layers,
-            )
+            settings::picker(&format!("integration-scope-{id}"), &scope_label, &[global])
+                .current(Some(global))
+                .disabled_reason(t("integrations.section.scopeGlobalOnly"))
         } else {
             let (on_toggle, on_close, on_choose) = (picker.clone(), picker.clone(), picker.clone());
             let current = match view.choices.get(entry, view.project_available) {
@@ -148,29 +144,25 @@ pub(crate) fn catalog_body<S: 'static>(
             let toggle = id.clone();
             let choose = id.clone();
             let open = view.open_picker == Some(id);
-            settings::build_picker(
-                settings::picker(
-                    &format!("integration-scope-{id}"),
-                    &scope_label,
-                    &[global, project],
-                )
-                .width(112.0)
-                .current(Some(current))
-                .disabled_options(&[false, !view.project_available])
-                .open(open && view.writable)
-                .disabled(!view.writable)
-                .on_toggle(move |s: &mut S| on_toggle(s, (!open).then_some(toggle.as_str()), None))
-                .on_close(move |s: &mut S| on_close(s, None, None))
-                .on_choose(move |s: &mut S, choice, _| {
-                    let scope = if choice == project {
-                        IntegrationScope::Project
-                    } else {
-                        IntegrationScope::Global
-                    };
-                    on_choose(s, Some(&choose), Some(scope));
-                }),
-                layers,
+            settings::picker(
+                &format!("integration-scope-{id}"),
+                &scope_label,
+                &[global, project],
             )
+            .current(Some(current))
+            .disabled_options(&[false, !view.project_available])
+            .open(open && view.writable)
+            .disabled(!view.writable)
+            .on_toggle(move |s: &mut S| on_toggle(s, (!open).then_some(toggle.as_str()), None))
+            .on_close(move |s: &mut S| on_close(s, None, None))
+            .on_choose(move |s: &mut S, choice, _| {
+                let scope = if choice == project {
+                    IntegrationScope::Project
+                } else {
+                    IntegrationScope::Global
+                };
+                on_choose(s, Some(&choose), Some(scope));
+            })
         };
         let install_button = settings::secondary_action_tx(
             t("integrations.catalog.install"),
@@ -186,6 +178,7 @@ pub(crate) fn catalog_body<S: 'static>(
             info,
             docs,
             scope,
+            layers,
             install_button,
         ));
     }

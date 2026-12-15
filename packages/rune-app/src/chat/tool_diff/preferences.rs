@@ -122,7 +122,7 @@ impl Preferences {
     }
 
     pub(crate) fn layout(s: &mut State, width: f32) -> bool {
-        let compact = width <= 640.0;
+        let compact = crate::shell::breakpoints::is_compact_diff_width(width);
         if compact == s.tool_diff_preferences.compact {
             return false;
         }

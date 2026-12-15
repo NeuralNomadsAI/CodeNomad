@@ -1313,7 +1313,7 @@ fn tool_group_actions_reveal_at_rest_below_narrow_breakpoint() {
     wide.frame(0.0);
     wide.pointer_move(1200.0, 300.0);
     wide.frame(0.0);
-    assert!(wide.state.shell.width() >= 768.0);
+    assert!(wide.state.shell.width() >= crate::shell::breakpoints::NARROW_VIEWPORT);
     assert_eq!(
         parent_opacity(&wide),
         0.0,
@@ -1325,7 +1325,9 @@ fn tool_group_actions_reveal_at_rest_below_narrow_breakpoint() {
     narrow.frame(0.0);
     narrow.pointer_move(380.0, 620.0);
     narrow.frame(0.0);
-    assert!(narrow.state.shell.width() > 0.0 && narrow.state.shell.width() < 768.0);
+    assert!(crate::shell::breakpoints::is_narrow_viewport(
+        narrow.state.shell.width()
+    ));
     assert_eq!(
         parent_opacity(&narrow),
         1.0,

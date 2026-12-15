@@ -10,6 +10,7 @@ use rune_theme_codenomad::{
     section_header::{self, HeaderScale},
     select::SelectOption,
     settings as chrome,
+    window_control::{CloseKind, close_button_with_disabled},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -250,10 +251,11 @@ fn connect_panel<S: 'static>(
             .separate(Space::Sm)
             .child(chrome::card_header_control(
                 &title,
-                chrome::secondary_action(
+                close_button_with_disabled(
+                    CloseKind::Dismiss,
                     t("settings.providers.actions.close"),
                     locked,
-                    move |s: &mut S| {
+                    move |s: &mut S, _| {
                         access(s).cancel_websearch_key();
                     },
                 )

@@ -7,6 +7,10 @@ use codenomad_client::settings::memory::{Kind, valid_title};
 use rune::{edit::TextEdit, text};
 use rune_theme_codenomad::{Space, TextRole, form_controls};
 
+// Domain-specific input capacity: 8 visible lines for up to 2000-character Agent Memory entries,
+// overriding `layout::textarea`'s single-line `auto_grow(1, 1)` default.
+const MEMORY_BODY_VISIBLE_ROWS: usize = 8;
+
 #[derive(Default)]
 pub(in crate::settings) struct Editor {
     edit: Option<Edit>,
@@ -242,7 +246,7 @@ impl Editor {
                 body,
                 form_controls::build_textarea(
                     layout::textarea(&self.text)
-                        .rows(8)
+                        .rows(MEMORY_BODY_VISIBLE_ROWS)
                         .label(body)
                         .invalid(!text_valid)
                         .disabled(disabled)

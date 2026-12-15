@@ -371,16 +371,21 @@ pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {
         .child(control)
 }
 
+const INTEGRATION_SCOPE_PICKER_WIDTH: f32 = 112.0;
+
 /// Wrapping row for an installable integration catalog entry (identity on the left, controls on the right).
+#[allow(clippy::too_many_arguments)]
 pub fn integration_catalog_row(
     key: String,
     name: &str,
     family_badge: El,
     info: Option<El>,
     docs: Option<El>,
-    scope: El,
+    scope: super::SettingsSelect,
+    layers: &mut Vec<El>,
     install: El,
 ) -> El {
+    let scope = super::build_picker(scope.width(INTEGRATION_SCOPE_PICKER_WIDTH), layers);
     let identity = row()
         .flex_wrap()
         .items_center()
