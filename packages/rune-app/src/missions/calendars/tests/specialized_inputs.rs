@@ -49,7 +49,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
 
     // Invalid time marks aria-invalid while preserving typed text and timezone.
     rt.update(|state, _| {
-        let Mode::Create(draft) = &mut state.0.one_time.mode else {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
             panic!("expected create draft");
         };
         let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
@@ -65,7 +65,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
     )
     .unwrap();
     assert!(has_state(time_in, "invalid"), "{time_in}");
-    let Mode::Create(draft) = &rt.state.0.one_time.mode else {
+    let Some(Mode::Create(draft)) = &rt.state.0.one_time.mode else {
         panic!("expected create draft");
     };
     let row = &draft.calendar.as_ref().unwrap().schedule.criteria[0];
@@ -74,7 +74,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
 
     // Monthly mode: valid day 15 -> not invalid; out-of-bounds "32" -> invalid & preserved.
     rt.update(|state, _| {
-        let Mode::Create(draft) = &mut state.0.one_time.mode else {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
             panic!("expected create draft");
         };
         let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
@@ -92,7 +92,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
     assert!(!has_state(day_in, "invalid"), "{day_in}");
 
     rt.update(|state, _| {
-        let Mode::Create(draft) = &mut state.0.one_time.mode else {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
             panic!("expected create draft");
         };
         let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
@@ -107,7 +107,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
     )
     .unwrap();
     assert!(has_state(day_in, "invalid"), "{day_in}");
-    let Mode::Create(draft) = &rt.state.0.one_time.mode else {
+    let Some(Mode::Create(draft)) = &rt.state.0.one_time.mode else {
         panic!("expected create draft");
     };
     assert_eq!(
@@ -119,7 +119,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
 
     // Once mode: valid date -> not invalid; impossible date "2026-02-30" -> invalid & preserved.
     rt.update(|state, _| {
-        let Mode::Create(draft) = &mut state.0.one_time.mode else {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
             panic!("expected create draft");
         };
         let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
@@ -136,7 +136,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
     assert!(!has_state(date_in, "invalid"), "{date_in}");
 
     rt.update(|state, _| {
-        let Mode::Create(draft) = &mut state.0.one_time.mode else {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
             panic!("expected create draft");
         };
         let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
@@ -150,7 +150,7 @@ fn cron_shortcut_date_time_and_month_day_expose_invalid_state_and_preserve_draft
     )
     .unwrap();
     assert!(has_state(date_in, "invalid"), "{date_in}");
-    let Mode::Create(draft) = &rt.state.0.one_time.mode else {
+    let Some(Mode::Create(draft)) = &rt.state.0.one_time.mode else {
         panic!("expected create draft");
     };
     assert_eq!(
