@@ -227,7 +227,7 @@ export class MissionIdleHandler {
         record: async pausedWait => {
           const current = await this.host.autonomy.recordOpeningBackground(owner.mission, owned, pausedWait, idle.owner)
           // Confirmation can beat the owner scan as well as the session read.
-          if (current && !current.pendingInstruction) void idle.replay(current, false).catch(() => undefined)
+          if (current?.status === "running" && !current.pendingInstruction) void idle.replay(current, false).catch(() => undefined)
           return !current
         },
         replay: (confirmed, fromConfirmed) => {
@@ -248,7 +248,7 @@ export class MissionIdleHandler {
             missionID: owner.mission.id, sessionID, runID: activeRun(owner.mission)?.id,
             turns: owner.mission.autonomy.turns, since: owner.mission.autonomy.since,
             messageID: owner.mission.pendingInstruction?.messageID,
-            pausedWait: wait,
+            pausedWait: wait, owner: idle.owner,
           } : undefined
           const opening = owner.mission.pendingInstruction
             ? { doc: owner.mission, wait: wait ?? owner.mission.autonomy?.backgroundAt, owner: idle.owner }

@@ -52,6 +52,7 @@ type OpeningProof = { created?: number }
 export type OpeningRead = {
   result?: Promise<OpeningProof | "unavailable" | undefined>
   proof?: OpeningProof
+  revision?: number
   openingSince?: number
   waitSince?: number
   restoring?: boolean
@@ -282,6 +283,7 @@ export async function withInstructionLock(
   projectToken: string, id: string, saved: Instruction,
   restore: (deadline?: number, attempt?: number) => Promise<InstructionResult>,
   retry?: Pick<InstructionRetry, "delay" | "project" | "mission"> & InstructionReader & { signal?: AbortSignal; confirm?: boolean },
+  revision?: number,
 ) {
   const { messageID } = saved
   const key = openingReadKey(projectToken, id, saved)
@@ -315,6 +317,7 @@ export async function withInstructionLock(
     const read: OpeningRead = openingReads.get(key) ?? {}
     read.restoring = true
     read.abandoned = false
+    if (revision !== undefined) read.revision = Math.max(read.revision ?? 0, revision)
     openingReads.set(key, read)
     let handled = false
     try {

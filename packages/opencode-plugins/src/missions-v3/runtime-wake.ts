@@ -133,7 +133,7 @@ export class MissionWakeCoordinator {
           this.recheckBranch(delivered)
           return true
         },
-      })
+      }, doc.revision)
     // Resume can precede activation. The prompt may await the very signal
     // confirming the queued command, so keep it out of that signal's drain.
     if (!activation && deferForTree(this.host.store.projectToken, doc.id, restore)) return
@@ -210,7 +210,7 @@ export class MissionWakeCoordinator {
       } finally {
         if (!delivered && !settled) await rollback(store)
       }
-    })
+    }, undefined, doc.revision)
     if (!acquired) await rollback(this.host.store)
     if (!delivered) throw new MissionStoreError("conflict", `Mission ${doc.id} could not resume`)
     return delivered
