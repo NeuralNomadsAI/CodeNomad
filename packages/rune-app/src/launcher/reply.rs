@@ -617,9 +617,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             if sel.rebinding_failed && s.phase == Phase::Reconnecting {
                 s.phase = Phase::Failed;
             }
-            super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
             if stale_connection && l.resume_after_job {
                 l.error = None;
+                super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
             } else {
                 let key = match error.to_string().as_str() {
                     "rune.connect_error" => "rune.connect_error",
@@ -637,6 +637,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     l.projects_stale = true;
                 }
                 l.error = Some(key);
+                super::selection::restore_aborted_warm_preview(s, sel.had_warm_preview, tx);
                 if key == "rune.restore_error" {
                     crate::workspace::clear_failed_background_restore(s);
                 }
