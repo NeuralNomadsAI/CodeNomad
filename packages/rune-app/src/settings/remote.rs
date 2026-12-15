@@ -82,6 +82,7 @@ pub(super) struct Remote {
     direct_origin_open: bool,
     copy: pairing_view::Copy,
     direct: direct::DirectAccess,
+    server: super::opencode::remote::State,
 }
 
 type FlightStamp = (String, Option<String>, u64, u64, u64);
@@ -225,8 +226,11 @@ impl Remote {
             || !self.detached_mutations.is_empty();
         self.direct.close();
         let direct = std::mem::take(&mut self.direct);
+        let mut server = std::mem::take(&mut self.server);
+        server.dismiss_picker();
         *self = Self {
             direct,
+            server,
             starting,
             detached_mutations: std::mem::take(&mut self.detached_mutations),
             #[cfg(mobile)]
@@ -241,6 +245,22 @@ impl Remote {
         {
             self.mutation_error = None;
             self.error = None;
+        }
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub fn dismiss_picker(&mut self) -> bool {
+        self.server.dismiss_picker()
+    }
+
+    fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        let filter = |b: &&Backend| {
+            prefs.can_retry() && !prefs.transport_lost() && super::ServerOwner::backend_verified(b)
+        };
+        if self.server.is_local() {
+            prefs.backend.as_ref().filter(filter)
+        } else {
+            self.server.backend().filter(filter)
         }
     }
 
@@ -303,10 +323,25 @@ impl Remote {
         self.detached_mutations.len() != before
     }
 
+    #[cfg(any(test, target_arch = "wasm32", mobile))]
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
-        let backend = prefs.backend.as_ref().filter(|b| {
-            prefs.can_retry() && !prefs.transport_lost() && super::ServerOwner::backend_verified(b)
-        });
+        self.poll_with_servers(
+            prefs,
+            super::opencode::remote::ServersSupport::Unsupported,
+            wake,
+        )
+    }
+
+    pub(super) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: super::opencode::remote::ServersSupport,
+        wake: &Waker,
+    ) -> bool {
+        let mut changed = self.server.sync(prefs, servers_support, wake);
+        let is_local = self.server.is_local();
+        let backend_owned = self.active_backend(prefs).cloned();
+        let backend = backend_owned.as_ref();
         let owner = backend.map(|backend| backend.client_id.as_str());
         let drop_gen = backend.map(|b| b.client.drop_generation());
         let stream_drop_epoch = backend.map(|b| b.client.stream_drop_epoch());
@@ -332,11 +367,12 @@ impl Remote {
                 });
                 self.drain_detached_mutations();
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
-                self.direct.poll(prefs, Some(backend), wake);
+                if is_local {
+                    self.direct.poll(prefs, Some(backend), wake);
+                }
             }
             return true;
         }
-        let mut changed = false;
         if let Some(backend) = backend
             && (self.owner_drop_gen != drop_gen
                 || self.owner_stream_drop_epoch != stream_drop_epoch
@@ -362,9 +398,13 @@ impl Remote {
             self.owner_drop_gen = drop_gen;
             self.owner_stream_drop_epoch = stream_drop_epoch;
             self.owner_auth_gen = auth_gen;
-            self.direct.on_unverified();
+            if is_local {
+                self.direct.on_unverified();
+            }
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
-            self.direct.refresh(prefs, backend, wake);
+            if is_local {
+                self.direct.refresh(prefs, backend, wake);
+            }
             changed = true;
         }
         if self.drain_detached_mutations() {
@@ -379,7 +419,9 @@ impl Remote {
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
             changed = true;
         }
-        changed |= self.direct.poll(prefs, backend, wake);
+        if is_local {
+            changed |= self.direct.poll(prefs, backend, wake);
+        }
         changed |= self.copy.poll();
         let expired = self
             .pairing
@@ -1202,7 +1244,7 @@ impl Remote {
         });
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    #[cfg(test)]
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -1210,7 +1252,43 @@ impl Remote {
         access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
-        self.view_gated(shared, true, layers, access, access, edit)
+        self.view_with_servers(
+            shared,
+            super::opencode::remote::ServersSupport::Unsupported,
+            layers,
+            access,
+            edit,
+        )
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub(super) fn view_with_servers<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        servers_support: super::opencode::remote::ServersSupport,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Self>,
+        edit: fn(&mut S) -> &mut Self,
+    ) -> El {
+        let prefs = shared.borrow();
+        let selector = self
+            .server
+            .selector_view(&prefs, servers_support, shared, layers, edit);
+        let body = if !self.server.is_local() && !self.server.ready() {
+            self.server.status_card_view(&prefs, edit)
+        } else {
+            drop(prefs);
+            self.view_gated(shared, true, layers, access, access, edit)
+        };
+        if let Some(selector) = selector {
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(selector)
+                .child(body)
+        } else {
+            body
+        }
     }
 
     pub fn view_gated<S: 'static>(
@@ -1223,16 +1301,18 @@ impl Remote {
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
+        let is_local = self.server.is_local();
         let busy = self.flight.is_some() || !self.detached_mutations.is_empty();
         let starting = self.starting.is_some();
         let available = host_ready
             && prefs.can_retry()
-            && prefs
-                .backend
-                .as_ref()
+            && self
+                .active_backend(&prefs)
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
-        let approval_available =
-            prefs.can_retry() && !prefs.transport_lost() && prefs.device_approval.available();
+        let approval_available = is_local
+            && prefs.can_retry()
+            && !prefs.transport_lost()
+            && prefs.device_approval.available();
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);
@@ -1257,13 +1337,13 @@ impl Remote {
                     return;
                 };
                 let prefs = shared.borrow();
-                let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
+                let Some(backend) = state.active_backend(&prefs).cloned() else {
                     return;
                 };
                 let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref()) else {
                     return;
                 };
-                state.start(&prefs, backend, wake, action.clone());
+                state.start(&prefs, &backend, wake, action.clone());
             };
             match (primary, icon) {
                 (true, Some(icon)) => chrome::primary_action_icon(label, icon, disabled, press),
@@ -1277,26 +1357,24 @@ impl Remote {
             t("remoteControl.refresh"),
             !(available || approval_available) || busy,
             move |s: &mut S| {
-                let can_refresh_approval = approval_access(s).is_some();
-                let mut prefs = refresh_shared.borrow_mut();
-                if can_refresh_approval {
+                if is_local && approval_access(s).is_some() {
+                    let mut prefs = refresh_shared.borrow_mut();
                     prefs.device_approval.invalidate();
                     if let Some(wake) = &prefs.main_wake {
                         wake();
                     }
                 }
-                drop(prefs);
                 let Some(state) = access(s).filter(|_| host_ready) else {
                     return;
                 };
                 let prefs = refresh_shared.borrow();
-                let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
+                let Some(backend) = state.active_backend(&prefs).cloned() else {
                     return;
                 };
                 let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref()) else {
                     return;
                 };
-                state.start(&prefs, backend, wake, Action::Refresh { explicit: true });
+                state.start(&prefs, &backend, wake, Action::Refresh { explicit: true });
             },
         )
         .key("remote-control-refresh");
@@ -1371,7 +1449,9 @@ impl Remote {
             }
 
             if status.manageable && !status.disabled_by_administrator {
+                let can_manage_tunnel = status.can_manage_tunnel();
                 let mut actions = layout::action_row();
+                let mut has_action = false;
                 if status.enabled || starting {
                     actions = actions.child(
                         control(
@@ -1382,19 +1462,24 @@ impl Remote {
                         )
                         .key("remote-control-new-link"),
                     );
-                } else {
+                    has_action = true;
+                } else if can_manage_tunnel {
                     actions = actions.child(
                         control(t("remoteControl.start"), true, false, Action::Start)
                             .key("remote-control-start"),
                     );
+                    has_action = true;
                 }
-                if starting || can_stop(status) {
+                if can_manage_tunnel && (starting || can_stop(status)) {
                     actions = actions.child(
                         control(t("remoteControl.stop"), false, false, Action::Stop)
                             .key("remote-control-stop"),
                     );
+                    has_action = true;
                 }
-                rc = rc.child(actions);
+                if has_action {
+                    rc = rc.child(actions);
+                }
 
                 let mut origins: Vec<_> =
                     status.direct_origins.iter().map(String::as_str).collect();
@@ -1468,10 +1553,10 @@ impl Remote {
                 .on_toggle(move |s: &mut S| {
                     let Some(state) = access(s) else { return };
                     let prefs = previews_shared.borrow();
-                    if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                    if let Some(backend) = state.active_backend(&prefs).cloned()
                         && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                     {
-                        state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
+                        state.start(&prefs, &backend, wake, Action::SetPreviews(previews_next));
                     }
                 })
                 .build()
@@ -1569,14 +1654,13 @@ impl Remote {
                                     };
                                     let Some(state) = access(s) else { return };
                                     let prefs = submit_shared.borrow();
-                                    if let Some(backend) =
-                                        prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                    if let Some(backend) = state.active_backend(&prefs).cloned()
                                         && let Some(wake) =
                                             prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                                     {
                                         state.start(
                                             &prefs,
-                                            backend,
+                                            &backend,
                                             wake,
                                             Action::Rename(submit_id.clone(), name),
                                         );
@@ -1680,7 +1764,39 @@ impl Remote {
                 ))
             }))
             .children(devices_card)
-            .children(approval::view(self, shared, approval_access, edit))
-            .children(available.then(|| self.direct.view(shared, available, access, edit)))
+            .children(
+                is_local
+                    .then(|| approval::view(self, shared, approval_access, edit))
+                    .flatten(),
+            )
+            .children(
+                (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
+            )
+    }
+}
+
+impl super::opencode::remote::ServerPicker for Remote {
+    const KEY: &'static str = "remote-server";
+
+    fn picker(&mut self) -> &mut super::opencode::remote::State {
+        &mut self.server
+    }
+
+    fn choose(&mut self, prefs: &mut Preferences, target: super::opencode::remote::Target) {
+        if self.flight.is_some()
+            || self.starting.is_some()
+            || !self.detached_mutations.is_empty()
+        {
+            self.server.dismiss_picker();
+            return;
+        }
+        if self.server.preselect(prefs, target) {
+            self.close();
+        }
+    }
+
+    fn retry(&mut self) {
+        self.close();
+        self.server.retry();
     }
 }

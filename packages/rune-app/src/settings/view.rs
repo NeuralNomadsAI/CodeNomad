@@ -783,6 +783,14 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 |s: &mut Window| &mut *s.logging,
                             ));
                     } else if s.opencode.remote_ready() {
+                        let logs_action = opencode::logs_action_view(
+                            &s.opencode,
+                            &prefs,
+                            &s.shared,
+                            wake.clone(),
+                            &mut layers,
+                            |s: &mut Window| &mut *s.opencode,
+                        );
                         body = body
                             .child(opencode::view(
                                 &s.opencode,
@@ -797,7 +805,8 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 &s.shared,
                                 wake,
                                 |s: &mut Window| &mut *s.opencode,
-                            ));
+                            ))
+                            .child(chrome::card(logs_action));
                     } else {
                         body = body.child(opencode::remote_status_view(
                             &s.opencode,
@@ -919,8 +928,9 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
                 Section::Remote => (
                     "remote",
-                    s.remote.view(
+                    s.remote.view_with_servers(
                         &s.shared,
+                        s.servers_support(&prefs),
                         &mut layers,
                         |s: &mut Window| {
                             (s.section == Section::Remote
@@ -934,10 +944,12 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 Section::ConfigFiles => (
                     "config-files",
                     if s.host_support.config_files(&prefs) {
-                        s.config_files
-                            .view(&mut layers, &s.shared, |s: &mut Window| {
-                                &mut *s.config_files
-                            })
+                        s.config_files.view_with_servers(
+                            s.servers_support(&prefs),
+                            &mut layers,
+                            &s.shared,
+                            |s: &mut Window| &mut *s.config_files,
+                        )
                     } else if initial_connecting {
                         rune_theme_codenomad::loading::status(t("rune.loading"))
                     } else if prefs.transport_lost()
@@ -1011,13 +1023,15 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
                 Section::Info => (
                     "info",
-                    s.info.view(
+                    s.info.view_with_servers(
                         &s.shared,
+                        s.servers_support(&prefs),
                         &mut layers,
                         |s: &mut Window| {
                             (s.section == Section::Info && s.confirm_close.is_none() && !s.closing)
                                 .then_some(&mut *s.info)
                         },
+                        |s: &mut Window| &mut *s.info,
                         Some(|s: &mut Window| {
                             if s.section == Section::Info && s.confirm_close.is_none() && !s.closing
                             {

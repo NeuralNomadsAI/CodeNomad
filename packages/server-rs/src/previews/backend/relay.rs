@@ -110,6 +110,14 @@ pub(super) fn allowed(method: &Method, path: &str) -> bool {
     !segment.contains('/') && crate::shared::decode_component(segment).is_some()
 }
 
+pub(super) fn allowed_for(method: &Method, path: &str, remote: bool) -> bool {
+    allowed(method, path)
+        || (!remote
+            && !path.contains('\\')
+            && !path.contains('%')
+            && crate::auth::remote::is_server_admin_route(method, path))
+}
+
 pub(crate) fn has_event_proof(req: &Request) -> bool {
     event_proof(req).is_some()
 }
@@ -154,6 +162,36 @@ fn device_approval_saved_relay_allows_only_the_paired_surface() {
     assert!(!allowed(&Method::POST, "/api/remote-control/device-requests/claim"));
     assert!(!allowed(&Method::GET, decision));
     assert!(!allowed(&Method::POST, "/api/remote-control/pairings"));
+}
+
+#[cfg(test)]
+#[test]
+fn server_admin_relay_is_local_host_only_and_never_chained_remotely() {
+    let device_id = "00000000-0000-0000-0000-000000000001";
+    let device_path = format!("/api/remote-control/devices/{device_id}");
+    for (method, path) in [
+        (Method::GET, "/api/opencode/logs"),
+        (Method::GET, "/api/remote-control/devices"),
+        (Method::DELETE, device_path.as_str()),
+        (Method::PATCH, device_path.as_str()),
+        (Method::POST, "/api/remote-control/pairings"),
+        (Method::PUT, "/api/remote-control/previews"),
+        (Method::GET, "/api/server/update"),
+        (Method::POST, "/api/server/update"),
+        (Method::POST, "/api/server/restart"),
+    ] {
+        assert!(allowed_for(&method, path, false), "local host should relay {method} {path}");
+        assert!(!allowed_for(&method, path, true), "remote browser must never chain {method} {path}");
+    }
+    for (method, path) in [
+        (Method::POST, "/api/remote-control/start"),
+        (Method::POST, "/api/remote-control/stop"),
+        (Method::PUT, "/api/remote-control/direct"),
+        (Method::GET, "/api/servers"),
+    ] {
+        assert!(!allowed_for(&method, path, false), "tunnel/host-local route {method} {path} must not relay");
+        assert!(!allowed_for(&method, path, true), "tunnel/host-local route {method} {path} must not relay remotely");
+    }
 }
 
 #[cfg(test)]
@@ -301,15 +339,14 @@ pub(super) async fn business(
     let tail = req.uri().path().strip_prefix("/api/backends/").and_then(|part| part.split_once('/'));
     let Some((raw_id, path)) = tail.filter(|(raw_id, _)| *raw_id == id) else { return refused() };
     let path = format!("/{path}");
-    // The live voice WebSocket is the one upgrade a saved server's session relays.
+    let remote = crate::auth::tls::https_only(&req).is_some();
     let voice = req.headers().contains_key(header::UPGRADE);
     if !id_ok(raw_id)
-        || !allowed(req.method(), &path)
+        || !allowed_for(req.method(), &path, remote)
         || (voice && (req.method() != Method::GET || path != LIVE_VOICE || !super::super::proxy::upgrade(&req)))
     {
         return refused();
     }
-    let remote = crate::auth::tls::https_only(&req).is_some();
     let workspace_route = path
         .strip_prefix("/workspaces/")
         .and_then(|tail| tail.split_once("/instance"))
@@ -491,11 +528,16 @@ pub(super) async fn business(
         }
         request.send().await.map(Some).map_err(transport_failure)
     };
+    let relay_timeout = if method == Method::POST && path == "/api/server/update" {
+        Duration::from_secs(180)
+    } else {
+        Duration::from_secs(30)
+    };
     let response = tokio::select! {
         biased;
         _ = principal.cancelled() => return deny(),
         _ = g.signal.cancelled() => return refused(),
-        result = tokio::time::timeout(Duration::from_secs(30), call) => match result {
+        result = tokio::time::timeout(relay_timeout, call) => match result {
             Ok(Ok(Some(res))) if g.current(&app) => res,
             Ok(Ok(Some(res))) if project_config && method == Method::PATCH && res.status().is_success() => {
                 return (res.status(), [(header::CACHE_CONTROL, "no-store")]).into_response();

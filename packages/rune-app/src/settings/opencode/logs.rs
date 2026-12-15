@@ -45,8 +45,12 @@ impl State {
         self.flight = None;
     }
 
-    pub(super) fn poll(&mut self, prefs: &Preferences, _wake: &rune::Waker) -> bool {
-        let backend = prefs.backend.as_ref().filter(|_| prefs.can_retry());
+    pub(super) fn poll_target(
+        &mut self,
+        backend: Option<&crate::backend::Backend>,
+        binary: Option<String>,
+        _wake: &rune::Waker,
+    ) -> bool {
         let authority = backend.map(|backend| backend.client_id.as_str());
         let mut changed = authority != self.authority.as_deref();
         if changed {
@@ -55,7 +59,6 @@ impl State {
                 ..Self::default()
             };
         }
-        let binary = prefs.opencode_binary();
         if binary != self.last_binary {
             if self.open {
                 self.close();
@@ -95,24 +98,25 @@ impl State {
         changed
     }
 
-    pub(super) fn toggle(&mut self, prefs: &Preferences, wake: Option<rune::Waker>) {
+    pub(super) fn toggle(
+        &mut self,
+        backend: Option<crate::backend::Backend>,
+        wake: Option<rune::Waker>,
+    ) {
         if self.open {
             self.close();
         } else {
             self.open = true;
-            self.refresh(prefs, wake);
+            self.refresh(backend, wake);
         }
     }
 
-    pub(super) fn refresh(&mut self, prefs: &Preferences, wake: Option<rune::Waker>) {
-        let (Some(backend), Some(wake)) = (
-            prefs
-                .backend
-                .as_ref()
-                .filter(|_| prefs.can_retry())
-                .cloned(),
-            wake,
-        ) else {
+    pub(super) fn refresh(
+        &mut self,
+        backend: Option<crate::backend::Backend>,
+        wake: Option<rune::Waker>,
+    ) {
+        let (Some(backend), Some(wake)) = (backend, wake) else {
             self.loading = false;
             self.snapshot = None;
             self.error = true;
@@ -138,6 +142,7 @@ impl State {
     pub(super) fn action_view<S: 'static>(
         &self,
         prefs: &Preferences,
+        target_enabled: bool,
         shared: &Rc<RefCell<Preferences>>,
         wake: Option<rune::Waker>,
         layers: &mut Vec<El>,
@@ -147,10 +152,12 @@ impl State {
         let toggle_wake = wake.clone();
         let trigger = chrome::secondary_action(
             t("settings.opencode.logs.open"),
-            !prefs.opencode_binary_available(),
+            !target_enabled,
             move |s: &mut S| {
                 let prefs = toggle_shared.borrow();
-                access(s).logs.toggle(&prefs, toggle_wake.clone());
+                let status = access(s);
+                let backend = status.active_backend(&prefs).cloned();
+                status.logs.toggle(backend, toggle_wake.clone());
             },
         )
         .key("opencode-logs-open")
@@ -173,10 +180,12 @@ impl State {
             let actions = output_window::actions().child(
                 layout::button(
                     t("instanceShell.rightPanel.actions.refresh"),
-                    self.loading || !prefs.can_retry(),
+                    self.loading || !target_enabled || !prefs.can_retry(),
                     move |s: &mut S| {
                         let prefs = refresh_shared.borrow();
-                        access(s).logs.refresh(&prefs, refresh_wake.clone());
+                        let status = access(s);
+                        let backend = status.active_backend(&prefs).cloned();
+                        status.logs.refresh(backend, refresh_wake.clone());
                     },
                 )
                 .key("opencode-logs-refresh"),

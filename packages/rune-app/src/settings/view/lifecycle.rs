@@ -130,11 +130,13 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     .memory
                     .poll_editor(prefs.backend.as_ref(), &mut s.memory_editor);
                 let mut config_changed = false;
+                let servers_support = s.servers_support(&prefs);
                 if let Some(wake) = prefs.window_wake.clone() {
                     config_changed = s.host_support.poll(&prefs, &wake, !s.closing);
                     let capable = s.host_support.config_files(&prefs);
-                    config_changed |= s.config_files.poll(
+                    config_changed |= s.config_files.poll_with_servers(
                         &prefs,
+                        servers_support,
                         &wake,
                         capable
                             && s.section == Section::ConfigFiles
@@ -157,7 +159,6 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         || t("settings.title"),
                     ));
                 }
-                let servers_support = s.servers_support(&prefs);
                 let status_changed = s.section == Section::OpenCode
                     && s.confirm_close.is_none()
                     && !s.closing
@@ -169,15 +170,14 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 let remote_changed = s.section == Section::Remote
                     && s.confirm_close.is_none()
                     && !s.closing
-                    && prefs
-                        .window_wake
-                        .as_ref()
-                        .is_some_and(|wake| s.remote.poll(&prefs, wake));
+                    && prefs.window_wake.as_ref().is_some_and(|wake| {
+                        s.remote.poll_with_servers(&prefs, servers_support, wake)
+                    });
                 let info_changed = s.section == Section::Info
                     && s.confirm_close.is_none()
                     && !s.closing
                     && prefs.window_wake.as_ref().is_some_and(|wake| {
-                        let changed = s.info.poll(&prefs, wake);
+                        let changed = s.info.poll_with_servers(&prefs, servers_support, wake);
                         #[cfg(mobile)]
                         let changed = changed
                             | s.info
@@ -304,6 +304,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.section == Section::Voice && s.speech.cancel_overlays() {
             } else if s.section == Section::Servers && s.servers.dismiss_overlay() {
             } else if s.section == Section::SideCars && s.sidecars.dismiss_picker() {
+            } else if s.section == Section::Remote && s.remote.dismiss_picker() {
+            } else if s.section == Section::ConfigFiles && s.config_files.dismiss_picker() {
+            } else if s.section == Section::Info && s.info.dismiss_picker() {
             } else {
                 let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
                 if !cancelled {

@@ -56,6 +56,8 @@ impl TunnelState {
 pub struct Status {
     pub manageable: bool,
     #[serde(default)]
+    pub tunnel_manageable: Option<bool>,
+    #[serde(default)]
     pub server_id: Option<String>,
     #[serde(default)]
     pub enabled: bool,
@@ -79,6 +81,12 @@ pub struct Status {
     pub error: Option<String>,
     #[serde(default)]
     pub direct_origins: Vec<String>,
+}
+
+impl Status {
+    pub fn can_manage_tunnel(&self) -> bool {
+        self.manageable && self.tunnel_manageable.unwrap_or(true)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

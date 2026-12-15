@@ -20,6 +20,19 @@ const INVALID: &str = "This pairing link is invalid, already used or expired";
 const INVALID_CODE_FORMAT: &str = "invalid code format";
 
 pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
+    set_previews_inner(app, false, body).await
+}
+
+pub async fn set_previews_route(
+    State(app): State<Shared>,
+    channel: Option<Extension<Channel>>,
+    server_admin: Option<Extension<crate::auth::remote::ServerAdmin>>,
+    body: Bytes,
+) -> Response {
+    set_previews_inner(app, channel.is_some() && server_admin.is_some(), body).await
+}
+
+async fn set_previews_inner(app: Shared, remote_admin: bool, body: Bytes) -> Response {
     let Ok(body) = serde_json::from_slice::<Value>(&body) else {
         return crate::error(Status::BAD_REQUEST, "Invalid previews setting").into_response();
     };
@@ -42,7 +55,11 @@ pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
     if !saved {
         return crate::error(Status::SERVICE_UNAVAILABLE, "Preview policy could not be saved").into_response();
     }
-    Json(app.remote_control.status(&app, true)).into_response()
+    let mut out = app.remote_control.status(&app, true);
+    if remote_admin {
+        out["tunnelManageable"] = json!(false);
+    }
+    Json(out).into_response()
 }
 fn reply(status: Status, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
@@ -89,12 +106,25 @@ pub async fn issue(State(app): State<Shared>, body: Bytes) -> Response {
         Err(_) => reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
     }
 }
-/// `GET /api/remote-control/status`: live state and, for local management, origins and pairing IDs.
+/// `GET /api/remote-control/status`: live state and, for local or server-admin management, origins and pairing IDs.
 pub async fn status(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Json<Value> {
-    if channel.is_none() {
+    status_route(State(app), channel, None).await
+}
+
+pub async fn status_route(
+    State(app): State<Shared>,
+    channel: Option<Extension<Channel>>,
+    server_admin: Option<Extension<crate::auth::remote::ServerAdmin>>,
+) -> Json<Value> {
+    let manageable = channel.is_none() || server_admin.is_some();
+    if manageable {
         sync_from_disk(&app, SyncMode::LocalRead).await;
     }
-    Json(app.remote_control.status(&app, channel.is_none()))
+    let mut out = app.remote_control.status(&app, manageable);
+    if channel.is_some() && server_admin.is_some() {
+        out["tunnelManageable"] = json!(false);
+    }
+    Json(out)
 }
 pub async fn list(State(app): State<Shared>) -> Response {
     let Some(d) = &app.devices else { return crate::unavailable() };

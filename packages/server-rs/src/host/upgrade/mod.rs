@@ -5,10 +5,13 @@
 //! build-pinned `TAURI_UPDATER_PUBKEY`, and atomically replaces `codenomad-rs`, `public/`, and
 //! `plugins/` with automatic rollback on failure.
 
+mod api;
 mod archive;
 mod minisign;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use api::{capability, restart_requested, routes};
 
 use std::{
     env, fs,

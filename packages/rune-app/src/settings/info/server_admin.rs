@@ -1,0 +1,548 @@
+//! Server selector and standalone server self-update / restart controls for Settings -> Info.
+use super::super::{
+    Preferences,
+    opencode::remote::{ServerPicker, ServersSupport, State as RemotePicker, Target},
+};
+use crate::{backend::Backend, platform, strings::t};
+use codenomad_client::{
+    Receiver, Sender, bounded,
+    settings::{
+        info::metadata,
+        server_admin::{self, UpdateApply, UpdateCheck},
+    },
+};
+use rune::{El, Waker, col, text};
+use rune_theme_codenomad::{
+    Space, TextRole,
+    layout::{self, Layout},
+    settings as chrome,
+};
+use serde_json::Value;
+use std::{cell::RefCell, rc::Rc};
+
+enum AdminFlight {
+    Check(Receiver<server_admin::Result<UpdateCheck>>),
+    Apply(Receiver<server_admin::Result<UpdateApply>>),
+    Restart(Receiver<server_admin::Result<()>>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AdminNotice {
+    Checking,
+    Updating,
+    Restarting,
+    UpToDate,
+    Available { next: String },
+    Unavailable,
+    Error(String),
+}
+
+#[derive(Default)]
+pub(super) struct ServerAdmin {
+    pub(super) picker: RemotePicker,
+    remote_owner: Option<String>,
+    remote_meta: Option<Value>,
+    remote_meta_flight: Option<(Sender<()>, Receiver<Option<Value>>)>,
+    remote_meta_failed: bool,
+    remote_meta_refresh: bool,
+    admin_owner: Option<String>,
+    update_check: Option<UpdateCheck>,
+    flight: Option<AdminFlight>,
+    notice: Option<AdminNotice>,
+}
+
+impl ServerAdmin {
+    pub(super) fn is_local(&self) -> bool {
+        self.picker.is_local()
+    }
+
+    pub(super) fn close(&mut self) {
+        self.picker.dismiss_picker();
+        self.remote_meta_flight = None;
+        self.flight = None;
+    }
+
+    pub(super) fn reset_target(&mut self) {
+        self.remote_owner = None;
+        self.remote_meta = None;
+        self.remote_meta_flight = None;
+        self.remote_meta_failed = false;
+        self.remote_meta_refresh = true;
+        self.admin_owner = None;
+        self.update_check = None;
+        self.flight = None;
+        self.notice = None;
+    }
+
+    pub(super) fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        if self.is_local() {
+            prefs.backend.as_ref().filter(|_| prefs.can_retry())
+        } else {
+            self.picker.backend()
+        }
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: ServersSupport,
+        wake: &Waker,
+        local_meta: Option<&Value>,
+    ) -> bool {
+        let mut changed = self.picker.sync(prefs, servers_support, wake);
+        let target_backend = self.active_backend(prefs).cloned();
+        let target_id = target_backend.as_ref().map(|b| b.client_id.as_str());
+
+        if !self.is_local() {
+            if target_id != self.remote_owner.as_deref() {
+                self.remote_owner = target_id.map(str::to_owned);
+                self.remote_meta = None;
+                self.remote_meta_flight = None;
+                self.remote_meta_failed = false;
+                self.remote_meta_refresh = true;
+                changed = true;
+            }
+            if let Some((_, rx)) = &self.remote_meta_flight {
+                match rx.try_recv() {
+                    Ok(value) => {
+                        self.remote_meta_flight = None;
+                        self.remote_meta_failed = value.is_none();
+                        if let Some(value) = value {
+                            self.remote_meta = Some(value);
+                        }
+                        changed = true;
+                    }
+                    Err(_) if rx.is_closed() => {
+                        self.remote_meta_flight = None;
+                        self.remote_meta_failed = true;
+                        changed = true;
+                    }
+                    Err(_) => {}
+                }
+            }
+            if let Some(backend) = target_backend.as_ref()
+                && self.remote_meta_flight.is_none()
+                && std::mem::take(&mut self.remote_meta_refresh)
+            {
+                let (cancel, cancelled) = bounded(1);
+                let (out, rx) = bounded(1);
+                self.remote_meta_flight = Some((cancel, rx));
+                let (backend, wake) = (backend.clone(), wake.clone());
+                platform::spawn(async move {
+                    if let Some(result) =
+                        platform::reads::cancellable(&cancelled, metadata(&backend)).await
+                        && out.send(result.ok()).await.is_ok()
+                    {
+                        wake();
+                    }
+                });
+                changed = true;
+            }
+        }
+
+        if target_id != self.admin_owner.as_deref() {
+            self.admin_owner = target_id.map(str::to_owned);
+            self.update_check = None;
+            self.flight = None;
+            self.notice = None;
+            changed = true;
+        }
+
+        if let Some(flight) = &self.flight {
+            let done = match flight {
+                AdminFlight::Check(rx) => match rx.try_recv() {
+                    Ok(res) => {
+                        match res {
+                            Ok(check) => {
+                                self.notice = if !check.supported {
+                                    Some(AdminNotice::Unavailable)
+                                } else if check.status.as_deref() == Some("available")
+                                    && let Some(next) = check.next_version.clone()
+                                {
+                                    Some(AdminNotice::Available { next })
+                                } else {
+                                    Some(AdminNotice::UpToDate)
+                                };
+                                self.update_check = Some(check);
+                            }
+                            Err(server_admin::Error::Unavailable(_)) => {
+                                self.notice = Some(AdminNotice::Unavailable);
+                            }
+                            Err(server_admin::Error::Server(msg)) => {
+                                self.notice = Some(AdminNotice::Error(msg));
+                            }
+                            Err(_) => {
+                                self.notice = Some(AdminNotice::Error(
+                                    t("settings.info.actions.failed").to_owned(),
+                                ));
+                            }
+                        }
+                        true
+                    }
+                    Err(_) if rx.is_closed() => {
+                        self.notice = Some(AdminNotice::Error(
+                            t("settings.info.actions.failed").to_owned(),
+                        ));
+                        true
+                    }
+                    Err(_) => false,
+                },
+                AdminFlight::Apply(rx) => match rx.try_recv() {
+                    Ok(res) => {
+                        match res {
+                            Ok(outcome) => {
+                                if outcome.restarting {
+                                    self.notice = Some(AdminNotice::Restarting);
+                                    if !self.is_local() {
+                                        self.remote_meta_refresh = true;
+                                    }
+                                } else if outcome.outcome == "up_to_date" {
+                                    self.notice = Some(AdminNotice::UpToDate);
+                                } else if let Some(next) = outcome.to {
+                                    self.notice = Some(AdminNotice::Available { next });
+                                } else {
+                                    self.notice = None;
+                                }
+                            }
+                            Err(server_admin::Error::Unavailable(_)) => {
+                                self.notice = Some(AdminNotice::Unavailable);
+                            }
+                            Err(server_admin::Error::Server(msg)) => {
+                                self.notice = Some(AdminNotice::Error(msg));
+                            }
+                            Err(_) => {
+                                self.notice = Some(AdminNotice::Error(
+                                    t("settings.info.actions.failed").to_owned(),
+                                ));
+                            }
+                        }
+                        true
+                    }
+                    Err(_) if rx.is_closed() => {
+                        self.notice = Some(AdminNotice::Error(
+                            t("settings.info.actions.failed").to_owned(),
+                        ));
+                        true
+                    }
+                    Err(_) => false,
+                },
+                AdminFlight::Restart(rx) => match rx.try_recv() {
+                    Ok(res) => {
+                        match res {
+                            Ok(()) => {
+                                self.notice = Some(AdminNotice::Restarting);
+                                if !self.is_local() {
+                                    self.remote_meta_refresh = true;
+                                }
+                            }
+                            Err(server_admin::Error::Server(msg)) => {
+                                self.notice = Some(AdminNotice::Error(msg));
+                            }
+                            Err(_) => {
+                                self.notice = Some(AdminNotice::Error(
+                                    t("settings.info.actions.failed").to_owned(),
+                                ));
+                            }
+                        }
+                        true
+                    }
+                    Err(_) if rx.is_closed() => {
+                        self.notice = Some(AdminNotice::Error(
+                            t("settings.info.actions.failed").to_owned(),
+                        ));
+                        true
+                    }
+                    Err(_) => false,
+                },
+            };
+            if done {
+                self.flight = None;
+                changed = true;
+            }
+        }
+
+        let active_meta = if self.is_local() {
+            local_meta
+        } else {
+            self.remote_meta.as_ref()
+        };
+        if self.flight.is_none()
+            && self.update_check.is_none()
+            && self.notice.is_none()
+            && let Some(meta) = active_meta
+            && meta["serverSelfUpdate"]["supported"] == true
+            && let Some(backend) = target_backend
+        {
+            self.start_check(backend, wake.clone());
+            changed = true;
+        }
+        changed
+    }
+
+    fn start_check(&mut self, backend: Backend, wake: Waker) {
+        if self.flight.is_some() {
+            return;
+        }
+        let (out, rx) = bounded(1);
+        self.flight = Some(AdminFlight::Check(rx));
+        self.notice = Some(AdminNotice::Checking);
+        platform::spawn(async move {
+            let res = server_admin::check_update(&backend).await;
+            if out.send(res).await.is_ok() {
+                wake();
+            }
+        });
+    }
+
+    fn start_apply(&mut self, backend: Backend, wake: Waker) {
+        if self.flight.is_some() {
+            return;
+        }
+        let (out, rx) = bounded(1);
+        self.flight = Some(AdminFlight::Apply(rx));
+        self.notice = Some(AdminNotice::Updating);
+        platform::spawn(async move {
+            let res = server_admin::apply_update(&backend).await;
+            if out.send(res).await.is_ok() {
+                wake();
+            }
+        });
+    }
+
+    fn start_restart(&mut self, backend: Backend, wake: Waker) {
+        if self.flight.is_some() {
+            return;
+        }
+        let (out, rx) = bounded(1);
+        self.flight = Some(AdminFlight::Restart(rx));
+        self.notice = Some(AdminNotice::Restarting);
+        platform::spawn(async move {
+            let res = server_admin::restart(&backend).await;
+            if out.send(res).await.is_ok() {
+                wake();
+            }
+        });
+    }
+
+    pub(super) fn controls_card<S: 'static>(
+        &self,
+        meta: &Value,
+        shared: &Rc<RefCell<Preferences>>,
+        access: fn(&mut S) -> Option<&mut super::Info>,
+    ) -> Option<El> {
+        let can_update = meta["serverSelfUpdate"]["supported"] == true;
+        let can_restart = meta["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|c| c == "server-restart"));
+        if !can_update && !can_restart && self.is_local() {
+            return None;
+        }
+        let busy = self.flight.is_some();
+        let mut rows = col().full_width().separate(Space::Sm);
+        if let Some(version) = meta["serverVersion"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            rows = rows.child(chrome::info_row(
+                t("settings.info.version.server"),
+                version,
+                false,
+            ));
+        }
+        if let Some(host) = meta["system"]["hostname"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            rows = rows.child(chrome::info_row(
+                t("settings.info.server.hostname"),
+                host,
+                false,
+            ));
+        }
+        if let Some(os) = meta["system"]["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            rows = rows.child(chrome::info_row(t("settings.info.server.os"), os, false));
+        }
+        if let Some(arch) = meta["system"]["arch"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            rows = rows.child(chrome::info_row(
+                t("settings.info.server.arch"),
+                arch,
+                false,
+            ));
+        }
+        if let Some(root) = meta["workspaceRoot"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            rows = rows.child(chrome::info_row(
+                t("settings.info.server.root"),
+                root,
+                false,
+            ));
+        }
+        if let Some(notice) = &self.notice {
+            let line = match notice {
+                AdminNotice::Checking => text(t("releases.desktop.checking"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+                AdminNotice::Updating => text(t("releases.desktop.downloading"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+                AdminNotice::Restarting => text(t("settings.info.server.restarting"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+                AdminNotice::UpToDate => text(t("releases.desktop.current"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+                AdminNotice::Available { next } => {
+                    text(format!("{}: {next}", t("settings.info.updates.latest")))
+                        .text_role(TextRole::Small)
+                        .role("status")
+                }
+                AdminNotice::Unavailable => text(t("settings.info.server.updateUnavailable"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+                AdminNotice::Error(msg) => rune_theme_codenomad::feedback::inline_error(msg),
+            };
+            rows = rows.child(line);
+        } else if !can_update && !self.is_local() {
+            rows = rows.child(
+                text(t("settings.info.server.updateUnavailable"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+            );
+        }
+
+        let mut actions = layout::action_row();
+        if can_update {
+            let update_shared = shared.clone();
+            actions = actions.child(
+                chrome::primary_action(t("settings.info.server.update"), busy, move |s: &mut S| {
+                    let Some(info) = access(s) else { return };
+                    let prefs = update_shared.borrow();
+                    if let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
+                        && let Some(wake) = prefs.window_wake.clone().or(prefs.main_wake.clone())
+                    {
+                        info.server_admin.start_apply(backend, wake);
+                    }
+                })
+                .key("info-server-update"),
+            );
+            let check_shared = shared.clone();
+            actions = actions.child(
+                chrome::secondary_action(
+                    t("settings.info.updates.refresh"),
+                    busy,
+                    move |s: &mut S| {
+                        let Some(info) = access(s) else { return };
+                        let prefs = check_shared.borrow();
+                        if let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
+                            && let Some(wake) =
+                                prefs.window_wake.clone().or(prefs.main_wake.clone())
+                        {
+                            info.server_admin.start_check(backend, wake);
+                        }
+                    },
+                )
+                .key("info-server-update-check"),
+            );
+        }
+        if can_restart {
+            let restart_shared = shared.clone();
+            actions = actions.child(
+                chrome::secondary_action(
+                    t("settings.info.server.restart"),
+                    busy,
+                    move |s: &mut S| {
+                        let Some(info) = access(s) else { return };
+                        let prefs = restart_shared.borrow();
+                        if let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
+                            && let Some(wake) =
+                                prefs.window_wake.clone().or(prefs.main_wake.clone())
+                        {
+                            info.server_admin.start_restart(backend, wake);
+                        }
+                    },
+                )
+                .key("info-server-restart"),
+            );
+        }
+        if can_update || can_restart {
+            rows = rows.child(actions);
+        }
+        Some(chrome::card(rows))
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub(super) fn remote_view<S: 'static>(
+        &self,
+        prefs: &Preferences,
+        shared: &Rc<RefCell<Preferences>>,
+        access: fn(&mut S) -> Option<&mut super::Info>,
+        edit: fn(&mut S) -> &mut super::Info,
+    ) -> El {
+        if !self.picker.ready() {
+            return self.picker.status_card_view(prefs, edit);
+        }
+        if let Some(meta) = &self.remote_meta {
+            return self
+                .controls_card(meta, shared, access)
+                .unwrap_or_else(rune::el);
+        }
+        if self.remote_meta_failed {
+            let retry_shared = shared.clone();
+            return chrome::card(
+                layout::action_row()
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "settings.info.connectivity.loadFailed",
+                    )))
+                    .child(chrome::secondary_action(
+                        t("sessionList.loadError.retry"),
+                        false,
+                        move |s: &mut S| {
+                            let Some(info) = access(s) else { return };
+                            info.server_admin.remote_meta_failed = false;
+                            info.server_admin.remote_meta_refresh = true;
+                            if let Some(wake) = retry_shared
+                                .borrow()
+                                .window_wake
+                                .as_ref()
+                                .or(retry_shared.borrow().main_wake.as_ref())
+                            {
+                                wake();
+                            }
+                        },
+                    )),
+            );
+        }
+        chrome::card(rune_theme_codenomad::loading::status(t("rune.loading")))
+    }
+}
+
+impl ServerPicker for super::Info {
+    const KEY: &'static str = "info-server";
+
+    fn picker(&mut self) -> &mut RemotePicker {
+        &mut self.server_admin.picker
+    }
+
+    fn choose(&mut self, prefs: &mut Preferences, target: Target) {
+        if self.server_admin.flight.is_some() {
+            self.server_admin.picker.dismiss_picker();
+            return;
+        }
+        if self.server_admin.picker.preselect(prefs, target) {
+            self.server_admin.reset_target();
+        }
+    }
+
+    fn retry(&mut self) {
+        self.server_admin.reset_target();
+        self.server_admin.picker.retry();
+    }
+}

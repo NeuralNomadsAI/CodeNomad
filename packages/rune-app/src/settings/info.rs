@@ -17,6 +17,7 @@ use std::{cell::RefCell, rc::Rc};
 use platform::updater::{CheckResult, UpdateFeed, VerifiedOffer, resolve_feed};
 
 mod diagnostics;
+mod server_admin;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod update_tests;
 
@@ -134,6 +135,7 @@ pub(super) struct Info {
     support_open: ExternalLink,
     release_open: ExternalLink,
     diagnostics: diagnostics::Diagnostics,
+    server_admin: server_admin::ServerAdmin,
     #[cfg(not(target_arch = "wasm32"))]
     updater_check: Option<Receiver<CheckResult>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -198,6 +200,7 @@ impl Info {
         support_open.clear();
         let mut diagnostics = std::mem::take(&mut self.diagnostics);
         diagnostics.reset();
+        self.server_admin.close();
         *self = Self {
             release_open,
             support_open,
@@ -206,7 +209,21 @@ impl Info {
         };
     }
 
+    #[cfg(any(test, target_arch = "wasm32", mobile))]
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
+        self.poll_with_servers(
+            prefs,
+            super::opencode::remote::ServersSupport::Unsupported,
+            wake,
+        )
+    }
+
+    pub(super) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: super::opencode::remote::ServersSupport,
+        wake: &Waker,
+    ) -> bool {
         let backend = prefs.backend.as_ref().filter(|_| prefs.can_retry());
         let owner = backend.map(|backend| backend.client_id.as_str());
         let mut changed = owner != self.owner.as_deref();
@@ -261,6 +278,10 @@ impl Info {
                 !cfg!(any(test, target_os = "ios")) && !rune_theme_codenomad::shell::is_headless();
             changed |= self.poll_desktop_updater(wake, enabled.then_some(start_check), backend);
         }
+        let local_meta = self.current(prefs).cloned();
+        changed |= self
+            .server_admin
+            .poll(prefs, servers_support, wake, local_meta.as_ref());
         changed
     }
 
@@ -573,7 +594,55 @@ impl Info {
         }
     }
 
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub fn dismiss_picker(&mut self) -> bool {
+        self.server_admin.picker.dismiss_picker()
+    }
+
+    #[cfg(any(test, target_arch = "wasm32", mobile))]
     pub fn view<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Info>,
+        remote: Option<fn(&mut S)>,
+    ) -> El {
+        self.local_view(shared, layers, access, remote)
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub(super) fn view_with_servers<S: 'static>(
+        &self,
+        shared: &Rc<RefCell<Preferences>>,
+        servers_support: super::opencode::remote::ServersSupport,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> Option<&mut Info>,
+        edit: fn(&mut S) -> &mut Info,
+        remote: Option<fn(&mut S)>,
+    ) -> El {
+        let prefs = shared.borrow();
+        let selector = self
+            .server_admin
+            .picker
+            .selector_view(&prefs, servers_support, shared, layers, edit);
+        let body = if self.server_admin.is_local() {
+            drop(prefs);
+            self.local_view(shared, layers, access, remote)
+        } else {
+            self.server_admin.remote_view(&prefs, shared, access, edit)
+        };
+        if let Some(selector) = selector {
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(selector)
+                .child(body)
+        } else {
+            body
+        }
+    }
+
+    fn local_view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
         layers: &mut Vec<El>,
@@ -846,9 +915,11 @@ impl Info {
                 )
             }))
             .build();
+        let server_controls = self.server_admin.controls_card(value, shared, access);
         col()
             .full_width()
             .children([about, updates, support])
+            .children(server_controls)
             .child(
                 self.diagnostics
                     .view(shared, access, value.as_object().is_some()),

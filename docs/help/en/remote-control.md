@@ -98,6 +98,7 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Password sign-in, password changes, local token bootstrap | Host loopback only. Devices authenticate by pairing. |
 | Remote Control status | Paired devices can read the status and see paired devices and pending access requests for their tunnel or direct HTTPS address. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
 | Saved servers and backend relay | Paired clients can use and manage host-saved servers when the feature and host capabilities allow it. See [saved servers](remote-access.md#saved-servers). |
+| Paired server administration | From CodeNomad Desktop, select a paired server in **Settings → Info**, **Settings → OpenCode**, **Settings → Remote Access**, or **Settings → Config Files** to inspect OpenCode logs, manage paired devices (pairing links, rename, revoke, and previews, without stopping the tunnel), edit OpenCode config files, or run **Update server** and **Restart server** on a standalone server. Paired browsers remain blocked from these controls. |
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
 | SideCar pages and WebSockets (`/sidecars/`) | The tunnel blocks both. A browser paired over direct HTTPS can use them when the host turns on [**Open SideCars over HTTPS**](browser-sidecars.md#register-sidecar) in **Settings → SideCars**. |
 | SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |

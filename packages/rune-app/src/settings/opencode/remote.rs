@@ -76,7 +76,7 @@ impl State {
         self.selected == Target::Local
     }
 
-    pub(super) fn ready(&self) -> bool {
+    pub(in crate::settings) fn ready(&self) -> bool {
         self.is_local() || (self.admission == Some(Admission::Compatible) && self.backend.is_some())
     }
 

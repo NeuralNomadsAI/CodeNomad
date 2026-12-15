@@ -106,6 +106,13 @@ pub fn document(
     if config::serve() || bench::missions_run() {
         capabilities.push("missions");
     }
+    let self_update = crate::host::upgrade::capability();
+    if self_update["supported"] == true {
+        capabilities.push("server-self-update");
+    }
+    if config::serve() {
+        capabilities.push("server-restart");
+    }
     let mut meta = json!({
         "apiContract": API_CONTRACT, "capabilities": capabilities,
         "localUrl": format!("http://127.0.0.1:{port}"), "localPort": port, "host": "127.0.0.1",
@@ -122,6 +129,7 @@ pub fn document(
     if let Some(hostname) = os_name::hostname() {
         meta["system"]["hostname"] = json!(hostname);
     }
+    meta["serverSelfUpdate"] = self_update;
     if let Some(server_id) = server_id {
         meta["serverId"] = json!(server_id);
     }

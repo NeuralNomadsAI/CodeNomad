@@ -71,6 +71,7 @@ pub(super) struct Editor {
     reverify: bool,
     conflict: bool,
     picker_open: bool,
+    server: super::opencode::remote::State,
 }
 
 type Stamp = (u64, u64, u64);
@@ -146,6 +147,20 @@ impl Editor {
         self.goal = None;
         self.confirm = None;
         self.picker_open = false;
+        self.server.dismiss_picker();
+    }
+
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub fn dismiss_picker(&mut self) -> bool {
+        self.server.dismiss_picker()
+    }
+
+    fn active_backend<'a>(&'a self, prefs: &'a Preferences) -> Option<&'a Backend> {
+        if self.server.is_local() {
+            prefs.backend.as_ref()
+        } else {
+            self.server.backend()
+        }
     }
 
     pub fn has_editor(&self) -> bool {
@@ -165,7 +180,7 @@ impl Editor {
             && !self.conflict
             && prefs.can_retry()
             && !prefs.transport_lost()
-            && prefs.backend.as_ref().is_some_and(|backend| {
+            && self.active_backend(prefs).is_some_and(|backend| {
                 self.owner
                     .as_ref()
                     .is_some_and(|owner| owner.verified_for_write(backend))
@@ -178,9 +193,30 @@ impl Editor {
         self.dirty() || self.busy() || self.unconfirmed_baseline
     }
 
+    #[cfg(any(test, target_arch = "wasm32", mobile))]
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker, visible: bool) -> bool {
-        let mut changed = false;
-        if let Some(backend) = prefs.backend.as_ref()
+        self.poll_with_servers(
+            prefs,
+            super::opencode::remote::ServersSupport::Unsupported,
+            wake,
+            visible,
+        )
+    }
+
+    pub(super) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: super::opencode::remote::ServersSupport,
+        wake: &Waker,
+        visible: bool,
+    ) -> bool {
+        let mut changed = if visible {
+            self.server.sync(prefs, servers_support, wake)
+        } else {
+            false
+        };
+        let target_backend = self.active_backend(prefs).cloned();
+        if let Some(backend) = target_backend.as_ref()
             && let Some(owner) = self.owner.as_mut()
         {
             if owner.same_backend_server(backend) {
@@ -209,8 +245,10 @@ impl Editor {
             } else {
                 self.authority.fetch_add(1, Ordering::SeqCst);
                 let authority = self.authority.clone();
+                let server = std::mem::take(&mut self.server);
                 *self = Self {
                     authority,
+                    server,
                     owner: Some(ServerOwner::from_backend(backend)),
                     ..Self::default()
                 };
@@ -272,7 +310,7 @@ impl Editor {
                 Err(_) => {}
             }
         }
-        let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry()) else {
+        let Some(backend) = target_backend.as_ref().filter(|_| prefs.can_retry()) else {
             self.suspend();
             return changed;
         };
@@ -617,7 +655,7 @@ impl Editor {
         if !self.can_write(prefs) {
             return;
         }
-        let Some(backend) = prefs.backend.as_ref() else {
+        let Some(backend) = self.active_backend(prefs) else {
             return;
         };
         let version = self.version.clone();
@@ -760,6 +798,35 @@ impl Editor {
         self.notice = Some("filesPanel.draftConflict");
     }
 
+    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
+    pub(super) fn view_with_servers<S: 'static>(
+        &self,
+        servers_support: super::opencode::remote::ServersSupport,
+        layers: &mut Vec<El>,
+        shared: &std::rc::Rc<std::cell::RefCell<Preferences>>,
+        edit: fn(&mut S) -> &mut Editor,
+    ) -> El {
+        let prefs = shared.borrow();
+        let selector = self
+            .server
+            .selector_view(&prefs, servers_support, shared, layers, edit);
+        let body = if !self.server.is_local() && !self.server.ready() {
+            self.server.status_card_view(&prefs, edit)
+        } else {
+            drop(prefs);
+            self.view(layers, shared, edit)
+        };
+        if let Some(selector) = selector {
+            col()
+                .full_width()
+                .separate(Space::Md)
+                .child(selector)
+                .child(body)
+        } else {
+            body
+        }
+    }
+
     pub fn view<S: 'static>(
         &self,
         layers: &mut Vec<El>,
@@ -769,7 +836,7 @@ impl Editor {
         let prefs = shared.borrow();
         let readable = prefs.can_retry()
             && !prefs.transport_lost()
-            && prefs.backend.as_ref().is_some_and(|backend| {
+            && self.active_backend(&prefs).is_some_and(|backend| {
                 self.owner
                     .as_ref()
                     .is_some_and(|owner| owner.verified_for_write(backend))
@@ -941,6 +1008,36 @@ impl Editor {
             }));
         }
         chrome::card(view)
+    }
+}
+
+impl super::opencode::remote::ServerPicker for Editor {
+    const KEY: &'static str = "config-files-server";
+
+    fn picker(&mut self) -> &mut super::opencode::remote::State {
+        &mut self.server
+    }
+
+    fn choose(&mut self, prefs: &mut Preferences, target: super::opencode::remote::Target) {
+        if self.dirty() || self.busy() || !self.unconfirmed_writes.is_empty() {
+            self.server.dismiss_picker();
+            return;
+        }
+        if self.server.preselect(prefs, target) {
+            self.authority.fetch_add(1, Ordering::SeqCst);
+            let authority = self.authority.clone();
+            let server = std::mem::take(&mut self.server);
+            *self = Self {
+                authority,
+                server,
+                ..Self::default()
+            };
+        }
+    }
+
+    fn retry(&mut self) {
+        self.notice = None;
+        self.server.retry();
     }
 }
 
