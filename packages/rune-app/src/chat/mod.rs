@@ -6,6 +6,8 @@ pub(crate) mod authentication;
 pub(crate) mod connection;
 #[cfg(test)]
 mod content_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cross_lot_f01_tests;
 mod document;
 pub(crate) mod events;
 pub(crate) mod links;

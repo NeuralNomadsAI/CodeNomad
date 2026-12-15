@@ -368,23 +368,7 @@ pub(super) fn handle_content_failed(s: &mut State) {
 }
 
 pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
-    s.stream_offline = true;
-    s.loading_from_connected_workspace = false;
-    s.transcript_display.tool_clock.pause();
-    if matches!(&event, Event::AuthenticationRequired(..)) {
-        s.conversation_stream_connected = false;
-        s.session_snapshots.clear();
-        crate::launcher::clear_pending_warm_preview(s, None);
-        s.saved_form_drafts.clear();
-    }
-    s.transcript_display.receipts.clear();
-    s.transcript_display.children.clear();
-    s.transcript_display.pictures.clear();
-    s.transcript_display.usage_family.close();
-    #[cfg(target_arch = "wasm32")]
-    if !platform::pairing::required(s) {
-        platform::pairing::observe(s);
-    }
+    let is_auth = matches!(&event, Event::AuthenticationRequired(..));
     if let Event::AuthenticationRequired(auth) = event {
         if !settings::conversation_authentication(s, auth) {
             return Step::Skip;
@@ -394,6 +378,24 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
         if s.composer.deferred_prompt_receipt.is_none() {
             composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
         }
+    }
+    if is_auth {
+        crate::timeline::go_offline(s);
+        s.conversation_stream_connected = false;
+        s.session_snapshots.clear();
+        crate::launcher::clear_pending_warm_preview(s, None);
+        s.saved_form_drafts.clear();
+    }
+    s.stream_offline = true;
+    s.loading_from_connected_workspace = false;
+    s.transcript_display.tool_clock.pause();
+    s.transcript_display.receipts.clear();
+    s.transcript_display.children.clear();
+    s.transcript_display.pictures.clear();
+    s.transcript_display.usage_family.close();
+    #[cfg(target_arch = "wasm32")]
+    if !platform::pairing::required(s) {
+        platform::pairing::observe(s);
     }
     s.composer.picker.set_attachments_supported(false);
     s.status_permissions.online(false);
@@ -484,6 +486,11 @@ pub(crate) fn on_pairing_lost(s: &mut State) {
     crate::timeline::go_offline(s);
     chat::reader::cancel_page(s);
     s.transcript_display.reading_mut().discard_passage();
+    s.composer.voice.cancel_dictation();
+    s.composer.live_voice.dismiss();
+    s.composer.device.cancel();
+    s.session_snapshots.clear();
+    crate::launcher::clear_pending_warm_preview(s, None);
 }
 
 #[cfg(target_arch = "wasm32")]

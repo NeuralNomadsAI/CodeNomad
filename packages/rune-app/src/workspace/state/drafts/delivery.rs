@@ -63,6 +63,9 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
         adopt_recovered_draft(s, &backend.session);
     }
     if !same_session {
+        s.composer.voice.cancel_dictation();
+        s.composer.live_voice.dismiss();
+        s.composer.device.cancel();
         s.composer = Default::default();
     } else {
         s.composer.draft.literal_spans = crate::composer::literal::ranges(&s.draft).collect();
