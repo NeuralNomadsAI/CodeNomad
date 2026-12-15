@@ -44,7 +44,7 @@ mod tests {
     }
 
     fn view(s: &FallbackApp, cx: &mut Cx<FallbackApp>) -> El {
-        layout::render(cx, |_| {
+        layout::render(cx, |cx| {
             let mut layer = Vec::new();
             popup_fallback(
                 cx.popup_menu_fallback_open(),
