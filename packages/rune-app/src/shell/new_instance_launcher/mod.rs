@@ -6,7 +6,7 @@ use crate::{
     State,
     launcher::recent,
     settings,
-    shell::{Panels, directory_browser, shortcuts, temporary},
+    shell::{Panels, blocked_by_higher_modal, directory_browser, shortcuts, temporary},
     workspace,
 };
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
@@ -75,18 +75,6 @@ impl LauncherMenu {
         self.return_focus = None;
         self.pending_restore_focus = None;
     }
-}
-
-pub(super) fn blocked_by_higher_modal(s: &State) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    if crate::platform::pairing::required(s) {
-        return true;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
-        return true;
-    }
-    shortcuts::authentication_required(s)
 }
 
 fn blocked_for_open(s: &State) -> bool {

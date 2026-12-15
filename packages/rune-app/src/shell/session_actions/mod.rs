@@ -32,7 +32,6 @@ use crate::{
     State,
     backend::Backend,
     catalog::{Project, Sessions},
-    shell::shortcuts,
 };
 use codenomad_client::{
     Receiver, Sender,
@@ -388,30 +387,6 @@ fn active_scope(s: &State) -> Option<(Backend, Project, u64)> {
 
 fn scope_key(backend: &Backend, project: &Project, generation: u64) -> (String, String, u64) {
     (backend.base.clone(), project.id.clone(), generation)
-}
-
-fn handle_unauthorized(s: &mut State, backend: &Backend) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = crate::settings::authentication_required(s, backend);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = backend;
-        crate::platform::pairing::observe(s);
-    }
-}
-
-fn blocked_by_higher_modal(s: &State) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    if crate::platform::pairing::required(s) {
-        return true;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
-        return true;
-    }
-    shortcuts::authentication_required(s)
 }
 
 pub(crate) fn is_open(s: &State) -> bool {

@@ -45,6 +45,30 @@ pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
     shortcuts::modal_open(s) || shortcuts::authentication_required(s)
 }
 
+pub(crate) fn blocked_by_higher_modal(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if crate::platform::pairing::required(s) {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::chat::authentication::open(s) {
+        return true;
+    }
+    shortcuts::authentication_required(s)
+}
+
+pub(crate) fn handle_unauthorized(s: &mut State, backend: &crate::backend::Backend) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = crate::settings::authentication_required(s, backend);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = backend;
+        crate::platform::pairing::observe(s);
+    }
+}
+
 pub(crate) use panels::{Panels, header_mounted, toggle as toggle_panel};
 pub(crate) use right_panel::effective_active_tab as right_panel_shown_tab;
 

@@ -1,10 +1,10 @@
 use super::{
     RENAME_CLOSE_KEY, RENAME_INPUT_KEY,
     actions::{cancel_delete, cancel_rename, commit_rename, confirm_delete},
-    blocked_by_higher_modal,
 };
 use crate::{
     State, screen,
+    shell::blocked_by_higher_modal,
     strings::{locale, t, with_locale},
 };
 use rune::{El, Key, KeyEvent, Mods, Tx};

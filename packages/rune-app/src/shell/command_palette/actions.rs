@@ -5,6 +5,7 @@ use crate::{
     backend::Backend,
     launcher, platform,
     shell::{
+        handle_unauthorized,
         notifications::{self, Category},
         shortcuts,
     },
@@ -164,18 +165,6 @@ pub(super) fn prune_scanning(s: &State) -> bool {
         &s.command_palette.actions.flight,
         Some(Flight::PruneScan { scope, .. }) if s.current_scope(scope)
     )
-}
-
-fn handle_unauthorized(s: &mut State, backend: &Backend) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = crate::settings::authentication_required(s, backend);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = backend;
-        crate::platform::pairing::observe(s);
-    }
 }
 
 fn reload_active(s: &mut State, session_id: &str, tx: &mut Tx) {

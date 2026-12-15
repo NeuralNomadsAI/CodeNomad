@@ -6,13 +6,16 @@ use super::{
         archive_changed, close_filter_bar, expand_active_branches, expand_ancestors_for_active,
         prune_filtered_selection, save_expansion,
     },
-    handle_unauthorized, scope_key,
+    scope_key,
 };
 use crate::{
     State,
     backend::Backend,
     platform,
-    shell::notifications::{self, Category},
+    shell::{
+        handle_unauthorized,
+        notifications::{self, Category},
+    },
     strings::{locale, t},
     workspace,
 };

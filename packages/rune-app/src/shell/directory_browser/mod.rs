@@ -6,7 +6,7 @@ use crate::{
     State,
     backend::Backend,
     launcher, platform,
-    shell::{Panels, shortcuts},
+    shell::{Panels, blocked_by_higher_modal, shortcuts},
     strings::t,
     workspace,
 };
@@ -160,18 +160,6 @@ impl Browser {
             None
         }
     }
-}
-
-pub(super) fn blocked_by_higher_modal(s: &State) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    if crate::platform::pairing::required(s) {
-        return true;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
-        return true;
-    }
-    shortcuts::authentication_required(s)
 }
 
 fn blocked_for_open(s: &State) -> bool {
