@@ -1,5 +1,5 @@
 use super::{
-    ImageSearch, code_block_index, diff_block_index,
+    ImageSearch,
     highlight_cache::{
         MAX_SYNTAX_CACHE_BYTES, MAX_SYNTAX_CACHE_ENTRIES, MAX_SYNTAX_ENTRY_SOURCE_BYTES,
         cached_syntax_spans, clear_syntax_cache, syntax_cache_stats,
@@ -86,7 +86,7 @@ fn render_prose_snapshot(
                     move |card, frame| {
                         code_log.borrow_mut().push(FrameSnap {
                             raw_index: frame.index,
-                            global_index: code_block_index(frame.index),
+                            global_index: frame.index,
                             language: frame.language.map(str::to_owned),
                             source: frame.source.to_owned(),
                             open: frame.open,
@@ -96,7 +96,7 @@ fn render_prose_snapshot(
                     move |card, frame| {
                         diff_log.borrow_mut().push(DiffSnap {
                             raw_index: frame.index,
-                            global_index: diff_block_index(frame.index),
+                            global_index: frame.index,
                             source: frame.source.to_owned(),
                             open: frame.open,
                         });

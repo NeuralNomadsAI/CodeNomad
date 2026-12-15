@@ -38,7 +38,7 @@ pub(crate) fn codenomad_markdown_style(
     highlight: bool,
 ) -> Box<MarkdownStyle> {
     let style = codenomad_markdown_headings(kit, dark);
-    let style = codenomad_markdown_margins(style);
+    let style = codenomad_markdown_margins(style, dark);
     let style = codenomad_markdown_code(style, dark, code_block_border);
     let style = codenomad_markdown_blocks(style, dark);
     codenomad_markdown_links(style, kit, dark, highlight)
@@ -54,7 +54,7 @@ fn prose_body_size(base_size: f32) -> f32 {
     (base_size * 1.027).min(13.4)
 }
 
-pub(crate) fn heading_font_for_level(dark: bool, level: u8) -> rune::TextStyle {
+fn heading_font_for_level(dark: bool, level: u8) -> rune::TextStyle {
     let t = tokens(dark);
     let base = t.number("font-size-base").px();
     let weight = t.number("font-weight-semibold").px();
@@ -76,7 +76,7 @@ pub(crate) fn heading_font_for_level(dark: bool, level: u8) -> rune::TextStyle {
     rune::TextStyle::new(size, weight).lh(lh)
 }
 
-pub(crate) fn heading_margin_for_level(dark: bool, level: u8) -> [f32; 2] {
+fn heading_margin_for_level(dark: bool, level: u8) -> [f32; 2] {
     let size = heading_font_for_level(dark, level).size;
     [size * 0.9, size * 0.55]
 }
@@ -88,7 +88,7 @@ fn codenomad_markdown_headings(kit: &rune_kit::Kit, dark: bool) -> Box<MarkdownS
     let body_size = prose_body_size(base.size);
     let body_font = rune::TextStyle::new(body_size, base.weight)
         .lh((body_size * t.number("line-height-normal").px()).round());
-    // Apply levels 1..=4 in ascending order because rune-kit's level 3 also populates level 4+.
+    // Apply levels 1..=6 in ascending order because levels 3 and 4 cascade to deeper levels.
     Box::new(
         MarkdownStyle::from_kit(kit)
             .body_font(body_font)
@@ -96,18 +96,24 @@ fn codenomad_markdown_headings(kit: &rune_kit::Kit, dark: bool) -> Box<MarkdownS
             .heading_font(2, heading_font_for_level(dark, 2))
             .heading_font(3, heading_font_for_level(dark, 3))
             .heading_font(4, heading_font_for_level(dark, 4))
+            .heading_font(5, heading_font_for_level(dark, 5))
+            .heading_font(6, heading_font_for_level(dark, 6))
             .heading_color(t.color("text-primary")),
     )
 }
 
 #[inline(never)]
-fn codenomad_markdown_margins(style: Box<MarkdownStyle>) -> Box<MarkdownStyle> {
+fn codenomad_markdown_margins(style: Box<MarkdownStyle>, dark: bool) -> Box<MarkdownStyle> {
+    let m5 = heading_margin_for_level(dark, 5);
+    let m6 = heading_margin_for_level(dark, 6);
     Box::new(
         (*style)
             .heading_margin(1, 14.4, 8.8)
             .heading_margin(2, 13.95, 8.53)
             .heading_margin(3, 13.5, 8.25)
             .heading_margin(4, 13.05, 7.98)
+            .heading_margin(5, m5[0], m5[1])
+            .heading_margin(6, m6[0], m6[1])
             .paragraph_margin(0.0, 16.0)
             .code_margin(10.0, 10.0)
             .table_margin(16.0, 16.0),

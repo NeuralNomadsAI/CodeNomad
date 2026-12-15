@@ -11,7 +11,6 @@ mod html_presentation;
 mod normalize;
 mod panes;
 mod search;
-mod segments;
 mod stream_cache;
 mod style;
 #[cfg(test)]
@@ -31,12 +30,8 @@ pub use search::{
     ImageSearch, LiftedImage, prose_has_highlight_with_images, prose_has_match,
     prose_has_match_with_images, prose_lifted_images,
 };
-use segments::{slice_matches, split_deep_headings};
 pub use style::{ProseAccent, with_prose_accent};
-pub(crate) use style::{
-    blockquote_frame, codenomad_markdown_style, heading_font_for_level, heading_margin_for_level,
-    prose_style,
-};
+pub(crate) use style::{blockquote_frame, codenomad_markdown_style, prose_style};
 
 pub fn prose_image(image: El) -> El {
     image.radius(0.0).cursor(rune::Cursor::Default)
@@ -102,44 +97,6 @@ type ProseHighlights = (
     Vec<(Vec<std::ops::Range<usize>>, rune_kit::markdown::Highlight)>,
     Option<String>,
 );
-
-thread_local! {
-    static CODE_BLOCK_OFFSET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static DIFF_BLOCK_OFFSET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Returns the document-wide code block index when rendering split Markdown heading segments.
-pub fn code_block_index(frame_index: usize) -> usize {
-    frame_index + CODE_BLOCK_OFFSET.with(std::cell::Cell::get)
-}
-
-/// Returns the document-wide diff block index when rendering split Markdown heading segments.
-pub fn diff_block_index(frame_index: usize) -> usize {
-    frame_index + DIFF_BLOCK_OFFSET.with(std::cell::Cell::get)
-}
-
-fn with_block_offsets<T>(code_offset: usize, diff_offset: usize, f: impl FnOnce() -> T) -> T {
-    CODE_BLOCK_OFFSET.with(|code_slot| {
-        DIFF_BLOCK_OFFSET.with(|diff_slot| {
-            let prev_code = code_slot.replace(code_offset);
-            let prev_diff = diff_slot.replace(diff_offset);
-            struct Reset<'a>(
-                &'a std::cell::Cell<usize>,
-                usize,
-                &'a std::cell::Cell<usize>,
-                usize,
-            );
-            impl Drop for Reset<'_> {
-                fn drop(&mut self) {
-                    self.0.set(self.1);
-                    self.2.set(self.3);
-                }
-            }
-            let _guard = Reset(code_slot, prev_code, diff_slot, prev_diff);
-            f()
-        })
-    })
-}
 
 #[inline(never)]
 fn prose_highlights(
@@ -311,58 +268,27 @@ pub(crate) fn render_document_markdown<S: 'static>(
     image: std::rc::Rc<impl Fn(&str) -> Option<rune::Image> + 'static>,
 ) -> El {
     let kit = &*kit(dark);
-    let build_one = |seg_source: String, seg_style: MarkdownStyle, code_offset: usize| {
-        let (open, wrap, code_header, image) = (
-            open.clone(),
-            wrap.clone(),
-            code_header.clone(),
-            image.clone(),
-        );
-        with_block_offsets(code_offset, 0, || {
-            Markdown::new(seg_source)
-                .style(seg_style)
-                .tasks_read_only()
-                .selectable(true)
-                .scroll_wide(true)
-                .code_wrap(move |index, src| wrap(index + code_offset, src))
-                .code_frame(move |body, code| {
-                    rune::col()
-                        .w_full()
-                        .child(code_header(code))
-                        .child(fence_viewport(body, code.wrapped))
-                })
-                .quote_frame(blockquote_frame(dark))
-                .on_link_tx(move |state, href, tx| open(state, href, tx))
-                .images(move |src| image(src))
-                .diagram_renderer(|src, ctx| {
-                    let style =
-                        crate::document_reader::fit_diagram(ctx.style.clone(), ctx.available_width);
-                    rune_kit::mermaid::render(src, &style)
-                })
-                .diagram_frame(move |diagram, _| diagram.label(diagram_label))
-                .build(kit)
+    Markdown::new(source.to_owned())
+        .style(style)
+        .tasks_read_only()
+        .selectable(true)
+        .scroll_wide(true)
+        .code_wrap(move |index, src| wrap(index, src))
+        .code_frame(move |body, code| {
+            rune::col()
+                .w_full()
+                .child(code_header(code))
+                .child(fence_viewport(body, code.wrapped))
         })
-    };
-    let Some((segments, ref_defs)) = split_deep_headings(source, dark, 16.0) else {
-        return build_one(source.to_owned(), style, 0);
-    };
-    let mut container = rune::col().w_full().selection_group(true);
-    let mut prev_bottom = 0.0f32;
-    for (idx, seg) in segments.into_iter().enumerate() {
-        let (slice, _, seg_style) = seg.render_source(source, &ref_defs, &style, dark);
-        let mut el = build_one(slice, seg_style, seg.code_offset)
-            .selection_group(false)
-            .key(format!("md-seg-{idx}"));
-        if idx > 0 {
-            let gap = prev_bottom.max(seg.top_margin);
-            if gap > 0.0 {
-                el = el.mt(gap);
-            }
-        }
-        prev_bottom = seg.bottom_margin;
-        container = container.child(el);
-    }
-    container
+        .quote_frame(blockquote_frame(dark))
+        .on_link_tx(move |state, href, tx| open(state, href, tx))
+        .images(move |src| image(src))
+        .diagram_renderer(|src, ctx| {
+            let style = crate::document_reader::fit_diagram(ctx.style.clone(), ctx.available_width);
+            rune_kit::mermaid::render(src, &style)
+        })
+        .diagram_frame(move |diagram, _| diagram.label(diagram_label))
+        .build(kit)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -436,73 +362,8 @@ pub fn prose_with_images_and_bare_paths<S: 'static>(
         None => normalized.into_owned(),
     };
     let (matches, active_image_key) = prose_highlights(&source, dark, query, image_search_text);
-    let Some((segments, ref_defs)) = split_deep_headings(&source, dark, 0.0) else {
-        let md = prose_markdown_base(source, style, matches, streaming);
-        let md = prose_markdown_links(md, link, secondary, help);
-        let md = prose_markdown_media(md, image, image_frame, active_image_key);
-        return prose_markdown_frames(md, dark, wrapped, frame, diff_frame, kit);
-    };
-    let link = std::rc::Rc::new(link);
-    let secondary = std::rc::Rc::new(secondary);
-    let help = std::rc::Rc::new(help);
-    let wrapped = std::rc::Rc::new(wrapped);
-    let frame = std::rc::Rc::new(frame);
-    let diff_frame = std::rc::Rc::new(diff_frame);
-    let image = std::rc::Rc::new(image);
-    let image_frame = std::rc::Rc::new(image_frame);
-    let last_idx = segments.len().saturating_sub(1);
-    let mut container = rune::col().w_full().selection_group(true);
-    let mut prev_bottom = 0.0f32;
-    for (idx, seg) in segments.into_iter().enumerate() {
-        let (slice, prefix_len, seg_style) = seg.render_source(&source, &ref_defs, &style, dark);
-        let seg_matches = slice_matches(&matches, &seg.range, prefix_len);
-        let seg_style = Box::new(seg_style);
-        let (link, secondary, help, wrapped, frame, diff_frame, image, image_frame) = (
-            link.clone(),
-            secondary.clone(),
-            help.clone(),
-            wrapped.clone(),
-            frame.clone(),
-            diff_frame.clone(),
-            image.clone(),
-            image_frame.clone(),
-        );
-        let code_offset = seg.code_offset;
-        let diff_offset = seg.diff_offset;
-        let seg_streaming = streaming && idx == last_idx;
-        let mut el = with_block_offsets(code_offset, diff_offset, || {
-            let md = prose_markdown_base(slice, seg_style, seg_matches, seg_streaming);
-            let md = prose_markdown_links(
-                md,
-                move |s, href, tx| link(s, href, tx),
-                move |s, href, pt, tx| secondary(s, href, pt, tx),
-                move |href| help(href),
-            );
-            let md = prose_markdown_media(
-                md,
-                move |src| image(src),
-                move |el, img, active| image_frame(el, img, active),
-                active_image_key.clone(),
-            );
-            prose_markdown_frames(
-                md,
-                dark,
-                move |i, lang| wrapped(i + code_offset, lang),
-                move |el, code| frame(el, code),
-                move |el, diff| diff_frame(el, diff),
-                kit,
-            )
-        })
-        .selection_group(false)
-        .key(format!("md-seg-{idx}"));
-        if idx > 0 {
-            let gap = prev_bottom.max(seg.top_margin);
-            if gap > 0.0 {
-                el = el.mt(gap);
-            }
-        }
-        prev_bottom = seg.bottom_margin;
-        container = container.child(el);
-    }
-    container
+    let md = prose_markdown_base(source, style, matches, streaming);
+    let md = prose_markdown_links(md, link, secondary, help);
+    let md = prose_markdown_media(md, image, image_frame, active_image_key);
+    prose_markdown_frames(md, dark, wrapped, frame, diff_frame, kit)
 }
