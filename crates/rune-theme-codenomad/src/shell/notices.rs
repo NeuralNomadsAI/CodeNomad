@@ -75,7 +75,7 @@ fn bell_button<S: 'static>(
         .children(unread.map(|(count, _)| {
             text(count)
                 .key("notification-bell-badge")
-                .font(TextStyle::new(9.0, 700.0).lh(9.0))
+                .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
                 .color(t.color("accent-primary"))
                 .pin(None, Some(2.0), Some(2.0), None)
                 .inert()

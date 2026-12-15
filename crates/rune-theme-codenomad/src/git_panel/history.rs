@@ -61,9 +61,7 @@ pub fn history_subject(subject: String) -> El {
     let t = tokens(dark());
     // Solid `.git-panel` sets `--font-size-sm` (12 px); `.git-history-row strong` inherits 12 px
     // with `--font-weight-medium` (500) and `--line-height-normal` (18 px).
-    let size = t.number("font-size-sm").px();
-    let font = rune::TextStyle::new(size, t.number("font-weight-medium").px())
-        .lh(size * t.number("line-height-normal").px());
+    let font = t.with_weight(t.text(TextRole::UiSmall), "font-weight-medium");
     text(subject)
         .font(font)
         .color(t.color("text-primary"))
@@ -74,9 +72,7 @@ pub fn history_subject(subject: String) -> El {
 pub fn history_summary(id: &str, message: &str, count: String) -> El {
     let t = tokens(dark());
     let small = t.text(TextRole::Small);
-    let body_size = t.number("font-size-sm").px();
-    let body = rune::TextStyle::new(body_size, t.number("font-weight-regular").px())
-        .lh(body_size * t.number("line-height-normal").px());
+    let body = t.text(TextRole::UiSmall);
     let muted = t.color("text-muted");
     band("gitCommitSummary")
         .child(
@@ -114,9 +110,7 @@ pub fn count(label: String) -> El {
 
 pub fn branch(name: String) -> El {
     let t = tokens(dark());
-    let size = t.number("font-size-sm").px();
-    let font = rune::TextStyle::new(size, t.number("font-weight-bold").px())
-        .lh(size * t.number("line-height-normal").px());
+    let font = t.with_weight(t.text(TextRole::UiSmall), "font-weight-bold");
     let mut label = text(name.clone()).font(font).truncate().content_direction();
     if !name.is_empty() {
         label = label.help(name);

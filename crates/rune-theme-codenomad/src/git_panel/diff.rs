@@ -140,8 +140,7 @@ pub fn note(label: impl Into<String>, role: &'static str) -> El {
 }
 
 pub(crate) fn changes_count_style(t: &crate::Tokens) -> rune::TextStyle {
-    let small = t.text(TextRole::Small);
-    rune::TextStyle::new(small.size, t.number("font-weight-bold").px()).lh(small.line_px())
+    t.with_weight(t.text(TextRole::Small), "font-weight-bold")
 }
 
 pub fn changes(additions: u64, deletions: u64) -> El {

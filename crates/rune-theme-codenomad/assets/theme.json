@@ -271,7 +271,6 @@
         "columnGap": 8
       },
       "gitSectionCount": {
-        "borderTopWidth": 1,
         "fontSize": 10,
         "lineHeight": 15,
         "opacity": 0.65,
