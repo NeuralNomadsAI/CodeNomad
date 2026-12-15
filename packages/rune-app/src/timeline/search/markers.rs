@@ -9,6 +9,13 @@ pub(super) struct MarkerIndex {
     entries: std::collections::HashMap<String, (u8, u8)>,
 }
 
+impl MarkerIndex {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.key = Default::default();
+    }
+}
+
 const MARK_TEXT: u8 = 1 << 0;
 const MARK_TOOL: u8 = 1 << 1;
 const MARK_REASONING: u8 = 1 << 2;

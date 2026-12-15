@@ -358,8 +358,7 @@ impl Search {
         self.destination = None;
         self.open_error = false;
         self.error = false;
-        self.marker_index.get_mut().entries.clear();
-        self.marker_index.get_mut().key = Default::default();
+        self.marker_index.get_mut().clear();
         self.due = Some(0.0);
     }
     fn page(&self) -> Option<&Page> {
