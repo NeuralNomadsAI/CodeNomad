@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 use zbus::zvariant::Value;
 use zbus::{Connection, MatchRule, Message, MessageStream, connection::Builder, message::Type};
 
-const DESKTOP_ID: &str = "codenomad-rune";
+const DESKTOP_ID: &str = "codenomad";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -42,6 +42,9 @@ fn launcher_desktop_id(path: &std::ffi::OsStr) -> Option<&str> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         && (name == DESKTOP_ID
+            || name.ends_with("-codenomad")
+            || name.ends_with("_codenomad")
+            || name == "codenomad-rune"
             || name.ends_with("-codenomad-rune")
             || name == "codenomad_rune"
             || name.ends_with("_codenomad_rune")))
@@ -356,6 +359,14 @@ fn daemon_capabilities_enable_settings_even_without_optional_actions() {
 #[test]
 fn desktop_entries_follow_the_launchers_known_appimage_identity() {
     use std::ffi::OsStr;
+    assert_eq!(
+        launcher_desktop_id(OsStr::new("codenomad.desktop")),
+        Some("codenomad")
+    );
+    assert_eq!(
+        launcher_desktop_id(OsStr::new("appimagekit-hash-codenomad.desktop")),
+        Some("appimagekit-hash-codenomad")
+    );
     assert_eq!(
         launcher_desktop_id(OsStr::new("appimagekit-hash-codenomad-rune.desktop")),
         Some("appimagekit-hash-codenomad-rune")

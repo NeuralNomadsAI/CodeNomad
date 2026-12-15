@@ -499,3 +499,31 @@ fn short_and_long_spellings_and_extended_prefixes_match_for_shortcuts_and_proces
     assert_eq!(seen_from_long, [copy.id()]);
     assert_eq!(seen_from_short, [copy.id()]);
 }
+
+#[test]
+fn release_product_uses_codenomad_name_and_accepts_legacy_rune_exe() {
+    let p = Product::release("2.0.0");
+    assert_eq!(p.name, "CodeNomad");
+    assert_eq!(EXE, "CodeNomad.exe");
+
+    let s = Scratch::new();
+    let legacy_dir = s.dir.join("legacy-rune");
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    assert!(!has_app_exe(&legacy_dir));
+    std::fs::write(legacy_dir.join(LEGACY_RUNE_EXE), b"").unwrap();
+    assert!(has_app_exe(&legacy_dir));
+
+    assert_eq!(
+        registry::parse_uninstall_exe(
+            r#""C:\Users\Test\AppData\Local\CodeNomad\uninstall.exe" /S"#
+        ),
+        Some(PathBuf::from(
+            r"C:\Users\Test\AppData\Local\CodeNomad\uninstall.exe"
+        ))
+    );
+    assert_eq!(
+        registry::parse_uninstall_exe(r"C:\Apps\CodeNomad\uninstall.exe /quiet"),
+        Some(PathBuf::from(r"C:\Apps\CodeNomad\uninstall.exe"))
+    );
+    assert_eq!(registry::parse_uninstall_exe(""), None);
+}
