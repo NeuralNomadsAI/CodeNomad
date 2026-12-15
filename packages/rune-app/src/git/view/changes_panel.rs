@@ -71,11 +71,7 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
                 group = group.child(theme::bulk_action_box().child(bulk));
             }
             let mut visible = 0;
-            let mut files = col()
-                .full_width()
-                .role("listbox")
-                .label(name)
-                .multiselectable(true);
+            let mut files = theme::file_listbox(name, true);
             for entry in ui.changes.visible(section) {
                 visible += 1;
                 files = files.child(file_row(s, ui, entry, width, overlay));

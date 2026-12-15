@@ -32,10 +32,7 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
             .next()
             .unwrap_or_default()
             .to_owned();
-        let mut files = rune::col()
-            .full_width()
-            .role("listbox")
-            .label(t("filesPanel.commits"));
+        let mut files = theme::file_listbox(t("filesPanel.commits"), false);
         for file in &details.files {
             let target = Preview {
                 source: Source::Commit {
