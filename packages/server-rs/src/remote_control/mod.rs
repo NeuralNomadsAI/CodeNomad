@@ -34,7 +34,7 @@ use ingress::RemoteIngress;
 use lease::OwnerLease;
 use tunnel::{OpenRequest, TunnelOpener, TunnelSession, TunnelState};
 
-pub const REMOTE_CONTROL_DISABLED: &str = "Remote Control is disabled by the administrator";
+pub use crate::auth_types::REMOTE_CONTROL_DISABLED;
 const START_REQUEST_HEADER: &str = "x-codenomad-remote-start";
 const MAX_CANCELLED_STARTS: usize = 128;
 

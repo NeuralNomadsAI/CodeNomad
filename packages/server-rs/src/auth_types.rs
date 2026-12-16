@@ -25,6 +25,7 @@ pub const AUTHORITY_HEADERS: [&str; 7] = [
 pub const DEFAULT_COOKIE: &str = "codenomad_session";
 pub const DEFAULT_USERNAME: &str = "codenomad";
 pub const DEVICE_COOKIE: &str = "__Host-codenomad_device";
+pub const REMOTE_CONTROL_DISABLED: &str = "Remote Control is disabled by the administrator";
 
 #[derive(Clone)]
 pub struct Principal(pub CancellationToken);

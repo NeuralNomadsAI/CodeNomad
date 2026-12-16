@@ -54,7 +54,7 @@ async fn execute_bytes(mut cmd: Command, timeout: Duration, limit: usize) -> std
     cmd.creation_flags(0x0800_0000);
     let mut child = crate::bench::spawn(&mut cmd).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
-            crate::opencode::proxy::invalidate_host_git_cache();
+            crate::git_exec::host_git::invalidate_host_git_cache();
             GitError::Missing
         } else {
             GitError::Failed

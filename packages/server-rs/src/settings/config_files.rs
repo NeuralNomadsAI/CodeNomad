@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use crate::opencode;
+use crate::opencode_wire;
 use crate::{Error, Shared, error, shared::fastify};
 
 static CONFIG_FILE_WRITES: Mutex<()> = Mutex::new(());
@@ -41,7 +41,7 @@ const FILES: [File; 2] = [
     },
 ];
 
-async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode::Endpoint>), Error> {
+async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode_wire::Endpoint>), Error> {
     let unavailable = || error(Status::SERVICE_UNAVAILABLE, "OpenCode configuration directory is unavailable");
     for attempt in 0..2 {
         let endpoint = app
@@ -50,7 +50,7 @@ async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode::Endpoi
             .await
             .map_err(|_| unavailable())?
             .ok_or_else(unavailable)?;
-        match opencode::global_config_directory(app, &endpoint).await {
+        match opencode_wire::global_config_directory(&app.native.client, &endpoint).await {
             Ok(directory)
                 if app.native.current(&endpoint)
                     && crate::fs_util::paths::local_absolute(&directory)
@@ -58,7 +58,7 @@ async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode::Endpoi
             {
                 return Ok((PathBuf::from(directory), endpoint));
             }
-            Err(opencode::GlobalConfigError::Connection | opencode::GlobalConfigError::Authentication)
+            Err(opencode_wire::GlobalConfigError::Connection | opencode_wire::GlobalConfigError::Authentication)
                 if attempt == 0 =>
             {
                 app.native.invalidate(&endpoint);

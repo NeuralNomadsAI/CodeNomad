@@ -249,7 +249,9 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             {
                 return Err(upstream_error());
             }
-            if guard_memory_mutation && !crate::previews::backend::explicitly_enabled(&app) {
+            if guard_memory_mutation
+                && !crate::settings::remote_servers::multi_backend_explicitly_enabled(&app.settings)
+            {
                 return Ok(crate::unavailable());
             }
             if dispatched_mutation && enforce_proof_budget && tokio::time::Instant::now() >= proof_budget.deadline {
@@ -305,7 +307,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             drop(_memory_write_guard);
             if project_instructions
                 && response.status().is_success()
-                && !crate::previews::backend::explicitly_enabled(&app)
+                && !crate::settings::remote_servers::multi_backend_explicitly_enabled(&app.settings)
             {
                 let listing = tokio::select! {
                     biased;

@@ -625,8 +625,7 @@ async fn patch_config(
         // Detach so cancelling this HTTP request (e.g. remote device revocation) never leaves
         // the active binary selection behind the already-committed profile change.
         let _ = tokio::spawn(async move {
-            crate::opencode::adopt_configured_binary(&app_adopt).await;
-            crate::opencode::login_start::refresh(&app_adopt);
+            app_adopt.adopt_configured_opencode_binary().await;
         })
         .await;
     }

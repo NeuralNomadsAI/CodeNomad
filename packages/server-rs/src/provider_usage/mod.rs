@@ -36,7 +36,7 @@ use crate::{
     App, Shared, Workspace,
     auth::Principal,
     error,
-    opencode::Endpoint,
+    opencode_wire::Endpoint,
     shared::{js_trim, now_ms},
 };
 
@@ -295,7 +295,8 @@ impl Owned<'_> {
             .await
             .map_err(|_| Refusal::Unavailable)?;
         let status = response.status();
-        let data = crate::opencode::read_json(response, 8 * 1024 * 1024).await.map_err(|_| Refusal::Unavailable)?;
+        let data =
+            crate::opencode_wire::read_json(response, 8 * 1024 * 1024).await.map_err(|_| Refusal::Unavailable)?;
         self.current()?;
         if status == Status::NOT_FOUND && data["_tag"] == "SessionNotFoundError" && path.starts_with("/api/session/") {
             return Err(Refusal::Session);

@@ -188,7 +188,7 @@ pub async fn session_target(app: &App, session: &str) -> Result<String> {
     if session.is_empty() || session.encode_utf16().count() > 200 {
         return Err(fail(Code::Invalid, "Invalid session"));
     }
-    let record = crate::opencode::session_record(app, session)
+    let record = crate::opencode_wire::session_record(&app.native, session)
         .await
         .map_err(|_| fail(Code::Unreadable, "Memory session is unavailable"))?;
     let not_owned = || fail(Code::Invalid, "Session location is not owned");

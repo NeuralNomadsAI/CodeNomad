@@ -9,7 +9,8 @@ use std::{
 
 use axum::{
     Json,
-    http::StatusCode as Status,
+    extract::State,
+    http::{HeaderMap, StatusCode as Status},
     response::{IntoResponse, Response},
 };
 use chrono::{SecondsFormat, Utc};
@@ -382,6 +383,22 @@ impl App {
     }
     pub fn current_binary(&self) -> PathBuf {
         self.native.binary().map(PathBuf::from).unwrap_or_else(|| self.binary.clone())
+    }
+    pub async fn prepare_extensions(self: &Arc<Self>, endpoint: &Arc<crate::opencode_wire::Endpoint>) {
+        crate::extensions::lifecycle::prepare(self, endpoint).await;
+    }
+    pub async fn adopt_configured_opencode_binary(self: &Arc<Self>) {
+        crate::opencode::adopt_configured_binary(self).await;
+        crate::opencode::login_start::refresh(self);
+    }
+    pub async fn start_remote_control(self: &Arc<Self>, headers: HeaderMap) -> Response {
+        crate::remote_control::start_route(State(Arc::clone(self)), headers).await
+    }
+    pub async fn cancel_remote_control(self: &Arc<Self>, headers: HeaderMap) -> Response {
+        crate::remote_control::cancel_route(State(Arc::clone(self)), headers).await
+    }
+    pub async fn stop_remote_control(self: &Arc<Self>) -> Response {
+        crate::remote_control::stop_route(State(Arc::clone(self))).await
     }
 }
 
