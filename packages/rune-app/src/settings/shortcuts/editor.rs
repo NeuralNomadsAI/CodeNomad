@@ -183,9 +183,9 @@ fn row_view<S: 'static>(
     // `rune-kit` / `rune_headless::ShortcutRecorder` cannot replace this editor: it captures only
     // `PhysicalInput` -> OS global `Shortcut` without logical `KeyEvent` / `tx.key_base()` layout
     // mapping or Web/composer-scope reserved checks (`reserved.rs`), clears on `Backspace`,
-    // captures `Tab` instead of moving focus, and hardcodes English placeholders/errors. Mirror
-    // its WAI-ARIA name/value/pressed/invalid semantics and immediate focus-loss cancel on the
-    // existing capture button instead.
+    // captures `Tab` instead of moving focus, and `rune_kit::ShortcutRecorder` hardcodes English
+    // placeholders. Keep its WAI-ARIA button/name/value/description semantics and immediate
+    // focus-loss cancel on the existing capture button alongside CodeNomad's pressed/invalid state.
     let action_label = t("hotkeys.captureFor").replace("{action}", &row.label);
     let a11y_value = if editing {
         t("hotkeys.capture")
