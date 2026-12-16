@@ -28,6 +28,7 @@ pub struct MenuTrigger {
     dimensions: Option<(f32, f32)>,
     icon_size: Option<f32>,
     surface: IconButtonSurface,
+    flush_plate: bool,
     radius: Option<f32>,
     disabled: bool,
     disabled_opacity: Option<f32>,
@@ -49,6 +50,7 @@ impl MenuTrigger {
             dimensions: None,
             icon_size: None,
             surface: IconButtonSurface::Ghost,
+            flush_plate: false,
             radius: None,
             disabled: false,
             disabled_opacity: None,
@@ -108,6 +110,11 @@ impl MenuTrigger {
         self
     }
 
+    pub(crate) fn flush_plate(mut self) -> Self {
+        self.flush_plate = true;
+        self
+    }
+
     pub(crate) fn radius(mut self, radius: f32) -> Self {
         self.radius = Some(radius);
         self
@@ -148,6 +155,9 @@ impl MenuTrigger {
             IconButton::<()>::disclosure(self.glyph, self.label, open && !self.disabled)
                 .surface(self.surface)
                 .disabled(self.disabled);
+        if self.flush_plate {
+            button = button.flush_plate();
+        }
         button = match self.dimensions {
             Some((width, height)) => button.dimensions(width, height),
             None => match self.size {

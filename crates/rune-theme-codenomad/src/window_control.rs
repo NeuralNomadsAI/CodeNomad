@@ -56,7 +56,6 @@ pub fn close_button_with_disabled<S: 'static>(
     };
     let button = IconButton::<S>::danger(&X_MARK, label)
         .dimensions(width, height)
-        .radius(t.metric("windowIcon", "borderRadius").px())
         .icon_size(t.metric(glyph_metric, "width").px())
         .disabled(disabled)
         .build();

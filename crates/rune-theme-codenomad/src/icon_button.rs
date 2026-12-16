@@ -13,7 +13,7 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, Icon, Tx, icon, row};
-use rune_kit::{ControlSize, CopyButton, IconButton as KitIconButton, IconButtonVariant};
+use rune_kit::{ControlSize, IconButton as KitIconButton, IconButtonVariant};
 use std::rc::Rc;
 
 const ICON_PLATE_INSET: f32 = 4.0;
@@ -117,17 +117,17 @@ pub enum IconButtonProfile {
     /// Compact 24×24 / 14 px ghost action (Status panel, Background Shells, notice header);
     /// expands to `TouchTarget` when touch controls are active.
     Compact,
-    /// Compact 24×24 / 14 px bordered control action (`surface-control`, 1 px border;
-    /// Plugins and Integrations toolbars, sidebar select-all); expands to `TouchTarget` in touch mode.
+    /// Compact 24×24 / 14 px toolbar action (Plugins and Integrations toolbars, sidebar select-all);
+    /// expands to `TouchTarget` in touch mode.
     CompactBordered,
     /// Standard 26×26 / 14 px ghost toolbar icon (`ControlSize::Small`; Missions toolbars,
     /// Transcript message/tool actions, Git/Agent inline actions, Settings row removals).
     Toolbar,
-    /// Standard 26×26 / 14 px bordered canvas toolbar icon (`surface-canvas`, 1 px border;
-    /// Document reader toolbar, Git diff header toolbar, Git panel refresh).
+    /// Standard 26×26 / 14 px canvas toolbar icon (Document reader toolbar, Git diff header
+    /// toolbar, Git panel refresh).
     CanvasToolbar,
-    /// Control-height bordered tool button (`surface-control`, 1 px border, 16 px glyph;
-    /// Settings toolbars, Saved servers, Data profiles, Web Preview navigation, Launcher connect).
+    /// Control-height tool button (16 px glyph; Settings toolbars, Saved servers, Data profiles,
+    /// Web Preview navigation, Launcher connect).
     ControlToolbar,
     /// Panel or session header ghost button (`ControlSize::Regular` on desktop,
     /// `ControlSize::Large` on touch).
@@ -632,21 +632,7 @@ impl<S: 'static> IconButton<S> {
         } else {
             (idle_surface, k.c.hover, k.c.pressed)
         };
-        let mut btn = if copy && native_glyph && !self.disabled {
-            CopyButton::deferred()
-                .on_copy_handler(click.expect("build_copy supplies a callback"))
-                .label(&self.label)
-                .copied_label(&self.label)
-                .icon(self.glyph)
-                .copied_icon(&crate::icons::CHECK)
-                .copied_color(t.color("status-success"))
-                .copied(self.copied)
-                .control_size(size)
-                .build(&k)
-                .fill(fill)
-                .size(width, height)
-                .press_on_return()
-        } else {
+        let mut btn = {
             let mut button = if native_glyph {
                 KitIconButton::new(rest_glyph)
             } else if inset_plate {
@@ -763,7 +749,7 @@ impl<S: 'static> IconButton<S> {
     }
 }
 
-/// Toolbar-sized copy icon button backed by `rune_kit::CopyButton::deferred()`.
+/// Toolbar-sized copy icon button.
 pub fn copy_button<S: 'static>(
     label: impl Into<String>,
     disabled: bool,
@@ -772,8 +758,8 @@ pub fn copy_button<S: 'static>(
     copy_button_with_state(label, false, disabled, press)
 }
 
-/// Toolbar-sized copy icon button backed by `rune_kit::CopyButton::deferred()`,
-/// exposing transient copied confirmation (`CHECK` glyph) when `copied` is true.
+/// Toolbar-sized copy icon button exposing transient copied confirmation (`CHECK` glyph)
+/// when `copied` is true.
 pub fn copy_button_with_state<S: 'static>(
     label: impl Into<String>,
     copied: bool,

@@ -15,7 +15,7 @@ const LIST_MAX_HEIGHT: f32 = 448.0;
 const POPOVER_GUTTER: f32 = 6.0;
 const HEADER_ACTION_SIZE: f32 = 28.0;
 
-/// Square bordered Hourglass button in the popover header (Temporary tab).
+/// Hourglass action button in the popover header (Temporary tab).
 pub fn temporary_button<S: 'static>(
     key: &'static str,
     label: &str,
