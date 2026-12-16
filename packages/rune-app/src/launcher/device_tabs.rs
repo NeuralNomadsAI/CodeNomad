@@ -280,7 +280,8 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
         .as_deref()
         .and_then(Option::as_ref)
         .and_then(|v| v.devices.as_object());
-    home.into_iter()
+    let entries: Vec<(String, String, bool)> = home
+        .into_iter()
         .flatten()
         .chain(
             extra
@@ -290,17 +291,44 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
         )
         .filter(|(id, _)| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .filter_map(|(id, v)| {
+            let device_name = v["deviceName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
             let name = match v["os"].as_str()? {
-                "android" => v["deviceName"].as_str().unwrap_or("Android"),
-                "ios" => v["deviceName"].as_str().unwrap_or("iOS"),
-                "web" => v["deviceName"].as_str()?,
+                "android" => device_name.unwrap_or("Android"),
+                "ios" => device_name.unwrap_or("iOS"),
+                "web" => device_name?,
                 _ => return None,
             };
-            Some(Device {
-                id: id.clone(),
-                label: format!("{name} · {}", &id[..6]),
-                home: home.is_some_and(|rows| rows.contains_key(id)),
-            })
+            Some((
+                id.clone(),
+                name.to_owned(),
+                home.is_some_and(|rows| rows.contains_key(id)),
+            ))
+        })
+        .collect();
+    let mut counts: std::collections::HashMap<(bool, String), usize> =
+        std::collections::HashMap::with_capacity(entries.len());
+    for (_, name, is_home) in &entries {
+        *counts.entry((*is_home, name.to_lowercase())).or_insert(0) += 1;
+    }
+    entries
+        .into_iter()
+        .map(|(id, name, is_home)| {
+            let duplicate = counts
+                .get(&(is_home, name.to_lowercase()))
+                .is_some_and(|&count| count > 1);
+            let label = if duplicate {
+                format!("{name} · {}", &id[..6])
+            } else {
+                name
+            };
+            Device {
+                id,
+                label,
+                home: is_home,
+            }
         })
         .collect()
 }
@@ -617,4 +645,71 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     sync::poll(s, tx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launcher::{Launcher, remote_recents, saved_server};
+    use codenomad_client::settings::servers::RemoteServerProfile;
+
+    fn test_state() -> State {
+        let mut s = crate::init();
+        s.screen = crate::screen::Screen::Launcher(Box::new(Launcher::fixture()));
+        s
+    }
+
+    #[test]
+    fn devices_only_append_short_id_on_same_group_name_collision() {
+        let mut s = test_state();
+        let pixel = "11111111-1111-4111-8111-111111111111";
+        let chrome_a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let chrome_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let remote_pixel = "22222222-2222-4222-8222-222222222222";
+        let remote_ios = "33333333-3333-4333-8333-333333333333";
+
+        settings::fixture_state(
+            &mut s,
+            json!({
+                "deviceTabs": {
+                    (pixel): {"os": "android", "deviceName": "Pixel 9"},
+                    (chrome_a): {"os": "web", "deviceName": "Android · Chrome"},
+                    (chrome_b): {"os": "web", "deviceName": "android · chrome"}
+                }
+            }),
+        );
+
+        let profile = RemoteServerProfile {
+            id: "srv-remote".into(),
+            name: "codenomad-2".into(),
+            base_url: "https://remote.example:9898".into(),
+            skip_tls_verify: false,
+            tls_pin: None,
+            ssh: None,
+            extra: Default::default(),
+        };
+        let backend = Backend::unauthenticated("https://remote.example:9898/").unwrap();
+        let selection =
+            saved_server::Selection::fixture_connected(profile, backend, "srv-2".into());
+        *selection.recent_folders.lock().unwrap() = remote_recents::snapshot(json!({
+            "recentFolders": [],
+            "deviceTabs": {
+                (remote_pixel): {"os": "android", "deviceName": "Pixel 9"},
+                (remote_ios): {"os": "ios", "deviceName": "   "}
+            }
+        }));
+        s.screen.launcher_mut().unwrap().saved_server = Some(selection);
+
+        let list = devices(&s, s.screen.launcher().unwrap());
+        let label = |id: &str| {
+            list.iter()
+                .find(|d| d.id == id)
+                .map(|d| (d.label.as_str(), d.home))
+        };
+        assert_eq!(label(pixel), Some(("Pixel 9", true)));
+        assert_eq!(label(chrome_a), Some(("Android · Chrome · aaaaaa", true)));
+        assert_eq!(label(chrome_b), Some(("android · chrome · bbbbbb", true)));
+        assert_eq!(label(remote_pixel), Some(("Pixel 9", false)));
+        assert_eq!(label(remote_ios), Some(("iOS", false)));
+    }
 }
