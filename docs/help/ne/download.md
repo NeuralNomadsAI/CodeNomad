@@ -30,7 +30,7 @@ CodeNomad हेडलेस स्थापना गर्न तपाईं�
 | macOS 14 वा पछिको | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-सबैभन्दा नयाँ स्थिर सर्भर एउटै आदेशबाट स्थापना गर्न तलको स्क्रिप्ट चलाउनुहोस् (पूर्वावलोकनका लागि `--channel preview` वा `-Channel preview` थप्नुहोस्)। macOS र Linux मा `python3`, `curl` र `tar` आफ्नो `PATH` मा राख्नुहोस्। `latest-rune.json` मा SHA-256 भए स्थापनाकर्ताले अभिलेखको त्यससँग जाँच गर्छ:
+सबैभन्दा नयाँ स्थिर सर्भर एउटै आदेशबाट स्थापना गर्न तलको स्क्रिप्ट चलाउनुहोस् (पूर्वावलोकनका लागि `CODENOMAD_UPDATE_FEED=preview` सेट गर्नुहोस्, वा macOS र Linux मा `sh -s -- --channel preview` मा पाइप गर्नुहोस्)। macOS र Linux मा `python3`, `curl` र `tar` आफ्नो `PATH` मा राख्नुहोस्। `latest-rune.json` मा SHA-256 भए स्थापनाकर्ताले अभिलेखको त्यससँग जाँच गर्छ:
 
 ```sh
 # Linux / macOS

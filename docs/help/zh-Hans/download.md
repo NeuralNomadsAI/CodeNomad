@@ -30,7 +30,7 @@
 | macOS 14+ | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
 | Linux | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
 
-使用一条命令安装最新稳定版服务器（如需预览版，请附加 `--channel preview` 或 `-Channel preview`），请运行以下脚本。在 macOS 和 Linux 上，请确保 `python3`、`curl` 和 `tar` 在 `PATH` 中。若 `latest-rune.json` 提供 SHA-256 摘要，安装程序会用它校验归档包：
+使用一条命令安装最新稳定版服务器（如需预览版，请设置 `CODENOMAD_UPDATE_FEED=preview`，或在 macOS 和 Linux 上通过管道传给 `sh -s -- --channel preview`），请运行以下脚本。在 macOS 和 Linux 上，请确保 `python3`、`curl` 和 `tar` 在 `PATH` 中。若 `latest-rune.json` 提供 SHA-256 摘要，安装程序会用它校验归档包：
 
 ```sh
 # Linux / macOS

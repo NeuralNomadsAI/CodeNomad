@@ -30,7 +30,7 @@
 | macOS 14+ | [Архив, Apple Silicon](release:server-macos-arm64) · [Архив, Intel](release:server-macos-x64) |
 | Linux | [Архив, x64](release:server-linux-x64) · [Архив, arm64](release:server-linux-arm64) |
 
-Чтобы установить последний стабильный сервер одной командой (передайте `--channel preview` или `-Channel preview` для предварительных выпусков), используйте скрипт ниже. В macOS и Linux в `PATH` должны быть `python3`, `curl` и `tar`. Установщик проверяет SHA-256 архива, если хеш указан в `latest-rune.json`:
+Чтобы установить последний стабильный сервер одной командой (для предварительных выпусков задайте `CODENOMAD_UPDATE_FEED=preview` или передайте вывод в `sh -s -- --channel preview` в macOS и Linux), используйте скрипт ниже. В macOS и Linux в `PATH` должны быть `python3`, `curl` и `tar`. Установщик проверяет SHA-256 архива, если хеш указан в `latest-rune.json`:
 
 ```sh
 # Linux / macOS

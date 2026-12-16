@@ -30,7 +30,7 @@ Pour installer CodeNomad sans interface graphique, téléchargez l’archive cor
 | macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-Pour installer la dernière version stable du serveur en une commande (ajoutez `--channel preview` ou `-Channel preview` pour les préversions), utilisez le script ci-dessous. Sur macOS et Linux, `python3`, `curl` et `tar` doivent être dans votre `PATH`. Le programme d’installation vérifie l’archive à l’aide du condensat SHA-256 si `latest-rune.json` le fournit :
+Pour installer la dernière version stable du serveur en une commande (pour les préversions, définissez `CODENOMAD_UPDATE_FEED=preview`, ou redirigez vers `sh -s -- --channel preview` sur macOS et Linux), utilisez le script ci-dessous. Sur macOS et Linux, `python3`, `curl` et `tar` doivent être dans votre `PATH`. Le programme d’installation vérifie l’archive à l’aide du condensat SHA-256 si `latest-rune.json` le fournit :
 
 ```sh
 # Linux / macOS

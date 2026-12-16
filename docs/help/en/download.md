@@ -30,7 +30,7 @@ For a headless CodeNomad installation, download the archive for your platform. E
 | macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-For a one-command install of the latest stable server (pass `--channel preview` or `-Channel preview` for previews), use the script below. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
+For a one-command install of the latest stable server (for previews, set `CODENOMAD_UPDATE_FEED=preview`, or pipe to `sh -s -- --channel preview` on macOS and Linux), use the script below. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
 
 ```sh
 # Linux / macOS

@@ -66,7 +66,7 @@ Open a project folder, connect your model provider, and start a session. Git mus
 
 Run `codenomad-rs` on any host and connect from a desktop client (side by side in tabs with your local projects), a WebAssembly browser workspace, or the Android/iOS mobile app.
 
-**One-command install** (installs the latest stable `codenomad-rs`, WebAssembly `public/` bundle, and bundled OpenCode `plugins/`; pass `--channel preview` or `-Channel preview` for previews):
+**One-command install** (installs the latest stable `codenomad-rs`, WebAssembly `public/` bundle, and bundled OpenCode `plugins/`; for previews, set `CODENOMAD_UPDATE_FEED=preview`, or pipe to `sh -s -- --channel preview` on macOS and Linux):
 
 ```sh
 # Linux / macOS
@@ -84,7 +84,7 @@ Or extract the complete `CodeNomad-Server-*` archive so `public/` and `plugins/`
 codenomad-rs serve --remote-control
 ```
 
-In a terminal, startup prints a one-use pairing link and QR code once the tunnel is ready. Pair additional devices with `codenomad-rs pair`, create multi-day welcome invitations with `codenomad-rs pair --invite --name <label>`, or approve a new device from an already paired one. See [Headless server](docs/help/en/remote-control.md#headless-server).
+In a terminal, startup prints a one-use pairing link and QR code once the tunnel is ready. Pair additional devices with `codenomad-rs pair`, create multi-day welcome invitations with `codenomad-rs pair --invite --name <label>`, or approve a new device from an already paired one. See [Headless server](https://codenomad.neuralnomadsai.org/en/remote-control.html#headless-server).
 
 **Local sign-in or direct HTTPS:** on a fresh profile, start with a local bootstrap token:
 

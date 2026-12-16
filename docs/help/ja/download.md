@@ -30,7 +30,7 @@ CodeNomad をヘッドレスで使うには、お使いのプラットフォー�
 | macOS 14 以降 | [アーカイブ、Apple Silicon](release:server-macos-arm64) · [アーカイブ、Intel](release:server-macos-x64) |
 | Linux | [アーカイブ、x64](release:server-linux-x64) · [アーカイブ、arm64](release:server-linux-arm64) |
 
-最新の安定版サーバーを 1 コマンドでインストールするには、次のスクリプトを実行します（プレビュー版には `--channel preview` または `-Channel preview` を指定します）。macOS と Linux では `python3`、`curl`、`tar` を `PATH` に用意します。`latest-rune.json` に SHA-256 が含まれていれば、インストーラーがアーカイブを検証します。
+最新の安定版サーバーを 1 コマンドでインストールするには、次のスクリプトを実行します（プレビュー版には `CODENOMAD_UPDATE_FEED=preview` を設定するか、macOS と Linux では `sh -s -- --channel preview` にパイプします）。macOS と Linux では `python3`、`curl`、`tar` を `PATH` に用意します。`latest-rune.json` に SHA-256 が含まれていれば、インストーラーがアーカイブを検証します。
 
 ```sh
 # Linux / macOS

@@ -30,7 +30,7 @@ Grafik arayüzü olmadan CodeNomad kurmak için platformunuza uygun arşivi indi
 | macOS 14+ | [Arşiv, Apple Silicon](release:server-macos-arm64) · [Arşiv, Intel](release:server-macos-x64) |
 | Linux | [Arşiv, x64](release:server-linux-x64) · [Arşiv, arm64](release:server-linux-arm64) |
 
-En son kararlı sunucuyu tek komutla kurmak için aşağıdaki betiği çalıştırın (önizleme sürümleri için `--channel preview` veya `-Channel preview` ekleyin). macOS ve Linux’ta `python3`, `curl` ve `tar` araçlarını `PATH` üzerinde bulundurun. `latest-rune.json` SHA-256 özeti içeriyorsa yükleyici arşivi buna göre doğrular:
+En son kararlı sunucuyu tek komutla kurmak için aşağıdaki betiği çalıştırın (önizleme sürümleri için `CODENOMAD_UPDATE_FEED=preview` değişkenini ayarlayın veya macOS ve Linux’ta çıktıyı `sh -s -- --channel preview` komutuna yönlendirin). macOS ve Linux’ta `python3`, `curl` ve `tar` araçlarını `PATH` üzerinde bulundurun. `latest-rune.json` SHA-256 özeti içeriyorsa yükleyici arşivi buna göre doğrular:
 
 ```sh
 # Linux / macOS

@@ -30,7 +30,7 @@
 | macOS 14 ואילך | [ארכיון, Apple Silicon](release:server-macos-arm64) · [ארכיון, Intel](release:server-macos-x64) |
 | Linux | [ארכיון, x64](release:server-linux-x64) · [ארכיון, arm64](release:server-linux-arm64) |
 
-להתקנת הגרסה היציבה העדכנית של השרת בפקודה אחת (העבירו `--channel preview` או `-Channel preview` לגרסאות תצוגה מקדימה), השתמשו בסקריפט שלהלן. ב־macOS וב־Linux ודאו ש־`python3`,‏ `curl` ו־`tar` נמצאים ב־`PATH`. תוכנית ההתקנה בודקת את גיבוב SHA-256 של הארכיון אם הוא מופיע ב־`latest-rune.json`:
+להתקנת הגרסה היציבה העדכנית של השרת בפקודה אחת (לגרסאות תצוגה מקדימה הגדירו `CODENOMAD_UPDATE_FEED=preview`, או העבירו אל `sh -s -- --channel preview` ב־macOS וב־Linux), השתמשו בסקריפט שלהלן. ב־macOS וב־Linux ודאו ש־`python3`,‏ `curl` ו־`tar` נמצאים ב־`PATH`. תוכנית ההתקנה בודקת את גיבוב SHA-256 של הארכיון אם הוא מופיע ב־`latest-rune.json`:
 
 ```sh
 # Linux / macOS

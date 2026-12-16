@@ -30,7 +30,7 @@ Für eine Headless-Installation von CodeNomad laden Sie das passende Archiv für
 | macOS 14+ | [Archiv, Apple Silicon](release:server-macos-arm64) · [Archiv, Intel](release:server-macos-x64) |
 | Linux | [Archiv, x64](release:server-linux-x64) · [Archiv, arm64](release:server-linux-arm64) |
 
-Für die Installation des neuesten stabilen Servers mit einem Befehl (für Vorschauen `--channel preview` bzw. `-Channel preview` übergeben) nutzen Sie das folgende Skript. Unter macOS und Linux müssen `python3`, `curl` und `tar` im `PATH` liegen. Das Installationsprogramm prüft das Archiv anhand der SHA-256-Prüfsumme, wenn `latest-rune.json` eine enthält:
+Für die Installation des neuesten stabilen Servers mit einem Befehl (für Vorschauen `CODENOMAD_UPDATE_FEED=preview` setzen oder unter macOS und Linux an `sh -s -- --channel preview` weiterleiten) nutzen Sie das folgende Skript. Unter macOS und Linux müssen `python3`, `curl` und `tar` im `PATH` liegen. Das Installationsprogramm prüft das Archiv anhand der SHA-256-Prüfsumme, wenn `latest-rune.json` eine enthält:
 
 ```sh
 # Linux / macOS
