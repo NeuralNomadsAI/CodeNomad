@@ -97,9 +97,9 @@ L’historique texte compare le commit à son premier parent, ou à une base vid
 
 Le réglage est activé par défaut. Il masque principalement les modifications admissibles de texte suivi non indexé dans la liste Changements, les comptes, la sélection, l’indexation en masse et le glisser-déposer. Les fichiers masqués restent non indexés. Les fichiers indexés restent visibles, ainsi que les fichiers non suivis, ajoutés/supprimés/renommés et binaires.
 
-La détection de Git pour la liste peut ignorer les espaces internes, les changements limités à CRLF et les sauts de ligne finaux ajoutés ou supprimés. Avec **Masquer les changements d'espaces** activé, la vue de diff ignore l’indentation et les espaces ou tabulations de fin de ligne. Une fois le réglage désactivé, Rune compare les lignes sans retirer ces caractères : le remplacement d’un espace final par une tabulation marque la ligne comme modifiée. L’indexation et le commit portent sur le contenu réel, quel que soit le réglage d’affichage.
+La détection de Git pour la liste peut ignorer les espaces internes, les changements limités à CRLF et les sauts de ligne finaux ajoutés ou supprimés. Avec **Masquer les changements d'espaces** activé, la vue de diff ignore l’indentation et les espaces ou tabulations de fin de ligne. Une fois le réglage désactivé, CodeNomad compare les lignes sans retirer ces caractères : le remplacement d’un espace final par une tabulation marque la ligne comme modifiée. L’indexation et le commit portent sur le contenu réel, quel que soit le réglage d’affichage.
 
-Quel que soit le réglage des espaces, la vue de diff normalise les fins de ligne et retire le marqueur d’ordre des octets initial avant de comparer les lignes. Si seuls ces octets changent, Rune affiche une note au lieu de surligner des lignes. Inspectez les octets du fichier si les différences exactes comptent.
+Quel que soit le réglage des espaces, la vue de diff normalise les fins de ligne et retire le marqueur d’ordre des octets initial avant de comparer les lignes. Si seuls ces octets changent, CodeNomad affiche une note au lieu de surligner des lignes. Inspectez les octets du fichier si les différences exactes comptent.
 
 ## Initialiser Git {#initialize-git}
 

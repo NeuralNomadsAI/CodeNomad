@@ -22,7 +22,6 @@ standard request details, handled under its own privacy policy.
 | Service | When | Purpose |
 |---|---|---|
 | `api.github.com` | At startup and while running | Check for new CodeNomad releases and show the repository's star count |
-| `ui.codenomad.neuralnomads.ai` (Cloudflare) | At startup | Check for and download an updated CodeNomad interface. Set the environment variable `CLI_UI_NO_UPDATE=true` to keep the bundled interface |
 | `registry.npmjs.org` | When CodeNomad checks your OpenCode installation | Find the latest OpenCode version |
 | `raw.githubusercontent.com` | While Settings → Info is open | Prepare the bug-report form |
 

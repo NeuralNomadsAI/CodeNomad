@@ -4,40 +4,40 @@ Gratuit et open source (MIT). L’application de bureau inclut `codenomad-rs` et
 
 ## Applications de bureau et mobiles {#desktop}
 
-Ce guide concerne CodeNomad 2.0. Sur la [page des versions](https://github.com/NeuralNomadsAI/CodeNomad/releases), choisissez l’aperçu 2.0 le plus récent, puis le fichier indiqué dans la colonne Aperçu. Dans les noms ci-dessous, `<version>` correspond au tag de la version sélectionnée sans le `v` initial. Sur ordinateur, le bouton automatique et la colonne Stable pointent vers la dernière version stable. Sur téléphone ou tablette, le bouton automatique ouvre le [guide d’accès mobile](mobile.md).
+Sur ordinateur, le bouton automatique et le tableau ci-dessous téléchargent la dernière version stable de CodeNomad. Sur téléphone ou tablette, le bouton automatique ouvre le [guide d’accès mobile](mobile.md). Les préversions et versions alpha sont disponibles sur la [page des versions](https://github.com/NeuralNomadsAI/CodeNomad/releases).
 
 {{release}}
 
 {{download-button}}
 
-| Plateforme | Fichier de préversion 2.0 | Stable | Remarques |
-| --- | --- | --- | --- |
-| Windows 10 ou ultérieur | `CodeNomad-windows-x64-<version>-setup.exe` | [Installateur, x64](release:rune-windows-x64) | Installateur par utilisateur (`setup.exe`) ; aperçus intégrés via WebView2. |
-| macOS 14 ou ultérieur (aperçus par profil) | `CodeNomad-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extrait `CodeNomad.app` ; aperçus intégrés via WKWebView. |
-| Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requiert les pilotes Vulkan/OpenGL et WebKitGTK 4.1 pour les aperçus intégrés. |
-| Android 8.0 (API 26) ou ultérieur | `CodeNomad-android-arm64-<version>.apk` ou `CodeNomad-android-arm64-<version>-debug.apk` | [APK signé, arm64](release:rune-android-arm64) | Client distant pour un hôte CodeNomad actif ; voir [Accès mobile](mobile.md#android-app). |
-| iPhone et iPad | `CodeNomad-ios-<version>-unsigned.ipa` | [Stable](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Voir [Installation sur iPhone et iPad](mobile.md#ios-app). |
+| Plateforme | Téléchargement | Remarques |
+| --- | --- | --- |
+| Windows 10 ou ultérieur | [Installateur, x64](release:rune-windows-x64) | Installateur par utilisateur (`setup.exe`) ; aperçus intégrés via WebView2. |
+| macOS 14 ou ultérieur (aperçus par profil) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extrait `CodeNomad.app` ; aperçus intégrés via WKWebView. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requiert les pilotes Vulkan/OpenGL et WebKitGTK 4.1 pour les aperçus intégrés. |
+| Android 8.0 (API 26) ou ultérieur | [APK signé, arm64](release:rune-android-arm64) | Client distant pour un hôte CodeNomad actif ; voir [Accès mobile](mobile.md#android-app). |
+| iPhone et iPad | [Dernière version](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Fichier non signé `CodeNomad-ios-<version>-unsigned.ipa` ; voir [Installation sur iPhone et iPad](mobile.md#ios-app). |
 
 Les versions de bureau embarquent l’application native, le backend `codenomad-rs` et le paquet navigateur WebAssembly, avec mises à jour intégrées et sans Node.js ni npm requis. L’automatisation native du navigateur par les agents est prise en charge sous Windows, macOS et Linux ; macOS et Linux utilisent des aperçus WebKit avec des limites de densité et de saisie propres au moteur. Sous Linux, les aperçus intégrés exigent une fenêtre X11 ; les fenêtres Wayland natives sont incompatibles. [Détails par plateforme](install.md#desktop-downloads).
 
 ## Serveur Rust autonome {#standalone-server}
 
-Pour installer CodeNomad 2.0 sans interface graphique, trouvez l’aperçu 2.0 le plus récent sur la [page des versions](https://github.com/NeuralNomadsAI/CodeNomad/releases) et choisissez l’archive correspondante. Chaque archive contient `codenomad-rs`, son interface web et ses plugins.
+Pour installer CodeNomad sans interface graphique, téléchargez l’archive correspondant à votre plateforme. Chaque archive contient `codenomad-rs`, son interface web et ses plugins.
 
-| Plateforme | Fichier de préversion 2.0 | Stable |
-| --- | --- | --- |
-| Windows 10 ou ultérieur | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
-| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
-| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
+| Plateforme | Téléchargement |
+| --- | --- |
+| Windows 10 ou ultérieur | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
+| Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-Pour l’installation en une commande, sélectionnez explicitement le canal d’aperçu. Il suit la dernière version admissible ; pour une version précise, utilisez plutôt son archive. Sur macOS et Linux, `python3`, `curl` et `tar` doivent être dans votre `PATH`. Le programme d’installation vérifie l’archive à l’aide du condensat SHA-256 si `latest-rune.json` le fournit :
+Pour installer la dernière version stable du serveur en une commande (pour les préversions, définissez `CODENOMAD_UPDATE_FEED=preview`, ou redirigez vers `sh -s -- --channel preview` sur macOS et Linux), utilisez le script ci-dessous. Sur macOS et Linux, `python3`, `curl` et `tar` doivent être dans votre `PATH`. Le programme d’installation vérifie l’archive à l’aide du condensat SHA-256 si `latest-rune.json` le fournit :
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
 
 # Windows (PowerShell)
-& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
 ## Gestionnaires de paquets et serveur autonome {#package-managers}

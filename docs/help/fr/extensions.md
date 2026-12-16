@@ -15,13 +15,13 @@ Parcourir les métadonnées du catalogue ne télécharge ni n’exécute le code
 3. Vérifiez l’éditeur et, si possible, comparez l’empreinte par un canal de confiance.
 4. Seulement si vous faites confiance au code, sélectionnez **Je fais confiance à ce paquet et à son auteur**, puis **Installer**.
 
-L’inspection télécharge/revalide le paquet sélectionné ; elle n’exécute pas le code de l’auteur. Une empreinte identifie des octets exacts, pas l’identité de l’auteur. Les paquets du catalogue viennent de l’élément de version GitHub exact déclaré, pas d’une URL arbitraire. Les paquets manuels sont des ZIP Rune contenant `manifest.json`, un module d’entrée (`init.js`, `init.ts`, `init.jsx` ou `init.tsx`) et les éventuels modules `.js`/`.ts`/`.jsx`/`.tsx`/`.json` associés ; les paquets invalides ou non pris en charge sont refusés.
+L’inspection télécharge/revalide le paquet sélectionné ; elle n’exécute pas le code de l’auteur. Une empreinte identifie des octets exacts, pas l’identité de l’auteur. Les paquets du catalogue viennent de l’élément de version GitHub exact déclaré, pas d’une URL arbitraire. Les paquets manuels sont des archives ZIP contenant `manifest.json`, un module d’entrée (`init.js`, `init.ts`, `init.jsx` ou `init.tsx`) et les éventuels modules `.js`/`.ts`/`.jsx`/`.tsx`/`.json` associés ; les paquets invalides ou non pris en charge sont refusés.
 
 L’onglet est activé dès l’installation, sans redémarrer OpenCode.
 
-## Paquets Rune {#rune}
+## Paquets d’extensions {#rune}
 
-Installez et exécutez des paquets Rune, dont **Design**, depuis le catalogue en ligne ou un ZIP de confiance dans **Personnaliser le panneau droit**, dans le navigateur ou une application native.
+Installez et exécutez des paquets d’extensions, dont **Design**, depuis le catalogue en ligne ou un ZIP de confiance dans **Personnaliser le panneau droit**, dans le navigateur ou une application native.
 
 ## Activer et comprendre la portée {#activate-scope}
 
@@ -45,7 +45,7 @@ Réinstaller des octets identiques laisse l’enregistrement intact, y compris s
 
 ## Contexte, consentement aux ressources et limites du bac à sable {#permissions-sandbox}
 
-Les paquets Rune utilisent `apiVersion: 1` et déclarent `session.context`. La revue indique chaque permission supplémentaire demandée. L’activation accorde l’ensemble des permissions déclarées ; un remplacement manuel exige une nouvelle revue. **Design** utilise l’API 1 avec des permissions d’images, de composition, d’agent et de réglages du panneau.
+Les paquets d’extensions utilisent `apiVersion: 1` et déclarent `session.context`. La revue indique chaque permission supplémentaire demandée. L’activation accorde l’ensemble des permissions déclarées ; un remplacement manuel exige une nouvelle revue. **Design** utilise l’API 1 avec des permissions d’images, de composition, d’agent et de réglages du panneau.
 
 | Contrat | Ce que l’activation permet |
 | --- | --- |

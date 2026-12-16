@@ -18,7 +18,7 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** öğesini genişletin.
 2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp CodeNomad'i yeniden açın.
-3. **Erişilebilir adresler** bölümündeki bir LAN veya Tailscale adresini kullanın ya da [DNS takma adı yapılandırın](#upgrading). Doğrudan adreste oluşturulmuş bir sertifikayı Rune, eşleştirme bağlantısı veya QR koduyla doğrular. Tarayıcılar ve yapılandırılmış takma adlar [güvenilen TLS](#tls) kullanır.
+3. **Erişilebilir adresler** bölümündeki bir LAN veya Tailscale adresini kullanın ya da [DNS takma adı yapılandırın](#upgrading). Doğrudan adreste oluşturulmuş bir sertifikayı CodeNomad, eşleştirme bağlantısı veya QR koduyla doğrular. Tarayıcılar ve yapılandırılmış takma adlar [güvenilen TLS](#tls) kullanır.
 4. **Uzaktan Kontrol** → **Doğrudan HTTPS eşleştirme** altında **HTTPS adresi** alanında bu adresi ve ardından **HTTPS eşleştirme bağlantısı oluştur** düğmesini seçin. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya tek kullanımlık bağlantıyı diğer cihazda açın. Tünel kapalı kalabilir.
 5. Aynı eşleştirilmiş tarayıcıdan yeniden bağlanmak için HTTPS adresini açın. **Erişilebilir adresler** altında **QR göster** taranabilir adresi gösterir; eşleştirme kodu içermez.
 
@@ -98,7 +98,7 @@ HTTPS etkinken ve anahtar/sertifika çifti sağlanmadığında, CodeNomad, yapı
 2. Sertifikayı oluşturmak/yeniden kontrol etmek için arka ucu yeniden başlatın.
 3. Ana makineyi/CA'yı güvenilir bir kanal aracılığıyla doğrulayın ve ardından **yalnızca CA sertifikasını** amaçlanan her istemci/tarayıcı güven deposuna aktarın. Alternatif olarak genel olarak güvenilen bir sertifika kullanın.
 
-Tarayıcıyı eşleştirmek için duyurulan IP’yi veya yapılandırılan HTTPS takma adını kullanın; tarayıcının aldığı sertifikaya güvendiğinden emin olun. Doğrudan LAN veya Tailscale adresinde oluşturulan sertifika için [Rune’u bağlantı ya da QR koduyla eşleştirin](remote-control.md#direct-https); Rune sertifikayı bağlantıdaki parmak iziyle doğrular. Yapılandırılmış takma adlar ve sağlanan sertifikalar standart TLS güven denetimini kullanır.
+Tarayıcıyı eşleştirmek için duyurulan IP’yi veya yapılandırılan HTTPS takma adını kullanın; tarayıcının aldığı sertifikaya güvendiğinden emin olun. Doğrudan LAN veya Tailscale adresinde oluşturulan sertifika için [CodeNomad’ı bağlantı ya da QR koduyla eşleştirin](remote-control.md#direct-https); CodeNomad sertifikayı bağlantıdaki parmak iziyle doğrular. Yapılandırılmış takma adlar ve sağlanan sertifikalar standart TLS güven denetimini kullanır.
 
 Oluşturulan sunucu sertifikası 30 gün geçerlidir. Sona ermesine üç gün kalmışsa, SAN veya anahtar eksikse ya da denetim başarısızsa açılışta yenilenir. CA 365 gün geçerlidir; süresi dolarsa, denetim başarısızsa veya anahtarı yoksa açılışta değiştirilir ve sunucu sertifikası yeniden çıkarılır. Tarayıcıların yeni CA’ya güvenmesi gerekir. Süre dolmadan yeniden başlatmayı planlayın.
 
@@ -108,7 +108,7 @@ Sertifika uyarısında ana makine adını, SAN’ları, güven deposunu ve süre
 
 Eşleştirilmiş ve yerel istemciler aynı kayıtlı sunucuları kullanabilir ve yönetebilir. Ağ üzerinden doğrudan bağlanmak için hedef sunucunun HTTPS eşleştirme bağlantısını kullanın. Hedefin geri döngü HTTP dinleyicisine ulaşmak için kayıtlı bir SSH sunucusu kullanın.
 
-Rune **Bu, bu sunucuya ait bir eşleştirme bağlantısı değil.** uyarısını gösterirse seçtiğiniz sunucunun eşleştirme bağlantısının tamamını kopyalayın.
+CodeNomad **Bu, bu sunucuya ait bir eşleştirme bağlantısı değil.** uyarısını gösterirse seçtiğiniz sunucunun eşleştirme bağlantısının tamamını kopyalayın.
 
 **Ayarlar → Sunucular** bölümünde **Sunucu adresi veya bağlantısı** alanına adres ya da eşleştirme bağlantısı yapıştırın veya yazıp Enter tuşuna basın. Bu işlem proje açmadan sunucuyu kaydeder. **Sunucuyu düzenle**, **URL** veya isteğe bağlı **Ad** alanını değiştirir; aynı URL ve TLS ilkesiyle ad değiştirme çevrimdışı çalışır. Onaydan sonra **Kaldır**, bu pencerede o sunucunun sekmelerini kapatır ve son kullanılan kısayollarını kaldırır. Geçici projeler için **Sakla** veya **At** seçeneğini kullanın; **At**, dosyalarını ve sohbetlerini siler. Diğer projeler ve sohbetler sunucuda kalır.
 
