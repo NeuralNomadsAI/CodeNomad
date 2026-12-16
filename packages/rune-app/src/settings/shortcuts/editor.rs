@@ -180,14 +180,12 @@ fn row_view<S: 'static>(
     let disabled = locked || !row.active;
     let editing = recording == Some(edit_key.as_str()) && !disabled;
     let prefs = shared.clone();
-    // Pinned `rune-kit` (`51bc5b5`) `ShortcutRecorder` / `rune_headless::ShortcutRecorder` cannot
-    // replace this editor: it captures only `PhysicalInput` -> OS global `Shortcut`
-    // (`rune-headless/src/shortcut.rs:199-249, 588`) without logical `KeyEvent` / `tx.key_base()`
-    // layout mapping or Web/composer-scope reserved checks (`reserved.rs`), clears on `Backspace`
-    // (`shortcut.rs:236-238`), captures `Tab` instead of moving focus (`shortcut.rs:231-246`), and
-    // hardcodes English placeholders/errors (`shortcut_recorder.rs:103-132`). Mirror its WAI-ARIA
-    // name/value/pressed/invalid semantics (`shortcut.rs:405-431`) and immediate focus-loss cancel
-    // (`shortcut.rs:201-206`) on the existing capture button instead.
+    // `rune-kit` / `rune_headless::ShortcutRecorder` cannot replace this editor: it captures only
+    // `PhysicalInput` -> OS global `Shortcut` without logical `KeyEvent` / `tx.key_base()` layout
+    // mapping or Web/composer-scope reserved checks (`reserved.rs`), clears on `Backspace`,
+    // captures `Tab` instead of moving focus, and hardcodes English placeholders/errors. Mirror
+    // its WAI-ARIA name/value/pressed/invalid semantics and immediate focus-loss cancel on the
+    // existing capture button instead.
     let action_label = t("hotkeys.captureFor").replace("{action}", &row.label);
     let a11y_value = if editing {
         t("hotkeys.capture")
