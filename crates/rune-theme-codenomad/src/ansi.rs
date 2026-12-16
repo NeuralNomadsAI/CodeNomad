@@ -350,9 +350,6 @@ fn styled(log: &AnsiLog) -> (String, AnsiResolved) {
                             span.underline(rs.underline_color.or(rs.fg).unwrap_or(pal.default_fg));
                     }
                 }
-                let range_count = |r: &AnsiResolved| {
-                    r.spans.len() + r.strikes.len() + r.overlines.len() + r.double_underlines.len()
-                };
                 if span != Span::new(start, end) {
                     if let Some(last) = resolved.spans.last_mut()
                         && (last.end == span.start
@@ -365,7 +362,7 @@ fn styled(log: &AnsiLog) -> (String, AnsiResolved) {
                             })
                     {
                         last.end = span.end;
-                    } else if range_count(&resolved) < COPY_RUN_LIMIT {
+                    } else if resolved.entry_count() < COPY_RUN_LIMIT {
                         resolved.spans.push(span);
                     } else if rs.hidden {
                         text[start..end].fill(b' ');
@@ -386,7 +383,7 @@ fn styled(log: &AnsiLog) -> (String, AnsiResolved) {
                     }
                 };
                 if rs.strike {
-                    let used = range_count(&resolved);
+                    let used = resolved.entry_count();
                     add_decoration(
                         &mut resolved.strikes,
                         Some(rs.fg.unwrap_or(pal.default_fg)),
@@ -394,7 +391,7 @@ fn styled(log: &AnsiLog) -> (String, AnsiResolved) {
                     );
                 }
                 if rs.overline {
-                    let used = range_count(&resolved);
+                    let used = resolved.entry_count();
                     add_decoration(
                         &mut resolved.overlines,
                         Some(rs.fg.unwrap_or(pal.default_fg)),
@@ -402,7 +399,7 @@ fn styled(log: &AnsiLog) -> (String, AnsiResolved) {
                     );
                 }
                 if rs.underline == AnsiUnderline::Double {
-                    let used = range_count(&resolved);
+                    let used = resolved.entry_count();
                     add_decoration(
                         &mut resolved.double_underlines,
                         Some(rs.underline_color.or(rs.fg).unwrap_or(pal.default_fg)),

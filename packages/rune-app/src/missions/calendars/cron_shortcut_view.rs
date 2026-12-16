@@ -1,11 +1,11 @@
 //! Recurrence shortcut controls and cron/time-zone inputs for a Cron criterion card.
 //!
-//! Pinned `rune-kit` (`51bc5b5`) `DateField`, `DatePicker`, `TimeField`, and `NumberField` are
-//! not dropped in here: `DateLabels::default()` (`rune-headless/src/date_time/labels.rs:73-147`)
-//! ships English-only labels without a 10-locale catalogue mapping; `DateField`/`TimeField`
-//! segments omit `Escape` cancel (`keys.rs:90-190`) and clipboard paste (`wiring.rs:374-416`);
-//! and `DateField`/`TimeField`/`NumberField` clamp/revert invalid drafts on commit instead of
-//! preserving typed values (`"2026-02-30"`, `"25:99"`, `"32"`) for save-time validation errors.
+//! `rune-kit` `DateField`, `DatePicker`, and `TimeField` are not dropped in here because
+//! `DateLabels::default()` ships English-only labels without a 10-locale catalogue mapping, and
+//! `DateField`/`TimeField` segments omit `Escape` cancel and clamp/revert invalid drafts (and
+//! reject invalid pastes) instead of preserving typed values (`"2026-02-30"`, `"25:99"`) for
+//! save-time validation errors. The monthly day field shares `tracked_cron_field` over `TextEdit`
+//! so every shortcut input keeps uniform cron-expression sync and save-time validation.
 use super::{
     cron_shortcut::{
         CronShortcut, HOUR_INTERVALS, MINUTE_INTERVALS, WEEKDAYS, parse_date, parse_month_day,
