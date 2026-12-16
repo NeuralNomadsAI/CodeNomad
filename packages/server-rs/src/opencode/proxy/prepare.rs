@@ -93,6 +93,7 @@ pub(super) async fn prepare_relay(
         bound_directory,
         directory,
         initial_identity,
+        initial_checkout_root,
         input_checkout,
         verified_placement,
         list_slug,
@@ -427,6 +428,7 @@ pub(super) async fn prepare_relay(
         location_context_dir: location_context_dir.as_deref(),
         session_list,
         target: &mut target,
+        initial_checkout_root: initial_checkout_root.as_deref(),
     }))
     .await?
     {

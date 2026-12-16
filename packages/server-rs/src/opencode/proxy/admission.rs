@@ -23,6 +23,7 @@ pub(super) struct AdmittedSession {
     pub bound_directory: Option<String>,
     pub directory: String,
     pub initial_identity: Option<(PathBuf, PathBuf, String)>,
+    pub initial_checkout_root: Option<PathBuf>,
     pub input_checkout: Option<DirectoryProof>,
     pub verified_placement: Option<VerifiedPlacement>,
     pub list_slug: Option<String>,
@@ -74,6 +75,7 @@ pub(super) async fn admit_location_and_session(
     // TS checks every client-supplied directory and ambient context before session lookup or relay
     // (`http-server.ts:1248-1269`).
     let mut requested_checkout = None;
+    let mut requested_identity: Option<(PathBuf, PathBuf, String)> = None;
     let mut verified_media_dirs: Vec<(String, PathBuf, Option<DirectoryAuthority>)> = Vec::new();
     let mut extra_mutation_dirs: Vec<(String, PathBuf, String, DirectoryProof)> = Vec::new();
     // Hold the admission slot across the entire `message.list` admission phase (query/header
@@ -124,8 +126,12 @@ pub(super) async fn admit_location_and_session(
                 .ok_or_else(foreign)?;
                 verified_media_dirs.push((req_dir.clone(), resolved, proof.authority));
             } else if send_input || inbox_or_background {
-                let Some((resolved, physical, dir_id)) =
-                    directory_identity(&app.scope, &workspace.path, Some(req_dir), false)
+                let (scope, ws_anchor, req_owned) = (app.scope.clone(), workspace.path.clone(), req_dir.clone());
+                let Some((resolved, physical, dir_id)) = tokio::task::spawn_blocking(move || {
+                    directory_identity(&scope, &ws_anchor, Some(&req_owned), false)
+                })
+                .await
+                .map_err(|_| input_proof_error(send_input, upstream_error()))?
                 else {
                     return Err(foreign());
                 };
@@ -141,6 +147,7 @@ pub(super) async fn admit_location_and_session(
                 if inbox_or_background {
                     extra_mutation_dirs.push((req_dir.clone(), physical, dir_id, proof));
                 } else if requested_checkout.is_none() {
+                    requested_identity = Some((resolved, physical, dir_id));
                     requested_checkout = Some(proof);
                 }
             } else if !instruction_entry && !resolved_location_route {
@@ -285,8 +292,8 @@ pub(super) async fn admit_location_and_session(
     }
     .unwrap_or(opened.as_str())
     .to_owned();
-    let initial_identity = if message_list {
-        if let Some(raw) = native_directory {
+    let (initial_identity, initial_checkout_root) = if message_list {
+        let identity = if let Some(raw) = native_directory {
             let (scope, ws_anchor, raw) = (app.scope.clone(), workspace.path.clone(), raw.to_owned());
             let held_slot = list_admission_slot.clone();
             tokio::select! {
@@ -309,11 +316,29 @@ pub(super) async fn admit_location_and_session(
             }
         } else {
             None
+        };
+        (identity, None)
+    } else if allow_subfolder && let Some(raw) = native_directory {
+        let (scope, ws_anchor, raw) = (app.scope.clone(), workspace.path.clone(), raw.to_owned());
+        let resolved = tokio::select! {
+            biased;
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
+            _ = app.native.wait_retired(endpoint) => {
+                return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+            }
+            _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
+            res = tokio::task::spawn_blocking(move || {
+                let id = directory_identity(&scope, &ws_anchor, Some(&raw), false)?;
+                let checkout_root = crate::worktrees::fence::checkout_root(&scope, &id.1);
+                Some((id, checkout_root))
+            }) => res.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })?,
+        };
+        match resolved {
+            Some((id, checkout_root)) => (Some(id), Some(checkout_root)),
+            None => (None, None),
         }
     } else {
-        allow_subfolder
-            .then(|| directory_identity(&app.scope, &workspace.path, native_directory, message_list))
-            .flatten()
+        (None, None)
     };
     // Always verify the session's own resolved location freshly after `session.get` so an
     // alias retargeted between query validation and `session.get` cannot reuse a stale proof.
@@ -340,13 +365,18 @@ pub(super) async fn admit_location_and_session(
         } else {
             None
         }
-    } else if send_input && requested.as_deref().is_some_and(|req_dir| Some(req_dir) == native_directory) {
+    } else if send_input
+        && requested.as_deref().is_some_and(|req_dir| Some(req_dir) == native_directory)
+        && requested_identity == initial_identity
+    {
         requested_checkout.take()
     } else if let Some((_, physical, _)) = &initial_identity {
         tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
-            _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+            _ = app.native.wait_retired(endpoint) => {
+                return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+            }
             _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
             proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
                 app, workspace, physical, true,
@@ -433,6 +463,7 @@ pub(super) async fn admit_location_and_session(
         bound_directory,
         directory,
         initial_identity,
+        initial_checkout_root,
         input_checkout,
         verified_placement,
         list_slug,

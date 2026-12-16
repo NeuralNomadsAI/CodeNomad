@@ -1,5 +1,9 @@
 //! Request body validation, permission-rule locking, worktree mutation fences, and pre-send sync.
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     body::Body,
@@ -74,6 +78,61 @@ impl InputRecheck<'_> {
             && self.app.workspace_current(self.workspace)
     }
 
+    async fn location_and_bound_live_async(&self) -> Result<bool, Error> {
+        let Some((initial_resolved, initial_physical, initial_id)) = self.initial_identity.as_ref() else {
+            return Ok(false);
+        };
+        let Some(checkout) = self.input_checkout.as_ref() else {
+            return Ok(false);
+        };
+        let Some(native_dir) = self.native_directory else {
+            return Ok(false);
+        };
+        if !self.app.workspace_current(self.workspace) {
+            return Ok(false);
+        }
+        let scope = self.app.scope.clone();
+        let anchor = self.workspace.path.clone();
+        let native_dir_owned = native_dir.to_owned();
+        let message_list = self.message_list;
+        let expected_resolved = initial_resolved.clone();
+        let expected_physical = initial_physical.clone();
+        let expected_id = initial_id.clone();
+        let checkout = checkout.clone();
+        let bound_alias = self.bound_directory.filter(|&bound| bound != native_dir).map(str::to_owned);
+        let fs_ok = tokio::time::timeout_at(
+            self.proof_budget.deadline,
+            tokio::task::spawn_blocking(move || {
+                let Some((resolved, physical, id)) =
+                    directory_identity(&scope, &anchor, Some(&native_dir_owned), message_list)
+                else {
+                    return false;
+                };
+                if resolved != expected_resolved || physical != expected_physical || id != expected_id {
+                    return false;
+                }
+                if let Some(bound) = bound_alias {
+                    let Some(native_canonical) = (if message_list {
+                        crate::fs_util::paths::canonical_for(&scope, &anchor, &native_dir_owned)
+                    } else {
+                        Some(physical.clone())
+                    }) else {
+                        return false;
+                    };
+                    if crate::fs_util::paths::canonical_for(&scope, &anchor, &bound).as_ref() != Some(&native_canonical)
+                    {
+                        return false;
+                    }
+                }
+                checkout.live(&resolved)
+            }),
+        )
+        .await
+        .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
+        .map_err(|_| crate::opencode::pre_dispatch_unavailable())?;
+        Ok(fs_ok && self.app.workspace_current(self.workspace))
+    }
+
     pub(super) async fn verify(&self) -> Result<(Value, crate::worktrees::ownership::DirectoryProof), Error> {
         let (_, physical, _) = self.initial_identity.as_ref().ok_or_else(foreign)?;
         let admitted = self.input_checkout.as_ref().ok_or_else(foreign)?;
@@ -101,14 +160,13 @@ impl InputRecheck<'_> {
         };
         let (current, fresh) = tokio::try_join!(capture_fut, session_fut)?;
         let fresh_dir = fresh["location"]["directory"].as_str();
-        let bound_ok = self.bound_directory.is_none_or(|bound| {
-            fresh_dir.is_some_and(|native| same_directory(&self.app.scope, &self.workspace.path, native, bound))
-        });
         if !self.actual.as_ref().is_some_and(|initial| same_target(initial, &fresh))
             || fresh_dir != Some(self.directory)
-            || !bound_ok
-            || !self.location_live()
+            || fresh_dir != self.native_directory
         {
+            return Err(foreign());
+        }
+        if !self.location_and_bound_live_async().await? {
             return Err(foreign());
         }
         if is_carrier_session(session_id, &fresh) {
@@ -144,6 +202,7 @@ pub(super) struct MutationContext<'a> {
     pub location_context_dir: Option<&'a str>,
     pub session_list: bool,
     pub target: &'a mut reqwest::Url,
+    pub initial_checkout_root: Option<&'a Path>,
 }
 
 pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<MutationOutcome, Error> {
@@ -168,6 +227,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         location_context_dir,
         session_list,
         target,
+        initial_checkout_root,
     } = ctx;
     let InputRecheck { app, workspace, endpoint, principal, session, directory, actual, .. } = *recheck;
     let create = route == "/api/session" && head.method == Method::POST;
@@ -429,22 +489,29 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     }
     let mutation = if !matches!(head.method, Method::GET | Method::HEAD) {
         use crate::worktrees::fence;
-        let physical = match crate::fs_util::paths::canonical_for(&app.scope, &workspace.path, directory) {
-            Some(physical) => physical,
-            None => {
-                let target = if crate::fs_util::paths::admits_for(&app.scope, &workspace.path, directory) {
-                    crate::worktrees::ownership::resolve_directory(directory)
-                        .unwrap_or_else(|| std::path::PathBuf::from(directory))
-                } else {
-                    std::path::PathBuf::from(directory)
-                };
-                if fence::is_blocked(&fence::identity(&target)) {
-                    return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
+        let primary_checkout = if let Some(checkout_root) =
+            initial_checkout_root.filter(|_| recheck.native_directory == Some(directory))
+        {
+            fence::identity(checkout_root)
+        } else {
+            let physical = match crate::fs_util::paths::canonical_for(&app.scope, &workspace.path, directory) {
+                Some(physical) => physical,
+                None => {
+                    let target = if crate::fs_util::paths::admits_for(&app.scope, &workspace.path, directory) {
+                        crate::worktrees::ownership::resolve_directory(directory)
+                            .unwrap_or_else(|| std::path::PathBuf::from(directory))
+                    } else {
+                        std::path::PathBuf::from(directory)
+                    };
+                    if fence::is_blocked(&fence::identity(&target)) {
+                        return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
+                    }
+                    return Err(foreign());
                 }
-                return Err(foreign());
-            }
+            };
+            fence::identity(&fence::checkout_root(&app.scope, &physical))
         };
-        let mut checkouts = vec![fence::identity(&fence::checkout_root(&app.scope, &physical))];
+        let mut checkouts = vec![primary_checkout];
         // Native reads can outlive a deletion. A prospective directory may
         // still resolve lexically after its original checkout has disappeared.
         let mut prospective_fallback = Vec::new();
@@ -555,8 +622,15 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             }
             Err(e) => return Err(e),
         };
+        let verified_physical = recheck.initial_identity.as_ref().map(|(_, physical, _)| physical.as_path());
         if prompt_locations.iter().any(|(raw, p, _)| {
-            crate::worktrees::ownership::resolve_directory(raw).as_deref() != Some(std::path::Path::new(&p.directory))
+            if recheck.native_directory == Some(raw.as_str())
+                && verified_physical == Some(Path::new(&p.directory))
+                && !crate::bench::isolated_opencode()
+            {
+                return false;
+            }
+            crate::worktrees::ownership::resolve_directory(raw).as_deref() != Some(Path::new(&p.directory))
         }) {
             return Err(foreign());
         }
