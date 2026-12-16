@@ -1,6 +1,8 @@
 //! Direct HTTPS port configuration state and controls inside Settings -> Remote Access -> Direct access.
-use super::super::{ErrorText, Preferences, Remote};
-use super::{DirectAccess, FlightStamp};
+use super::{
+    ErrorText, Preferences, Remote,
+    direct::{DirectAccess, FlightStamp},
+};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, bounded,
@@ -46,7 +48,7 @@ impl DirectFlightGuard {
         self.prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == self.prefs_gen
             && self.backend.client.drop_generation() == self.prepared_gen
             && self.backend.client.stream_drop_epoch() == self.prepared_stream_epoch
-            && super::super::super::ServerOwner::backend_verified(&self.backend)
+            && super::super::ServerOwner::backend_verified(&self.backend)
             && self
                 .expected_server
                 .as_deref()
@@ -85,6 +87,10 @@ pub(super) struct DirectPort {
     locked_info_open: bool,
 }
 
+fn normalize_port_target(port: Option<u16>) -> Option<u16> {
+    port.filter(|&p| p != DEFAULT_DIRECT_HTTPS_PORT)
+}
+
 impl DirectPort {
     pub(super) fn in_flight(&self) -> bool {
         self.flight.is_some()
@@ -110,12 +116,13 @@ impl DirectPort {
         } else {
             let previous = self.confirmed.take();
             self.confirmed = previous.filter(|(s, _)| meta.port_config_unavailable() && s == stamp);
-            if !self.dirty
-                && self.flight.is_none()
-                && (meta.remote_port_locked || !meta.local_request)
-            {
-                self.input =
-                    TextEdit::new(meta.remote_port.map(|p| p.to_string()).unwrap_or_default());
+            if !self.dirty && self.flight.is_none() {
+                if let Some((_, saved)) = &self.confirmed {
+                    self.input = TextEdit::new(saved.map(|p| p.to_string()).unwrap_or_default());
+                } else if meta.remote_port_locked || !meta.local_request {
+                    self.input =
+                        TextEdit::new(meta.remote_port.map(|p| p.to_string()).unwrap_or_default());
+                }
             }
         }
     }
@@ -178,8 +185,9 @@ impl DirectPort {
         let Some(current_saved) = self.displayed_saved(meta) else {
             return;
         };
-        match parse_direct_https_port(&self.input.text) {
-            Ok(target) if target == current_saved => {
+        let current_normalized = normalize_port_target(current_saved);
+        match parse_direct_https_port(&self.input.text).map(normalize_port_target) {
+            Ok(target) if target == current_normalized => {
                 self.error = None;
                 self.confirm_target = None;
                 self.dirty = false;
@@ -275,7 +283,7 @@ impl DirectPort {
         target: Option<u16>,
     ) {
         if direct.mutating(prefs)
-            || direct.meta_flight.is_some()
+            || direct.meta_in_flight()
             || !direct.form_matches_backend(prefs, backend)
             || !direct.meta.as_ref().is_some_and(|m| {
                 m.remote_port.is_some()
@@ -324,7 +332,7 @@ impl DirectPort {
     ) -> Option<El> {
         let meta = direct.meta.as_ref()?;
         meta.remote_port?;
-        let loading = direct.meta_flight.is_some();
+        let loading = direct.meta_in_flight();
         let applying = direct.mutating(&shared.borrow());
         let saving = direct.port.flight.is_some();
         let locked = meta.remote_port_locked;
@@ -338,8 +346,10 @@ impl DirectPort {
             && !read_failed
             && direct.meta_verified;
         let current_saved = direct.port.displayed_saved(meta);
-        let has_change = current_saved
-            .is_some_and(|saved| parse_direct_https_port(&direct.port.input.text) != Ok(saved));
+        let has_change = current_saved.is_some_and(|saved| {
+            parse_direct_https_port(&direct.port.input.text).map(normalize_port_target)
+                != Ok(normalize_port_target(saved))
+        });
         let label = t("remoteAccess.port.label");
         let placeholder = DEFAULT_DIRECT_HTTPS_PORT.to_string();
 
@@ -358,9 +368,8 @@ impl DirectPort {
         });
 
         let input = form_controls::build_text_input(
-            layout::literal_field(&direct.port.input)
+            layout::hinted_literal_field(&direct.port.input, &placeholder)
                 .label(label)
-                .placeholder(&placeholder)
                 .input_mode(rune::InputMode::Numeric)
                 .autofill(rune::Autofill::Off)
                 .invalid(direct.port.error.is_some())

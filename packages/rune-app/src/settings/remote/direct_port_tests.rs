@@ -1,4 +1,4 @@
-use super::super::*;
+use super::*;
 use rune::{El, Env, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
 use serde_json::{Value, json};
@@ -189,7 +189,9 @@ fn direct_https_port_validates_confirms_saves_and_clears_back_to_default() {
                 200,
                 json!({"authenticated": true, "username": "codenomad"}).to_string(),
             ),
-            ("GET", "/api/storage/config/server") => (200, cfg.lock().unwrap().to_string()),
+            ("GET", "/api/storage/config/server?authoritative=1") => {
+                (200, cfg.lock().unwrap().to_string())
+            }
             ("PATCH", "/api/storage/config/server") => {
                 let patch: Value = serde_json::from_str(body).unwrap();
                 let mut doc = cfg.lock().unwrap();
@@ -214,6 +216,12 @@ fn direct_https_port_validates_confirms_saves_and_clears_back_to_default() {
         pump(&mut rt, "port-load", |h| h.remote.direct.meta_loaded()).await;
         assert!(rt.find("remote-https-port-input").is_some());
         assert!(rt.find("remote-https-port-save").is_some());
+
+        // Typing the default port 9898 over an unset default does not prompt for re-pairing.
+        rt.update(|s, _| s.remote.direct.port.input = TextEdit::new("9898"));
+        rt.frame(0.02);
+        click(&mut rt, "remote-https-port-save");
+        assert!(rt.find("remote-port-confirm").is_none());
 
         // Invalid privileged port shows inline error without issuing PATCH.
         rt.update(|s, _| s.remote.direct.port.input = TextEdit::new("443"));
@@ -272,8 +280,10 @@ fn direct_https_port_validates_confirms_saves_and_clears_back_to_default() {
 }
 
 #[test]
-fn direct_https_port_shows_fallback_notice_and_respects_lock() {
+fn direct_https_port_shows_fallback_notice_preserves_reopen_and_respects_lock() {
     platform::block_on(async {
+        let config_ok = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let cfg_flag = config_ok.clone();
         let (base, _) = start_mock(move |method, path, _| match (method, path) {
             ("GET", "/api/remote-control/status") => (
                 200,
@@ -294,10 +304,16 @@ fn direct_https_port_shows_fallback_notice_and_respects_lock() {
                 .to_string(),
             ),
             ("GET", "/api/auth/status") => (200, json!({"authenticated": false}).to_string()),
-            ("GET", "/api/storage/config/server") => (
-                200,
-                json!({"listeningMode": "all", "httpsPort": 8443}).to_string(),
-            ),
+            ("GET", "/api/storage/config/server?authoritative=1") => {
+                if cfg_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    (
+                        200,
+                        json!({"listeningMode": "all", "httpsPort": 8443}).to_string(),
+                    )
+                } else {
+                    (500, json!({"error": "unreadable"}).to_string())
+                }
+            }
             _ => (404, json!({"error": "not found"}).to_string()),
         })
         .await;
@@ -307,5 +323,59 @@ fn direct_https_port_shows_fallback_notice_and_respects_lock() {
         let tree = rt.accessibility_json();
         assert!(has_text(&tree, "Port 8443 was unavailable; using 54321."));
         assert!(!has_text(&tree, "Restart the app to apply the change."));
+        assert_eq!(rt.state.remote.direct.port.input.text, "8443");
+
+        // Reopen when server config read fails: preserved confirmed port stays displayed.
+        config_ok.store(false, std::sync::atomic::Ordering::SeqCst);
+        rt.update(|s, _| s.remote.direct.close());
+        rt.frame(0.02);
+        pump(&mut rt, "reopen-failed-config", |h| {
+            h.remote.direct.meta_loaded()
+        })
+        .await;
+        assert_eq!(rt.state.remote.direct.port.input.text, "8443");
+
+        // Locked port: shows info trigger, skips config read when host is also locked, disables Save.
+        let (locked_base, locked_log) = start_mock(move |method, path, _| match (method, path) {
+            ("GET", "/api/remote-control/status") => (
+                200,
+                json!({"manageable": true, "enabled": false, "state": "stopped"}).to_string(),
+            ),
+            ("GET", "/api/remote-control/devices") => (200, json!({"devices": []}).to_string()),
+            ("GET", "/api/meta") => (
+                200,
+                json!({
+                    "listeningMode": "all",
+                    "listeningLocked": true,
+                    "localRequest": true,
+                    "host": "10.0.0.5",
+                    "localUrl": "http://127.0.0.1:9899",
+                    "remotePort": 9443,
+                    "remotePortLocked": true,
+                    "addresses": []
+                })
+                .to_string(),
+            ),
+            ("GET", "/api/auth/status") => (200, json!({"authenticated": false}).to_string()),
+            _ => (404, json!({"error": "not found"}).to_string()),
+        })
+        .await;
+
+        let mut locked_rt = new_runtime(&locked_base);
+        pump(&mut locked_rt, "locked-load", |h| {
+            h.remote.direct.meta_loaded()
+        })
+        .await;
+        assert!(locked_rt.find("remote-https-port-locked-info").is_some());
+        assert_eq!(locked_rt.state.remote.direct.port.input.text, "9443");
+        assert!(
+            !locked_log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, p, _)| p.starts_with("/api/storage/config/server"))
+        );
+        click(&mut locked_rt, "remote-https-port-save");
+        assert!(locked_rt.find("remote-port-confirm").is_none());
     });
 }

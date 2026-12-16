@@ -4,7 +4,7 @@ use crate::{
     settings::{Preferences, ServerOwner},
     strings::t,
 };
-use codenomad_client::settings::remote::TunnelState;
+use codenomad_client::settings::remote::{self, TunnelState};
 use rune::{El, col};
 use rune_theme_codenomad::{
     Space, info_trigger,
@@ -12,6 +12,30 @@ use rune_theme_codenomad::{
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Debug)]
+pub(super) enum ErrorText {
+    Key(&'static str),
+    Raw(String),
+}
+
+impl ErrorText {
+    pub fn from_remote(err: remote::Error, fallback_key: &'static str) -> Self {
+        match err {
+            remote::Error::Server(message) => Self::Raw(message),
+            remote::Error::Transport
+            | remote::Error::InvalidResponse
+            | remote::Error::SaveFailed => Self::Key(fallback_key),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Key(key) => t(key),
+            Self::Raw(message) => message,
+        }
+    }
+}
 
 impl Remote {
     pub fn view_gated<S: 'static>(

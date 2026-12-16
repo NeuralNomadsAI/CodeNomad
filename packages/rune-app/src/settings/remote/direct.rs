@@ -1,10 +1,8 @@
-#[path = "direct_port.rs"]
-mod direct_port;
-#[cfg(test)]
-#[path = "direct_port_tests.rs"]
-mod direct_port_tests;
-
-use super::{ErrorText, Preferences, Remote, pairing_view, qr};
+use super::{
+    ErrorText, Preferences, Remote,
+    direct_port::{DirectFlightGuard, DirectPort},
+    pairing_view, qr,
+};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
@@ -13,7 +11,6 @@ use codenomad_client::{
         split_remote_addresses,
     },
 };
-use direct_port::{DirectFlightGuard, DirectPort};
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, form_controls, info_trigger,
@@ -26,8 +23,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 #[derive(Default)]
 pub(super) struct DirectAccess {
     owner: Option<String>,
-    meta: Option<DirectAccessMeta>,
-    meta_verified: bool,
+    pub(super) meta: Option<DirectAccessMeta>,
+    pub(super) meta_verified: bool,
     meta_server: Option<String>,
     meta_drop_gen: Option<u64>,
     meta_stream_drop_epoch: Option<u64>,
@@ -75,6 +72,10 @@ struct MetaReply {
 }
 
 impl DirectAccess {
+    pub(super) fn meta_in_flight(&self) -> bool {
+        self.meta_flight.is_some()
+    }
+
     pub(super) fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
         (
             backend.client_id.clone(),
@@ -1244,7 +1245,7 @@ impl DirectAccess {
 
     #[cfg(test)]
     pub(super) fn restart_notice_shown(&self) -> bool {
-        self.mode_flight.is_none() && self.restart_needed()
+        self.mode_flight.is_none() && !self.port.in_flight() && self.restart_needed()
     }
 
     #[cfg(test)]

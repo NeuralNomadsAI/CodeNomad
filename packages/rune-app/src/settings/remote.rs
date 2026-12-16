@@ -10,6 +10,9 @@ use std::time::Duration;
 pub(super) mod approval;
 mod device_actions;
 mod direct;
+mod direct_port;
+#[cfg(test)]
+mod direct_port_tests;
 mod pairing_view;
 mod qr;
 mod server_target;
@@ -17,34 +20,12 @@ mod server_target;
 mod tests;
 mod view;
 
+use view::ErrorText;
+
 const CONNECTING_POLL_DELAY: Duration = Duration::from_secs(3);
 
 fn connecting_poll_delay(consecutive_errors: u32) -> Duration {
     CONNECTING_POLL_DELAY.saturating_mul(1u32 << consecutive_errors.min(4))
-}
-
-#[derive(Clone, Debug)]
-pub(super) enum ErrorText {
-    Key(&'static str),
-    Raw(String),
-}
-
-impl ErrorText {
-    pub fn from_remote(err: remote::Error, fallback_key: &'static str) -> Self {
-        match err {
-            remote::Error::Server(message) => Self::Raw(message),
-            remote::Error::Transport
-            | remote::Error::InvalidResponse
-            | remote::Error::SaveFailed => Self::Key(fallback_key),
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Key(key) => t(key),
-            Self::Raw(message) => message,
-        }
-    }
 }
 
 #[derive(Default)]
