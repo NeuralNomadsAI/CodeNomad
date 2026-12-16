@@ -1,6 +1,6 @@
 use super::highlight_cache::cached_syntax_spans;
 use crate::{Space, TextRole, layout::dark, tokens};
-use rune::{El, ScrollSpec, rich};
+use rune::{El, ScrollSpec};
 use rune_kit::syntax;
 
 pub fn link_menu<S: 'static>(
@@ -133,30 +133,26 @@ pub fn search_code(
     };
     let kit = crate::kit(dark);
     let font = tokens(dark).text(TextRole::Mono);
-    // CodeView's unwrapped mode drops by_line caching. Keep the natural
-    // width of long lines inside the transcript's horizontal viewport.
-    let viewport = if wrap {
-        let mut view = rune_kit::code_editor::CodeView::new(source)
-            .plain()
-            .style(font)
-            .padding(0.0, 0.0)
-            .line_numbers(false)
-            .internal_scroll(false)
-            // Only the text leaf wraps. An unbounded gutter hint avoids a
-            // shared width observer across differently sized transcript rows.
-            .wrap_width(Some(f32::MAX))
-            .selectable(true)
-            .wrap_anywhere(true)
-            .by_line(true)
-            .spans(spans);
-        if let Some(query) = query {
-            view = view.text_highlights(search::highlights(source, query));
-        }
-        view.build(&kit)
-    } else {
-        let body = search::ink(rich(source, spans), source, query);
-        code_viewport(body, false, font)
-    };
+    let mut view = rune_kit::code_editor::CodeView::new(source)
+        .plain()
+        .style(font)
+        .padding(0.0, 0.0)
+        .line_numbers(false)
+        .wrap(wrap)
+        .internal_scroll(!wrap)
+        .scroll_bar_styled(crate::layout::scroll_bar_style())
+        .selectable(true)
+        .by_line(true)
+        .spans(spans);
+    if wrap {
+        // Only the text leaf wraps. An unbounded gutter hint avoids a
+        // shared width observer across differently sized transcript rows.
+        view = view.wrap_width(Some(f32::MAX)).wrap_anywhere(true);
+    }
+    if let Some(query) = query {
+        view = view.text_highlights(search::highlights(source, query));
+    }
+    let viewport = view.build(&kit);
     Card::inset()
         .frame_border(CardBorder::None)
         .pad_style(CardPadding::Compact)

@@ -13,8 +13,8 @@ use crate::{
 use rune::{Color, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, icon, row, text};
 pub use rune_kit::ControlSize;
 use rune_kit::{
-    Button as KitButton, ButtonSkin, ButtonVariant as KitVariant, Kit, Link as KitLink,
-    LinkUnderline, LinkVariant,
+    Button as KitButton, ButtonSkin, ButtonVariant as KitVariant, Link as KitLink, LinkUnderline,
+    LinkVariant,
 };
 use std::rc::Rc;
 
@@ -318,17 +318,16 @@ impl<S: 'static> Button<S> {
         }
 
         let mut btn = if self.disabled {
-            let built = link.disabled(true).build(k);
-            if self.focusable_when_disabled {
-                // `rune_kit::Link` lacks `.aria_disabled()`, so restore focusability on the built link.
-                let mut focusable = built.disabled(false).focusable(true).aria_disabled(true);
-                if let Some(escape) = self.on_escape {
-                    focusable = focusable.on_key(escape_only_action(escape));
-                }
-                focusable
-            } else {
-                built
+            let mut built = link
+                .disabled(!self.focusable_when_disabled)
+                .aria_disabled(self.focusable_when_disabled)
+                .build(k);
+            if self.focusable_when_disabled
+                && let Some(escape) = self.on_escape
+            {
+                built = built.on_key(escape_only_action(escape));
             }
+            built
         } else if let Some(action) = self.press {
             let click = action.clone();
             let built = link
@@ -409,15 +408,7 @@ impl<S: 'static> Button<S> {
             kb = kb.skin(skin);
         }
         if let Some(glyph) = self.icon {
-            if !self.mirror_icon_in_rtl && self.icon_size.is_none() {
-                kb = kb.icon(glyph);
-                if let Some(leading) = self.leading {
-                    kb = kb.leading(leading);
-                }
-            } else {
-                let side = self
-                    .icon_size
-                    .unwrap_or_else(|| metric_icon_size(k, self.control_size));
+            if let Some(side) = self.icon_size {
                 let mirror = self.mirror_icon_in_rtl;
                 let gap = t.space(Space::Xs).px();
                 let mut prev = self.leading;
@@ -431,6 +422,11 @@ impl<S: 'static> Button<S> {
                         None => ic,
                     }
                 });
+            } else {
+                kb = kb.icon(glyph).mirror_icon_in_rtl(self.mirror_icon_in_rtl);
+                if let Some(leading) = self.leading {
+                    kb = kb.leading(leading);
+                }
             }
         } else if let Some(leading) = self.leading {
             kb = kb.leading(leading);
@@ -498,20 +494,6 @@ impl<S: 'static> Button<S> {
             el = el.autofocus();
         }
         el
-    }
-}
-
-fn metric_icon_size(k: &Kit, size: ControlSize) -> f32 {
-    let Some(metrics) = k.metrics.button.as_ref() else {
-        return 16.0;
-    };
-    match size {
-        ControlSize::Mini => metrics.mini.icon,
-        ControlSize::Small => metrics.small.icon,
-        ControlSize::Regular => metrics.regular.icon,
-        ControlSize::Large => metrics.large.icon,
-        ControlSize::ExtraLarge => metrics.extra_large.icon,
-        _ => metrics.regular.icon,
     }
 }
 
