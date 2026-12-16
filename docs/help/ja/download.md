@@ -4,40 +4,40 @@
 
 ## デスクトップとモバイルのアプリ {#desktop}
 
-このガイドは CodeNomad 2.0 を対象としています。[リリースページ](https://github.com/NeuralNomadsAI/CodeNomad/releases)で最新の 2.0 プレビューを探し、プレビュー列にあるファイルを選びます。下記のファイル名の `<version>` は、選択したリリースタグから先頭の `v` を除いたものです。デスクトップでは自動ボタンと安定版の列が最新の安定版を指します。スマートフォンとタブレットでは、自動ボタンで[モバイルアクセスガイド](mobile.md)を開きます。
+デスクトップでは自動ボタンと下の表から最新の安定版 CodeNomad をダウンロードできます。スマートフォンとタブレットでは、自動ボタンで[モバイルアクセスガイド](mobile.md)を開きます。プレビュー版とアルファ版は[リリースページ](https://github.com/NeuralNomadsAI/CodeNomad/releases)にあります。
 
 {{release}}
 
 {{download-button}}
 
-| プラットフォーム | 2.0 プレビューのファイル | 安定版 | 備考 |
-| --- | --- | --- | --- |
-| Windows 10 以降 | `CodeNomad-windows-x64-<version>-setup.exe` | [インストーラー、x64](release:rune-windows-x64) | ユーザー単位インストーラー（`setup.exe`）。埋め込みプレビューには WebView2 を使用します。 |
-| macOS 14 以降（プロファイル別プレビュー） | `CodeNomad-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [アーカイブ、Apple Silicon](release:rune-macos-arm64) · [アーカイブ、Intel](release:rune-macos-x64) | `CodeNomad.app` を展開します。埋め込みプレビューには WKWebView を使用します。 |
-| Linux（glibc 2.35+ x64 / 2.39+ arm64） | `CodeNomad-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage、x64](release:rune-linux-x64) · [AppImage、arm64](release:rune-linux-arm64) | 埋め込みプレビューには Vulkan/OpenGL ドライバーと WebKitGTK 4.1 が必要です。 |
-| Android 8.0（API 26）以降 | `CodeNomad-android-arm64-<version>.apk` または `CodeNomad-android-arm64-<version>-debug.apk` | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルアクセス](mobile.md#android-app)を参照してください。 |
-| iPhone と iPad | `CodeNomad-ios-<version>-unsigned.ipa` | [安定版](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | [iPhone と iPad へのインストール](mobile.md#ios-app)を参照。 |
+| プラットフォーム | ダウンロード | 備考 |
+| --- | --- | --- |
+| Windows 10 以降 | [インストーラー、x64](release:rune-windows-x64) | ユーザー単位インストーラー（`setup.exe`）。埋め込みプレビューには WebView2 を使用します。 |
+| macOS 14 以降（プロファイル別プレビュー） | [アーカイブ、Apple Silicon](release:rune-macos-arm64) · [アーカイブ、Intel](release:rune-macos-x64) | `CodeNomad.app` を展開します。埋め込みプレビューには WKWebView を使用します。 |
+| Linux（glibc 2.35+ x64 / 2.39+ arm64） | [AppImage、x64](release:rune-linux-x64) · [AppImage、arm64](release:rune-linux-arm64) | 埋め込みプレビューには Vulkan/OpenGL ドライバーと WebKitGTK 4.1 が必要です。 |
+| Android 8.0（API 26）以降 | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルアクセス](mobile.md#android-app)を参照してください。 |
+| iPhone と iPad | [最新リリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 未署名の `CodeNomad-ios-<version>-unsigned.ipa`。[iPhone と iPad へのインストール](mobile.md#ios-app)を参照。 |
 
 デスクトップリリースには、ネイティブアプリ、`codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが含まれ、アプリ内更新に対応しており Node.js や npm は不要です。Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。Linux の埋め込みプレビューには X11 ウィンドウが必要です。ネイティブの Wayland ウィンドウには対応していません。[プラットフォーム別の詳細](install.md#desktop-downloads)。
 
 ## スタンドアロン Rust サーバー {#standalone-server}
 
-CodeNomad 2.0 をヘッドレスで使うには、[リリースページ](https://github.com/NeuralNomadsAI/CodeNomad/releases)で最新の 2.0 プレビューを探し、対応するアーカイブを選びます。各アーカイブには `codenomad-rs`、Web インターフェース、プラグインが含まれます。
+CodeNomad をヘッドレスで使うには、お使いのプラットフォーム向けのアーカイブをダウンロードします。各アーカイブには `codenomad-rs`、Web インターフェース、プラグインが含まれます。
 
-| プラットフォーム | 2.0 プレビューのファイル | 安定版 |
-| --- | --- | --- |
-| Windows 10 以降 | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP、x64](release:server-windows-x64) |
-| macOS 14 以降 | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [アーカイブ、Apple Silicon](release:server-macos-arm64) · [アーカイブ、Intel](release:server-macos-x64) |
-| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [アーカイブ、x64](release:server-linux-x64) · [アーカイブ、arm64](release:server-linux-arm64) |
+| プラットフォーム | ダウンロード |
+| --- | --- |
+| Windows 10 以降 | [ZIP、x64](release:server-windows-x64) |
+| macOS 14 以降 | [アーカイブ、Apple Silicon](release:server-macos-arm64) · [アーカイブ、Intel](release:server-macos-x64) |
+| Linux | [アーカイブ、x64](release:server-linux-x64) · [アーカイブ、arm64](release:server-linux-arm64) |
 
-1 コマンドでインストールするには、プレビューチャネルを明示的に選びます。このチャネルは条件に合う最新リリースに追従します。特定のバージョンを使う場合は、そのリリースのアーカイブを選びます。macOS と Linux では `python3`、`curl`、`tar` を `PATH` に用意します。`latest-rune.json` に SHA-256 が含まれていれば、インストーラーがアーカイブを検証します。
+最新の安定版サーバーを 1 コマンドでインストールするには、次のスクリプトを実行します（プレビュー版には `--channel preview` または `-Channel preview` を指定します）。macOS と Linux では `python3`、`curl`、`tar` を `PATH` に用意します。`latest-rune.json` に SHA-256 が含まれていれば、インストーラーがアーカイブを検証します。
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
 
 # Windows (PowerShell)
-& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
 ## パッケージマネージャーとスタンドアロンサーバー {#package-managers}

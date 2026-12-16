@@ -4,40 +4,40 @@
 
 ## Masaüstü ve mobil uygulamalar {#desktop}
 
-Bu kılavuz CodeNomad 2.0’ı kapsar. [Sürümler sayfasında](https://github.com/NeuralNomadsAI/CodeNomad/releases) en yeni 2.0 önizlemesini bulun ve önizleme sütununda belirtilen dosyayı seçin. Aşağıdaki dosya adlarında `<version>`, seçilen sürüm etiketinin başındaki `v` olmadan yazılmış hâlidir. Masaüstünde otomatik düğme ve kararlı sütunu en son kararlı sürüme gider. Telefon ve tabletlerde otomatik düğme [mobil erişim kılavuzunu](mobile.md) açar.
+Masaüstünde otomatik düğme ve aşağıdaki tablo en son kararlı CodeNomad sürümünü indirir. Telefon ve tabletlerde otomatik düğme [mobil erişim kılavuzunu](mobile.md) açar. Önizleme ve alfa sürümleri [sürümler sayfasında](https://github.com/NeuralNomadsAI/CodeNomad/releases) yer alır.
 
 {{release}}
 
 {{download-button}}
 
-| Platform | 2.0 önizleme dosyası | Kararlı | Notlar |
-| --- | --- | --- | --- |
-| Windows 10 veya sonrası | `CodeNomad-windows-x64-<version>-setup.exe` | [Yükleyici, x64](release:rune-windows-x64) | Kullanıcı başına yükleyici (`setup.exe`); gömülü önizlemeler WebView2 kullanır. |
-| macOS 14 veya sonrası (profile göre önizlemeler) | `CodeNomad-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Arşiv, Apple Silicon](release:rune-macos-arm64) · [Arşiv, Intel](release:rune-macos-x64) | `CodeNomad.app` dosyasını çıkarır; gömülü önizlemeler WKWebView kullanır. |
-| Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
-| Android 8.0 (API 26) veya sonrası | `CodeNomad-android-arm64-<version>.apk` veya `CodeNomad-android-arm64-<version>-debug.apk` | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil erişim](mobile.md#android-app). |
-| iPhone ve iPad | `CodeNomad-ios-<version>-unsigned.ipa` | [Kararlı](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Bkz. [iPhone ve iPad’e kurulum](mobile.md#ios-app). |
+| Platform | İndirme | Notlar |
+| --- | --- | --- |
+| Windows 10 veya sonrası | [Yükleyici, x64](release:rune-windows-x64) | Kullanıcı başına yükleyici (`setup.exe`); gömülü önizlemeler WebView2 kullanır. |
+| macOS 14 veya sonrası (profile göre önizlemeler) | [Arşiv, Apple Silicon](release:rune-macos-arm64) · [Arşiv, Intel](release:rune-macos-x64) | `CodeNomad.app` dosyasını çıkarır; gömülü önizlemeler WKWebView kullanır. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
+| Android 8.0 (API 26) veya sonrası | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil erişim](mobile.md#android-app). |
+| iPhone ve iPad | [En son sürüm](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | İmzasız `CodeNomad-ios-<version>-unsigned.ipa`; bkz. [iPhone ve iPad’e kurulum](mobile.md#ios-app). |
 
 Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux'ta desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. [Platform ayrıntıları](install.md#desktop-downloads).
 
 ## Bağımsız Rust sunucusu {#standalone-server}
 
-Grafik arayüzü olmadan CodeNomad 2.0 kurmak için [sürümler sayfasında](https://github.com/NeuralNomadsAI/CodeNomad/releases) en yeni 2.0 önizlemesini bulun ve uygun arşivi seçin. Her arşiv `codenomad-rs`, web arayüzü ve eklentileri içerir.
+Grafik arayüzü olmadan CodeNomad kurmak için platformunuza uygun arşivi indirin. Her arşiv `codenomad-rs`, web arayüzü ve eklentileri içerir.
 
-| Platform | 2.0 önizleme dosyası | Kararlı |
-| --- | --- | --- |
-| Windows 10 veya sonrası | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
-| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Arşiv, Apple Silicon](release:server-macos-arm64) · [Arşiv, Intel](release:server-macos-x64) |
-| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Arşiv, x64](release:server-linux-x64) · [Arşiv, arm64](release:server-linux-arm64) |
+| Platform | İndirme |
+| --- | --- |
+| Windows 10 veya sonrası | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | [Arşiv, Apple Silicon](release:server-macos-arm64) · [Arşiv, Intel](release:server-macos-x64) |
+| Linux | [Arşiv, x64](release:server-linux-x64) · [Arşiv, arm64](release:server-linux-arm64) |
 
-Tek komutla kurulum için önizleme kanalını açıkça seçin. Bu kanal en yeni uygun sürümü izler; belirli bir sürüm için onun arşivini kullanın. macOS ve Linux’ta `python3`, `curl` ve `tar` araçlarını `PATH` üzerinde bulundurun. `latest-rune.json` SHA-256 özeti içeriyorsa yükleyici arşivi buna göre doğrular:
+En son kararlı sunucuyu tek komutla kurmak için aşağıdaki betiği çalıştırın (önizleme sürümleri için `--channel preview` veya `-Channel preview` ekleyin). macOS ve Linux’ta `python3`, `curl` ve `tar` araçlarını `PATH` üzerinde bulundurun. `latest-rune.json` SHA-256 özeti içeriyorsa yükleyici arşivi buna göre doğrular:
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
 
 # Windows (PowerShell)
-& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
 ## Paket yöneticileri ve bağımsız sunucu {#package-managers}

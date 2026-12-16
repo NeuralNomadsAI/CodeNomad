@@ -4,40 +4,40 @@
 
 ## Настольные и мобильные приложения {#desktop}
 
-Руководство относится к CodeNomad 2.0. На [странице релизов](https://github.com/NeuralNomadsAI/CodeNomad/releases) найдите новейший предварительный выпуск 2.0 и выберите файл из столбца предварительных выпусков. В именах файлов ниже `<version>` — выбранный тег релиза без начальной `v`. На компьютере автоматическая кнопка и столбец стабильных выпусков ведут к последнему стабильному релизу. На телефоне и планшете автоматическая кнопка открывает [руководство по мобильному доступу](mobile.md).
+На компьютере автоматическая кнопка и таблица ниже загружают последний стабильный релиз CodeNomad. На телефоне и планшете автоматическая кнопка открывает [руководство по мобильному доступу](mobile.md). Предварительные и альфа-сборки доступны на [странице релизов](https://github.com/NeuralNomadsAI/CodeNomad/releases).
 
 {{release}}
 
 {{download-button}}
 
-| Платформа | Файл предварительной версии 2.0 | Стабильная версия | Примечания |
-| --- | --- | --- | --- |
-| Windows 10 или новее | `CodeNomad-windows-x64-<version>-setup.exe` | [Установщик, x64](release:rune-windows-x64) | Пользовательский установщик (`setup.exe`); встроенные предпросмотры используют WebView2. |
-| macOS 14 или новее (предпросмотры по профилям) | `CodeNomad-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Архив, Apple Silicon](release:rune-macos-arm64) · [Архив, Intel](release:rune-macos-x64) | Распаковывает `CodeNomad.app`; встроенные предпросмотры используют WKWebView. |
-| Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Требуются драйверы Vulkan/OpenGL и WebKitGTK 4.1 для встроенных предпросмотров. |
-| Android 8.0 (API 26) или новее | `CodeNomad-android-arm64-<version>.apk` или `CodeNomad-android-arm64-<version>-debug.apk` | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
-| iPhone и iPad | `CodeNomad-ios-<version>-unsigned.ipa` | [Стабильная версия](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | См. [Установка на iPhone и iPad](mobile.md#ios-app). |
+| Платформа | Загрузка | Примечания |
+| --- | --- | --- |
+| Windows 10 или новее | [Установщик, x64](release:rune-windows-x64) | Пользовательский установщик (`setup.exe`); встроенные предпросмотры используют WebView2. |
+| macOS 14 или новее (предпросмотры по профилям) | [Архив, Apple Silicon](release:rune-macos-arm64) · [Архив, Intel](release:rune-macos-x64) | Распаковывает `CodeNomad.app`; встроенные предпросмотры используют WKWebView. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Требуются драйверы Vulkan/OpenGL и WebKitGTK 4.1 для встроенных предпросмотров. |
+| Android 8.0 (API 26) или новее | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
+| iPhone и iPad | [Последний релиз](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Неподписанный `CodeNomad-ios-<version>-unsigned.ipa`; см. [Установка на iPhone и iPad](mobile.md#ios-app). |
 
 Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Нативная автоматизация браузера агентами поддерживается в Windows, macOS и Linux; macOS и Linux используют предпросмотры WebKit с ограничениями плотности пикселей и ввода, зависящими от движка. В Linux для встроенных предпросмотров нужно окно X11; нативные окна Wayland не поддерживаются. [Подробности по платформам](install.md#desktop-downloads).
 
 ## Автономный Rust-сервер {#standalone-server}
 
-Чтобы установить CodeNomad 2.0 без графического интерфейса, найдите новейший предварительный выпуск 2.0 на [странице релизов](https://github.com/NeuralNomadsAI/CodeNomad/releases) и выберите подходящий архив. В каждом архиве есть `codenomad-rs`, его веб-интерфейс и плагины.
+Чтобы установить CodeNomad без графического интерфейса, скачайте архив для вашей платформы. В каждом архиве есть `codenomad-rs`, его веб-интерфейс и плагины.
 
-| Платформа | Файл предварительной версии 2.0 | Стабильная версия |
-| --- | --- | --- |
-| Windows 10 или новее | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
-| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Архив, Apple Silicon](release:server-macos-arm64) · [Архив, Intel](release:server-macos-x64) |
-| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Архив, x64](release:server-linux-x64) · [Архив, arm64](release:server-linux-arm64) |
+| Платформа | Загрузка |
+| --- | --- |
+| Windows 10 или новее | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | [Архив, Apple Silicon](release:server-macos-arm64) · [Архив, Intel](release:server-macos-x64) |
+| Linux | [Архив, x64](release:server-linux-x64) · [Архив, arm64](release:server-linux-arm64) |
 
-Для установки одной командой явно выберите канал предварительных выпусков. Он следует за новейшим подходящим релизом; для конкретной версии используйте её архив. В macOS и Linux в `PATH` должны быть `python3`, `curl` и `tar`. Установщик проверяет SHA-256 архива, если хеш указан в `latest-rune.json`:
+Чтобы установить последний стабильный сервер одной командой (передайте `--channel preview` или `-Channel preview` для предварительных выпусков), используйте скрипт ниже. В macOS и Linux в `PATH` должны быть `python3`, `curl` и `tar`. Установщик проверяет SHA-256 архива, если хеш указан в `latest-rune.json`:
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
 
 # Windows (PowerShell)
-& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
 ## Менеджеры пакетов и отдельный сервер {#package-managers}

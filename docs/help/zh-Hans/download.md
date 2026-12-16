@@ -4,40 +4,40 @@
 
 ## 桌面及移动应用 {#desktop}
 
-本指南适用于 CodeNomad 2.0。请在[发布页面](https://github.com/NeuralNomadsAI/CodeNomad/releases)找到最新的 2.0 预览版，并选择预览版一列所列的文件。下列文件名中的 `<version>` 是所选发布标签去掉开头的 `v` 后的内容。桌面端的自动按钮和稳定版一列都指向最新稳定版。手机和平板电脑上的自动按钮会打开[移动访问指南](mobile.md)。
+在桌面端，自动按钮和下表直接下载最新的 CodeNomad 稳定版。在手机和平板电脑上，自动按钮会打开[移动访问指南](mobile.md)。预览版和 Alpha 构建可在[发布页面](https://github.com/NeuralNomadsAI/CodeNomad/releases)获取。
 
 {{release}}
 
 {{download-button}}
 
-| 平台 | 2.0 预览版文件 | 稳定版 | 说明 |
-| --- | --- | --- | --- |
-| Windows 10 或更高版本 | `CodeNomad-windows-x64-<version>-setup.exe` | [安装程序，x64](release:rune-windows-x64) | 单用户安装程序（`setup.exe`）；内置预览使用 WebView2。 |
-| macOS 14 或更高版本（按配置隔离预览） | `CodeNomad-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad.app`；内置预览使用 WKWebView。 |
-| Linux（glibc 2.35+ x64 / 2.39+ arm64） | `CodeNomad-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage，x64](release:rune-linux-x64) · [AppImage，arm64](release:rune-linux-arm64) | 内置预览需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1。 |
-| Android 8.0（API 26）或更高版本 | `CodeNomad-android-arm64-<version>.apk` 或 `CodeNomad-android-arm64-<version>-debug.apk` | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
-| iPhone 和 iPad | `CodeNomad-ios-<version>-unsigned.ipa` | [稳定版](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
+| 平台 | 下载 | 说明 |
+| --- | --- | --- |
+| Windows 10 或更高版本 | [安装程序，x64](release:rune-windows-x64) | 单用户安装程序（`setup.exe`）；内置预览使用 WebView2。 |
+| macOS 14 或更高版本（按配置隔离预览） | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad.app`；内置预览使用 WKWebView。 |
+| Linux（glibc 2.35+ x64 / 2.39+ arm64） | [AppImage，x64](release:rune-linux-x64) · [AppImage，arm64](release:rune-linux-arm64) | 内置预览需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1。 |
+| Android 8.0（API 26）或更高版本 | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
+| iPhone 和 iPad | [最新版本](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 未签名的 `CodeNomad-ios-<version>-unsigned.ipa`；参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
 
 桌面版本捆绑了原生应用、`codenomad-rs` 后端和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。Windows、macOS 和 Linux 均支持代理原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎原生限制。在 Linux 上，嵌入式预览需要 X11 窗口；不支持原生 Wayland 窗口。[各平台详情](install.md#desktop-downloads)。
 
 ## 独立 Rust 服务器 {#standalone-server}
 
-若要无界面安装 CodeNomad 2.0，请在[发布页面](https://github.com/NeuralNomadsAI/CodeNomad/releases)找到最新的 2.0 预览版，并选择匹配的归档包。每个归档包都包含 `codenomad-rs`、网页界面和插件。
+若要无界面安装 CodeNomad，请下载对应平台的归档包。每个归档包都包含 `codenomad-rs`、网页界面和插件。
 
-| 平台 | 2.0 预览版文件 | 稳定版 |
-| --- | --- | --- |
-| Windows 10 或更高版本 | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP，x64](release:server-windows-x64) |
-| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
-| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
+| 平台 | 下载 |
+| --- | --- |
+| Windows 10 或更高版本 | [ZIP，x64](release:server-windows-x64) |
+| macOS 14+ | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
+| Linux | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
 
-使用一条命令安装时，请明确选择预览渠道。该渠道跟踪最新符合条件的发布版本；如需特定版本，请使用该版本的归档包。在 macOS 和 Linux 上，请确保 `python3`、`curl` 和 `tar` 在 `PATH` 中。若 `latest-rune.json` 提供 SHA-256 摘要，安装程序会用它校验归档包：
+使用一条命令安装最新稳定版服务器（如需预览版，请附加 `--channel preview` 或 `-Channel preview`），请运行以下脚本。在 macOS 和 Linux 上，请确保 `python3`、`curl` 和 `tar` 在 `PATH` 中。若 `latest-rune.json` 提供 SHA-256 摘要，安装程序会用它校验归档包：
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
 
 # Windows (PowerShell)
-& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
 ## 软件包管理器与独立服务器 {#package-managers}
