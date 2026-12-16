@@ -14,10 +14,11 @@ use std::sync::Arc;
 use axum::{http::StatusCode as Status, response::Response};
 use serde_json::Value;
 
-pub(crate) use budgets::ActiveBudgets;
-pub(super) use budgets::{ActiveDeadline, page_query, start_deadline};
 #[cfg(test)]
-pub(crate) use budgets::{set_test_after_batch_past_filter_points, set_test_budgets, set_test_proof_hook};
+pub(crate) use budgets::{
+    ActiveBudgets, set_test_after_batch_past_filter_points, set_test_budgets, set_test_proof_hook,
+};
+pub(super) use budgets::{ActiveDeadline, page_query, start_deadline};
 #[cfg(test)]
 pub(crate) use watcher::shared_watcher;
 
