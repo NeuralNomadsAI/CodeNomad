@@ -112,12 +112,15 @@ impl InputRecheck<'_> {
                     return false;
                 }
                 if let Some(bound) = bound_alias {
-                    let native_canonical = if message_list {
+                    let Some(native_canonical) = (if message_list {
                         crate::fs_util::paths::canonical_for(&scope, &anchor, &native_dir_owned)
                     } else {
                         Some(physical.clone())
+                    }) else {
+                        return false;
                     };
-                    if crate::fs_util::paths::canonical_for(&scope, &anchor, &bound) != native_canonical {
+                    if crate::fs_util::paths::canonical_for(&scope, &anchor, &bound).as_ref() != Some(&native_canonical)
+                    {
                         return false;
                     }
                 }
@@ -200,8 +203,6 @@ pub(super) struct MutationContext<'a> {
     pub session_list: bool,
     pub target: &'a mut reqwest::Url,
     pub initial_checkout_root: Option<&'a Path>,
-    pub admission_placement_rev: Option<u64>,
-    pub admission_fence_live: Option<&'a super::admission::AdmissionFenceLive>,
 }
 
 pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<MutationOutcome, Error> {
@@ -227,8 +228,6 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         session_list,
         target,
         initial_checkout_root,
-        admission_placement_rev,
-        admission_fence_live,
     } = ctx;
     let InputRecheck { app, workspace, endpoint, principal, session, directory, actual, .. } = *recheck;
     let create = route == "/api/session" && head.method == Method::POST;
@@ -616,59 +615,12 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             input_authority
                 .extend(recheck.prompt_proof(crate::opencode::prompt::validate(app, workspace, input)).await?);
         }
-        let placement_fresh = || {
-            admission_placement_rev.is_some_and(|rev| !app.session_placement_changed_since(rev, &[session.to_owned()]))
-        };
-        let fence_fresh = || {
-            admission_fence_live.is_some_and(|(root_live, session_live, checkout_live)| {
-                root_live.load(std::sync::atomic::Ordering::Relaxed)
-                    && session_live.load(std::sync::atomic::Ordering::Relaxed)
-                    && checkout_live.as_ref().is_none_or(|live| live.load(std::sync::atomic::Ordering::Relaxed))
-            })
-        };
-        let admission_fresh = recheck.native_directory == Some(directory)
-            && recheck.initial_identity.is_some()
-            && recheck.input_checkout.as_ref().is_some_and(|checkout| checkout.current(app))
-            && placement_fresh()
-            && fence_fresh();
-        let pre_env_fresh = if admission_fresh {
-            if principal.0.is_cancelled() {
+        let (pre_env_fresh, _) = match recheck.verify().await {
+            Ok(proof) => proof,
+            Err(e) if e.0 == Status::UNAUTHORIZED => {
                 return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
             }
-            if !app.native.current(endpoint) {
-                return Err(crate::opencode::pre_dispatch_unavailable());
-            }
-            if !recheck.location_and_bound_live_async().await? {
-                return Err(foreign());
-            }
-            if principal.0.is_cancelled() {
-                return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
-            }
-            if !app.native.current(endpoint) {
-                return Err(crate::opencode::pre_dispatch_unavailable());
-            }
-            if !placement_fresh()
-                || !fence_fresh()
-                || !recheck.input_checkout.as_ref().is_some_and(|checkout| checkout.current(app))
-            {
-                match recheck.verify().await {
-                    Ok((fresh, _)) => Some(fresh),
-                    Err(e) if e.0 == Status::UNAUTHORIZED => {
-                        return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
-                    }
-                    Err(e) => return Err(e),
-                }
-            } else {
-                None
-            }
-        } else {
-            match recheck.verify().await {
-                Ok((fresh, _)) => Some(fresh),
-                Err(e) if e.0 == Status::UNAUTHORIZED => {
-                    return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
-                }
-                Err(e) => return Err(e),
-            }
+            Err(e) => return Err(e),
         };
         let verified_physical = recheck.initial_identity.as_ref().map(|(_, physical, _)| physical.as_path());
         if prompt_locations.iter().any(|(raw, p, _)| {
@@ -748,7 +700,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             }
         }
         if actual.as_ref().is_none_or(crate::sessions::permission_mode::needs_refresh)
-            || pre_env_fresh.as_ref().is_some_and(crate::sessions::permission_mode::needs_refresh)
+            || crate::sessions::permission_mode::needs_refresh(&pre_env_fresh)
         {
             let (fresh, permission_proof) = match recheck.verify().await {
                 Ok(proof) => proof,

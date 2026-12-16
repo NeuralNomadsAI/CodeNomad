@@ -1,5 +1,6 @@
-//! Regression tests for P5 prompt-relay session-read deduplication and pre-env fence fallbacks.
+//! Regression tests for P5 prompt-relay FS deduplication/offloading and unconditional pre-env rechecks.
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -20,64 +21,78 @@ use tokio::sync::Semaphore;
 use super::{Harness, enc, fake_native};
 use crate::{
     opencode::proxy,
-    worktrees::{
-        fence,
-        fence_test_trace::{BEFORE_ADMISSION, Pause},
-    },
+    worktrees::fence_test_trace::{BEFORE_ADMISSION, Pause},
 };
 
 #[tokio::test]
-async fn warm_rune_prompt_uses_two_session_reads_and_rechecks_on_pre_env_invalidation() {
+async fn warm_rune_prompt_keeps_three_authoritative_reads_and_blocks_oob_pre_env_mutations() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("prompt-relay-dedup").await;
     let path = "/api/session/ses_shell_owned/prompt";
     let query = format!("directory={}", enc(&h.root));
-    let build_rune_req = || {
+    let alias = if cfg!(windows) {
+        let dir = h.root.to_str().unwrap();
+        PathBuf::from(format!("{}{}", dir[..1].to_ascii_lowercase(), dir[1..].replace('\\', "/")))
+    } else {
+        PathBuf::from(format!("{}/", h.root.display()))
+    };
+    let build_rune_req = |bound: &PathBuf| {
         let mut req =
             h.post_req(path, Some(&query), Some("application/json"), Some(br#"{"text":"hi"}"#.to_vec()), None);
-        req.headers_mut().insert("x-codenomad-session-directory", enc(&h.root).parse().unwrap());
+        req.headers_mut().insert("x-codenomad-session-directory", enc(bound).parse().unwrap());
         req
     };
 
     // Warm up caches (exact_root_supported and disabled-memory cleanup).
-    let res1 = proxy::relay(State(h.app.clone()), build_rune_req()).await.unwrap();
+    let res1 = proxy::relay(State(h.app.clone()), build_rune_req(&h.root)).await.unwrap();
     assert_eq!(res1.status(), Status::OK);
 
-    // 1. Warm Rune-style prompt with `?directory=` and `x-codenomad-session-directory` runs only
-    //    2 GET /api/session/{id} (admission + dispatch) while still applying PUT /environment.
-    h.clear_calls();
-    h.native.session_reads.store(0, Relaxed);
-    let res2 = proxy::relay(State(h.app.clone()), build_rune_req()).await.unwrap();
-    assert_eq!(res2.status(), Status::OK);
-    assert_eq!(h.native.session_reads.load(Relaxed), 2, "warm Rune prompt runs admission + dispatch only");
-    let calls = h.calls();
-    assert_eq!(calls.len(), 2);
-    assert_eq!(calls[0].path, "/api/session/ses_shell_owned/environment");
-    assert_eq!(calls[1].path, path);
+    // 1. Warm Rune-style prompts (both exact and aliased bound header spellings) preserve all 3
+    //    authoritative GET /api/session/{id} reads (admission + pre-env + dispatch) plus PUT /environment.
+    for (label, bound) in [("exact", &h.root), ("alias", &alias)] {
+        h.clear_calls();
+        h.native.session_reads.store(0, Relaxed);
+        let res = proxy::relay(State(h.app.clone()), build_rune_req(bound)).await.unwrap();
+        assert_eq!(res.status(), Status::OK, "{label}");
+        assert_eq!(
+            h.native.session_reads.load(Relaxed),
+            3,
+            "warm Rune prompt ({label}) keeps admission + pre-env + dispatch reads"
+        );
+        let calls = h.calls();
+        assert_eq!(calls.len(), 2, "{label}");
+        assert_eq!(calls[0].path, "/api/session/ses_shell_owned/environment");
+        assert_eq!(calls[1].path, path);
+    }
 
-    // 2. Wrap native server so we can move `ses_shell_owned` to `foreign` while paused before
-    //    fence admission and verify both invalidation paths force pre-env `recheck.verify()`.
+    // 2. Wrap native server so we can mutate `ses_shell_owned` out-of-band (without any local
+    //    placement notification or fence::block) between admission and pre-env `recheck.verify()`.
     let moved = Arc::new(AtomicBool::new(false));
+    let carrier = Arc::new(AtomicBool::new(false));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
     let router = Router::new().fallback(any({
         let native = h.native.clone();
         let moved = moved.clone();
+        let carrier = carrier.clone();
         move |request: Request| {
-            let (native, moved) = (native.clone(), moved.clone());
+            let (native, moved, carrier) = (native.clone(), moved.clone(), carrier.clone());
             async move {
                 if request.method() == Method::GET && request.uri().path() == "/api/session/ses_shell_owned" {
                     native.session_reads.fetch_add(1, Relaxed);
                     let dir = if moved.load(Relaxed) { &native.foreign } else { &native.root };
-                    return Json(json!({"data": {
+                    let mut data = json!({
                         "id": "ses_shell_owned",
                         "projectID": "project_shell_proxy",
                         "location": {"directory": dir},
                         "model": {"providerID": "openai", "id": "gpt-5"},
                         "title": "ses_shell_owned",
                         "time": {"created": 1, "busy": 2}
-                    }}))
-                    .into_response();
+                    });
+                    if carrier.load(Relaxed) {
+                        data["metadata"] = json!({"codenomad.schedule-carrier": true});
+                    }
+                    return Json(json!({"data": data})).into_response();
                 }
                 fake_native(State(native), request).await
             }
@@ -85,8 +100,9 @@ async fn warm_rune_prompt_uses_two_session_reads_and_rechecks_on_pre_env_invalid
     }));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    for use_fence_block in [false, true] {
+    for (label, flip_move, flip_carrier) in [("oob-move", true, false), ("oob-carrier", false, true)] {
         moved.store(false, Relaxed);
+        carrier.store(false, Relaxed);
         h.clear_calls();
         h.native.session_reads.store(0, Relaxed);
         let pause = Arc::new(Pause { reached: Semaphore::new(0), release: Semaphore::new(0) });
@@ -95,30 +111,25 @@ async fn warm_rune_prompt_uses_two_session_reads_and_rechecks_on_pre_env_invalid
         let pending = tokio::spawn(BEFORE_ADMISSION.scope(pause.clone(), proxy::relay(State(app), req)));
         tokio::time::timeout(Duration::from_secs(12), pause.reached.acquire()).await.unwrap().unwrap().forget();
 
-        moved.store(true, Relaxed);
-        if use_fence_block {
-            let blocked = fence::block(&[fence::identity(&h.root)]).await.unwrap();
-            drop(blocked);
-        } else {
-            h.app.note_session_placement_change(Some("ses_shell_owned"));
-        }
+        moved.store(flip_move, Relaxed);
+        carrier.store(flip_carrier, Relaxed);
         pause.release.add_permits(1);
 
         let response = pending.await.unwrap().unwrap();
-        assert_eq!(response.status(), Status::FORBIDDEN, "use_fence_block={use_fence_block}");
+        assert_eq!(response.status(), Status::FORBIDDEN, "{label}");
         assert_eq!(
             response.headers().get("x-codenomad-before-dispatch").and_then(|v| v.to_str().ok()),
             Some("1"),
-            "use_fence_block={use_fence_block}"
+            "{label}"
         );
         assert!(
             h.calls().is_empty(),
-            "invalidation before PUT /environment must refuse before environment or prompt (use_fence_block={use_fence_block})"
+            "out-of-band {label} before PUT /environment must refuse before environment or prompt"
         );
         assert_eq!(
             h.native.session_reads.load(Relaxed),
             2,
-            "invalidation must force pre-env recheck.verify() (use_fence_block={use_fence_block})"
+            "admission + unconditional pre-env recheck.verify() must catch {label}"
         );
     }
 

@@ -100,8 +100,6 @@ pub(super) async fn prepare_relay(
         verified_media_dirs,
         mut extra_mutation_dirs,
         mut pending_env,
-        admission_placement_rev,
-        admission_fence_live,
     } = admitted;
 
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
@@ -431,8 +429,6 @@ pub(super) async fn prepare_relay(
         session_list,
         target: &mut target,
         initial_checkout_root: initial_checkout_root.as_deref(),
-        admission_placement_rev,
-        admission_fence_live: admission_fence_live.as_ref(),
     }))
     .await?
     {
