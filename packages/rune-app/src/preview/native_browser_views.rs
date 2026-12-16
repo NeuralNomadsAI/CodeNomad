@@ -1,5 +1,5 @@
 //! Docked guests keep their renderer when another conversation occupies the preview slot.
-use super::{PlatformHost, SessionPreview, ViewKind};
+use super::{PlatformHost, PreviewHost, SessionPreview, ViewKind};
 use crate::State;
 use rune::Tx;
 use std::collections::{HashMap, HashSet, VecDeque};

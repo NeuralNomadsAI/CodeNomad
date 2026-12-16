@@ -1,9 +1,9 @@
 use super::{
     Target,
-    polled_section::PolledSection,
+    polled_section::{self, PolledSection},
     write_barrier::{self, Domain},
 };
-use crate::{platform, strings::t};
+use crate::strings::t;
 use codenomad_client::settings::websearch::{self, Scope, SearchIntegration, Selection, Snapshot};
 use rune::{TextEdit, Waker};
 
@@ -140,7 +140,7 @@ impl WebSearch {
     }
 
     pub fn poll(&mut self, target: Option<&Target>, wake: Option<&Waker>) -> bool {
-        let Some((target, wake)) = target.zip(wake).filter(|(target, _)| target.online()) else {
+        let Some((target, wake)) = polled_section::online_pair(target, wake) else {
             let changed = self.poll.go_offline(self.snapshot.is_some());
             self.reset_domain_state();
             return changed;
@@ -189,41 +189,17 @@ impl WebSearch {
         changed
     }
 
-    fn busy(&self) -> bool {
-        self.poll.busy()
-    }
-
-    fn mutations_disabled(&self) -> bool {
-        self.poll.mutations_disabled()
-    }
-
     fn spawn_read(&mut self, target: &Target, wake: &Waker) {
-        let (cancelled, out) = self.poll.start_read();
-        let (backend, workspace, session, wake) = (
-            target.backend.clone(),
-            target.workspace.clone(),
-            target.session.clone(),
-            wake.clone(),
-        );
-        platform::spawn(async move {
-            if let Some(result) = platform::reads::cancellable(
-                &cancelled,
-                websearch::load(&backend, &workspace, session.as_deref()),
-            )
-            .await
-                && out.send(result.ok()).await.is_ok()
-            {
-                wake();
-            }
-        });
-    }
-
-    fn request_refresh(&mut self) {
-        self.poll.request_refresh();
+        self.poll
+            .spawn_read(target, wake, |backend, workspace, session| async move {
+                websearch::load(&backend, &workspace, session.as_deref())
+                    .await
+                    .ok()
+            });
     }
 
     fn start_write(&mut self, kind: WriteKind, op: WriteOp) {
-        if self.mutations_disabled() {
+        if self.poll.mutations_disabled() {
             return;
         }
         let Some(directory) = self.snapshot.as_ref().map(|s| s.directory.clone()) else {
@@ -238,18 +214,8 @@ impl WebSearch {
             id: guard.id(),
             kind,
         });
-        #[cfg(mobile)]
-        let marker_gen = crate::platform::storage::android_startup_generation();
-        platform::spawn(async move {
-            #[cfg(mobile)]
-            if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
-                .await
-                .is_err()
-            {
-                guard.finish(false);
-                return;
-            }
-            let ok = match op {
+        polled_section::spawn_write(guard, async move {
+            match op {
                 WriteOp::Connect {
                     integration_id,
                     key,
@@ -279,8 +245,7 @@ impl WebSearch {
                 )
                 .await
                 .is_ok(),
-            };
-            guard.finish(ok);
+            }
         });
     }
 

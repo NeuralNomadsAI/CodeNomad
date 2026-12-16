@@ -6,7 +6,7 @@ use codenomad_desktop_webview::{PageOp, WebViewError};
 use rune::Tx;
 use serde_json::{Value, json};
 
-use super::super::{PlatformHost, native_browser_snapshot};
+use super::super::{PlatformHost, PreviewHost, native_browser_snapshot};
 use super::{
     CAPACITY, InFlightKind, Lease, Message, NavKind, Navigation, Reply, View,
     dispatch::{dispatch, dispatch_step},

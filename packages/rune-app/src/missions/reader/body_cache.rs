@@ -92,6 +92,37 @@ impl Default for BodyEntry {
 }
 
 impl BodyEntry {
+    fn ready_or_loading(&self) -> BodyStatus {
+        if self.display.is_some() {
+            BodyStatus::Ready
+        } else {
+            BodyStatus::Loading
+        }
+    }
+
+    fn fail_pending(&mut self) {
+        self.pending = None;
+        self.status = BodyStatus::Error;
+        self.parked = true;
+    }
+
+    fn fail_display(&mut self) {
+        self.stale = true;
+        self.status = BodyStatus::Error;
+        self.parked = true;
+    }
+
+    fn restart_or_fail(&mut self) {
+        self.pending = None;
+        if self.restarts < MAX_RESTARTS {
+            self.restarts += 1;
+            self.stale = true;
+        } else {
+            self.status = BodyStatus::Error;
+            self.parked = true;
+        }
+    }
+
     fn cancel(&mut self) {
         if let Some(flight) = self.flight.take() {
             flight.cancel.close();
@@ -264,11 +295,7 @@ impl BodyCache {
             entry.parked = false;
             entry.restarts = 0;
             entry.pending = None;
-            entry.status = if entry.display.is_some() {
-                BodyStatus::Ready
-            } else {
-                BodyStatus::Loading
-            };
+            entry.status = entry.ready_or_loading();
         }
     }
 
@@ -384,24 +411,13 @@ impl BodyCache {
             changed = true;
             match outcome {
                 Some(Ok(ContentOutcome::AuthExpired)) => {
-                    entry.status = BodyStatus::Error;
-                    entry.parked = true;
-                    entry.pending = None;
+                    entry.fail_pending();
                     self.auth_expired = Some(backend.clone());
                 }
                 Some(Ok(ContentOutcome::Refused {
                     revision, refusal, ..
                 })) => match refusal {
-                    ContentRefusal::ContentChanged => {
-                        entry.pending = None;
-                        if entry.restarts < MAX_RESTARTS {
-                            entry.restarts += 1;
-                            entry.stale = true;
-                        } else {
-                            entry.status = BodyStatus::Error;
-                            entry.parked = true;
-                        }
-                    }
+                    ContentRefusal::ContentChanged => entry.restart_or_fail(),
                     ContentRefusal::MissionNotFound | ContentRefusal::ContentNotFound => {
                         let effective_rev = revision.or(dispatched_revision);
                         let older_than_expected = effective_rev.is_some_and(|rev| {
@@ -411,14 +427,7 @@ impl BodyCache {
                                 .is_some_and(|(exp_rev, _)| rev < *exp_rev)
                         });
                         if older_than_expected {
-                            entry.pending = None;
-                            if entry.restarts < MAX_RESTARTS {
-                                entry.restarts += 1;
-                                entry.stale = true;
-                            } else {
-                                entry.status = BodyStatus::Error;
-                                entry.parked = true;
-                            }
+                            entry.restart_or_fail();
                         } else {
                             entry.display = None;
                             entry.pending = None;
@@ -431,11 +440,7 @@ impl BodyCache {
                 Some(Ok(ContentOutcome::Slice { revision, slice })) => {
                     accept_slice(entry, offset, revision, slice);
                 }
-                Some(Err(_)) | None => {
-                    entry.status = BodyStatus::Error;
-                    entry.parked = true;
-                    entry.pending = None;
-                }
+                Some(Err(_)) | None => entry.fail_pending(),
             }
         }
         changed
@@ -504,11 +509,7 @@ impl BodyCache {
 
             if let Some((offset, digest)) = entry.next_query() {
                 if entry.status == BodyStatus::Error {
-                    entry.status = if entry.display.is_some() {
-                        BodyStatus::Ready
-                    } else {
-                        BodyStatus::Loading
-                    };
+                    entry.status = entry.ready_or_loading();
                 }
                 let epoch = entry.epoch;
                 let (cancel_tx, cancelled) = bounded(1);
@@ -580,6 +581,47 @@ impl BodyCache {
     }
 }
 
+fn append_continuation(
+    target: &mut LoadedBody,
+    slices: &mut u16,
+    offset: u64,
+    revision: u64,
+    slice: &ContentSlice,
+    slice_units: u64,
+    preserve_on_error: bool,
+) -> bool {
+    *slices = slices.saturating_add(1);
+    let next_len = offset.saturating_add(slice_units);
+    let next_bytes = target.text.len().saturating_add(slice.text.len());
+    if *slices > MAX_SLICES_PER_BODY
+        || next_len > MAX_WHOLE_BODY_UNITS
+        || next_bytes > MAX_BODY_CACHE_BYTES
+        || next_len > target.characters
+        || target.json != slice.json
+        || target.characters != slice.characters
+        || slice_units == 0
+    {
+        return false;
+    }
+    if preserve_on_error && next_len == target.characters {
+        let mut candidate = String::with_capacity(next_bytes);
+        candidate.push_str(&target.text);
+        candidate.push_str(&slice.text);
+        if content_digest(&candidate) != target.digest {
+            return false;
+        }
+        target.text = candidate;
+    } else {
+        target.text.push_str(&slice.text);
+        if next_len == target.characters && content_digest(&target.text) != target.digest {
+            return false;
+        }
+    }
+    target.revision = target.revision.max(revision);
+    target.utf16_len = next_len;
+    true
+}
+
 fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: ContentSlice) {
     let slice_units = utf16_len(&slice.text) as u64;
     if offset == 0 {
@@ -587,29 +629,18 @@ fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: Conten
             || slice.text.len() > MAX_BODY_CACHE_BYTES
             || slice_units > slice.characters
         {
-            entry.pending = None;
-            entry.status = BodyStatus::Error;
-            entry.parked = true;
+            entry.fail_pending();
             return;
         }
         if let Some((exp_rev, exp_digest)) = &entry.expected
             && revision < *exp_rev
             && &slice.digest != exp_digest
         {
-            entry.pending = None;
-            if entry.restarts < MAX_RESTARTS {
-                entry.restarts += 1;
-                entry.stale = true;
-            } else {
-                entry.status = BodyStatus::Error;
-                entry.parked = true;
-            }
+            entry.restart_or_fail();
             return;
         }
         if slice_units == slice.characters && content_digest(&slice.text) != slice.digest {
-            entry.pending = None;
-            entry.status = BodyStatus::Error;
-            entry.parked = true;
+            entry.fail_pending();
             return;
         }
         entry.slices = 1;
@@ -625,9 +656,7 @@ fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: Conten
             && display.digest == body.digest
         {
             if display.characters != body.characters || display.json != body.json {
-                entry.pending = None;
-                entry.status = BodyStatus::Error;
-                entry.parked = true;
+                entry.fail_pending();
                 return;
             }
             display.revision = display.revision.max(revision);
@@ -644,80 +673,41 @@ fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: Conten
         && pending.digest == slice.digest
         && pending.utf16_len == offset
     {
-        entry.slices = entry.slices.saturating_add(1);
-        let next_len = offset.saturating_add(slice_units);
-        let next_bytes = pending.text.len().saturating_add(slice.text.len());
-        if entry.slices > MAX_SLICES_PER_BODY
-            || next_len > MAX_WHOLE_BODY_UNITS
-            || next_bytes > MAX_BODY_CACHE_BYTES
-            || next_len > pending.characters
-            || pending.json != slice.json
-            || pending.characters != slice.characters
-            || slice_units == 0
-        {
-            entry.pending = None;
-            entry.status = BodyStatus::Error;
-            entry.parked = true;
-            return;
-        }
-        pending.revision = pending.revision.max(revision);
-        pending.text.push_str(&slice.text);
-        pending.utf16_len = next_len;
-        if pending.utf16_len == pending.characters
-            && content_digest(&pending.text) != pending.digest
-        {
-            entry.pending = None;
-            entry.status = BodyStatus::Error;
-            entry.parked = true;
+        if !append_continuation(
+            pending,
+            &mut entry.slices,
+            offset,
+            revision,
+            &slice,
+            slice_units,
+            false,
+        ) {
+            entry.fail_pending();
             return;
         }
     } else if let Some(display) = &mut entry.display
         && display.digest == slice.digest
         && display.utf16_len == offset
     {
-        entry.slices = entry.slices.saturating_add(1);
-        let next_len = offset.saturating_add(slice_units);
-        let next_bytes = display.text.len().saturating_add(slice.text.len());
-        if entry.slices > MAX_SLICES_PER_BODY
-            || next_len > MAX_WHOLE_BODY_UNITS
-            || next_bytes > MAX_BODY_CACHE_BYTES
-            || next_len > display.characters
-            || display.json != slice.json
-            || display.characters != slice.characters
-            || slice_units == 0
-        {
-            entry.stale = true;
-            entry.status = BodyStatus::Error;
-            entry.parked = true;
+        if !append_continuation(
+            display,
+            &mut entry.slices,
+            offset,
+            revision,
+            &slice,
+            slice_units,
+            true,
+        ) {
+            entry.fail_display();
             return;
         }
-        if next_len == display.characters {
-            let mut candidate = String::with_capacity(next_bytes);
-            candidate.push_str(&display.text);
-            candidate.push_str(&slice.text);
-            if content_digest(&candidate) != display.digest {
-                entry.stale = true;
-                entry.status = BodyStatus::Error;
-                entry.parked = true;
-                return;
-            }
-            display.text = candidate;
-        } else {
-            display.text.push_str(&slice.text);
-        }
-        display.revision = display.revision.max(revision);
-        display.utf16_len = next_len;
     } else {
         return;
     }
 
     entry.missing_revision = None;
     entry.promote();
-    entry.status = if entry.display.is_some() {
-        BodyStatus::Ready
-    } else {
-        BodyStatus::Loading
-    };
+    entry.status = entry.ready_or_loading();
     if entry.pending.is_none()
         && entry.display.as_ref().is_some_and(|b| entry.covers(b))
         && entry.fresh()

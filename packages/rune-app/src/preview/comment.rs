@@ -108,7 +108,10 @@ pub(super) fn select(s: &mut App, session: &str, target: Element, tx: &mut Tx) -
 
 #[cfg(target_arch = "wasm32")]
 pub(super) fn poll_frame(s: &mut App, tx: &mut Tx) -> bool {
-    use super::bridge::{Message, accepts_session};
+    use super::{
+        PreviewHost,
+        bridge::{Message, accepts_session},
+    };
     let active = active_session_id(s);
     let Some((ViewKind::WebPreview, id)) = s.preview.platform.active_key().cloned() else {
         return false;

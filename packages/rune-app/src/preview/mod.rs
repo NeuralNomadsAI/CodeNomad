@@ -60,7 +60,7 @@ mod web;
 
 #[cfg(target_os = "android")]
 use android::PlatformHost;
-use host_common::{ViewKind, WebViewEvent, event_init_error_key};
+use host_common::{PreviewHost, ViewKind, WebViewEvent, event_init_error_key};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use native::PlatformHost;
 #[cfg(all(

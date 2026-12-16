@@ -5,8 +5,8 @@
 //! One window serves the whole run (`keep_running`): docking the preview back hides it, so
 //! `on_close` distinguishes a failed first open from the person closing it.
 use super::{
-    PlatformHost, ViewKind, active_backend, active_session_id, active_tab_key, native_browser_hold,
-    release_session_owner, start_proxy_preview_on,
+    PlatformHost, PreviewHost, ViewKind, active_backend, active_session_id, active_tab_key,
+    native_browser_hold, release_session_owner, start_proxy_preview_on,
 };
 use crate::{State, backend::Backend, strings::t};
 use codenomad_client::previews;

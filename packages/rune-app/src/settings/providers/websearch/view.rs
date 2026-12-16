@@ -31,8 +31,8 @@ pub(in crate::settings::providers) fn view<S: 'static>(
 ) -> El {
     let state = state_rc.borrow();
     let expanded = state.poll.expanded;
-    let busy = state.busy();
-    let locked = state.mutations_disabled();
+    let busy = state.poll.busy();
+    let locked = state.poll.mutations_disabled();
     let connections_writable = state
         .snapshot
         .as_ref()
@@ -185,7 +185,7 @@ fn connections_bar<S: 'static>(
         )
         .child(
             chrome::secondary_action(t("settings.providers.refresh"), busy, move |_: &mut S| {
-                refresh_rc.borrow_mut().request_refresh();
+                refresh_rc.borrow_mut().poll.request_refresh();
             })
             .key("websearch-refresh"),
         )

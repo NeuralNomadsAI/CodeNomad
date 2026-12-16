@@ -2,14 +2,13 @@
 //! (Windows WebView2, macOS `WKWebView`, Linux `WebKitGTK`).
 use super::{
     bridge::{self, Element},
-    host_common::{error_to_i18n_key, sidecar_cookie_seeds},
+    host_common::{EmbeddedHost, EmbeddedHostOwner, PreviewHost, create_config, error_to_i18n_key},
     native_browser_bridge::Document,
     viewport_picker::Preset,
 };
 use crate::backend::Backend;
 use codenomad_desktop_webview::{
-    Bounds, CreateConfig, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind, WebViewError,
-    WebViewEvent,
+    Bounds, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind, WebViewError, WebViewEvent,
 };
 use rune::WindowHandle;
 use std::{cell::RefCell, rc::Rc};
@@ -46,11 +45,7 @@ enum CachedGeometry {
 
 #[derive(Default)]
 pub(super) struct PlatformHost {
-    active_key: Option<(ViewKind, String)>,
-    active_restricted: bool,
-    failed_key: Option<(ViewKind, String)>,
-    view: Option<EmbeddedWebView>,
-    unavailable_key: Option<&'static str>,
+    embedded: EmbeddedHost,
     profile: Option<(Preset, f64)>,
     last_geometry: Option<CachedGeometry>,
     has_bounds: bool,
@@ -61,6 +56,49 @@ pub(super) struct PlatformHost {
     close_count: Option<Rc<std::cell::Cell<usize>>>,
     #[cfg(test)]
     pub(super) history_for_test: Option<serde_json::Value>,
+}
+
+impl EmbeddedHostOwner for PlatformHost {
+    fn embedded(&self) -> &EmbeddedHost {
+        &self.embedded
+    }
+
+    fn embedded_mut(&mut self) -> &mut EmbeddedHost {
+        &mut self.embedded
+    }
+
+    fn on_event(&mut self, event: &WebViewEvent) {
+        self.document.observe(event);
+        if matches!(event, WebViewEvent::NavigationStarting(_)) {
+            self.comment_read = None;
+        }
+    }
+
+    fn hide_host(&mut self) {
+        self.set_comment_mode(false);
+        self.document.visible = false;
+        if let Some(view) = &mut self.embedded.view {
+            if self.last_geometry == Some(CachedGeometry::Hidden) {
+                return;
+            }
+            view.set_visible(false);
+            self.last_geometry = Some(CachedGeometry::Hidden);
+        }
+    }
+
+    fn close_host(&mut self) {
+        #[cfg(test)]
+        if let Some(count) = self.close_count.as_ref() {
+            count.set(count.get() + 1);
+        }
+        self.comment_mode = false;
+        self.comment_read = None;
+        self.profile = None;
+        self.last_geometry = None;
+        self.has_bounds = false;
+        self.embedded.close();
+        self.document = Document::default();
+    }
 }
 
 pub(crate) fn parent_window(window: &WindowHandle) -> Result<ParentWindow, WebViewError> {
@@ -103,7 +141,7 @@ impl PlatformHost {
         &mut self,
         window: Option<&WindowHandle>,
     ) -> Result<(), WebViewError> {
-        let Some(view) = self.view.as_mut() else {
+        let Some(view) = self.embedded.view.as_mut() else {
             return Ok(());
         };
         let window = window.ok_or(WebViewError::InvalidWindowHandle)?;
@@ -122,18 +160,6 @@ impl PlatformHost {
         Ok(())
     }
 
-    pub(super) fn is_native_active(&self) -> bool {
-        self.view.is_some() && self.unavailable_key.is_none()
-    }
-
-    pub(super) fn active_key(&self) -> Option<&(ViewKind, String)> {
-        self.active_key.as_ref()
-    }
-
-    pub(super) fn unavailable_key(&self) -> Option<&'static str> {
-        self.unavailable_key
-    }
-
     pub(super) fn document(&self) -> &Document {
         &self.document
     }
@@ -148,14 +174,15 @@ impl PlatformHost {
     }
 
     pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {
-        self.view.as_ref()
+        self.embedded.view.as_ref()
     }
 
     pub(super) fn snapshot(
         &self,
         callback: impl FnOnce(Result<String, WebViewError>) + 'static,
     ) -> Result<(), WebViewError> {
-        self.view
+        self.embedded
+            .view
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?
             .snapshot(callback)
@@ -172,100 +199,43 @@ impl PlatformHost {
         preset: Preset,
         wake: codenomad_client::Wake,
     ) {
-        if self.active_key.as_ref() == Some(&key)
-            && self.active_restricted == restricted
-            && self.view.is_some()
-        {
-            return;
-        }
-        if self.failed_key.as_ref() == Some(&key) && self.active_restricted == restricted {
+        if self.embedded.is_ready_or_failed(&key, restricted) {
             return;
         }
         self.close();
         let Some(window) = window else {
-            self.record_failure(key, restricted, "rune.open_error");
+            self.embedded
+                .record_failure(key, restricted, "rune.open_error");
             return;
         };
         let parent = match parent_window(window) {
             Ok(parent) => parent,
             Err(err) => {
-                self.record_failure(key, restricted, error_to_i18n_key(err));
+                self.embedded
+                    .record_failure(key, restricted, error_to_i18n_key(err));
                 return;
             }
         };
         let storage = match storage_for_kind(key.0) {
             Ok(storage) => storage,
             Err(err) => {
-                self.record_failure(key, restricted, error_to_i18n_key(err));
+                self.embedded
+                    .record_failure(key, restricted, error_to_i18n_key(err));
                 return;
             }
         };
-        let (initial_cookies, allowed_path_prefix) = match sidecar_auth {
-            Some((backend, prefix)) => {
-                (sidecar_cookie_seeds(backend, url), Some(prefix.to_owned()))
-            }
-            None => (Vec::new(), None),
-        };
-        let config = CreateConfig {
+        let config = create_config(
             parent,
-            kind: key.0,
-            storage_directory: storage.storage_directory,
-            data_store_identifier: storage.data_store_identifier,
-            initial_url: url.to_owned(),
-            initial_mobile: preset.mobile(),
+            key.0,
+            storage.storage_directory,
+            storage.data_store_identifier,
+            url,
+            preset.mobile(),
             restricted,
-            initial_cookies,
-            allowed_path_prefix,
-        };
-        match EmbeddedWebView::create(config, wake) {
-            Ok(view) => {
-                self.document = Document::new();
-                self.active_key = Some(key);
-                self.active_restricted = restricted;
-                self.failed_key = None;
-                self.view = Some(view);
-                self.unavailable_key = None;
-            }
-            Err(err) => self.record_failure(key, restricted, error_to_i18n_key(err)),
-        }
-    }
-
-    fn record_failure(
-        &mut self,
-        key: (ViewKind, String),
-        restricted: bool,
-        unavailable_key: &'static str,
-    ) {
-        self.active_key = Some(key.clone());
-        self.active_restricted = restricted;
-        self.failed_key = Some(key);
-        self.view = None;
-        self.unavailable_key = Some(unavailable_key);
-    }
-
-    pub(super) fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
-        if let Some(view) = &mut self.view {
-            view.navigate(url).map_err(error_to_i18n_key)
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(super) fn go_back(&mut self) {
-        if let Some(view) = &mut self.view {
-            view.go_back();
-        }
-    }
-
-    pub(super) fn go_forward(&mut self) {
-        if let Some(view) = &mut self.view {
-            view.go_forward();
-        }
-    }
-
-    pub(super) fn reload(&mut self) {
-        if let Some(view) = &mut self.view {
-            view.reload();
+            sidecar_auth,
+        );
+        if self.embedded.create_view(config, key, restricted, wake) {
+            self.document = Document::new();
         }
     }
 
@@ -276,7 +246,7 @@ impl PlatformHost {
         visible: bool,
         preset: Preset,
     ) {
-        let Some(mut view) = self.view.take() else {
+        let Some(mut view) = self.embedded.view.take() else {
             return;
         };
         let scale = if visible {
@@ -287,14 +257,14 @@ impl PlatformHost {
             1.0
         };
         self.sync_geometry_on(&mut view, logical_rect, scale, visible, preset);
-        self.view = Some(view);
+        self.embedded.view = Some(view);
     }
 
     /// CDP layout, hit testing and captures need a nonzero viewport even before Rune measures one.
     pub(super) fn ensure_hidden_bounds(&mut self, preset: Preset) {
         if !self.has_bounds
             && !self.document.geometry_held()
-            && let Some(view) = &mut self.view
+            && let Some(view) = &mut self.embedded.view
             && let Some([width, height]) =
                 preset.dimensions().or_else(|| Preset::Desktop.dimensions())
         {
@@ -363,56 +333,6 @@ impl PlatformHost {
         true
     }
 
-    pub(super) fn poll_events(&mut self) -> Vec<WebViewEvent> {
-        let Some(view) = &mut self.view else {
-            return Vec::new();
-        };
-        let events = view.poll_events();
-        for event in &events {
-            self.document.observe(event);
-            match event {
-                WebViewEvent::InitFailed(err) => {
-                    self.unavailable_key = Some(error_to_i18n_key(*err))
-                }
-                WebViewEvent::NavigationStarting(_) => self.comment_read = None,
-                _ => {}
-            }
-        }
-        events
-    }
-
-    pub(super) fn hide(&mut self) {
-        self.set_comment_mode(false);
-        self.document.visible = false;
-        if let Some(view) = &mut self.view {
-            if self.last_geometry == Some(CachedGeometry::Hidden) {
-                return;
-            }
-            view.set_visible(false);
-            self.last_geometry = Some(CachedGeometry::Hidden);
-        }
-    }
-
-    pub(super) fn close(&mut self) {
-        #[cfg(test)]
-        if let Some(count) = self.close_count.as_ref() {
-            count.set(count.get() + 1);
-        }
-        self.comment_mode = false;
-        self.comment_read = None;
-        self.profile = None;
-        self.last_geometry = None;
-        self.has_bounds = false;
-        if let Some(mut view) = self.view.take() {
-            view.close();
-        }
-        self.document = Document::default();
-        self.active_key = None;
-        self.active_restricted = false;
-        self.failed_key = None;
-        self.unavailable_key = None;
-    }
-
     #[cfg(test)]
     pub(super) fn track_close_for_test(&mut self, count: Rc<std::cell::Cell<usize>>) {
         self.close_count = Some(count);
@@ -421,7 +341,7 @@ impl PlatformHost {
     pub(super) fn set_comment_mode(&mut self, enabled: bool) {
         if std::mem::replace(&mut self.comment_mode, enabled) && !enabled {
             self.comment_read = None;
-            if let Some(view) = &self.view {
+            if let Some(view) = &self.embedded.view {
                 view.stop_preview_comment();
             }
         }
@@ -431,7 +351,7 @@ impl PlatformHost {
         if !self.comment_mode {
             return None;
         }
-        let view = self.view.as_ref()?;
+        let view = self.embedded.view.as_ref()?;
         tx.wake_after(std::time::Duration::from_millis(100));
         if let Some(read) = &self.comment_read {
             let result = read.borrow_mut().take()?;
@@ -500,7 +420,7 @@ fn fit_native_viewport(canvas: Bounds, dpi: f64, preset: Preset) -> Option<(Boun
 #[test]
 fn parking_a_session_preserves_its_native_document_across_selection() {
     let mut s = crate::init();
-    s.preview.platform.active_key = Some((ViewKind::WebPreview, "ses_mission".into()));
+    s.preview.platform.embedded.active_key = Some((ViewKind::WebPreview, "ses_mission".into()));
     let doc = s.preview.platform.document_mut();
     doc.registration = "mission-document".into();
     doc.ready = true;
@@ -550,7 +470,7 @@ fn native_fixed_viewport_preserves_the_css_breakpoint_at_fractional_zoom() {
 impl PlatformHost {
     pub(super) fn preview_for_test(session: &str) -> Self {
         let mut host = Self::default();
-        host.active_key = Some((ViewKind::WebPreview, session.to_owned()));
+        host.embedded.active_key = Some((ViewKind::WebPreview, session.to_owned()));
         host.document = Document::new();
         host
     }

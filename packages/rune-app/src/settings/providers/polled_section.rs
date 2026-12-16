@@ -7,6 +7,45 @@ use crate::backend::Backend;
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::Waker;
 
+use std::future::Future;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) trait SectionFuture: Future + Send + 'static {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Future + Send + 'static> SectionFuture for T {}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) trait SectionFuture: Future + 'static {}
+#[cfg(target_arch = "wasm32")]
+impl<T: Future + 'static> SectionFuture for T {}
+
+pub(super) fn online_pair<'a>(
+    target: Option<&'a Target>,
+    wake: Option<&'a Waker>,
+) -> Option<(&'a Target, &'a Waker)> {
+    target.zip(wake).filter(|(target, _)| target.online())
+}
+
+pub(super) fn spawn_write<Fut>(guard: write_barrier::Guard, write: Fut)
+where
+    Fut: SectionFuture<Output = bool>,
+{
+    #[cfg(mobile)]
+    let marker_gen = crate::platform::storage::android_startup_generation();
+    crate::platform::spawn(async move {
+        #[cfg(mobile)]
+        if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+            .await
+            .is_err()
+        {
+            guard.finish(false);
+            return;
+        }
+        let ok = write.await;
+        guard.finish(ok);
+    });
+}
+
 type ScopeKey = (String, String, Option<String>);
 
 #[derive(Clone)]
@@ -311,11 +350,37 @@ impl<R> PolledSection<R> {
         (live.wake)();
     }
 
-    pub(super) fn start_read(&mut self) -> (Receiver<()>, Sender<R>) {
+    fn start_read(&mut self) -> (Receiver<()>, Sender<R>) {
         let (cancel, cancelled) = bounded(1);
         let (out, rx) = bounded(1);
         self.read_flight = Some((cancel, rx));
         (cancelled, out)
+    }
+
+    pub(super) fn spawn_read<Fut>(
+        &mut self,
+        target: &Target,
+        wake: &Waker,
+        load: impl FnOnce(Backend, String, Option<String>) -> Fut,
+    ) where
+        R: Send + 'static,
+        Fut: SectionFuture<Output = R>,
+    {
+        let (cancelled, out) = self.start_read();
+        let task = load(
+            target.backend.clone(),
+            target.workspace.clone(),
+            target.session.clone(),
+        );
+        let wake = wake.clone();
+        crate::platform::spawn(async move {
+            let Some(outcome) = crate::platform::reads::cancellable(&cancelled, task).await else {
+                return;
+            };
+            if out.send(outcome).await.is_ok() {
+                wake();
+            }
+        });
     }
 
     pub(super) fn try_begin_write(&mut self) -> Option<(LiveTarget, write_barrier::Guard)> {

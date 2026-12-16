@@ -3,7 +3,7 @@ mod bridge;
 
 use super::{
     bridge::{FrameScope, Message},
-    host_common::{ViewKind, WebViewEvent},
+    host_common::{PreviewHost, ViewKind},
     viewport_picker::{Frame, Preset},
 };
 use crate::backend::Backend;
@@ -33,19 +33,64 @@ pub(super) struct PlatformHost {
     wake: Option<codenomad_client::Wake>,
 }
 
-impl PlatformHost {
-    pub(super) fn is_native_active(&self) -> bool {
+impl PreviewHost for PlatformHost {
+    fn is_native_active(&self) -> bool {
         self.iframe.is_some() && self.unavailable_key.is_none()
     }
 
-    pub(super) fn active_key(&self) -> Option<&(ViewKind, String)> {
+    fn active_key(&self) -> Option<&(ViewKind, String)> {
         self.active_key.as_ref()
     }
 
-    pub(super) fn unavailable_key(&self) -> Option<&'static str> {
+    fn unavailable_key(&self) -> Option<&'static str> {
         self.unavailable_key
     }
 
+    fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
+        if let (Some(key), Some(wake)) = (&self.active_key, &self.wake) {
+            // A new WindowProxy fences messages posted by the document being replaced.
+            let key = key.clone();
+            let restricted = self.active_restricted;
+            let wake = wake.clone();
+            self.close();
+            self.ensure(None, key, url, restricted, None, wake);
+            if let Some(key) = self.unavailable_key {
+                return Err(key);
+            }
+        }
+        Ok(())
+    }
+
+    fn reload(&mut self) {
+        let src = self.current_src.clone();
+        let _ = self.navigate(&src);
+    }
+
+    fn hide(&mut self) {
+        if let Some(iframe) = &self.iframe
+            && self.last_visible
+        {
+            let _ = iframe.style().set_property("display", "none");
+            self.last_visible = false;
+        }
+    }
+
+    fn close(&mut self) {
+        self.bridge = None;
+        self.wake = None;
+        if let Some(iframe) = self.iframe.take() {
+            iframe.remove();
+        }
+        self.active_key = None;
+        self.active_restricted = false;
+        self.current_src.clear();
+        self.last_frame = None;
+        self.last_visible = false;
+        self.unavailable_key = None;
+    }
+}
+
+impl PlatformHost {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ensure(
         &mut self,
@@ -130,29 +175,6 @@ impl PlatformHost {
         self.unavailable_key = None;
     }
 
-    pub(super) fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
-        if let (Some(key), Some(wake)) = (&self.active_key, &self.wake) {
-            // A new WindowProxy fences messages posted by the document being replaced.
-            let key = key.clone();
-            let restricted = self.active_restricted;
-            let wake = wake.clone();
-            self.close();
-            self.ensure(None, key, url, restricted, None, wake);
-            if let Some(key) = self.unavailable_key {
-                return Err(key);
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn go_back(&mut self) {}
-    pub(super) fn go_forward(&mut self) {}
-
-    pub(super) fn reload(&mut self) {
-        let src = self.current_src.clone();
-        let _ = self.navigate(&src);
-    }
-
     pub(super) fn set_comment_mode(&mut self, enabled: bool) {
         if let Some(bridge) = &self.bridge {
             bridge.set_comment_mode(enabled);
@@ -223,33 +245,6 @@ impl PlatformHost {
             let _ = style.set_property("display", "block");
             self.last_visible = true;
         }
-    }
-
-    pub(super) fn poll_events(&mut self) -> Vec<WebViewEvent> {
-        Vec::new()
-    }
-
-    pub(super) fn hide(&mut self) {
-        if let Some(iframe) = &self.iframe
-            && self.last_visible
-        {
-            let _ = iframe.style().set_property("display", "none");
-            self.last_visible = false;
-        }
-    }
-
-    pub(super) fn close(&mut self) {
-        self.bridge = None;
-        self.wake = None;
-        if let Some(iframe) = self.iframe.take() {
-            iframe.remove();
-        }
-        self.active_key = None;
-        self.active_restricted = false;
-        self.current_src.clear();
-        self.last_frame = None;
-        self.last_visible = false;
-        self.unavailable_key = None;
     }
 }
 
