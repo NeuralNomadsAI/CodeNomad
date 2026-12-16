@@ -284,7 +284,6 @@ pub fn plugin_actions<S: 'static>(
     let trigger = action_menu::trigger_view(
         action_menu::MenuTrigger::compact(label)
             .glyph(glyph)
-            .bordered()
             .size(side)
             .icon_size(glyph_size)
             .disabled(disabled),

@@ -287,9 +287,10 @@ fn fill_control_metrics(
             icon: icon_lg,
         },
     });
+    let (active_fill, active_hover) = t.icon_toggle_active_fills();
     metrics.icon_button_look = Some(IconButtonLook {
-        active_fill: Some(c("accent-primary")),
-        active_hover: Some(c("accent-hover")),
+        active_fill: Some(active_fill),
+        active_hover: Some(active_hover),
         active_ink: Some(c("text-on-accent")),
     });
     metrics.icon_button = Some(BySize {

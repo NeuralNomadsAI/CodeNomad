@@ -375,10 +375,6 @@ pub fn nav_button<S: 'static>(
     crate::icon_button::IconButton::action(glyph, label)
         .help(label)
         .control_size(rune_kit::ControlSize::Regular)
-        .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
         .disabled(disabled)
         .on_press_tx(press)
         .build()

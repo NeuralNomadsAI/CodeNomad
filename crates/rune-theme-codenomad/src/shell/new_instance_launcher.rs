@@ -28,10 +28,6 @@ pub fn temporary_button<S: 'static>(
         .key(key)
         .size(HEADER_ACTION_SIZE)
         .icon_size(t.length(Length::Icon).px())
-        .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
         .disabled(disabled)
         .activate_on_space(false)
         .on_press_tx(on_press)

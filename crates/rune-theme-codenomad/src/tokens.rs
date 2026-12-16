@@ -85,9 +85,21 @@ impl Tokens {
     pub fn color(&self, name: &str) -> Color {
         theme(self.dark).color(name)
     }
-    /// Active toggle rest fill (`accent-primary`) and hover fill (`accent-hover`).
+    /// Active icon-toggle rest fill (`accent-primary` at 80% opacity) and hover fill
+    /// (`accent-hover` at 90% opacity).
     pub(crate) fn icon_toggle_active_fills(&self) -> (Color, Color) {
-        (self.color("accent-primary"), self.color("accent-hover"))
+        let rest = self.color("accent-primary");
+        let hover = self.color("accent-hover");
+        (
+            Color {
+                a: rest.a * 0.80,
+                ..rest
+            },
+            Color {
+                a: hover.a * 0.90,
+                ..hover
+            },
+        )
     }
     /// Standard small separation for floating popovers, overflow menus and tooltips (`4px`).
     pub(crate) fn popover_gap(&self) -> f32 {

@@ -643,7 +643,7 @@ pub fn voice_button<S: 'static>(
             (1.0, crate::kit(dark).c.border_focus),
         )
     } else {
-        builder.build().motion(rune::Spring::NONE)
+        builder.flush_plate().build().motion(rune::Spring::NONE)
     }
     .aria_disabled(disabled);
     match action {

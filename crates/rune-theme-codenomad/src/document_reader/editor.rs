@@ -217,7 +217,6 @@ pub fn save<S: 'static>(
             Length::ControlSmall
         })
         .px();
-    let border = t.metric("gitContext", "borderBottomWidth").px();
     let help = if shortcut.is_empty() {
         label.to_owned()
     } else {
@@ -227,10 +226,6 @@ pub fn save<S: 'static>(
         .help(help)
         .size(side)
         .icon_size(t.length(Length::Icon).px())
-        .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-canvas",
-            border_width: border,
-        })
         .disabled(disabled)
         .disabled_opacity(0.55)
         .activate_on_space(false)

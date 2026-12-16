@@ -3,7 +3,7 @@
 use crate::{
     Space, composer as theme_composer,
     floating_window::{self, FloatingWindow, WindowDrag},
-    icon_button::{ButtonIntent, IconButton, IconButtonSurface},
+    icon_button::{ButtonIntent, IconButton},
     layout::{self, Layout},
     tokens, window_control,
 };
@@ -173,10 +173,6 @@ fn icon_action<S: 'static>(
         .px();
     let mut btn = IconButton::<S>::new(glyph, label, ButtonIntent::value_toggle(active))
         .key(key)
-        .surface(IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
         .size(size)
         .icon_size(14.0)
         .disabled(disabled)

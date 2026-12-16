@@ -12,9 +12,12 @@ use crate::{
     primitives::{TxAction, enter_or_space_action},
     tokens,
 };
-use rune::{Color, El, Icon, Tx, icon};
+use rune::{Color, El, Icon, Tx, icon, row};
 use rune_kit::{ControlSize, CopyButton, IconButton as KitIconButton, IconButtonVariant};
 use std::rc::Rc;
+
+const ICON_PLATE_INSET: f32 = 4.0;
+const ICON_PLATE_RADIUS: f32 = 6.0;
 
 /// The role and state of an interactive control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,28 +98,13 @@ pub enum IconButtonSurface {
     Ghost,
     /// Solid semantic surface token at rest (e.g. `"new-tab-bg"`, `"surface-canvas"`).
     Fill(&'static str),
-    /// Semantic surface token with a 1px (or token-width) `"border-base"` border.
-    Bordered {
-        fill_role: &'static str,
-        border_width: f32,
-    },
 }
 
 impl IconButtonSurface {
     fn idle_fill(self, t: &crate::Tokens) -> Color {
         match self {
             Self::Ghost => Color::TRANSPARENT,
-            Self::Fill(role)
-            | Self::Bordered {
-                fill_role: role, ..
-            } => t.color(role),
-        }
-    }
-
-    fn border_width(self) -> Option<f32> {
-        match self {
-            Self::Bordered { border_width, .. } if border_width > 0.0 => Some(border_width),
-            _ => None,
+            Self::Fill(role) => t.color(role),
         }
     }
 }
@@ -218,6 +206,7 @@ pub struct IconButton<S: 'static> {
     intent: ButtonIntent,
     template: IconButtonTemplate,
     surface: IconButtonSurface,
+    flush_plate: bool,
     profile: Option<IconButtonProfile>,
     control_size: Option<ControlSize>,
     dimensions: Option<(f32, f32)>,
@@ -279,6 +268,7 @@ impl<S: 'static> IconButton<S> {
             intent: ButtonIntent::Action,
             template,
             surface: IconButtonSurface::Ghost,
+            flush_plate: false,
             profile: None,
             control_size: Some(ControlSize::Small),
             dimensions: None,
@@ -321,10 +311,7 @@ impl<S: 'static> IconButton<S> {
             }
             IconButtonProfile::CompactBordered => {
                 self.control_size = None;
-                self.surface = IconButtonSurface::Bordered {
-                    fill_role: "surface-control",
-                    border_width: 1.0,
-                };
+                self.surface = IconButtonSurface::Ghost;
                 self.disabled_opacity = 0.5;
                 self.activate_on_space = true;
             }
@@ -336,19 +323,13 @@ impl<S: 'static> IconButton<S> {
             }
             IconButtonProfile::CanvasToolbar => {
                 self.control_size = None;
-                self.surface = IconButtonSurface::Bordered {
-                    fill_role: "surface-canvas",
-                    border_width: 1.0,
-                };
+                self.surface = IconButtonSurface::Ghost;
                 self.disabled_opacity = 0.55;
                 self.activate_on_space = false;
             }
             IconButtonProfile::ControlToolbar => {
                 self.control_size = None;
-                self.surface = IconButtonSurface::Bordered {
-                    fill_role: "surface-control",
-                    border_width: 1.0,
-                };
+                self.surface = IconButtonSurface::Ghost;
                 self.disabled_opacity = 0.55;
                 self.activate_on_space = false;
             }
@@ -515,6 +496,13 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
+    /// Keeps the background fill flush with the full outer hit box instead of the inset rounded
+    /// plate (reserved for dedicated composer footer controls).
+    pub(crate) fn flush_plate(mut self) -> Self {
+        self.flush_plate = true;
+        self
+    }
+
     /// Builds the button using the active dark/light mode from [`layout::dark`].
     pub fn build(self) -> El {
         self.build_for(layout::dark())
@@ -535,6 +523,7 @@ impl<S: 'static> IconButton<S> {
     ) -> El {
         let disabled = self.disabled;
         let button = self
+            .flush_plate()
             .fixed_ink(ink)
             .build()
             .fill(fill)
@@ -577,14 +566,20 @@ impl<S: 'static> IconButton<S> {
         let radius = self.radius.unwrap_or(default_radius);
         let active_toggle =
             matches!(self.template, IconButtonTemplate::Accent(true)) && !self.disabled;
+        let inset_plate = !self.flush_plate && !self.disabled;
 
         let size = self.control_size.unwrap_or(ControlSize::Small);
-        let native_glyph = self.custom_glyph.is_none()
+        let native_glyph = !inset_plate
+            && self.custom_glyph.is_none()
             && self.fixed_ink.is_none()
             && self.rest_ink.is_none()
             && self.template == IconButtonTemplate::Action
             && metrics.get(size).icon == icon_size;
         let (idle, lit) = match self.template {
+            _ if copy && self.copied => {
+                let ok = t.color("status-success");
+                (ok, ok)
+            }
             _ if active_toggle => (k.c.icon_contrast, k.c.icon_contrast),
             IconButtonTemplate::Danger => (k.c.icon_muted, crate::tokens::danger_icon_colors()[2]),
             IconButtonTemplate::Accent(_) => (k.c.icon_muted, k.c.icon_accent),
@@ -627,17 +622,15 @@ impl<S: 'static> IconButton<S> {
                 self.intent,
                 ButtonIntent::Toggle(ToggleKind::Value(_) | ToggleKind::Disclosure(_))
             );
+        let idle_surface = self.surface.idle_fill(&t);
         let (fill, hover, pressed) = if active_toggle {
             let (fill, hover) = t.icon_toggle_active_fills();
             (fill, hover, hover)
+        } else if self.template == IconButtonTemplate::Danger {
+            let [hover, press, _] = crate::tokens::danger_icon_colors();
+            (idle_surface, hover, press)
         } else {
-            let fill = self.surface.idle_fill(&t);
-            if self.template == IconButtonTemplate::Danger {
-                let [hover, press, _] = crate::tokens::danger_icon_colors();
-                (fill, hover, press)
-            } else {
-                (fill, k.c.hover, k.c.pressed)
-            }
+            (idle_surface, k.c.hover, k.c.pressed)
         };
         let mut btn = if copy && native_glyph && !self.disabled {
             CopyButton::deferred()
@@ -656,6 +649,24 @@ impl<S: 'static> IconButton<S> {
         } else {
             let mut button = if native_glyph {
                 KitIconButton::new(rest_glyph)
+            } else if inset_plate {
+                let plate_w = (width - ICON_PLATE_INSET).max(icon_size + 4.0).min(width);
+                let plate_h = (height - ICON_PLATE_INSET).max(icon_size + 4.0).min(height);
+                let plate_radius = self.radius.unwrap_or(ICON_PLATE_RADIUS);
+                let plate_fill = if active_toggle {
+                    fill
+                } else {
+                    Color::TRANSPARENT
+                };
+                KitIconButton::from_el(
+                    row()
+                        .size(plate_w, plate_h)
+                        .center()
+                        .radius(plate_radius)
+                        .fill(plate_fill)
+                        .group_fill(hover)
+                        .child(glyph()),
+                )
             } else {
                 KitIconButton::from_el(glyph())
             }
@@ -667,15 +678,24 @@ impl<S: 'static> IconButton<S> {
             .disabled(self.disabled && !self.focusable_when_disabled)
             .aria_disabled(self.disabled && self.focusable_when_disabled)
             .press_on_return(true);
-            let custom_surface = active_toggle
+            let custom_surface = inset_plate
+                || active_toggle
                 || self.template == IconButtonTemplate::Danger
                 || self.surface != IconButtonSurface::Ghost;
             if custom_surface || self.disabled {
                 let disabled = self.disabled;
                 let disabled_opacity = self.disabled_opacity;
+                let (outer_fill, outer_hover, outer_pressed) = if inset_plate {
+                    (idle_surface, idle_surface, idle_surface)
+                } else {
+                    (fill, hover, pressed)
+                };
                 button = button.skin_with(move |mut skin| {
                     if custom_surface {
-                        skin = skin.fill(fill).hover(hover).pressed(pressed);
+                        skin = skin
+                            .fill(outer_fill)
+                            .hover(outer_hover)
+                            .pressed(outer_pressed);
                     }
                     if disabled {
                         skin = skin.disabled_opacity(disabled_opacity);
@@ -716,11 +736,6 @@ impl<S: 'static> IconButton<S> {
         }
         if let Some(desc) = self.description {
             btn = btn.description(desc);
-        }
-        if let Some(border_width) = self.surface.border_width() {
-            btn = btn
-                .border(border_width, t.color("border-base"))
-                .border_layout();
         }
         if self.no_focus_ring {
             btn = btn.no_focus_ring();

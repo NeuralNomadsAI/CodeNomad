@@ -108,15 +108,6 @@ impl MenuTrigger {
         self
     }
 
-    /// Bordered control chrome (`surface-control` fill with 1px `"border-base"` border).
-    pub fn bordered(mut self) -> Self {
-        self.surface = IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        };
-        self
-    }
-
     pub(crate) fn radius(mut self, radius: f32) -> Self {
         self.radius = Some(radius);
         self
