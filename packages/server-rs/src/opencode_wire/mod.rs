@@ -44,6 +44,11 @@ pub fn upstream_error() -> Error {
     error(Status::BAD_GATEWAY, "Workspace instance proxy failed")
 }
 
+#[track_caller]
+pub fn pre_dispatch_unavailable() -> Error {
+    error(Status::BAD_GATEWAY, "opencode_unavailable_before_send")
+}
+
 pub(crate) async fn read_bytes(response: reqwest::Response, max: usize) -> Result<Vec<u8>, ()> {
     proof_read::read_bytes(response, max).await.map_err(|_| ())
 }
@@ -234,6 +239,50 @@ pub(crate) async fn session_record_with_timeout_at(
     timeout: Duration,
 ) -> Result<Value, Error> {
     session_record_before(client, endpoint, id, &ProofReadBudget::single(timeout)).await
+}
+
+pub(crate) async fn session_record(native: &impl NativeConnection, id: &str) -> Result<Value, Error> {
+    let endpoint = native.endpoint().ok_or_else(|| upstream_error())?;
+    session_record_with_timeout_at(native.client(), &endpoint, id, Duration::from_secs(4)).await
+}
+
+pub(crate) enum GlobalConfigError {
+    Connection,
+    Authentication,
+    Response(&'static str),
+}
+
+impl GlobalConfigError {
+    pub(crate) fn detail(self) -> &'static str {
+        match self {
+            Self::Connection => "unreachable",
+            Self::Authentication => "refused",
+            Self::Response(detail) => detail,
+        }
+    }
+}
+
+/// The first directory in the native configuration catalogue is the daemon's global discovery root.
+pub(crate) async fn global_config_directory(client: &Client, endpoint: &Endpoint) -> Result<String, GlobalConfigError> {
+    let url = endpoint.url.join("/api/config").map_err(|_| GlobalConfigError::Connection)?;
+    let response = client
+        .get(url)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|_| GlobalConfigError::Connection)?;
+    if matches!(response.status(), reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN) {
+        return Err(GlobalConfigError::Authentication);
+    }
+    let response = response.error_for_status().map_err(|_| GlobalConfigError::Response("refused"))?;
+    let config = read_json(response, 2 * 1024 * 1024).await.map_err(|_| GlobalConfigError::Response("unreadable"))?;
+    config
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["type"] == "directory"))
+        .and_then(|entry| entry["path"].as_str())
+        .map(str::to_owned)
+        .ok_or(GlobalConfigError::Response("no directory"))
 }
 
 pub(crate) async fn verify_ordinary_session_before(

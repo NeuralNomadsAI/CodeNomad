@@ -4,7 +4,7 @@
 use super::model::{self, Code, MemoryError, Scope, fail};
 use super::service::{self, Target};
 use crate::shared::fastify;
-use crate::{Error, Shared, auth::Principal, opencode::Endpoint};
+use crate::{Error, Shared, auth::Principal, opencode_wire::Endpoint};
 use axum::{
     Json,
     body::Bytes,
@@ -33,7 +33,7 @@ pub struct SyncState {
 struct SyncStateInner {
     generation: u64,
     in_flight_writes: usize,
-    endpoint: Option<Weak<crate::opencode::Endpoint>>,
+    endpoint: Option<Weak<Endpoint>>,
     cleaned: HashSet<String>,
     order: VecDeque<String>,
 }
@@ -92,7 +92,7 @@ impl SyncState {
         WriteGuard { state: self, session: Some(session.to_owned()) }
     }
 
-    fn disabled_epoch_or_clean(&self, endpoint: &Arc<crate::opencode::Endpoint>, session: &str) -> Option<u64> {
+    fn disabled_epoch_or_clean(&self, endpoint: &Arc<Endpoint>, session: &str) -> Option<u64> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.in_flight_writes == 0 {
             let same_endpoint =
@@ -104,7 +104,7 @@ impl SyncState {
         Some(inner.generation)
     }
 
-    fn mark_cleaned(&self, endpoint: &Arc<crate::opencode::Endpoint>, session: &str, expected_generation: u64) {
+    fn mark_cleaned(&self, endpoint: &Arc<Endpoint>, session: &str, expected_generation: u64) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.in_flight_writes > 0 || inner.generation != expected_generation {
             return;
@@ -326,7 +326,7 @@ async fn capability(app: &Shared) -> &'static str {
         app.native.request_at(&endpoint, Method::GET, "/openapi.json").timeout(Duration::from_secs(5)).send().await;
     let result = match response {
         Ok(r) if r.status() == Status::UNAUTHORIZED || r.status() == Status::FORBIDDEN => "authentication",
-        Ok(r) if r.status().is_success() => match crate::opencode::read_json(r, 8 * 1024 * 1024).await {
+        Ok(r) if r.status().is_success() => match crate::opencode_wire::read_json(r, 8 * 1024 * 1024).await {
             Ok(document) if document.is_object() => contract(&document),
             Ok(_) => contract(&json!({})),
             Err(_) => "unavailable",
@@ -490,7 +490,7 @@ async fn instruction(app: &Shared, endpoint: &Arc<Endpoint>, session: &str, valu
 /// `syncSessionMemoryContext` before a prompt send: advisory, within one 2 s budget.
 pub(crate) async fn sync_with_enabled<F, Check>(
     app: &Shared,
-    endpoint: &Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<Endpoint>,
     session: &str,
     enabled: bool,
     owns: F,
@@ -554,8 +554,8 @@ pub fn lease_requested(app: &crate::App, bridge_published: bool) -> bool {
 mod sync_state_tests {
     use super::*;
 
-    fn test_endpoint() -> Arc<crate::opencode::Endpoint> {
-        Arc::new(crate::opencode::Endpoint {
+    fn test_endpoint() -> Arc<Endpoint> {
+        Arc::new(Endpoint {
             url: reqwest::Url::parse("http://127.0.0.1:1").unwrap(),
             password: String::new(),
             version: "2.5.0".into(),

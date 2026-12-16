@@ -969,7 +969,7 @@ where
         let _gate = state.gate.lock().await;
         principal.live()?;
         if !app.native.current(endpoint) {
-            return Err(crate::opencode::pre_dispatch_unavailable());
+            return Err(crate::opencode_wire::pre_dispatch_unavailable());
         }
         let (epoch, manual) = {
             let inner = state.inner.lock().unwrap();
@@ -1119,7 +1119,7 @@ where
             let _activate_lock = state.activate_gate.lock().await;
             principal.live()?;
             if !app.native.current(endpoint) {
-                return Err(crate::opencode::pre_dispatch_unavailable());
+                return Err(crate::opencode_wire::pre_dispatch_unavailable());
             }
             {
                 let mut inner = state.inner.lock().unwrap();
@@ -1173,7 +1173,7 @@ where
             if activation_dispatched.load(Ordering::SeqCst) {
                 Err(selection_failed())
             } else {
-                Err(crate::opencode::pre_dispatch_unavailable())
+                Err(crate::opencode_wire::pre_dispatch_unavailable())
             }
         }
         result = tokio::time::timeout(service.preflight_timeout, work) => match result {
@@ -1182,7 +1182,7 @@ where
                 if activation_dispatched.load(Ordering::SeqCst) {
                     Err(selection_failed())
                 } else if !app.native.current(endpoint) {
-                    Err(crate::opencode::pre_dispatch_unavailable())
+                    Err(crate::opencode_wire::pre_dispatch_unavailable())
                 } else {
                     Ok(())
                 }
@@ -1197,7 +1197,7 @@ async fn native_get(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result
     if response.status() != Status::OK {
         return Err(());
     }
-    crate::opencode::read_json(response, 8 * 1024 * 1024).await.map_err(|_| ())
+    crate::opencode_wire::read_json(response, 8 * 1024 * 1024).await.map_err(|_| ())
 }
 
 pub(super) async fn native_session(app: &App, endpoint: &Arc<Endpoint>, session_id: &str) -> Result<Value, ()> {

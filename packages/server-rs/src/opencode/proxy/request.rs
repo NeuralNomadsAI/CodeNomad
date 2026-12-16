@@ -133,7 +133,7 @@ pub(super) async fn parse_and_acquire(
     }
     if super::memory_instruction_mutation(&route, &head.method)
         && head.extensions.get::<crate::auth_types::MemoryOptInRequired>().is_some()
-        && !crate::previews::backend::explicitly_enabled(app)
+        && !crate::settings::remote_servers::multi_backend_explicitly_enabled(&app.settings)
     {
         return Ok(IntakeOutcome::Early(unavailable()));
     }
@@ -262,7 +262,7 @@ pub(super) async fn parse_and_acquire(
             return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
         }
         _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
-        _ = tokio::time::timeout_at(deadline, crate::extensions::lifecycle::prepare(app, &endpoint)) => {}
+        _ = tokio::time::timeout_at(deadline, app.prepare_extensions(&endpoint)) => {}
     }
     let opened_check = opened.clone();
     let expected_workspace = workspace.path.clone();

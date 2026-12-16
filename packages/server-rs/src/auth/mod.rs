@@ -56,12 +56,22 @@ pub fn remote_routes() -> Router<Shared> {
         .route("/remote-pair", get(devices::page))
         .merge(devices::approval::routes())
 }
+async fn remote_control_start(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    app.start_remote_control(headers).await
+}
+async fn remote_control_cancel(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    app.cancel_remote_control(headers).await
+}
+async fn remote_control_stop(State(app): State<Shared>) -> Response {
+    app.stop_remote_control().await
+}
+
 /// Device management, bootstrap and password pages, served on the loopback listener only.
 pub fn local_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/remote-control/start", post(crate::remote_control::start_route))
-        .route("/api/remote-control/stop", post(crate::remote_control::cancel_route))
-        .route("/api/remote-control", delete(crate::remote_control::stop_route))
+        .route("/api/remote-control/start", post(remote_control_start))
+        .route("/api/remote-control/stop", post(remote_control_cancel))
+        .route("/api/remote-control", delete(remote_control_stop))
         .route("/api/auth/token", post(token).layer(DefaultBodyLimit::max(4096)))
         .route("/api/auth/password", post(set_password).layer(DefaultBodyLimit::max(24 * 1024)))
         .route("/login", get(login_page))

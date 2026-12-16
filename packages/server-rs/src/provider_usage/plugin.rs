@@ -48,7 +48,7 @@ pub(super) async fn read(owned: &Owned<'_>, id: &str, deadline: Instant) -> Resu
             return Ok(None);
         }
         let body = if is_json && response.content_length().is_none_or(|n| n <= MAX_RESPONSE_BYTES as u64) {
-            crate::opencode::read_json(response, MAX_RESPONSE_BYTES).await.ok()
+            crate::opencode_wire::read_json(response, MAX_RESPONSE_BYTES).await.ok()
         } else {
             None
         };

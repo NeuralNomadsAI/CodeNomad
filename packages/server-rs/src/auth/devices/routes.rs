@@ -77,7 +77,7 @@ pub async fn issue(State(app): State<Shared>, body: Bytes) -> Response {
     if d.disabled_by_admin {
         return (
             Status::FORBIDDEN,
-            Json(json!({"error": crate::remote_control::REMOTE_CONTROL_DISABLED, "code": "remote_control_disabled"})),
+            Json(json!({"error": crate::auth_types::REMOTE_CONTROL_DISABLED, "code": "remote_control_disabled"})),
         )
             .into_response();
     }

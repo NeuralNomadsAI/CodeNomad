@@ -132,7 +132,7 @@ async fn native(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result<Val
     if response.status() != Status::OK {
         return Err(unavailable());
     }
-    crate::opencode::read_json(response, 8 * 1024 * 1024).await.map_err(|_| unavailable())
+    crate::opencode_wire::read_json(response, 8 * 1024 * 1024).await.map_err(|_| unavailable())
 }
 
 async fn write_policy(

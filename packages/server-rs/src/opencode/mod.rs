@@ -889,12 +889,7 @@ pub const SESSION_LOCATED_ELSEWHERE: &str = "session_located_elsewhere";
 pub const SESSION_PLACEMENT_HEADER: &str = "x-codenomad-session-placement";
 
 pub(crate) use crate::opencode_wire::read_bytes;
-pub use crate::opencode_wire::{read_json, upstream_error, valid_id};
-
-#[track_caller]
-pub fn pre_dispatch_unavailable() -> Error {
-    error(Status::BAD_GATEWAY, "opencode_unavailable_before_send")
-}
+pub use crate::opencode_wire::{pre_dispatch_unavailable, read_json, upstream_error, valid_id};
 
 pub fn native_rpc_absent(body: &Value, status: Status) -> bool {
     status == Status::BAD_REQUEST
@@ -1178,45 +1173,11 @@ pub(crate) async fn session_location_checked(
     record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or(SessionLocationError::LookupFailed)
 }
 
-pub(crate) enum GlobalConfigError {
-    Connection,
-    Authentication,
-    Response(&'static str),
-}
-
-impl GlobalConfigError {
-    pub(crate) fn detail(self) -> &'static str {
-        match self {
-            Self::Connection => "unreachable",
-            Self::Authentication => "refused",
-            Self::Response(detail) => detail,
-        }
-    }
-}
+pub(crate) use crate::opencode_wire::GlobalConfigError;
 
 /// The first directory in the native configuration catalogue is the daemon's global discovery root.
 pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> Result<String, GlobalConfigError> {
-    let url = endpoint.url.join("/api/config").map_err(|_| GlobalConfigError::Connection)?;
-    let response = app
-        .native
-        .client
-        .get(url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|_| GlobalConfigError::Connection)?;
-    if matches!(response.status(), reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN) {
-        return Err(GlobalConfigError::Authentication);
-    }
-    let response = response.error_for_status().map_err(|_| GlobalConfigError::Response("refused"))?;
-    let config = read_json(response, 2 * 1024 * 1024).await.map_err(|_| GlobalConfigError::Response("unreadable"))?;
-    config
-        .as_array()
-        .and_then(|entries| entries.iter().find(|entry| entry["type"] == "directory"))
-        .and_then(|entry| entry["path"].as_str())
-        .map(str::to_owned)
-        .ok_or(GlobalConfigError::Response("no directory"))
+    crate::opencode_wire::global_config_directory(&app.native.client, endpoint).await
 }
 
 #[cfg(test)]
