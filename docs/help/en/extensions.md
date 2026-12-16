@@ -15,13 +15,13 @@ Browsing catalogue metadata does not download or execute the author's panel code
 3. Verify the publisher and, where available, compare the digest through a trusted channel.
 4. Only if you trust the code, select **I trust this package and its author**, then **Install**.
 
-Inspection downloads/revalidates the selected package; author code is not executed by inspection. A digest identifies exact bytes, not the author's identity. Catalogue packages come from the exact declared GitHub release asset, not an arbitrary URL. Manual packages are Rune ZIPs containing `manifest.json`, an entry script (`init.js`, `init.ts`, `init.jsx`, or `init.tsx`) and any companion `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modules; invalid or unsupported packages are rejected.
+Inspection downloads/revalidates the selected package; author code is not executed by inspection. A digest identifies exact bytes, not the author's identity. Catalogue packages come from the exact declared GitHub release asset, not an arbitrary URL. Manual packages are ZIP archives containing `manifest.json`, an entry script (`init.js`, `init.ts`, `init.jsx`, or `init.tsx`) and any companion `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modules; invalid or unsupported packages are rejected.
 
 Installation enables the tab without restarting OpenCode.
 
-## Rune packages {#rune}
+## Extension packages {#rune}
 
-Install and run Rune packages, including **Design**, from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app.
+Install and run extension packages, including **Design**, from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app.
 
 ## Activate and understand the scope {#activate-scope}
 
@@ -45,7 +45,7 @@ Reinstalling identical bytes leaves the installed record unchanged, including ac
 
 ## Context, asset consent and sandbox limits {#permissions-sandbox}
 
-Rune packages use `apiVersion: 1` and declare `session.context`. The review lists each additional permission the package requests. Activation grants the declared permissions together; manual replacement requires a new review. **Design** uses API 1 with additional image, composer, agent and panel settings permissions.
+Extension packages use `apiVersion: 1` and declare `session.context`. The review lists each additional permission the package requests. Activation grants the declared permissions together; manual replacement requires a new review. **Design** uses API 1 with additional image, composer, agent and panel settings permissions.
 
 | Contract | What activation permits |
 | --- | --- |

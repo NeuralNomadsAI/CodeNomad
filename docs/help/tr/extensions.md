@@ -15,13 +15,13 @@ Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalışt
 3. Yayıncıyı doğrulayın ve mümkünse özeti güvenilir bir kanal aracılığıyla karşılaştırın.
 4. Yalnızca koda güveniyorsanız **Bu pakete ve yazarına güveniyorum** öğesini, ardından **Yükle** öğesini seçin.
 
-İnceleme seçilen paketi indirir/yeniden doğrular; yazar kodu incelemeyle yürütülmez. Özet, yazarın kimliğini değil, tam baytları tanımlar. Katalog paketleri rastgele bir URL'den değil, tam olarak bildirilen GitHub sürüm varlığından gelir. Manuel paketler `manifest.json`, giriş modülü (`init.js`, `init.ts`, `init.jsx` veya `init.tsx`) ve eşlik eden `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modüllerini içeren Rune ZIP'leridir; geçersiz veya desteklenmeyen paketler reddedilir.
+İnceleme seçilen paketi indirir/yeniden doğrular; yazar kodu incelemeyle yürütülmez. Özet, yazarın kimliğini değil, tam baytları tanımlar. Katalog paketleri rastgele bir URL'den değil, tam olarak bildirilen GitHub sürüm varlığından gelir. Manuel paketler `manifest.json`, giriş modülü (`init.js`, `init.ts`, `init.jsx` veya `init.tsx`) ve eşlik eden `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modüllerini içeren ZIP arşivleridir; geçersiz veya desteklenmeyen paketler reddedilir.
 
 Yükleme, OpenCode yeniden başlatılmadan sekmeyi etkinleştirir.
 
-## Rune paketleri {#rune}
+## Eklenti paketleri {#rune}
 
-Tarayıcı istemcisinde veya yerel uygulamada **Sağ paneli özelleştir** üzerinden çevrimiçi katalogdan ya da güvenilir bir ZIP dosyasından **Design** dahil Rune paketlerini yükleyin ve çalıştırın.
+Tarayıcı istemcisinde veya yerel uygulamada **Sağ paneli özelleştir** üzerinden çevrimiçi katalogdan ya da güvenilir bir ZIP dosyasından **Design** dahil eklenti paketlerini yükleyin ve çalıştırın.
 
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 
@@ -45,7 +45,7 @@ Aynı baytları yeniden yüklemek, etkinleştirme durumu dahil kurulu kaydı de�
 
 ## Bağlam, varlık izni ve korumalı alan sınırları {#permissions-sandbox}
 
-Rune paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İnceleme, paketin istediği ek izinlerin her birini gösterir. Etkinleştirme bildirilen izinleri birlikte verir; elle değiştirme yeniden inceleme gerektirir. **Design**, API 1 ile ek görsel, yazma alanı, ajan ve panel ayarı izinlerini kullanır.
+Eklenti paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İnceleme, paketin istediği ek izinlerin her birini gösterir. Etkinleştirme bildirilen izinleri birlikte verir; elle değiştirme yeniden inceleme gerektirir. **Design**, API 1 ile ek görsel, yazma alanı, ajan ve panel ayarı izinlerini kullanır.
 
 | Sözleşme | Etkinleştirmeye izin verilenler |
 | --- | --- |

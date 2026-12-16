@@ -42,7 +42,7 @@ Solange das Projekt in der Desktop-App verbunden ist, können Agenten die Vorsch
 
 Vor einer Aktion oder Aufnahme erstellt der Agent einen Snapshot der Vorschau. Ändert sich die Vorschau, bricht der Befehl ab, statt eine andere Vorschau zu verwenden.
 
-Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular in der Rune-Vorschau anhängen, ohne einen Dateiauswahldialog zu öffnen. Das Werkzeug akzeptiert bis zu acht Dateien vom Rechner, auf dem OpenCode läuft (insgesamt 5 MiB), und benötigt Leseberechtigung dafür.
+Unter Windows kann ein Agent mit `browser.files.upload` Dateien an ein Formular in der eingebetteten Vorschau anhängen, ohne einen Dateiauswahldialog zu öffnen. Das Werkzeug akzeptiert bis zu acht Dateien vom Rechner, auf dem OpenCode läuft (insgesamt 5 MiB), und benötigt Leseberechtigung dafür.
 
 | Client | Vorschauimplementierung | Agenten-Browser-Automatisierung | Mobilvorlagen |
 | --- | --- | --- | --- |

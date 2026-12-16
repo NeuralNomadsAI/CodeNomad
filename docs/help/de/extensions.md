@@ -15,13 +15,13 @@ Das Durchsuchen von Katalogmetadaten lädt oder startet keinen Panel-Code des Au
 3. Prüfen Sie den Herausgeber und vergleichen Sie den Digest, soweit verfügbar, über einen vertrauenswürdigen Kanal.
 4. Wählen Sie nur bei Vertrauen in den Code **Ich vertraue diesem Paket und seinem Autor**, dann **Installieren**.
 
-Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode ausgeführt. Ein Digest identifiziert exakte Bytes, nicht die Autorenidentität. Katalogpakete stammen aus exakt der erklärten GitHub-Release-Datei, nicht aus beliebiger URL. Manuelle Pakete sind Rune-ZIPs mit `manifest.json`, einem Einstiegsmodul (`init.js`, `init.ts`, `init.jsx` oder `init.tsx`) und etwaigen zugehörigen `.js`/`.ts`/`.jsx`/`.tsx`/`.json`-Modulen; ungültige oder nicht unterstützte Pakete werden abgelehnt.
+Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode ausgeführt. Ein Digest identifiziert exakte Bytes, nicht die Autorenidentität. Katalogpakete stammen aus exakt der erklärten GitHub-Release-Datei, nicht aus beliebiger URL. Manuelle Pakete sind ZIP-Archive mit `manifest.json`, einem Einstiegsmodul (`init.js`, `init.ts`, `init.jsx` oder `init.tsx`) und etwaigen zugehörigen `.js`/`.ts`/`.jsx`/`.tsx`/`.json`-Modulen; ungültige oder nicht unterstützte Pakete werden abgelehnt.
 
 Die Installation aktiviert den Tab ohne Neustart von OpenCode.
 
-## Rune-Pakete {#rune}
+## Erweiterungspakete {#rune}
 
-Installieren und nutzen Sie Rune-Pakete, darunter **Design**, unter **Rechtes Panel anpassen** aus dem Online-Katalog oder einer vertrauenswürdigen ZIP-Datei, im Browser oder in einer nativen App.
+Installieren und nutzen Sie Erweiterungspakete, darunter **Design**, unter **Rechtes Panel anpassen** aus dem Online-Katalog oder einer vertrauenswürdigen ZIP-Datei, im Browser oder in einer nativen App.
 
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 
@@ -45,7 +45,7 @@ Eine Neuinstallation identischer Bytes lässt den Eintrag samt Aktivierung unver
 
 ## Kontext, Asset-Zustimmung und Sandbox-Grenzen {#permissions-sandbox}
 
-Rune-Pakete verwenden `apiVersion: 1` und deklarieren `session.context`. Die Prüfung listet jede zusätzlich angeforderte Berechtigung. Die Aktivierung erteilt die deklarierten Berechtigungen zusammen; beim manuellen Ersetzen ist eine neue Prüfung nötig. **Design** nutzt API 1 mit weiteren Berechtigungen für Bilder, Eingabefeld, Agent und Panel-Einstellungen.
+Erweiterungspakete verwenden `apiVersion: 1` und deklarieren `session.context`. Die Prüfung listet jede zusätzlich angeforderte Berechtigung. Die Aktivierung erteilt die deklarierten Berechtigungen zusammen; beim manuellen Ersetzen ist eine neue Prüfung nötig. **Design** nutzt API 1 mit weiteren Berechtigungen für Bilder, Eingabefeld, Agent und Panel-Einstellungen.
 
 | Vertrag | Was Aktivierung erlaubt |
 | --- | --- |

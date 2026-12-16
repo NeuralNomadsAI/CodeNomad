@@ -25,7 +25,7 @@ FUSE kullanılamadığı için AppImage bağlanamıyorsa çıkarma ve çalışt�
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Linux penceresi açılmıyor veya boş kalıyorsa grafik sürücülerini kontrol edin. Debian ya da Ubuntu’da uygun Vulkan yükleyicisini ve Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) kurun. GPU başlangıcını teşhis etmek için Rune’u CPU önceliğiyle başlatın:
+Linux penceresi açılmıyor veya boş kalıyorsa grafik sürücülerini kontrol edin. Debian ya da Ubuntu’da uygun Vulkan yükleyicisini ve Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) kurun. GPU başlangıcını teşhis etmek için CodeNomad’ı CPU önceliğiyle başlatın:
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
@@ -61,7 +61,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 | --- | --- |
 | **CodeNomad’a yeniden giriş yapın** | Döngüsel HTTP’de kimlik bilgilerinizi girip **Giriş yap** seçeneğini kullanın. Eşleştirilmiş bağlantıda [yeniden eşleştirin](remote-control.md#re-pair). Taslakları korumak için sayfayı açık tutun. |
 | Sunucuya ulaşılamıyor | Arka ucun çalıştığını doğrulayın ve yazdırılan adresini/gerçek bağlantı noktasını kullanın. |
-| Sertifika adı/güven hatası | Tarayıcıda IP’yi veya ana makine adını sertifikanın SAN alanıyla karşılaştırın ve sertifikayı veren CA’ya güvenin. Rune’da sabitlenmiş, oluşturulan bir sertifika değişirse yeni bağlantıyla yeniden eşleştirin. Bkz. [Oluşturulan yerel CA](remote-access.md#generated-certificates). |
+| Sertifika adı/güven hatası | Tarayıcıda IP’yi veya ana makine adını sertifikanın SAN alanıyla karşılaştırın ve sertifikayı veren CA’ya güvenin. CodeNomad’da sabitlenmiş, oluşturulan bir sertifika değişirse yeni bağlantıyla yeniden eşleştirin. Bkz. [Oluşturulan yerel CA](remote-access.md#generated-certificates). |
 | Doğrudan bağlantı reddedildi | Etkili HTTP/HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
 
 Çalışma zamanı parolaları her arka uç başlangıcında sağlanmalıdır; ayarlar aracılığıyla kaydedilen şifre kalır. Bkz. [güvenlik](security.md), [TLS/bağlama kuralları](remote-access.md) ve [sunucu referansı](server.md).

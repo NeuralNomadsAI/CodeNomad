@@ -25,7 +25,7 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-若 Linux 窗口无法打开或显示空白，请检查显卡驱动。Debian 或 Ubuntu 上可按需安装 Vulkan 加载器和 Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`）。若要排查 GPU 启动问题，可用 Rune 的 CPU 优先设置启动：
+若 Linux 窗口无法打开或显示空白，请检查显卡驱动。Debian 或 Ubuntu 上可按需安装 Vulkan 加载器和 Mesa 驱动（`libvulkan1`、`mesa-vulkan-drivers`）。若要排查 GPU 启动问题，可用 CPU 优先设置启动：
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
@@ -61,7 +61,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 | --- | --- |
 | **重新登录 CodeNomad** | 通过环回 HTTP 访问时，输入凭据并选择 **登录**。若为配对连接，请[重新配对](remote-control.md#re-pair)。保持页面打开以保留草稿。 |
 | 服务器不可达 | 确认后端运行，使用打印地址/实际端口。 |
-| 证书名称/信任错误 | 在浏览器中，确认 IP 或主机名与证书的 SAN 匹配，并信任签发证书的 CA。在 Rune 中，如果固定的生成证书发生变化，请使用新链接重新配对。参见[生成的本地 CA](remote-access.md#generated-certificates)。 |
+| 证书名称/信任错误 | 在浏览器中，确认 IP 或主机名与证书的 SAN 匹配，并信任签发证书的 CA。在 CodeNomad 中，如果固定的生成证书发生变化，请使用新链接重新配对。参见[生成的本地 CA](remote-access.md#generated-certificates)。 |
 | 直接连接被拒绝 | 检查实际 HTTP/HTTPS 绑定、防火墙和路由。 |
 
 运行时密码必须每次后端启动都提供；通过设置保存的密码会持久保留。参阅[安全](security.md)、[TLS/绑定规则](remote-access.md)和[服务器参考](server.md)。

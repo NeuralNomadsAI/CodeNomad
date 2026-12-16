@@ -18,7 +18,7 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
 2. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
-3. Utilisez une adresse LAN ou Tailscale dans **Adresses accessibles**, ou [configurez un alias DNS](#upgrading). Pour une adresse directe avec certificat généré, Rune vérifie le certificat à partir du lien d’appairage ou du code QR. Les navigateurs et les alias configurés utilisent un [TLS de confiance](#tls).
+3. Utilisez une adresse LAN ou Tailscale dans **Adresses accessibles**, ou [configurez un alias DNS](#upgrading). Pour une adresse directe avec certificat généré, CodeNomad vérifie le certificat à partir du lien d’appairage ou du code QR. Les navigateurs et les alias configurés utilisent un [TLS de confiance](#tls).
 4. Dans **Contrôle à distance** → **Appairage HTTPS direct**, sélectionnez cette adresse dans **Adresse HTTPS**, puis choisissez **Créer un lien d’appairage HTTPS**. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien à usage unique sur l’autre appareil. Le tunnel peut rester arrêté.
 5. Pour vous reconnecter depuis le même navigateur appairé, ouvrez son adresse HTTPS. Sous **Adresses accessibles**, **Afficher le QR** affiche l’adresse à scanner, sans code d’appairage.
 
@@ -98,7 +98,7 @@ Avec HTTPS activé et sans paire clé/certificat fournie, CodeNomad crée une AC
 2. Redémarrez le backend pour générer/revérifier le certificat.
 3. Vérifiez l’hôte/l’AC par un canal de confiance, puis importez **uniquement le certificat d’AC** dans chaque magasin de confiance client/navigateur voulu. Sinon, utilisez un certificat reconnu publiquement.
 
-Pour appairer un navigateur, utilisez l’IP annoncée ou l’alias HTTPS configuré et vérifiez que le navigateur fait confiance au certificat qu’il reçoit. Pour un certificat généré sur une adresse directe du LAN ou de Tailscale, [appairez Rune à l’aide du lien ou du code QR](remote-control.md#direct-https) ; Rune vérifie le certificat avec l’empreinte du lien. Les alias configurés et les certificats fournis utilisent la vérification TLS standard.
+Pour appairer un navigateur, utilisez l’IP annoncée ou l’alias HTTPS configuré et vérifiez que le navigateur fait confiance au certificat qu’il reçoit. Pour un certificat généré sur une adresse directe du LAN ou de Tailscale, [appairez CodeNomad à l’aide du lien ou du code QR](remote-control.md#direct-https) ; CodeNomad vérifie le certificat avec l’empreinte du lien. Les alias configurés et les certificats fournis utilisent la vérification TLS standard.
 
 Le certificat serveur généré dure 30 jours et est renouvelé au démarrage dans les trois jours avant expiration, si des SAN manquent, si les vérifications échouent ou si la clé manque. L’autorité dure 365 jours. Le serveur la remplace au démarrage si elle expire, si elle échoue aux vérifications ou si sa clé manque, et recrée alors le certificat serveur. Les navigateurs doivent faire confiance à la nouvelle autorité. Planifiez un redémarrage avant l’expiration.
 
@@ -108,7 +108,7 @@ En cas d’alerte de certificat, vérifiez le nom d’hôte, les SAN, le magasin
 
 Les clients appairés peuvent utiliser et gérer les mêmes serveurs enregistrés que les clients locaux. Pour une connexion réseau directe, utilisez le lien d’appairage HTTPS du serveur de destination. Pour accéder à son écoute HTTP de boucle locale, utilisez un serveur SSH enregistré.
 
-Si Rune affiche **Ce lien n’est pas un lien d’appairage pour ce serveur.**, copiez le lien d’appairage complet du serveur sélectionné.
+Si CodeNomad affiche **Ce lien n’est pas un lien d’appairage pour ce serveur.**, copiez le lien d’appairage complet du serveur sélectionné.
 
 Dans **Paramètres → Serveurs**, collez une adresse ou un lien d’appairage dans **Adresse ou lien du serveur**, ou saisissez-le et validez par Entrée. Cela enregistre le serveur sans ouvrir de projet. **Modifier le serveur** change son **URL** ou son **Nom** facultatif ; renommer à URL et politique TLS identiques fonctionne hors ligne. Après confirmation, **Supprimer** ferme les onglets de ce serveur dans cette fenêtre et retire ses raccourcis récents. Pour les projets temporaires, choisissez **Garder** ou **Jeter** ; **Jeter** supprime leurs fichiers et conversations. Les autres projets et conversations restent sur le serveur.
 

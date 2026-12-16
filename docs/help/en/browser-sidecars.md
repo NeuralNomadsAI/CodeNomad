@@ -42,7 +42,7 @@ Agents can open, navigate and snapshot their session's preview with OpenCode's b
 
 The agent takes a snapshot before acting on or capturing the preview. If the preview changes, the command stops instead of using a different preview.
 
-On Windows, an agent can attach files to a form in the Rune preview with `browser.files.upload` without opening a file picker. It takes up to eight files from the machine running OpenCode (5 MiB total) and requires permission to read them.
+On Windows, an agent can attach files to a form in the embedded preview with `browser.files.upload` without opening a file picker. It takes up to eight files from the machine running OpenCode (5 MiB total) and requires permission to read them.
 
 | Client | Preview implementation | Agent browser automation | Mobile presets |
 | --- | --- | --- | --- |
