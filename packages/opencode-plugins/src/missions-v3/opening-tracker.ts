@@ -4,7 +4,7 @@ import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect } from "effect"
-import { activeRun, deliveryOwner, pendingText, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
+import { activeRun, deliveryOwner, pendingText, sameDeliveryOwner, type DeliveryOwner } from "./autonomy-state"
 import {
   adoptOpeningIdle, classifyOpeningAuthority, openingAcknowledgements, preserveInherited, purgeOpeningReads, readOpeningAck, writeOpeningAck,
   type OpeningAck,

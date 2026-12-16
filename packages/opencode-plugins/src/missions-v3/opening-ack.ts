@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import { activeRun, deliveryOwner, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
+import { activeRun, deliveryOwner, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy-state"
 import { hubSlot } from "./runtime-hub"
 import { openingReads, type OpeningIdle, type OpeningRead } from "./runtime-locks"
 import { type MissionDocV3 } from "./schema"

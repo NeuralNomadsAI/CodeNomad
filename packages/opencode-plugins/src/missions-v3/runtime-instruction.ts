@@ -5,7 +5,7 @@ import type { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect, Scheduler } from "effect"
-import { activeRun, canSettleOpening, deliveryOwner, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
+import { activeRun, canSettleOpening, deliveryOwner, sameDeliveryOwner, type DeliveryOwner } from "./autonomy-state"
 import { classifyInstructionPass, decideInstructionDelivery } from "./delivery-decision"
 import { issuedGoal, matchesOpening } from "./goal-bridge"
 import {

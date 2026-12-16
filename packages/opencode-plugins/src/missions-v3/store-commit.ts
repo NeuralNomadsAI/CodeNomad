@@ -4,7 +4,8 @@ import {
   applyTerminalLink, missionDocKey, terminalPass, terminalSummaryDrift,
   type MissionDocV3, type MissionSubMissionNodeV3,
 } from "./schema"
-import type { MissionStorageAdapter } from "./store"
+import { awaitingOpening, type MissionStorageAdapter } from "./store-graph"
+import { invalidateWakePaths, reportOrder } from "./store-ownership"
 
 export type MissionWrite = { before?: MissionDocV3; after: MissionDocV3 }
 
@@ -99,4 +100,45 @@ export async function commitMissionWrites(
     }
     throw error
   }
+}
+
+export function commitPreparedWrites(params: {
+  storage: MissionStorageAdapter
+  projectToken: string
+  retired: Map<MissionDocV3, MissionDocV3>
+  changes: MissionWrite[]
+  sampleExact: (key: string) => Promise<Schema.Json | undefined>
+  policy?: "confirm" | "retry"
+}) {
+  const { storage, projectToken, retired, changes, sampleExact, policy } = params
+  const writes: MissionWrite[] = []
+  for (const [before, after] of retired) {
+    writes.push({ before, after })
+    // The former owner may itself be moved or have its tree links edited.
+    const edit = changes.find(change => change.after.id === before.id)
+    if (!edit) continue
+    const workerOrder = { ...edit.after.workerOrder }
+    for (const [id, order] of Object.entries(after.workerOrder ?? {})) {
+      if (typeof order === "object" && order !== before.workerOrder?.[id] && typeof reportOrder(before, id) === "number") workerOrder[id] = order
+    }
+    edit.before = after
+    edit.after = { ...edit.after, workerOrder }
+  }
+  for (const { before, after } of changes) {
+    if (before && (before.parentID !== after.parentID || (!awaitingOpening(before) && awaitingOpening(after)) || (before.status !== after.status
+      && (after.status === "paused" || after.status === "stopped")))) invalidateWakePaths(projectToken, after.id)
+  }
+  const batch = [...writes, ...changes]
+  const commit = commitMissionWrites(storage, projectToken, batch, policy ?? (retired.size ? "confirm" : undefined))
+  // The opening gate may already have been lifted despite losing the
+  // write reply and both verification reads. Confirm only the entire
+  // proposed revision under the project lock, before publishing its wakes.
+  const [change] = batch
+  if (!policy || batch.length !== 1 || !change?.before || awaitingOpening(change.after)) return commit
+  const opening = awaitingOpening(change.before)
+  if (!opening || (policy === "confirm" && change.after.reportedRunID !== opening.runID)) return commit
+  return commit.catch(async error => {
+    const stored = await sampleExact(missionDocKey(projectToken, change.after.id)).catch(() => undefined)
+    if (!isDeepStrictEqual(stored, change.after)) throw error
+  })
 }

@@ -4,15 +4,14 @@ import {
   type MissionDocV3, type MissionNodeV3,
 } from "./schema"
 import type { MissionWrite } from "./store-commit"
+import { MissionStoreError, hasBlockedByCycle, openAssignment, unlinkChild } from "./store-graph"
+
+export { openAssignment }
 
 export interface OpeningDispatchMeta {
   at?: number
   created?: number
   confirmed?: boolean
-}
-
-export function openAssignment(node: MissionNodeV3): boolean {
-  return node.status !== "completed" && node.status !== "cancelled" && node.status !== "failed"
 }
 
 export function normalizeUpdateCandidate(
@@ -147,5 +146,51 @@ export function applyOpeningPathRevocations(params: {
     if (index < 0) continue
     if (parentChanged) path.splice(index + 1, path.length, ...ancestors.map(d => missionDocKey(projectToken, d.id)))
     if (suspending || (holdingChildren && index > 0)) controller.abort("pause")
+  }
+}
+
+export async function applyParentLinkUpdates(params: {
+  current: MissionDocV3
+  next: MissionDocV3
+  parentChanged: boolean
+  reparent: {
+    buildParentNode: (child: MissionDocV3, existing: MissionNodeV3 | undefined, parent: MissionDocV3, updatedAt: number) => MissionNodeV3
+    resuming?: (id: string) => boolean
+    validateOnly: boolean
+  } | undefined
+  oldParent: MissionDocV3 | undefined
+  ancestors: readonly MissionDocV3[]
+  updatedAt: number
+  getParent: (id: string) => Promise<MissionDocV3 | undefined>
+  updateParent: (parent: MissionDocV3, nodes: readonly MissionNodeV3[]) => Promise<void>
+}): Promise<void> {
+  const { current, next, parentChanged, reparent, oldParent, ancestors, updatedAt, getParent, updateParent } = params
+  const linkChanged = next.title !== current.title || next.objective !== current.objective
+    || next.status !== current.status || next.sessionID !== current.sessionID
+  const { firstLaunch, result } = computeChildLinkOutcome(next, Boolean(reparent))
+  const calendarChanged = Boolean(reparent && next.parentID && firstLaunch
+    && (next.status !== current.status || !isDeepStrictEqual(current.schedules, next.schedules)))
+  if (!parentChanged && reparent && next.parentID && (linkChanged || calendarChanged)) {
+    const parent = await getParent(next.parentID)
+    const nextNodes = parent && planSameParentLinkNodes({
+      current, next, parent, updatedAt, linkChanged, calendarChanged, result,
+      buildParentNode: reparent.buildParentNode,
+    })
+    if (parent && nextNodes) await updateParent(parent, nextNodes)
+  }
+  if (parentChanged && reparent) {
+    const previous = oldParent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
+    if (oldParent && previous) await updateParent(oldParent, unlinkChild(oldParent, next.id, updatedAt, result?.status))
+    const newParent = ancestors[0]
+    if (newParent) {
+      const nextNodes = planReparentNewParentNodes({
+        next, newParent, previous, updatedAt, firstLaunch, result,
+        buildParentNode: reparent.buildParentNode,
+      })
+      if (hasBlockedByCycle(nextNodes)) {
+        throw new MissionStoreError("cycle", `Task dependency graph contains a cycle in ${newParent.id}`)
+      }
+      await updateParent(newParent, nextNodes)
+    }
   }
 }

@@ -1,5 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
-import type { DeliveryOwner } from "./autonomy"
+import type { DeliveryOwner } from "./autonomy-state"
 import type { IdleCapture, IdleHandoff } from "./idle-handoff"
 import { createCalendarChecks } from "./calendar-checks"
 import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, observedPassID, type GoalArming } from "./goal-observation"

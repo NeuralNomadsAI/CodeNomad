@@ -1,591 +1,38 @@
 import { isDeepStrictEqual } from "node:util"
-import type { Schema } from "effect"
-import { hubSlot } from "./runtime-hub"
-import { commitMissionWrites, repairTerminalDocs, type MissionWrite } from "./store-commit"
+import { commitPreparedWrites, repairTerminalDocs, type MissionWrite } from "./store-commit"
 import {
-  applyOpeningPathRevocations, collectDescendantRootChanges, computeChildLinkOutcome,
-  normalizeUpdateCandidate, openAssignment, planReparentNewParentNodes, planSameParentLinkNodes,
+  MissionAncestorConflict, MissionRevisionConflict, MissionStoreError,
+  allowsChildAdmission, assertChildAdmission, awaitingOpening, canRun, checkCalendarPath,
+  collectDescendants, computeRollup, hasBlockedByCycle, hasParentCycle, openAssignment,
+  recomputeNodeReadiness, releasedWork, requireAncestors, requireRevision, suspendedCalendar,
+  uniqueSubMissionNodeKey, unlinkChild, withReportTiming,
+  type MissionStorageAdapter, type MissionStoreErrorCode,
+} from "./store-graph"
+import {
+  findOwnerInDocs, hasDeferredAssignments, invalidateWakePaths, normalizeAndValidateDoc,
+  openingDispatches, openingPaths, prepareMissionDoc, removingMissions, reportOrder,
+  requireExclusiveCoordinator, reserveControlSessions, reserveUnclaimedSessions,
+  reservedSessions, retainHistoryTies, sessionOwners, wakePaths, withProjectLock,
+  type BuildParentNode, type ReportWorker, type TaskAssignment, type WorkerChange,
+} from "./store-ownership"
+import {
+  applyOpeningPathRevocations, applyParentLinkUpdates, collectDescendantRootChanges,
+  normalizeUpdateCandidate,
 } from "./store-update"
 import {
-  MISSION_MAX_REPORTS, MISSION_MAX_RUNS, activeRun, decodeMissionDoc, decodeMissionDocOption, passID,
-  isLiveMissionStatus, isTerminalMissionStatus, missionDocKey, missionProjectPrefix, projectTokenFor, stableToken, stripUndefined, validateMissionDocInvariants,
-  pruneDeferredTicks, type MissionDocV3, type MissionNodeV3, type MissionReportV3, type MissionTreeRollup,
+  decodeMissionDocOption, isLiveMissionStatus, missionDocKey, missionProjectPrefix,
+  passID, projectTokenFor, stableToken,
+  type MissionDocV3, type MissionNodeV3, type MissionTreeRollup,
 } from "./schema"
 
-export type MissionStoreErrorCode = "not-found" | "conflict" | "cycle" | "invalid" | "already-exists"
-
-export class MissionStoreError extends Error {
-  constructor(readonly code: MissionStoreErrorCode, message: string) {
-    super(message)
-    this.name = "MissionStoreError"
-  }
+export {
+  MissionAncestorConflict, MissionRevisionConflict, MissionStoreError,
+  allowsChildAdmission, assertChildAdmission, computeRollup, findOwnerInDocs,
+  hasBlockedByCycle, hasParentCycle, openingDispatches, recomputeNodeReadiness,
+  releasedWork, reportOrder, requireRevision, suspendedCalendar, uniqueSubMissionNodeKey,
+  unlinkChild, withReportTiming,
+  type MissionStorageAdapter, type MissionStoreErrorCode,
 }
-
-export class MissionRevisionConflict extends MissionStoreError {
-  constructor(readonly missionID: string, readonly expectedRevision: number, actual: number) {
-    super("conflict", `Mission ${missionID} revision conflict: expected ${expectedRevision}, got ${actual}`)
-  }
-}
-
-export function requireRevision(missionID: string, doc: MissionDocV3 | undefined, expectedRevision?: number): MissionDocV3 {
-  if (!doc) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
-  if (expectedRevision !== undefined && doc.revision !== expectedRevision) {
-    throw new MissionRevisionConflict(missionID, expectedRevision, doc.revision)
-  }
-  return doc
-}
-
-// Preserve the reader's legacy classification before an edit or archival loses the cancellation time.
-export function withReportTiming(report: MissionReportV3, node: MissionNodeV3): MissionReportV3 {
-  return report.late === undefined && node.status === "cancelled"
-    ? { ...report, late: report.createdAt > node.updatedAt } : report
-}
-
-export interface MissionStorageAdapter {
-  get(key: string): Promise<Schema.Json | undefined>
-  set(key: string, value: Schema.Json): Promise<void>
-  remove(key: string): Promise<void>
-  scan(options: { prefix: string; after?: string; limit?: number }): Promise<{
-    readonly entries: readonly { readonly key: string; readonly value: Schema.Json }[]
-    readonly next?: string
-  }>
-}
-
-// Independently loaded plugin copies write the same project KV documents.
-type OpeningDispatch = {
-  at?: number; monotonicAt?: number; created?: number; idle?: boolean; refused?: boolean; confirmed?: boolean
-  background?: { busyAt: number; at?: number }; inherited?: string | null
-}
-const projectLocks = hubSlot("store.projectLocks", () => new Map<string, Promise<void>>())
-const wakePaths = hubSlot("store.wakePaths", () => new Set<Set<string>>())
-const openingPaths = hubSlot("store.openingPaths", () => new Map<AbortController, string[]>())
-export const openingDispatches = hubSlot("store.openingDispatches", () => new Map<string, OpeningDispatch>())
-
-function invalidateWakePaths(project: string, id: string) {
-  if (!wakePaths.size) return
-  const key = missionDocKey(project, id)
-  for (const path of wakePaths) if (path.has(key)) wakePaths.delete(path)
-}
-// A reserved worker can still report to its owner. Deletion reserves without an owner.
-type SessionReservation = { owner: string; promotions: Map<string, () => Promise<void>> }
-const { reservedSessions, removingMissions } = hubSlot("store.reservations", () => ({
-  reservedSessions: new Map<string, SessionReservation | null>(),
-  removingMissions: new Map<string, Set<string>>(),
-}))
-
-async function withProjectLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
-  const previous = projectLocks.get(lockKey) ?? Promise.resolve()
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  const tail = previous.then(() => gate, () => gate)
-  projectLocks.set(lockKey, tail)
-  await previous.catch(() => undefined)
-  try {
-    return await task()
-  } finally {
-    release()
-    if (projectLocks.get(lockKey) === tail) projectLocks.delete(lockKey)
-  }
-}
-
-function checkChildDependency(link: MissionNodeV3, dependent: MissionNodeV3) {
-  if (link.status !== "completed" && openAssignment(dependent)) {
-    throw new MissionStoreError("invalid", `Resolve ${dependent.key}'s dependency on ${link.key} before removing this Mission`)
-  }
-}
-
-/** Moves and deletions retire the link's key together with its satisfied edges. */
-export function unlinkChild(parent: MissionDocV3, childID: string, updatedAt: number, outcome?: "completed" | "failed") {
-  const link = parent.nodes.find(n => n.kind === "mission" && n.childMissionID === childID)
-  if (!link) return parent.nodes
-  return parent.nodes.filter(n => n !== link).map(n => {
-    if (!n.blockedBy.includes(link.key)) return n
-    checkChildDependency(outcome ? { ...link, status: outcome } : link, n)
-    return { ...n, blockedBy: n.blockedBy.filter(key => key !== link.key), updatedAt }
-  })
-}
-
-function eligibleAssignment(doc: MissionDocV3, node: MissionNodeV3) {
-  if (node.status === "pending" || doc.pendingStopSessionIDs || doc.status === "stopped") return false
-  // A settled pass can still have executing workers, but cannot claim future work.
-  return isTerminalMissionStatus(doc.status) ? node.status === "running" : openAssignment(node)
-}
-
-function activeAssignment(doc: MissionDocV3, node: MissionNodeV3) {
-  return typeof doc.workerOrder?.[node.id] !== "object" && eligibleAssignment(doc, node)
-}
-
-export function reportOrder(doc: MissionDocV3, id: string) {
-  const binding = doc.workerOrder?.[id] ?? 0
-  return typeof binding === "object" && "history" in binding ? binding.history : binding
-}
-
-function deferredAssignment(doc: MissionDocV3, node: MissionNodeV3) {
-  const order = doc.workerOrder?.[node.id]
-  return typeof order === "object" && "reserved" in order && eligibleAssignment(doc, node)
-}
-
-function hasDeferredAssignments(doc: MissionDocV3) {
-  return doc.workerOrder && doc.nodes.some(node => deferredAssignment(doc, node))
-}
-
-function preassigned(doc: MissionDocV3, node: MissionNodeV3) {
-  return node.status === "pending" && doc.workerExecution?.[node.id] === undefined
-}
-
-export function hasBlockedByCycle(nodes: readonly MissionNodeV3[]): boolean {
-  const edges = new Map(nodes.map(n => [n.key, n.blockedBy] as const))
-  const state = new Map<string, 0 | 1 | 2>()
-  const visit = (key: string): boolean => {
-    const cur = state.get(key) ?? 0
-    if (cur === 1) return true
-    if (cur === 2) return false
-    state.set(key, 1)
-    for (const dep of edges.get(key) ?? []) {
-      if (edges.has(dep) && visit(dep)) return true
-    }
-    state.set(key, 2)
-    return false
-  }
-  return nodes.some(n => visit(n.key))
-}
-
-export function hasParentCycle(docs: readonly MissionDocV3[], missionID: string, candidateParentID: string | null): boolean {
-  return parentChain(docs, missionID, candidateParentID) === undefined
-}
-
-function parentChain(docs: readonly MissionDocV3[], missionID: string, parentID: string | null) {
-  const chain: MissionDocV3[] = []
-  if (parentID === null) return chain
-  const byId = new Map(docs.map(d => [d.id, d]))
-  const visited = new Set<string>([missionID])
-  let cursor: string | null = parentID
-  while (cursor !== null) {
-    if (visited.has(cursor)) return
-    visited.add(cursor)
-    const parent = byId.get(cursor)
-    if (!parent) break
-    chain.push(parent)
-    cursor = parent.parentID
-  }
-  return chain
-}
-
-function canRun(doc: MissionDocV3) {
-  return doc.status === "running" || doc.status === "idle"
-}
-
-function awaitingOpening(doc: MissionDocV3) {
-  return doc.status === "running" && doc.autonomy && doc.pendingInstruction
-}
-
-// Parent-first snapshots include intermediate drafts. Defer the whole path
-// behind an unresolved opening, not just descendants with their own receipt.
-export function releasedWork(docs: readonly MissionDocV3[], resumedOpenings?: ReadonlySet<string>) {
-  const held = new Set<string>()
-  return docs.filter(doc => {
-    if (doc.parentID && held.has(doc.parentID)) {
-      held.add(doc.id)
-      return false
-    }
-    if (resumedOpenings?.has(doc.id)) return false
-    if (awaitingOpening(doc)) held.add(doc.id)
-    // Resume walks its pre-control snapshot. A paused native Goal may
-    // already be active by the time the reservation drains the receipt.
-    if (resumedOpenings) return true
-    return doc.deferredTicks?.length || (doc.status === "running"
-      && (doc.autonomy || doc.pendingInstruction || doc.goal?.childWait || doc.goal?.childResult || doc.goal?.blockedRestart))
-  })
-}
-
-export class MissionAncestorConflict extends MissionStoreError {
-  readonly stopping: boolean
-
-  constructor(parent: MissionDocV3) {
-    super("conflict", `Parent mission ${parent.id} is ${parent.status}`)
-    this.stopping = parent.status === "stopped" || !!parent.pendingStopSessionIDs
-  }
-}
-
-export function allowsChildAdmission(parent: MissionDocV3) {
-  return parent.status !== "paused" && parent.status !== "stopped" && !parent.pendingStopSessionIDs && !awaitingOpening(parent)
-}
-
-export function assertChildAdmission(parent: MissionDocV3) {
-  if (!allowsChildAdmission(parent)) throw new MissionAncestorConflict(parent)
-}
-
-export function suspendedCalendar(parent: MissionDocV3) {
-  return parent.status === "paused" && !parent.pendingStopSessionIDs && !parent.gracefulPause
-    && !parent.runs.some(run => run.status === "running")
-    && (parent.calendarSuspended === true || parent.schedules.some(s => s.enabled && !s.automationID && s.lastOutcome === "failed"))
-}
-
-// A suspended calendar may explain a delay only when the rest of the path admits work.
-function checkCalendarPath(docs: readonly MissionDocV3[], doc: MissionDocV3) {
-  let suspended = false
-  for (const parent of requireAncestors(docs, doc, false)) {
-    if (suspendedCalendar(parent) || awaitingOpening(parent)) suspended = true
-    else assertChildAdmission(parent)
-  }
-  return suspended
-}
-
-// Drafts survive a tree pause. Check the entire ancestry from the same
-// project snapshot as the admission, even after the reservation has ended.
-function requireAncestors(docs: readonly MissionDocV3[], doc: MissionDocV3, admitting = canRun(doc)) {
-  const chain = parentChain(docs, doc.id, doc.parentID)
-  if (!chain) throw new MissionStoreError("cycle", `Parent relationship introduces a cycle for ${doc.id}`)
-  const missing = chain.length ? chain.at(-1)!.parentID : doc.parentID
-  if (missing !== null) throw new MissionStoreError("not-found", `Parent mission ${missing} not found`)
-  if (admitting) chain.forEach(assertChildAdmission)
-  return chain
-}
-
-export function recomputeNodeReadiness(nodes: readonly MissionNodeV3[]): MissionNodeV3[] {
-  const statusByKey = new Map(nodes.map(n => [n.key, n.status]))
-  return nodes.map(node => {
-    if (node.status !== "pending" && node.status !== "ready") return node
-    const depsDone = node.blockedBy.every(dep => statusByKey.get(dep) === "completed")
-    const nextStatus = node.blockedBy.length === 0 || depsDone ? "ready" : "pending"
-    return node.status === nextStatus ? node : { ...node, status: nextStatus }
-  })
-}
-
-export function computeRollup(rootID: string, docs: readonly MissionDocV3[]): MissionTreeRollup {
-  const byId = new Map(docs.map(d => [d.id, d]))
-  const byParent = new Map<string, MissionDocV3[]>()
-  for (const doc of docs) {
-    if (doc.parentID !== null) {
-      const list = byParent.get(doc.parentID) ?? []
-      list.push(doc)
-      byParent.set(doc.parentID, list)
-    }
-  }
-  const subtree: MissionDocV3[] = []
-  const visited = new Set<string>()
-  const queue = byId.has(rootID) ? [rootID] : []
-  while (queue.length > 0) {
-    const id = queue.shift()!
-    if (visited.has(id)) continue
-    visited.add(id)
-    const doc = byId.get(id)
-    if (!doc) continue
-    subtree.push(doc)
-    for (const child of byParent.get(id) ?? []) {
-      if (!visited.has(child.id)) queue.push(child.id)
-    }
-  }
-
-  let activeMissions = 0, idleMissions = 0, pausedMissions = 0, completedMissions = 0, failedMissions = 0
-  let totalTasks = 0, runningTasks = 0, blockedTasks = 0, completedTasks = 0, failedTasks = 0, scheduledCount = 0
-
-  for (const doc of subtree) {
-    if (doc.status === "running") activeMissions++
-    else if (doc.status === "idle") idleMissions++
-    else if (doc.status === "paused") pausedMissions++
-    else if (doc.status === "completed") completedMissions++
-    else if (doc.status === "failed") failedMissions++
-    scheduledCount += doc.schedules.filter(s => s.enabled).length
-    for (const node of doc.nodes) {
-      if (node.kind !== "task") continue
-      totalTasks++
-      if (node.status === "running") runningTasks++
-      else if (node.status === "blocked") blockedTasks++
-      else if (node.status === "completed") completedTasks++
-      else if (node.status === "failed") failedTasks++
-    }
-  }
-
-  return {
-    missionID: rootID, totalMissions: subtree.length, activeMissions, idleMissions, pausedMissions,
-    completedMissions, failedMissions, totalTasks, runningTasks, blockedTasks, completedTasks, failedTasks, scheduledCount,
-  }
-}
-
-export function uniqueSubMissionNodeKey(nodes: readonly MissionNodeV3[], childMissionID: string): string {
-  const used = new Set(nodes.map(n => n.key))
-  const preferred = `sub_${childMissionID.slice(-8)}`
-  if (!used.has(preferred)) return preferred
-  const full = `sub_${childMissionID}`
-  if (!used.has(full)) return full
-  for (let n = 2; ; n += 1) {
-    const candidate = `${preferred}_${n}`
-    if (!used.has(candidate)) return candidate
-  }
-}
-
-type Assignment = { mission: MissionDocV3; node: MissionNodeV3; order: number; rank: number }
-type WorkerOrder = NonNullable<MissionDocV3["workerOrder"]>[string]
-type TaskAssignment = { readonly key: string; readonly sessionID?: string }
-type ReportWorker = { id: string; sessionID: string; order: number; byCoordinator: boolean }
-type WorkerChange = { worker?: ReportWorker; assignment?: TaskAssignment; replay?: boolean }
-type SessionOwner = { mission: MissionDocV3; node?: MissionNodeV3; order?: number }
-
-// Closing a Mission preserves its local task selection without keeping the
-// worker claimed across Missions. Stop and cancellation use execution history.
-function taskPriority({ mission, node }: Assignment) {
-  if (typeof mission.workerOrder?.[node.id] !== "object" && !mission.pendingStopSessionIDs && mission.status !== "stopped"
-    && openAssignment(node) && node.status !== "pending") {
-    return node.status === "running" ? 4 : 3
-  }
-  return mission.workerExecution?.[node.id] !== undefined ? 2 : 1
-}
-
-/** One ownership decision for routing, report admission and interruption.
- * A conversation can serve successive tasks within one Mission, but two
- * concurrent Missions claiming it as a worker are ambiguous. */
-function sessionOwners(docs: readonly MissionDocV3[], only?: string) {
-  const coordinators = new Map<string, MissionDocV3 | null>()
-  const active = new Map<string, Assignment | null>()
-  const history = new Map<string, Assignment>()
-  const tied = new Set<string>()
-  const local = new Map<string, Assignment>()
-  for (const mission of docs) {
-    const coordinator = mission.sessionID
-    if (coordinator && (only === undefined || coordinator === only)) {
-      // Migrated launches share a coordinator. Only a sole live owner can control it.
-      const prior = coordinators.get(coordinator)
-      if (prior === undefined || (prior && !isLiveMissionStatus(prior.status))) coordinators.set(coordinator, mission)
-      else if (isLiveMissionStatus(mission.status)) coordinators.set(coordinator, null)
-    }
-    local.clear()
-    for (const node of mission.nodes) {
-      const sid = node.sessionID
-      if (node.kind !== "task" || !sid || (only !== undefined && sid !== only)) continue
-      const order = reportOrder(mission, node.id)
-      if (typeof order !== "number" || preassigned(mission, node)) continue
-      // Stop cancels only running tasks. A sibling left blocked cannot take over its retry.
-      if (mission.pendingStopSessionIDs?.includes(sid) && node.status !== "cancelled") continue
-      const candidate = { mission, node, order, rank: mission.workerExecution?.[node.id] ?? order }
-      const prior = local.get(sid)
-      // Unranked history follows the last open task, then document order.
-      const difference = prior && (taskPriority(candidate) - taskPriority(prior)
-        || candidate.rank - prior.rank || Number(openAssignment(node)) - Number(openAssignment(prior.node)))
-      if (difference === undefined || difference >= 0) local.set(sid, candidate)
-    }
-    for (const [sid, candidate] of local) {
-      if (activeAssignment(mission, candidate.node)) {
-        active.set(sid, active.has(sid) ? null : candidate)
-      } else {
-        const prior = history.get(sid)
-        if (!prior || candidate.rank > prior.rank) {
-          history.set(sid, candidate)
-          const binding = mission.workerOrder?.[candidate.node.id]
-          if (typeof binding === "object" && "history" in binding && binding.tied) tied.add(sid)
-          else tied.delete(sid)
-        } else if (candidate.rank === prior.rank) tied.add(sid)
-      }
-    }
-  }
-  return (sid: string): SessionOwner | null | undefined => {
-    const coordinator = coordinators.get(sid)
-    if (coordinator !== undefined) return coordinator && { mission: coordinator }
-    return active.has(sid) ? active.get(sid) : tied.has(sid) ? null : history.get(sid)
-  }
-}
-
-/** A migration may leave several tasks tied at zero. Only dispatch or the
- * current owner's own result can advance the execution rank. */
-function executionOrder(docs: readonly MissionDocV3[]) {
-  const owners = sessionOwners(docs)
-  const highest = new Map<string, number>()
-  const tied = new Set<string>()
-  for (const doc of docs) for (const node of doc.nodes) {
-    const sid = node.sessionID
-    if (node.kind !== "task" || !sid) continue
-    const binding = reportOrder(doc, node.id)
-    if (typeof binding !== "number") continue
-    const rank = doc.workerExecution?.[node.id] ?? binding
-    const previous = highest.get(sid) ?? -1
-    if (rank > previous) {
-      highest.set(sid, rank)
-      tied.delete(sid)
-    } else if (rank === previous) tied.add(sid)
-  }
-  return (missionID: string, nodeID: string, sid: string, order: number, dispatch: boolean) => {
-    const owner = owners(sid)
-    if (!dispatch && (owner?.mission.id !== missionID || owner.node?.id !== nodeID)) return
-    const rank = highest.get(sid) ?? 0
-    return order < rank || tied.has(sid) ? rank + 1 : order
-  }
-}
-
-// Retaining a dependency keeps its result, not a fallback route to its former worker.
-// Use the same local selection as report admission before the plan loses the last task.
-function retireArchivedPredecessors(
-  current: MissionDocV3, next: MissionDocV3, orders: Map<string, WorkerOrder>, execution: Map<string, number>,
-) {
-  const owner = sessionOwners([current])
-  const kept = new Set(next.nodes.map(n => n.id))
-  for (const node of next.nodes) {
-    if (node.kind !== "task" || !node.sessionID || activeAssignment(next, node) || preassigned(next, node)) continue
-    const last = owner(node.sessionID)?.node
-    if (!last || kept.has(last.id)) continue
-    const order = reportOrder(current, node.id)
-    if (typeof order !== "number") continue
-    const rank = Math.max(execution.get(node.id) ?? 0, order)
-    // Requeued work can reclaim the worker when ready. Evidence-only history cannot.
-    const waiting = node.status === "pending" && typeof current.workerOrder?.[node.id] !== "object"
-    orders.set(node.id, waiting ? { reserved: rank } : { retired: rank })
-    execution.delete(node.id)
-  }
-}
-
-// Archiving a stopped calendar or deleting it cannot decide a tie between
-// histories. Keep the remaining unranked claims ambiguous until a real handoff.
-async function retainHistoryTies(
-  current: MissionDocV3, remaining: ReadonlyMap<string, WorkerOrder>, list: () => Promise<MissionDocV3[]>,
-  changes: Map<MissionDocV3, MissionDocV3>,
-) {
-  if (!current.workerOrder) return
-  const dropped = new Set<string>()
-  for (const n of current.nodes) {
-    const binding = current.workerOrder[n.id]
-    if (n.sessionID && typeof binding === "object" && "history" in binding) dropped.add(n.sessionID)
-  }
-  for (const n of current.nodes) {
-    const binding = remaining.get(n.id)
-    if (n.sessionID && typeof binding === "object" && "history" in binding) dropped.delete(n.sessionID)
-  }
-  if (!dropped.size) return
-  const docs = await list()
-  const owner = sessionOwners(docs)
-  for (const sid of dropped) if (owner(sid) !== null) dropped.delete(sid)
-  if (!dropped.size) return
-  for (const doc of docs) {
-    if (doc.id === current.id || doc.pendingStopSessionIDs) continue
-    const source = changes.get(doc) ?? doc
-    let orders: Record<string, WorkerOrder> | undefined
-    for (const n of doc.nodes) {
-      if (n.kind !== "task" || !n.sessionID || !dropped.has(n.sessionID) || activeAssignment(doc, n) || preassigned(doc, n)
-        || reportOrder(source, n.id) !== 0 || doc.workerExecution?.[n.id]) continue
-      orders ??= { ...source.workerOrder }
-      orders[n.id] = { history: 0, tied: true }
-    }
-    if (orders) changes.set(doc, { ...source, workerOrder: orders })
-  }
-}
-
-/** Revoke the predecessor on its own document before publishing the handoff.
- * The private marks live exactly as long as the tasks they protect. */
-async function workerBindings(
-  projectToken: string, current: MissionDocV3, next: MissionDocV3, list: () => Promise<MissionDocV3[]>,
-  retired: Map<MissionDocV3, MissionDocV3>, postpone: (reservation: SessionReservation, old: MissionNodeV3) => boolean,
-  { worker: report, assignment }: WorkerChange,
-) {
-  const prior = new Map(current.nodes.map(n => [n.id, n]))
-  const orders = new Map<string, WorkerOrder>()
-  const execution = new Map<string, number>()
-  let docs: MissionDocV3[] | undefined
-  let rank: ReturnType<typeof executionOrder> | undefined
-  for (const n of next.nodes) {
-    if (n.kind !== "task" || !n.sessionID) continue
-    const previousNode = prior.get(n.id)
-    const old = previousNode?.sessionID === n.sessionID ? previousNode : undefined
-    let binding = old && current.workerOrder?.[n.id]
-    // Migration can close an unranked binding without revoking its evidence route.
-    const proposed = old && next.workerOrder?.[n.id]
-    if (binding === undefined && typeof proposed === "object" && "history" in proposed) binding = proposed
-    // Naming the same worker on open work requests a new assignment. A retained
-    // sessionID alone must never reactivate history or a revoked binding.
-    if (typeof binding === "object" && !("reserved" in binding) && openAssignment(n)
-      && assignment?.key === n.key && assignment.sessionID === n.sessionID) {
-      binding = { reserved: "history" in binding ? binding.history : binding.retired }
-    }
-    let priority = old && typeof binding !== "object" ? current.workerExecution?.[n.id] : undefined
-    // A replayed last dispatch can break a local tie without closing a V3 assignment.
-    if (old && binding === undefined && next.workerExecution?.[n.id] === 0) priority ??= 0
-    // Restarting a Mission preserves revocations. Dispatching the retired task again is a new binding.
-    const dispatched = n.status === "running" && old?.status !== "running"
-    if (typeof binding === "object" && !("reserved" in binding) && !dispatched) {
-      orders.set(n.id, binding)
-      const rank = next.workerExecution?.[n.id]
-      if ("history" in binding && rank !== undefined) execution.set(n.id, rank)
-      continue
-    }
-    // A new association outside an eligible task is neither an execution
-    // nor unranked legacy history. Keep it inert until actual admission.
-    const eligible = eligibleAssignment(next, n)
-    if (!eligible && (!old || typeof binding === "object" || preassigned(current, old))) {
-      orders.set(n.id, typeof binding === "object" ? binding : { reserved: binding ?? 0 })
-      continue
-    }
-    const promoted = old && eligible && !activeAssignment(current, old)
-    if (old && !promoted && typeof binding !== "object") {
-      // Only a dispatch or a result from the current assignment proves work.
-      // Preserve that fact even at rank zero and after a return to pending.
-      const written = n.summaryStatus !== undefined && old.summary !== n.summary
-      const blocked = n.status === "blocked" && (old.status !== n.status || written || report?.id === n.id)
-      const result = openAssignment(old) && old.status !== "pending" && (blocked || n.status === "completed" || n.status === "failed")
-      const wasRunning = old.status === "running" && n.status !== "running"
-      if (dispatched || wasRunning || result) {
-        docs ??= await list()
-        rank ??= executionOrder(docs)
-        priority = rank(current.id, n.id, n.sessionID, priority ?? binding ?? 0, dispatched) ?? priority
-      }
-      if (priority !== undefined) execution.set(n.id, priority)
-      if (binding) orders.set(n.id, binding)
-      continue
-    }
-    // The interrupt may itself await this report. Commit its effect now,
-    // keeping only the successor binding reserved until the interrupt returns.
-    const reservation = reservedSessions.get(`${projectToken}:${n.sessionID}`)
-    if (promoted && reservation && n.status === "ready" && postpone(reservation, old)) {
-      orders.set(n.id, typeof binding === "object" ? binding : { reserved: binding ?? 0 })
-      continue
-    }
-    if (!promoted && reservation !== undefined) throw new MissionStoreError("conflict", "Mission session cleanup in progress")
-    docs ??= await list()
-    let order = 0
-    for (const doc of docs) for (const node of doc.nodes) {
-      if (node.kind !== "task" || node.sessionID !== n.sessionID) continue
-      const previous = reportOrder(doc, node.id)
-      const executed = doc.workerExecution?.[node.id]
-      const last = typeof previous === "number" ? previous : "reserved" in previous ? previous.reserved : previous.retired
-      order = Math.max(order, (executed ?? 0) + 1, last + 1)
-      if (typeof previous !== "number" || activeAssignment(doc, node) || preassigned(doc, node)) continue
-      if (doc.id !== current.id) {
-        const source = retired.get(doc) ?? doc
-        retired.set(doc, { ...source, workerOrder: { ...source.workerOrder, [node.id]: { retired: previous } } })
-      }
-    }
-    // Reports already admitted for this binding must survive its own
-    // progress update. A dependency released by that report binds separately.
-    const assigned = report?.id === n.id ? report.order : order
-    if (assigned) orders.set(n.id, assigned)
-    if (n.status === "running" || report?.id === n.id) execution.set(n.id, order)
-    else if (priority !== undefined) execution.set(n.id, priority)
-  }
-  if (next.nodes.length < current.nodes.length) retireArchivedPredecessors(current, next, orders, execution)
-  if (current.workerOrder) await retainHistoryTies(current, orders, async () => docs ?? await list(), retired)
-  return {
-    workerOrder: orders.size ? Object.fromEntries(orders) : undefined,
-    workerExecution: execution.size ? Object.fromEntries(execution) : undefined,
-  }
-}
-
-export function findOwnerInDocs(
-  docs: readonly MissionDocV3[],
-  sessionID: string,
-): SessionOwner | undefined {
-  const assignment = sessionOwners(docs, sessionID)(sessionID)
-  if (assignment === null) throw new MissionStoreError("conflict", "Ambiguous Mission assignment")
-  return assignment
-}
-
-// Converted Missions can share a conversation across successive launches.
-// Only a live claim excludes another coordinator, regardless of record order.
-function requireExclusiveCoordinator(docs: readonly MissionDocV3[], mission: MissionDocV3) {
-  if (mission.sessionID && docs.some(other => other.id !== mission.id && other.sessionID === mission.sessionID
-    && isLiveMissionStatus(other.status))) {
-    throw new MissionStoreError("conflict", "Mission coordinator already in use")
-  }
-}
-
-type BuildParentNode = (
-  child: MissionDocV3, existing: MissionNodeV3 | undefined, parent: MissionDocV3, updatedAt: number,
-) => MissionNodeV3
 
 export class MissionStoreV3 {
   readonly projectToken: string
@@ -669,7 +116,7 @@ export class MissionStoreV3 {
     return this.lock(async () => {
       const docs = await this.listUnlocked(true)
       const root = requireRevision(missionID, docs.find(doc => doc.id === missionID), expectedRevision)
-      const tree = [root, ...this.collectDescendants(missionID, docs)]
+      const tree = [root, ...collectDescendants(missionID, docs)]
       const owner = sessionOwners(docs)
       for (const doc of tree) {
         if (doc.sessionID && isLiveMissionStatus(doc.status) && owner(doc.sessionID)?.mission !== doc) {
@@ -786,52 +233,15 @@ export class MissionStoreV3 {
 
   private retainedKey(sessionID: string) { return `${missionProjectPrefix(this.projectToken)}_retained/${stableToken(sessionID)}` }
 
-  private async prepare(
+  private prepare(
     current: MissionDocV3, candidate: MissionDocV3, list: () => Promise<MissionDocV3[]>,
     retired: Map<MissionDocV3, MissionDocV3>, change: WorkerChange = {},
   ) {
-    // Native cleanup releases the project lock. Keep the parent editable,
-    // but never accept a new edge to a link reserved for deletion.
-    if (removingMissions.size) for (const link of candidate.nodes) {
-      if (link.kind !== "mission" || !removingMissions.has(missionDocKey(this.projectToken, link.childMissionID))) continue
-      for (const node of candidate.nodes) {
-        if (!node.blockedBy.includes(link.key)) continue
-        if (!current.nodes.some(old => old.id === node.id && old.blockedBy.includes(link.key))) {
-          throw new MissionStoreError("conflict", `Mission ${link.childMissionID} is being deleted`)
-        }
-        checkChildDependency(link, node)
-      }
-    }
-    const run = activeRun(candidate)
-    // For a stored pass without a marker, capture the policy before this edit.
-    let calendarPass: boolean | undefined
-    if (!candidate.autonomy && run?.status === "running" && !run.shell && run.trigger !== "schedule") {
-      calendarPass = activeRun(current)?.id === run.id
-        ? current.calendarPass ?? current.schedules.some(s => s.enabled)
-        : candidate.schedules.some(s => s.enabled)
-    }
-    const next = { ...candidate, calendarPass, nodes: recomputeNodeReadiness(candidate.nodes) }
-    if (candidate.nodes !== current.nodes && candidate.reports.some(r => r.nodeKey && r.late === undefined)) {
-      const edited = new Map(current.nodes.filter(n => n.status === "cancelled").map(n => [n.key, n]))
-      for (const n of candidate.nodes) {
-        if (edited.get(n.key)?.updatedAt === n.updatedAt) edited.delete(n.key)
-      }
-      if (edited.size) next.reports = candidate.reports.map(r => {
-        const node = r.nodeKey && edited.get(r.nodeKey)
-        return node ? withReportTiming(r, node) : r
-      })
-    }
-    const bindings = await workerBindings(this.projectToken, current, next, list, retired, (reservation, old) => {
-      // Independent edits carry a deferred binding forward. Only a committed
-      // effect may initiate a new deferral.
-      if (!change.replay && !deferredAssignment(current, old)) return false
-      const { id } = current
-      const key = missionDocKey(this.projectToken, id)
-      if (reservation.owner === key) return false
-      reservation.promotions.set(key, () => this.lock(() => this.promoteUnlocked(id)))
-      return true
-    }, change)
-    return this.normalizeAndValidate({ ...next, ...bindings })
+    return prepareMissionDoc(
+      this.projectToken, current, candidate, list, retired,
+      id => () => this.lock(() => this.promoteUnlocked(id)),
+      change,
+    )
   }
 
   /** Re-evaluate only still-eligible bindings. Public task state and its
@@ -870,35 +280,13 @@ export class MissionStoreV3 {
   }
 
   private commit(retired: Map<MissionDocV3, MissionDocV3>, changes: MissionWrite[], policy?: "confirm" | "retry") {
-    const writes: MissionWrite[] = []
-    for (const [before, after] of retired) {
-      writes.push({ before, after })
-      // The former owner may itself be moved or have its tree links edited.
-      const edit = changes.find(change => change.after.id === before.id)
-      if (!edit) continue
-      const workerOrder = { ...edit.after.workerOrder }
-      for (const [id, order] of Object.entries(after.workerOrder ?? {})) {
-        if (typeof order === "object" && order !== before.workerOrder?.[id] && typeof reportOrder(before, id) === "number") workerOrder[id] = order
-      }
-      edit.before = after
-      edit.after = { ...edit.after, workerOrder }
-    }
-    for (const { before, after } of changes) {
-      if (before && (before.parentID !== after.parentID || (!awaitingOpening(before) && awaitingOpening(after)) || (before.status !== after.status
-        && (after.status === "paused" || after.status === "stopped")))) invalidateWakePaths(this.projectToken, after.id)
-    }
-    const batch = [...writes, ...changes]
-    const commit = commitMissionWrites(this.storage, this.projectToken, batch, policy ?? (retired.size ? "confirm" : undefined))
-    // The opening gate may already have been lifted despite losing the
-    // write reply and both verification reads. Confirm only the entire
-    // proposed revision under the project lock, before publishing its wakes.
-    const [change] = batch
-    if (!policy || batch.length !== 1 || !change?.before || awaitingOpening(change.after)) return commit
-    const opening = awaitingOpening(change.before)
-    if (!opening || (policy === "confirm" && change.after.reportedRunID !== opening.runID)) return commit
-    return commit.catch(async error => {
-      const stored = await this.sampleExact(missionDocKey(this.projectToken, change.after.id)).catch(() => undefined)
-      if (!isDeepStrictEqual(stored, change.after)) throw error
+    return commitPreparedWrites({
+      storage: this.storage,
+      projectToken: this.projectToken,
+      retired,
+      changes,
+      sampleExact: key => this.sampleExact(key),
+      policy,
     })
   }
 
@@ -987,47 +375,6 @@ export class MissionStoreV3 {
     return this.updateLocked(missionID, expectedRevision, mutate, { reparent: { buildParentNode, resuming, validateOnly }, settleCalendar })
   }
 
-  private async applyParentLinkUpdates(params: {
-    current: MissionDocV3
-    next: MissionDocV3
-    parentChanged: boolean
-    reparent: { buildParentNode: BuildParentNode; resuming?: (id: string) => boolean; validateOnly: boolean } | undefined
-    oldParent: MissionDocV3 | undefined
-    ancestors: readonly MissionDocV3[]
-    updatedAt: number
-    updateParent: (parent: MissionDocV3, nodes: readonly MissionNodeV3[]) => Promise<void>
-  }): Promise<void> {
-    const { current, next, parentChanged, reparent, oldParent, ancestors, updatedAt, updateParent } = params
-    const linkChanged = next.title !== current.title || next.objective !== current.objective
-      || next.status !== current.status || next.sessionID !== current.sessionID
-    const { firstLaunch, result } = computeChildLinkOutcome(next, Boolean(reparent))
-    const calendarChanged = Boolean(reparent && next.parentID && firstLaunch
-      && (next.status !== current.status || !isDeepStrictEqual(current.schedules, next.schedules)))
-    if (!parentChanged && reparent && next.parentID && (linkChanged || calendarChanged)) {
-      const parent = await this.getUnlocked(next.parentID)
-      const nextNodes = parent && planSameParentLinkNodes({
-        current, next, parent, updatedAt, linkChanged, calendarChanged, result,
-        buildParentNode: reparent.buildParentNode,
-      })
-      if (parent && nextNodes) await updateParent(parent, nextNodes)
-    }
-    if (parentChanged && reparent) {
-      const previous = oldParent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
-      if (oldParent && previous) await updateParent(oldParent, unlinkChild(oldParent, next.id, updatedAt, result?.status))
-      const newParent = ancestors[0]
-      if (newParent) {
-        const nextNodes = planReparentNewParentNodes({
-          next, newParent, previous, updatedAt, firstLaunch, result,
-          buildParentNode: reparent.buildParentNode,
-        })
-        if (hasBlockedByCycle(nextNodes)) {
-          throw new MissionStoreError("cycle", `Task dependency graph contains a cycle in ${newParent.id}`)
-        }
-        await updateParent(newParent, nextNodes)
-      }
-    }
-  }
-
   private updateLocked(
     missionID: string,
     expectedRevision: number | undefined,
@@ -1085,7 +432,7 @@ export class MissionStoreV3 {
       const released = parentChanged || ((current.status === "paused" || current.status === "stopped")
         && (candidate.runs.length > current.runs.length || (reparent && candidate.status !== "paused" && candidate.status !== "stopped")))
       const snapshot = docsSnapshot ?? ownershipDocs ?? (released ? await this.listUnlocked(true) : undefined)
-      const branch = released && snapshot ? this.collectDescendants(candidate.id, snapshot) : []
+      const branch = released && snapshot ? collectDescendants(candidate.id, snapshot) : []
       if (parentChanged && docsSnapshot) {
         if (current.parentID !== null) {
           oldParent = docsSnapshot.find(doc => doc.id === current.parentID)
@@ -1125,13 +472,15 @@ export class MissionStoreV3 {
         }, list, retired)
         changes.push({ before: parent, after })
       }
-      await this.applyParentLinkUpdates({
-        current, next, parentChanged, reparent, oldParent, ancestors, updatedAt, updateParent,
+      await applyParentLinkUpdates({
+        current, next, parentChanged, reparent, oldParent, ancestors, updatedAt,
+        getParent: id => this.getUnlocked(id),
+        updateParent,
       })
       if (docsSnapshot && (rootID !== current.rootID || replacingCoordinator)) {
         changes.push(...collectDescendantRootChanges({
           current, docsSnapshot, branch, rootID, replacingCoordinator, updatedAt,
-          normalizeAndValidate: doc => this.normalizeAndValidate(doc),
+          normalizeAndValidate: doc => normalizeAndValidateDoc(this.projectToken, doc),
         }))
       }
       // Calendar edits validate the whole tree before touching native rules.
@@ -1153,7 +502,7 @@ export class MissionStoreV3 {
       // An interrupt can reserve the session while set is in flight. Keep
       // the child gate closed under the same lock, without losing delivery.
       if (interrupted && current.autonomy && current.pendingInstruction && !next.pendingInstruction && interrupted(current)) {
-        const held = this.normalizeAndValidate({
+        const held = normalizeAndValidateDoc(this.projectToken, {
           ...next, revision: next.revision + 1, updatedAt: Math.max(next.updatedAt, this.now()),
           pendingInstruction: current.pendingInstruction, acknowledgedOpeningID: current.pendingInstruction.messageID,
           autonomy: { ...current.autonomy, ...(next.autonomy?.openingSince !== undefined ? { openingSince: next.autonomy.openingSince } : {}) },
@@ -1171,30 +520,6 @@ export class MissionStoreV3 {
       const waiting = released ? releasedWork([next, ...branch]) : []
       return { doc: primary.after, changedDocs: changes.map(change => change.after), waiting }
     })
-  }
-
-  private collectDescendants(missionID: string, docs: readonly MissionDocV3[]): MissionDocV3[] {
-    const byParent = new Map<string, MissionDocV3[]>()
-    for (const doc of docs) {
-      if (doc.parentID !== null) {
-        const list = byParent.get(doc.parentID) ?? []
-        list.push(doc)
-        byParent.set(doc.parentID, list)
-      }
-    }
-    const result: MissionDocV3[] = []
-    const visited = new Set<string>([missionID])
-    const queue = [...(byParent.get(missionID) ?? [])]
-    while (queue.length > 0) {
-      const next = queue.shift()!
-      if (visited.has(next.id)) continue
-      visited.add(next.id)
-      result.push(next)
-      for (const child of byParent.get(next.id) ?? []) {
-        if (!visited.has(child.id)) queue.push(child)
-      }
-    }
-    return result
   }
 
   async remove(missionID: string): Promise<boolean> { return !!await this.take(missionID) }
@@ -1251,20 +576,7 @@ export class MissionStoreV3 {
 
   /** Reserve only unclaimed conversations. Native removal can re-enter the plugin, so release the store lock first. */
   async cleanupUnclaimedSessions(ids: Iterable<string>, remove: (id: string) => Promise<void>): Promise<void> {
-    const reserved = await this.lock(async () => {
-      const free = new Set(ids)
-      for (const doc of await this.listUnlocked(true)) {
-        if (doc.sessionID) free.delete(doc.sessionID)
-        for (const node of doc.nodes) if (node.sessionID) free.delete(node.sessionID)
-        for (const report of doc.reports) free.delete(report.sessionID)
-      }
-      for (const id of free) {
-        const key = `${this.projectToken}:${id}`
-        if (reservedSessions.has(key)) free.delete(id)
-        else reservedSessions.set(key, null)
-      }
-      return free
-    })
+    const reserved = await this.lock(async () => reserveUnclaimedSessions(this.projectToken, ids, await this.listUnlocked(true)))
     try {
       for (const id of reserved) await remove(id)
     } finally {
@@ -1280,50 +592,8 @@ export class MissionStoreV3 {
     task?: MissionNodeV3,
   ): Promise<T> {
     const promotions = new Map<string, () => Promise<void>>()
-    const { reserved, snapshot } = await this.lock(async () => {
-      const docs = await this.listUnlocked(true)
-      const byID = new Map(docs.map(doc => [doc.id, doc]))
-      const ownerFor = sessionOwners(docs)
-      const owned = new Map<string, string>()
-      const snapshot: MissionDocV3[] = []
-      for (const mission of tree) {
-        const current = requireRevision(mission.id, byID.get(mission.id))
-        if (current.sessionID !== mission.sessionID || passID(current) !== passID(mission)
-          || current.status !== mission.status) throw new MissionStoreError("conflict", "Mission pass changed")
-        snapshot.push(current)
-        if (!task && current.sessionID && ownerFor(current.sessionID)?.mission === current) owned.set(current.sessionID, current.id)
-        for (const node of current.nodes) {
-          if (node.kind !== "task" || !node.sessionID || node.sessionID === current.sessionID) continue
-          if (typeof current.workerOrder?.[node.id] === "object") continue
-          if (ownerFor(node.sessionID)?.node !== node) continue
-          if (task) {
-            if (node.id === task.id && node.sessionID === task.sessionID && node.status === task.status
-              && current.workerOrder?.[node.id] === mission.workerOrder?.[node.id]) owned.set(node.sessionID, current.id)
-            continue
-          }
-          const pending = current.pendingStopSessionIDs?.includes(node.sessionID)
-          if (pending ? node.status === "cancelled" : node.status === "running") owned.set(node.sessionID, current.id)
-        }
-      }
-      for (const doc of docs) {
-        for (const n of doc.nodes) {
-          if (!n.sessionID) continue
-          const owner = owned.get(n.sessionID)
-          if (!owner) continue
-          if (n.kind === "task" && !activeAssignment(doc, n)) continue
-          if (n.kind === "mission" && !openAssignment(n) && byID.get(n.childMissionID)?.sessionID === n.sessionID) continue
-          if (n.kind === "mission" ? n.childMissionID !== owner : owner !== doc.id) {
-            owned.delete(n.sessionID)
-          }
-        }
-      }
-      for (const [sid, owner] of owned) {
-        const key = `${this.projectToken}:${sid}`
-        if (reservedSessions.has(key)) owned.delete(sid)
-        else reservedSessions.set(key, { owner: missionDocKey(this.projectToken, owner), promotions })
-      }
-      return { reserved: owned, snapshot }
-    })
+    const { reserved, snapshot } = await this.lock(async () =>
+      reserveControlSessions(this.projectToken, tree, await this.listUnlocked(true), promotions, task))
     try { return await visit((doc, sid) => reserved.get(sid) === doc.id, snapshot) }
     finally {
       for (const sid of reserved.keys()) reservedSessions.delete(`${this.projectToken}:${sid}`)
@@ -1334,7 +604,7 @@ export class MissionStoreV3 {
 
   async descendantsOf(missionID: string, prefetched?: readonly MissionDocV3[]): Promise<MissionDocV3[]> {
     const docs = prefetched ?? (await this.list())
-    return this.collectDescendants(missionID, docs)
+    return collectDescendants(missionID, docs)
   }
 
   async treeOf(missionID: string): Promise<{ root: MissionDocV3; docs: MissionDocV3[]; rollup: MissionTreeRollup } | undefined> {
@@ -1343,42 +613,5 @@ export class MissionStoreV3 {
     if (!target) return undefined
     const docs = [target, ...(await this.descendantsOf(target.id, all))]
     return { root: target, docs, rollup: computeRollup(target.id, docs) }
-  }
-
-  private normalizeAndValidate(candidate: MissionDocV3): MissionDocV3 {
-    if (removingMissions.has(missionDocKey(this.projectToken, candidate.id))) {
-      throw new MissionStoreError("conflict", `Mission ${candidate.id} is being deleted`)
-    }
-    const reserved = (id: string, owner = candidate.id, historical = false) => {
-      const reservation = reservedSessions.get(`${this.projectToken}:${id}`)
-      return reservation === null || (!historical && reservation !== undefined && reservation.owner !== missionDocKey(this.projectToken, owner))
-    }
-    if (reservedSessions.size && ((candidate.sessionID && reserved(candidate.sessionID, candidate.id, isTerminalMissionStatus(candidate.status)))
-      || candidate.nodes.some(n => n.sessionID && reserved(n.sessionID,
-        n.kind === "mission" ? n.childMissionID : candidate.id, n.kind === "task" ? !activeAssignment(candidate, n) : !openAssignment(n))))) {
-      throw new MissionStoreError("conflict", "Mission session cleanup in progress")
-    }
-    const instruction = candidate.pendingInstruction
-    const run = activeRun(candidate)
-    const pendingInstruction = instruction && !candidate.pendingStopSessionIDs && run && !run.shell
-      && instruction.runID === run.id && instruction.sessionID === candidate.sessionID ? instruction : undefined
-    const cleaned = stripUndefined({
-      ...candidate,
-      pendingInstruction,
-      acknowledgedOpeningID: candidate.acknowledgedOpeningID === pendingInstruction?.messageID ? candidate.acknowledgedOpeningID : undefined,
-      gracefulPause: candidate.status === "paused" ? candidate.gracefulPause : undefined,
-      calendarSuspended: candidate.status === "paused" && !candidate.pendingStopSessionIDs ? candidate.calendarSuspended : undefined,
-      launches: candidate.launches ?? candidate.runs.filter(run => run.status !== "skipped").length,
-      uncountedPassTasks: run ? undefined : candidate.uncountedPassTasks,
-      runs: candidate.runs.slice(-MISSION_MAX_RUNS),
-      reports: candidate.reports.slice(-MISSION_MAX_REPORTS),
-    })
-    try {
-      const decoded = decodeMissionDoc(cleaned)
-      validateMissionDocInvariants(decoded)
-      return pruneDeferredTicks(decoded)
-    } catch (error) {
-      throw new MissionStoreError("invalid", error instanceof Error ? error.message : String(error))
-    }
   }
 }

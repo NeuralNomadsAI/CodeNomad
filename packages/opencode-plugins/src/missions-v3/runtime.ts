@@ -27,7 +27,7 @@ import {
   withMissionDeletion, withMissionLifecycleLock, withMissionTreeControl, type TreeReplay,
 } from "./runtime-locks"
 import { pauseAutonomousTree, pauseBudgetMission, pauseMissionTree } from "./runtime-pause"
-import { DEFAULT_RECONCILE_UNAVAILABLE_RETRIES, MissionReconciler } from "./runtime-reconcile"
+import { DEFAULT_RECONCILE_UNAVAILABLE_RETRIES, MissionReconciler, type ReconcileStartupOptions } from "./runtime-reconcile"
 import {
   deliverLaunch, isShellPass, launchBudgetSpent, nextPassPlan, runScheduleTick,
   type ScheduleTickCaller, type ScheduleTickContext, type ScheduleTickResult,
@@ -46,6 +46,7 @@ export {
   MISSION_SESSION_PERMISSIONS, MISSION_TICK_CODE, buildGoalObjective,
 } from "./runtime-helpers"
 export type { CreateMissionInput, ReportMissionInput, TaskManageInput, UpdateMissionInput } from "./runtime-crud"
+export type { ReconcileStartupOptions } from "./runtime-reconcile"
 export type { ScheduleTickResult } from "./runtime-schedule"
 
 export interface MissionChangedEvent {
@@ -62,12 +63,6 @@ export interface MissionRuntimeOptions {
   readonly now?: () => number
   readonly signal?: AbortSignal
   readonly reconcileRetryDelayMs?: number
-}
-
-export interface ReconcileStartupOptions {
-  readonly missionIDs?: readonly string[]
-  readonly retryDelayMs?: number
-  readonly maxUnavailableRetries?: number
 }
 
 const MISSING_PARENT_LINK = Symbol("missing-parent-link")
