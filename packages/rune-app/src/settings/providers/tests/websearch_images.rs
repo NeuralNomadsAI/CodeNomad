@@ -208,29 +208,50 @@ async fn pump(rt: &mut Runtime<Harness>, label: &str, until: impl Fn(&Harness) -
     panic!("condition '{label}' did not settle in time");
 }
 
-fn click(rt: &mut Runtime<Harness>, key: &str) {
-    let (x, y) = rt
-        .find(key)
-        .unwrap_or_else(|| panic!("missing element {key}"));
+async fn wait_websearch_idle(rt: &mut Runtime<Harness>, label: &str) {
+    pump(rt, label, |h| h.catalog.websearch.borrow().is_idle()).await;
+}
+
+fn click_at(rt: &mut Runtime<Harness>, x: f32, y: f32) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
     rt.frame(1.0);
 }
 
+fn click(rt: &mut Runtime<Harness>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("missing element {key}"));
+    click_at(rt, x, y);
+}
+
 fn click_disclosure(rt: &mut Runtime<Harness>, index: usize) {
-    let trigger = rt
+    let [x, y, w, h] = rt
         .elements()
         .into_iter()
         .filter(|e| e.key.as_deref() == Some("trigger"))
         .nth(index)
-        .unwrap_or_else(|| panic!("missing disclosure trigger index {index}"));
-    let x = trigger.rect[0] + trigger.rect[2] * 0.5;
-    let y = trigger.rect[1] + trigger.rect[3] * 0.5;
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
+        .unwrap_or_else(|| panic!("missing disclosure trigger index {index}"))
+        .rect;
+    click_at(rt, x + w * 0.5, y + h * 0.5);
+}
+
+fn open_and_step_down(rt: &mut Runtime<Harness>, trigger: &str, first: &str, second: &str) {
+    click(rt, trigger);
+    rt.update(|_, tx| {
+        assert_eq!(tx.focused(), Some(first));
+        assert!(!tx.focus_visible());
+    });
+    rt.key(rune::Key::Down.into());
     rt.frame(0.02);
-    rt.frame(1.0);
+    rt.update(|_, tx| {
+        assert_eq!(tx.focused(), Some(first));
+        assert!(tx.focus_visible());
+    });
+    rt.key(rune::Key::Down.into());
+    rt.frame(0.02);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some(second)));
 }
 
 fn find_text(node: &Value, needle: &str) -> bool {
@@ -469,12 +490,13 @@ fn websearch_connections_key_connect_disconnect_and_defaults_flow() {
         ));
         assert!(!find_text(&tree, "websearch-configured-openai"));
 
-        // Select Tavily via picker keyboard nav (ArrowDown + Escape test first), then paste API key.
-        click(&mut rt, "websearch-provider-picker");
-        rt.update(|_, tx| assert_eq!(tx.focused(), Some("websearch-provider-opt-exa")));
-        rt.key(rune::Key::Down.into());
-        rt.frame(0.02);
-        rt.update(|_, tx| assert_eq!(tx.focused(), Some("websearch-provider-opt-tavily")));
+        // Pointer-opened Select reveals focus_highlight on first ArrowDown, then advances on second.
+        open_and_step_down(
+            &mut rt,
+            "websearch-provider-picker",
+            "websearch-provider-opt-exa",
+            "websearch-provider-opt-tavily",
+        );
         rt.key(rune::Key::Escape.into());
         rt.frame(0.02);
         rt.update(|_, tx| assert_eq!(tx.focused(), Some("websearch-provider-picker")));
@@ -507,10 +529,7 @@ fn websearch_connections_key_connect_disconnect_and_defaults_flow() {
 
         // Disconnect Exa saved credential and verify x-codenomad-location header ownership context.
         click(&mut rt, "websearch-disconnect-key-id");
-        pump(&mut rt, "websearch-disconnect-done", |h| {
-            h.catalog.websearch.borrow().is_idle()
-        })
-        .await;
+        wait_websearch_idle(&mut rt, "websearch-disconnect-done").await;
         assert!(rt.find("websearch-disconnect-key-id").is_none());
         assert!(
             server
@@ -528,47 +547,34 @@ fn websearch_connections_key_connect_disconnect_and_defaults_flow() {
         // Change global default to Disabled and project override to Tavily.
         click(&mut rt, "websearch-scope-global");
         click(&mut rt, "websearch-scope-global-off");
-        pump(&mut rt, "websearch-global-off", |h| {
-            h.catalog.websearch.borrow().is_idle()
-        })
-        .await;
+        wait_websearch_idle(&mut rt, "websearch-global-off").await;
         click(&mut rt, "websearch-scope-project");
         click(&mut rt, "websearch-scope-project-provider-tavily");
-        pump(&mut rt, "websearch-project-tavily", |h| {
-            h.catalog.websearch.borrow().is_idle()
-        })
-        .await;
+        wait_websearch_idle(&mut rt, "websearch-project-tavily").await;
         assert!(find_text(&rt.accessibility_json(), "Disabled"));
         assert!(find_text(&rt.accessibility_json(), "Tavily"));
 
         // Re-selecting already-selected Global value (Disabled) sends no PUT.
-        let puts_before_noop = server
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(m, p, _)| m == "PUT" && p == "/api/workspaces/ws1/websearch-settings")
-            .count();
+        let count_puts = || {
+            server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, p, _)| m == "PUT" && p == "/api/workspaces/ws1/websearch-settings")
+                .count()
+        };
+        let puts_before_noop = count_puts();
         click(&mut rt, "websearch-scope-global");
         click(&mut rt, "websearch-scope-global-off");
         rt.frame(0.02);
-        let puts_after_noop = server
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(m, p, _)| m == "PUT" && p == "/api/workspaces/ws1/websearch-settings")
-            .count();
-        assert_eq!(puts_before_noop, puts_after_noop);
+        assert_eq!(puts_before_noop, count_puts());
 
         // Failed PUT keeps error alert visible after follow-up reload.
         state.lock().unwrap().4 = true;
         click(&mut rt, "websearch-scope-global");
         click(&mut rt, "websearch-scope-global-random");
-        pump(&mut rt, "websearch-put-error", |h| {
-            h.catalog.websearch.borrow().is_idle()
-        })
-        .await;
+        wait_websearch_idle(&mut rt, "websearch-put-error").await;
         assert!(find_text(
             &rt.accessibility_json(),
             "Unable to update or read web search settings. Refresh to retry."
@@ -1242,22 +1248,26 @@ fn passive_refresh_preserves_open_picker_focus_and_scope_paths() {
         assert!(find_text(&tree, "/home/opencode.jsonc"));
         assert!(find_text(&tree, "/repo/opencode.jsonc"));
 
-        // Open the Global scope picker and move keyboard focus to Off.
-        click(&mut rt, "websearch-scope-global");
-        rt.update(|_, tx| assert_eq!(tx.focused(), Some("websearch-scope-global-default")));
-        rt.key(rune::Key::Down.into());
-        rt.frame(0.02);
-        rt.update(|_, tx| assert_eq!(tx.focused(), Some("websearch-scope-global-off")));
+        // Open the Global scope picker and advance keyboard focus to Off.
+        open_and_step_down(
+            &mut rt,
+            "websearch-scope-global",
+            "websearch-scope-global-default",
+            "websearch-scope-global-off",
+        );
 
-        let reads_before = server
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(m, p, _)| {
-                m == "GET" && p.starts_with("/api/workspaces/ws1/websearch-settings")
-            })
-            .count();
+        let settings_reads = || {
+            server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, p, _)| {
+                    m == "GET" && p.starts_with("/api/workspaces/ws1/websearch-settings")
+                })
+                .count()
+        };
+        let reads_before = settings_reads();
 
         // Trigger a passive invalidation while the picker is open.
         rt.update(|s, _| {
@@ -1266,16 +1276,7 @@ fn passive_refresh_preserves_open_picker_focus_and_scope_paths() {
             }
         });
         pump(&mut rt, "passive-refresh-settled", |h| {
-            let reads_now = server
-                .log
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|(m, p, _)| {
-                    m == "GET" && p.starts_with("/api/workspaces/ws1/websearch-settings")
-                })
-                .count();
-            reads_now > reads_before && h.catalog.websearch.borrow().is_idle()
+            settings_reads() > reads_before && h.catalog.websearch.borrow().is_idle()
         })
         .await;
 
@@ -1608,10 +1609,7 @@ fn native_stream_drop_and_reconnect_revoke_write_authority_until_fresh_location_
         rt.update(|s, _| {
             s.target.as_mut().unwrap().invalidate_location();
         });
-        pump(&mut rt, "coalesced-reconnect-failed", |h| {
-            h.catalog.websearch.borrow().is_idle()
-        })
-        .await;
+        wait_websearch_idle(&mut rt, "coalesced-reconnect-failed").await;
         assert!(rt.find("websearch-api-key").is_none());
         assert!(rt.state.catalog.websearch_key.text.is_empty());
         click(&mut rt, "websearch-scope-project");
@@ -1630,10 +1628,7 @@ fn native_stream_drop_and_reconnect_revoke_write_authority_until_fresh_location_
 
         state.lock().unwrap().1 = false;
         click(&mut rt, "websearch-refresh");
-        pump(&mut rt, "coalesced-reconnect-confirmed-c", |h| {
-            h.catalog.websearch.borrow().is_idle()
-        })
-        .await;
+        wait_websearch_idle(&mut rt, "coalesced-reconnect-confirmed-c").await;
         click(&mut rt, "websearch-scope-project");
         click(&mut rt, "websearch-scope-project-off");
         pump(&mut rt, "write-on-c", |h| {

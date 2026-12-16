@@ -463,7 +463,7 @@ fn targets_status_context_document_fencing_and_refusals_follow_bridge_contract()
     assert_eq!(inspected["document"], "doc-1-xyz");
     assert_eq!(inspected["diagnostics"], json!([]));
     assert_eq!(inspected["target"]["id"], "main");
-    assert_eq!(inspected["target"]["title"], "CodeNomad Rune");
+    assert_eq!(inspected["target"]["title"], "CodeNomad");
     assert_eq!(inspected["target"]["url"], "rune://main");
     assert!(inspected["context"].get("sessionOpen").is_none());
     let snap = inspected["snapshot"].as_str().unwrap();
