@@ -106,11 +106,19 @@ pub struct ToastCard<'a> {
 /// Error toasts announce assertively (`role="alert"`); other variants announce politely
 /// (`role="status"`).
 pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    let content = col()
-        .full_width()
+    let t = tokens(layout::dark());
+    let accent = match card.variant {
+        Variant::Info => t.color("accent-primary"),
+        Variant::Success => t.color("status-success"),
+        Variant::Warning => t.color("status-warning"),
+        Variant::Error => t.color("status-error"),
+    };
+    let body = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .pad(Space::Sm)
         .separate(Space::Xs)
-        .fill(tokens(layout::dark()).color("surface-overlay"))
         .child(title(card.title))
         .child(if let Some(height) = card.bubble_height {
             col()
@@ -127,6 +135,16 @@ pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx
             text(card.body).wrap_anywhere()
         })
         .child(card.toolbar);
+    let accent_key = format!("{}-accent", card.key);
+    let mut content = row()
+        .full_width()
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .child(rune::el().key(accent_key).w(3.0).fill(accent).a11y_hidden())
+        .child(body);
+    for sh in t.shadows("scroll-elevation-shadow") {
+        content = content.shadow(sh.y, sh.blur, sh.color);
+    }
 
     let mut builder = if card.variant == Variant::Error {
         rune_kit::headless::Toast::alert(card.key)
@@ -264,6 +282,14 @@ mod tests {
 
         let error = find_a11y(&tree, "notification-error").expect("error toast");
         assert_eq!(error["role"], "alert");
+
+        let bar = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("notification-error-accent"))
+            .expect("toast accent bar");
+        assert!((bar.rect[2] - 3.0).abs() < 0.5);
+        assert!(bar.rect[3] >= 24.0, "accent bar collapsed: {:?}", bar.rect);
         assert_eq!(error["name"], "Write failed");
         assert_eq!(error["description"], "Disk full");
         assert!(has_state(error, "live-assertive"));

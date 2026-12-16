@@ -618,6 +618,14 @@ pub(super) fn derive_palette_colors(
     set("tab-inactive-text", format_opaque(text_muted));
     set("tab-border", format_opaque(border_base));
     set("new-tab-bg", format_opaque(surface_secondary));
+    set("tabFocus-offset", format_opaque(surface_secondary));
+    set("tabFocus-ring", format_rgba(accent_primary, 0.5));
+    if dark {
+        set(
+            "markdown-table-row-odd",
+            format_opaque(mix_oklab(text_primary, 0.045, surface_shade_strong)),
+        );
+    }
 
     Value::Object(out)
 }
@@ -664,5 +672,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn non_default_palettes_derive_tab_focus_and_dark_table_stripes() {
+        let ember = built_in().iter().find(|p| p.id == "ember").unwrap();
+        let derived = derive_palette_colors(
+            Some(ember.id),
+            true,
+            false,
+            &ember.colors(),
+            base_tokens(true),
+        );
+        let map = derived.as_object().unwrap();
+        assert_eq!(map["tabFocus-offset"], map["surface-secondary"]);
+        assert_ne!(map["tabFocus-offset"], "#ffffffff");
+        assert_ne!(map["tabFocus-ring"], "#3b82f680");
+        assert_ne!(map["markdown-table-row-odd"], "#0f1114ff");
+
+        let light = built_in().iter().find(|p| p.id == "light").unwrap();
+        let light_derived = derive_palette_colors(
+            Some(light.id),
+            false,
+            false,
+            &light.colors(),
+            base_tokens(false),
+        );
+        let light_map = light_derived.as_object().unwrap();
+        assert_eq!(light_map["tabFocus-offset"], light_map["surface-secondary"]);
+        assert_eq!(light_map["markdown-table-row-odd"], "#00000000");
     }
 }

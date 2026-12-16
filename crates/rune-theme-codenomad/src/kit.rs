@@ -404,9 +404,9 @@ fn fill_overlay_metrics(
         radius: radius.md,
         padding: pad_lg,
         title: Some(t.text(TextRole::Title)),
-        fill: None,
-        border_width: 0.0,
-        border_color: None,
+        fill: Some(c("surface-overlay")),
+        border_width: t.metric("actionMenu", "borderTopWidth").px(),
+        border_color: Some(c("border-base")),
         close_button_size: None,
     });
     metrics.image_zoom = Some(ImageZoomMetrics {
