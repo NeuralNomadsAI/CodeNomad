@@ -6,7 +6,9 @@ mod parse;
 mod tests;
 mod untracked;
 
-pub use diff::{DiffQuery, diff, mime};
+#[cfg(test)]
+pub use diff::DiffQuery;
+pub use diff::{diff, mime};
 pub use parse::changes;
 
 use super::{TWO_MIB, bad, config_guard, repo, run_prefix};
