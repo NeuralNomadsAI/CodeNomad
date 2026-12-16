@@ -15,10 +15,10 @@ pub(crate) use binding::fixture_open_preview;
 pub(crate) use binding::poll_notices;
 pub(crate) use binding::{
     Binding, PlacementHold, SessionDirectory, can_open_worktree_menu, can_place, close_preview,
-    connected, connected_placed, conversation_checkout, defer_panel_reads, detach_session,
+    connected, connected_placed, conversation_checkout, defer_panel_reads, detach_session_owner,
     diff_preferences, dismiss_panel_overlays, event, file_link_scope, files_checkout, has_preview,
     is_composing, mode, observe_file_write, online, overlay_open, panel_overlay_open, placeable,
-    placement, placement_hold, placement_unconfirmed, poll, project_opened, release_placement,
+    placement, placement_hold, placement_unconfirmed, poll, release_placement,
     restore_reading_if_closed, session_directory, set_diff_preferences, set_mode, show,
     worktrees_inventory,
 };

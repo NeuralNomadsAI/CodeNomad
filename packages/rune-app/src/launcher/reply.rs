@@ -732,17 +732,17 @@ fn finish_opened(
             }
         }
         Restored::Bound(..) if stopped_in_flight => {
-            crate::git::project_opened(s);
+            crate::files::project_opened(s);
             crate::workspace::restore_files_mode(s);
         }
         Restored::Bound(..) => {}
         Restored::Missing(id, is_deleted) => {
             retire_session(s, &id, is_deleted);
-            crate::git::project_opened(s);
+            crate::files::project_opened(s);
             crate::workspace::restore_files_mode(s);
         }
         Restored::Empty => {
-            crate::git::project_opened(s);
+            crate::files::project_opened(s);
             crate::workspace::restore_files_mode(s);
         }
     }

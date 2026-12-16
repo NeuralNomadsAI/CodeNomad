@@ -1164,7 +1164,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             .zip(shared.backend.as_ref())
             .is_some_and(|(conn, bound)| conn.client.same_connection(&bound.client))
     });
-    let keep_sidecar_watch = crate::preview::sidecar_preview_owner(s).is_some_and(|owner| {
+    let keep_sidecar_watch = s.preview.sidecar_owner().is_some_and(|owner| {
         shared
             .backend
             .as_ref()
@@ -1226,7 +1226,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let settings_open = s.settings.web.shown();
     let browsing = crate::shell::new_instance_launcher::is_open(s)
         || (crate::shell::launcher_replaces_project(s)
-            && !crate::preview::is_active_sidecar(s)
+            && !(s.preview.active_sidecar.is_some() && crate::workspace::allows_active_sidecar(s))
             && s.screen
                 .launcher()
                 .is_some_and(|l| l.saved_server.is_none()));
@@ -1343,9 +1343,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let sidecars_changed = !sidecar_preview_events.is_empty();
     drop(shared);
     sync_window_filter(s);
-    if let Some(owner) = expired_sidecar_owner {
-        crate::preview::close_sidecar_for_owner(s, &owner);
-    }
+    crate::shell::apply_sidecar_preview_events(
+        s,
+        expired_sidecar_owner,
+        sidecar_preview_events,
+        tx,
+    );
     #[cfg(mobile)]
     let previous_exit_unconfirmed = poll_android_unconfirmed_startup(s, locale);
     #[cfg(not(mobile))]
@@ -1354,31 +1357,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let hidden_sidecar_failure = s.settings.web.take_sidecar_hidden_failure();
     #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
     let hidden_sidecar_failure: Option<String> = None;
-    for (owner, event) in sidecar_preview_events {
-        match event {
-            codenomad_client::transport::WorkspaceEvent::SidecarUpdated(sidecar) => {
-                if owner.client.relayed() {
-                    crate::launcher::remote_sidecars::apply_change(
-                        s,
-                        &owner,
-                        &sidecar.id,
-                        Some(&sidecar),
-                        tx,
-                    );
-                } else {
-                    crate::preview::on_sidecar_updated(s, Some(&owner.client_id), &sidecar);
-                }
-            }
-            codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id } => {
-                if owner.client.relayed() {
-                    crate::launcher::remote_sidecars::apply_change(s, &owner, &id, None, tx);
-                } else {
-                    crate::preview::on_sidecar_removed(s, Some(&owner.client_id), &id);
-                }
-            }
-            _ => {}
-        }
-    }
     let diff_changed = crate::chat::ToolDiffPreferences::sync_default(s, split_diff);
     let startup_changed = startup_state::StartupState::poll_main(s);
     let startup_notice =

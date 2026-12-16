@@ -144,6 +144,53 @@ pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
     });
 }
 
+pub(crate) fn detach_session(s: &mut crate::State) {
+    let backend = s.screen.launcher().and_then(|launcher| {
+        let mut backend = launcher.connection.clone()?;
+        backend.workspace.clone_from(&launcher.project.as_ref()?.id);
+        backend.session.clear();
+        Some(backend)
+    });
+    let is_online = s.screen.launcher().is_some_and(|launcher| {
+        launcher
+            .project
+            .as_ref()
+            .is_some_and(|project| launcher.workspace_stream_online_for(&project.id))
+    });
+    if let Some(files) = &mut s.files {
+        files.detach_session();
+        files.online(is_online);
+    } else if let Some(backend) = &backend {
+        bind(s, backend);
+        if let Some(files) = &mut s.files {
+            files.online(is_online);
+        }
+    }
+    crate::git::detach_session_owner(s, backend.as_ref(), is_online);
+}
+
+pub(crate) fn project_opened(s: &mut crate::State) {
+    let Some(mut backend) = s.screen.launcher().and_then(|launcher| {
+        let mut backend = launcher.connection.clone()?;
+        backend.workspace.clone_from(&launcher.project.as_ref()?.id);
+        Some(backend)
+    }) else {
+        return;
+    };
+    let stream_online = s
+        .screen
+        .launcher()
+        .is_some_and(|launcher| launcher.workspace_stream_online_for(&backend.workspace));
+    backend.session.clear();
+    backend.session_directory = None;
+    bind(s, &backend);
+    crate::git::connected(s, &backend);
+    if let Some(files) = &mut s.files {
+        files.online(stream_online);
+    }
+    crate::git::online(s, stream_online);
+}
+
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
 pub(crate) fn attach_to_shell_fixture(s: &mut crate::State, mut ui: Ui) {
     let backend = ui.backend.clone();

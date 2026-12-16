@@ -462,7 +462,7 @@ pub(super) fn apply_connected_with_meta(
                         .is_none_or(|ids| ids.contains(p.id.as_str()))
                 });
             if active_live {
-                crate::git::project_opened(s);
+                crate::files::project_opened(s);
                 crate::workspace::restore_files_mode(s);
             }
             if job_pending {

@@ -85,7 +85,12 @@ pub(crate) fn overlay_open(s: &State) -> bool {
 }
 
 pub(crate) fn occludes_preview(s: &State) -> bool {
-    other_modal_open(s) || overlay_open(s) || s.composer.aside.open
+    other_modal_open(s)
+        || overlay_open(s)
+        || s.composer.aside.open
+        || (!crate::preview::is_active_sidecar(s)
+            && crate::preview::is_showing_for_active_session(s)
+            && crate::timeline::search::is_open(s))
 }
 
 pub(crate) fn any_editor_composing(s: &State) -> bool {

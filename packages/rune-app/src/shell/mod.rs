@@ -41,6 +41,60 @@ use crate::{Phase, Screen, State, launcher_view, strings::t, workspace};
 use rune::{Cx, El, Tx, col};
 use rune_theme_codenomad::layout::{self, Layout};
 
+pub(crate) fn restore_reading_position(s: &mut State, tx: &mut Tx) {
+    crate::chat::reading::restore_position(s, tx);
+}
+
+pub(crate) fn choose_session(s: &mut State, session_id: String, tx: &mut Tx) {
+    if s.screen.launcher().is_some_and(|l| !l.can_select_session()) {
+        return;
+    }
+    crate::launcher::choose(s, session_id, tx);
+}
+
+pub(crate) fn close_timeline_search(s: &mut State) {
+    crate::timeline::search::close(s);
+}
+
+pub(crate) fn apply_sidecar_preview_events(
+    s: &mut State,
+    expired_owner: Option<String>,
+    events: Vec<(
+        crate::backend::Backend,
+        codenomad_client::transport::WorkspaceEvent,
+    )>,
+    tx: &mut Tx,
+) {
+    if let Some(owner) = expired_owner {
+        crate::preview::close_sidecar_for_owner(s, &owner);
+    }
+    for (owner, event) in events {
+        match event {
+            codenomad_client::transport::WorkspaceEvent::SidecarUpdated(sidecar) => {
+                if owner.client.relayed() {
+                    crate::preview::apply_remote_sidecar_change(
+                        s,
+                        &owner,
+                        &sidecar.id,
+                        Some(&sidecar),
+                        tx,
+                    );
+                } else {
+                    crate::preview::on_sidecar_updated(s, Some(&owner.client_id), &sidecar);
+                }
+            }
+            codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id } => {
+                if owner.client.relayed() {
+                    crate::preview::apply_remote_sidecar_change(s, &owner, &id, None, tx);
+                } else {
+                    crate::preview::on_sidecar_removed(s, Some(&owner.client_id), &id);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
     shortcuts::modal_open(s) || shortcuts::authentication_required(s)
 }

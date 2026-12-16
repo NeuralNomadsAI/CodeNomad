@@ -378,3 +378,23 @@ impl SideCarPreview {
         }
     }
 }
+
+pub(crate) fn apply_remote_sidecar_change(
+    s: &mut crate::State,
+    backend: &Backend,
+    id: &str,
+    saved: Option<&SideCar>,
+    tx: &mut rune::Tx,
+) {
+    crate::launcher::remote_sidecars::apply_change(s, backend, id, saved);
+    if s.preview.active_sidecar.as_ref().is_some_and(|active| {
+        active.sidecar.id == id
+            && crate::launcher::remote_sidecars::same_remote_server(&active.backend, backend)
+    }) {
+        if let Some(saved) = saved {
+            super::saved_remote_sidecar(s, saved, tx);
+        } else {
+            super::close_sidecar_preview(s, tx);
+        }
+    }
+}

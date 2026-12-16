@@ -152,33 +152,7 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
         }
         LinkTarget::Sidecar(target) => {
             let (sidecar, backend) = *target;
-            let is_host = s.workspace.is_none()
-                || s.screen
-                    .launcher()
-                    .and_then(crate::launcher::saved_server::host)
-                    .is_some_and(|host| {
-                        host.base == backend.base && host.client.same_connection(&backend.client)
-                    });
-            let opened = if is_host {
-                if let Some(tab_key) = crate::workspace::open_tab_for_host_sidecar(s, &sidecar.id) {
-                    crate::launcher::remember_sidecar_recent(
-                        s,
-                        &sidecar.id,
-                        crate::launcher::recent::now_epoch_ms(),
-                    );
-                    crate::workspace::select(s, &tab_key, tx);
-                    true
-                } else {
-                    crate::workspace::open_sidecar_in_tab(s, sidecar, Some(backend), tx)
-                }
-            } else if let Some(tab_key) =
-                crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id)
-            {
-                crate::workspace::select(s, &tab_key, tx);
-                true
-            } else {
-                crate::workspace::open_remote_sidecar_in_tab(s, sidecar, backend, tx)
-            };
+            let opened = crate::launcher::device_tabs::open_sidecar_link(s, sidecar, backend, tx);
             done.complete(if opened { "opened" } else { "unavailable" });
         }
     }
