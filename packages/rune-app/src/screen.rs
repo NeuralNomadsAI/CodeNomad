@@ -1,19 +1,19 @@
-use crate::{State, launcher::Launcher};
+use crate::State;
 use rune::edit::TextEdit;
 use std::rc::Rc;
 
-pub enum Screen {
-    Launcher(Box<Launcher>),
-    Chat { launcher: Option<Box<Launcher>> },
+pub enum Screen<L> {
+    Launcher(Box<L>),
+    Chat { launcher: Option<Box<L>> },
 }
-impl Screen {
-    pub fn launcher(&self) -> Option<&Launcher> {
+impl<L> Screen<L> {
+    pub fn launcher(&self) -> Option<&L> {
         match self {
             Self::Launcher(l) => Some(l),
             Self::Chat { launcher } => launcher.as_deref(),
         }
     }
-    pub fn launcher_mut(&mut self) -> Option<&mut Launcher> {
+    pub fn launcher_mut(&mut self) -> Option<&mut L> {
         match self {
             Self::Launcher(l) => Some(l),
             Self::Chat { launcher } => launcher.as_deref_mut(),
@@ -23,18 +23,18 @@ impl Screen {
         matches!(self, Self::Launcher(_))
     }
     pub fn show_launcher(&mut self) {
-        let previous = std::mem::replace(self, Screen::Chat { launcher: None });
+        let previous = std::mem::replace(self, Self::Chat { launcher: None });
         *self = match previous {
-            Screen::Launcher(l) | Screen::Chat { launcher: Some(l) } => Screen::Launcher(l),
+            Self::Launcher(l) | Self::Chat { launcher: Some(l) } => Self::Launcher(l),
             other => other,
         };
     }
     pub fn show_chat(&mut self) {
-        let previous = std::mem::replace(self, Screen::Chat { launcher: None });
-        *self = Screen::Chat {
+        let previous = std::mem::replace(self, Self::Chat { launcher: None });
+        *self = Self::Chat {
             launcher: match previous {
-                Screen::Launcher(l) => Some(l),
-                Screen::Chat { launcher } => launcher,
+                Self::Launcher(l) => Some(l),
+                Self::Chat { launcher } => launcher,
             },
         };
     }

@@ -31,7 +31,7 @@ mod shell;
 use shell::render::view;
 mod strings;
 mod timeline;
-use screen::Screen;
+type Screen = screen::Screen<launcher::Launcher>;
 mod workspace;
 #[cfg(test)]
 use codenomad_client::bounded;
@@ -792,7 +792,7 @@ mod state_layout_tests {
             std::mem::size_of::<Option<crate::chat::reader::Reader>>(),
             std::mem::size_of::<rune::edit::TextEdit>(),
             std::mem::size_of::<rune::edit::TextEdit>(),
-            std::mem::size_of::<crate::screen::Screen>(),
+            std::mem::size_of::<crate::Screen>(),
             std::mem::size_of::<crate::files::document::store::Store>(),
             std::mem::size_of::<crate::platform::reads::Reads>(),
         );

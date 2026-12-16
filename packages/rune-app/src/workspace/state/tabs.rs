@@ -176,7 +176,7 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
                         .is_some_and(|files| !files.uses_connection(backend))
                 })
         {
-            crate::git::project_opened(s);
+            crate::files::project_opened(s);
         }
         if let Some(files) = &mut s.files {
             files.activate(true);

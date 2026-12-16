@@ -287,58 +287,21 @@ fn connect(s: &mut State, backend: &Backend, placement: Option<&str>) {
     s.git.owner = Some(owner);
 }
 
-pub(crate) fn detach_session(s: &mut State) {
-    let backend = s.screen.launcher().and_then(|launcher| {
-        let mut backend = launcher.connection.clone()?;
-        backend.workspace.clone_from(&launcher.project.as_ref()?.id);
-        backend.session.clear();
-        Some(backend)
-    });
-    let is_online = s.screen.launcher().is_some_and(|launcher| {
-        launcher
-            .project
-            .as_ref()
-            .is_some_and(|project| launcher.workspace_stream_online_for(&project.id))
-    });
-    if let Some(files) = &mut s.files {
-        files.detach_session();
-        files.online(is_online);
-    } else if let Some(backend) = &backend {
-        crate::files::bind(s, backend);
-        if let Some(files) = &mut s.files {
-            files.online(is_online);
-        }
-    }
+pub(crate) fn detach_session_owner(s: &mut State, backend: Option<&Backend>, is_online: bool) {
     if let Some(owner) = &mut s.git.owner {
         owner.detach_session();
         owner.online(is_online);
-    } else if let Some(backend) = &backend {
+    } else if let Some(backend) = backend {
         connected(s, backend);
         online(s, is_online);
         crate::workspace::restore_files_mode(s);
     }
 }
 
-pub(crate) fn project_opened(s: &mut State) {
-    let Some(mut backend) = s.screen.launcher().and_then(|launcher| {
-        let mut backend = launcher.connection.clone()?;
-        backend.workspace.clone_from(&launcher.project.as_ref()?.id);
-        Some(backend)
-    }) else {
-        return;
-    };
-    let stream_online = s
-        .screen
-        .launcher()
-        .is_some_and(|launcher| launcher.workspace_stream_online_for(&backend.workspace));
-    backend.session.clear();
-    backend.session_directory = None;
-    crate::files::bind(s, &backend);
-    connected(s, &backend);
-    if let Some(files) = &mut s.files {
-        files.online(stream_online);
-    }
-    online(s, stream_online);
+fn files_has_preview(s: &State) -> bool {
+    s.files
+        .as_ref()
+        .is_some_and(|ui| ui.reader.target().is_some())
 }
 
 pub(super) fn sync_files(s: &mut State) {
@@ -398,7 +361,7 @@ pub(crate) fn event(s: &mut State, event: &WorkspaceEvent) {
 
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let preference = diff_preferences(s);
-    let workspace_preview = crate::files::has_preview(s);
+    let workspace_preview = files_has_preview(s);
     let event_closed = std::mem::take(&mut s.git.preview_closed_by_event);
     let had_preview = has_preview(s) || event_closed;
     let can_open_menu = can_open_worktree_menu(s);
@@ -802,10 +765,10 @@ pub(crate) fn restore_reading_if_closed(s: &mut State, had_preview: bool, tx: &m
     if had_preview
         && !has_preview(s)
         && !s.screen.is_launcher()
-        && !crate::files::has_preview(s)
+        && !files_has_preview(s)
         && s.git.owner.as_ref().is_none_or(|owner| owner.active)
     {
-        crate::chat::reading::restore_position(s, tx);
+        crate::shell::restore_reading_position(s, tx);
     }
 }
 

@@ -784,7 +784,7 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
             l.workspace_stream_generation = 2;
         }
         rt.state.git.owner = None;
-        crate::git::project_opened(&mut rt.state);
+        crate::files::project_opened(&mut rt.state);
         assert_eq!(crate::git::fixture_online(&rt.state), Some(false));
         if let Some(l) = rt.state.screen.launcher_mut() {
             l.catalogue_watch = None;

@@ -194,7 +194,6 @@ pub(crate) fn apply_change(
     backend: &Backend,
     id: &str,
     saved: Option<&SideCar>,
-    tx: &mut rune::Tx,
 ) {
     if let Some(l) = s.screen.launcher_mut()
         && browsed_server(l).is_some_and(|b| same_remote_server(b, backend))
@@ -216,15 +215,6 @@ pub(crate) fn apply_change(
     }
     if let Some(ui) = &mut s.workspace {
         ui.update_remote_sidecar(backend, id, saved);
-    }
-    if s.preview.active_sidecar.as_ref().is_some_and(|active| {
-        active.sidecar.id == id && same_remote_server(&active.backend, backend)
-    }) {
-        if let Some(saved) = saved {
-            crate::preview::saved_remote_sidecar(s, saved, tx);
-        } else {
-            crate::preview::close_sidecar_preview(s, tx);
-        }
     }
 }
 
@@ -701,7 +691,7 @@ mod tests {
         assert_eq!(display_items(l).count(), 3);
         assert!(display_items(l).any(|sc| sc.id == "other" && !sc.status.is_running()));
         let backend = browsed_server(l).unwrap().clone();
-        apply_change(&mut s, &backend, "other", None, &mut tx);
+        apply_change(&mut s, &backend, "other", None);
         let l = s.screen.launcher_mut().unwrap();
         assert!(!display_items(l).any(|sc| sc.id == "other"));
         assert!(read(l, vec![], &mut tx));
@@ -934,7 +924,7 @@ mod tests {
             let (out, rx) = bounded(1);
             l.remote_sidecars.refresh.flight = Some(rx);
             s.screen = crate::Screen::Launcher(Box::new(l));
-            apply_change(&mut s, &backend, "docs", None, &mut rune::Tx::default());
+            apply_change(&mut s, &backend, "docs", None);
             let _ = out.try_send(Ok(Catalog {
                 items: vec![old],
                 complete: true,

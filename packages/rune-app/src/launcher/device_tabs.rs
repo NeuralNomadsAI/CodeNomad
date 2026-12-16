@@ -521,6 +521,37 @@ pub(crate) fn open(s: &mut State, target: Target, tx: &mut Tx) {
     }
 }
 
+pub(crate) fn open_sidecar_link(
+    s: &mut State,
+    sidecar: codenomad_client::sidecars::SideCar,
+    backend: Backend,
+    tx: &mut Tx,
+) -> bool {
+    let is_host = s.workspace.is_none()
+        || s.screen
+            .launcher()
+            .and_then(saved_server::host)
+            .is_some_and(|host| {
+                host.base == backend.base && host.client.same_connection(&backend.client)
+            });
+    if is_host {
+        if let Some(tab_key) = crate::workspace::open_tab_for_host_sidecar(s, &sidecar.id) {
+            super::remember_sidecar_recent(s, &sidecar.id, recent::now_epoch_ms());
+            crate::workspace::select(s, &tab_key, tx);
+            true
+        } else {
+            crate::workspace::open_sidecar_in_tab(s, sidecar, Some(backend), tx)
+        }
+    } else if let Some(tab_key) =
+        crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id)
+    {
+        crate::workspace::select(s, &tab_key, tx);
+        true
+    } else {
+        crate::workspace::open_remote_sidecar_in_tab(s, sidecar, backend, tx)
+    }
+}
+
 fn open_sidecar(s: &mut State, item: codenomad_client::sidecars::SideCar, tx: &mut Tx) {
     if item.status.is_running() {
         super::open_recent_sidecar(s, item, tx);

@@ -592,7 +592,7 @@ fn saved_sidecar_endpoint_rejects_late_content_before_registration_reply() {
     let mut saved = docs();
     saved.port = 4200;
     let mut tx = Tx::default();
-    crate::launcher::remote_sidecars::apply_change(&mut s, &backend, "docs", Some(&saved), &mut tx);
+    apply_remote_sidecar_change(&mut s, &backend, "docs", Some(&saved), &mut tx);
     platform::block_on(crate::files::test_http::wait(async {
         let (mut list, _) = listener.accept().await.unwrap();
         let mut buf = [0; 4096];
@@ -667,7 +667,7 @@ fn removed_remote_sidecar_closes_when_other_tab_finishes_opening() {
     ));
     workspace::new_tab(&mut s, &mut tx);
     s.screen.launcher_mut().unwrap().pending = true;
-    launcher::remote_sidecars::apply_change(&mut s, &backend, "docs", None, &mut tx);
+    apply_remote_sidecar_change(&mut s, &backend, "docs", None, &mut tx);
     workspace::close_unlisted_sidecar_tabs(&mut s, &mut tx);
     assert!(workspace::open_tab_for_remote_sidecar(&s, &backend, "docs").is_some());
     s.screen.launcher_mut().unwrap().pending = false;

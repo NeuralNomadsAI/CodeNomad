@@ -84,7 +84,7 @@ use codenomad_client::{
 };
 use owners::{BrowserPreviewOwners, PreviewOwner};
 use rune::{Tx, WindowHandle, edit::TextEdit};
-pub(crate) use state::{SessionPreview, SideCarPreview};
+pub(crate) use state::{SessionPreview, SideCarPreview, apply_remote_sidecar_change};
 use std::collections::{HashMap, HashSet};
 
 const MAIN_WINDOW_ID: &str = "main";
@@ -214,11 +214,12 @@ pub(crate) fn is_active_sidecar(s: &State) -> bool {
     s.preview.active_sidecar.is_some() && crate::workspace::allows_active_sidecar(s)
 }
 
-pub(crate) fn sidecar_preview_owner(s: &State) -> Option<&str> {
-    s.preview
-        .active_sidecar
-        .as_ref()
-        .map(|sc| sc.backend.client_id.as_str())
+impl Host {
+    pub(crate) fn sidecar_owner(&self) -> Option<&str> {
+        self.active_sidecar
+            .as_ref()
+            .map(|sc| sc.backend.client_id.as_str())
+    }
 }
 
 #[cfg(test)]
@@ -324,9 +325,6 @@ pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
 pub(crate) fn is_occluded(s: &State) -> bool {
     crate::shell::occludes_preview(s)
         || crate::composer::menu::more_open(s)
-        || (!is_active_sidecar(s)
-            && is_showing_for_active_session(s)
-            && crate::timeline::search::is_open(s))
         || s.shell.has_floating()
         || s.shell.header_menu_open
         || crate::shell::notifications::has_visible_bubbles(s)
@@ -600,7 +598,7 @@ pub(crate) fn open_sidecar_with_backend(
     backend: Backend,
     tx: &mut Tx,
 ) {
-    crate::timeline::search::close(s);
+    crate::shell::close_timeline_search(s);
     let preview = SideCarPreview::new(sidecar, backend);
     // Only the initial mount gets a layout report at unchanged dimensions.
     s.preview.viewport_bounds = None;

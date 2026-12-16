@@ -519,10 +519,7 @@ pub fn view(
                 let view_fn: Rc<dyn Fn(&mut State, &mut Tx)> = Rc::new(crate::screen::action_tx(
                     &scope,
                     move |s: &mut State, tx| {
-                        if s.screen.launcher().is_some_and(|l| !l.can_select_session()) {
-                            return;
-                        }
-                        crate::launcher::choose(s, target_session.clone(), tx);
+                        crate::shell::choose_session(s, target_session.clone(), tx);
                     },
                 ));
                 (t("interruption.viewConversation"), view_fn)
