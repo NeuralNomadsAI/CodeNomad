@@ -264,7 +264,32 @@ pub(super) async fn parse_and_acquire(
         _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
         _ = tokio::time::timeout_at(deadline, crate::extensions::lifecycle::prepare(app, &endpoint)) => {}
     }
-    if crate::fs_util::paths::canonicalize(&opened).ok().as_ref() != Some(&workspace.path) {
+    let opened_check = opened.clone();
+    let expected_workspace = workspace.path.clone();
+    let opened_ok = tokio::select! {
+        biased;
+        _ = principal.0.cancelled() => {
+            return if send_input {
+                Ok(IntakeOutcome::Early(crate::auth_types::unauthorized_before_dispatch()))
+            } else {
+                Err(crate::auth_types::unauthorized())
+            };
+        }
+        _ = app.native.wait_retired(&endpoint) => {
+            return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+        }
+        _ = app.wait_workspace_closed(&workspace) => return Err(not_found()),
+        res = tokio::time::timeout_at(
+            deadline,
+            tokio::task::spawn_blocking(move || {
+                crate::fs_util::paths::canonicalize(&opened_check).ok().as_ref() == Some(&expected_workspace)
+            }),
+        ) => {
+            res.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })?
+                .map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })?
+        }
+    };
+    if !opened_ok {
         return Err(foreign());
     }
     let mut translated_directories = BTreeMap::new();

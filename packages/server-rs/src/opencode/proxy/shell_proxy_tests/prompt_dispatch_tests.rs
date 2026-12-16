@@ -442,7 +442,7 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
 
     // 1. First prompt on ses_shell_owned (cold, memoryEnabled=false, autonomous): parses config.yaml once,
     //    runs PUT /environment, probes root once, runs one memory DELETE cleanup, skips the redundant
-    //    pre-permission_mode recheck, and runs 4 session reads (admission + pre-env + memory::sync + dispatch).
+    //    pre-env and pre-permission_mode rechecks, and runs 3 session reads (admission + memory::sync + dispatch).
     let (calls1, session_reads1, loc_reads1, mem_del1, rev_parses1, parses1) =
         send("prompt-1", "/api/session/ses_shell_owned/prompt", cfg_first.clone()).await;
     assert_eq!(calls1.len(), 2, "cold prompt must run PUT /environment then POST /prompt");
@@ -456,11 +456,11 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     assert_eq!(rev_parses1, 1, "cold exact_root_supported probes git rev-parse once");
     assert_eq!(loc_reads1, 1, "cold exact_root_supported queries /api/location once");
     assert_eq!(mem_del1, 1, "first disabled-memory prompt cleans codenomad.memory once");
-    assert_eq!(session_reads1, 4, "cold prompt runs admission + pre-env + memory cleanup + dispatch");
+    assert_eq!(session_reads1, 3, "cold prompt runs admission + memory cleanup + dispatch");
 
     // 2. Second unchanged prompt on the same session: 0 config YAML re-parses, 0 git rev-parse,
     //    0 /api/location, 0 memory DELETE (already clean), still applies PUT /environment per send
-    //    (SESSION_ENVIRONMENT.md), and keeps only 3 fenced session reads (admission + pre-env + dispatch).
+    //    (SESSION_ENVIRONMENT.md), and keeps only 2 fenced session reads (admission + dispatch).
     let (calls2, session_reads2, loc_reads2, mem_del2, rev_parses2, parses2) =
         send("prompt-2", "/api/session/ses_shell_owned/prompt", cfg_first.clone()).await;
     assert_eq!(calls2.len(), 2, "every send must still apply PUT /environment before POST /prompt");
@@ -470,10 +470,10 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     assert_eq!(rev_parses2, 0, "warm exact_root_supported must not spawn git rev-parse");
     assert_eq!(loc_reads2, 0, "warm exact_root_supported must not call /api/location");
     assert_eq!(mem_del2, 0, "already-clean session skips disabled-memory DELETE");
-    assert_eq!(session_reads2, 3, "warm autonomous prompt runs admission + pre-env + dispatch only");
+    assert_eq!(session_reads2, 2, "warm autonomous prompt runs admission + dispatch only");
 
     // 2b. Warm /shell on the same session (no memory::sync, autonomous): 0 YAML re-parses, 0 rev-parse,
-    //     0 /api/location, and 3 GET /api/session/{id} (admission + pre-env + dispatch).
+    //     0 /api/location, and 2 GET /api/session/{id} (admission + dispatch).
     h.clear_calls();
     h.native.session_reads.store(0, Relaxed);
     h.native.location_reads.store(0, Relaxed);
@@ -495,7 +495,7 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
         crate::opencode::session_environment::test_parse_count_for(cfg_first.as_bytes()) - shell_parses_before,
         0
     );
-    assert_eq!(h.native.session_reads.load(Relaxed), 3, "warm autonomous /shell keeps 3 fenced session reads");
+    assert_eq!(h.native.session_reads.load(Relaxed), 2, "warm autonomous /shell keeps 2 fenced session reads");
     assert_eq!(h.native.location_reads.load(Relaxed), 0);
 
     // 3. Modifying config.yaml (same length overwrite) immediately re-parses and applies new value.
@@ -511,7 +511,7 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     assert_eq!(parses3, 1);
     assert_eq!(rev_parses3, 0);
     assert_eq!(mem_del3, 0);
-    assert_eq!(session_reads3, 3);
+    assert_eq!(session_reads3, 2);
 
     // 4. Replacing the native endpoint immediately invalidates exact-root and memory-cleanup caches.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -531,12 +531,12 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     assert_eq!(rev_parses4, 1, "endpoint rotation must invalidate exact-root cache");
     assert_eq!(loc_reads4, 1, "endpoint rotation must re-verify /api/location");
     assert_eq!(mem_del4, 1, "endpoint rotation must re-clean codenomad.memory once");
-    assert_eq!(session_reads4, 4);
+    assert_eq!(session_reads4, 3);
 
     let (_, session_reads5, _, mem_del5, _, _) =
         send("prompt-5", "/api/session/ses_shell_owned/prompt", cfg_secon.clone()).await;
     assert_eq!(mem_del5, 0, "second prompt on rotated endpoint skips disabled-memory DELETE");
-    assert_eq!(session_reads5, 3);
+    assert_eq!(session_reads5, 2);
     server2.abort();
 }
 
@@ -560,17 +560,17 @@ async fn memory_disabled_short_circuit_retries_failed_cleanup_and_resumes_after_
     h.native.fail_memory_delete.store(true, Relaxed);
     let (reads, deletes) = send().await;
     assert_eq!(deletes, 1, "first send attempts DELETE");
-    assert_eq!(reads, 4);
+    assert_eq!(reads, 3);
 
     h.native.fail_memory_delete.store(false, Relaxed);
     let (reads, deletes) = send().await;
     assert_eq!(deletes, 1, "failed cleanup must be retried on next send");
-    assert_eq!(reads, 4);
+    assert_eq!(reads, 3);
 
     // 2. Once cleaned, subsequent sends skip both DELETE and its ownership GET.
     let (reads, deletes) = send().await;
     assert_eq!(deletes, 0);
-    assert_eq!(reads, 3);
+    assert_eq!(reads, 2);
 
     // 3. Re-enabling memoryEnabled in config.yaml invalidates the cleaned set, so disabling again cleans once.
     std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: true\n").unwrap();
@@ -579,11 +579,11 @@ async fn memory_disabled_short_circuit_retries_failed_cleanup_and_resumes_after_
     std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: false\n").unwrap();
     let (reads, deletes) = send().await;
     assert_eq!(deletes, 1, "transitioning true -> false must clean codenomad.memory again");
-    assert_eq!(reads, 4);
+    assert_eq!(reads, 3);
 
     let (reads, deletes) = send().await;
     assert_eq!(deletes, 0, "subsequent disabled send skips DELETE again");
-    assert_eq!(reads, 3);
+    assert_eq!(reads, 2);
 
     // 4. A direct proxied PUT to codenomad.memory invalidates that session's cleaned status.
     let instruction = "/api/experimental/session/ses_shell_owned/instructions/entries/codenomad.memory";
@@ -597,11 +597,11 @@ async fn memory_disabled_short_circuit_retries_failed_cleanup_and_resumes_after_
 
     let (reads, deletes) = send().await;
     assert_eq!(deletes, 1, "direct PUT to codenomad.memory must re-arm cleanup");
-    assert_eq!(reads, 4);
+    assert_eq!(reads, 3);
 
     let (reads, deletes) = send().await;
     assert_eq!(deletes, 0);
-    assert_eq!(reads, 3);
+    assert_eq!(reads, 2);
 }
 
 #[tokio::test]
@@ -674,7 +674,7 @@ async fn permission_mode_skips_pre_refresh_recheck_when_autonomous_and_refreshes
                     native.session_reads.fetch_add(1, Relaxed);
                     let perms = if oob_transition.load(Relaxed) {
                         let read_idx = oob_reads.fetch_add(1, Relaxed);
-                        if read_idx < 2 { json!([]) } else { oob_supervised_rules.lock().unwrap().clone() }
+                        if read_idx < 1 { json!([]) } else { oob_supervised_rules.lock().unwrap().clone() }
                     } else {
                         stored_permissions.lock().unwrap().clone()
                     };
@@ -708,10 +708,10 @@ async fn permission_mode_skips_pre_refresh_recheck_when_autonomous_and_refreshes
     assert_eq!(pm_res.json::<Value>().await.unwrap(), json!({"mode": "supervised"}));
     *oob_supervised_rules.lock().unwrap() = stored_permissions.lock().unwrap().clone();
 
-    // 2. While autonomous, warm prompt skips both memory cleanup and the redundant pre-permission_mode recheck.
+    // 2. While autonomous, warm prompt skips memory cleanup and the redundant pre-env/pre-permission_mode rechecks.
     *stored_permissions.lock().unwrap() = json!([]);
     let prompt_path = "/api/session/ses_shell_owned/prompt";
-    for (label, expected_reads) in [("cold-auto", 4usize), ("warm-auto", 3usize)] {
+    for (label, expected_reads) in [("cold-auto", 3usize), ("warm-auto", 2usize)] {
         h.native.session_reads.store(0, Relaxed);
         let req = h.post_req(prompt_path, None, Some("application/json"), Some(br#"{"text":"hi"}"#.to_vec()), None);
         let res = proxy::relay(State(h.app.clone()), req).await.unwrap();
@@ -719,7 +719,7 @@ async fn permission_mode_skips_pre_refresh_recheck_when_autonomous_and_refreshes
         assert_eq!(h.native.session_reads.load(Relaxed), expected_reads, "{label}");
     }
 
-    // 3. Simulate an out-of-band switch to supervised between pre-env and dispatch with a new config deny rule.
+    // 3. Simulate an out-of-band switch to supervised between admission and dispatch with a new config deny rule.
     *config_entries.lock().unwrap() = json!([{
         "type": "document",
         "info": {"permissions": [{"action": "shell", "resource": "rm *", "effect": "deny"}]}
@@ -745,8 +745,8 @@ async fn permission_mode_skips_pre_refresh_recheck_when_autonomous_and_refreshes
     );
     assert_eq!(
         oob_reads.load(Relaxed),
-        7,
-        "admission + pre-env + dispatch detect + refresh(read+replace-read+readback) + post-refresh recheck"
+        6,
+        "admission + dispatch detect + refresh(read+replace-read+readback) + post-refresh recheck"
     );
 
     pm_server.abort();
