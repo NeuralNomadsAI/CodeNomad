@@ -2,12 +2,12 @@ import { setImmediate } from "node:timers/promises"
 import { isDeepStrictEqual } from "node:util"
 import type { Goal } from "@opencode/schema/goal"
 import { beforeArming, matchesArming, queueID } from "./goal-observation"
-import { goalSnapshot, isRestartResumable, issuedGoal } from "./runtime-helpers"
+import { goalSnapshot, isRestartResumable, issuedGoal, type MissionNativeBridge } from "./runtime-helpers"
 import { childWakeCheck, commandActivation, confirmGoalActivation, markGoalControl, replayPendingReports, withGoalControl } from "./runtime-locks"
-import type { ScheduleTickContext } from "./runtime-schedule"
 import { activeRun, isCommandRun, type MissionDocV3, type MissionRunV3 } from "./schema"
+import type { MissionStoreV3 } from "./store"
 
-type Context = Pick<ScheduleTickContext, "store" | "native">
+type Context = { readonly store: MissionStoreV3; readonly native: MissionNativeBridge }
 type ChildWait = NonNullable<MissionDocV3["goal"]>["childWait"]
 const userPause = "Paused by the user"
 

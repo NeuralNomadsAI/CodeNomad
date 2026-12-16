@@ -22,7 +22,7 @@ import {
   type MissionControlAction, type MissionDocV3,
 } from "./schema"
 import { MissionAncestorConflict, MissionStoreError, type MissionStoreV3 } from "./store"
-import type { ReconcileStartupOptions } from "./runtime"
+export type ReconcileStartupOptions = { readonly missionIDs?: readonly string[]; readonly retryDelayMs?: number; readonly maxUnavailableRetries?: number }
 
 export const DEFAULT_RECONCILE_RETRY_DELAY_MS = 200
 export const DEFAULT_RECONCILE_UNAVAILABLE_RETRIES = 2
