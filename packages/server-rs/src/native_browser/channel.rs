@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{admitted, hold_id};
-use crate::{Error, Shared, app::error, auth_types::BrowserHoldCaller};
+use crate::{Error, Shared, auth_types::BrowserHoldCaller, error};
 use axum::http::StatusCode as Status;
 
 pub(super) const HEADER: &str = "x-codenomad-preview-channel";

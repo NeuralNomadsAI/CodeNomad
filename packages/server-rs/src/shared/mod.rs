@@ -676,5 +676,19 @@ async fn serve_local_with_drain_timeout(
     Ok(())
 }
 
+/// A whole stdout line, never interleaved with a native request.
+pub fn stdout_line(text: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{text}").and_then(|_| out.flush());
+}
+
+static PLUGIN_LEASE_SYNC: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Shared wake signal for the bundled plugin lease sync loop.
+pub fn plugin_lease_sync() -> &'static tokio::sync::Notify {
+    &PLUGIN_LEASE_SYNC
+}
+
 #[cfg(test)]
 mod tests;

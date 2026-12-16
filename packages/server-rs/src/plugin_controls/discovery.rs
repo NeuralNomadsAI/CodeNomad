@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::bench::checked_fixture_path as confined;
-use crate::{extensions::artifact, fs_util::node_path::Style};
+use crate::fs_util::{node_path::Style, nofollow};
 
 pub(super) const DISCOVERY_MAX_CHILDREN: usize = 256;
 
@@ -466,7 +466,7 @@ pub(super) fn read_managed_desktop_plugins(global_dir: &str, style: Style) -> Ve
             }
             feature
         };
-        let Some(source_bytes) = artifact::read_regular_nofollow(&Path::new(&directory).join(&name), 64 * 1024) else {
+        let Some(source_bytes) = nofollow::read_regular_nofollow(&Path::new(&directory).join(&name), 64 * 1024) else {
             continue;
         };
         let Ok(source_text) = std::str::from_utf8(&source_bytes) else { continue };
@@ -475,7 +475,7 @@ pub(super) fn read_managed_desktop_plugins(global_dir: &str, style: Style) -> Ve
         };
         let plugin_base = style.basename(&plugin);
         let Some(expected_hash) = plugin_base.strip_suffix(".mjs") else { continue };
-        let Some(bundle) = artifact::read_regular_nofollow(Path::new(&plugin), 32 * 1024 * 1024) else { continue };
+        let Some(bundle) = nofollow::read_regular_nofollow(Path::new(&plugin), 32 * 1024 * 1024) else { continue };
         let actual_hash = format!("{:x}", Sha256::digest(&bundle));
         if actual_hash != expected_hash {
             continue;

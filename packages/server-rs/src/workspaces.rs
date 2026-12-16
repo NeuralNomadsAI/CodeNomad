@@ -1,9 +1,6 @@
 //! Open workspaces: creation (validated by the daemon's location, cancellable by request
 //! ID), listing, release of a creation claim and removal.
-use std::{
-    collections::VecDeque,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use axum::{
     Extension, Json, Router,
@@ -47,25 +44,6 @@ struct Create {
 #[serde(rename_all = "camelCase")]
 struct Claim {
     request_id: String,
-}
-
-#[derive(Default)]
-pub struct EarlyCancellations(VecDeque<(String, Instant)>);
-impl EarlyCancellations {
-    fn cancel(&mut self, key: String, now: Instant) {
-        self.0.retain(|(id, _)| id != &key);
-        self.0.push_back((key, now + Duration::from_secs(30)));
-        if self.0.len() > 1024 {
-            self.0.pop_front();
-        }
-    }
-    fn admits(&mut self, key: &str, now: Instant) -> bool {
-        if self.0.iter().any(|(id, until)| id == key && *until > now) {
-            return false;
-        }
-        self.0.retain(|(id, _)| id != key);
-        true
-    }
 }
 
 async fn list(State(app): State<Shared>) -> Json<Vec<Workspace>> {
@@ -288,36 +266,6 @@ async fn cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn early_cancellation_keeps_exact_identity_until_its_deadline() {
-        let now = Instant::now();
-        let mut cancelled = EarlyCancellations::default();
-        cancelled.cancel("departing".into(), now);
-        assert!(!cancelled.admits("departing", now));
-        assert!(!cancelled.admits("departing", now + Duration::from_millis(29_999)));
-        assert!(cancelled.admits("other", now));
-        assert_eq!(cancelled.0.len(), 1);
-        assert!(cancelled.admits("departing", now + Duration::from_secs(30)));
-        assert!(cancelled.0.is_empty());
-    }
-
-    #[test]
-    fn repeated_cancellation_refreshes_ttl_and_eviction_order_with_a_fixed_bound() {
-        let now = Instant::now();
-        let mut cancelled = EarlyCancellations::default();
-        for i in 0..1024 {
-            cancelled.cancel(i.to_string(), now);
-        }
-        cancelled.cancel("0".into(), now + Duration::from_secs(5));
-        cancelled.cancel("new".into(), now + Duration::from_secs(5));
-        assert_eq!(cancelled.0.len(), 1024);
-        assert!(cancelled.admits("1", now + Duration::from_secs(5)));
-        assert!(!cancelled.admits("0", now + Duration::from_secs(30)));
-        assert!(!cancelled.admits("new", now + Duration::from_secs(30)));
-        assert!(cancelled.admits("0", now + Duration::from_secs(35)));
-        assert!(cancelled.admits("new", now + Duration::from_secs(35)));
-    }
 
     #[test]
     fn claim_parsing_uses_javascript_trim_and_zod_scalar_bound() {

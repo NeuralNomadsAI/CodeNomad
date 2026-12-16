@@ -82,7 +82,6 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 /// clearing `STATE.active` so no in-flight install or renewal can strand a lease on disk.
 static LEASE_IO: std::sync::RwLock<()> = std::sync::RwLock::new(());
 static CONNECTED: Notify = Notify::const_new();
-static SYNC_NOW: Notify = Notify::const_new();
 /// One provisioning attempt at a time, from a connection's acquirer or from the stream.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -177,12 +176,7 @@ pub fn refresh_agents(lease: String) {
         let mut agents = AGENTS.lock().unwrap();
         *agents = Some(lease);
     }
-    SYNC_NOW.notify_one();
-}
-
-/// Wakes the lease sync loop immediately (e.g. when agent memory is toggled).
-pub fn sync_now() {
-    SYNC_NOW.notify_one();
+    crate::shared::plugin_lease_sync().notify_one();
 }
 
 /// Builds the combined JSON lease for the unified `codenomad` plugin, merging
@@ -215,9 +209,11 @@ fn codenomad_lease(agents_json: &str, memory: bool, automation: bool) -> String 
 /// `lease-request.ts` content per feature for this backend.
 fn content(app: &App, feature: &str) -> String {
     match feature {
-        "codenomad" => {
-            codenomad_lease(&agents_lease(app), crate::memory::lease_requested(app), crate::config::native_parent())
-        }
+        "codenomad" => codenomad_lease(
+            &agents_lease(app),
+            crate::memory::lease_requested(app, crate::automation::published()),
+            crate::config::native_parent(),
+        ),
         _ => String::new(),
     }
 }
@@ -401,7 +397,7 @@ async fn connection_at(
                                 stale,
                                 since: tokio::time::Instant::now(),
                             });
-                            SYNC_NOW.notify_one();
+                            crate::shared::plugin_lease_sync().notify_one();
                             Ok((state.installations.len() - 1, true))
                         })
                         .await
@@ -697,7 +693,10 @@ pub fn start(
                 );
                 (!state.installations.is_empty(), checking)
             };
-            sync_schedule::run_sync_loop(sync_stop, &SYNC_NOW, schedule, |renew| sync(&sync_app, renew)).await;
+            sync_schedule::run_sync_loop(sync_stop, crate::shared::plugin_lease_sync(), schedule, |renew| {
+                sync(&sync_app, renew)
+            })
+            .await;
         });
         // A discovered daemon is first provisioned when its event stream connects.
         if let Some(endpoint) = app.native.endpoint() {

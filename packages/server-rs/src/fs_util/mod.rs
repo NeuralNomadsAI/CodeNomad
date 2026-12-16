@@ -3,6 +3,7 @@
 pub mod ignore;
 pub mod links;
 pub mod node_path;
+pub mod nofollow;
 pub mod paths;
 pub mod private_io;
 

@@ -48,7 +48,7 @@ use std::{env, fs, sync::Arc};
 use axum::{Router, extract::Request, middleware::from_fn, middleware::from_fn_with_state};
 use tokio_util::sync::CancellationToken;
 
-use app::{App, Error, Shared, Workspace, error, not_found, now, unavailable};
+use app::{App, Error, Shared, Workspace, error, error_silent, not_found, now, unavailable};
 use shared::{data_owner, panic_guard};
 
 #[tokio::main(flavor = "current_thread")]

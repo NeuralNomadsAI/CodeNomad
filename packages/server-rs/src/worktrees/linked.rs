@@ -46,7 +46,7 @@ pub(super) fn native_error() -> Error {
 }
 
 pub(super) fn silent_native_error() -> Error {
-    crate::app::error_silent(Status::BAD_GATEWAY, "Native worktree operation could not be verified")
+    crate::error_silent(Status::BAD_GATEWAY, "Native worktree operation could not be verified")
 }
 
 pub async fn native(

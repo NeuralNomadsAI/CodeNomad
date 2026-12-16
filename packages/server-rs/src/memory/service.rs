@@ -77,7 +77,7 @@ pub async fn set_enabled(
             _ => preference(),
         })?;
         invalidate(&app.events);
-        crate::extensions::lifecycle::sync_now();
+        crate::shared::plugin_lease_sync().notify_one();
         enabled(app)
     })();
     guard.release().await?;

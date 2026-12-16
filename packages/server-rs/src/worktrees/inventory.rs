@@ -63,7 +63,7 @@ impl CatalogueRead {
 pub(super) struct ScanContext {
     scope: PathBuf,
     native: Arc<dyn crate::opencode_wire::NativeConnection>,
-    workspaces: Option<Arc<crate::shared::panic_guard::Lock<crate::app::Inventory>>>,
+    workspace_valid: Option<Arc<dyn Fn(uuid::Uuid) -> bool + Send + Sync>>,
     cache: cache::EventCache,
     list_gate: Arc<tokio::sync::Mutex<()>>,
     refresh_flight: Option<cache::RefreshFlight>,
@@ -72,10 +72,13 @@ pub(super) struct ScanContext {
 
 impl ScanContext {
     pub(super) fn from_app(app: &App, workspace_id: uuid::Uuid) -> Self {
+        let workspaces = Arc::clone(&app.inner);
+        let workspace_valid: Arc<dyn Fn(uuid::Uuid) -> bool + Send + Sync> =
+            Arc::new(move |id: uuid::Uuid| workspaces.lock().unwrap().workspaces.iter().any(|item| item.id == id));
         Self {
             scope: app.scope.clone(),
             native: app.native_connection(),
-            workspaces: Some(Arc::clone(&app.inner)),
+            workspace_valid: Some(workspace_valid),
             cache: Arc::clone(&app.linked_events),
             list_gate: cache::native_list_gate(app, workspace_id),
             refresh_flight: None,
@@ -97,7 +100,7 @@ impl ScanContext {
     }
 
     fn workspace_valid(&self, id: uuid::Uuid) -> bool {
-        self.workspaces.as_ref().is_none_or(|store| store.lock().unwrap().workspaces.iter().any(|item| item.id == id))
+        self.workspace_valid.as_ref().is_none_or(|check| check(id))
     }
 }
 
@@ -468,7 +471,7 @@ pub(super) async fn settlement_catalogue(
     before: &Catalogue,
 ) -> Result<Catalogue, Error> {
     let mut ctx = ScanContext::from_app(app, w.id);
-    ctx.workspaces = None;
+    ctx.workspace_valid = None;
     let current = scan_at(ctx, w, CatalogueRead::Listed, Some(endpoint), SCAN_TIMEOUT).await?;
     if !app.native.current(endpoint)
         || current.project != before.project
