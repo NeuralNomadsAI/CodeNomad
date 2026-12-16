@@ -1,11 +1,35 @@
+use super::super::ZIP_LIMIT;
 use super::{
+    call::call,
+    catalog::CatalogueSource,
+    package::archive,
+    routes, routes_from,
+    store::{STORE, STORE_CACHE, STORE_LOCK, agents_lease, store},
     tests::{manifest, zip},
-    *,
 };
-use crate::{auth, files::watch::Watches, settings};
-use axum::{Json, Router, routing::get};
+use crate::{
+    App, Shared, Workspace,
+    auth::{self, Principal},
+    files::watch::Watches,
+    opencode, settings,
+};
+use axum::{
+    Extension, Json, Router,
+    extract::{Path, Request, State},
+    http::{Method, StatusCode as Status},
+    response::IntoResponse,
+    routing::get,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Client;
-use std::{fs, path::PathBuf};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, OpenOptions},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 

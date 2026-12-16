@@ -207,7 +207,6 @@
     "packages/server-rs/src/events/hub.rs": 1014,
     "packages/server-rs/src/extensions/lifecycle.rs": 838,
     "packages/server-rs/src/extensions/script_plugin_data.rs": 851,
-    "packages/server-rs/src/extensions/scripts.rs": 1534,
     "packages/server-rs/src/extensions/scripts_integration.rs": 1171,
     "packages/server-rs/src/files/mod.rs": 1355,
     "packages/server-rs/src/git/p95_tests.rs": 1768,
