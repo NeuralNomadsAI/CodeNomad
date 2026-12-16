@@ -455,6 +455,21 @@ fn choose_from_inner(
         s.composer.voice.cancel_dictation();
         s.composer.live_voice.dismiss();
         s.composer.device.cancel();
+        if !s.screen.is_launcher()
+            && !s
+                .reader
+                .as_ref()
+                .is_some_and(crate::chat::reader::Reader::defers_scroll)
+        {
+            let history_bounds = s.tool_diff_preferences.history_bounds.get();
+            let gap = s.history_detached
+                || s.reader
+                    .as_ref()
+                    .is_some_and(crate::chat::reader::Reader::has_gap);
+            s.transcript_display
+                .reading_mut()
+                .snapshot_for_unmount(history_bounds, gap);
+        }
         crate::chat::session_cache::remember(s);
         if let Some(reader) = &mut s.reader {
             reader.suspend_initial_for_selection();

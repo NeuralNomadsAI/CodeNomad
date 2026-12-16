@@ -675,7 +675,7 @@ fn merge_page_needed_and_indexed_merge_preserve_live_rows_without_duplicates() {
         "id": "m_user",
         "type": "user",
         "time": {"created": 1},
-        "content": [{"type": "text", "text": "hello"}]
+        "text": "hello"
     }))
     .unwrap();
     let other_row = history::decode_message(&json!({

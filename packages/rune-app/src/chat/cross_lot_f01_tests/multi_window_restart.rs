@@ -152,6 +152,7 @@ fn second_window_snapshot_and_draft_blobs_survive_stale_write_and_restore_on_res
 
     // Build initial state (rev A) with an older draft & attachment.
     let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
     s.show_chat();
     let mut ui = crate::workspace::Ui::new();
     ui.fixture_ready();

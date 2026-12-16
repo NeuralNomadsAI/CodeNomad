@@ -116,7 +116,11 @@ pub fn navigation_status(label: &'static str) -> El {
 
 pub fn user_scrolled(at: ScrollPosition) -> bool {
     let (hand, instant, _) = rune::scroll_watch_state();
-    hand && !instant && at.source != rune::ScrollSource::EdgeReturn
+    hand && !instant
+        && !matches!(
+            at.source,
+            rune::ScrollSource::EdgeReturn | rune::ScrollSource::Programmatic
+        )
 }
 
 pub fn rail_scrolled(at: ScrollPosition) -> bool {

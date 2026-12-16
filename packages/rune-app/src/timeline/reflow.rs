@@ -73,6 +73,7 @@ pub(super) fn defer_keep_passage(s: &mut State, tx: &mut rune::Tx) {
             .is_some_and(crate::chat::reader::Reader::defers_scroll)
         || s.transcript_display.reading().awaiting_wheel_replay()
         || s.transcript_display.reading().has_pending_user_jump()
+        || s.transcript_display.reading().has_paging_key_at(tx.clock())
         || owner(s).has_pending_jump()
     {
         return;

@@ -245,7 +245,6 @@ fn dictation_accepts_legitimate_identical_content_when_draft_is_untouched() {
 fn live_voice_rejects_conversation_aba_dismisses_ended_and_isolates_occurrences() {
     let _mic = mock_capture(true, None);
     let _pb = mock_playback(true);
-    let (_audio_guard, _mock_audio) = live_audio::test_mock::install_mock();
     let (mut s, b1) = bound_voice_state();
     let mut tx = Tx::default();
     s.composer.voice.mode = speech::Mode::Conversation;
@@ -287,21 +286,22 @@ fn live_voice_rejects_conversation_aba_dismisses_ended_and_isolates_occurrences(
     // 3. Stale live session occurrence cannot stop or dismiss the next live session, and
     // LivePhase::Ended is dismissed on scope/session change.
     let start_session = |s: &mut State| {
+        let (_audio_guard, mock_audio) = live_audio::test_mock::install_mock();
         let handle = live_audio::start_live_audio(24_000, 24_000, true, Arc::new(|| {})).unwrap();
         let (events_tx, events_rx) = bounded(8);
         let (out_tx, _out_rx) = bounded(8);
         let socket = LiveVoiceSocket::from_test_channels(events_rx, out_tx);
         live_voice::start_live_with_test_socket(s, LiveVoiceEngine::OpenAiRealtime, socket, handle);
-        events_tx
+        (events_tx, mock_audio)
     };
 
-    let _events1 = start_session(&mut s);
+    let (_events1, _audio1) = start_session(&mut s);
     let live_occ1 = s.composer.live_voice.occurrence().unwrap();
     assert!(live_voice::stop_live_for(&mut s, &live_occ1));
     assert!(live_voice::dismiss_for(&mut s, &live_occ1));
 
     // Legitimate restart with identical engine and session gets a fresh occurrence and runs.
-    let events2 = start_session(&mut s);
+    let (events2, _audio2) = start_session(&mut s);
     let live_occ2 = s.composer.live_voice.occurrence().unwrap();
     assert!(!Rc::ptr_eq(&live_occ1, &live_occ2));
     assert!(!live_voice::stop_live_for(&mut s, &live_occ1));

@@ -388,7 +388,7 @@ pub(crate) fn history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut
     if targets_history {
         crate::timeline::cancel_jump(s);
         let reading = s.transcript_display.reading_mut();
-        reading.discard_passage();
+        reading.clear_deferred_passage();
         reading.paging_key_clock = Some(clock);
         reading.clear_sync_undo_gesture();
         if reading.on_history_input_pending(clock, true, false) {
