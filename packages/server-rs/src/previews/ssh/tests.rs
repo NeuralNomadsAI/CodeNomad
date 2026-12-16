@@ -201,7 +201,7 @@ async fn ssh_preserves_verification_and_sni_for_the_declared_tls_host() {
         .with_no_client_auth()
         .with_single_cert(
             vec![cert.cert.der().clone()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into(),
+            rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()).into(),
         )
         .unwrap();
     let tls = tokio_rustls::TlsAcceptor::from(Arc::new(tls));

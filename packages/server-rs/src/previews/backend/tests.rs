@@ -44,9 +44,9 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let mut params = rcgen::CertificateParams::default();
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     let root = params.self_signed(&root_key).unwrap();
-    let (supplied, _) = accept(
-        rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap().signed_by(&key, &root, &root_key).unwrap(),
-    );
+    let issuer = rcgen::Issuer::new(params, root_key);
+    let (supplied, _) =
+        accept(rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap().signed_by(&key, &issuer).unwrap());
     let ca = reqwest::Certificate::from_pem(root.pem().as_bytes()).unwrap();
     let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer_address = peer.local_addr().unwrap();
