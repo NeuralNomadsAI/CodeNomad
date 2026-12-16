@@ -3308,6 +3308,8 @@
   "window.controls.close": "Fermer la fenêtre",
   "window.controls.maximize": "Agrandir ou restaurer la fenêtre",
   "window.controls.minimize": "Réduire la fenêtre",
+  "window.input.password": "Saisie de mot de passe",
+  "window.input.text": "Saisie de texte",
   "window.menu.ariaLabel": "Menu de l’application",
   "window.menu.edit": "Édition",
   "window.menu.file": "Fichier",

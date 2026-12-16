@@ -3308,6 +3308,8 @@
   "window.controls.close": "סגור חלון",
   "window.controls.maximize": "הגדל או שחזר חלון",
   "window.controls.minimize": "מזער חלון",
+  "window.input.password": "שדה סיסמה",
+  "window.input.text": "שדה טקסט",
   "window.menu.ariaLabel": "תפריט היישום",
   "window.menu.edit": "עריכה",
   "window.menu.file": "קובץ",

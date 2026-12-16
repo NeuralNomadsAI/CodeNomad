@@ -3306,6 +3306,8 @@
   "window.controls.close": "Fenster schließen",
   "window.controls.maximize": "Fenster maximieren oder wiederherstellen",
   "window.controls.minimize": "Fenster minimieren",
+  "window.input.password": "Passworteingabe",
+  "window.input.text": "Texteingabe",
   "window.menu.ariaLabel": "Anwendungsmenü",
   "window.menu.edit": "Bearbeiten",
   "window.menu.file": "Datei",

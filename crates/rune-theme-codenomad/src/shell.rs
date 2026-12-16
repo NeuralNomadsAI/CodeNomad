@@ -264,6 +264,8 @@ fn native_label(locale: &str, label: rune::labels::Label<'_>) -> Option<&'static
             Label::Minimize => "window.controls.minimize",
             Label::Maximize | Label::Restore => "window.controls.maximize",
             Label::Close => "window.controls.close",
+            Label::TextInput => "window.input.text",
+            Label::PasswordInput => "window.input.password",
             // macOS menu bar titles, AppKit's own Edit and Window included.
             Label::Menu("File") => "window.menu.file",
             Label::Menu("Edit") => "window.menu.edit",
@@ -316,6 +318,20 @@ fn caption_labels_match_solid_in_every_locale() {
                 crate::catalogue::message(locale, key),
                 "{locale} {key}"
             );
+        }
+        for (label, key) in [
+            (Label::TextInput, "window.input.text"),
+            (Label::PasswordInput, "window.input.password"),
+        ] {
+            let expected = crate::catalogue::message(locale, key).unwrap();
+            assert_eq!(
+                native_label(locale, label),
+                Some(expected),
+                "{locale} {key}"
+            );
+            if *locale != "en" {
+                assert_ne!(Some(expected), crate::catalogue::message("en", key));
+            }
         }
     }
 }

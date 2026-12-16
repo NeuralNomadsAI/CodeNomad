@@ -3306,6 +3306,8 @@
   "window.controls.close": "Close window",
   "window.controls.maximize": "Maximize or restore window",
   "window.controls.minimize": "Minimize window",
+  "window.input.password": "Password input",
+  "window.input.text": "Text input",
   "window.menu.ariaLabel": "Application menu",
   "window.menu.edit": "Edit",
   "window.menu.file": "File",
