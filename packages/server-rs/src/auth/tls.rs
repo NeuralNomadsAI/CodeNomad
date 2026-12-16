@@ -3,7 +3,9 @@
 use axum::Router;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
+use rcgen::{
+    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose,
+};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, fs, io, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -128,13 +130,13 @@ fn material(s: &Settings) -> Result<(String, String), Failure> {
     let mut certificate = fs::read_to_string(&leaf_path).unwrap_or_default();
     if rotate || !fresh(&certificate, 3, &names) || !key_path.is_file() {
         let key = rsa()?;
-        let issuer = CertificateParams::from_ca_cert_pem(&ca)?.self_signed(&ca_key)?;
+        let issuer = Issuer::from_ca_cert_pem(&ca, ca_key)?;
         let cn = if host == "127.0.0.1" || s.bind.ip.is_unspecified() { "localhost" } else { host };
         let mut p = params(names, cn, 30)?;
         p.is_ca = IsCa::ExplicitNoCa;
         p.key_usages = vec![KeyUsagePurpose::DigitalSignature, KeyUsagePurpose::KeyEncipherment];
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        certificate = p.signed_by(&key, &issuer, &ca_key)?.pem();
+        certificate = p.signed_by(&key, &issuer)?.pem();
         write_private(&key_path, pkcs1_pem(&key)?.as_bytes())?;
         write_private(&leaf_path, certificate.as_bytes())?;
     }

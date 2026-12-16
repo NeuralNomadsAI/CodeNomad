@@ -806,7 +806,7 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
         id: "tun_mock".into(),
         hostname: "mock.opentunnel.test".into(),
         token: "tok_mock".into(),
-        private_key: cert.key_pair.serialize_pem(),
+        private_key: cert.signing_key.serialize_pem(),
         certificate: cert.cert.pem(),
         chain: String::new(),
         certificate_expiry: "2099-01-01T00:00:00Z".into(),
