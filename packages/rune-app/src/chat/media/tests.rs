@@ -399,6 +399,7 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
                 child: None,
                 media: PictureSource::Inline(key.into()),
                 mime: "image/png".into(),
+                max_edge: None,
                 visible,
                 clip_gate: None,
                 request: None,
@@ -437,6 +438,7 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
             child: None,
             media: PictureSource::Inline("gif".into()),
             mime: "image/gif".into(),
+            max_edge: None,
             visible: false,
             clip_gate: None,
             request: None,
@@ -462,6 +464,7 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
             child: None,
             media: PictureSource::Http("https://example.test/slow.png".into()),
             mime: "image/png".into(),
+            max_edge: None,
             visible: true,
             clip_gate: None,
             request: Some((cancel_tx, res_rx)),
@@ -503,6 +506,7 @@ fn evicted_tool_picture_keeps_placeholder_height_while_redecoding() {
             child: None,
             media: source,
             mime: "image/png".into(),
+            max_edge: None,
             visible: true,
             clip_gate: None,
             request: None,
@@ -568,7 +572,7 @@ fn encoded_frame_count_detects_gif_apng_and_webp_frames() {
     assert!(!animated_within_budget(&huge_gif, huge_frames));
     assert!(animated_within_budget(&gif, 3));
 
-    // Narrow 8192x1 1400-frame GIF needs ~2x mipmap storage (~91.7 MiB > 64 MiB) and is rejected.
+    // Narrow 8192x1 1400-frame GIF needs ~2x mipmap storage (~91.7 MiB > DECODED_BUDGET) and is rejected.
     let mut narrow_gif = Vec::new();
     narrow_gif.extend_from_slice(b"GIF89a");
     narrow_gif.extend_from_slice(&8192u16.to_le_bytes());
@@ -634,6 +638,7 @@ fn shared_decoded_image_deduplicates_accounting_and_eviction() {
         child: None,
         media: PictureSource::Unavailable,
         mime: String::new(),
+        max_edge: None,
         visible,
         clip_gate: None,
         request: None,
@@ -757,4 +762,141 @@ fn non_image_tool_files_render_filename_and_mime_without_image_error() {
         rt.state.0.transcript_display.pictures.images.is_empty(),
         "non-image tool files must not register image decode slots"
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn scaled_chip_decodes_thumbnail_and_upgrades_to_full_res_only_during_preview() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let png = rune::encode_png_rgba8(128, 64, &vec![255u8; 128 * 64 * 4]).unwrap();
+    let source = PictureSource::Inline(STANDARD.encode(&png).into());
+    let mut pictures = Pictures::default();
+    let chip_lease = Rc::new(());
+    let full_lease = Rc::new(());
+    pictures.visibility_with_scale(
+        "chip",
+        &source,
+        "image/png",
+        None,
+        &chip_lease,
+        true,
+        Some(THUMBNAIL_MAX_EDGE),
+    );
+    pictures.visibility("full", &source, "image/png", None, &full_lease, true);
+
+    let reads = crate::platform::reads::Reads::default();
+    let wake: rune::Waker = Arc::new(|| {});
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while !(pictures.images["chip"].settled && pictures.images["full"].settled) {
+        assert!(std::time::Instant::now() < deadline);
+        pictures.poll(&reads, &wake);
+        std::thread::yield_now();
+    }
+
+    assert!(picture_limits().gpu_only());
+    assert!(
+        pictures
+            .cache
+            .as_ref()
+            .is_some_and(|cache| cache.default_limits().gpu_only())
+    );
+    let chip_id = pictures.images["chip"].image.as_ref().unwrap().id();
+    let full_id = pictures.images["full"].image.as_ref().unwrap().id();
+    assert_eq!(
+        attachment::decoded_size(pictures.images["chip"].image.as_ref().unwrap()),
+        Some([64, 32])
+    );
+    assert_eq!(
+        attachment::decoded_size(pictures.images["full"].image.as_ref().unwrap()),
+        Some([128, 64])
+    );
+    assert_ne!(chip_id, full_id);
+    assert!(pictures.full_res.is_none());
+
+    assert!(pictures.enlarge("chip", "chip-enlarge", "photo.png"));
+    assert_eq!(
+        pictures
+            .preview
+            .as_ref()
+            .and_then(|(_, _, image)| attachment::decoded_size(image)),
+        Some([64, 32])
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while !pictures.full_res.as_ref().is_some_and(|slot| slot.settled) {
+        assert!(std::time::Instant::now() < deadline);
+        pictures.poll(&reads, &wake);
+        std::thread::yield_now();
+    }
+    let preview_img = &pictures.preview.as_ref().unwrap().2;
+    assert_eq!(attachment::decoded_size(preview_img), Some([128, 64]));
+    assert_ne!(preview_img.id(), chip_id);
+    assert_eq!(
+        attachment::decoded_size(pictures.images["chip"].image.as_ref().unwrap()),
+        Some([64, 32])
+    );
+
+    pictures.close_preview();
+    assert!(pictures.preview.is_none());
+    assert!(pictures.full_res.is_none());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC").unwrap();
+    let mut s = crate::init();
+    let wake: rune::Waker = Arc::new(|| {});
+    let cache = picture_cache(&wake);
+    let image = cache.load_with_limits(png.as_slice(), picture_limits());
+    image.wait().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !image.is_ready() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let lease = Rc::new(());
+    s.transcript_display.pictures.cache = Some(cache);
+    s.transcript_display.pictures.images.insert(
+        "pic".into(),
+        Entry {
+            lease: Rc::downgrade(&lease),
+            child: None,
+            media: PictureSource::Inline("inline".into()),
+            mime: "image/png".into(),
+            max_edge: None,
+            visible: true,
+            clip_gate: None,
+            request: None,
+            image: Some(image.clone()),
+            frames: 1,
+            last_size: None,
+            settled: true,
+            last_seen: 1,
+        },
+    );
+    s.transcript_display.pictures.preview = Some(("pic-enlarge".into(), "pic.png".into(), image));
+    let before_bytes = s.transcript_display.pictures.retained_bytes();
+    assert!(before_bytes > 0);
+
+    let parked = crate::workspace::Cache::park_for_test(&mut s);
+    parked.apply(&mut s);
+    assert!(s.transcript_display.pictures.images["pic"].image.is_some());
+    assert!(s.transcript_display.pictures.preview.is_some());
+    assert_eq!(s.transcript_display.pictures.retained_bytes(), before_bytes);
+
+    let stashed = crate::workspace::Cache::take(&mut s);
+    stashed.apply(&mut s);
+    let entry = &s.transcript_display.pictures.images["pic"];
+    assert!(entry.image.is_none());
+    assert!(!entry.settled);
+    assert!(!entry.visible);
+    assert_eq!(entry.last_size, Some([8, 4]));
+    assert!(s.transcript_display.pictures.cache.is_none());
+    assert!(s.transcript_display.pictures.preview.is_none());
+    assert!(s.transcript_display.pictures.hover.is_none());
+    assert!(s.transcript_display.pictures.full_res.is_none());
+    assert!(s.transcript_display.pictures.retained_bytes() < before_bytes);
 }
