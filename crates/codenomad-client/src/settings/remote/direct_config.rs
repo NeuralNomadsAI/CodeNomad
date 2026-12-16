@@ -4,8 +4,7 @@ use serde_json::{Value, json};
 use super::{Error, ListeningMode, Result, check_response, read_error_message};
 
 pub const DEFAULT_DIRECT_HTTPS_PORT: u16 = 9898;
-pub const MIN_DIRECT_HTTPS_PORT: u16 = 1024;
-pub const MAX_DIRECT_HTTPS_PORT: u16 = 65535;
+const MIN_DIRECT_HTTPS_PORT: u16 = 1024;
 
 pub fn parse_direct_https_port(raw: &str) -> std::result::Result<Option<u16>, ()> {
     let trimmed = raw.trim();
@@ -16,20 +15,15 @@ pub fn parse_direct_https_port(raw: &str) -> std::result::Result<Option<u16>, ()
         return Err(());
     }
     let port = trimmed.parse::<u16>().map_err(|_| ())?;
-    if (MIN_DIRECT_HTTPS_PORT..=MAX_DIRECT_HTTPS_PORT).contains(&port) {
-        Ok(Some(port))
+    if port >= MIN_DIRECT_HTTPS_PORT {
+        Ok((port != DEFAULT_DIRECT_HTTPS_PORT).then_some(port))
     } else {
         Err(())
     }
 }
 
 pub(super) fn valid_direct_https_port(value: &Value) -> Option<u16> {
-    value
-        .as_u64()
-        .filter(|p| {
-            (u64::from(MIN_DIRECT_HTTPS_PORT)..=u64::from(MAX_DIRECT_HTTPS_PORT)).contains(p)
-        })
-        .map(|p| p as u16)
+    parse_port_u16(value).filter(|p| *p >= MIN_DIRECT_HTTPS_PORT)
 }
 
 pub(super) fn parse_port_u16(value: &Value) -> Option<u16> {

@@ -10,9 +10,6 @@ use std::time::Duration;
 pub(super) mod approval;
 mod device_actions;
 mod direct;
-mod direct_port;
-#[cfg(test)]
-mod direct_port_tests;
 mod pairing_view;
 mod qr;
 mod server_target;

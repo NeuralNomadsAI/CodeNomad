@@ -1,10 +1,10 @@
+mod port;
 use super::*;
 use rune::{El, Env, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
 use serde_json::{Value, json};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::{cell::RefCell, rc::Rc};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -207,11 +207,11 @@ async fn pump(rt: &mut Runtime<Harness>, label: &str, until: impl Fn(&Harness) -
         }
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
+    let remote = &rt.state.remote;
     panic!(
         "condition '{label}' did not settle in time; error={:?}, snapshot={:?}",
-        rt.state.remote.error,
-        rt.state
-            .remote
+        remote.error,
+        remote
             .snapshot
             .as_ref()
             .map(|(s, _)| (s.enabled, s.previews, s.state))
@@ -952,7 +952,7 @@ fn audit_prefs_listening_change_can_be_undone_before_restart() {
             click(&mut rt, "remote-listening-mode-switch");
             click(&mut rt, "remote-listening-confirm-apply");
             pump(&mut rt, "saved", |s| {
-                s.remote.direct.mode_idle() && s.remote.direct.meta_loaded()
+                s.remote.direct.change_idle() && s.remote.direct.meta_loaded()
             })
             .await;
         }
@@ -1625,7 +1625,7 @@ fn direct_access_client_errors_localize_while_server_errors_surface_verbatim() {
         click(&mut rt, "remote-listening-mode-switch");
         click(&mut rt, "remote-listening-confirm-apply");
         pump(&mut rt, "listening-mode-rejected", |h| {
-            h.remote.direct.mode_idle()
+            h.remote.direct.change_idle()
         })
         .await;
         let tree = rt.accessibility_json();

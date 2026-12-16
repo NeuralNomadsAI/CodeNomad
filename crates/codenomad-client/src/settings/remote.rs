@@ -5,8 +5,7 @@ use crate::{
     settings::info::listener_origin,
 };
 pub use direct_config::{
-    DEFAULT_DIRECT_HTTPS_PORT, MAX_DIRECT_HTTPS_PORT, MIN_DIRECT_HTTPS_PORT,
-    parse_direct_https_port, set_https_port, set_listening_mode,
+    DEFAULT_DIRECT_HTTPS_PORT, parse_direct_https_port, set_https_port, set_listening_mode,
 };
 #[cfg(test)]
 use direct_config::{matches_https_port, matches_listening_mode};
@@ -185,7 +184,7 @@ pub struct DirectAccessMeta {
     pub remote_port: Option<u16>,
     pub remote_port_locked: bool,
     pub remote_port_fallback_from: Option<u16>,
-    pub saved_https_port: Option<Option<u16>>,
+    pub saved_https_port: Option<u16>,
     pub local_request: bool,
     pub host: Option<String>,
     pub local_url: Option<String>,
@@ -220,8 +219,10 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
         .map(ListeningMode::from_str)
         .unwrap_or(ListeningMode::Local);
     let listening_locked = value["listeningLocked"].as_bool().unwrap_or(false);
-    let remote_port = parse_port_u16(&value["remotePort"]);
-    let remote_port_locked = value["remotePortLocked"].as_bool().unwrap_or(false);
+    // Only desktop hosts advertising the policy apply the saved port on restart.
+    let port_policy = value["remotePortLocked"].as_bool();
+    let remote_port = port_policy.and_then(|_| parse_port_u16(&value["remotePort"]));
+    let remote_port_locked = port_policy.unwrap_or(false);
     let remote_port_fallback_from = parse_port_u16(&value["remotePortFallbackFrom"]);
     let local_request = value["localRequest"].as_bool().unwrap_or(true);
     let host = clean_text(value["host"].as_str(), 256);
@@ -296,7 +297,12 @@ pub async fn direct_access_meta(backend: &Backend) -> Result<DirectAccessMeta> {
             };
         }
         if needs_port {
-            meta.saved_https_port = Some(config.get("httpsPort").and_then(valid_direct_https_port));
+            meta.saved_https_port = Some(
+                config
+                    .get("httpsPort")
+                    .and_then(valid_direct_https_port)
+                    .unwrap_or(DEFAULT_DIRECT_HTTPS_PORT),
+            );
         }
     }
     Ok(meta)

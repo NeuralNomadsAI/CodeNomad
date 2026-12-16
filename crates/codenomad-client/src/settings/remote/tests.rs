@@ -98,6 +98,12 @@ fn listening_mode_and_error_body_parsing_reject_malformed_payloads() {
 
     assert_eq!(parse_direct_https_port(""), Ok(None));
     assert_eq!(parse_direct_https_port("   "), Ok(None));
+    assert_eq!(parse_direct_https_port("9898"), Ok(None));
+    assert!(
+        parse_direct_access_meta(&json!({"remotePort": 9898}))
+            .remote_port
+            .is_none()
+    );
     assert_eq!(parse_direct_https_port("1024"), Ok(Some(1024)));
     assert_eq!(parse_direct_https_port(" 8443 "), Ok(Some(8443)));
     assert_eq!(parse_direct_https_port("65535"), Ok(Some(65535)));

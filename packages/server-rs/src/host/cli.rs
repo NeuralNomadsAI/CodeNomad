@@ -268,16 +268,7 @@ fn parse_with_env(
         None if explicit("ui-dir") => ui::Source::Dir(path("ui-dir").unwrap_or_default().into(), "override"),
         None => ui::Source::bundled(),
     };
-    let mut http =
-        Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) };
-    if http.fallback
-        && https.as_ref().is_some_and(|tls| {
-            !tls.bind.fallback && tls.bind.port == http.port && (ip == http.ip || ip.is_unspecified())
-        })
-    {
-        http.port = 0;
-    }
-    let https_port_locked = https.is_some() && explicit("https-port");
+    let http = Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) };
     let launch = Box::new(Launch {
         root,
         identity: destination(&yaml).ok().map(|path| PathBuf::from(format!("{}.server-id", path.display()))),
@@ -289,8 +280,6 @@ fn parse_with_env(
         // No saved selection is read yet: the default OpenCode installation.
         binary: PathBuf::new(),
         host_locked,
-        https_port_locked,
-        https_port_from_config: false,
         http,
         https,
         auth,
@@ -360,8 +349,6 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
         data,
         binary: binary.into(),
         host_locked: false,
-        https_port_locked: https.is_some(),
-        https_port_from_config: false,
         http: Bind { ip: [127, 0, 0, 1].into(), port: port.parse()?, fallback: false },
         https,
         auth,
@@ -405,7 +392,7 @@ fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, St
     }
 }
 
-pub use super::config_overrides::open_settings;
+pub use super::config_overrides::{https_first, open_settings};
 
 /// `network-policy.ts`: empty disables the policy, blank fails, otherwise resolves the locked host.
 fn parse_locked_host(locked: &str) -> Result<Option<String>, String> {
@@ -490,9 +477,7 @@ mod tests {
             Command::ServeFromConfig(launch) => *launch,
             _ => panic!("expected serve"),
         };
-        let (settings, from_port) = open_settings(launch.settings, &mut launch.https, &mut launch.http, true).unwrap();
-        launch.settings = settings.location;
-        launch.https_port_from_config = from_port;
+        launch.settings = open_settings(launch.settings, &mut launch.https, true, true).unwrap().location;
         launch
     }
 
@@ -534,13 +519,9 @@ mod tests {
         let chosen = boot_launch(&root, false, &["--host=127.0.0.1", "--https-port=9899"]);
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!((ordinary.http.port, ordinary.http.fallback), (9899, true));
-        let https = chosen.https.unwrap().bind;
+        let https = &chosen.https.as_ref().unwrap().bind;
         assert_eq!((https.port, https.fallback), (9899, false));
-        assert_ne!(
-            (chosen.http.ip, chosen.http.port),
-            (https.ip, https.port),
-            "HTTP must yield the explicitly requested HTTPS address"
-        );
+        assert!(https_first(&chosen.http, chosen.https.as_ref(), false));
     }
 
     #[test]
