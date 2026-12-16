@@ -14,7 +14,6 @@ const at = (path) => join(root, path)
 const ICO_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256]
 // The slots iconutil writes for a standard iconset; the @2x slots reuse the larger renders.
 const ICNS_SLOTS = [["icp4", 16], ["icp5", 32], ["ic07", 128], ["ic08", 256], ["ic09", 512], ["ic10", 1024], ["ic11", 32], ["ic12", 64], ["ic13", 256], ["ic14", 512]]
-const LINUX_SIZES = [32, 48, 64, 128, 256, 512]
 
 async function render(svg, sizes) {
   const browser = await chromium.launch()
@@ -107,17 +106,13 @@ function write(path, data) {
 }
 
 const svg = readFileSync(at("images/CodeNomad-Icon.svg"), "utf8")
-const sizes = new Set([...ICO_SIZES, ...ICNS_SLOTS.map(([, size]) => size), ...LINUX_SIZES, 1024])
+const sizes = new Set([...ICO_SIZES, ...ICNS_SLOTS.map(([, size]) => size), 1024])
 const images = await render(svg, [...sizes].sort((a, b) => a - b))
 const master = images.get(1024).png
 const icoFile = ico(images)
 const icnsFile = icns(images)
 
 write("images/CodeNomad-Icon.png", master)
-write("packages/ui/src/images/CodeNomad-Icon.png", master)
-for (const directory of ["packages/electron-app/electron/resources", "packages/tauri-app/src-tauri"]) {
-  write(`${directory}/icon.png`, master)
-  write(`${directory}/icon.ico`, icoFile)
-  write(`${directory}/icon.icns`, icnsFile)
-}
-for (const size of LINUX_SIZES) write(`packages/tauri-app/src-tauri/icons/linux/${size}x${size}.png`, images.get(size).png)
+write("images/CodeNomad-Icon.ico", icoFile)
+write("images/CodeNomad-Icon.icns", icnsFile)
+write("images/CodeNomad-Icon-32.png", images.get(32).png)

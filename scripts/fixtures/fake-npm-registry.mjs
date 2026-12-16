@@ -1,4 +1,4 @@
-// Loopback fake npm registry for native fixtures (dev-docs/BROWSER_TESTING.md, Native fixtures): serves the
+// Loopback fake npm registry for native fixtures (dev-docs/NATIVE_FIXTURES.md): serves the
 // packuments and tarballs published to it and answers 404 for every other name. Pass `url` as the `registry`
 // option of withProductRuntime so the daemon's package installs never reach the public registry.
 import { createHash } from "node:crypto"
@@ -13,12 +13,11 @@ export async function startFakeNpmRegistry() {
     requested.push(pathname)
     const archive = tarballs.get(pathname)
     if (archive) { res.writeHead(200, { "Content-Type": "application/octet-stream" }); res.end(archive); return }
-    const versions = packages.get(pathname.slice(1))
-    if (!versions) { res.writeHead(404, { "Content-Type": "application/json" }); res.end('{"error":"Not found"}'); return }
     const name = pathname.slice(1)
-    const latest = [...versions.keys()].at(-1)
+    const pkg = packages.get(name)
+    if (!pkg) { res.writeHead(404, { "Content-Type": "application/json" }); res.end('{"error":"Not found"}'); return }
     res.setHeader("Content-Type", "application/json")
-    res.end(JSON.stringify({ name, "dist-tags": { latest }, versions: Object.fromEntries(versions) }))
+    res.end(JSON.stringify({ name, "dist-tags": { latest: pkg.latest }, versions: Object.fromEntries(pkg.versions) }))
   })
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
   url = `http://127.0.0.1:${server.address().port}`
@@ -28,9 +27,10 @@ export async function startFakeNpmRegistry() {
     publish(name, version, tarball, manifest = {}) {
       const file = `/${name}/-/${name.split("/").at(-1)}-${version}.tgz`
       tarballs.set(file, tarball)
-      if (!packages.has(name)) packages.set(name, new Map())
-      packages.get(name).set(version, { ...manifest, name, version, dist: { tarball: `${url}${file}`, shasum: createHash("sha1").update(tarball).digest("hex"),
+      const versions = packages.get(name)?.versions ?? new Map()
+      versions.set(version, { ...manifest, name, version, dist: { tarball: `${url}${file}`, shasum: createHash("sha1").update(tarball).digest("hex"),
         integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}` } })
+      packages.set(name, { latest: version, versions })
     },
     async close() {
       server.closeAllConnections()

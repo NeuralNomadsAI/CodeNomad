@@ -1,23 +1,31 @@
 # Contributing to CodeNomad
 
-Thank you for your interest in contributing! This guide will help you get started.
+Thank you for your interest in contributing! This guide covers local setup, code layout, validation commands, and the pull request workflow.
 
 Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in public issues.
 
 ## Prerequisites
 
-- **Node.js** from [`.node-version`](.node-version) and npm
-- **Git** available to the CodeNomad backend
-- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum and recommended versions. CodeNomad uses one shared native V2 service for all workspace locations.
+- **Rust `1.99.1`** (`rustup`) with `rustfmt` and `clippy`. Add the [target toolchains](BUILD.md#core-toolchain) for browser and mobile builds.
+- **Platform build tools**: `nasm` on x86_64 desktop and Linux; Linux also needs Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1, and `pkg-config` development packages (see [BUILD.md](BUILD.md#platform-dependencies)).
+- **Pinned OpenCode Bun** from [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.sh` / `scripts/setup-opencode-bun.ps1`) for package installation (`bun.lock`), bundled OpenCode plugin builds, helper scripts, and public help checks. No Node.js or npm installation is required.
+- **Git** available in the backend's `PATH`.
+- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.5.1`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/NeuralNomadsAI/CodeNomad.git
+git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm install
-npm run dev
+cargo +1.99.1 build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
+
+Copy the built `codenomad-rs` from `packages/server-rs/target/debug/` into `target/debug/` beside `codenomad-rune`. Build the [OpenCode plugin assets](BUILD.md#generated-sources-and-bundled-opencode-plugins) and copy `packages/opencode-plugins/dist/plugins` to `target/debug/plugins/`. Desktop autolaunch and the separate server command below use this same staged binary and its plugins.
+
+For desktop autolaunch, set `CLI_CONFIG` to the absolute path of `target/codenomad-dev-desktop` in this checkout before starting `target/debug/codenomad-rune` (`codenomad-rune.exe` on Windows). CodeNomad passes this config to its child server.
+
+To run the server separately, set `CODENOMAD_SERVER_PASSWORD` to a development password and run `./target/debug/codenomad-rs serve --config ./target/codenomad-dev --https=false --http=true` from the repository root (use `codenomad-rs.exe` at that path on Windows). The separate config directory keeps the installed profile's Remote Control state out of the development server. Launch `target/debug/codenomad-rune` with `RUNE_BACKEND` set to the printed **Local Connection URL**, and sign in with that password.
 
 ## Finding Issues to Work On
 
@@ -26,7 +34,7 @@ Browse [open issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) and loo
 | Label | Meaning |
 |---|---|
 | `ready-to-work` | Clear scope, ready for anyone to pick up |
-| `good-first-issue` | Good for first-time contributors |
+| `good first issue` | Good for first-time contributors |
 | `enhancement` | New feature requests |
 | `bug` | Bug reports |
 
@@ -61,26 +69,38 @@ git checkout -b fix/your-branch-name upstream/dev
 
 Examples: `fix/question-queue-ordering`, `feat/retry-tool-call`, `docs/contributing-guide`
 
-### 3. Make Your Changes
+### 3. Validate Your Changes
+
+Run the checks matching the area you touched. [Rune CI](.github/workflows/rune-native.yml) runs the matrix for outside-contributor PRs to `dev` or `main` that match its path filters, and on pushes to `dev`. Root documentation and `dev-docs/` changes alone fall outside those PR path filters.
 
 ```bash
-# Install dependencies
-npm install
+# Formatting, lints, and style policy
+cargo +1.99.1 fmt --all -- --check
+cargo +1.99.1 fmt --manifest-path packages/server-rs/Cargo.toml -- --check
+cargo +1.99.1 clippy --locked --workspace --all-targets --features codenomad-panel-script/preview -- -D clippy::correctness -D clippy::suspicious
+cargo +1.99.1 clippy --locked --manifest-path packages/server-rs/Cargo.toml --bins -- -D clippy::correctness -D clippy::suspicious
+cargo +1.99.1 run --locked -p rune-style-policy
 
-# Run the dev server
-npm run dev
+# Rust workspace, WebAssembly target, and server tests
+cargo +1.99.1 test --locked --workspace --no-fail-fast
+cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
+cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
 
-# Run type checking
-npm run typecheck --workspace @codenomad/ui
+# Public help (install locked packages with pinned OpenCode Bun first)
+bun install --frozen-lockfile --ignore-scripts
+bun run test:help
+
+# Bundled OpenCode plugins
+bun run typecheck
 ```
 
 ### 4. Commit
 
-Write clear, descriptive commit messages. Explain **what** changed and **why**.
+Write clear, conventional-style commit messages. Explain **what** changed, **why**, important edge cases, and the validation run.
 
 ```bash
 git add .
-git commit -m "fix(ui): preserve question queue order when upserting duplicate requests
+git commit -m "fix(client): preserve question queue order when upserting duplicate requests
 
 When a question arrives as a global entry and later resolves to a tool
 part with a newer timestamp, the original enqueue time was lost, causing
@@ -90,85 +110,94 @@ the question to move behind newer entries and break interruption order."
 ### 5. Push and Create a PR
 
 ```bash
-git push origin your-branch-name
+git push origin fix/your-branch-name
 ```
 
-Then open a pull request on GitHub targeting the `dev` branch.
+Then open a pull request on GitHub targeting `dev`.
 
 **PR checklist:**
 - [ ] Branch is based on latest `upstream/dev`
-- [ ] One issue per PR (don't mix unrelated changes)
-- [ ] Type checking passes: `npm run typecheck` (root) or the workspace-specific script matching your change area
-- [ ] Tests pass (if applicable)
-- [ ] PR description explains the change, includes relevant screenshots for UI changes, and links related issues when applicable
+- [ ] One issue per PR (avoid mixing unrelated changes)
+- [ ] Formatting, Clippy, style policy, and relevant tests pass
+- [ ] User-visible behavior changes update `docs/help/` across all ten locales (see [dev-docs/USER_HELP.md](dev-docs/USER_HELP.md))
+- [ ] PR description explains what changed, why, how it was verified, and links related issues
 
 ## Project Structure
 
-| Package | Description |
+| Package / Crate | Description |
 |---|---|
-| `packages/server` | Core logic & CLI — workspaces, OpenCode proxy, API, auth |
-| `packages/ui` | SolidJS frontend — reactive UI components and stores |
-| `packages/electron-app` | Electron desktop shell |
-| `packages/tauri-app` | Tauri desktop shell (experimental) |
-| `packages/cloudflare` | Cloudflare deployment adapters |
+| `packages/rune-app` | Rune client for desktop, WebAssembly browsers, Android and iOS |
+| `packages/server-rs` | Rust server (`codenomad-rs`) — workspaces, OpenCode proxy and installer, Git, Missions, auth, TLS, OpenTunnel Remote Control, speech |
+| `crates/codenomad-client` | Shared asynchronous HTTP/SSE/WebSocket protocol client (native and `wasm32-unknown-unknown`) |
+| `crates/rune-theme-codenomad` | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
+| `crates/codenomad-desktop-webview` | Embedded native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
+| `crates/codenomad-windows-webview` | Windows WebView2 integration crate |
+| `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |
+| `crates/codenomad-desktop-updater` | Signed desktop and Android updater (`latest-rune.json` + minisign Ed25519) |
+| `crates/codenomad-host-process` | Confined child-process management, second-launch coordination, and `codenomad-fixture-job` |
+| `crates/codenomad-windows-notifications` | Profile-scoped Windows WinRT toast notifications |
+| `crates/codenomad-windows-install` | Per-user Windows install registration, Start menu shortcut, and uninstall support |
+| `crates/codenomad-rune-setup` | Windows per-user self-extracting installer (`codenomad-rune-setup.exe`) |
+| `crates/rune-style-policy` | AST checker for style literals in `packages/rune-app/src/` |
+| `packages/opencode-plugins` | Bundled OpenCode plugin sources and Rune's page automation scripts |
+| `docs/help` | Multilingual static user help (ten locales) |
 
 ### OpenCode V2 Boundaries
 
-- Server and UI pin `@opencode/client@2.4.3`; native plugins pin `@opencode/plugin@2.4.3` for authoring but resolve Effect and the public SDK from the daemon at runtime. Upgrade pins together with the lockfile and isolated native validation. The independently managed runtime CLI's minimum and recommendation live in `packages/server/src/opencode/runtime-support.ts`. Unfamiliar newer/custom labels retain authenticated contract recognition. Review current OpenCode documentation, installed declarations, and proxy/API parity whenever the client contract changes.
-- Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) (GitHub Releases list V1), the exact release tags (`vX.Y.Z`) or published npm packages for source/declaration deltas, [OpenCode V2 documentation](https://opencode.ai/v2/docs/), and `node_modules/@opencode/client/dist/promise/`.
-- `packages/server/src/workspaces/opencode-service.ts` uses the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. CodeNomad owns no private port, database, registration, or daemon PID and never stops the daemon on backend shutdown.
-- WSL requires Windows localhost forwarding and runs the Linux CLI lifecycle inside the distribution; never inspect or signal Linux PIDs from Windows.
-- OpenCode owns the global daemon's standard state and database. Configured allowed environment variables apply only when CodeNomad starts a missing daemon; an existing daemon is unchanged, and legacy `OPENCODE_DB`/`XDG_STATE_HOME` ownership settings are ignored.
-- Closing a project tab immediately detaches its UI and deletes that tab's logical backend workspace record. Sessions keep running in OpenCode; CodeNomad never evicts native Locations. Separately opened occurrences are independent; another window displaying the same record closes its tab with a notification. Whole-window close, quit, reload and backend shutdown retain their existing restoration behavior.
+- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.5.1`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/opencode-plugins/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
+- Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) and [OpenCode V2 documentation](https://opencode.ai/v2/docs/).
+- `packages/server-rs/src/opencode/` uses the host CLI's `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. Backend shutdown leaves the daemon running.
+- On Windows, a WSL executable selection supports [Launch at startup](dev-docs/SETTINGS.md#agent-conventions) through a distro-specific `wsl.exe` command. Daemon acquisition and explicit service actions require a host executable.
+- OpenCode owns the global daemon's standard state and database. When CodeNomad starts a missing daemon, it merges allowed `server.environmentVariables` from `config.yaml` and preserves backend `NODE_EXTRA_CA_CERTS` (`opencode/launch.rs`); on conversation prompt/command/shell sends, it applies allowed variables from the YAML `server.environmentVariables` map (`opencode/session_environment.rs`). `OPENCODE_DB` and `XDG_STATE_HOME` never reach the daemon or session environments.
+- Closing a project tab detaches its UI immediately. The client requests deletion of the logical backend workspace record in the background on a best-effort basis (`DELETE /api/workspaces/:id`). Sessions continue running in OpenCode; CodeNomad never evicts native Locations. Whole-window close, quit, reload, and backend shutdown preserve restoration state.
 - OpenCode session calls use `/workspaces/:id/instance/api/*`; CodeNomad control routes and multiplexed events use `/api/*` and `/api/events`.
-- The proxy is method/path allowlisted, so new upstream functionality is not exposed automatically.
-- Shell mode (`client.session.shell`) and prompt instructions (`client.session.instructions.entry`) remain separate from background shells and interactive PTYs.
-- Location-scoped background shells use `client.shell.*` and are listed in the Status panel. The UI refreshes them on Shell events and reconnect, displays native metadata, and supports ownership-checked removal. `client.pty.*` remains reserved for interactive terminals. `packages/opencode-plugin` and the server plugin/background-process paths remain deleted and must not be restored.
-- Native events are volatile. Reconnect handlers must refetch authoritative state instead of assuming missed events will replay.
-- Git mutations and ownership records for conversation permission modes remain CodeNomad server responsibilities.
-- Native desktop identity is channel plus config profile: one singleton process/backend per profile and multiple UUID windows. A second launch opens another window by default; Advanced settings can restore MRU focus, while `--new-window` always requests another window. Stable, dev, and non-default profiles isolate native/browser/client state; OpenCode sessions/messages stay shared while tabs, drafts, and views are per-window.
-- Desktop restore uses a V3 per-window envelope over the V2 content-addressed partition graph. Preserve atomic publication/migration, ownership write fencing, and post-commit conservative garbage collection in both Electron and Tauri.
-- Browser preview iframes are sandboxed without same-origin access, so DOM comment inspection is web-only. SideCar iframes are same-origin by design: SideCars are trusted extensions of the application (see `dev-docs/architecture.md`).
+- The proxy is method/path allowlisted (`packages/server-rs/src/opencode/allowlist.txt`), so new upstream endpoints require explicit allowlist review.
+- Shell mode (`POST /api/session/:id/shell`) and prompt instructions remain separate from location-scoped background shells (`/api/shell*`) and interactive PTYs (`/api/pty*`).
+- Native events are volatile. Reconnect handlers must refetch authoritative state instead of assuming missed events replay.
+- Git mutations and ownership records for conversation permission modes are `codenomad-rs` responsibilities.
+- Desktop profile identity resolves through `packages/rune-app/src/platform/data_profiles/selection.rs` (`choices.json`) and second-launch coordination through `platform/launch.rs` + `codenomad-host-process::LaunchCoordinator`. Profile-scoped `windows-v1.json` tracks window IDs, the active window ID, and restore metadata, while workspace snapshots and window frame/zoom are stored per window. OpenCode sessions and messages remain shared across profiles while tabs, drafts, and layout stay per window.
+- Browser previews on the application-host path use an opaque sandbox. Saved-server SideCar previews on per-token `*.preview.localhost` hosts keep their isolated origins with `allow-same-origin`. Native desktop previews use `crates/codenomad-desktop-webview`; local SideCars are trusted tools (see [dev-docs/architecture.md](dev-docs/architecture.md)).
 
-### Key UI Files
+### Key Code Locations
 
 | Path | Purpose |
 |---|---|
-| `packages/ui/src/stores/session-events.ts` | SSE event handlers (idle, status, permissions, questions) |
-| `packages/ui/src/stores/session-actions.ts` | User actions (send message, abort, revert, fork) |
-| `packages/ui/src/stores/message-v2/` | Message store (v2 architecture) |
-| `packages/ui/src/stores/instances.ts` | Instance management and interruption queues |
-| `packages/ui/src/components/tool-call.tsx` | Tool call rendering |
-| `packages/ui/src/components/message-block.tsx` | Message display blocks |
-| `packages/ui/src/components/session/session-view.tsx` | Main session view |
-| `packages/ui/src/lib/i18n/messages/` | Translation files (en, es, fr, ja, ru, he, zh-Hans, de, ne, tr) |
+| `packages/rune-app/src/chat/` | Transcript rendering, streaming deltas, attachments, session cache, authentication recovery |
+| `packages/rune-app/src/composer/` | Prompt input, shell mode, attachments, recall, delivery, worktree/model/agent controls |
+| `packages/rune-app/src/files/` & `git/` | Workspace file tree, source reader/editor, Git status/history/diffs |
+| `packages/rune-app/src/missions/` | Missions directory, task map, activity, editors, and lifecycle controls |
+| `packages/rune-app/src/preview/` | Session web previews, native desktop WebView bridge, and SideCar host |
+| `packages/rune-app/src/panel_scripts/` | JavaScript/TypeScript right-panel extension host integration (native builds) |
+| `packages/rune-app/src/settings/` | Preferences window (15 sections in full order: General, Chat, Keyboard shortcuts, Notifications, Voice, Remote Access, Servers, OpenCode, Providers, Missions, Stats, SideCars, Config Files, Advanced, Info). In inline Settings, Remote Access, Servers, OpenCode, Stats, and Config Files depend on backend readiness or capabilities. |
+| `packages/rune-app/src/shell/` | Tabs, panels, command palette, notifications, Status panel, shortcuts, temporary workspaces |
+| `packages/rune-app/src/timeline/` | Conversation timeline rail and full-history search |
+| `packages/rune-app/src/platform/` | Desktop, WebAssembly and mobile adapters (host launch, profiles, titlebar, wake lock, notifications, updater) |
+| `packages/server-rs/src/` | Axum/Tokio backend modules (`opencode/`, `git/`, `files/`, `missions/`, `remote_control/`, `auth/`, `speech/`, `sidecars/`, `previews/`, `worktrees/`, `search/`, `settings/`) |
+| `crates/rune-theme-codenomad/assets/catalogues/` | Ten-locale message catalogues (`en`, `de`, `es`, `fr`, `he`, `ja`, `ne`, `ru`, `tr`, `zh-Hans`) |
 
-> For the package map, native OpenCode V2 integration, ownership boundaries, and feature traces, load the `codenomad-architecture-guide` skill:
-> `.opencode/skills/codenomad-architecture-guide/SKILL.md`
+Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-docs/RUNE.md](dev-docs/RUNE.md) before changing code in a documented area.
 
-### Styling
+### Styling and Theme Policy
 
-- Tokens: `packages/ui/src/styles/tokens.css`
-- Utilities: `packages/ui/src/styles/utilities.css`
-- Component styles: `packages/ui/src/styles/components/`, `packages/ui/src/styles/messaging/`, `packages/ui/src/styles/panels/`
-- Keep style files under ~150 lines; split by component
+- Design tokens, palettes and hotkeys live in `crates/rune-theme-codenomad/assets/` (`theme.json`, `palettes.json`, `hotkeys.json`) and are edited there.
+- Keep style literals out of application code in `packages/rune-app`; `cargo +1.99.1 run --locked -p rune-style-policy` enforces this in CI.
+- Build screens from `rune-kit` and shared components in `crates/rune-theme-codenomad` / `packages/rune-app/src/components/`.
 
 ### Internationalization (i18n)
 
-- Use `useI18n()` in components, `tGlobal()` in stores
-- Messages live in `packages/ui/src/lib/i18n/messages/<locale>/`
-- When adding a string: add to `en/` first, then add the same key to every other locale
-- Placeholders use `{name}` syntax (word characters only)
+- Never hardcode user-visible strings in Rust.
+- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to the nine other locale files, keeping keys sorted. Keys also in `assets/rune-panel-messages.json` keep the same text there.
+- Placeholders use `{name}` syntax (word characters only).
 
 ## Code Principles
 
-- **KISS**: Keep modules narrowly scoped
-- **DRY**: Share helpers before copy-pasting
-- **Single responsibility**: Split files when concerns diverge
-- **Composable primitives**: Prefer signals, hooks, utilities over deep inheritance
+- **KISS**: Keep modules narrowly scoped with plain functions and data.
+- **DRY**: Reuse `rune-kit`, `rune-theme-codenomad`, and shared helpers before adding abstractions.
+- **Single responsibility**: Organize `packages/rune-app/src/` and `packages/server-rs/src/` by domain.
+- **Fail safely**: Avoid `unwrap`/`expect` on network, disk, or user input; surface actionable error states.
 
 ## Need Help?
 
 - Check existing [issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) and [PRs](https://github.com/NeuralNomadsAI/CodeNomad/pulls)
 - Ask in the issue you're working on
-- Review the [server documentation](packages/server/README.md) for CLI flags and configuration
+- Review [BUILD.md](BUILD.md), [dev-docs/RUNE.md](dev-docs/RUNE.md), and [`packages/server-rs/install/README.md`](packages/server-rs/install/README.md)

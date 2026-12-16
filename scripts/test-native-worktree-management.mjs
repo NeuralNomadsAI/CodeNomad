@@ -1,181 +1,196 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { mkdir, writeFile, rm, realpath } from "node:fs/promises"
+import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { tsImport } from "tsx/esm/api"
-import pino from "pino"
-import { setTimeout as delay } from "node:timers/promises"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
-// Invoked by the isolated daemon fixture only. No service discovery/user state.
-export async function testNativeWorktreeManagement({ client, root }) {
-  const { listNativeWorktrees, createNativeWorktree, removeNativeWorktree } = await tsImport("../packages/server/src/workspaces/native-worktrees.ts", import.meta.url)
-  const { WorktreeInventory } = await tsImport("../packages/server/src/workspaces/worktree-inventory.ts", import.meta.url)
-  const repo = path.join(root, "worktree-policy")
-  const external = path.join(root, "agent-created")
-  const clone = path.join(root, "independent-clone")
-  await mkdir(repo)
-  const git = (directory, ...args) => execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" }).trim()
-  git(repo, "init", "-b", "main")
-  git(repo, "config", "user.name", "CodeNomad fixture")
-  git(repo, "config", "user.email", "fixture@example.invalid")
-  await mkdir(path.join(repo, "packages", "app"), { recursive: true })
-  await writeFile(path.join(repo, "packages", "app", "base.txt"), "base")
-  git(repo, "add", ".")
-  git(repo, "commit", "-m", "base")
-  git(repo, "worktree", "add", "-b", "agent", external)
-  await writeFile(path.join(external, "source.txt"), "selected checkout")
-  git(external, "add", ".")
-  git(external, "commit", "-m", "selected checkout")
-  const sourceHead = git(external, "rev-parse", "HEAD")
-  await writeFile(path.join(external, "uncommitted.txt"), "stay here")
-  git(root, "clone", "--no-hardlinks", repo, clone)
-  const location = await client.location.get({ location: { directory: repo } })
-  await client.location.get({ location: { directory: external } })
-  await client.location.get({ location: { directory: clone } })
-  const context = { client, location, workspacePath: repo, toHost: async directory => directory }
-  const registered = await listNativeWorktrees(context, { refresh: false })
-  assert.equal(registered.worktrees.length, 2, "native event locations must be registered without strategy refresh; shared-project clones remain excluded")
-  let catalogue = await listNativeWorktrees(context)
-  assert.equal(catalogue.worktrees.length, 2, "same-project independent clone must be excluded")
-  const source = catalogue.worktrees.find(entry => entry.branch === "agent")
+let repo, external, clone, sourceHead, hold, refreshes = 0
+const app = path.join("packages", "app")
+await withCodenomadRs({
+  cli: process.argv[2], git: false,
+  async prepare({ root, env }) {
+    repo = path.join(root, "worktree-policy")
+    external = path.join(root, "agent-created")
+    clone = path.join(root, "independent-clone")
+    await initRepository(env, repo, path.join(app, "base.txt"))
+    git(env, repo, "worktree", "add", "-b", "agent", external)
+    await writeFile(path.join(external, "source.txt"), "selected checkout")
+    git(env, external, "add", "source.txt")
+    git(env, external, "commit", "-m", "selected checkout")
+    sourceHead = git(env, external, "rev-parse", "HEAD")
+    await writeFile(path.join(external, "uncommitted.txt"), "stay here")
+    git(env, root, "clone", "--no-hardlinks", repo, clone)
+  },
+  async onNativeRequest(req, _res, url) {
+    if (req.method === "POST" && url.pathname === "/api/worktree/refresh") {
+      refreshes++
+      if (hold) {
+        hold.arrived.resolve()
+        await hold.release.promise
+      }
+    }
+  },
+}, async ({ root, env, client, openWorkspace, subscribeEvents, fetch, signal }) => {
+  const native = { signal }
+  const repoLocation = await client.location.get({ location: { directory: repo } }, native)
+  await client.location.get({ location: { directory: external } }, native)
+  const cloneLocation = await client.location.get({ location: { directory: clone } }, native)
+  assert.equal(cloneLocation.project.id, repoLocation.project.id)
+  const registered = await client.worktree.list({ projectID: repoLocation.project.id }, native)
+  const registeredPaths = await Promise.all(registered.map(entry => realpath(entry.directory)))
+  assert.ok(registeredPaths.includes(await realpath(external)), "opening the Location registers the linked checkout")
+  const workspace = await openWorkspace(repo)
+  const base = `/api/workspaces/${workspace.id}/worktrees`
+  const list = (suffix = "") => request(fetch, `${base}${suffix}`)
+  const create = (slug, fromSlug, status = 201) => request(fetch, base, {
+    method: "POST", body: { slug, fromSlug }, status,
+  })
+  const remove = async (slug, status) => {
+    const response = await fetch(`${base}/${slug}?force=false`, { method: "DELETE", signal: AbortSignal.timeout(60_000) })
+    assert.equal(response.status, status, await response.text())
+  }
+  const members = async catalogue => (await Promise.all(catalogue.worktrees.map(tree => realpath(tree.registeredDirectory)))).sort()
+  const expected = (await Promise.all([repo, external].map(directory => realpath(directory)))).sort()
+  const events = []
+  await subscribeEvents(event => events.push(event))
+  const wait = (fn, label) => until(fn, label, 15_000, signal)
+  await wait(() => events.some(event => event.type === "instance.eventStatus" &&
+    event.instanceId === workspace.id && event.status === "connected"), "Rust relay connection")
+  const renames = () => events.filter(event => event.type === "instance.event" &&
+    event.instanceId === workspace.id && event.event.type === "session.renamed")
+    .map(event => event.event.data.title)
+  const nativeWorktreesChanged = after => events.slice(after).some(event => event.type === "instance.event" &&
+    event.instanceId === workspace.id && event.event.type === "worktree.updated" &&
+    event.event.data.projectID === repoLocation.project.id)
+  const inventoryChanged = after => events.slice(after).some(event => event.type === "workspace.worktreesChanged" &&
+    event.workspaceId === workspace.id)
+  const bringCloneToRoot = async session => {
+    // The arrival fences preceding renames on this session's relay queue.
+    const after = events.length
+    await client.session.move({ sessionID: session.id, directory: workspace.location.directory }, native)
+    await wait(() => events.slice(after).some(event => event.type === "instance.event" && event.instanceId === workspace.id &&
+      event.event.type === "session.moved" && event.event.data.sessionID === session.id), "clone session arrives")
+  }
+
+  // Neither CodeNomad inventory read has run. The relay uses the native registrations
+  // from opening the Locations and checks that they share this local Git root.
+  const linkedSession = await client.session.create({ location: { directory: external } }, native)
+  const earlyClone = await client.session.create({ location: { directory: clone } }, native)
+  await client.session.update({ sessionID: earlyClone.id, title: "foreign-before-discovery" }, native)
+  await client.session.update({ sessionID: linkedSession.id, title: "linked-before-discovery" }, native)
+  await wait(() => renames().includes("linked-before-discovery"), "linked checkout is registered without discovery")
+  await bringCloneToRoot(earlyClone)
+  assert.deepEqual(renames(), ["linked-before-discovery"])
+  assert.equal(refreshes, 0, "registered event ownership does not invoke worktree discovery")
+  await client.session.remove({ sessionID: earlyClone.id }, native)
+
+  const initial = await list()
+  assert.deepEqual(await members(initial), expected)
+  const warmRefreshes = refreshes
+  assert.deepEqual(await list(), initial)
+  assert.equal(refreshes, warmRefreshes, "an unchanged display read reuses the native scan")
+  const source = initial.worktrees.find(entry => entry.branch === "agent")
   assert.ok(source)
-  const created = await createNativeWorktree(context, "feature/ui", source.slug)
-  const expectedParent = path.join(await realpath(repo), ".codenomad", "worktrees")
-  assert.equal(path.dirname(created.registeredDirectory), expectedParent)
-  assert.equal(git(created.registeredDirectory, "symbolic-ref", "--short", "HEAD"), "feature/ui")
-  assert.equal(git(created.registeredDirectory, "rev-parse", "HEAD"), sourceHead)
-  assert.equal(git(created.registeredDirectory, "status", "--porcelain"), "")
-  assert.match(git(external, "status", "--porcelain"), /uncommitted/)
-  assert.ok(git(repo, "check-ignore", created.registeredDirectory))
-  git(created.registeredDirectory, "branch", "-m", "feature/renamed")
-  catalogue = await listNativeWorktrees(context)
-  assert.equal(catalogue.worktrees.find(entry => entry.branch === "feature/renamed").slug, created.slug)
-  await assert.rejects(createNativeWorktree(context, "agent"), "Git must refuse a branch already checked out")
-  assert.equal((await listNativeWorktrees(context)).worktrees.length, 3, "failed branch attachment must clean up its new checkout")
-  const nested = path.join(repo, "packages", "app")
-  const nestedCatalogue = await listNativeWorktrees({ ...context, workspacePath: nested, location: { directory: nested } })
-  assert.equal(nestedCatalogue.worktrees.find(entry => entry.slug === created.slug).directory, path.join(created.registeredDirectory, "packages", "app"))
-  await writeFile(path.join(created.registeredDirectory, "dirty.txt"), "keep")
-  await assert.rejects(removeNativeWorktree(context, created.serviceRoot, false))
-  await rm(path.join(created.registeredDirectory, "dirty.txt"))
-  await removeNativeWorktree(context, created.serviceRoot, false)
-  assert.equal(git(repo, "rev-parse", "refs/heads/feature/renamed"), sourceHead, "removal must preserve the branch")
-  assert.equal((await listNativeWorktrees(context)).worktrees.length, 2)
-  const detached = [path.join(root, "detached-one"), path.join(root, "detached-two")]
-  for (const directory of detached) git(repo, "worktree", "add", "--detach", directory, "HEAD")
-  const detachedEntries = (await listNativeWorktrees(context)).worktrees.filter(entry => !entry.branch)
-  assert.equal(detachedEntries.length, 2)
-  assert.notEqual(detachedEntries[0].slug, detachedEntries[1].slug)
-  const fromLinked = await listNativeWorktrees({ ...context, workspacePath: external, location: { directory: external } })
-  assert.equal(fromLinked.defaultDirectory, catalogue.defaultDirectory, "opening a linked checkout must not nest the default parent")
+
+  hold = { arrived: Promise.withResolvers(), release: Promise.withResolvers() }
+  const pending = list("?fresh=true")
+  let cloneSession
+  try {
+    await Promise.race([hold.arrived.promise, pending.then(() => assert.fail("Discovery was not held"))])
+    cloneSession = await client.session.create({ location: { directory: clone } }, native)
+    await client.session.update({ sessionID: cloneSession.id, title: "foreign-clone" }, native)
+    await client.session.update({ sessionID: linkedSession.id, title: "ordered-first" }, native)
+    await client.session.update({ sessionID: linkedSession.id, title: "ordered-second" }, native)
+    await wait(() => renames().includes("ordered-second"), "linked events while discovery is held")
+    assert.ok(!events.some(event => event.type === "instance.eventStatus" &&
+      event.instanceId === workspace.id && event.status === "error"))
+  } finally {
+    hold.release.resolve()
+    hold = undefined
+    await pending
+  }
+  await bringCloneToRoot(cloneSession)
+  assert.deepEqual(renames(), ["linked-before-discovery", "ordered-first", "ordered-second"])
+
+  const beforeCreate = events.length
+  const created = await create("feature/ui", source.slug)
+  const cached = await list()
+  assert.ok(cached.worktrees.some(entry => entry.slug === created.slug), "the first inventory read sees the created checkout")
+  await wait(() => nativeWorktreesChanged(beforeCreate) && inventoryChanged(beforeCreate),
+    "checkout creation reaches the event bridge and is announced")
+  const directory = created.registeredDirectory
+  assert.equal(path.resolve(path.dirname(directory)), path.resolve(path.join(repo, ".codenomad", "worktrees")))
+  assert.equal(created.branch, "feature/ui")
+  assert.equal(git(env, directory, "symbolic-ref", "--short", "HEAD"), "feature/ui")
+  assert.equal(git(env, directory, "rev-parse", "HEAD"), sourceHead)
+  assert.equal(git(env, directory, "status", "--porcelain"), "")
+  assert.equal(await readFile(path.join(external, "uncommitted.txt"), "utf8"), "stay here")
+  await assert.rejects(stat(path.join(directory, "uncommitted.txt")), { code: "ENOENT" })
+  assert.ok(git(env, repo, "check-ignore", directory))
+
+  const beforeRename = events.length
+  const beforeDiscovery = refreshes
+  const detachedDirectories = ["detached-one", "detached-two"].map(name => path.join(root, name))
+  hold = { arrived: Promise.withResolvers(), release: Promise.withResolvers() }
+  try {
+    git(env, directory, "branch", "-m", "feature/renamed")
+    // Discover the new detached checkouts to signal the external Git changes through native SSE.
+    for (const checkout of detachedDirectories) git(env, repo, "worktree", "add", "--detach", checkout, "HEAD")
+    await client.worktree.refresh({ projectID: repoLocation.project.id }, native)
+    await wait(() => nativeWorktreesChanged(beforeRename), "external checkout changes reach the event bridge")
+    assert.equal(refreshes, beforeDiscovery, "worktree.updated does not start discovery eagerly")
+    assert.deepEqual(await list(), cached, "the first ordinary read returns the cache while discovery is held")
+    await wait(() => refreshes > beforeDiscovery, "the ordinary read starts discovery")
+  } finally {
+    hold.release.resolve()
+    hold = undefined
+  }
+  const updated = await until(async () => {
+    const catalogue = await list()
+    return inventoryChanged(beforeRename) && catalogue.worktrees.some(entry => entry.branch === "feature/renamed") && catalogue
+  }, "the ordinary inventory read publishes the rename", 5_000, signal)
+  const renamed = updated.worktrees.find(entry => entry.branch === "feature/renamed")
+  assert.equal(renamed.slug, created.slug)
+  const detached = updated.worktrees.filter(entry => !entry.branch)
+  assert.equal(detached.length, 2)
+  assert.notEqual(detached[0].slug, detached[1].slug)
+
+  const beforeUnchanged = events.length
+  const beforeRefresh = refreshes
+  assert.deepEqual(await list("?fresh=true"), updated)
+  assert.equal(refreshes, beforeRefresh + 1, "an explicit refresh scans even with a warm inventory")
+  const nested = await openWorkspace(path.join(repo, app))
+  // The workspace event is published after the refresh response, fencing earlier inventory events.
+  await wait(() => events.some(event => event.type === "workspace.started" && event.workspace.id === nested.id),
+    "workspace event after the unchanged refresh")
+  assert.ok(!inventoryChanged(beforeUnchanged), "an unchanged refresh must not cause an inventory reload loop")
+
+  const before = git(env, repo, "worktree", "list", "--porcelain")
+  assert.match((await create("agent", undefined, 400)).error, /already checked out/i)
+  assert.equal(git(env, repo, "worktree", "list", "--porcelain"), before)
+
+  const nestedList = await request(fetch, `/api/workspaces/${nested.id}/worktrees?fresh=true`)
+  assert.equal(path.resolve(nestedList.worktrees.find(entry => entry.slug === created.slug).directory),
+    path.resolve(path.join(directory, app)))
+  const linked = await openWorkspace(external)
+  const fromLinked = await request(fetch, `/api/workspaces/${linked.id}/worktrees?fresh=true`)
+  assert.equal(fromLinked.defaultDirectory, initial.defaultDirectory)
   assert.equal(fromLinked.worktrees.find(entry => entry.branch === "main").removable, false)
-  let scans = 0
-  const changed = []
-  const inventory = new WorktreeInventory({
-    load: async () => { assert.ok(++scans < 8, "native refresh events must not cause a scan loop"); return listNativeWorktrees(context) },
-    changed: id => changed.push(id),
-    failed: (_id, error) => { throw error },
-  })
-  const controller = new AbortController()
-  let connected
-  const ready = new Promise(resolve => { connected = resolve })
-  const events = (async () => {
-    for await (const event of client.event.subscribe({ signal: controller.signal })) {
-      if (event.type === "server.connected") connected()
-      if (event.type === "worktree.updated") inventory.invalidate()
-    }
-  })()
-  try {
-    await ready
-    const cached = await inventory.read("fixture")
-    assert.equal(await inventory.read("fixture"), cached)
-    assert.equal(scans, 1, "sequential display reads must reuse the completed native scan")
-    git(external, "branch", "-m", "agent-renamed")
-    inventory.invalidate("fixture")
-    assert.equal(scans, 1, "invalidation must stay lazy")
-    assert.equal(await inventory.read("fixture"), cached, "display must not wait for background Git")
-    const updated = await inventory.read("fixture", "validated")
-    assert.equal(updated.worktrees.find(entry => entry.slug === source.slug).branch, "agent-renamed")
-    assert.deepEqual(changed, ["fixture"])
-    assert.equal(scans, 2)
-    await inventory.read("fixture", "fresh")
-    assert.equal(scans, 3, "family validation must bypass a warm display cache")
-    assert.deepEqual(changed, ["fixture"], "an unchanged scan must not create a reload feedback loop")
-    console.log("PASS: native worktree cache reuse, lazy rename refresh and forced family validation")
-  } finally {
-    controller.abort()
-    await events.catch(error => { if (!controller.signal.aborted) throw error })
+
+  await writeFile(path.join(directory, "dirty.txt"), "keep")
+  await remove(created.slug, 409)
+  assert.equal(await readFile(path.join(directory, "dirty.txt"), "utf8"), "keep")
+  await rm(path.join(directory, "dirty.txt"))
+  await remove(created.slug, 204)
+  await assert.rejects(stat(directory), { code: "ENOENT" })
+  assert.equal(git(env, repo, "rev-parse", "refs/heads/feature/renamed"), sourceHead)
+  const expectedSurvivors = [...expected, ...await Promise.all(detachedDirectories.map(directory => realpath(directory)))].sort()
+  for (let index = 0; index < 2; index++) {
+    const survivors = await list()
+    assert.ok(!survivors.worktrees.some(entry => entry.slug === created.slug))
+    assert.deepEqual(await members(survivors), expectedSurvivors, "warm inventory keeps the surviving checkouts")
   }
-  const { WorkspaceManager } = await tsImport("../packages/server/src/workspaces/manager.ts", import.meta.url)
-  const { EventBus } = await tsImport("../packages/server/src/events/bus.ts", import.meta.url)
-  const { InstanceEventBridge } = await tsImport("../packages/server/src/workspaces/instance-events.ts", import.meta.url)
-  const bus = new EventBus()
-  let holdRefresh = false, refreshEntered = false, releaseRefresh
-  const heldRefresh = new Promise(resolve => { releaseRefresh = resolve })
-  const managerClient = { ...client, worktree: { ...client.worktree, refresh: async (...args) => {
-    if (holdRefresh) { refreshEntered = true; await heldRefresh }
-    return client.worktree.refresh(...args)
-  } } }
-  // Exercise the production manager's post-mutation invalidation using only
-  // this fixture's authenticated client. No native discovery/user service.
-  const manager = new WorkspaceManager({
-    rootDir: root,
-    settings: { getOwner: () => ({ environmentVariables: {} }) },
-    binaryResolver: { resolveDefault: () => ({ path: process.execPath, label: "Isolated fixture" }) },
-    eventBus: bus,
-    logger: pino({ level: "silent" }),
-    sharedService: {
-      client: async () => managerClient,
-      headers: async () => ({}),
-      validateLocation: async location => client.location.get({ location }),
-      subscribe: async options => client.event.subscribe(options),
-      shutdown: async () => {},
-    },
-  })
-  let bridge, pendingScan, eventSession
-  try {
-    const { workspace } = await manager.create(repo)
-    const before = await manager.getWorktrees(workspace.id)
-    const statuses = [], renames = []
-    bus.on("instance.eventStatus", event => statuses.push(event.status))
-    bus.on("instance.event", ({ event }) => { if (event.type === "session.renamed") renames.push(event.data.title) })
-    bridge = new InstanceEventBridge({ workspaceManager: manager, eventBus: bus, logger: pino({ level: "silent" }) })
-    const until = async predicate => {
-      const deadline = Date.now() + 10_000
-      while (!predicate()) { assert.ok(Date.now() < deadline, "native event ownership joined the held discovery refresh"); await delay(10) }
-    }
-    bus.publish({ type: "workspace.started", workspace })
-    await until(() => statuses.includes("connected"))
-    holdRefresh = true
-    pendingScan = manager.getWorktrees(workspace.id, "fresh")
-    await until(() => refreshEntered)
-    // This location and its events are real native registrations, not a stub
-    // inventory. Only this isolated manager's discovery request is held.
-    eventSession = await client.session.create({ location: { directory: external } })
-    await client.session.update({ sessionID: eventSession.id, title: "held-discovery-event-1" })
-    await client.session.update({ sessionID: eventSession.id, title: "held-discovery-event-2" })
-    await until(() => renames.length === 2)
-    assert.deepEqual(renames, ["held-discovery-event-1", "held-discovery-event-2"])
-    assert.equal(statuses.includes("error"), false)
-    assert.equal(await manager.ownsDirectory(workspace.id, clone, "event"), false)
-    releaseRefresh(); holdRefresh = false; await pendingScan
-    bridge.shutdown()
-    console.log("PASS: production event relay routes ordered native worktree events while a separate discovery refresh is stalled")
-    const added = await manager.createWorktree(workspace.id, "cached-create")
-    const afterCreate = await manager.getWorktrees(workspace.id)
-    assert.equal(afterCreate.worktrees.length, before.worktrees.length + 1)
-    assert.ok(afterCreate.worktrees.some(entry => entry.slug === added.slug), "create-and-use must receive the new ID immediately")
-    await manager.removeWorktree(workspace.id, added.serviceRoot, false)
-    const afterRemove = await manager.getWorktrees(workspace.id)
-    assert.equal(afterRemove.worktrees.length, before.worktrees.length)
-    assert.ok(!afterRemove.worktrees.some(entry => entry.slug === added.slug), "post-delete refresh must not resurrect a cached checkout")
-    console.log("PASS: production manager warm-cache create/remove read-your-writes")
-  } finally {
-    bridge?.shutdown()
-    releaseRefresh()
-    await pendingScan
-    if (eventSession) await client.session.remove({ sessionID: eventSession.id })
-    await manager.shutdown()
-  }
-  console.log("PASS: native worktree discovery/create/remove, clone scope, selected HEAD, default parent, named branches, stable identity, nested paths and dirty/checked-out guards")
-}
+})
+
+console.log("PASS real worktree inventory, warm scan reuse, event-driven rename, refresh without re-emission, and checkout lifecycle")

@@ -4,9 +4,9 @@ Un onglet de projet relie CodeNomad à un dossier sur l’ordinateur du backend.
 
 ## Ouvrir un projet {#open-project}
 
-Sans onglet à restaurer ou après la fermeture du dernier onglet, CodeNomad affiche un onglet vide. Cliquez sur **Nouvelle instance** (`+`) ou utilisez `Ctrl/Cmd+N` pour ouvrir un nouvel onglet vide. Choisissez un projet dans **Parcourir** ou **Onglets récents**. **Onglet temporaire** et **Cloner un dépôt** utilisent le serveur local.
+Si aucun onglet n’est restauré ou si le dernier ferme, CodeNomad affiche un onglet vide. Depuis un projet, choisissez **Nouvel onglet** (`+`) ou `Ctrl/Cmd+N` pour en ouvrir un. Dans un onglet vide connecté et prêt, ce raccourci lance **Parcourir les dossiers** si le focus est dans le lanceur hors d’un champ de texte. Choisissez un projet dans **Parcourir** ou **Onglets récents**. **Onglet temporaire** et **Cloner un dépôt** utilisent le serveur local.
 
-Dans les onglets récents, **Ouvert** affiche l’onglet de cette fenêtre. Le point vert **Ouvert ailleurs** signale une connexion sur le serveur du projet en dehors de cette fenêtre. Cliquer sur la ligne ouvre un onglet distinct.
+Dans les onglets récents, le bouton **Ouvert** reprend la couleur d’accent du thème. Cliquez dessus pour retrouver l’onglet dans cette fenêtre. Le point vert **Ouvert ailleurs** signale une connexion sur le serveur du projet en dehors de cette fenêtre. Cliquer sur la ligne ouvre un onglet distinct.
 
 [Ouvrir un projet distant dans un onglet](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 
@@ -14,16 +14,18 @@ Pour une copie de dépôt, choisissez **Cloner un dépôt**, saisissez **URL du 
 
 Parcourir un serveur distant signifie parcourir son système de fichiers, pas votre téléphone ou ordinateur portable. Ouvrir un projet ne crée pas un démon OpenCode distinct par onglet. Les conversations sont des sessions natives OpenCode ; leur durée de vie n’est pas celle de l’onglet.
 
-Le clonage écrit un dépôt dans la destination. **Supprimer d'abord le dossier de destination s'il existe deja.** est destructeur : n’activez cette option que si tout ce qui s’y trouve peut être supprimé. Dans le doute, utilisez une nouvelle destination. Un échec de clonage n’est pas une raison de supprimer un projet existant ; vérifiez la destination et l’erreur signalées avant de réessayer.
+Le clonage écrit un dépôt dans la destination. **Supprimer d'abord le dossier de destination s'il existe déjà.** est destructeur : n'activez cette option que si tout ce qui s'y trouve peut être supprimé. Dans le doute, utilisez une nouvelle destination. Un échec de clonage n'est pas une raison de supprimer un projet existant ; vérifiez la destination et l'erreur signalées avant de réessayer.
 
-Les récents sont des raccourcis. Le menu d’actions de l’onglet vide propose **Renommer l'espace de travail** et **Retirer des récents** selon l'entrée ; retirer conserve fichiers et conversations. Dans l’onglet vide et le lanceur rapide, cliquer sur un projet local, distant ou un SideCar crée une nouvelle occurrence, même déjà ouvert. L'action séparée **Ouvert** (**Basculer vers le projet ouvert**) rejoint l'occurrence existante.
+Les récents sont des raccourcis. Le menu d’actions de l’onglet vide propose **Renommer l'espace de travail** et **Retirer des récents** selon l'entrée ; retirer conserve fichiers et conversations. Dans l’onglet vide et le lanceur rapide, cliquer sur un projet local, distant ou un SideCar crée une nouvelle occurrence, même déjà ouvert. L'action séparée **Ouvert** (**Basculer vers le projet ouvert**) rejoint l'occurrence existante. Le champ **Rechercher dans les onglets récents** filtre les **Onglets récents** par nom ou par chemin. **Onglets récents** garde les 200 derniers ouverts.
 
 L’action **Ouvert** sélectionne aussi un onglet qui attend son serveur et ferme l’onglet vide de départ.
 
-## Utiliser le lanceur de nouvelle instance {#new-instance-launcher}
+## Utiliser le menu Nouvel onglet {#new-instance-launcher}
 
-Appuyez longuement ou faites un clic droit sur `+` ; lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
-Tab ouvre la recherche, les flèches et Entrée sélectionnent, et Échap rend le focus à `+`.
+Cliquez sur le petit triangle dans le coin du `+`, ou faites un appui long ou un clic droit sur le `+`. Lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
+Tab permet d’accéder à la recherche. Survolez une ligne ou utilisez les flèches pour la mettre en surbrillance. Entrée ouvre le résultat en surbrillance, ou le premier si aucun ne l’est. Échap rend le focus à `+`.
+
+Dans le lanceur, sélectionnez un SideCar en cours d’exécution par son nom pour l’ouvrir dans un nouvel onglet.
 
 ## Fermer un onglet de projet {#close-stop}
 
@@ -36,7 +38,7 @@ Tab ouvre la recherche, les flèches et Entrée sélectionnent, et Échap rend l
 | Fermer l’onglet | Retire la connexion de projet CodeNomad de cet onglet ; un autre onglet ouvert séparément sur le même dossier n’est pas affecté | Ne supprime ni les fichiers du projet ni l’historique natif, n’arrête pas les sessions et ne décharge pas la Location d’OpenCode |
 | Arrêter la session | Exécution de la conversation sélectionnée | Ne ferme pas le projet et ne supprime pas son historique |
 
-Les brouillons et pièces jointes non envoyés de l’onglet fermé reviennent quand vous rouvrez le même dossier dans cette fenêtre ; elle les garde pour ses 16 derniers projets fermés, jusqu’à son rechargement ou sa fermeture. Ils ne font pas partie de la restauration au démarrage.
+Les brouillons et pièces jointes non envoyés reviennent quand vous rouvrez le même dossier de projet dans la fenêtre. La fenêtre conserve les brouillons ordinaires de 16 projets récemment fermés au maximum, tant qu’elle reste ouverte. CodeNomad conserve aussi les brouillons et pièces jointes admissibles après rechargement pour vérifier si une demande non confirmée a été envoyée.
 
 Lorsque vous fermez ou rechargez une fenêtre ou un onglet du navigateur, ou quittez l’application, CodeNomad demande aux serveurs de libérer les connexions de projet correspondantes. Un serveur inaccessible peut conserver les enregistrements. Les autres fenêtres gardent leurs onglets. La restauration au démarrage reconnecte les onglets enregistrés et conserve les dossiers temporaires ouverts. Pour arrêter une exécution, arrêtez-la explicitement ; voir [Configuration d’OpenCode](opencode.md) pour la maintenance du service partagé.
 
@@ -46,7 +48,7 @@ Un onglet dupliqué ouvre ses propres connexions de projet. Une connexion encore
 
 ## Restaurer les onglets distants {#restore-remote-tabs}
 
-Au rechargement, si la restauration est activée, les onglets distants retrouvent leur ordre, leur sélection et leurs brouillons. Un serveur indisponible laisse un onglet en attente : choisissez **Réessayer** à son retour, ou **Se connecter** avec son nom d’utilisateur/mot de passe ou un lien dans **Nouveau lien d’appairage**. Les autres serveurs restent utilisables. **Serveur introuvable** signifie que le serveur enregistré est introuvable.
+Après rechargement avec la restauration activée, les onglets distants conservent leur ordre, leur sélection et leurs brouillons. Choisissez **Réessayer** lorsque le serveur revient. Pour vous réappairer en HTTPS ou via le tunnel, collez un nouveau lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**. Réservez les identifiants de connexion au bouclage HTTP. Les autres serveurs restent utilisables. **Serveur introuvable** indique que le serveur enregistré est introuvable.
 
 **Réessayer** reconnecte le projet sur le serveur enregistré et recrée sa connexion si nécessaire.
 
@@ -60,19 +62,21 @@ Au rechargement, si la restauration est activée, les onglets distants retrouven
 
 | Choix | Effet | Récupération |
 | --- | --- | --- |
-| Garder | Ferme le projet dans CodeNomad, conserve le dossier et les conversations, retire son statut temporaire et ajoute un projet récent | Rouvrir depuis les dossiers récents ; le dossier n’est pas déplacé |
+| Garder | Ferme le projet dans CodeNomad, conserve le dossier et les conversations, retire son statut temporaire et l'ajoute aux **Onglets récents** | Rouvrir depuis les **Onglets récents** ; le dossier n’est pas déplacé |
 | Jeter | Supprime les conversations, fichiers et brouillons non envoyés de l’espace de travail temporaire | Aucune annulation ; enregistrez d’abord ailleurs ce dont vous avez besoin |
 | Annuler | Laisse l’espace de travail temporaire ouvert | Continuer à travailler ou décider plus tard |
 
 Un onglet temporaire intact, sans conversation, fichier ni brouillon non envoyé, est supprimé discrètement à la fermeture. Les onglets temporaires ouverts participent à la restauration normale au démarrage.
 
-La suppression est refusée si une conversation est active ou si le dossier est ouvert dans un autre onglet/une autre fenêtre. Arrêtez l’exécution et fermez d’abord les autres vues. En cas d’échec, l’espace reste temporaire : résolvez le problème signalé et réessayez plutôt que de supprimer manuellement un répertoire parent.
+La suppression est refusée si une conversation est active ou si le dossier est ouvert dans un autre onglet/une autre fenêtre. Arrêtez l’exécution et fermez d’abord les autres vues. Si le dossier n’a pas pu être supprimé, résolvez le problème signalé puis réessayez. L’écriture du registre peut échouer après la suppression du dossier et de l’entrée de l’espace de travail ; il ne reste alors plus d’espace sur lequel réessayer.
 
 ## Sélectionner ou créer un worktree {#select-create-worktree}
 
 1. Ouvrez une conversation parente et utilisez le sélecteur de worktree de sa zone de saisie. Sur les dispositions étroites, il se réduit à une flèche.
 2. Sélectionnez un worktree découvert existant ou choisissez **+ Créer un worktree**.
 3. Pour une création, saisissez **Nom** et choisissez **Créer et utiliser le worktree**.
+
+Chaque ligne de worktree propose aussi **Copier le chemin** et, pour les projets locaux dans l’application de bureau, **Ouvrir dans le gestionnaire de fichiers**.
 
 Quand le projet est un dossier situé dans un dépôt, seuls les worktrees qui contiennent ce dossier sont proposés. Pour créer un worktree depuis un tel dossier, Git doit le suivre. Un nouveau nom de branche part du HEAD de la copie sélectionnée. Un nom de branche existant utilise sa révision actuelle ; Git peut refuser une branche déjà extraite ailleurs. Les worktrees utilisent l’emplacement par défaut `.codenomad/worktrees`. Les modifications non validées restent dans la copie d’origine ; la création ne les copie pas dans le nouveau worktree.
 

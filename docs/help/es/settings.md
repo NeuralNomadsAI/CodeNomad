@@ -1,20 +1,20 @@
 # Configuración y disposición
 
-Preferencias usa el servidor del proyecto seleccionado para sus ajustes, proveedores, estadísticas y memoria, incluida la limpieza. Si el servidor no está disponible, los controles del proyecto permanecen inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de Imágenes y Búsqueda web corresponden al servidor del proyecto, incluidos sus valores globales.
+La ventana de escritorio **Configuración** usa el servidor del proyecto seleccionado para sus ajustes, proveedores y estadísticas. **Memoria** y **Ordenar** usan ese servidor en conexiones locales y directas. No están disponibles a través del servicio de retransmisión para servidores guardados. Si ese servidor no está disponible, los controles de proyecto quedan inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de imágenes y búsqueda web siguen al servidor del proyecto y sus valores globales.
 
 ## Abrir la configuración e identificar el ámbito {#open-settings}
 
-1. Abre **Configuración** con el engranaje **Abrir configuración** de la barra de pestañas. Accesos directos como **Gestionar proveedores** en el selector de modelos, el engranaje del panel Misiones o el engranaje **Configuración** del historial de notificaciones abren directamente la sección correspondiente.
-2. Selecciona una sección. Las ventanas locales de Electron y Tauri abren o enfocan una única ventana nativa de Preferencias; las vistas de navegador y remotas usan la pantalla de configuración integrada.
+1. Usa el engranaje **Abrir configuración** de la barra de pestañas. Vuelve a pulsar el engranaje para cerrar la ventana. La aplicación de escritorio abre una ventana nativa, incluso desde un proyecto remoto guardado. Las aplicaciones móviles y de navegador muestran los ajustes en la vista principal.
+2. Elige una sección. **Gestionar proveedores** en el selector de modelos y el engranaje del historial de notificaciones abren sus secciones directamente. El engranaje del panel de misiones abre **Configuración**; allí selecciona **Misiones**.
 3. Comprueba el ámbito del ajuste y cualquier acción de **Guardar** antes de salir.
 
-La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los ajustes de las API de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Pasa el puntero o enfoca la **i** junto al título de un ajuste para ver una explicación breve. Cuando enlaza a la ayuda, haz clic, pulsa Intro o tócala para abrir la sección correspondiente en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. Los iconos que solo tienen una descripción la muestran al tocarlos. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
+La mayoría de las elecciones se aplican inmediatamente, incluidas las preferencias de Misiones, que guardan cada cambio en cuanto lo haces. Los ajustes de las API de voz, los colores de paletas personalizadas y Archivos de configuración requieren pulsar **Guardar**. Haz clic, pulsa Intro o toca la **i** junto al título de un ajuste para ver una explicación breve, y repite para cerrarla. Cuando el ajuste tiene su propia sección de ayuda, la **i** abre esa sección en el idioma de la interfaz, en el navegador del sistema o en otra pestaña. **Configuración → Info** también incluye la tarjeta **Apoyar a CodeNomad**: **Patrocinar o contribuir** abre la página [Apoyar a CodeNomad](sponsor.md).
 
 | Estado | Qué controla |
 | --- | --- |
 | Configuración de CodeNomad | Preferencias de interfaz compartidas y opciones marcadas como **Configuración del servidor**, como la API de voz, SideCars, Control remoto y Variables de entorno. |
 | Motores de voz | El [motor de dictado de escritorio](voice.md#desktop-dictation) se aplica a todos los proyectos del dispositivo. El [motor de conversación](voice.md#conversation) se elige para el perfil de escritorio o para el perfil del navegador y el servidor conectado. |
-| Disposición de ventana/pestaña de proyecto | Paneles abiertos, pestañas seleccionadas, estado del lector y borradores/disposición restaurables. No son configuración de OpenCode. |
+| Disposición de ventana/pestaña de proyecto | Estado de visualización de CodeNomad: paneles abiertos, pestañas seleccionadas, estado del lector y borradores y diseño que se pueden restaurar. |
 | Ajustes Global/Proyecto de OpenCode | Cambios nativos de plugins/configuración en el ámbito mostrado. Los controles de Proyecto requieren un proyecto/Location activo. |
 | Perfil de datos de escritorio | Ventanas nativas, estado de restauración y almacenamiento del navegador, independientemente del archivo de configuración y del servicio compartido de OpenCode. Consulta [Ventanas y datos de escritorio](desktop.md). |
 
@@ -38,22 +38,20 @@ Si los colores se vuelven difíciles de leer, elige **Contraste → Activado**. 
 
 ## Mantener el ordenador activo {#keep-computer-awake}
 
-En **Configuración → General**, **Mantener el ordenador activo mientras CodeNomad esté en ejecución** está desactivado por defecto. Actívalo para impedir la suspensión del sistema mientras haya una ventana local de CodeNomad abierta (aunque esté minimizada), incluso si ninguna sesión está trabajando; la pantalla puede seguir apagándose. Si se desactiva, CodeNomad mantiene el ordenador activo solo mientras una sesión está trabajando. La opción aparece solo en las ventanas locales de la aplicación de escritorio y en Preferencias; está oculta en las vistas de navegador y remotas.
+En la aplicación de escritorio local, **Configuración → General → Mantener el ordenador activo mientras CodeNomad esté en ejecución** está desactivado por defecto. Actívalo para impedir la suspensión del sistema en Windows, macOS y Linux mientras haya una ventana local abierta, incluso minimizada. Si está desactivado, el trabajo activo sigue evitando la suspensión. La pantalla puede apagarse en ambos casos. Un shell en segundo plano que sigue en ejecución en la carpeta de la conversación mostrada cuenta como trabajo activo; los de otras pestañas o carpetas no.
 
-## Permisos de las conversaciones nuevas {#new-conversation-permissions}
+## Permisos autónomos para conversaciones nuevas {#new-conversation-permissions}
 
-En **Configuración → General → Permisos de las conversaciones nuevas**, elige **Autónomo** (el valor predeterminado) o **Supervisado** para las conversaciones principales que crees en CodeNomad. Las conversaciones existentes no cambian. Para cambiar el modo de una de ellas, abre [Estado → Permisos](permissions.md#conversation-mode) en esa conversación.
+En **Configuración → General**, **Permisos autónomos para conversaciones nuevas** está activado de forma predeterminada para que las conversaciones principales que crees en CodeNomad empiecen en modo **Autónomo**. Desmárcalo para iniciarlas en modo **Supervisado**. Las conversaciones existentes no cambian. Para cambiar el modo de una de ellas, abre [Estado → Permisos](permissions.md#conversation-mode) en esa conversación.
 
 ## Memoria persistente del agente {#agent-memory}
 
-Los usuarios autenticados mediante Control remoto, HTTPS verificado, LAN o una PWA instalada pueden revisar y editar la memoria del proyecto local o remoto seleccionado y usar **Ordenar**.
+Consulta y edita la memoria mediante una conexión local o directa. Los navegadores emparejados y las PWA instaladas que usen Control remoto o HTTPS directo requieren `ui.settings.multiBackend: true` en el archivo `config.yaml` del servidor.
 
-CodeNomad intenta retirar las instrucciones de memoria obsoletas de la sesión; si esa limpieza también falla, las anteriores pueden permanecer hasta una actualización correcta.
-
-Abre **Preferencias → General → Memoria** (o **Configuración → General** en el navegador). La memoria está desactivada por defecto. Actívala para que el agente conserve hechos y preferencias útiles entre conversaciones. El interruptor se aplica a la configuración CodeNomad conectada; desactivarlo conserva las entradas y su historial. Mientras está desactivada, los agentes no reciben ninguna herramienta de memoria; el cambio se aplica a las conversaciones en curso en pocos segundos, sin reiniciar.
+En **Configuración → General**, abre **Memoria**. La memoria está desactivada por defecto. Actívala para que el agente conserve datos y preferencias útiles entre conversaciones. El ajuste se aplica a la configuración de CodeNomad conectada; al desactivarlo se conservan las entradas y su historial. Mientras esté desactivada, los agentes no pueden usar la herramienta de memoria. El cambio surte efecto en unos segundos sin reiniciar. En el siguiente prompt, CodeNomad intenta quitar las instrucciones de memoria ya adjuntas a la conversación. Si falla la limpieza, pueden seguir adjuntas.
 
 - **Acerca de ti**: hasta 60 entradas compartidas entre los proyectos de esta configuración.
-- **Proyecto**: hasta 200 entradas. Esta interfaz usa el proyecto seleccionado en Preferencias, o el proyecto activo de la ventana principal en los ajustes integrados. El servidor identifica el repositorio por su dirección remota Git normalizada, con la ruta local del repositorio como alternativa; los worktrees comparten esta memoria. Abre un proyecto para seleccionar este ámbito.
+- **Proyecto**: hasta 200 entradas. Este ámbito usa el proyecto seleccionado en la ventana de escritorio **Configuración** o el proyecto activo de la ventana principal en los ajustes integrados. El servidor identifica el repositorio por su dirección remota de Git normalizada o, si falta, por su ruta local. Los worktrees comparten la memoria. Abre un proyecto para usar este ámbito.
 
 1. Selecciona un ámbito, despliega su número de entradas (por ejemplo **7/200**) y selecciona una entrada. **Nuevo** y **Modificado** señalan cambios desde la última vez que se mostraron las entradas de ese ámbito en esta vista del navegador o escritorio; la línea del contador plegada también los muestra, y siguen visibles durante la visita actual.
 2. Edita **Título**, **Tipo** (**Hecho**, **Preferencia** o **Referencia**) y **Texto**, y pulsa **Guardar**. El título admite 60 caracteres y el texto 2000. **Cancelar** restaura el contenido guardado. Si alguien modificó la entrada, usa **Recargar** y revísala antes de guardar de nuevo.
@@ -62,7 +60,7 @@ Abre **Preferencias → General → Memoria** (o **Configuración → General** 
 
 **Requiere revisión** marca instrucciones sospechosas de eludir protecciones o revelar credenciales. Estas entradas siguen siendo editables aquí, cuentan para el límite y se excluyen de los títulos y lecturas del agente. Se comprueban en cada lectura; corrige y guarda el contenido o usa **Olvidar**.
 
-**Ordenar** pide confirmación y abre una conversación nueva en el proyecto mostrado en Preferencias para verificar y combinar el ámbito seleccionado. Conserva las entradas no verificables y las referencias externas e informa de los cambios. Requiere un proyecto abierto y memoria activada, legible y escribible con al menos una entrada sin marcar.
+**Ordenar** pide confirmación y abre una conversación en el proyecto mostrado en **Configuración** para verificar y combinar el ámbito seleccionado. Conserva las entradas no verificables y referencias externas e informa de los cambios. Requiere un proyecto abierto y memoria habilitada, legible y editable con al menos una entrada no marcada.
 
 La memoria la mantiene el agente. Si ya mantiene otra, como `.claude/…/MEMORY.md`, guarda una **Referencia** a ese archivo; los archivos externos conservan su propia gestión. El almacenamiento es solo local, sin sincronización remota. Consulta [Ventanas y datos de escritorio](desktop.md) para los límites de configuración y perfiles.
 
@@ -73,7 +71,7 @@ La memoria la mantiene el agente. Si ya mantiene otra, como `.claude/…/MEMORY.
 Arrastra el borde interior de un panel acoplado para cambiar su tamaño.
 
 1. Usa **Panel izquierdo** y **Panel derecho** en las esquinas de la cabecera exterior, o sus opciones del menú **Ver**, para mostrar u ocultar cada panel.
-2. Abre **Personalizar panel derecho** en el panel derecho. Usa las casillas para elegir pestañas integradas y secciones de Estado; al menos una sección de Estado permanece visible. Arrastra sobre estas casillas para ajustar varias a la vez.
+2. Abre **Personalizar panel derecho** en el panel derecho. Usa las casillas para elegir pestañas integradas y secciones de Estado; al menos una sección de Estado permanece visible. Arrastra el puntero sobre estas casillas para alternar varias a la vez.
 3. Arrastra las pestañas del panel derecho para reordenarlas. Usa **Restablecer** para restaurar las elecciones de disposición integradas.
 
 Reordena cualquier sección de Estado arrastrando por su asa o con las teclas Arriba/Abajo. La visibilidad y el orden persisten al recargar.
@@ -105,13 +103,17 @@ La compactación de las sesiones técnicas de las misiones no genera avisos.
 
 Por defecto, **Una sesión espera tu respuesta** y **Una sesión ha terminado** van solo a Sistema, para que los estados pasajeros de las sesiones no se acumulen en Historial; se refieren a las sesiones principales, no a los subagentes, y una sesión que detienes tú no se anuncia. Los errores siempre aparecen en pantalla y en Historial, diga lo que diga la tabla, y los mensajes breves de progreso solo se quedan en pantalla.
 
-El permiso del navegador/sistema operativo pertenece al dispositivo y al origen de la aplicación; una preferencia guardada no puede anular una denegación. Si está bloqueado, activa las notificaciones en los ajustes del navegador o sistema operativo y vuelve aquí. Los entornos no compatibles mantienen desactivada la columna Sistema.
+El permiso del navegador/sistema operativo pertenece al dispositivo y al origen de la aplicación; una preferencia guardada no puede anular una denegación. Si está bloqueado, activa las notificaciones en los ajustes del navegador o sistema operativo y vuelve aquí. Los entornos no compatibles, incluida la aplicación de Android, mantienen desactivadas la columna **Sistema** y **Notificar cuando la app tenga el foco** (las notificaciones en la aplicación y el historial siguen funcionando).
 
-El recuento de no leídos de la campana/historial, que solo cuenta las notificaciones dirigidas a Historial, controla el punto del favicon del navegador y el indicador nativo de la aplicación.
+El recuento de no leídos de la campana/historial, que solo cuenta las notificaciones dirigidas a Historial, controla el punto del favicon del navegador y el indicador nativo de la aplicación. Ver una conversación marca sus notificaciones como leídas. En **Icono de la aplicación**, **Mostrar el estado de las conversaciones** hace que el icono cuente en su lugar las conversaciones que esperan una respuesta o que terminaron sin haberse visto; en Windows, el botón de la barra de tareas muestra además una barra ámbar mientras una espera y una barra en movimiento mientras una trabaja.
 
 Si el sistema admite acciones de notificación, al hacer clic en una notificación se muestra la conversación si sigue abierta. Que la ventana pase al primer plano depende del entorno de escritorio.
 
 ## Opciones avanzadas {#advanced}
+
+Haz clic o toca la **i** junto a un interruptor desactivado para saber por qué no está disponible. El editor de configuración indica la línea de los errores de sintaxis JSON/JSONC y permite guardar.
+
+Los archivos de configuración requieren una conexión a un servicio OpenCode en ejecución. Si al guardar se detecta un conflicto o una posible escritura parcial, CodeNomad conserva tu borrador. Copia los cambios que quieras conservar antes de recargar el archivo. Los servidores antiguos pueden guardar sin comprobar si el archivo ha cambiado en disco. Si se pierde la respuesta de un servidor antiguo, un cliente nuevo no puede confirmar el guardado porque el servidor no devuelve la ruta resuelta ni el hash del contenido.
 
 1. Abre **Avanzado**.
 2. Marca o desmarca solo las opciones que necesites; cada cambio se guarda mediante las preferencias de CodeNomad. Para cambiar el entorno de ejecución de las sesiones, expande el grupo plegado **Variables de entorno** al final.
@@ -123,6 +125,7 @@ Si el sistema admite acciones de notificación, al hacer clic en una notificaci�
 | Enfocar la ventana existente en el segundo inicio | Solo escritorio nativo; cambia el comportamiento de la ventana en el segundo inicio, no la creación de pestañas. |
 | Saldo de créditos del proveedor | Muestra saldos complementarios en Uso; no compra créditos ni cambia de cuenta. |
 | Ocultar cambios solo de espacios | Omite archivos sin preparar con cambios solo de espacios/finales de línea de Cambios y sus acciones masivas; los archivos preparados siguen visibles. Consulta [Archivos](files.md). |
+| Respetar archivos .gitignore | Desactivado por defecto. Activado, oculta los archivos y carpetas ignorados por Git en el panel de archivos (Espacio de trabajo) y en la búsqueda de archivos `@`; las reglas `.ignore` (incluidas las negaciones `!`) siempre se aplican a la búsqueda `@`. Consulta [Archivos](files.md). |
 | Retener respuestas largas del asistente | Detiene el seguimiento automático cuando una respuesta en streaming supera el área visible. |
 | Variables de entorno | Se aplican en el servidor antes de cada mensaje o comando de sesión; las lecturas no actualizan ejecuciones ya iniciadas. Consulta [configuración de OpenCode](opencode.md). |
 

@@ -2,10 +2,28 @@
 
 Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nutzung Ihres laufenden CodeNomad-Backends ohne eingehenden Netzwerkport. Sie benötigt weder Serverpasswort, ein nicht an Loopback gebundenes `--host` noch VPN. Dies ist ein separater Zugriffsweg gegenüber [direkten Verbindungen](remote-access.md).
 
+## Headless-Server {#headless-server}
+
+```sh
+codenomad-rs serve --remote-control
+```
+
+Verwenden Sie `codenomad-rs` wie im Beispiel, wenn es im `PATH` liegt. Wenn Sie das Archiv selbst entpackt haben, verwenden Sie im entpackten Ordner unter macOS oder Linux `./codenomad-rs` und in PowerShell `.\codenomad-rs.exe`.
+
+Beim Start erscheinen einmaliger Kopplungslink und QR-Code, wenn die Standardausgabe ein Terminal ist. Sonst zeigt der Server den im Terminal auszuführenden Befehl. Führen Sie für jedes Gerät auf dem Host im Terminal als Serverbenutzer `codenomad-rs pair` aus. Verwenden Sie dieselbe Konfiguration wie bei `serve`, einschließlich `--config <path>` oder `CLI_CONFIG`, falls gesetzt.
+
+Führen Sie `./codenomad-rs pair --invite --name Ada` in einem Terminal aus, um eine benannte Einladung zu erstellen.
+
+### Jemanden einladen {#invite-someone}
+
+Eine Einladung koppelt ein Gerät über den Tunnel und ist standardmäßig sieben Tage gültig (`--days N`: 1–30). Teilen Sie den Link vertraulich wie ein Passwort. Die eingeladene Person kann den QR-Code scannen oder den Link in CodeNomad einfügen. Sind bereits 32 Geräte gekoppelt, widerrufen Sie eines, bevor die Einladung genutzt wird.
+
+Mit `pair --invites` sehen Sie, welche Einladungen wann genutzt wurden. Mit `pair --revoke-invite Ada` widerrufen Sie eine Einladung. Mit `--with-devices` widerrufen Sie auch den Zugriff des damit gekoppelten Geräts.
+
 ## Starten und koppeln {#start-and-pair}
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff**.
-2. Wählen Sie **Fernsteuerung starten**. Warten Sie auf **Bereit für Remote-Verbindungen**; erstmalige Bereitstellung von Tunnelidentität und Zertifikat kann dauern.
+2. Wählen Sie **Fernsteuerung starten**. Warten Sie auf **Bereit für Remote-Verbindungen**; erstmalige Bereitstellung von Tunnelidentität und Zertifikat kann dauern. Wählen Sie bei **Verbindung wird hergestellt…** **Fernsteuerung beenden**, um den Start abzubrechen.
 3. Scannen Sie unter **Weiteres Gerät verbinden** den QR-Code oder wählen Sie **Link kopieren** und öffnen Sie diesen Einmallink auf dem vorgesehenen Gerät.
 4. Behalten Sie die Websitedaten des gekoppelten Browsers. Öffnen Sie die Tunneladresse erneut zur Wiederverbindung, solange das Backend läuft.
 
@@ -15,39 +33,48 @@ Fügen Sie auf dem anderen Computer den Kopplungslink in **Einstellungen → Ser
 
 Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Servers oder Projekts ein.
 
+## Ein Gerät von einem gekoppelten Gerät aus hinzufügen {#add-device-from-paired-one}
+
+1. Öffnen Sie auf dem neuen Gerät die Fernsteuerungsadresse oder eine [verifizierte direkte HTTPS-Adresse](#direct-https) im Browser oder geben Sie sie in CodeNomad unter **Durchsuchen → Serveradresse oder -link** ein. Wählen Sie **Zugriff anfragen**. Auf dem ersten Verbindungsbildschirm von CodeNomad verwenden Sie **Serveradresse oder -link**.
+2. Zum Genehmigen oder Ablehnen einer Anfrage nutze die CodeNomad-App oder den CodeNomad-Webclient auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist. Öffne **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff. Wählen Sie einen gespeicherten Server zuerst unter **Durchsuchen** aus.
+
+Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Sie auf beiden Geräten denselben Tunnel oder dieselbe direkte HTTPS-Adresse. Anfragen laufen nach drei Minuten ab. Wählen Sie auf der Kopplungsseite oder in CodeNomad **Abbrechen**, um eine ausstehende Anfrage zurückzuziehen. Lassen Sie CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
+
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Wenn der Tunnel blockiert ist, das Backend aber über vertrauenswürdiges HTTPS erreichbar ist, etwa über einen Reverse-Proxy mit echtem Zertifikat, können Geräte stattdessen über diese Adresse koppeln. Zulässig sind die eigenen HTTPS-Adressen dieses Backends und die HTTPS-Origins in `CODENOMAD_ALLOWED_ORIGINS` (siehe [Erlaubte Ursprünge](remote-access.md#upgrading)); Loopback-Namen und einfaches HTTP koppeln nie. Die Fernsteuerung muss nicht gestartet sein.
+Geräte lassen sich bei gestopptem Tunnel direkt über LAN oder Tailscale koppeln. Fügen Sie den Link in CodeNomad ein oder scannen Sie den QR-Code in CodeNomad für Android. CodeNomad prüft das generierte Zertifikat anhand des Links. Koppeln Sie mit einem neuen Link, wenn sich das Zertifikat ändert. Wählen Sie einen gespeicherten Server unter **Durchsuchen** aus und fügen Sie den neuen Link in **Neuer Kopplungslink** ein. Browser zeigen eine Warnung, solange sie dem Zertifikat nicht vertrauen. [Konfigurierte DNS-Aliasse und Reverse-Proxys](remote-access.md#upgrading) verwenden [vertrauenswürdiges TLS](remote-access.md#tls).
+
+Verwenden Sie unterschiedliche Hostnamen, um mehrere Kopplungen im selben Browserprofil zu behalten. Cookies gelten für alle Ports eines Hostnamens. Eine Kopplung an einem anderen Port ersetzt daher das bisherige Kopplungs-Cookie des Browsers.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
-2. Wählen Sie unter **Direkte HTTPS-Kopplung** bei mehreren Einträgen die **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
-3. Öffnen Sie den Link auf dem Gerät wie einen Tunnel-Link. Sie können ihn auf einer anderen Seite anklicken.
+2. Wählen Sie unter **Direkte HTTPS-Kopplung** die Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
+3. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Link auf dem vorgesehenen Gerät.
 
-Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt. Ein Reverse-Proxy muss vertrauenswürdiges TLS terminieren, die ursprünglichen Header `Host` und `Origin` weitergeben und das Backend über Loopback oder ein geschütztes Netz erreichen.
+Für den Link gelten dieselben Regeln (fünf Minuten, einmalig); er ersetzt jeden ungenutzten Link, und wiederholte falsche Codes werden gedrosselt.
 
-Ein solches Gerät verbindet sich nur über seine HTTPS-Adresse, nie über den Tunnel, und **Gekoppelte Geräte** zeigt diese Adresse unter seinem Namen. Das Beenden der Fernsteuerung storniert den Link nicht und trennt diese Geräte nicht; **Widerrufen**, 30 Tage ohne Nutzung, das Limit von 32 Geräten oder das Entfernen der Adresse aus der Konfiguration beenden ihren Zugriff. Ein Browser mit widerrufenen oder abgelaufenen Gerätezugangsdaten für diese Adresse kann nicht auf das Serverpasswort ausweichen: Koppeln Sie erneut oder löschen Sie die Websitedaten, um sich mit dem Passwort anzumelden.
+Ein solches Gerät verbindet sich nur über seine HTTPS-Adresse, nie über den Tunnel, und **Gekoppelte Geräte** zeigt diese Adresse unter seinem Namen. Das Beenden der Fernsteuerung storniert den Link nicht und trennt diese Geräte nicht; **Widerrufen**, 30 Tage ohne Nutzung, das Limit von 32 Geräten oder das Entfernen der Adresse aus der Konfiguration beenden ihren Zugriff. Direktes HTTPS erfordert ein gekoppeltes Gerät. Wenn die Gerätezugangsdaten ablaufen, widerrufen oder mit den Websitedaten gelöscht werden, koppeln Sie erneut mit einem neuen Link.
 
 Siehe [verfügbare Funktionen](#remote-surface), einschließlich der direkten HTTPS-Ausnahme für SideCar-Inhalte. Die Kopplung erteilt keine Loopback-Rechte, auch nicht über einen Proxy auf dem Host.
 
 ## Gekoppelte Geräte verwalten {#paired-devices}
 
 1. Kehren Sie auf dem Host zu **Einstellungen → Remote-Zugriff → Fernsteuerung** zurück.
-2. Prüfen Sie **Gekoppelte Geräte** und deren **Zuletzt gesehen:**-Zeit. Jedes Gerät ist nach der Plattform und dem Browser benannt, die es gekoppelt haben, etwa `iPhone · Safari`.
+2. Prüfen Sie **Gekoppelte Geräte** und deren **Zuletzt gesehen:**-Zeit. Native Apps übermitteln den Geräte- oder Computernamen, Browser die Plattform und den Browser wie `iPhone · Safari`, und mit **Umbenennen** lässt sich jeder Name ändern.
 3. Wählen Sie **Widerrufen** für ein Gerät, das nicht länger zugreifen soll. Steht dort **Widerruf ausstehend**, wählen Sie vor dem Neustart des Hosts erneut **Widerrufen**.
 
-Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt eine neue Kopplung das am längsten nicht gesehene Gerät und schließt dessen Verbindungen.
+Widerruf beendet aktuelle HTTP-/SSE-Verbindungen des Geräts sowie zukünftigen Zugriff. Koppeln Sie zum Wiederherstellen mit einem neuen Link. Ein Gerät verfällt nach **30 Tagen ohne Nutzung**. Bei der **Grenze von 32 Geräten** ersetzt ein regulärer Kopplungslink das am längsten nicht gesehene Gerät und schließt dessen Verbindungen. Widerrufen Sie den Zugriff eines Geräts, bevor Sie eine Einladung verwenden oder ein neues Gerät genehmigen.
 
 Websitedaten löschen, Browserprofile wechseln oder privates Surfen kann erneute Kopplung erfordern.
 
-Eine Änderung des Direktzugriffspassworts widerruft Geräte **nicht**. **Fernsteuerung beenden** trennt den Tunnel, behält aber die Geräteliste; verwenden Sie **Widerrufen**, um die Berechtigung zu entfernen.
+Eine Änderung des lokalen Serverpassworts lässt die Gerätekopplungen bestehen. **Fernsteuerung beenden** trennt den Tunnel, behält aber die Geräteliste. Verwenden Sie **Widerrufen**, um den Zugriff zu entziehen.
 
 ### Ohne Positionsverlust erneut koppeln {#re-pair}
 
-1. Zeigt der Client **Dieses Gerät erneut koppeln**, lassen Sie diese Seite offen.
-2. Erstellen Sie auf dem Host einen Link für die ursprüngliche Verbindung: **Neuen Kopplungslink erstellen** für den Tunnel oder unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse** wählen und dann **HTTPS-Kopplungslink erstellen**. Öffnen Sie den Link im **selben Client-Browser/-Profil**. Ein separates Remote-Fenster verwendet seinen vorhandenen Speicher.
-3. Kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**; sie prüft auch erneut, wenn die Seite wieder den Fokus erhält.
+1. Zeigt der Browser **Dieses Gerät erneut koppeln**, lassen Sie die Seite offen. Öffnen Sie in der App das Verbindungsformular über die Zeile des gespeicherten Servers oder Projekts.
+2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse**, dann **HTTPS-Kopplungslink erstellen**.
+3. Öffnen Sie den Link im selben Browserprofil und kehren Sie zur wartenden Seite zurück. Sobald sie wieder den Fokus erhält oder sichtbar wird, prüft sie die Verbindung automatisch. Mit **Verbindung prüfen** können Sie auch manuell prüfen. Fügen Sie im Verbindungsformular des gespeicherten Servers den Link in **Neuer Kopplungslink** ein und wählen Sie **Verbinden**. Zeigt die Android-App **Serveradresse oder -link**, können Sie den neuen QR-Code stattdessen mit der Schaltfläche neben dem Feld scannen.
 
-Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war. Ein Direktzugriffspasswort kann die Fernsteuerungskopplung nicht wiederherstellen.
+Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war.
 
 ## Verfügbarkeit und Lebensdauer {#lifetime}
 
@@ -57,9 +84,9 @@ Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt
 | Remote-Browser schließen | Stoppt weder Host-Backend noch widerruft es das Gerät. |
 | Fernsteuerung beenden | Trennt den Tunnelzugriff und löscht automatisches Fortsetzen beim Start; behält Gerätedatensätze. |
 | Backend-Ende / letztes Desktop-Fenster schließt und App endet | Fernsteuerung geht offline. OpenCodes gemeinsamer Dienst kann weiterlaufen, kann diese Oberfläche aber nicht durch ein gestopptes Backend bereitstellen. |
-| Start nach aktiviert gelassener Fernsteuerung | Verbindet im Hintergrund ohne neuen Kopplungslink. Niemals gestartete Installationen aktivieren sich nicht selbst. |
+| Start nach aktivierter Fernsteuerung | Verbindet sich im Hintergrund erneut. Verwenden Sie auf einem Server ohne Oberfläche die [Kopplungsbefehle im Terminal](#headless-server). |
 
-Automatisches Fortsetzen beim Start ist auf ein Backend pro Konfigurationsverzeichnis begrenzt. Starten Sie keine konkurrierenden Hosts mit gleicher Konfiguration für zusätzliche Tunnelkapazität. Soll ein Host nach Desktop-Ende erreichbar bleiben, betreiben Sie einen separat verwalteten [eigenständigen Server](server.md); Fernsteuerung ist kein unabhängiger Daemon.
+Verwenden Sie für die automatische Wiederaufnahme einen Server je Konfigurationsverzeichnis. Damit die Fernsteuerung nach dem Beenden der Desktop-App erreichbar bleibt, starten Sie einen [eigenständigen Server](server.md) und lassen Sie ihn laufen.
 
 ## Verfügbare und nicht verfügbare Oberflächen {#remote-surface}
 
@@ -68,17 +95,16 @@ Gekoppelte Geräte können normale Projekt-/Unterhaltungs-APIs verwenden, Prompt
 | Oberfläche | Über Fernsteuerung |
 | --- | --- |
 | Normale authentifizierte Oberfläche, Arbeitsbereiche, Unterhaltungen und SSE | Für gekoppelte Geräte verfügbar. |
-| Passwortanmeldung/-abmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nicht verfügbar; Gerätezugangsdaten sind auch bei deaktivierter direkter Authentifizierung nötig. |
-| Fernsteuerungsstatus | Für gekoppelte Geräte lesbar; Verwaltung nicht verfügbar. Start/Stop, Kopplungserstellung, Geräteliste und Widerruf bleiben auf dem Host-Zugriffsweg. |
-| Gespeicherte Server und Backend-Relay | Authentifizierte Remote-Clients können alle Host-Server nutzen/verwalten, wenn Funktion und Host-Fähigkeiten dies erlauben. Neue Serverpasswörter/Kopplungslinks erfordern Fernsteuerung oder HTTPS statt unverschlüsseltem LAN-HTTP. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
+| Passwortanmeldung, Passwortänderungen, lokale Token-Ersteinrichtung | Nur über Loopback auf dem Host. Andere Geräte werden gekoppelt. |
+| Fernsteuerungsstatus | Gekoppelte Geräte können den Status, die Geräteliste und offene Zugriffsanfragen für ihren Tunnel oder ihre direkte HTTPS-Adresse einsehen. Das Starten und Stoppen, Erstellen von Kopplungslinks und Widerrufen von Geräten erfordert Hostzugriff. |
+| Gespeicherte Server und Backend-Relay | Gekoppelte Clients können die auf dem Host gespeicherten Server nutzen und verwalten, wenn die Funktion und der Host dies erlauben. Siehe [gespeicherte Server](remote-access.md#saved-servers). |
+| Verwaltung gekoppelter Server | Wähle in CodeNomad Desktop unter **Einstellungen → Info**, **Einstellungen → OpenCode**, **Einstellungen → Remote-Zugriff** oder **Einstellungen → Konfigurationsdateien** einen gekoppelten Server aus, um OpenCode-Protokolle einzusehen, gekoppelte Geräte zu verwalten (Kopplungslinks, Umbenennen, Widerrufen und Vorschauen, ohne den Tunnel zu stoppen), OpenCode-Konfigurationsdateien zu bearbeiten oder **Server aktualisieren** und **Server neu starten** auf einem eigenständigen Server auszuführen. Gekoppelte Browser bleiben von diesen Steuerungen ausgeschlossen. |
 | Desktop-Remote-Fenster und Fenster-Proxy | Nur auf dem Host (`/api/remote-proxy/`). |
-| SideCar-Inhalte und WebSockets (`/sidecars/`) | Über den Tunnel nicht verfügbar. Nutzen Sie Loopback oder aktivieren Sie den [direkten HTTPS-Zugriff auf SideCars](browser-sidecars.md#register-sidecar) auf dem Host. |
-| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und authentifizierte direkt verbundene Clients verfügbar. |
+| SideCar-Seiten und WebSockets (`/sidecars/`) | Der Tunnel blockiert beides. Ein über direktes HTTPS gekoppelter Browser kann beides nutzen, wenn auf dem Host [**SideCars über HTTPS öffnen**](browser-sidecars.md#register-sidecar) unter **Einstellungen → SideCars** aktiviert ist. |
+| SideCar-Registrierung (`/api/sidecars`) | Für gekoppelte Geräte und lokale Clients verfügbar. |
 | Inhalt der Web-Vorschau | [Sitzungsbrowser öffnen](browser-sidecars.md#session-browser) |
-| Automatisierungsbrücke | Nicht verfügbar (`/api/opencode-plugin/`). Native Desktop-Fähigkeiten werden nicht zu Browserfähigkeiten. |
+| Automatisierungsbrücke | Verwenden Sie für `/api/opencode-plugin/` den Loopback-Listener des Hosts. |
 | WebSocket-Upgrades | Für Web-Vorschauen und auf gekoppelten Geräten für [Live-Sprachgespräche](voice.md#conversation) verfügbar. |
-
-Verwenden Sie eine Loopback-Verbindung auf dem Host für hostgebundene Proxy-/WebSocket-Funktionen und die Fernsteuerungsverwaltung (`/api/remote-control/`). Auch direkter LAN-Zugriff erfordert dafür Loopback; siehe [Erlaubte Ursprünge](remote-access.md#upgrading).
 
 ## Relay und Datenschutz {#relay-privacy}
 
@@ -90,4 +116,4 @@ TLS endet im CodeNomad-Backend. Das Relay leitet Chiffretext weiter und kann Anw
 
 ## Administratorrichtlinie {#administrator-policy}
 
-Ein Administrator kann die Fernsteuerung für alle Benutzer eines Computers ausschalten: Setzen Sie die Umgebungsvariable `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu. Das Backend verbindet dann nie einen Tunnel, lehnt **Fernsteuerung starten** und Kopplungslinks ab und verbindet sich beim Start nicht erneut; die Einstellungen zeigen **Vom Administrator deaktiviert**. Zuvor gekoppelte Geräte können sich nicht verbinden und bleiben zum Widerrufen aufgelistet. Nicht gesetzt oder leer bedeutet keine Richtlinie; jeder andere Wert, auch nur Leerzeichen, verhindert den Start des Backends.
+Setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` systemweit und starten Sie CodeNomad neu, um den Tunnel sowie Kopplung und Zugriff gekoppelter Geräte über Tunnel und direktes HTTPS zu deaktivieren. Die Einstellungen zeigen **Vom Administrator deaktiviert**. Bereits gekoppelte Geräte bleiben zum Widerrufen aufgeführt. Eine nicht gesetzte oder leere Variable wendet keine Richtlinie an. Bei einem nicht leeren Wert entfernt das Backend führenden und nachgestellten Leerraum und vergleicht ohne Beachtung der Groß- und Kleinschreibung mit `disabled`. Jeder Wert, der dabei nicht übereinstimmt, auch reiner Leerraum, verhindert den Start des Backends.

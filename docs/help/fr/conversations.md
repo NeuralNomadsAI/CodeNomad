@@ -1,12 +1,14 @@
 # Conversations
 
-Les messages affichent du Markdown, du code, des diffs et les images de résultats d’outils prises en charge. Un patch portant sur plusieurs fichiers affiche les changements par fichier dans la limite d’affichage ; la copie de la sortie de l’outil inclut tous les fichiers. **Contenu des messages** change la visibilité sans supprimer les parties enregistrées ; [Historique](history.md#operation-reference) distingue les commandes d’affichage du nettoyage.
+Les messages affichent du Markdown, des formules mathématiques LaTeX en Unicode, du code, des diffs et les images de résultats d’outils prises en charge. Les formules LaTeX en ligne (`$...$`, `\(...\)`) et en bloc (`$$...$$`, `\[...\]`) s’affichent en typographie Unicode lisible sans toucher aux montants monétaires, aux variables shell ni au code. Un patch portant sur plusieurs fichiers affiche les changements par fichier dans la limite d’affichage ; la copie de la sortie de l’outil inclut tous les fichiers. **Contenu des messages** change la visibilité sans supprimer les parties enregistrées ; [Historique](history.md#operation-reference) distingue les commandes d’affichage du nettoyage.
 
 Les en-têtes de raisonnement et d’outils indiquent la durée de chaque étape, comptée en direct pendant son exécution ; les durées inférieures à une seconde ne sont pas affichées. Lorsque **Tokens** est affiché dans **Contenu des messages** (le préréglage **Tout** l’affiche), chaque message d’agent se termine par une seule ligne de tokens et de coût après son texte final. Cette ligne additionne le message et les messages contenant les outils et raisonnements que couvre son action **Supprimer les outils et raisonnements de cette réponse**, dans la transcription chargée ; dépliez-la pour les comptes de raisonnement et de cache.
 
 ## Diagrammes Mermaid {#mermaid}
 
-Les blocs `mermaid` et `mmd` sont rendus avec Mermaid Tiny après la fin du flux. Utilisez **Afficher la source** / **Afficher le diagramme** dans l’en-tête du code ; Copier conserve le texte source. Tiny exclut les mindmaps, les diagrammes d’architecture et KaTeX. Le rendu est local, sans réseau, limité à 50 000 caractères et 500 arêtes.
+Les organigrammes larges peuvent s’afficher de haut en bas pour tenir dans la largeur disponible.
+
+CodeNomad dessine les blocs `mermaid` et `mmd` au fil des lignes reçues. Si une ligne ne peut pas être dessinée, le dernier diagramme valide peut rester visible jusqu’à la fermeture du bloc. Utilisez **Afficher la source** / **Afficher le diagramme** dans l’en-tête du code ; Copier conserve le texte source. Les diagrammes d’architecture, kanban et de paquets affichent leur source. Le rendu est local, sans réseau, limité à 50 000 caractères et 500 arêtes.
 
 ## Trouver des conversations et naviguer {#navigate-conversations}
 
@@ -35,19 +37,26 @@ Les fenêtres reliées au même serveur CodeNomad et ouvertes sur le même dossi
 
 Choisissez **Archiver la session** dans les actions d’une ligne pour conserver son historique tout en retirant sa branche inactive de la navigation normale. La conversation sélectionnée et les conversations en cours de travail ou attendant une réponse restent accessibles. L’archivage n’arrête pas le travail, ne supprime aucun message et ne change pas l’état d’archivage propre aux sous-sessions.
 
-Ouvrez la recherche de sessions et choisissez **Sessions archivées** ou **Toutes les sessions**. Les lignes portent la mention **Archivée** et proposent **Restaurer la session**. Activez le filtre des sous-sessions pour trouver les enfants indépendamment, y compris sous un parent archivé. **Sessions non archivées** filtre selon l’état propre à chaque conversation. Restaurez un ancêtre archivé pour retrouver sa branche inactive dans la navigation normale.
+Ouvrez **Rechercher des sessions…** et choisissez **Sessions archivées** ou **Toutes les sessions**. Les lignes portent la mention **Archivée** et proposent **Restaurer la session**. Activez **Sous-sessions** pour trouver les enfants indépendamment, y compris sous un parent archivé. **Sessions non archivées** filtre selon l’état propre à chaque conversation. Restaurez un ancêtre archivé pour retrouver sa branche inactive dans la navigation normale.
 
 ## Choisir Agent, Modèle et Réflexion {#agent-model-thinking}
 
 1. Utilisez les sélecteurs d’agent et de modèle du pied de la zone de saisie avant l’envoi.
-2. Si le modèle expose des variantes, sélectionnez son effort de **Réflexion** ; **Par défaut** laisse la valeur native par défaut.
+2. Si le modèle expose des variantes, sélectionnez son effort de **Réflexion** ; **Par défaut** laisse la valeur native par défaut. Le niveau suit la conversation dans tous les onglets. Les nouveaux sous-agents en héritent sauf si un modèle leur est spécifiquement attribué.
 3. Envoyez le prochain prompt et vérifiez les métadonnées agent/modèle de la réponse pour diagnostiquer un résultat.
 
-Une nouvelle conversation démarre avec l’agent qu’OpenCode résout comme agent par défaut, qu’un plugin peut définir, sauf si vous en choisissez un autre. Les infobulles des sélecteurs indiquent leurs raccourcis.
+Une nouvelle conversation démarre avec l’agent qu’OpenCode résout comme agent par défaut, qu’un plugin peut définir, sauf si vous en choisissez un autre. Les profils de sous-agent portent un badge **sous-agent** dans le sélecteur d’agent et le sélecteur `@`. Les infobulles des sélecteurs indiquent leurs raccourcis.
 
 Ces choix d’exécution concernent les envois suivants, pas les réponses antérieures. Lire un ancien passage dans la chronologie ne remplace pas les choix actuels de la zone de saisie par les métadonnées historiques. La visibilité des modèles, les favoris et les connexions fournisseurs se gèrent dans [Fournisseurs](providers.md).
 
 ## Brouillons et pièces jointes {#drafts-attachments}
+
+Sélectionnez du texte dans un message, puis faites un clic droit sur la sélection. Sur téléphone, les actions apparaissent automatiquement. **Ajouter en citation** et **Ajouter en code** insèrent le texte au curseur ou remplacent la sélection dans le brouillon. **Copier** place uniquement le texte sélectionné dans le presse-papiers.
+
+Si la restauration au démarrage est activée, l’application de bureau restaure les fichiers et les images collées des brouillons enregistrés, dans les limites de pièces jointes.
+
+Survolez une image jointe pour l’aperçu ou choisissez **Agrandir l’image**.
+Utilisez **+** et **−** pour zoomer. Sélectionnez le pourcentage pour ajuster l’image à la fenêtre. **Échap** réinitialise d’abord le zoom, puis ferme l’aperçu.
 
 1. Rédigez dans la conversation sélectionnée. Changer de conversation conserve son brouillon au lieu de l’envoyer.
 2. Choisissez **Joindre un fichier…** dans le menu **Plus d'actions** de la zone de saisie, ou déposez ou collez, pour des fichiers de cet appareil ; ou tapez `@` pour sélectionner des fichiers du projet, agents ou compétences.
@@ -79,7 +88,7 @@ Les brouillons sont un état de travail côté client, pas des messages natifs p
 ## Commandes et mode shell {#commands-shell}
 
 1. Tapez `/` et sélectionnez une commande personnalisée découverte, puis fournissez ses arguments.
-2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide pour entrer en **Mode shell**.
+2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide — ou pendant la lecture de la conversation avec une zone de saisie vide — pour lui donner le focus et entrer en **Mode shell**.
 3. Envoyez la commande. La commande et sa sortie apparaissent dans la conversation comme un appel shell de l’agent. Pour quitter le mode shell sans l’exécuter, utilisez Échap, ou Retour arrière dans un champ vide.
 
 Seuls les noms de commandes slash connus passent par le chemin des commandes personnalisées ; un `/text` inconnu est un prompt ordinaire. Les pièces jointes fichier/image ne sont pas envoyées par ce chemin et restent disponibles pour un prompt ultérieur ; le texte collé utilisé dans les arguments est résolu dans ceux-ci.
@@ -99,6 +108,8 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. La modification restaure un prompt en attente et ses pièces jointes retirables dans la zone de saisie ; **Annuler la modification** quitte ce mode. Un prompt déjà consommé par OpenCode n’est plus une entrée en attente modifiable. Retirer une entrée n’annule pas le travail déjà effectué.
 
+Si l’envoi reste non confirmé après la tentative, choisissez **Garder en brouillon**. CodeNomad effectue une vérification : si la session est inactive et qu’OpenCode indique que le message portant cet identifiant exact est introuvable, vous pouvez renvoyer le brouillon. Si la session est toujours active, que le message est retrouvé ou que la vérification échoue, CodeNomad indique pourquoi l’envoi reste bloqué. Rien n’est envoyé automatiquement. Le message d’origine peut encore arriver ou avoir déjà été traité ; vérifiez la conversation et la file de messages avant de le renvoyer.
+
 ## Poser une question annexe avec /btw {#side-question}
 
 1. Envoyez `/btw your question` dans une conversation existante, ou `/btw` pour ouvrir la fenêtre de question annexe.
@@ -107,7 +118,7 @@ Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce
 
 C’est une demande au modèle distincte utilisant le contexte de la session. Elle n’exécute pas de boucle d’outils, n’effectue pas d’actions et n’ajoute pas sa question/réponse à la conversation. Les pièces jointes fichier/image restent dans la zone de saisie ; le texte collé utilisé dans la question est inclus comme texte.
 
-Fermer annule la demande annexe en attente sans interrompre la session principale. Quitter la conversation active efface cette fenêtre éphémère ; copiez d’abord ce dont vous avez besoin.
+La fenêtre de question annexe flotte en superposition non modale sur la conversation sans déplacer la zone de saisie ; appuyez sur **Échap** pour la fermer, puis envoyez à nouveau `/btw` pour rouvrir la dernière réponse sans nouvelle requête au modèle. Fermer annule une demande annexe en attente sans interrompre la session principale. Quitter la conversation active efface cette fenêtre éphémère ; copiez d’abord ce dont vous avez besoin.
 
 ## Continuer jusqu’à un objectif avec /goal {#goal}
 
@@ -121,16 +132,22 @@ Un objectif appartient à sa conversation : les sous-sessions et les bifurcation
 
 1. Créez ou gérez des automations planifiées ou événementielles dans une conversation avec `/automation` (ou via les outils d’automation de l’agent).
 2. Tant que la conversation comporte des automations, **Statut** les affiche au-dessus de **Tokens** (sous **Objectif** lorsqu’un objectif est actif) : chaque ligne montre son état (**Active**, **En pause** ou **Terminée**), son nom, la prochaine exécution ou la règle, et le nombre d’exécutions. Les automations terminées restent repliées sous **Terminées (N)** jusqu’à ouverture.
-3. Survolez une ligne ou donnez-lui le focus pour lire son déclencheur, sa planification et sa dernière sortie, ou cliquez dessus pour ouvrir la fenêtre de détail. Utilisez **Mettre l'automation en pause**, **Reprendre l'automation** ou **Supprimer l'automation** sur une ligne pour la piloter directement.
+3. Survolez une ligne ou donnez-lui le focus pour lire son déclencheur, sa planification et sa dernière sortie, ou cliquez dessus pour ouvrir la fenêtre de détail. Utilisez **Exécuter maintenant** (pour les automations planifiées actives quand OpenCode le prend en charge), **Mettre l'automation en pause**, **Reprendre l'automation** ou **Supprimer l'automation** sur une ligne pour la piloter directement. Pendant une exécution, la ligne affiche **En cours** et masque **Exécuter maintenant**.
 
 Seules les automations appartenant à la conversation active s’affichent. La suppression est définitive et n’annule pas le travail déjà effectué. Sans automation, ou avec un service OpenCode qui n’expose pas l’API d’automation, le bloc n’apparaît pas.
 
 ## Bifurquer, annuler et récupérer une exécution échouée {#fork-errors}
 
+L’annulation remet le texte d’origine dans le composeur, à la place du brouillon, et arrête d’abord une réponse en cours. **Rétablir le dernier message**, au-dessus de la conversation, restaure l’historique. Le serveur doit prendre en charge l’annulation et la suppression des outils et raisonnements.
+
 1. Sur un message, choisissez **Bifurquer après ce message** pour créer une conversation après ce point sans remplacer l’originale.
-2. Pour annuler, examinez attentivement **Annuler les changements jusqu'ici (supprime les messages)**. La palette propose **Annuler le dernier message** et **Rétablir le dernier message** pour l’annulation en cours. Annuler est désactivé sans message utilisateur annulable ; Rétablir est désactivé sans annulation en cours.
+2. Pour annuler, examinez attentivement **Annuler les changements jusqu'ici (supprime les messages)**. La palette propose **Annuler le dernier message** quand le dernier tour est chargé et qu’un message utilisateur peut être annulé, et **Rétablir le dernier message** quand une annulation est en cours.
 3. Si l’exécution échoue, consultez **Erreur de session**, l’erreur de réponse et les détails **Échec de l'envoi** avant d’envoyer à nouveau.
 
 La bifurcation copie le contexte de conversation jusqu’au point sélectionné ; elle ne crée pas de worktree Git et n’isole pas les fichiers. Le retour en arrière n’est pas une simple navigation. Vérifiez les effets sur les fichiers et la limite d’annulation avant de continuer ; utilisez une bifurcation pour une discussion alternative sans réécrire le parcours initial.
 
 Un statut **Nouvelle tentative** avec un compte à rebours signifie qu’OpenCode réessaie de lui-même après une erreur du fournisseur ; attendez ou arrêtez la session plutôt que d’envoyer à nouveau. Une exécution échouée peut déjà avoir exécuté des outils : vérifiez [Fichiers](files.md), les [demandes](permissions.md) en attente et l’activité native avant de réessayer. **Arrêter la session** interrompt l’exécution, sans annuler les changements aux fichiers ou aux services externes.
+
+**Reconnexion** peut indiquer que CodeNomad rétablit le flux d’événements ou actualise l’historique de la conversation. Dans une conversation déjà chargée, vous pouvez envoyer des messages ordinaires pendant que l’historique se met à jour après la reconnexion, sauf si une demande de page plus ancienne était en cours lors de la déconnexion. Les actions qui utilisent l’historique, comme `/undo`, attendent la fin de l’actualisation. Un envoi refusé conserve le brouillon et affiche une erreur. Si un message reste non confirmé, vérifiez-le avec [**Garder en brouillon**](#follow-ups). Une commande slash non confirmée attend son accusé de réception. La reconnexion ne renvoie rien automatiquement.
+
+L’enregistrement automatique peut écarter les plus anciens accusés de réception en attente pour les messages ou commandes des conversations fermées. Ils ne bloquent alors plus l’envoi après un redémarrage.

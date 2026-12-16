@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_title">סרוק קוד QR</string>
+    <string name="qr_scan_close">סגור</string>
+    <string name="qr_scan_torch_on">הפעל פנס</string>
+    <string name="qr_scan_torch_off">כבה פנס</string>
+</resources>

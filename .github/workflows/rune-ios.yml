@@ -1,0 +1,130 @@
+name: Rune iOS
+
+# Builds the Rune app for the iOS simulator and for iPhone: runs iOS simulator unit tests, verifies
+# unpaired and TLS-pinned HTTPS connected journeys with screenshots, and packs an unsigned .ipa.
+on:
+  push:
+    branches: ["dev", "rune/ios-**"]
+    paths:
+      - ".github/workflows/rune-ios.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "images/CodeNomad-Icon.png"
+      - "packages/rune-app/**"
+      - "packages/server-rs/**"
+      - "scripts/native-fixture-*.mjs"
+      - "scripts/rune/bundle-ios.sh"
+      - "scripts/rune/ios-frame.swift"
+      - "scripts/rune/ios-sim-e2e.mjs"
+      - "crates/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+  BUNDLE_ID: ai.neuralnomads.codenomad
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.1'
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            packages/server-rs
+          shared-key: rune-ios
+          cache-on-failure: true
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build for the simulator, iPhone and fixture server
+        run: |
+          set -euo pipefail
+          cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios-sim
+          cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios --release
+          cargo build --manifest-path packages/server-rs/Cargo.toml --bin codenomad-rs
+      - name: Bundle
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="codenomad-rune-app"))')
+          bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios-sim/debug/codenomad-rune iPhoneSimulator sim/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
+          codesign --force --sign - sim/CodeNomad.app
+          bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/release/codenomad-rune iPhoneOS Payload/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
+          mkdir -p dist
+          zip -qry "dist/CodeNomad-ios-unsigned-$version.ipa" Payload
+          ls -la dist
+      - name: Boot a simulator
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devs = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in devs if "iOS" in k), key=lambda k: [int(p) for p in k.rsplit("iOS-", 1)[1].split("-")])
+          phones = [d for d in devs[ios[-1]] if d["name"].startswith("iPhone")]
+          pro = [d for d in phones if "Pro" in d["name"]]
+          d = (pro or phones)[0]
+          print(d["udid"]); print(ios[-1], d["name"], file=sys.stderr)')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl ui "$udid" appearance light
+      - name: Run iOS simulator unit tests
+        run: |
+          set -euo pipefail
+          run_sim_tests() {
+            local pkg="$1"
+            shift
+            local bin out rc=0
+            bin=$(cargo test --no-run --target aarch64-apple-ios-sim -p "$pkg" --lib --message-format=json \
+              | python3 -c 'import json,sys; bins=[m["executable"] for line in sys.stdin if line.startswith("{") for m in [json.loads(line)] if m.get("reason")=="compiler-artifact" and m.get("profile",{}).get("test") and m.get("executable")]; print(bins[-1])')
+            out=$(xcrun simctl spawn "$UDID" "$bin" "$@") || rc=$?
+            printf '%s\n' "$out"
+            [ "$rc" -eq 0 ] || return "$rc"
+            python3 -c 'import re, sys; m = re.search(r"test result: ok\. (\d+) passed;", sys.argv[1]); assert m and int(m.group(1)) > 0, "Expected at least one passing simulator test"' "$out"
+          }
+          run_sim_tests codenomad-desktop-webview ios_backup_impl
+          run_sim_tests codenomad-tls-pin
+          run_sim_tests codenomad-client pairing
+      - name: End-to-end iOS simulator verification
+        run: |
+          set -euo pipefail
+          mkdir -p shots
+          swiftc scripts/rune/ios-frame.swift -o "$RUNNER_TEMP/ios-frame"
+          status=0
+          RUNE_SERVER_EXE="$PWD/packages/server-rs/target/debug/codenomad-rs" \
+            IOS_FRAME_BIN="$RUNNER_TEMP/ios-frame" \
+            APP_PATH="$PWD/sim/CodeNomad.app" \
+            SHOTS_DIR="$PWD/shots" \
+            node scripts/rune/ios-sim-e2e.mjs || status=$?
+          for f in shots/*-stderr.txt; do
+            [ -f "$f" ] || continue
+            echo "--- $f"
+            cat "$f" || true
+          done
+          cp ~/Library/Logs/DiagnosticReports/*.ips shots/ 2>/dev/null || true
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rune-ios
+          path: |
+            shots/
+            dist/

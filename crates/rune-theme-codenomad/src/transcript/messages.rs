@@ -1,0 +1,266 @@
+use super::{
+    icons::ARROW_DOWN,
+    typography::{HEADER_BAR_MIN_HEIGHT, header_label_font, hover_actions},
+};
+use crate::{
+    Length, Space, TextRole,
+    layout::{Layout, dark},
+    shell::icons as shell_icons,
+    timeline::icons as timeline_icons,
+    tokens,
+};
+use rune::{El, TextStyle, Tx, col, icon, row, text};
+
+pub fn message_header(
+    is_user: bool,
+    speaker: &str,
+    timestamp: Option<&str>,
+    actions: Vec<El>,
+    reveal_actions: bool,
+) -> El {
+    message_header_with_status(is_user, speaker, timestamp, None, actions, reveal_actions)
+}
+
+pub fn message_header_with_status(
+    is_user: bool,
+    speaker: &str,
+    timestamp: Option<&str>,
+    status: Option<El>,
+    actions: Vec<El>,
+    reveal_actions: bool,
+) -> El {
+    let t = tokens(dark());
+    let (glyph, accent) = if is_user {
+        (&timeline_icons::USER, t.color("message-user-border"))
+    } else {
+        (&timeline_icons::BOT, t.color("message-assistant-border"))
+    };
+    let speaker_style = t.with_weight(t.text(TextRole::Title), "font-weight-semibold");
+    let timestamp_style = t.text_tight(TextRole::Small);
+    let speaker_group = row()
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .gap(t.space(Space::Xxs).px())
+        .child(
+            icon(glyph, t.length(Length::Icon).px())
+                .color(accent)
+                .a11y_hidden(),
+        )
+        .child(text(speaker).font(speaker_style).color(accent).truncate());
+    let left = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .child(speaker_group)
+        .children(timestamp.map(|stamp| {
+            text(stamp)
+                .font(timestamp_style)
+                .color(t.color("text-muted"))
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+        }));
+    row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(t.space(Space::Sm).px())
+        .child(left)
+        .children(status)
+        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
+}
+
+/// Solid `.message-queued-badge`: the already-localized queue label on the primary accent.
+pub fn queued_badge(label: &str) -> El {
+    let t = tokens(dark());
+    let size = t.number("font-size-xs").px();
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::AccentSolid)
+        .padding(t.space(Space::Md).px(), t.space(Space::Xs).px())
+        .font(
+            TextStyle::new(size, t.number("font-weight-bold").px())
+                .lh(size)
+                .tracking(size * 0.025),
+        )
+        .build()
+}
+
+/// Message stream block matching Solid `.message-stream-block` (1px vertical gap + bottom hairline
+/// separating consecutive messages, including consecutive assistant messages).
+pub fn message_block(key: String) -> El {
+    let t = tokens(dark());
+    col()
+        .key(key)
+        .w_full()
+        .gap(1.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_layout()
+}
+
+pub fn message_card(key: String, is_user: bool, header: El) -> El {
+    let t = tokens(dark());
+    let (bg, accent) = if is_user {
+        ("message-user-bg", "message-user-border")
+    } else {
+        ("message-assistant-bg", "message-assistant-border")
+    };
+    let card = col()
+        .key(key)
+        .w_full()
+        .fill(t.color(bg))
+        .border_sides([0.0, 0.0, 0.0, 1.0], t.color(accent))
+        .border_layout()
+        .box_shadow(rune::Shadow {
+            y: -1.0,
+            color: t.color("border-base"),
+            inset: true,
+            ..Default::default()
+        })
+        .gap(t.space(Space::Sm).px())
+        .hover_group();
+    let card = if is_user {
+        card.padding(t.space(Space::Md).px())
+    } else {
+        card.py(9.6).pl(10.4).pr(t.space(Space::Md).px())
+    };
+    card.child(header)
+}
+
+/// Assistant content segment matching Solid `.message-item-base.assistant-message`, with an
+/// optional speaker header (rendered on the first content segment of an assistant message).
+pub fn assistant_content_card(header: Option<El>) -> El {
+    let t = tokens(dark());
+    col()
+        .w_full()
+        .fill(t.color("message-assistant-bg"))
+        .border_sides([0.0, 0.0, 0.0, 1.0], t.color("message-assistant-border"))
+        .border_layout()
+        .gap(t.space(Space::Sm).px())
+        .py(9.6)
+        .pl(10.4)
+        .pr(t.space(Space::Md).px())
+        .hover_group()
+        .children(header)
+}
+
+/// System context message card matching Solid `system-message.tsx`:
+/// bordered `surface-secondary` section with chevron, Info icon, `System` label,
+/// optional truncated description, and top-bordered `surface-inset` body when expanded.
+pub fn system_card<S: 'static>(
+    key: String,
+    label: &str,
+    description: Option<&str>,
+    expanded: bool,
+    press: impl Fn(&mut S) + 'static,
+    body: Option<El>,
+) -> El {
+    let t = tokens(dark());
+    let label_font = header_label_font();
+    let desc_font = t.text_tight(TextRole::Small);
+    let fg = t.color("text-secondary");
+    let toggle = crate::disclosure::DisclosureHeader::new(expanded)
+        .key(format!("toggle-{key}"))
+        .min_h(HEADER_BAR_MIN_HEIGHT)
+        .gap(t.space(Space::Sm).px())
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
+        .chevron(crate::disclosure::transcript_chevron(expanded))
+        .child(
+            icon(&timeline_icons::INFO, t.length(Length::Icon).px())
+                .color(fg)
+                .a11y_hidden(),
+        )
+        .child(text(label).font(label_font).color(fg).nowrap())
+        .maybe_child(description.map(|desc| {
+            text(desc)
+                .font(desc_font)
+                .color(fg)
+                .min_w(0.0)
+                .grow(1.0)
+                .truncate()
+        }))
+        .on_toggle(press)
+        .build();
+    let body_el = body.map(|body| {
+        col()
+            .w_full()
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+            .border_layout()
+            .fill(t.color("surface-inset"))
+            .pad(Space::Md)
+            .child(body)
+    });
+    crate::card::Card::secondary()
+        .key(key)
+        .role("region")
+        .label(label)
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .child(toggle)
+        .maybe_child(body_el)
+        .build()
+}
+
+pub fn scroll_button<S: 'static>(
+    key: &'static str,
+    label: &str,
+    up: bool,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = dark();
+    let t = tokens(dark);
+    let button_size = t.length(Length::Control).px();
+    let glyph = if up { &shell_icons::UP } else { &ARROW_DOWN };
+    // Match Solid `.message-scroll-button` (transparent fill over transcript text) while sharing
+    // the unified Action icon-button rollover (`icon_muted` -> `icon_base` + hover/press fill).
+    let inner = crate::icon_button::IconButton::action(glyph, label)
+        .key(key)
+        .size(button_size)
+        .flush_plate()
+        .custom_glyph(
+            icon(glyph, t.length(Length::Icon).px())
+                .motion(rune::Spring::NONE)
+                .a11y_hidden(),
+        )
+        .disabled(disabled)
+        .activate_on_space(false)
+        .on_press_tx(press)
+        .build_for(dark)
+        .radius(button_size * 0.5)
+        .border(1.0, t.color("border-base"))
+        .wheel_passes_below()
+        .motion(rune::Spring::NONE);
+    crate::kit(dark)
+        .elevate(inner, &t.shadows("scroll-elevation-shadow"))
+        .wheel_passes_below()
+        .motion(rune::Spring::NONE)
+}
+
+/// The transcript lane mounts these after history, below conversation and window overlays.
+pub fn scroll_controls(_locale: &str, oldest: Option<El>, latest: Option<El>) -> Option<El> {
+    if oldest.is_none() && latest.is_none() {
+        return None;
+    }
+    let t = tokens(dark());
+    let bottom_inset = t.space(Space::Xxs).px();
+    Some(
+        row()
+            .key("transcript-scroll-controls-slot")
+            .pin(Some(0.0), None, Some(0.0), Some(bottom_inset))
+            .justify_center()
+            .motion(rune::Spring::NONE)
+            .child(
+                row()
+                    .key("transcript-scroll-controls")
+                    .items_center()
+                    .gap(t.space(Space::Xs).px())
+                    .motion(rune::Spring::NONE)
+                    .children(oldest)
+                    .children(latest),
+            ),
+    )
+}

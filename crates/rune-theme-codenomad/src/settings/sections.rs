@@ -1,0 +1,279 @@
+use super::{card_title, icons, setting_row_with_info};
+use crate::{
+    Space, TextRole,
+    layout::{self, Layout},
+    tokens,
+};
+use rune::{El, col, el, row, text};
+
+pub fn binary_list(items: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    let rows = items.into_iter().enumerate().map(|(index, item)| {
+        if index == 0 {
+            item
+        } else {
+            el().full_width()
+                .min_w(0.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"))
+                .child(item)
+        }
+    });
+    crate::selection_controls::RadioGroup::new("", "")
+        .roving(false)
+        .container(
+            col()
+                .full_width()
+                .min_w(0.0)
+                .border(1.0, t.color("border-base")),
+        )
+        .children(rows)
+        .build()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn binary_row_item<S: 'static>(
+    label: &str,
+    path: Option<&str>,
+    caption: Option<&str>,
+    selected: bool,
+    disabled: bool,
+    key: String,
+    select: impl Fn(&mut S) + 'static,
+    remove: Option<(String, &str, impl Fn(&mut S) + 'static)>,
+) -> El {
+    let t = tokens(layout::dark());
+    let mut details = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xxs)
+        .child(
+            text(label)
+                .text_role(TextRole::Body)
+                .color(t.color("text-primary"))
+                .shrink()
+                .truncate()
+                .a11y_hidden(),
+        );
+    if let Some(path) = path {
+        details = details.child(
+            text(path)
+                .text_role(TextRole::Mono)
+                .color(t.color("text-muted"))
+                .literal_direction()
+                .truncate(),
+        );
+    }
+    if let Some(caption) = caption {
+        details = details.child(
+            text(caption)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .role("status"),
+        );
+    }
+    let mut radio =
+        crate::selection_controls::Radio::custom_content(key.clone(), label, selected, details)
+            .key(key)
+            .disabled(disabled)
+            .on_select(select);
+    if let Some(path) = path.filter(|p| *p != label) {
+        radio = radio.description(path);
+    }
+    let content_btn = radio
+        .build()
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Sm).px());
+    let (fill, _, _) =
+        crate::list_row::RowSelection::NeutralStrong.resolve(layout::dark(), selected);
+    let mut line = row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .fill(fill)
+        .child(content_btn);
+    if let Some((remove_key, remove_label, on_remove)) = remove {
+        let rm_btn = crate::icon_button::IconButton::danger(&icons::TRASH_2, remove_label)
+            .profile(crate::icon_button::IconButtonProfile::Toolbar)
+            .disabled(disabled)
+            .activate_on_space(false)
+            .key(remove_key)
+            .on_press_tx(move |s, _| on_remove(s))
+            .build();
+        line = line.child(el().pr(t.space(Space::Xs).px()).child(rm_btn));
+    }
+    line
+}
+
+pub fn color_scheme(
+    title: &str,
+    mode: &str,
+    segments: El,
+    contrast: El,
+    workbench: El,
+    name_editor: Option<El>,
+    error: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let mode_group = row()
+        .center_y()
+        .flex_wrap()
+        .separate(Space::Sm)
+        .child(
+            text(mode)
+                .text_role(TextRole::Label)
+                .color(t.color("text-muted")),
+        )
+        .child(segments);
+    col()
+        .full_width()
+        .separate(Space::Sm)
+        .child(card_title(title))
+        .child(
+            row()
+                .full_width()
+                .min_w(0.0)
+                .flex_wrap()
+                .center_y()
+                .justify_between()
+                .separate(Space::Sm)
+                .pb(t.space(Space::Sm).px())
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+                .child(mode_group)
+                .child(contrast),
+        )
+        .child(workbench)
+        .children(name_editor)
+        .children(error)
+}
+
+pub fn startup_state_card_with_profiles(
+    title: &str,
+    info: El,
+    switch: El,
+    clear_button: El,
+    feedback: Option<(&str, bool)>,
+    profiles: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let notice = feedback.map(|(message, is_error)| {
+        let color = if is_error {
+            t.color("status-error")
+        } else {
+            t.color("text-muted")
+        };
+        text(message)
+            .role(if is_error { "alert" } else { "status" })
+            .text_role(TextRole::Label)
+            .color(color)
+            .key("startup-state-feedback")
+    });
+    col()
+        .key("startup-state-settings")
+        .full_width()
+        .separate(Space::Sm)
+        .child(setting_row_with_info(title, Some(info), switch))
+        .child(row().full_width().justify_end().child(clear_button))
+        .children(notice)
+        .children(profiles)
+}
+
+/// Sober pill chip badge for memory status counts matching Solid `.agent-memory-badge`.
+pub fn memory_badge(label: &str, _warning: bool) -> El {
+    let t = tokens(layout::dark());
+    let style = rune::TextStyle::new(11.2, t.number("font-weight-medium").px()).lh(14.0);
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::Inset)
+        .padding(6.0, 2.0)
+        .font(style)
+        .build()
+}
+
+/// Inline Tidy button + info icon group sized to content so it stays on the same toolbar row
+/// as the scope selector and wraps cleanly on narrow widths (matching Solid `.agent-memory-tidy`).
+pub fn memory_tidy_group(button: El, info: El) -> El {
+    row()
+        .center_y()
+        .separate(Space::Sm)
+        .child(button)
+        .child(info)
+}
+
+/// Memory toolbar: scope selector on the left, Tidy button + info icon aligned to the right.
+pub fn memory_toolbar(left: El, right: El) -> El {
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .separate(Space::Sm)
+        .child(left)
+        .child(right)
+}
+
+/// Top toolbar for Config Files: file selector on the left, status + icon buttons on the right.
+pub fn config_files_toolbar(picker: El, status: Option<El>, save_btn: El, reload_btn: El) -> El {
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .separate(Space::Sm)
+        .child(el().grow(1.0).shrink().min_w(200.0).child(picker))
+        .child(
+            row()
+                .center_y()
+                .separate(Space::Xs)
+                .children(status)
+                .child(save_btn)
+                .child(reload_btn),
+        )
+}
+
+/// Multi-line scrollable monospace code editor for Config Files on shared `code_kit`.
+/// Never clamps to 1 line (`auto_grow(1, 1)` is never applied here).
+pub fn code_editor<S: 'static>(
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    disabled: bool,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
+    on_change: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let kit = crate::document_reader::editor::code_kit(layout::dark());
+    rune_kit::TextArea::new(edit)
+        .label(label)
+        .placeholder(placeholder)
+        .width(None)
+        .rows(24)
+        .max_height(540.0)
+        .scroll_bar_styled(crate::layout::scroll_bar_style())
+        .disabled(disabled)
+        .on_edit(on_edit)
+        .on_change(on_change)
+        .build(&kit)
+        .literal_direction()
+}
+
+pub fn contrast_controls<S: 'static>(
+    label: &str,
+    help: &str,
+    help_open: bool,
+    controls: El,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .flex_wrap()
+        .center_y()
+        .separate(Space::Xs)
+        .child(
+            text(label)
+                .text_role(TextRole::Label)
+                .color(t.color("text-muted")),
+        )
+        .child(crate::info_trigger::tip(label, help, help_open, toggle).key("contrast-info"))
+        .child(controls)
+}

@@ -1,45 +1,73 @@
 import assert from "node:assert/strict"
-import { realpath } from "node:fs/promises"
-import { tsImport } from "tsx/esm/api"
+import { stat, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { isWorktreeError } from "@opencode/client"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
-// Called only by the isolated location fixture, using its synthetic repository,
-// native client and private daemon. Never discovers the user's service.
-export async function testNativeWorktreeFamily({ client, rootLocation, worktreeLocation }) {
-  const { moveProjectSessionFamily, removeProjectWorktree } = await tsImport("../packages/server/src/workspaces/project-session-families.ts", import.meta.url)
-  const { locationRequestOptions, readLocationRef } = await tsImport("../packages/server/src/opencode/compatibility/location.ts", import.meta.url)
-  const source = { directory: rootLocation.directory }
-  const root = await client.session.create({ location: { directory: source.directory }, title: "Synthetic family root" }, locationRequestOptions(source))
-  const seed = await client.session.create({ location: { directory: source.directory }, title: "Synthetic family child" }, locationRequestOptions(source))
-  const exported = await client.session.export({ sessionID: seed.id })
-  await client.session.remove({ sessionID: seed.id })
-  const child = await client.session.import({ ...exported, info: { ...exported.info, parentID: root.id }, location: { directory: source.directory } }, locationRequestOptions(source))
-  assert.equal(child.parentID, root.id)
-  const resolveExactDirectory = directory => realpath(directory).catch(() => undefined)
-  try {
-    await client.worktree.refresh({ projectID: rootLocation.project.id }, locationRequestOptions(readLocationRef(rootLocation), { includeDirectory: true }))
-    const moved = await moveProjectSessionFamily({
-      client, projectLocation: source, sessionId: child.id,
-      targetDirectory: worktreeLocation.directory, resolveExactDirectory,
-    })
-    assert.deepEqual(new Set(moved.sessionIds), new Set([root.id, child.id]))
-    for (const session of [root, child]) {
-      assert.deepEqual(readLocationRef((await client.session.get({ sessionID: session.id })).location), readLocationRef(worktreeLocation))
+let repo, linked, beforeNativeDelete, nativeDelete
+let deleteAttempts = 0
+await withCodenomadRs({
+  cli: process.argv[2], git: false,
+  async prepare({ root, env }) {
+    repo = path.join(root, "project")
+    linked = path.join(root, "linked")
+    await initRepository(env, repo)
+    git(env, repo, "worktree", "add", "-b", "linked-fixture", linked)
+  },
+  async onNativeRequest(req, _res, url) {
+    if (req.method !== "DELETE" || url.pathname !== "/api/worktree") return
+    deleteAttempts++
+    await beforeNativeDelete()
+    return (status, body) => { nativeDelete = { status, body } }
+  },
+}, async ({ client, openWorkspace, fetch, signal }) => {
+  const workspace = await openWorkspace(repo)
+  const native = { signal }
+  const parent = await client.session.create({ location: workspace.location, title: "Synthetic family root" }, native)
+  const seed = await client.session.create({ location: workspace.location, title: "Synthetic family child" }, native)
+  const exported = await client.session.export({ sessionID: seed.id }, native)
+  await client.session.remove({ sessionID: seed.id }, native)
+  const child = await client.session.import({
+    ...exported, location: workspace.location, info: { ...exported.info, parentID: parent.id },
+  }, native)
+  assert.equal(child.parentID, parent.id)
+
+  const base = `/api/workspaces/${workspace.id}`
+  const { worktrees } = await request(fetch, `${base}/worktrees?fresh=true`)
+  const target = worktrees.find(entry => entry.branch === "linked-fixture")
+  assert.ok(target)
+  const move = await request(fetch, `${base}/sessions/${child.id}/worktree`, {
+    method: "POST", body: { worktreeSlug: target.slug },
+  })
+  assert.equal(move.rootSessionId, parent.id)
+  assert.equal(move.worktreeSlug, target.slug)
+  assert.deepEqual(new Set(move.sessionIds), new Set([parent.id, child.id]))
+  const assertLocation = async directory => {
+    for (const { id } of [parent, child]) {
+      assert.equal(path.resolve((await client.session.get({ sessionID: id }, native)).location.directory), path.resolve(directory))
     }
-    await assert.rejects(removeProjectWorktree({
-      client, projectLocation: readLocationRef(worktreeLocation), targetDirectory: worktreeLocation.directory,
-      rootDirectory: rootLocation.directory, resolveExactDirectory, isTargetRegistered: async () => true,
-      remove: async () => {
-        for (const session of [root, child]) {
-          assert.deepEqual(readLocationRef((await client.session.get({ sessionID: session.id })).location), readLocationRef(rootLocation))
-        }
-        throw new Error("Synthetic family Git removal refusal")
-      },
-    }), /Synthetic family Git removal refusal/)
-    for (const session of [root, child]) {
-      assert.deepEqual(readLocationRef((await client.session.get({ sessionID: session.id })).location), readLocationRef(worktreeLocation))
-    }
-    console.log("PASS: native complete family move, worktree refresh and verified evacuation rollback")
-  } finally {
-    await Promise.allSettled([child, root].map(session => client.session.remove({ sessionID: session.id })))
   }
-}
+  await assertLocation(linked)
+
+  // The actual Git remove sees a dirty checkout only after both sessions have been evacuated.
+  beforeNativeDelete = async () => {
+    await assertLocation(repo)
+    await writeFile(path.join(linked, "dirty-after-preflight.txt"), "preserve this file\n")
+  }
+  const refused = await fetch(`${base}/worktrees/${target.slug}?force=false`, {
+    method: "DELETE", signal: AbortSignal.timeout(60_000),
+  })
+  const details = await refused.text()
+  assert.equal(deleteAttempts, 1, details)
+  assert.equal(refused.status, 502, details)
+  assert.equal(nativeDelete?.status, 400, "OpenCode refused the removal")
+  const error = JSON.parse(nativeDelete.body)
+  assert.ok(isWorktreeError(error), JSON.stringify(error))
+  assert.equal(error.data.forceRequired, true, error.data.message)
+  assert.match(error.data.message, /modified or untracked files|is dirty/i)
+  assert.ok((await stat(linked)).isDirectory())
+  await assertLocation(linked)
+})
+
+console.log("PASS child-initiated placement and family rollback after a confirmed native removal refusal")

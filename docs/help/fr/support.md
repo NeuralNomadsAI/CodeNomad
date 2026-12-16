@@ -8,7 +8,7 @@ Utilisez le dépôt pour les signalements de bugs, versions actuelles et contrib
 2. Sélectionnez **Signaler un bug** pour ouvrir le formulaire de ticket GitHub.
 3. Vérifiez les informations de version/client préremplies. Ajoutez une reproduction minimale, le comportement attendu et le résultat réel, puis soumettez via GitHub.
 
-L’action préremplit les versions de CodeNomad et d’OpenCode (y compris celle du service OpenCode en cours lorsqu’elle diffère de la version installée), votre système d’exploitation, le type de client (avec l’agent utilisateur du navigateur dans un navigateur web) et le système d’exploitation du serveur. Elle ne préremplit pas les adresses d’écoute, chemins de travail, identifiants ou textes de conversation. Ouvrir le formulaire ne soumet pas de ticket.
+L’action préremplit les versions de CodeNomad et d’OpenCode (service actif compris s’il diffère de la version installée), le système et le type de client, le contexte de la fenêtre, la source de l’interface et le système et l’architecture du serveur. Dans un navigateur, elle inclut aussi l’agent utilisateur. Relisez le brouillon avant de le soumettre sur GitHub.
 
 Pour davantage de diagnostics, **Copier dans le presse-papiers** ou **Télécharger .txt** produit un rapport distinct. Ce rapport plus complet peut contenir des chemins locaux et adresses réseau : relisez-le et masquez-les avant de le joindre. Une capture ou un extrait de journal peut encore contenir des secrets même si le diagnostic automatique exclut les secrets d’authentification.
 
@@ -29,20 +29,18 @@ Pour les problèmes de configuration native OpenCode plutôt que de commandes Co
 
 ## Compiler depuis les sources {#build-from-source}
 
-Utilisez la version de Node.js épinglée dans `.node-version`, npm, Git et une CLI OpenCode compatible. Exécutez les commandes depuis une copie de développement :
+Sous Windows, installez Visual Studio Build Tools et la chaîne C++ MSVC. Sur macOS, installez les outils de ligne de commande Xcode (`xcode-select --install`). Utilisez Rust `1.99.1` (`rustup`), Git, une CLI OpenCode compatible et le Bun embarqué dans OpenCode épinglé dans `.opencode-bun` (pour les scripts d’empaquetage et d’aide ; aucun Node.js requis). Sur les hôtes de bureau x86_64 et Linux, installez `nasm` pour l’assemblage AVIF ; Linux nécessite aussi les en-têtes de développement Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 et `pkg-config`. Exécutez les commandes depuis une copie de développement :
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` démarre l’hôte de développement Electron. Pour Tauri, installez d’abord ses [prérequis de compilation de plateforme](https://v2.tauri.app/start/prerequisites/), dont la chaîne Rust, puis exécutez :
-
-```sh
-npm run dev:tauri
-```
+Pour créer les paquets, suivez les commandes de BUILD.md pour le [paquet WebAssembly](../../../BUILD.md#web--webassembly-bundle) ou l’[APK Android](../../../BUILD.md#android-apk-arm64). Utilisez un `CARGO_TARGET_DIR` absolu ; le script web attend `--wasm`, celui d’Android `--lib` et `--abi`.
 
 La création de paquets natifs nécessite les outils de cible appropriés ; privilégiez une compilation sur le système cible.
 
@@ -50,27 +48,29 @@ La création de paquets natifs nécessite les outils de cible appropriés ; priv
 
 | Commande, depuis la racine du dépôt | But |
 | --- | --- |
-| `npm run build` | Compiler les ressources de l’application Electron. |
-| `npm run build:tauri` | Compiler l’application Tauri avec ses prérequis natifs. |
-| `npm run build:ui` | Compiler l’interface navigateur. |
-| `npm run build --workspace @neuralnomads/codenomad` | Compiler le serveur autonome et les ressources fournies. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Créer le paquet Debian Electron. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Créer une AppImage Tauri Linux. |
-| `npm run typecheck` | Vérifier les espaces de travail TypeScript configurés à la racine. |
-| `npm run test:help` | Valider toutes les langues et tous les liens de l’aide publique. |
-| `npm run build:help` | Compiler l’aide publique autonome dans `dist/help`. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Compiler le client de bureau (`codenomad-rune`). |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Compiler le serveur Rust autonome (`codenomad-rs`). |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Compiler le client WebAssembly pour l’accès navigateur et mobile. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Compiler la bibliothèque Android arm64 (empaquetée avec `scripts/rune/bundle-android.mjs`). |
+| `cargo test --locked --workspace` | Exécuter les tests du client Rust et des crates partagés. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Exécuter les tests du serveur Rust. |
+| `cargo fmt --all -- --check` | Vérifier le formatage de l’espace de travail Rust (`--manifest-path packages/server-rs/Cargo.toml` pour le serveur). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Exécuter les vérifications Clippy de justesse et de code suspect. |
+| `cargo run --locked -p rune-style-policy` | Vérifier la conformité aux jetons de thème et à la politique de style. |
+| `bun run test:help` | Valider toutes les langues et tous les liens de l’aide publique. |
+| `bun run build:help` | Compiler l’aide publique autonome dans `dist/help`. |
 
-La compilation de l’aide ne nécessite pas de service CodeNomad ou OpenCode actif. Voir [BUILD.md](../../../BUILD.md) pour les détails de création des paquets et [CONTRIBUTING.md](../../../CONTRIBUTING.md) pour la validation ciblée et les conventions de PR ; utilisez les scripts réellement présents dans le paquet cible.
+La compilation de l’aide ne nécessite pas de service CodeNomad ou OpenCode actif. Voir [BUILD.md](../../../BUILD.md) pour les détails de création des paquets et [CONTRIBUTING.md](../../../CONTRIBUTING.md) pour la validation ciblée et les conventions de PR.
 
 ## Carte des paquets et contribution {#contribute}
 
-| Paquet | Responsabilité |
+| Paquet / crate | Responsabilité |
 | --- | --- |
-| `packages/server` | Commandes espace de travail/API/Git, connexion OpenCode, authentification, événements et voix. |
-| `packages/ui` | Espace de travail SolidJS, commandes, localisation et point d’entrée de l’aide navigateur. |
-| `packages/electron-app` | Fenêtres Electron, intégration native et création des paquets. |
-| `packages/tauri-app` | Fenêtres Tauri, intégration de plateforme et création des paquets. |
-| `packages/remote-tunnel` | Environnement de transport OpenTunnel côté backend. |
+| `packages/rune-app` (`codenomad-rune-app`) | Clients de bureau, WebAssembly, Android et iOS, contrôles et adaptateurs. |
+| `packages/server-rs` (`codenomad-rs`) | Serveur Rust : commandes espace de travail/API/Git, connexion OpenCode, authentification, Contrôle à distance, événements et voix. |
+| `crates/rune-theme-codenomad` | Jetons de thème, composants d’interface partagés, rendu Markdown/math et catalogues en dix langues. |
+| `crates/codenomad-*` | Protocole client (`codenomad-client`), moteur de scripts PsychoScript (`codenomad-panel-script`), vues web bureau, processus hôte, mise à jour, installateurs et notifications. |
+| `crates/rune-style-policy` | Vérificateur de thème et de politique de style à la compilation. |
 
 1. Discutez de la portée dans le ticket pertinent avant de réaliser un travail qui se chevauche.
 2. Créez votre branche depuis `dev` et gardez le changement ciblé.

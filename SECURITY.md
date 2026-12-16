@@ -5,7 +5,7 @@
 | Version | Supported |
 |---|---|
 | The [latest stable release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Yes |
-| The latest dev preview: [prerelease builds](https://github.com/NeuralNomadsAI/CodeNomad/releases) from `dev` and the `@neuralnomads/codenomad-dev` npm package | Yes |
+| The latest dev preview: [prerelease builds](https://github.com/NeuralNomadsAI/CodeNomad/releases) from `dev` | Yes |
 | Older releases and previews | No: update to a supported version |
 
 OpenCode is separate software. Report vulnerabilities in OpenCode itself to the [OpenCode project](https://github.com/anomalyco/opencode).
@@ -21,7 +21,7 @@ If the button is not available, contact the maintainer, [@pascalandr](https://gi
 
 Include:
 
-- The CodeNomad version and variant (Electron, Tauri, server CLI or web), your operating system and the OpenCode version.
+- The CodeNomad version and variant (desktop, Android/iOS, standalone server or web), your operating system and the OpenCode version.
 - Which component is affected (for example authentication, Remote Control, SideCars, the server API or the desktop app).
 - Steps to reproduce, or a minimal proof of concept.
 - The impact you observed or expect, and any configuration it depends on (for example a non-loopback listener or skipped authentication).

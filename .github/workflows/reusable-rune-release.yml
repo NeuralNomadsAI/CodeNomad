@@ -10,7 +10,7 @@ on:
       ref:
         description: "Git ref (branch, tag, or SHA) to build from"
         required: false
-        default: "rust"
+        default: "dev"
         type: string
       windows_signing_policy:
         description: "SignPath signing policy for the Windows installer"
@@ -32,13 +32,27 @@ on:
         required: false
         default: true
         type: boolean
+      fast_build:
+        description: "Use faster prerelease Cargo profile overrides (no LTO, 16 codegen units, no size-tuned Windows profile)"
+        required: false
+        default: false
+        type: boolean
     outputs:
+      android_version_code:
+        description: "Android versionCode allocated for this draft"
+        value: ${{ jobs.prepare-release.outputs.android_version_code }}
+      plan_artifact_id:
+        description: "Artifact ID of the admitted release plan"
+        value: ${{ jobs.gate.outputs.plan_artifact_id }}
+      plan_sha256:
+        description: "SHA-256 of the admitted release plan"
+        value: ${{ jobs.gate.outputs.plan_sha256 }}
       release_id:
         description: "GitHub release ID populated with Rune and standalone server assets"
-        value: ${{ jobs.prepare-release.outputs.release_id }}
+        value: ${{ jobs.gate.outputs.published_release_id || jobs.prepare-release.outputs.release_id }}
       win_release_signed:
         description: "Whether the Windows Rune installer was release-signed"
-        value: ${{ jobs.sign-rune-windows.outputs.release_signed }}
+        value: ${{ jobs.gate.outputs.already_published == 'true' && jobs.gate.outputs.published_win_release_signed || jobs.sign-rune-windows.outputs.release_signed }}
 
 permissions: {}
 
@@ -137,14 +151,8 @@ jobs:
             fi
 
             if [[ "$CHANNEL" == alpha ]]; then
-              COMPARE_STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...refs/heads/rust" | jq -r '.status')
-              if [[ "$COMPARE_STATUS" != identical && "$COMPARE_STATUS" != ahead ]]; then
-                echo "Refusing alpha commit ${sha}: not reachable from refs/heads/rust (status=${COMPARE_STATUS})" >&2
-                exit 1
-              fi
-            else
               REACHABLE=false
-              for branch in refs/heads/rust refs/heads/dev refs/heads/main; do
+              for branch in refs/heads/dev refs/heads/rust; do
                 if STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...${branch}" 2>/dev/null | jq -r '.status'); then
                   if [[ "$STATUS" == identical || "$STATUS" == ahead ]]; then
                     REACHABLE=true
@@ -153,7 +161,21 @@ jobs:
                 fi
               done
               if [[ "$REACHABLE" != true ]]; then
-                echo "Refusing stable commit ${sha}: not reachable from refs/heads/rust, refs/heads/dev, or refs/heads/main" >&2
+                echo "Refusing alpha commit ${sha}: not reachable from refs/heads/dev or refs/heads/rust" >&2
+                exit 1
+              fi
+            else
+              REACHABLE=false
+              for branch in refs/heads/dev refs/heads/main refs/heads/rust; do
+                if STATUS=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${sha}...${branch}" 2>/dev/null | jq -r '.status'); then
+                  if [[ "$STATUS" == identical || "$STATUS" == ahead ]]; then
+                    REACHABLE=true
+                    break
+                  fi
+                fi
+              done
+              if [[ "$REACHABLE" != true ]]; then
+                echo "Refusing stable commit ${sha}: not reachable from refs/heads/dev, refs/heads/main, or refs/heads/rust" >&2
                 exit 1
               fi
             fi
@@ -578,11 +600,11 @@ jobs:
                   exit 1
                 fi
                 EXPECTED_NAMES=(
-                  "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
-                  "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
-                  "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
-                  "CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
-                  "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+                  "CodeNomad-windows-x64-${VERSION}-setup.exe"
+                  "CodeNomad-macos-arm64-${VERSION}.app.tar.gz"
+                  "CodeNomad-macos-x64-${VERSION}.app.tar.gz"
+                  "CodeNomad-linux-x64-${VERSION}.AppImage"
+                  "CodeNomad-linux-arm64-${VERSION}.AppImage"
                   "CodeNomad-Server-windows-x64-${VERSION}.zip"
                   "CodeNomad-Server-macos-arm64-${VERSION}.tar.gz"
                   "CodeNomad-Server-macos-x64-${VERSION}.tar.gz"
@@ -591,13 +613,13 @@ jobs:
                 )
                 if [[ "$INCLUDE_ANDROID" == true ]]; then
                   if [[ "$PLAN_ANDROID_RELEASE" == true ]]; then
-                    EXPECTED_NAMES+=("CodeNomad-Rune-android-arm64-${VERSION}.apk")
+                    EXPECTED_NAMES+=("CodeNomad-android-arm64-${VERSION}.apk")
                   else
-                    EXPECTED_NAMES+=("CodeNomad-Rune-android-arm64-${VERSION}-debug.apk")
+                    EXPECTED_NAMES+=("CodeNomad-android-arm64-${VERSION}-debug.apk")
                   fi
                 fi
                 if [[ "$IOS_RELEASE" == true ]]; then
-                  EXPECTED_NAMES+=("CodeNomad-Rune-ios-${VERSION}-unsigned.ipa")
+                  EXPECTED_NAMES+=("CodeNomad-ios-${VERSION}-unsigned.ipa")
                 fi
                 if [[ "$PLAN_UPDATER_PUBKEY_SHA256" != none ]]; then
                   EXPECTED_NAMES+=("latest-rune.json" "latest-rune.json.sig")
@@ -632,13 +654,13 @@ jobs:
               exit 0
             fi
 
-            # A fresh plan is safe only when no earlier attempt ran prepare-release or any build job.
+            # The unified caller prepares its draft before this gate admits any Rune jobs.
             JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100")
-            if ! jq -e --argjson attempt "$GITHUB_RUN_ATTEMPT" '
-                [.[].jobs[] | select(.run_attempt < $attempt) | select(
-                  ((.name == "prepare-release" or (.name | endswith(" / prepare-release"))) and .conclusion != "skipped")
-                  or ((.name | test("(^| / )build-rune-")) and .conclusion != "skipped")
-                )] | length == 0
+            if ! jq -e --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg shared "$SHARED_RELEASE_TAG" '
+                [.[].jobs[] | select(.run_attempt < $attempt and .conclusion != "skipped")
+                  | select($shared == "" or (.name != "release / prepare-release" and .name != "prerelease / prepare-release"))
+                  | select(.name | test("(^| / )(prepare-release$|build-rune-)"))
+                ] | length == 0
               ' <<< "$JOBS" >/dev/null; then
               echo "The original authenticated Rune release plan is required to resume an admitted run" >&2
               exit 1
@@ -650,16 +672,17 @@ jobs:
           case "$CHANNEL" in
             stable)
               if [[ -n "$SHARED_RELEASE_TAG" ]]; then
-                TARGET_REF="${INPUT_REF:-rust}"
+                TARGET_REF="${INPUT_REF:-dev}"
                 case "$TARGET_REF" in refs/pull/*|pull/*)
                   echo "Refusing pull request ref for unified release" >&2
                   exit 1
                 esac
-                if [[ "$TARGET_REF" == rust ]]; then
-                  RESOLVE_REF="refs/heads/rust"
-                else
-                  RESOLVE_REF="$TARGET_REF"
-                fi
+                case "$TARGET_REF" in
+                  dev) RESOLVE_REF="refs/heads/dev" ;;
+                  main) RESOLVE_REF="refs/heads/main" ;;
+                  rust) RESOLVE_REF="refs/heads/rust" ;;
+                  *) RESOLVE_REF="$TARGET_REF" ;;
+                esac
                 ENCODED_REF=$(jq -rn --arg ref "$RESOLVE_REF" '$ref | @uri')
                 SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${ENCODED_REF}" | jq -r '.sha')
               else
@@ -667,16 +690,16 @@ jobs:
               fi
               ;;
             alpha)
-              TARGET_REF="${INPUT_REF:-rust}"
+              TARGET_REF="${INPUT_REF:-dev}"
               case "$TARGET_REF" in refs/pull/*|pull/*)
                 echo "Refusing pull request ref for alpha release" >&2
                 exit 1
               esac
-              if [[ "$TARGET_REF" == rust ]]; then
-                RESOLVE_REF="refs/heads/rust"
-              else
-                RESOLVE_REF="$TARGET_REF"
-              fi
+              case "$TARGET_REF" in
+                dev) RESOLVE_REF="refs/heads/dev" ;;
+                rust) RESOLVE_REF="refs/heads/rust" ;;
+                *) RESOLVE_REF="$TARGET_REF" ;;
+              esac
               ENCODED_REF=$(jq -rn --arg ref "$RESOLVE_REF" '$ref | @uri')
               SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${ENCODED_REF}" | jq -r '.sha')
               ;;
@@ -979,7 +1002,7 @@ jobs:
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           # Uploaded APK labels record the sequence across channels, drafts and reruns.
           PREVIOUS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq '
-            [ .[][] | .assets[] | select(.state == "uploaded" and (.name | startswith("CodeNomad-Rune-android-arm64-")))
+            [ .[][] | .assets[] | select(.state == "uploaded" and ((.name | startswith("CodeNomad-android-arm64-")) or (.name | startswith("CodeNomad-Rune-android-arm64-"))))
               | (.label // "") | capture(" \\(versionCode (?<code>[1-9][0-9]{0,9})\\)$").code | tonumber ] | max // 0
           ')
           CODE=$(( $(date -u +%s) - 1700000000 ))
@@ -1010,11 +1033,8 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: npm
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -1034,10 +1054,8 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          npm ci --ignore-scripts --no-audit --no-fund
-          for script in pruning automation missions memory; do
-            npm run "build:$script" --workspace @neuralnomads/codenomad
-          done
+          bun install --frozen-lockfile --ignore-scripts
+          bun run --cwd packages/opencode-plugins build
 
       - name: Build Rune Web/WASM bundle
         id: bundle
@@ -1045,17 +1063,22 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+          FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
           cargo install --locked wasm-bindgen-cli --version "$VER"
+          if [[ "$FAST_BUILD" == true ]]; then
+            export CARGO_PROFILE_WASM_DIST_LTO=off
+            export CARGO_PROFILE_WASM_DIST_CODEGEN_UNITS=16
+          fi
           cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-          node scripts/rune/bundle-web.mjs \
+          bun scripts/rune/bundle-web.mjs \
             --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
             --out target/rune-web
-          tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/server/dist/plugins
+          tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/opencode-plugins/dist/plugins
           read -r WEB_SHA256 _ < <(sha256sum "$RUNNER_TEMP/rune-web.tar")
           echo "sha256=${WEB_SHA256}" >> "$GITHUB_OUTPUT"
 
@@ -1084,6 +1107,7 @@ jobs:
       contents: read
     env:
       VERSION: ${{ needs.gate.outputs.version }}
+      FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
       TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
       CARGO_INCREMENTAL: "0"
     steps:
@@ -1093,10 +1117,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -1211,11 +1235,15 @@ jobs:
           if ($actualPubkeySha -ne $env:EXPECTED_UPDATER_PUBKEY_SHA256) {
             throw "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got $actualPubkeySha, expected $env:EXPECTED_UPDATER_PUBKEY_SHA256)"
           }
+          if ($env:FAST_BUILD -eq 'true') {
+            $env:CARGO_PROFILE_DIST_LTO = "off"
+            $env:CARGO_PROFILE_DIST_CODEGEN_UNITS = "16"
+          }
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "codenomad-rs build failed" }
-          # A manually selected ref may not carry the Windows profile.
+          # Keep the size-tuned fat-LTO Windows profile unless fast_build is enabled on a prerelease.
           $clientProfile = @()
-          if (Test-Path -LiteralPath 'scripts/rune/windows-dist.toml' -PathType Leaf) {
+          if ($env:FAST_BUILD -ne 'true' -and (Test-Path -LiteralPath 'scripts/rune/windows-dist.toml' -PathType Leaf)) {
             $clientProfile = @('--config', 'scripts/rune/windows-dist.toml')
           }
           cargo @clientProfile build --locked --profile dist -p codenomad-rune-app
@@ -1228,13 +1256,17 @@ jobs:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: |
           $ErrorActionPreference = "Stop"
+          if ($env:FAST_BUILD -eq 'true') {
+            $env:CARGO_PROFILE_DIST_LTO = "off"
+            $env:CARGO_PROFILE_DIST_CODEGEN_UNITS = "16"
+          }
           $outDir = Join-Path $env:GITHUB_WORKSPACE "target\rune-release"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $setupOut = Join-Path $outDir "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
-          node scripts/rune/package-windows-installer.mjs `
+          $setupOut = Join-Path $outDir "CodeNomad-windows-x64-$env:VERSION-setup.exe"
+          bun scripts/rune/package-windows-installer.mjs `
             --rune-exe target/dist/codenomad-rune.exe `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
-            --plugins-dir packages/server/dist/plugins `
+            --plugins-dir packages/opencode-plugins/dist/plugins `
             --public-dir target/rune-web `
             --build-setup `
             --profile dist `
@@ -1249,7 +1281,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-windows-unsigned-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-windows-x64-${{ env.VERSION }}-setup.exe
+          path: target/rune-release/CodeNomad-windows-x64-${{ env.VERSION }}-setup.exe
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -1260,10 +1292,10 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $out = Join-Path $env:GITHUB_WORKSPACE "target\rune-release\CodeNomad-Server-windows-x64-$env:VERSION.zip"
-          node scripts/rune/package-server.mjs `
+          bun scripts/rune/package-server.mjs `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
             --public-dir target/rune-web `
-            --plugins-dir packages/server/dist/plugins `
+            --plugins-dir packages/opencode-plugins/dist/plugins `
             --out $out
           if ($LASTEXITCODE -ne 0) { throw "Windows standalone server packaging failed" }
           $sha256 = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -1343,7 +1375,7 @@ jobs:
           if ($meta.name -notmatch '^rune-windows-unsigned-a[1-9][0-9]*$') { throw "Unexpected unsigned Windows artifact name: $($meta.name)" }
           if (-not $meta.digest -or $meta.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw "Missing or invalid unsigned Windows artifact digest" }
 
-          $expectedName = "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
+          $expectedName = "CodeNomad-windows-x64-$env:VERSION-setup.exe"
           $outDir = Join-Path $env:GITHUB_WORKSPACE "target\rune-release"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           $unsignedPath = Join-Path $outDir $expectedName
@@ -1390,7 +1422,7 @@ jobs:
             Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
           }
 
-          ./.github/scripts/verify-authenticode.ps1 -Path $unsignedPath -ProductName "CodeNomad Rune" -ProductVersion $env:VERSION -Unsigned
+          ./.github/scripts/verify-authenticode.ps1 -Path $unsignedPath -ProductName "CodeNomad" -ProductVersion $env:VERSION -Unsigned
 
       - name: Sign Rune Windows installer (SignPath)
         if: ${{ inputs.windows_signing_policy != '' }}
@@ -1398,9 +1430,9 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           signing-policy: ${{ inputs.windows_signing_policy }}
-          artifact-configuration: rune-windows-installer
+          artifact-configuration: windows-installer
           artifact-name: signpath-${{ github.run_id }}-${{ github.run_attempt }}-rune-windows
-          path: target/rune-release/CodeNomad-Rune-windows-x64-${{ env.VERSION }}-setup.exe
+          path: target/rune-release/CodeNomad-windows-x64-${{ env.VERSION }}-setup.exe
           parameters: |
             version: ${{ toJSON(needs.gate.outputs.version) }}
           output-directory: ${{ runner.temp }}/signpath/rune-windows-signed
@@ -1411,9 +1443,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $name = "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
+          $name = "CodeNomad-windows-x64-$env:VERSION-setup.exe"
           $signed = Join-Path $env:RUNNER_TEMP "signpath/rune-windows-signed/$name"
-          ./.github/scripts/verify-authenticode.ps1 -Path $signed -ProductName "CodeNomad Rune" -ProductVersion $env:VERSION -Policy $env:POLICY
+          ./.github/scripts/verify-authenticode.ps1 -Path $signed -ProductName "CodeNomad" -ProductVersion $env:VERSION -Policy $env:POLICY
           $dest = Join-Path $env:GITHUB_WORKSPACE "target\rune-release\$name"
           Copy-Item -LiteralPath $signed -Destination $dest -Force
           $sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -1426,7 +1458,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-release-windows-x64-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-windows-x64-${{ env.VERSION }}-setup.exe
+          path: target/rune-release/CodeNomad-windows-x64-${{ env.VERSION }}-setup.exe
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -1503,7 +1535,7 @@ jobs:
           ASSET_SPECS=$(jq -cn \
             --arg win_id "$WIN_ARTIFACT_ID" \
             --arg win_rx "$WIN_NAME_REGEX" \
-            --arg win_file "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe" \
+            --arg win_file "CodeNomad-windows-x64-${VERSION}-setup.exe" \
             --arg win_sha "$WIN_SHA256" \
             --arg srv_id "$SERVER_WIN_ARTIFACT_ID" \
             --arg srv_file "CodeNomad-Server-windows-x64-${VERSION}.zip" \
@@ -1559,10 +1591,10 @@ jobs:
             fi
           done
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -1632,6 +1664,7 @@ jobs:
           CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
+          FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
@@ -1651,6 +1684,10 @@ jobs:
             echo "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got ${ACTUAL_PUBKEY_SHA256}, expected ${EXPECTED_UPDATER_PUBKEY_SHA256})" >&2
             exit 1
           fi
+          if [[ "$FAST_BUILD" == true ]]; then
+            export CARGO_PROFILE_DIST_LTO=off
+            export CARGO_PROFILE_DIST_CODEGEN_UNITS=16
+          fi
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
 
@@ -1662,27 +1699,27 @@ jobs:
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           STAGE="target/rune-macos-stage"
-          APP="${STAGE}/CodeNomad Rune.app"
+          APP="${STAGE}/CodeNomad.app"
           rm -rf "$STAGE" "target/rune-release"
           mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" "target/rune-release"
-          cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
+          cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
-          chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
+          chmod 755 "${APP}/Contents/MacOS/codenomad" "${APP}/Contents/MacOS/codenomad-rs"
+          cp -R packages/opencode-plugins/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
-          cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
+          cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleDevelopmentRegion</key><string>en</string>
-            <key>CFBundleDisplayName</key><string>CodeNomad Rune</string>
-            <key>CFBundleExecutable</key><string>codenomad-rune</string>
+            <key>CFBundleDisplayName</key><string>CodeNomad</string>
+            <key>CFBundleExecutable</key><string>codenomad</string>
             <key>CFBundleIconFile</key><string>icon.icns</string>
             <key>CFBundleIdentifier</key><string>ai.neuralnomads.codenomad.rune</string>
             <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>CFBundleName</key><string>CodeNomad Rune</string>
+            <key>CFBundleName</key><string>CodeNomad</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${BASE_VERSION}</string>
             <key>CFBundleVersion</key><string>${VERSION}</string>
@@ -1694,14 +1731,14 @@ jobs:
           plutil -insert NSMicrophoneUsageDescription -string "$MICROPHONE_USAGE" "${APP}/Contents/Info.plist"
           xattr -cr "$APP"
           MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
-          EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
+          EXPECTED_MACOS_ENTRIES="$(printf 'codenomad\ncodenomad-rs')"
           if [[ "$MACOS_ENTRIES" != "$EXPECTED_MACOS_ENTRIES" ]]; then
             echo "Unexpected entries in Contents/MacOS (only Mach-O binaries are permitted):" >&2
             printf '%s\n' "$MACOS_ENTRIES" >&2
             exit 1
           fi
-          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
-          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+          ARCHIVE="target/rune-release/CodeNomad-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad.app"
           read -r ARCHIVE_SHA256 _ < <(shasum -a 256 "$ARCHIVE")
           echo "sha256=${ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
 
@@ -1710,7 +1747,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-macos-unsigned-arm64-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-macos-arm64-${{ env.VERSION }}-unsigned.app.tar.gz
+          path: target/rune-release/CodeNomad-macos-arm64-${{ env.VERSION }}-unsigned.app.tar.gz
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -1759,10 +1796,10 @@ jobs:
             fi
           done
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -1842,6 +1879,7 @@ jobs:
           CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
+          FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
@@ -1861,6 +1899,10 @@ jobs:
             echo "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got ${ACTUAL_PUBKEY_SHA256}, expected ${EXPECTED_UPDATER_PUBKEY_SHA256})" >&2
             exit 1
           fi
+          if [[ "$FAST_BUILD" == true ]]; then
+            export CARGO_PROFILE_DIST_LTO=off
+            export CARGO_PROFILE_DIST_CODEGEN_UNITS=16
+          fi
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
 
@@ -1872,27 +1914,27 @@ jobs:
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           STAGE="target/rune-macos-stage"
-          APP="${STAGE}/CodeNomad Rune.app"
+          APP="${STAGE}/CodeNomad.app"
           rm -rf "$STAGE" "target/rune-release"
           mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" "target/rune-release"
-          cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
+          cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
-          chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APP}/Contents/Resources/plugins"
+          chmod 755 "${APP}/Contents/MacOS/codenomad" "${APP}/Contents/MacOS/codenomad-rs"
+          cp -R packages/opencode-plugins/dist/plugins "${APP}/Contents/Resources/plugins"
           cp -R target/rune-web "${APP}/Contents/Resources/public"
-          cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
+          cp images/CodeNomad-Icon.icns "${APP}/Contents/Resources/icon.icns"
           cat > "${APP}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleDevelopmentRegion</key><string>en</string>
-            <key>CFBundleDisplayName</key><string>CodeNomad Rune</string>
-            <key>CFBundleExecutable</key><string>codenomad-rune</string>
+            <key>CFBundleDisplayName</key><string>CodeNomad</string>
+            <key>CFBundleExecutable</key><string>codenomad</string>
             <key>CFBundleIconFile</key><string>icon.icns</string>
             <key>CFBundleIdentifier</key><string>ai.neuralnomads.codenomad.rune</string>
             <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>CFBundleName</key><string>CodeNomad Rune</string>
+            <key>CFBundleName</key><string>CodeNomad</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${BASE_VERSION}</string>
             <key>CFBundleVersion</key><string>${VERSION}</string>
@@ -1904,14 +1946,14 @@ jobs:
           plutil -insert NSMicrophoneUsageDescription -string "$MICROPHONE_USAGE" "${APP}/Contents/Info.plist"
           xattr -cr "$APP"
           MACOS_ENTRIES="$(find "${APP}/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
-          EXPECTED_MACOS_ENTRIES="$(printf 'codenomad-rs\ncodenomad-rune')"
+          EXPECTED_MACOS_ENTRIES="$(printf 'codenomad\ncodenomad-rs')"
           if [[ "$MACOS_ENTRIES" != "$EXPECTED_MACOS_ENTRIES" ]]; then
             echo "Unexpected entries in Contents/MacOS (only Mach-O binaries are permitted):" >&2
             printf '%s\n' "$MACOS_ENTRIES" >&2
             exit 1
           fi
-          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
-          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+          ARCHIVE="target/rune-release/CodeNomad-macos-${ARCH_LABEL}-${VERSION}-unsigned.app.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad.app"
           read -r ARCHIVE_SHA256 _ < <(shasum -a 256 "$ARCHIVE")
           echo "sha256=${ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
 
@@ -1920,7 +1962,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-macos-unsigned-x64-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-macos-x64-${{ env.VERSION }}-unsigned.app.tar.gz
+          path: target/rune-release/CodeNomad-macos-x64-${{ env.VERSION }}-unsigned.app.tar.gz
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -1986,7 +2028,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-release-macos-x64-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rune-macos-release/CodeNomad-Rune-macos-x64-${{ env.VERSION }}.app.tar.gz
+          path: ${{ runner.temp }}/rune-macos-release/CodeNomad-macos-x64-${{ env.VERSION }}.app.tar.gz
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -2039,7 +2081,7 @@ jobs:
           set -Eeuo pipefail
           ASSET_SPECS=$(jq -cn \
             --arg app_id "$APP_ARTIFACT_ID" \
-            --arg app_file "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz" \
+            --arg app_file "CodeNomad-macos-x64-${VERSION}.app.tar.gz" \
             --arg app_sha "$APP_SHA256" \
             --arg srv_id "$SRV_ARTIFACT_ID" \
             --arg srv_file "CodeNomad-Server-macos-x64-${VERSION}.tar.gz" \
@@ -2114,7 +2156,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-release-macos-arm64-a${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rune-macos-release/CodeNomad-Rune-macos-arm64-${{ env.VERSION }}.app.tar.gz
+          path: ${{ runner.temp }}/rune-macos-release/CodeNomad-macos-arm64-${{ env.VERSION }}.app.tar.gz
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -2167,7 +2209,7 @@ jobs:
           set -Eeuo pipefail
           ASSET_SPECS=$(jq -cn \
             --arg app_id "$APP_ARTIFACT_ID" \
-            --arg app_file "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz" \
+            --arg app_file "CodeNomad-macos-arm64-${VERSION}.app.tar.gz" \
             --arg app_sha "$APP_SHA256" \
             --arg srv_id "$SRV_ARTIFACT_ID" \
             --arg srv_file "CodeNomad-Server-macos-arm64-${VERSION}.tar.gz" \
@@ -2213,10 +2255,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -2306,6 +2348,7 @@ jobs:
           CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
+          FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
@@ -2324,6 +2367,10 @@ jobs:
           if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
             echo "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got ${ACTUAL_PUBKEY_SHA256}, expected ${EXPECTED_UPDATER_PUBKEY_SHA256})" >&2
             exit 1
+          fi
+          if [[ "$FAST_BUILD" == true ]]; then
+            export CARGO_PROFILE_DIST_LTO=off
+            export CARGO_PROFILE_DIST_CODEGEN_UNITS=16
           fi
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
@@ -2346,18 +2393,18 @@ jobs:
           APPDIR="target/rune-appdir"
           rm -rf "$APPDIR" "target/rune-release"
           mkdir -p "${APPDIR}/usr/bin" "target/rune-release"
-          cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad-rune"
+          cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
-          chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
+          chmod 755 "${APPDIR}/usr/bin/codenomad" "${APPDIR}/usr/bin/codenomad-rs"
+          cp -R packages/opencode-plugins/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
-          cp packages/tauri-app/src-tauri/icon.png "${APPDIR}/codenomad-rune.png"
-          cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
+          cp images/CodeNomad-Icon.png "${APPDIR}/codenomad.png"
+          cat > "${APPDIR}/codenomad.desktop" <<'EOF'
           [Desktop Entry]
-          Name=CodeNomad Rune
-          Exec=codenomad-rune
-          Icon=codenomad-rune
-          StartupWMClass=codenomad-rune
+          Name=CodeNomad
+          Exec=codenomad
+          Icon=codenomad
+          StartupWMClass=codenomad
           Type=Application
           Categories=Development;
           StartupNotify=true
@@ -2365,14 +2412,14 @@ jobs:
           cat > "${APPDIR}/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
-          exec "$HERE/usr/bin/codenomad-rune" "$@"
+          exec "$HERE/usr/bin/codenomad" "$@"
           EOF
           chmod 755 "${APPDIR}/AppRun"
 
           APPIMAGETOOL="${RUNNER_TEMP}/appimagetool-${APPIMAGE_ARCH}.AppImage"
           curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${APPIMAGE_ARCH}.AppImage" -o "$APPIMAGETOOL"
           chmod 755 "$APPIMAGETOOL"
-          OUT="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
+          OUT="target/rune-release/CodeNomad-linux-${ARCH_LABEL}-${VERSION}.AppImage"
           APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" "$APPDIR" "$OUT"
           chmod 755 "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
@@ -2383,7 +2430,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-release-linux-x64-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-linux-x64-${{ env.VERSION }}.AppImage
+          path: target/rune-release/CodeNomad-linux-x64-${{ env.VERSION }}.AppImage
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -2394,10 +2441,10 @@ jobs:
         run: |
           set -Eeuo pipefail
           OUT="target/rune-release/CodeNomad-Server-linux-x64-${VERSION}.tar.gz"
-          node scripts/rune/package-server.mjs \
+          bun scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
-            --plugins-dir packages/server/dist/plugins \
+            --plugins-dir packages/opencode-plugins/dist/plugins \
             --out "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
           echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"
@@ -2450,7 +2497,7 @@ jobs:
           set -Eeuo pipefail
           ASSET_SPECS=$(jq -cn \
             --arg app_id "$APP_ARTIFACT_ID" \
-            --arg app_file "CodeNomad-Rune-linux-x64-${VERSION}.AppImage" \
+            --arg app_file "CodeNomad-linux-x64-${VERSION}.AppImage" \
             --arg app_sha "$APP_SHA256" \
             --arg srv_id "$SRV_ARTIFACT_ID" \
             --arg srv_file "CodeNomad-Server-linux-x64-${VERSION}.tar.gz" \
@@ -2496,10 +2543,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -2589,6 +2636,7 @@ jobs:
           CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
+          FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
@@ -2607,6 +2655,10 @@ jobs:
           if [[ "$ACTUAL_PUBKEY_SHA256" != "$EXPECTED_UPDATER_PUBKEY_SHA256" ]]; then
             echo "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got ${ACTUAL_PUBKEY_SHA256}, expected ${EXPECTED_UPDATER_PUBKEY_SHA256})" >&2
             exit 1
+          fi
+          if [[ "$FAST_BUILD" == true ]]; then
+            export CARGO_PROFILE_DIST_LTO=off
+            export CARGO_PROFILE_DIST_CODEGEN_UNITS=16
           fi
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
@@ -2629,18 +2681,18 @@ jobs:
           APPDIR="target/rune-appdir"
           rm -rf "$APPDIR" "target/rune-release"
           mkdir -p "${APPDIR}/usr/bin" "target/rune-release"
-          cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad-rune"
+          cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad"
           cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
-          chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
-          cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
+          chmod 755 "${APPDIR}/usr/bin/codenomad" "${APPDIR}/usr/bin/codenomad-rs"
+          cp -R packages/opencode-plugins/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
-          cp packages/tauri-app/src-tauri/icon.png "${APPDIR}/codenomad-rune.png"
-          cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
+          cp images/CodeNomad-Icon.png "${APPDIR}/codenomad.png"
+          cat > "${APPDIR}/codenomad.desktop" <<'EOF'
           [Desktop Entry]
-          Name=CodeNomad Rune
-          Exec=codenomad-rune
-          Icon=codenomad-rune
-          StartupWMClass=codenomad-rune
+          Name=CodeNomad
+          Exec=codenomad
+          Icon=codenomad
+          StartupWMClass=codenomad
           Type=Application
           Categories=Development;
           StartupNotify=true
@@ -2648,14 +2700,14 @@ jobs:
           cat > "${APPDIR}/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
-          exec "$HERE/usr/bin/codenomad-rune" "$@"
+          exec "$HERE/usr/bin/codenomad" "$@"
           EOF
           chmod 755 "${APPDIR}/AppRun"
 
           APPIMAGETOOL="${RUNNER_TEMP}/appimagetool-${APPIMAGE_ARCH}.AppImage"
           curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${APPIMAGE_ARCH}.AppImage" -o "$APPIMAGETOOL"
           chmod 755 "$APPIMAGETOOL"
-          OUT="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
+          OUT="target/rune-release/CodeNomad-linux-${ARCH_LABEL}-${VERSION}.AppImage"
           APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" "$APPDIR" "$OUT"
           chmod 755 "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
@@ -2666,7 +2718,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-release-linux-arm64-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-linux-arm64-${{ env.VERSION }}.AppImage
+          path: target/rune-release/CodeNomad-linux-arm64-${{ env.VERSION }}.AppImage
           overwrite: false
           if-no-files-found: error
           retention-days: 7
@@ -2677,10 +2729,10 @@ jobs:
         run: |
           set -Eeuo pipefail
           OUT="target/rune-release/CodeNomad-Server-linux-arm64-${VERSION}.tar.gz"
-          node scripts/rune/package-server.mjs \
+          bun scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
-            --plugins-dir packages/server/dist/plugins \
+            --plugins-dir packages/opencode-plugins/dist/plugins \
             --out "$OUT"
           read -r OUT_SHA256 _ < <(sha256sum "$OUT")
           echo "sha256=${OUT_SHA256}" >> "$GITHUB_OUTPUT"
@@ -2733,7 +2785,7 @@ jobs:
           set -Eeuo pipefail
           ASSET_SPECS=$(jq -cn \
             --arg app_id "$APP_ARTIFACT_ID" \
-            --arg app_file "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage" \
+            --arg app_file "CodeNomad-linux-arm64-${VERSION}.AppImage" \
             --arg app_sha "$APP_SHA256" \
             --arg srv_id "$SRV_ARTIFACT_ID" \
             --arg srv_file "CodeNomad-Server-linux-arm64-${VERSION}.tar.gz" \
@@ -2748,7 +2800,8 @@ jobs:
   # An unsigned iPhone app for sideloading (the user's account signs it), on every channel whose
   # source commit packs it (gate's ios_release).
   build-rune-ios:
-    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
+    # Serialize after build-rune-macos-arm64 so a release never competes for two macos-15 runners at once.
+    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android, build-rune-macos-arm64]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
@@ -2756,6 +2809,7 @@ jobs:
       && needs.prepare-release.result == 'success'
       && needs.build-rune-web.result == 'success'
       && needs.upload-rune-windows.result == 'success'
+      && needs.build-rune-macos-arm64.result == 'success'
       && (needs.upload-rune-android.result == 'success'
           || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
     runs-on: macos-15
@@ -2777,6 +2831,11 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
+        with:
+          cache: "false"
+
       - name: Setup Rust 1.99.1 (iOS arm64)
         uses: dtolnay/rust-toolchain@master
         with:
@@ -2795,15 +2854,20 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+          FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
+          if [[ "$FAST_BUILD" == true ]]; then
+            export CARGO_PROFILE_DIST_LTO=off
+            export CARGO_PROFILE_DIST_CODEGEN_UNITS=16
+          fi
           cargo build --locked --profile dist --target aarch64-apple-ios -p codenomad-rune-app --bin codenomad-rune
           bash scripts/rune/bundle-ios.sh "${CARGO_TARGET_DIR}/aarch64-apple-ios/dist/codenomad-rune" iPhoneOS \
             "${RUNNER_TEMP}/ipa/Payload/CodeNomad.app" "$VERSION" "$GITHUB_RUN_NUMBER"
           mkdir -p target/rune-release
-          OUT="${GITHUB_WORKSPACE}/target/rune-release/CodeNomad-Rune-ios-${VERSION}-unsigned.ipa"
+          OUT="${GITHUB_WORKSPACE}/target/rune-release/CodeNomad-ios-${VERSION}-unsigned.ipa"
           (cd "${RUNNER_TEMP}/ipa" && zip -qry "$OUT" Payload)
           read -r IPA_SHA256 _ < <(shasum -a 256 "$OUT")
           echo "sha256=${IPA_SHA256}" >> "$GITHUB_OUTPUT"
@@ -2813,7 +2877,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-release-ios-arm64-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-ios-${{ env.VERSION }}-unsigned.ipa
+          path: target/rune-release/CodeNomad-ios-${{ env.VERSION }}-unsigned.ipa
           if-no-files-found: error
           overwrite: false
           retention-days: 7
@@ -2854,7 +2918,7 @@ jobs:
           set -Eeuo pipefail
           ASSET_SPECS=$(jq -cn \
             --arg app_id "$APP_ARTIFACT_ID" \
-            --arg app_file "CodeNomad-Rune-ios-${VERSION}-unsigned.ipa" \
+            --arg app_file "CodeNomad-ios-${VERSION}-unsigned.ipa" \
             --arg app_sha "$APP_SHA256" \
             '[
               {slot: "ios-arm64", artifact_id: $app_id, name_regex: "^rune-release-ios-arm64-a[1-9][0-9]*$", file_name: $app_file, sha256: $app_sha}
@@ -2863,7 +2927,7 @@ jobs:
           bash .github/scripts/upload-rune-draft-assets.sh
 
   build-rune-android:
-    needs: [gate, prepare-release]
+    needs: [gate, prepare-release, upload-rune-windows]
     if: ${{ needs.gate.outputs.run == 'true' && inputs.include_android != false }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -2894,10 +2958,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -2952,6 +3016,7 @@ jobs:
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
           EXPECTED_UPDATER_PUBKEY_SHA256: ${{ needs.gate.outputs.updater_pubkey_sha256 }}
           ANDROID_RELEASE: ${{ needs.gate.outputs.android_release }}
+          FAST_BUILD: ${{ inputs.channel != 'stable' && inputs.fast_build == true }}
         run: |
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
@@ -2967,14 +3032,18 @@ jobs:
             echo "TAURI_UPDATER_PUBKEY fingerprint mismatch against release plan (got ${ACTUAL_PUBKEY_SHA256}, expected ${EXPECTED_UPDATER_PUBKEY_SHA256})" >&2
             exit 1
           fi
+          if [[ "$FAST_BUILD" == true ]]; then
+            export CARGO_PROFILE_DIST_LTO=off
+            export CARGO_PROFILE_DIST_CODEGEN_UNITS=16
+          fi
           cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
           LIB="${CARGO_TARGET_DIR}/aarch64-linux-android/dist/examples/libandroid.so"
           args=(--abi arm64-v8a --lib "$LIB" --out target/rune-android)
           if [[ "$ANDROID_RELEASE" == true ]]; then
-            node scripts/rune/bundle-android.mjs "${args[@]}" --release --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
+            bun scripts/rune/bundle-android.mjs "${args[@]}" --release --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
             APK="target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk"
           elif grep -Fq -- '--version-code' scripts/rune/bundle-android.mjs; then
-            node scripts/rune/bundle-android.mjs "${args[@]}" --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
+            bun scripts/rune/bundle-android.mjs "${args[@]}" --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
             APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           else
             # A selected source ref can have a bundler that predates the version flags.
@@ -2994,11 +3063,11 @@ jobs:
           SH
             chmod +x "$RUNNER_TEMP/rune-android-gradle"
             RUNE_GRADLE="$RUNNER_TEMP/rune-android-gradle" \
-              node scripts/rune/bundle-android.mjs "${args[@]}"
+              bun scripts/rune/bundle-android.mjs "${args[@]}"
             APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           fi
           mkdir -p target/rune-release
-          OUT_APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          OUT_APK="target/rune-release/CodeNomad-android-arm64-${VERSION}.apk"
           cp "$APK" "$OUT_APK"
           read -r APK_SHA256 _ < <(sha256sum "$OUT_APK")
           echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
@@ -3008,7 +3077,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: rune-android-apk-a${{ github.run_attempt }}
-          path: target/rune-release/CodeNomad-Rune-android-arm64-${{ env.VERSION }}.apk
+          path: target/rune-release/CodeNomad-android-arm64-${{ env.VERSION }}.apk
           if-no-files-found: error
           overwrite: false
           retention-days: 7
@@ -3055,7 +3124,7 @@ jobs:
             exit 1
           fi
           mkdir -p target/rune-release
-          EXPECTED_APK="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          EXPECTED_APK="CodeNomad-android-arm64-${VERSION}.apk"
           OUT_APK="target/rune-release/${EXPECTED_APK}"
           python3 - "$ZIP_PATH" "$EXPECTED_APK" "$OUT_APK" <<'PY'
           import shutil, stat, sys, zipfile
@@ -3091,7 +3160,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          APK="target/rune-release/CodeNomad-android-arm64-${VERSION}.apk"
           if [[ "$CHANNEL" == stable && "$ANDROID_RELEASE" != true ]]; then
             echo "Stable Rune releases with Android enabled require a release APK" >&2
             exit 1
@@ -3315,7 +3384,7 @@ jobs:
           PY
           chmod 400 "$VERIFIER"
           BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK")
-          python3 "$VERIFIER" "$APK" "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_RELEASE" "$BADGING"
+          python3 "$VERIFIER" "$APK" "ai.neuralnomads.codenomad" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_RELEASE" "$BADGING"
 
       - name: Sign Android APK with stable keystore when configured
         id: android-signing
@@ -3329,7 +3398,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          APK="target/rune-release/CodeNomad-android-arm64-${VERSION}.apk"
           HAS_ANY=false
           HAS_ALL=false
           if [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ANDROID_KEYSTORE_PASSWORD" || -n "$ANDROID_KEY_ALIAS" || -n "$ANDROID_KEY_PASSWORD" ]]; then
@@ -3363,7 +3432,7 @@ jobs:
             exit 1
           fi
           KEYSTORE="${RUNNER_TEMP}/rune-alpha.keystore"
-          ALIGNED="${RUNNER_TEMP}/CodeNomad-Rune-android-arm64-aligned.apk"
+          ALIGNED="${RUNNER_TEMP}/CodeNomad-android-arm64-aligned.apk"
           CERT_DER="${RUNNER_TEMP}/rune-android-cert.der"
           trap 'rm -f "$KEYSTORE" "$ALIGNED" "$CERT_DER"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
@@ -3417,7 +3486,7 @@ jobs:
             exit 1
           fi
           BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK_PATH")
-          python3 "$VERIFIER" "$APK_PATH" "ai.neuralnomads.codenomad.rune" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_SIGNED" "$BADGING"
+          python3 "$VERIFIER" "$APK_PATH" "ai.neuralnomads.codenomad" "$ANDROID_VERSION_CODE" "$VERSION" "$ANDROID_SIGNED" "$BADGING"
           if [[ "$ANDROID_SIGNED" == true ]]; then
             if [[ ! "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "Missing expected Android signing certificate SHA-256 digest" >&2
@@ -3481,7 +3550,7 @@ jobs:
           ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
         run: |
           set -Eeuo pipefail
-          APK_BASE="CodeNomad-Rune-android-arm64-${VERSION}"
+          APK_BASE="CodeNomad-android-arm64-${VERSION}"
           if [[ "$ANDROID_SIGNED" == true ]]; then
             APK_NAME="${APK_BASE}.apk"
             OTHER_APK="${APK_BASE}-debug.apk"
@@ -3775,11 +3844,11 @@ jobs:
             exit 1
           fi
           EXPECTED_NAMES=(
-            "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
-            "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
-            "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
-            "CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
-            "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+            "CodeNomad-windows-x64-${VERSION}-setup.exe"
+            "CodeNomad-macos-arm64-${VERSION}.app.tar.gz"
+            "CodeNomad-macos-x64-${VERSION}.app.tar.gz"
+            "CodeNomad-linux-x64-${VERSION}.AppImage"
+            "CodeNomad-linux-arm64-${VERSION}.AppImage"
             "CodeNomad-Server-windows-x64-${VERSION}.zip"
             "CodeNomad-Server-macos-arm64-${VERSION}.tar.gz"
             "CodeNomad-Server-macos-x64-${VERSION}.tar.gz"
@@ -3787,14 +3856,14 @@ jobs:
             "CodeNomad-Server-linux-arm64-${VERSION}.tar.gz"
           )
           if [[ "$ANDROID_ENABLED" == true ]]; then
-            APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+            APK_NAME="CodeNomad-android-arm64-${VERSION}.apk"
             if [[ "$ANDROID_SIGNED" != true ]]; then
-              APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}-debug.apk"
+              APK_NAME="CodeNomad-android-arm64-${VERSION}-debug.apk"
             fi
             EXPECTED_NAMES+=("$APK_NAME")
           fi
           if [[ "$IOS_ENABLED" == true ]]; then
-            EXPECTED_NAMES+=("CodeNomad-Rune-ios-${VERSION}-unsigned.ipa")
+            EXPECTED_NAMES+=("CodeNomad-ios-${VERSION}-unsigned.ipa")
           fi
           if [[ "$EXPECTED_UPDATER_PUBKEY_SHA256" != none ]]; then
             EXPECTED_NAMES+=("latest-rune.json" "latest-rune.json.sig")
@@ -3809,20 +3878,24 @@ jobs:
           echo "Release ${RELEASE_ID} (${TAG}) was already promoted by run ${GITHUB_RUN_ID} with verified assets; skipping mutations."
           echo "already_published=true" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout the Node runtime pin
-        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
+      - name: Checkout trusted release checks and pinned OpenCode Bun setup
+        if: ${{ steps.release-state.outputs.already_published != 'true' }}
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .node-version
+          sparse-checkout: |
+            .opencode-bun
+            .github/actions/setup-opencode-bun
+            .github/scripts/rune-release-checks.sh
+            scripts/setup-opencode-bun.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Setup Node
+      - name: Setup pinned OpenCode Bun
         if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
-        uses: actions/setup-node@v7.1.0
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Download and verify immutable release artifacts
         if: ${{ steps.release-state.outputs.already_published != 'true' }}
@@ -3889,15 +3962,15 @@ jobs:
             WIN_NAME_REGEX='^rune-windows-unsigned-a[1-9][0-9]*$'
           fi
           download_by_id "windows-x64" "$WIN_ARTIFACT_ID" "$WIN_NAME_REGEX" \
-            "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe" "$WIN_SHA256"
+            "CodeNomad-windows-x64-${VERSION}-setup.exe" "$WIN_SHA256"
           download_by_id "macos-arm64" "$MACOS_ARM64_ARTIFACT_ID" '^rune-release-macos-arm64-a[1-9][0-9]*$' \
-            "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz" "$MACOS_ARM64_SHA256"
+            "CodeNomad-macos-arm64-${VERSION}.app.tar.gz" "$MACOS_ARM64_SHA256"
           download_by_id "macos-x64" "$MACOS_X64_ARTIFACT_ID" '^rune-release-macos-x64-a[1-9][0-9]*$' \
-            "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz" "$MACOS_X64_SHA256"
+            "CodeNomad-macos-x64-${VERSION}.app.tar.gz" "$MACOS_X64_SHA256"
           download_by_id "linux-x64" "$LINUX_X64_ARTIFACT_ID" '^rune-release-linux-x64-a[1-9][0-9]*$' \
-            "CodeNomad-Rune-linux-x64-${VERSION}.AppImage" "$LINUX_X64_SHA256"
+            "CodeNomad-linux-x64-${VERSION}.AppImage" "$LINUX_X64_SHA256"
           download_by_id "linux-arm64" "$LINUX_ARM64_ARTIFACT_ID" '^rune-release-linux-arm64-a[1-9][0-9]*$' \
-            "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage" "$LINUX_ARM64_SHA256"
+            "CodeNomad-linux-arm64-${VERSION}.AppImage" "$LINUX_ARM64_SHA256"
 
           download_by_id "server-windows-x64" "$SERVER_WIN_ARTIFACT_ID" '^rune-server-windows-x64-a[1-9][0-9]*$' \
             "CodeNomad-Server-windows-x64-${VERSION}.zip" "$SERVER_WIN_SHA256"
@@ -3911,16 +3984,16 @@ jobs:
             "CodeNomad-Server-linux-arm64-${VERSION}.tar.gz" "$SERVER_LINUX_ARM64_SHA256"
 
           if [[ "$ANDROID_ENABLED" == true ]]; then
-            EXPECTED_APK="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+            EXPECTED_APK="CodeNomad-android-arm64-${VERSION}.apk"
             if [[ "$ANDROID_SIGNED" != true ]]; then
-              EXPECTED_APK="CodeNomad-Rune-android-arm64-${VERSION}-debug.apk"
+              EXPECTED_APK="CodeNomad-android-arm64-${VERSION}-debug.apk"
             fi
             download_by_id "android-arm64" "$ANDROID_ARTIFACT_ID" '^rune-release-android-arm64-a[1-9][0-9]*$' \
               "$EXPECTED_APK" "$ANDROID_SHA256"
           fi
           if [[ "$IOS_ENABLED" == true ]]; then
             download_by_id "ios-arm64" "$IOS_ARTIFACT_ID" '^rune-release-ios-arm64-a[1-9][0-9]*$' \
-              "CodeNomad-Rune-ios-${VERSION}-unsigned.ipa" "$IOS_SHA256"
+              "CodeNomad-ios-${VERSION}-unsigned.ipa" "$IOS_SHA256"
           fi
 
       - name: Upload desktop and Android release assets to draft
@@ -3970,11 +4043,11 @@ jobs:
           }
 
           declare -A DESKTOP_FILES=(
-            [windows-x64]="CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
-            [macos-arm64]="CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
-            [macos-x64]="CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
-            [linux-x64]="CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
-            [linux-arm64]="CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+            [windows-x64]="CodeNomad-windows-x64-${VERSION}-setup.exe"
+            [macos-arm64]="CodeNomad-macos-arm64-${VERSION}.app.tar.gz"
+            [macos-x64]="CodeNomad-macos-x64-${VERSION}.app.tar.gz"
+            [linux-x64]="CodeNomad-linux-x64-${VERSION}.AppImage"
+            [linux-arm64]="CodeNomad-linux-arm64-${VERSION}.AppImage"
             [server-windows-x64]="CodeNomad-Server-windows-x64-${VERSION}.zip"
             [server-macos-arm64]="CodeNomad-Server-macos-arm64-${VERSION}.tar.gz"
             [server-macos-x64]="CodeNomad-Server-macos-x64-${VERSION}.tar.gz"
@@ -3983,7 +4056,7 @@ jobs:
           )
           SLOTS=(windows-x64 macos-arm64 macos-x64 linux-x64 linux-arm64 server-windows-x64 server-macos-arm64 server-macos-x64 server-linux-x64 server-linux-arm64)
           if [[ "$IOS_ENABLED" == true ]]; then
-            DESKTOP_FILES[ios-arm64]="CodeNomad-Rune-ios-${VERSION}-unsigned.ipa"
+            DESKTOP_FILES[ios-arm64]="CodeNomad-ios-${VERSION}-unsigned.ipa"
             SLOTS+=(ios-arm64)
           fi
 
@@ -4014,7 +4087,7 @@ jobs:
             VERIFY_FILES+=("$file")
           done
 
-          APK_BASE="CodeNomad-Rune-android-arm64-${VERSION}"
+          APK_BASE="CodeNomad-android-arm64-${VERSION}"
           KEEP_APK=""
           RELEASE=$(verify_draft_release)
           if [[ "$ANDROID_ENABLED" == true ]]; then
@@ -4087,8 +4160,8 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          PINNED_REF="8eea95fd5d84ba71b79965c9d33f30a6abca6cce"
-          EXPECTED_SHA256="b2206929516c05e9ff082d1b76041ae8fca48ec0fd437a6cada30fb3c866980b"
+          PINNED_REF="d0c6a10a78280d22137dbcf08ab1938f26a33fbd"
+          EXPECTED_SHA256="468b1c20abf821fc2661be55013b1ce811742d33d44e922e9bc93d8f541da51f"
           UPDATER_SCRIPT=$(mktemp --suffix=.mjs "${RUNNER_TEMP}/updater-artifacts-XXXXXX")
           status=$(curl -sSL -o "$UPDATER_SCRIPT" -w '%{http_code}' \
             -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -4132,11 +4205,11 @@ jobs:
           ' "$RELEASE_JSON" >/dev/null
 
           declare -A SLOT_FOR_ASSET=(
-            ["CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"]="windows-x64"
-            ["CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"]="macos-arm64"
-            ["CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"]="macos-x64"
-            ["CodeNomad-Rune-linux-x64-${VERSION}.AppImage"]="linux-x64"
-            ["CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"]="linux-arm64"
+            ["CodeNomad-windows-x64-${VERSION}-setup.exe"]="windows-x64"
+            ["CodeNomad-macos-arm64-${VERSION}.app.tar.gz"]="macos-arm64"
+            ["CodeNomad-macos-x64-${VERSION}.app.tar.gz"]="macos-x64"
+            ["CodeNomad-linux-x64-${VERSION}.AppImage"]="linux-x64"
+            ["CodeNomad-linux-arm64-${VERSION}.AppImage"]="linux-arm64"
             ["CodeNomad-Server-windows-x64-${VERSION}.zip"]="server-windows-x64"
             ["CodeNomad-Server-macos-arm64-${VERSION}.tar.gz"]="server-macos-arm64"
             ["CodeNomad-Server-macos-x64-${VERSION}.tar.gz"]="server-macos-x64"
@@ -4144,11 +4217,11 @@ jobs:
             ["CodeNomad-Server-linux-arm64-${VERSION}.tar.gz"]="server-linux-arm64"
           )
           EXPECTED_ASSETS=(
-            "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
-            "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
-            "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
-            "CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
-            "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+            "CodeNomad-windows-x64-${VERSION}-setup.exe"
+            "CodeNomad-macos-arm64-${VERSION}.app.tar.gz"
+            "CodeNomad-macos-x64-${VERSION}.app.tar.gz"
+            "CodeNomad-linux-x64-${VERSION}.AppImage"
+            "CodeNomad-linux-arm64-${VERSION}.AppImage"
             "CodeNomad-Server-windows-x64-${VERSION}.zip"
             "CodeNomad-Server-macos-arm64-${VERSION}.tar.gz"
             "CodeNomad-Server-macos-x64-${VERSION}.tar.gz"
@@ -4156,12 +4229,12 @@ jobs:
             "CodeNomad-Server-linux-arm64-${VERSION}.tar.gz"
           )
           if [[ "$ANDROID_SIGNED" == true ]]; then
-            APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+            APK_NAME="CodeNomad-android-arm64-${VERSION}.apk"
             SLOT_FOR_ASSET["$APK_NAME"]="android-arm64"
             EXPECTED_ASSETS+=("$APK_NAME")
           fi
           if [[ "$IOS_ENABLED" == true ]]; then
-            IPA_NAME="CodeNomad-Rune-ios-${VERSION}-unsigned.ipa"
+            IPA_NAME="CodeNomad-ios-${VERSION}-unsigned.ipa"
             SLOT_FOR_ASSET["$IPA_NAME"]="ios-arm64"
             EXPECTED_ASSETS+=("$IPA_NAME")
           fi
@@ -4191,7 +4264,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          EXPECTED_SHA256="b2206929516c05e9ff082d1b76041ae8fca48ec0fd437a6cada30fb3c866980b"
+          EXPECTED_SHA256="468b1c20abf821fc2661be55013b1ce811742d33d44e922e9bc93d8f541da51f"
           if [[ -z "$UPDATER_SCRIPT" || ! -f "$UPDATER_SCRIPT" || -L "$UPDATER_SCRIPT" ]]; then
             echo "Pinned updater script is missing or invalid" >&2
             exit 1
@@ -4253,27 +4326,27 @@ jobs:
             local target="$1" asset_name="$2"
             local artifact="${PAYLOADS_DIR}/${asset_name}"
             local sig="${SIGS_DIR}/${target}.sig"
-            node "$UPDATER_SCRIPT" sign "$artifact" --version "$VERSION" --out "$sig"
-            node "$UPDATER_SCRIPT" stage "$target" \
+            bun "$UPDATER_SCRIPT" sign "$artifact" --version "$VERSION" --out "$sig"
+            bun "$UPDATER_SCRIPT" stage "$target" \
               --artifact "$artifact" --signature "$sig" --version "$VERSION" --output "$FRAGMENTS_DIR"
-            node "$UPDATER_SCRIPT" sign "${FRAGMENTS_DIR}/${target}.json" --version "$VERSION"
+            bun "$UPDATER_SCRIPT" sign "${FRAGMENTS_DIR}/${target}.json" --version "$VERSION"
           }
 
-          sign_and_stage "windows-x86_64-rune" "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
-          sign_and_stage "darwin-aarch64-rune" "CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
-          sign_and_stage "darwin-x86_64-rune" "CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
-          sign_and_stage "linux-x86_64-rune" "CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
-          sign_and_stage "linux-aarch64-rune" "CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+          sign_and_stage "windows-x86_64-rune" "CodeNomad-windows-x64-${VERSION}-setup.exe"
+          sign_and_stage "darwin-aarch64-rune" "CodeNomad-macos-arm64-${VERSION}.app.tar.gz"
+          sign_and_stage "darwin-x86_64-rune" "CodeNomad-macos-x64-${VERSION}.app.tar.gz"
+          sign_and_stage "linux-x86_64-rune" "CodeNomad-linux-x64-${VERSION}.AppImage"
+          sign_and_stage "linux-aarch64-rune" "CodeNomad-linux-arm64-${VERSION}.AppImage"
           sign_and_stage "windows-x86_64-server" "CodeNomad-Server-windows-x64-${VERSION}.zip"
           sign_and_stage "darwin-aarch64-server" "CodeNomad-Server-macos-arm64-${VERSION}.tar.gz"
           sign_and_stage "darwin-x86_64-server" "CodeNomad-Server-macos-x64-${VERSION}.tar.gz"
           sign_and_stage "linux-x86_64-server" "CodeNomad-Server-linux-x64-${VERSION}.tar.gz"
           sign_and_stage "linux-aarch64-server" "CodeNomad-Server-linux-arm64-${VERSION}.tar.gz"
           if [[ "$ANDROID_SIGNED" == true ]]; then
-            sign_and_stage "android-arm64" "CodeNomad-Rune-android-arm64-${VERSION}.apk"
+            sign_and_stage "android-arm64" "CodeNomad-android-arm64-${VERSION}.apk"
           fi
 
-          node "$UPDATER_SCRIPT" merge-signed \
+          bun "$UPDATER_SCRIPT" merge-signed \
             --fragments-dir "$FRAGMENTS_DIR" \
             --payloads-dir "$PAYLOADS_DIR" \
             --assets-json "$RELEASE_JSON" \
@@ -4287,8 +4360,8 @@ jobs:
             fi
           fi
 
-          node "$UPDATER_SCRIPT" sign "$MANIFEST_PATH" --version "$VERSION"
-          node "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
+          bun "$UPDATER_SCRIPT" sign "$MANIFEST_PATH" --version "$VERSION"
+          bun "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
 
       - name: Verify and upload the signed manifest
         id: verified-manifest
@@ -4302,7 +4375,7 @@ jobs:
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
-          EXPECTED_SHA256="b2206929516c05e9ff082d1b76041ae8fca48ec0fd437a6cada30fb3c866980b"
+          EXPECTED_SHA256="468b1c20abf821fc2661be55013b1ce811742d33d44e922e9bc93d8f541da51f"
           read -r ACTUAL_SHA256 _ < <(sha256sum "$UPDATER_SCRIPT")
           if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
             echo "SHA-256 mismatch for pinned updater-artifacts.mjs before verification" >&2
@@ -4349,7 +4422,7 @@ jobs:
           fi
           MANIFEST_PATH="${RUNNER_TEMP}/latest-rune.json"
           PAYLOADS_DIR="${RUNNER_TEMP}/rune-updater-payloads"
-          node "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
+          bun "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
           PLAN_MARKER="<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} plan_artifact_id=${PLAN_ARTIFACT_ID} plan_sha256=${PLAN_SHA256} sha=${SHA} tag=${TAG} channel=${CHANNEL} -->"
           for file in "$MANIFEST_PATH" "${MANIFEST_PATH}.sig"; do
             name="${file##*/}"
@@ -4396,84 +4469,13 @@ jobs:
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
 
-          check_tag_binding() {
-            if [[ -n "$SHARED_RELEASE_TAG" ]]; then
-              return 0
-            fi
-            local encoded_tag body_file status curl_rc=0 exact obj_type obj_sha hops=0
-            encoded_tag=$(jq -rn --arg tag "$TAG" '$tag | @uri')
-            body_file=$(mktemp)
-            status=$(curl -sSL -o "$body_file" -w '%{http_code}' \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}") || curl_rc=$?
-            if (( curl_rc != 0 )); then
-              echo "Failed to query tag ref ${TAG} (curl exit ${curl_rc})" >&2
-              rm -f "$body_file"
-              exit 1
-            fi
-            if [[ "$status" == 404 ]]; then
-              rm -f "$body_file"
-              return 0
-            fi
-            if [[ "$status" != 200 ]]; then
-              echo "GitHub API error (HTTP ${status}) checking tag ref ${TAG}" >&2
-              rm -f "$body_file"
-              exit 1
-            fi
-            exact=$(jq -c --arg ref "refs/tags/${TAG}" '
-              if type == "object" then
-                if .ref == $ref then . else empty end
-              elif type == "array" then
-                ([.[] | select(.ref == $ref)] | if length <= 1 then .[0] // empty else error("Ambiguous tag ref") end)
-              else
-                error("Unexpected tag ref response")
-              end
-            ' "$body_file")
-            rm -f "$body_file"
-            if [[ -z "$exact" ]]; then
-              return 0
-            fi
-            obj_type=$(jq -r '.object.type // empty' <<< "$exact")
-            obj_sha=$(jq -r '.object.sha // empty' <<< "$exact")
-            while [[ "$obj_type" == tag ]]; do
-              hops=$((hops + 1))
-              if (( hops > 5 )); then
-                echo "Annotated tag ${TAG} exceeded dereference depth" >&2
-                exit 1
-              fi
-              if ! [[ "$obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                echo "Invalid tag object SHA for ${TAG}" >&2
-                exit 1
-              fi
-              body_file=$(mktemp)
-              curl_rc=0
-              status=$(curl -sSL -o "$body_file" -w '%{http_code}' \
-                -H "Authorization: Bearer ${GH_TOKEN}" \
-                -H "Accept: application/vnd.github+json" \
-                -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/tags/${obj_sha}") || curl_rc=$?
-              if (( curl_rc != 0 )) || [[ "$status" != 200 ]]; then
-                echo "Failed to dereference annotated tag ${TAG} (${obj_sha}, HTTP ${status}, curl ${curl_rc})" >&2
-                rm -f "$body_file"
-                exit 1
-              fi
-              obj_type=$(jq -r '.object.type // empty' "$body_file")
-              obj_sha=$(jq -r '.object.sha // empty' "$body_file")
-              rm -f "$body_file"
-            done
-            if [[ "$obj_type" != commit || "$obj_sha" != "$SHA" ]]; then
-              echo "Tag ${TAG} points to ${obj_type}:${obj_sha}, expected commit:${SHA}" >&2
-              exit 1
-            fi
-          }
+          source .github/scripts/rune-release-checks.sh
 
           PLAN_MARKER="<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} plan_artifact_id=${PLAN_ARTIFACT_ID} plan_sha256=${PLAN_SHA256} sha=${SHA} tag=${TAG} channel=${CHANNEL} -->"
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
-          jq -e --arg tag "$TAG" --arg sha "$SHA" --arg shared "$SHARED_RELEASE_TAG" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
-            .draft == true and .tag_name == $tag and (($shared != "") or .target_commitish == $sha) and .prerelease == $pre
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+            .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
             and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
           ' <<< "$RELEASE" >/dev/null
 
@@ -4488,29 +4490,11 @@ jobs:
             fi
           fi
 
-          APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          APK_NAME="CodeNomad-android-arm64-${VERSION}.apk"
           if [[ "$ANDROID_SIGNED" != true ]]; then
             APK_NAME="${APK_NAME%.apk}-debug.apk"
           fi
-          CODES=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq -r \
-            --argjson release "$RELEASE_ID" --arg apk "$APK_NAME" '
-              [ .[][] | . as $r | .assets[]
-                | select(.state == "uploaded" and (.name | startswith("CodeNomad-Rune-android-arm64-")))
-                | {draft: $r.draft, id: $r.id, name, code: ([(.label // "") | capture(" \\(versionCode (?<code>[1-9][0-9]{0,9})\\)$").code | tonumber][0] // 0)} ]
-              | (map(select(.draft and .id == $release))) as $draft_all
-              | (map(select(.draft and .id == $release and .name == $apk))) as $matching
-              | [($draft_all | length), ($matching | length), ($matching[0].code // 0), (map(select(.draft == false) | .code) | max // 0)] | @tsv
-            ')
-          read -r DRAFT_ALL_APKS DRAFT_APKS DRAFT_CODE PUBLISHED_CODE <<< "$CODES"
-          if [[ "$ANDROID_ENABLED" == true ]]; then
-            if (( DRAFT_ALL_APKS != 1 || DRAFT_APKS != 1 || DRAFT_CODE != ANDROID_VERSION_CODE || DRAFT_CODE <= PUBLISHED_CODE )); then
-              echo "The draft needs the APK from this run with a newer versionCode. Re-run all jobs." >&2
-              exit 1
-            fi
-          elif (( DRAFT_ALL_APKS > 0 )); then
-            echo "The draft contains an Android APK. Start the release with Android enabled to replace it." >&2
-            exit 1
-          fi
+          check_android_progression
           if [[ "$VERIFIED_MANIFEST" != true ]]; then
             if [[ "$PRERELEASE" == false || "$CHANNEL" == stable || "$HAS_UPDATER_KEYS" == true || "$HAS_UPDATER_PUBKEY" == true ]]; then
               echo "A verified signed manifest is required before publishing" >&2
@@ -4531,11 +4515,11 @@ jobs:
           fi
           ART_ROOT="${RUNNER_TEMP}/rune-release-artifacts"
           EXPECTED_FILES=(
-            "${ART_ROOT}/windows-x64/CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
-            "${ART_ROOT}/macos-arm64/CodeNomad-Rune-macos-arm64-${VERSION}.app.tar.gz"
-            "${ART_ROOT}/macos-x64/CodeNomad-Rune-macos-x64-${VERSION}.app.tar.gz"
-            "${ART_ROOT}/linux-x64/CodeNomad-Rune-linux-x64-${VERSION}.AppImage"
-            "${ART_ROOT}/linux-arm64/CodeNomad-Rune-linux-arm64-${VERSION}.AppImage"
+            "${ART_ROOT}/windows-x64/CodeNomad-windows-x64-${VERSION}-setup.exe"
+            "${ART_ROOT}/macos-arm64/CodeNomad-macos-arm64-${VERSION}.app.tar.gz"
+            "${ART_ROOT}/macos-x64/CodeNomad-macos-x64-${VERSION}.app.tar.gz"
+            "${ART_ROOT}/linux-x64/CodeNomad-linux-x64-${VERSION}.AppImage"
+            "${ART_ROOT}/linux-arm64/CodeNomad-linux-arm64-${VERSION}.AppImage"
             "${ART_ROOT}/server-windows-x64/CodeNomad-Server-windows-x64-${VERSION}.zip"
             "${ART_ROOT}/server-macos-arm64/CodeNomad-Server-macos-arm64-${VERSION}.tar.gz"
             "${ART_ROOT}/server-macos-x64/CodeNomad-Server-macos-x64-${VERSION}.tar.gz"
@@ -4546,7 +4530,7 @@ jobs:
             EXPECTED_FILES+=("${ART_ROOT}/android-arm64/${APK_NAME}")
           fi
           if [[ "$IOS_ENABLED" == true ]]; then
-            EXPECTED_FILES+=("${ART_ROOT}/ios-arm64/CodeNomad-Rune-ios-${VERSION}-unsigned.ipa")
+            EXPECTED_FILES+=("${ART_ROOT}/ios-arm64/CodeNomad-ios-${VERSION}-unsigned.ipa")
           fi
           if [[ "$VERIFIED_MANIFEST" == true ]]; then
             EXPECTED_FILES+=(
@@ -4574,24 +4558,20 @@ jobs:
 
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
-          jq -e --arg tag "$TAG" --arg sha "$SHA" --arg shared "$SHARED_RELEASE_TAG" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
-            .draft == true and .tag_name == $tag and (($shared != "") or .target_commitish == $sha) and .prerelease == $pre
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+            .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
             and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
           ' <<< "$RELEASE" >/dev/null
           ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
-          if ! jq -e --argjson expected "$EXPECTED_JSON" --arg shared "$SHARED_RELEASE_TAG" '
+          if ! jq -e --argjson expected "$EXPECTED_JSON" '
             . as $assets
-            | (($shared != "") or ((length == ($expected | length)) and all(.[]; .state == "uploaded")))
+            | (length == ($expected | length)) and all(.[]; .state == "uploaded")
             and all($expected[]; . as $e |
               ([ $assets[] | select(.name == $e.name and .state == "uploaded" and .size == $e.size and .digest == $e.digest and (.label // "") == $e.label) ] | length == 1)
             )
           ' <<< "$ASSETS_JSON" >/dev/null; then
             echo "Draft release asset set, sizes, labels, or digests failed pre-promotion verification" >&2
             exit 1
-          fi
-          if [[ "$PUBLISH_RELEASE" != true ]]; then
-            echo "Verified all Rune and standalone server assets on shared draft ${TAG} (${RELEASE_ID}); leaving final publication to unified caller."
-            exit 0
           fi
           ASSETS_SET_SHA256=$(jq -cj 'sort_by(.name) | map({name, size, digest, label})' <<< "$EXPECTED_JSON" | sha256sum | awk '{print $1}')
           PROMO_MARKER="<!-- rune-release-promotion: run_id=${GITHUB_RUN_ID} sha=${SHA} tag=${TAG} prerelease=${PRERELEASE} win_release_signed=${WIN_RELEASE_SIGNED} assets_sha256=${ASSETS_SET_SHA256} -->"
@@ -4620,6 +4600,11 @@ jobs:
             echo "Draft release asset set changed before final promotion" >&2
             exit 1
           fi
+          # Both publishers need the verified plan and promotion record for full reruns.
+          if [[ "$PUBLISH_RELEASE" != true ]]; then
+            echo "Verified shared draft ${TAG} (${RELEASE_ID}); leaving publication to unified caller."
+            exit 0
+          fi
           # Keep Tauri's repository-wide stable feed independent of Rune releases.
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
             -f tag_name="$TAG" -f target_commitish="$SHA" -F draft=false -F prerelease="$PRERELEASE" -f make_latest=false
@@ -4645,6 +4630,6 @@ jobs:
     with:
       release_tag: ${{ needs.gate.outputs.tag }}
       release_id: ${{ needs.gate.outputs.already_published == 'true' && needs.gate.outputs.published_release_id || needs.prepare-release.outputs.release_id }}
-      asset_name_template: CodeNomad-Rune-windows-x64-{version}-setup.exe
-      package_identifier: ${{ vars.WINGET_RUNE_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomadRune' }}
+      asset_name_template: CodeNomad-windows-x64-{version}-setup.exe
+      package_identifier: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
     secrets: inherit

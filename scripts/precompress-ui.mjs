@@ -1,4 +1,4 @@
-import { readFile, readdir, stat, unlink, writeFile } from "node:fs/promises"
+import { readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import { brotliCompress, constants, gzip } from "node:zlib"
@@ -17,11 +17,11 @@ export async function precompressUi(directory, { includeHtml = true } = {}) {
       continue
     }
     if (/\.(?:br|gz|deflate|map)$/i.test(entry.name) || !includeHtml && /\.html?$/i.test(entry.name)) continue
-    if ((await stat(file)).size < 1024) continue
-    const raw = await readFile(file)
+    const raw = (await stat(file)).size >= 1024 ? await readFile(file) : null
     await Promise.all(codecs.map(async ([suffix, compress, options]) => {
-      const compressed = await compress(raw, options)
-      if (compressed.length < raw.length) await writeFile(file + suffix, compressed)
+      const compressed = raw && await compress(raw, options)
+      if (compressed && compressed.length < raw.length) await writeFile(file + suffix, compressed)
+      else await rm(file + suffix, { force: true })
     }))
   }
 }

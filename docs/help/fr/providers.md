@@ -30,18 +30,19 @@ Avec plusieurs identifiants enregistrés sur une intégration prise en charge, *
 | OpenAI / Codex | Comptes d’abonnement Codex OAuth par navigateur/appareil, pas les clés OpenAI à l’usage ni la méthode de connexion ChatGPT dont OpenAI ne fournit pas l’utilisation. |
 | OpenCode Go | Clé Go, ou connexion/clé OpenCode Console utilisée pour le **fournisseur Go uniquement** ; les modèles payants Console restent manuels. |
 | Anthropic | Connexion OAuth Claude Pro/Max d’OpenCode, **pas** la connexion Claude Code. |
+| Google | Connexion OAuth `gemini-cli` ou `antigravity` d’OpenCode (Antigravity exige un projet enregistré) ; le quota est vérifié par modèle ou famille de modèles. |
 | GitHub Copilot | OAuth avec quota de requêtes premium lisible ; les identifiants de points d’accès d’entreprise ne sont pas des candidats lisibles. |
 | Offres de codage | À clé : `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Seul un compte courant au quota saturé déclenche un changement ; une alternative disposant de plus de quota ne suffit pas. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console et Claude peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé.
+Seul un compte courant au quota saturé déclenche un changement ; une alternative disposant de plus de quota ne suffit pas. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console, Claude et Google peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé.
 
-Ce n’est **pas un basculement en cours de requête**. Cela ne réessaie pas les requêtes échouées et ne rejoue ni prompts, ni commandes, ni modifications. Cela ne fait pas tourner les connexions d’environnement, fournisseurs arbitraires, soldes à l’usage ou connexions Claude Code externes.
+La sélection automatique s’applique avant l’envoi et lors des nouvelles tentatives après épuisement de quota pour les identifiants enregistrés admissibles ci-dessus. Lorsqu’aucun compte admissible n’a de quota disponible, CodeNomad lit l’heure de réinitialisation de la fenêtre saturée dans le lecteur d’utilisation du fournisseur (natif ou plugin) ou dans la réponse d’erreur : si la réinitialisation a lieu dans moins de 26 heures, il cale la nouvelle tentative native d’OpenCode sur cette heure (le tour reste en attente tant que vous ne l’interrompez pas) ; sinon il arrête les tentatives répétées. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
 
 ## Visibilité des modèles, favoris et Réflexion {#models}
 
 1. Choisissez **Gérer les modèles** à côté d’un fournisseur de modèles.
-2. Recherchez par nom/ID et changez la visibilité ; **Tout afficher** et **Tout masquer** affectent sa liste de sélection. Faites glisser le pointeur sur les cases pour changer plusieurs modèles d'un coup.
-3. Dans le sélecteur **Modèle** d’une conversation, utilisez **Ajouter aux favoris** ou **Retirer des favoris** ; **Afficher tous les modèles** quitte le filtrage limité aux favoris.
+2. Recherchez par nom ou identifiant et changez la visibilité de chaque modèle avec sa case. **Tout afficher** et **Tout masquer** agissent sur toute la liste du fournisseur dans le sélecteur.
+3. Dans le sélecteur **Modèle** d’une conversation, recherchez par nom de modèle, nom de fournisseur ou `provider_id/model_id`, et utilisez **Ajouter aux favoris** ou **Retirer des favoris** ; **Afficher tous les modèles** quitte le filtrage limité aux favoris. Lorsqu’une recherche est saisie, le bouton de filtrage par favoris est désactivé (effacez la recherche pour le basculer) et le modèle actuel reste affiché.
 4. Utilisez **Réflexion** dans la zone de saisie pour les variantes exposées par le modèle sélectionné.
 
 La visibilité et les favoris organisent les sélecteurs de CodeNomad ; ils ne désinstallent pas les modèles, ne retirent pas les identifiants et n’empêchent pas les autres clients OpenCode de les utiliser. Réflexion sélectionne une variante pour les envois suivants, pas la visibilité du raisonnement déjà présent. Restaurez les modèles masqués avec **Gérer les modèles → Tout afficher**.
@@ -64,7 +65,7 @@ L’utilisation gratuite et les compteurs Console payants servent uniquement à 
 
 OpenAI ne fournit pas l’utilisation pour l’une des méthodes de connexion ChatGPT : Utilisation l’indique au lieu d’afficher les fenêtres de quota. Choisissez [Consulter l’utilisation ChatGPT](https://chatgpt.com/settings/usage) pour consulter l’utilisation des applications et gérer leur accès à votre forfait et à vos crédits dans ChatGPT.
 
-Claude via `anthropic`/`claude` utilise l’OAuth Anthropic d’OpenCode. Le fournisseur **Claude Agent** d’OpenCode (`claude-agent`) et le fournisseur `claude-code` utilisent la connexion Claude Code sur l’hôte du démon, y compris sa distribution WSL : `CLAUDE_CODE_OAUTH_TOKEN`, puis la connexion enregistrée, avec `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` ou `~/.claude` déterminant le stockage fichier ; macOS local peut utiliser le Trousseau.
+Claude via `anthropic`/`claude` utilise l’OAuth Anthropic d’OpenCode. **Claude Agent** (`claude-agent`) et `claude-code` lisent la connexion Claude Code de cet ordinateur (`CLAUDE_CODE_OAUTH_TOKEN`, sinon `CLAUDE_CONFIG_DIR` ou `~/.claude`), qui peut différer du compte qu’utilise Claude Agent.
 
 Pour OpenRouter, **Plafond de la clé** affiche le montant restant en USD par rapport au plafond de dépenses de la clé ; une clé sans plafond n’a pas cette ligne. L’utilisation emploie le `baseURL` configuré du fournisseur, préfixe de chemin compris, ou `https://openrouter.ai/api/v1` s’il est absent. Utilisez un nom d’hôte HTTPS public sans identifiants, port explicite, paramètres ni fragment ; les adresses IP et localhost sont refusés. Une URL invalide ou une passerelle sans `/key` rend la lecture indisponible ; la clé reste à la destination configurée et les redirections sont refusées.
 
@@ -84,7 +85,7 @@ Si une clé OpenCode Go a expiré, créez-en une dans [OpenCode Console](https:/
 
 Fournissez un jeton d’accès Cursor actuel avec les variables ci-dessous. Les lectures Enterprise nécessitent l’autorisation de lire les données du tableau de bord de l’équipe ; l’[API Admin](https://cursor.com/docs/account/teams/admin-api) utilise une clé d’administration distincte. Actualisez un jeton expiré et redémarrez le backend avec l’environnement mis à jour.
 
-Définissez-les dans l’environnement du **processus backend CodeNomad** avant son lancement. Modifier l’éditeur de session **Variables d'environnement** ne met pas à jour le `process.env` d’un backend actif pour ces lecteurs. Redémarrez le backend dans l’environnement voulu pour les changer ; ne redémarrez pas le service OpenCode partagé uniquement pour une variable de lecture d’utilisation.
+Définissez ces variables dans l’environnement du **serveur CodeNomad**, avant son lancement. Redémarrez ce serveur pour appliquer les changements.
 
 | Intégration d’utilisation | Variable d’environnement |
 | --- | --- |

@@ -1,0 +1,105 @@
+{
+  "functions": {
+    "option-click": {
+      "plain": "dc099b6edc12a1d62804bd6324d48d3bc02238b23ea4e1eab515efd6e4c1cc9e",
+      "marked": "548cafc4423aec2d29509c0f46fc1bea9138029f05c21d271d1a2a1a02447b52"
+    },
+    "programmatic-click": {
+      "plain": "85445e85e4dfc760c1beee5376aeae9622ccc23467443138c60c6f8342e5f602",
+      "marked": "eabba13fd409223a552c5fbbdc3b2cf45fbaafe803f4ca277d04114125204f01"
+    },
+    "select": {
+      "plain": "15a79a0b215b915a90417a6c77d6107047e0959fb4313eeab41a96a24fe6927e",
+      "marked": "04af05718bdf0a11f8d0685f38d87d8be36e1584a06868aeaadd280f2a7bc317"
+    },
+    "select-values": {
+      "plain": "7025de291857c208dcffa593e9cfd8d377aec2fa01a0d7f2d898bf9e1ff936a7",
+      "marked": "5b938122b0fb930f24f679e209f4b212f409e0bbd3b8a719cc36ae3a4a857efe"
+    },
+    "file-input": {
+      "plain": "0552888aab19ff766ec73671730b4831c2a641647ae7e57a267bf934b65e0d99",
+      "marked": "bc9641ace42eee2bb1f0488d28eb40f48390b2c29039dba011b987d1c49ba4a0"
+    },
+    "focus": {
+      "plain": "6fb37154d05f9387248ef22993ebcb95a850c49b561a5627ebaf36ad5854228f",
+      "marked": "eb92152919a890f84e4073024c27ef00bbfd268f532208fcaa839f9bc6cc6683"
+    },
+    "describe": {
+      "plain": "dd657dd6820c450f57e498a8a77f1ff0e8b6db40715891a65438462f1dff309e",
+      "marked": "dd7eed3b51f7a978ef2794caa3a4fad7cf66d817e699de3d3e8dfef056889f39"
+    },
+    "field": {
+      "plain": "1900b6d0121b51cf4a5d29fc605e8b6434250bc0cc77f65c57c2abe83c10e81d",
+      "marked": "87931b63b8dc16dfd5d8b5679f39f49c053f6c7de4193349a987315032712c66"
+    },
+    "prepare": {
+      "plain": "60813db3ea35c405aede8f2509f9d9da1142d1b319615f6fc5c72fa40c0db951",
+      "marked": "7e204012fa0990c918217f010ed84209bfc6eef3c609bac9af12cdc2e4db661c"
+    },
+    "set-value": {
+      "plain": "86dae2cf97adccb5cbe67316dc7accf07b4e0d5e99102ddb22cdc4ef3beecc29",
+      "marked": "c9bfd675a8e904ccc6b046aed40556b0f0642f7289ba30fe92e4b07436ac76b6"
+    },
+    "delete-selection": {
+      "plain": "79d2fef2a24f4627572d1f1fcf51a56800c3202f5a626a4fd26c796b096f87a0",
+      "marked": "99993c01fc8fae49986646180db1db8a894e26d0c0667d2cb1e86ab63ed3226e"
+    },
+    "read-value": {
+      "plain": "58b3bc7ce2b3f5d83d31ecccbf534af711421a886cb06d762884a5b173deffbe",
+      "marked": "1aa07840f74b51e7d04c367c01afdbf9d93006003243c945fee2d706ad57f369"
+    },
+    "receives": {
+      "plain": "fdfc55026da0f471e263cfa73246bfb013df9e9cb1a81ee0348b36cc208c6d5f",
+      "marked": "6168c54e7eac14de08e5490f73c2505c668b5bf32f4af7186e1cb73dbb633431"
+    },
+    "receives-wheel": {
+      "plain": "cbc1e5a214bae42b18ecfa43cdcad143ffb422cf6f8b170d5d75d6177f226253",
+      "marked": "84da1bfd50b7ec2c39bc11c928df8c883e51589ed70354515e2776ffa9cfe278"
+    },
+    "contains": {
+      "plain": "5d62cfc6187d07d0a964a1eb3db5f6a49a84f375c437d3f606d3e7b07460ed80",
+      "marked": "7c9d1e411468befe4839f1c066446cc828617a04f0e3c8f7c4db01b2f74b5f8a"
+    },
+    "checked-state": {
+      "plain": "cd5885823746ee36acfc9a1eb08bf2a7223418a296e35e8f255c4bf9e0477a82",
+      "marked": "63baecbbc759c1935f0cef3933d6571493eda9f5fded84b2216caa854c02d779"
+    },
+    "body-text-includes": {
+      "plain": "b7d89286ec60de695b9e6f3808d3cd474495b3c7ca3fe27ac027ab8a933cd4de",
+      "marked": "3377a702eef3862f24463c354683d6c48f06d4359b6f17ecede5e79809f65d2a"
+    }
+  },
+  "globals": {
+    "active-element": "07828a2500ef731867740e4ab46774880eac064611688e422bcecb71c6cdc849",
+    "document-root": "59531dfec0550e8542be5b831f2a3e873ea10ea2ee64d665ffb016f2e2222394",
+    "input-acceptance": "bb376d5fec62936887da6418209b9be305b372aff93cbd98adb2edaf013a0b67",
+    "mark-input": "95eb910d88d45bf0ec2cd87c63b77f64eb70a15c7f581a7c0775213d672a98b9",
+    "unmark-input": "036cc25db7bfd173d8f66bd4b1605957c82132ccf7dba68e3895b0a52aa2365a"
+  },
+  "snapshots": {
+    "all": {
+      "text": "- heading \"Checkout\" [b1e1] level=2\n- button \"Save\" [b1e2]\n- textbox \"Name\" [b1e3] value=\"é漢🙂\" focused\n- checkbox \"Remember\" [b1e4] checked=mixed\n- combobox \"Plan\" [b1e5]\n  - option \"Pro\" [b1e6] selected disabled\n- spinbutton \"Quantity\" [b1e7] value=\"3\"",
+      "collapsed": 0,
+      "total": 7,
+      "shown": 7
+    },
+    "query": {
+      "text": "- combobox \"Plan\" [b1e1]\n  - option \"Pro\" [b1e2] selected disabled",
+      "collapsed": 0,
+      "total": 2,
+      "shown": 2
+    },
+    "scoped": {
+      "text": "- combobox \"Plan\" [b1e1]\n  - option \"Pro\" [b1e2] selected disabled",
+      "collapsed": 0,
+      "total": 2,
+      "shown": 2
+    },
+    "bounded": {
+      "text": "- heading \"Checkout\" [b1e1] level=2\n- button \"Save\" [b1e2]\n- (+2 more)\n- combobox \"Plan\" [b1e3] (+1 hidden)\n- spinbutton \"Quantity\" [b1e4] value=\"3\"",
+      "collapsed": 2,
+      "total": 7,
+      "shown": 4
+    }
+  }
+}

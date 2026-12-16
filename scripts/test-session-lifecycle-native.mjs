@@ -4,21 +4,21 @@
 // session.execution.* and session.retry.scheduled, never the deprecated V1
 // session.idle/session.status declarations. No service discovery or real provider.
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { OpenCode } from "@opencode/client"
-import { stopFixtureChild } from "./native-fixture-guards.mjs"
+import { spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 
 const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute CLI path; shared service discovery is forbidden")
 const temporary = path.join(os.tmpdir(), "opencode")
 await mkdir(temporary, { recursive: true })
-const root = await mkdtemp(path.join(temporary, "lifecycle-native-"))
+const root = temporaryFixtureRoot(path.join(temporary, "lifecycle-native-"))
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_|npm_config_)/i.test(key)))
 for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 if (process.platform === "win32") {
@@ -84,7 +84,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
 })
 
 let output = ""
-const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))
 child.stdout.on("data", data => { output += data })
 child.stderr.on("data", data => { output += data })

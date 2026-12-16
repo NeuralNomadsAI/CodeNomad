@@ -1,0 +1,342 @@
+[
+  {
+    "id": "light",
+    "labelKey": "settings.appearance.colorScheme.option.codeNomadClassic",
+    "appearance": "light",
+    "colors": {
+      "surface-base": "#FFFFFF",
+      "surface-secondary": "#F5F5F5",
+      "surface-muted": "#F8FAFC",
+      "border-base": "#E0E0E0",
+      "text-primary": "#111827",
+      "text-muted": "#475569",
+      "accent-primary": "#0066FF",
+      "status-success": "#237A43",
+      "status-warning": "#9A6700",
+      "status-error": "#C62828",
+      "message-user-border": "#24688B",
+      "message-assistant-border": "#93466F",
+      "session-status-compacting-fg": "#67529B"
+    }
+  },
+  {
+    "id": "classic",
+    "labelKey": "settings.appearance.colorScheme.option.codeNomadClassic",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#1A1A1A",
+      "surface-secondary": "#2A2A2A",
+      "surface-muted": "#212529",
+      "border-base": "#3A3A3A",
+      "text-primary": "#CFD4DC",
+      "text-muted": "#999999",
+      "accent-primary": "#4D7AFE",
+      "status-success": "#4CAF50",
+      "status-warning": "#FF9800",
+      "status-error": "#F44336",
+      "message-user-border": "#2196F3",
+      "message-assistant-border": "#D96906",
+      "session-status-compacting-fg": "#C084FC"
+    }
+  },
+  {
+    "id": "porcelain",
+    "labelKey": "settings.appearance.palette.mist",
+    "appearance": "light",
+    "colors": {
+      "surface-base": "#E1E3E5",
+      "surface-secondary": "#CFD1D4",
+      "surface-muted": "#BDC1C6",
+      "border-base": "#A9AEB6",
+      "text-primary": "#3D4148",
+      "text-muted": "#484E58",
+      "accent-primary": "#665BA3",
+      "status-success": "#426F49",
+      "status-warning": "#81641D",
+      "status-error": "#AC4547",
+      "message-user-border": "#24688B",
+      "message-assistant-border": "#93466F",
+      "session-status-compacting-fg": "#A07AFF"
+    }
+  },
+  {
+    "id": "mist",
+    "labelKey": "settings.appearance.palette.mist",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#282C33",
+      "surface-secondary": "#343A44",
+      "surface-muted": "#404754",
+      "border-base": "#525B69",
+      "text-primary": "#CED2DA",
+      "text-muted": "#ADB5C3",
+      "accent-primary": "#D0ED9C",
+      "status-success": "#81C1A8",
+      "status-warning": "#DEC184",
+      "status-error": "#E8987D",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  },
+  {
+    "id": "dawn",
+    "labelKey": "settings.appearance.palette.slate",
+    "appearance": "light",
+    "colors": {
+      "surface-base": "#CFE2F1",
+      "surface-secondary": "#BCD2E5",
+      "surface-muted": "#A5BFD4",
+      "border-base": "#92AEC4",
+      "text-primary": "#35424D",
+      "text-muted": "#3F4D59",
+      "accent-primary": "#7F69E2",
+      "status-success": "#4B733C",
+      "status-warning": "#805C20",
+      "status-error": "#AB4849",
+      "message-user-border": "#24688B",
+      "message-assistant-border": "#93466F",
+      "session-status-compacting-fg": "#67529B"
+    }
+  },
+  {
+    "id": "slate",
+    "labelKey": "settings.appearance.palette.slate",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#272F40",
+      "surface-secondary": "#333E52",
+      "surface-muted": "#404E65",
+      "border-base": "#53647C",
+      "text-primary": "#C9D1DF",
+      "text-muted": "#9DB5D2",
+      "accent-primary": "#C6B58C",
+      "status-success": "#A5BD86",
+      "status-warning": "#E0B778",
+      "status-error": "#E58D8A",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  },
+  {
+    "id": "parchment",
+    "labelKey": "settings.appearance.palette.clay",
+    "appearance": "light",
+    "colors": {
+      "surface-base": "#E2CEB0",
+      "surface-secondary": "#D5C09E",
+      "surface-muted": "#CFB994",
+      "border-base": "#AC906A",
+      "text-primary": "#3D352B",
+      "text-muted": "#4D4235",
+      "accent-primary": "#A9BA45",
+      "status-success": "#496C42",
+      "status-warning": "#7B551B",
+      "status-error": "#A33D36",
+      "message-user-border": "#24688B",
+      "message-assistant-border": "#93466F",
+      "session-status-compacting-fg": "#67529B"
+    }
+  },
+  {
+    "id": "clay",
+    "labelKey": "settings.appearance.palette.clay",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#32302F",
+      "surface-secondary": "#41403E",
+      "surface-muted": "#55524E",
+      "border-base": "#645C50",
+      "text-primary": "#D8CBB3",
+      "text-muted": "#C6B9A5",
+      "accent-primary": "#87BC5C",
+      "status-success": "#B9BF69",
+      "status-warning": "#D8B574",
+      "status-error": "#E39380",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AA91FD"
+    }
+  },
+  {
+    "id": "linen",
+    "labelKey": "settings.appearance.palette.linen",
+    "appearance": "light",
+    "colors": {
+      "surface-base": "#F0EAD9",
+      "surface-secondary": "#E6E0CE",
+      "surface-muted": "#D8D1BD",
+      "border-base": "#BDB6A2",
+      "text-primary": "#3B494C",
+      "text-muted": "#4D5A5C",
+      "accent-primary": "#9D8325",
+      "status-success": "#699245",
+      "status-warning": "#835B1E",
+      "status-error": "#AF4740",
+      "message-user-border": "#24688B",
+      "message-assistant-border": "#93466F",
+      "session-status-compacting-fg": "#67529B"
+    }
+  },
+  {
+    "id": "iris",
+    "labelKey": "settings.appearance.palette.iris",
+    "appearance": "light",
+    "colors": {
+      "surface-base": "#EDDFEF",
+      "surface-secondary": "#E0D4E5",
+      "surface-muted": "#CDBCD6",
+      "border-base": "#B39DBF",
+      "text-primary": "#42394F",
+      "text-muted": "#534961",
+      "accent-primary": "#6B7CFF",
+      "status-success": "#477343",
+      "status-warning": "#825B20",
+      "status-error": "#AD424D",
+      "message-user-border": "#24688B",
+      "message-assistant-border": "#93466F",
+      "session-status-compacting-fg": "#67529B"
+    }
+  },
+  {
+    "id": "sage-light",
+    "labelKey": "settings.appearance.palette.sage",
+    "appearance": "light",
+    "colors": {
+      "surface-base": "#DCE6D2",
+      "surface-secondary": "#CBD8C1",
+      "surface-muted": "#B8C8AC",
+      "border-base": "#9BAF8D",
+      "text-primary": "#374532",
+      "text-muted": "#44543B",
+      "accent-primary": "#6C7FCB",
+      "status-success": "#496E3C",
+      "status-warning": "#80591D",
+      "status-error": "#A9453E",
+      "message-user-border": "#24688B",
+      "message-assistant-border": "#93466F",
+      "session-status-compacting-fg": "#67529B"
+    }
+  },
+  {
+    "id": "sage",
+    "labelKey": "settings.appearance.palette.sage",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#2D3530",
+      "surface-secondary": "#39463D",
+      "surface-muted": "#47564A",
+      "border-base": "#5A6A5C",
+      "text-primary": "#D2D5C2",
+      "text-muted": "#C0CAB5",
+      "accent-primary": "#CCC092",
+      "status-success": "#81C182",
+      "status-warning": "#DBBC7F",
+      "status-error": "#E8987D",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  },
+  {
+    "id": "basalt",
+    "labelKey": "settings.appearance.colorScheme.option.basalt",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#17181A",
+      "surface-secondary": "#202226",
+      "surface-muted": "#292C31",
+      "border-base": "#3B3F46",
+      "text-primary": "#F0F1F3",
+      "text-muted": "#B2B6BE",
+      "accent-primary": "#8FA8FF",
+      "status-success": "#72C497",
+      "status-warning": "#D8B36A",
+      "status-error": "#E28181",
+      "message-user-border": "#88EEFB",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  },
+  {
+    "id": "fjord",
+    "labelKey": "settings.appearance.colorScheme.option.fjord",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#131A1F",
+      "surface-secondary": "#1B252C",
+      "surface-muted": "#243139",
+      "border-base": "#354650",
+      "text-primary": "#E7EEF1",
+      "text-muted": "#A8B8BF",
+      "accent-primary": "#67C9BA",
+      "status-success": "#8FC473",
+      "status-warning": "#D8B36A",
+      "status-error": "#E28181",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  },
+  {
+    "id": "lichen",
+    "labelKey": "settings.appearance.colorScheme.option.lichen",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#181A15",
+      "surface-secondary": "#22251D",
+      "surface-muted": "#2C3025",
+      "border-base": "#41473A",
+      "text-primary": "#ECEEE8",
+      "text-muted": "#B2B8A7",
+      "accent-primary": "#A9C47F",
+      "status-success": "#77C49A",
+      "status-warning": "#D6B36D",
+      "status-error": "#DF8580",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  },
+  {
+    "id": "velvet",
+    "labelKey": "settings.appearance.colorScheme.option.velvet",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#160F16",
+      "surface-secondary": "#211721",
+      "surface-muted": "#2B1E2B",
+      "border-base": "#443044",
+      "text-primary": "#F1EAF0",
+      "text-muted": "#BAAAB7",
+      "accent-primary": "#E5A77D",
+      "status-success": "#78C59A",
+      "status-warning": "#DDB46F",
+      "status-error": "#E28787",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  },
+  {
+    "id": "ember",
+    "labelKey": "settings.appearance.colorScheme.option.ember",
+    "appearance": "dark",
+    "colors": {
+      "surface-base": "#1B1714",
+      "surface-secondary": "#27211D",
+      "surface-muted": "#312923",
+      "border-base": "#493D34",
+      "text-primary": "#F1ECE7",
+      "text-muted": "#BDB1A6",
+      "accent-primary": "#D99254",
+      "status-success": "#78C296",
+      "status-warning": "#D8AE62",
+      "status-error": "#DE817A",
+      "message-user-border": "#79BCE0",
+      "message-assistant-border": "#D89DBD",
+      "session-status-compacting-fg": "#AC9DDD"
+    }
+  }
+]

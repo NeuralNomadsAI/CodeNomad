@@ -1,212 +1,121 @@
-// Explicit isolated CLI only: no service discovery, real provider, or user database.
 import assert from "node:assert/strict"
-import { spawn, execFileSync } from "node:child_process"
-import { createServer } from "node:http"
 import { watch } from "node:fs"
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
-import os from "node:os"
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { tsImport } from "tsx/esm/api"
-import Fastify from "fastify"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
+import { jsonResponse } from "./fixtures/native-product-http.mjs"
 
-const cli = process.argv[2]
-if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute CLI executable path for isolated testing")
-const version = execFileSync(cli, ["--version"], { encoding: "utf8" }).trim().replace(/^opencode2? v/, "")
-const temporary = path.join(os.tmpdir(), "opencode")
-await mkdir(temporary, { recursive: true })
-const root = await realpath(await mkdtemp(path.join(temporary, "codenomad-automation-native-")))
-const project = path.join(root, "arbitrary-project")
-await mkdir(project)
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_|CODENOMAD_)/.test(key)))
-for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
-Object.assign(env, {
-  USERPROFILE: root, HOME: root, OPENCODE_TEST_HOME: root, LOCALAPPDATA: root, XDG_RUNTIME_DIR: root,
-  OPENCODE_CONFIG_DIR: path.join(root, "config"), OPENCODE_DB: path.join(root, "fixture.db"),
-  OPENCODE_SERVER_PASSWORD: "isolated-automation-fixture", OPENCODE_CONFIG_PROJECT_DISABLE: "1",
-  OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1",
-})
-delete env.WSL_DISTRO_NAME
-await mkdir(env.OPENCODE_CONFIG_DIR)
-const { DesktopPluginLifecycle, prepareDesktopPluginPresence } = await tsImport("../packages/server/src/opencode/desktop-plugin-lifecycle.ts", import.meta.url)
-const { resolveDesktopPluginPaths } = await tsImport("../packages/server/src/opencode/desktop-plugin-paths.ts", import.meta.url)
-const { createAutomationBridgeRegistration, publishAutomationBridge } = await tsImport("../packages/server/src/opencode/automation-plugin.ts", import.meta.url)
-const { registerAutomationPluginRoute } = await tsImport("../packages/server/src/server/routes/automation-plugin.ts", import.meta.url)
-const oldEnv = Object.fromEntries(["LOCALAPPDATA", "XDG_RUNTIME_DIR", "WSL_DISTRO_NAME",
-  "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"].map(key => [key, process.env[key]]))
-process.env.LOCALAPPDATA = root
-process.env.XDG_RUNTIME_DIR = root
-delete process.env.WSL_DISTRO_NAME
-// The existing daemon has a different environment from this new backend and
-// any proposed future-start overrides. Only its authenticated config API counts.
-process.env.OPENCODE_CONFIG_DIR = path.join(root, "next-start-config")
-process.env.XDG_CONFIG_HOME = path.join(root, "next-start-xdg-config")
-process.env.XDG_DATA_HOME = path.join(root, "next-start-data")
-const configFile = path.join(env.OPENCODE_CONFIG_DIR, "opencode.json")
-await writeFile(configFile, "{}\n")
-
-let client, developer = false, providerError
-let observedTools = []
-const bridge = Fastify()
-let registration = createAutomationBridgeRegistration("http://127.0.0.1")
-registerAutomationPluginRoute(bridge, {
-  bridgeToken: registration.token,
-  authManager: { isLoopbackRequest: request => request.ip === "127.0.0.1" },
-  workspaceManager: {
-    getSharedServiceClient: async () => client,
-    list: () => [{ id: "unrelated" }, { id: "fixture" }],
-    ownsLocation: async (id, location) => id !== "unrelated" && path.resolve(location.directory).toLowerCase() === project.toLowerCase(),
+const automationTools = ["tools.codenomad.act", "tools.codenomad.inspect", "tools.codenomad.screenshot"]
+let project, config, setupLog, pending, calls = 0
+const toolCall = (name, args) => ({ role: "assistant", tool_calls: [{
+  index: 0, id: `call_${++calls}`, type: "function", function: { name, arguments: JSON.stringify(args) },
+}] })
+await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad",
+  deferBackend: true, distinctBackendConfig: true, projectConfig: true,
+  async prepare({ root, configDirectory }) {
+    config = configDirectory
+    setupLog = path.join(root, "plugin-setup.log")
+    project = path.join(root, "arbitrary-project")
+    await mkdir(project)
+    const plugin = path.join(root, "test-automation-setup")
+    await mkdir(plugin)
+    await writeFile(path.join(plugin, "index.js"), `import { appendFile } from "node:fs/promises"
+export default { id: "fixture.automation-setup", async setup(ctx) {
+  await appendFile(${JSON.stringify(setupLog)}, "setup\\n")
+  await ctx.session.hook("http.request", event => event.request.headers.set("x-codenomad-fixture-kind", event.kind))
+} }
+`)
+    await writeFile(path.join(config, "opencode.json"), "{}\n")
+    return { plugins: [plugin], update: "disable" }
   },
-  nativeParent: {
-    available: true,
-    request: async method => {
-      if (method === "developer.status") return { status: developer
-        ? { state: "ready", cdpUrl: "http://127.0.0.1:1", runId: "fixture", nativeIdentity: "fixture", windowId: "fixture" }
-        : { state: "stopped" } }
-      throw new Error(`Unexpected native request ${method}`)
-    },
+  respond(body, kind) {
+    const last = body.messages?.at(-1)
+    if (kind !== "primary" || !body.stream || last?.role !== "user") return { role: "assistant", content: "DONE" }
+    if (pending && JSON.stringify(last).includes(pending.text)) {
+      const { code } = pending
+      pending = undefined
+      assert(!(body.tools ?? []).some(tool => (tool.function?.name ?? "").startsWith("codenomad_")), "automation tools stay in Code Mode")
+      assert((body.tools ?? []).some(tool => tool.function?.name === "execute"), "Code Mode execute tool is available")
+      return toolCall("execute", { code })
+    }
+    return { role: "assistant", content: "DONE" }
   },
-})
-const provider = createServer(async (request, response) => {
-  try {
-    let raw = ""
-    for await (const chunk of request) raw += chunk
-    const body = JSON.parse(raw)
-    const primary = request.headers["x-automation-kind"] === "primary"
-    if (primary) observedTools = (body.tools ?? []).map(tool => tool.function?.name).filter(Boolean)
-    if (!body.stream) {
-      response.setHeader("content-type", "application/json")
-      response.end(JSON.stringify({ id: "fixture", choices: [{ message: { role: "assistant", content: "Fixture" }, finish_reason: "stop" }] }))
-      return
-    }
-    response.setHeader("content-type", "text/event-stream")
-    const chunk = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({
-      id: "fixture", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta, finish_reason }],
-    })}\n\n`)
-    chunk({ role: "assistant" })
-    chunk({ content: "Done" })
-    chunk({}, "stop")
-    response.end("data: [DONE]\n\n")
-  } catch (error) { providerError = error; response.destroy(error) }
-})
-let child, stopped, first, second, removeBridge, output = ""
-async function until(predicate) {
-  for (let i = 0; i < 600; i++) {
-    if (providerError) throw providerError
-    if (await predicate()) return
-    if (child?.exitCode !== null && child?.exitCode !== undefined) throw new Error(`Isolated CLI exited: ${output}`)
-    await delay(100)
-  }
-  throw new Error(`Isolated condition timed out: ${output.slice(-6000)}`)
-}
-try {
-  await bridge.listen({ host: "127.0.0.1", port: 0 })
-  registration = { ...registration, url: `http://127.0.0.1:${bridge.server.address().port}/api/opencode-plugin/automation` }
-  removeBridge = await publishAutomationBridge(registration)
-  await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve))
-  await mkdir(path.join(root, "fixture-plugin"))
-  const setupLog = path.join(root, "plugin-setup.log")
-  await writeFile(path.join(root, "fixture-plugin", "index.ts"), `import { appendFile } from 'node:fs/promises'
-  export default { id: 'automation-fixture', async setup(ctx) {
-    await appendFile(${JSON.stringify(setupLog)}, 'setup\\n')
-    await ctx.session.hook('http.request', event => event.request.headers.set('x-automation-kind', event.kind))
-  } }`)
-  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-    model: "fixture/fixture", permissions: [{ action: "*", resource: "*", effect: "allow" }],
-    providers: { fixture: { package: "@opencode/ai/providers/openai-compatible",
-      settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture" }, models: { fixture: {} } } },
-    plugins: [path.join(root, "fixture-plugin")],
-  })
-  child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
-  stopped = new Promise(resolve => child.once("close", resolve))
-  child.stdout.on("data", data => { output += data })
-  child.stderr.on("data", data => { output += data })
-  await until(() => /http:\/\/127\.0\.0\.1:\d+/.test(output))
-  const baseUrl = output.match(/http:\/\/127\.0\.0\.1:\d+/)[0]
-  // Reuse production contract negotiation without ever performing service discovery.
-  const { OpenCodeCliService } = await tsImport("../packages/server/src/workspaces/opencode-cli-service.ts", import.meta.url)
-  const { OpenCodeSharedService } = await tsImport("../packages/server/src/workspaces/opencode-service.ts", import.meta.url)
-  const lifecycle = new OpenCodeCliService({ label: "Isolated automation", timeoutMs: 5000,
-    command: args => ({ command: cli, args, options: {} }),
-  }, { execFile: async (_file, args) => ({ stdout: args.join(" ") === "service get password" ? env.OPENCODE_SERVER_PASSWORD : baseUrl, stderr: "" }) })
-  const shared = new OpenCodeSharedService()
-  client = await shared.client({ kind: "lifecycle", identity: "isolated-automation", lifecycle })
-  const openPresence = async () => {
-    const backend = new OpenCodeSharedService()
-    const automation = new DesktopPluginLifecycle("automation")
-    const pruning = new DesktopPluginLifecycle("session-pruning")
-    try {
-      await backend.client({ kind: "lifecycle", identity: "isolated-backend", lifecycle,
-        prepareDesktopPlugins: async connection => {
-          const paths = await resolveDesktopPluginPaths(connection, { kind: "host", platform: process.platform, binary: cli })
-          assert.equal(paths.config, env.OPENCODE_CONFIG_DIR)
-          await prepareDesktopPluginPresence(paths, connection.assertCurrent, { pruning, automation })
-          return true
-        },
-      })
-      return async () => { await automation.stop(); await pruning.stop(); await backend.shutdown() }
-    } catch (error) {
-      await automation.stop(); await pruning.stop(); await backend.shutdown()
-      throw error
-    }
-  }
+}, async fixture => {
+  const { client, signal } = fixture
   const location = { directory: project }
-  const session = await client.session.create({ location })
+  const session = await client.session.create({ location }, { signal })
+  const prompt = promptFixture(fixture, location)
+  let promptCount = 0
   const sample = async () => {
-    await client.session.prompt({ sessionID: session.id, text: "Conclude briefly." })
-    await client.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(20_000) })
-    if (providerError) throw providerError
-    return observedTools.filter(name => name.startsWith("codenomad_")).sort()
+    const text = `Automation sample ${++promptCount}.`
+    pending = { text, code: 'return search({ namespace: "codenomad" }).items.map(item => item.path).sort()' }
+    const { session: sampled, tools: offered } = await prompt(text)
+    assert.deepEqual(offered.filter(name => name.startsWith("codenomad_")), [], "automation tools are absent from direct request.tools")
+    const messages = await client.message.list({ sessionID: sampled.id }, { signal })
+    const part = messages.data.flatMap(message => message.content ?? []).find(part => part.type === "tool" && part.name === "execute")
+    assert(part, JSON.stringify(messages))
+    assert.equal(part.state.status, "completed", JSON.stringify(part))
+    assert.notEqual(part.state.metadata?.error, true, JSON.stringify(part))
+    const paths = JSON.parse((part.state.content ?? []).map(item => item.text ?? "").join(""))
+    return paths.filter(name => automationTools.includes(name)).sort()
   }
-  assert.deepEqual(await sample(), [], "No automation definitions before backend provisioning")
-  first = await openPresence()
-  assert.equal(await readFile(configFile, "utf8"), "{}\n", "Provisioning preserves the daemon's user configuration")
-  for (const directory of [process.env.OPENCODE_CONFIG_DIR, process.env.XDG_CONFIG_HOME, process.env.XDG_DATA_HOME]) {
-    await assert.rejects(readFile(path.join(directory, "plugins", "codenomad-automation.ts")), { code: "ENOENT" })
+  const visible = expected => until(async () => JSON.stringify(await sample()) === JSON.stringify(expected),
+    `native Code Mode tools: ${expected.join(", ") || "none"}`, 45_000, signal)
+  assert.deepEqual(await sample(), [])
+
+  const start = async (options = { stoppedDeveloper: true }) => {
+    const backend = await fixture.startBackend(options)
+    await backend.openWorkspace(project)
+    return backend
   }
-  await until(async () => (await client.plugin.list({ location })).data.some(plugin => plugin.id === "codenomad.automation" && plugin.state.status === "active"))
-  await until(async () => (await client.plugin.list({ location })).data.some(plugin => plugin.id === "codenomad-session-pruning" && plugin.state.status === "active"))
-  await until(async () => (await sample()).includes("codenomad_inspect"))
-  const allTools = ["codenomad_act", "codenomad_inspect", "codenomad_screenshot"]
-  assert.deepEqual(await sample(), allTools, "Backend presence exposes developer automation tools independently of Developer Mode")
-  // Keep project discovery disabled to exclude real ancestor configuration.
-  // That also disables OpenCode's config watcher, so explicitly observe the
-  // same directory with an OS watcher rather than accept a false-positive test.
-  await delay(2_500)
-  const setupBeforeHeartbeat = await readFile(setupLog, "utf8")
-  const configChanges = []
-  const configWatcher = watch(env.OPENCODE_CONFIG_DIR, { recursive: true }, (event, filename) => configChanges.push({ event, filename }))
+  const first = await start({ stoppedDeveloper: true })
+  await activePlugins(fixture, location, ["codenomad", "fixture.automation-setup"])
+  await visible(automationTools)
+  assert.equal(await readFile(path.join(config, "opencode.json"), "utf8"), "{}\n")
+  for (const key of ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"])
+    await assert.rejects(readFile(path.join(fixture.root, `backend-${key}`, "plugins", "codenomad.ts")), { code: "ENOENT" })
+
+  const presence = await pluginLeaseDirectory(path.join(config, "plugins", "codenomad.ts"))
+  const liveLeases = async () => (await readdir(presence)).filter(name => name.endsWith(".lease")).sort()
+  const firstLeases = await liveLeases()
+  assert.equal(firstLeases.length, 1)
+  const lease = path.join(presence, firstLeases[0])
+  const initialSetup = await readFile(setupLog, "utf8")
+  const changes = []
+  const watcher = watch(config, { recursive: true }, (event, name) => changes.push({ event, name }))
   try {
-    await delay(5_000)
-    assert.deepEqual(configChanges, [], "Backend heartbeats must not modify the watched configuration tree")
-  } finally {
-    configWatcher.close()
-  }
-  assert.equal(await readFile(setupLog, "utf8"), setupBeforeHeartbeat, "Backend heartbeats must not reload native configuration/plugins")
-  const denied = await bridge.inject({ method: "POST", url: "/api/opencode-plugin/automation",
-    headers: { "x-codenomad-automation-token": registration.token },
-    payload: { mode: "developer-execute", sessionID: session.id, command: { action: "inspect" } },
-  })
-  assert.equal(denied.statusCode, 404)
-  second = await openPresence()
-  await first(); first = undefined
-  await delay(2_100)
-  assert.deepEqual(await sample(), allTools)
-  await second(); second = undefined
-  await until(async () => (await sample()).length === 0)
-  first = await openPresence()
-  await until(async () => (await sample()).length === 3)
-  assert.deepEqual(await sample(), allTools)
-  console.log(`PASS ${version}: connected-daemon discovery despite backend environment mismatch, automation and pruning provisioning, stable native plugins across heartbeats, late native discovery, arbitrary project, developer definitions without Developer Mode, native target fences, independent leases, clean shutdown and reopening`)
-} finally {
-  await first?.(); await second?.(); await removeBridge?.()
-  child?.kill()
-  if (stopped) await stopped
-  await bridge.close()
-  await new Promise(resolve => provider.close(() => resolve()))
-  for (const [key, value] of Object.entries(oldEnv)) {
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-}
+    const { mtimeMs } = await stat(lease)
+    await delay(5_000, undefined, { signal })
+    assert((await stat(lease)).mtimeMs > mtimeMs, "the Rust backend renews the lease during the heartbeat observation")
+  } finally { watcher.close() }
+  assert.deepEqual(changes, [], "heartbeats make no writes to the watched native config tree")
+  assert.equal(await readFile(setupLog, "utf8"), initialSetup, "heartbeats do not reload plugins")
+
+  const bridge = await publishedBridge(fixture, first)
+  try {
+    const response = await bridge.send({ mode: "developer-execute", sessionID: session.id, command: { action: "inspect" } })
+    assert.deepEqual(await jsonResponse(response, 404), {
+      code: "no-window", error: "No ready local CodeNomad window for this backend",
+    })
+  } finally { await bridge.close() }
+
+  const second = await start()
+  const both = await until(async () => {
+    const names = await liveLeases()
+    return names.length === 2 && names
+  }, "both Rust backends publish an automation lease", 15_000, signal)
+  assert(both.includes(firstLeases[0]), "the first lease remains while the second backend starts")
+  await first.stop()
+  assert.deepEqual(await liveLeases(), both.filter(name => !firstLeases.includes(name)), "only the second lease remains")
+  await delay(2_100, undefined, { signal })
+  assert.deepEqual(await sample(), automationTools)
+  await second.stop()
+  assert.deepEqual(await liveLeases(), [])
+  await visible([])
+  await start()
+  await visible(automationTools)
+  console.log("PASS connected-daemon automation and pruning provisioning, stable heartbeats, stopped Developer Mode and independent leases")
+})

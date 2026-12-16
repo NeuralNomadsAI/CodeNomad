@@ -17,7 +17,9 @@ The **Files** right-panel tab combines checkout browsing, local changes and comm
 
 Expanded folders survive mode changes. Visible Workspace folders pick up files created, edited, renamed or deleted on the backend host by themselves, at most once every five seconds during continuous activity; collapsed folders and other worktrees are reread only when you show them.
 
-Row actions include **Copy path** and, where the client supports opening backend paths, file-manager/editor/terminal actions such as **Open with default application**, **Show in folder**, **Open in file manager** and **Open terminal here**. Actions can move into **More actions for {name}** when space is limited; the file or folder name replaces `{name}`. A remote browser cannot assume a server path is a local-device path; see [Remote Control](remote-control.md).
+Gitignored files and folders stay visible by default. Turn on **Settings → Advanced → Respect .gitignore files** to hide them from Workspace and `@` file search. `.ignore` rules (including `!` negations) always apply to `@` file search and override `.gitignore` when both match.
+
+Row actions include **Copy path** and, where the client supports opening backend paths, file-manager/editor/terminal actions such as **Open with default application**, **Show in folder**, **Open in file manager** and **Open terminal here**. Actions can move into **More actions for {name}** when space is limited; the file or folder name replaces `{name}`. A remote browser cannot assume a server path is a local-device path; see [Remote Control](remote-control.md). On Android, attaching device files and saving attachments or diagnostics open Android's native system file picker (Storage Access Framework).
 
 Workspace `.mmd` files open as diagrams. Use **Show source** to edit and **Show diagram** to preview the current draft; Save remains explicit. The same [Mermaid formats and limits](conversations.md#mermaid) apply.
 
@@ -27,18 +29,26 @@ Workspace `.html` and `.htm` files open as a rendered preview. Use **Show source
 
 1. Open a Workspace text file with its eye action.
 2. For Markdown, choose **Show source** to edit, or **Preview Markdown** to read the rendering.
-3. Edit and choose **Save**, or press **Ctrl/Cmd+S** while the editor has focus.
+3. Edit and choose **Save**, or press **Ctrl/Cmd+S** while the editor has focus. Change or clear **Save file** in [Keyboard shortcuts](shortcuts.md).
 4. If the file changed externally, review the overwrite confirmation; choose **Cancel** to keep your draft without overwriting that change.
+
+If the desktop app opens a draft recovery window, use **Copy** to keep each listed edit before closing it.
 
 Save writes the actual file in the browsed checkout, including a linked worktree; it does not send a prompt or stage/commit the edit. The conflict dialog says **File was modified by the agent. Overwrite agent's changes?**; treat any external writer's changes with the same care. Save checks the file version before replacing it; if a change is detected while saving, the save is refused and your draft is kept so you can **Refresh** or **Save** again.
 
-With **Restore previous state** enabled, reopen the same file in the same project and checkout after restarting the desktop app to recover your draft. If the file changed on disk, CodeNomad keeps the draft and flags the conflict. The original changes only when you explicitly save. Each desktop profile retains up to 32 drafts, with a total limit of 256 KiB. If the window stays open because a draft could not be kept, save your edits or copy them before discarding the draft. **Refresh** asks before discarding a draft.
+With **Restore previous state** enabled, reopen the same file in the same project and checkout after restarting the desktop app to recover your draft. If the file changed on disk, CodeNomad keeps the draft and flags the conflict. The original changes only when you explicitly save. Each desktop window retains up to 32 file drafts, with a total limit of 256 KiB. Closing a window proceeds with an unsaved file draft; edits that could not be preserved open in a separate recovery window with **Copy**. **Refresh** asks before discarding a draft.
 
 Closing the reader with its trailing close button returns to the conversation; the composer remains available below the reader. Hiding the panel with **Right panel**, or a window too narrow for it, leaves the reader open with the freed width; showing the panel again keeps it as it was. Changing session/worktree clears the selected reader, not a promise to save its draft. Opening a browser preview replaces the reader; opening a file returns that view to chat mode.
 
 Reader replacement and closure affect only the current project tab. Duplicate tabs can read different files or keep a file beside chat/web/Mission content. Source/rendered choice, editor selection and scroll survive tab switches while their in-memory target/model is retained. Files mode is restored per tab; diff and wrap preferences remain shared.
 
+The source reader remembers word wrap across files and project tabs, and restores it with the saved window state.
+Reopening a recently viewed source file in the same project tab restores its selection and scroll position.
+The first visible source line stays in view when the file refreshes or the reader is resized.
+
 ## Read-only and bounded previews {#preview-limits}
+
+In the rendered Markdown preview, select a details summary to expand or collapse its contents. Details start collapsed unless marked `open` in the file.
 
 1. Open an image, binary file or historical change with the eye action.
 2. For a diff, use **Switch to split view** / **Switch to unified view**, word wrap and unchanged-region controls as needed.
@@ -48,7 +58,7 @@ Reader replacement and closure affect only the current project tab. Duplicate ta
 | --- | --- |
 | Workspace text, including Markdown source | Editable with explicit Save |
 | Workspace `.html` / `.htm` | Offline rendered preview; **Show source** edits |
-| Workspace image | Read-only image preview |
+| Workspace image | Read-only preview. Use **+** and **−** to zoom, drag to pan, or select **Fit to window** to reset. |
 | Other binary content | Read-only unavailable-preview fallback |
 | Changes/Commits text diff | Read-only comparison, not an editor for either side |
 | Git image diff | Before/After images from the exact compared revisions |
@@ -61,7 +71,13 @@ Preview reads are bounded; large/unsupported content may be unavailable rather t
 2. Use **Stage file** / **Unstage file**, select several rows for the corresponding selected-files action, or drag rows between the sections.
 3. Enter a message at the top of **Staged Changes**, then choose **Commit**.
 
+Use **Replace** to amend the commit and branch shown next to it. **Replace** skips Git commit hooks and is unavailable on a detached HEAD. If HEAD changes, CodeNomad refreshes the checkout and keeps your commit-message draft. Review the refreshed target before choosing **Replace** again.
+
+If staged changes lie outside the opened folder, **Commit** is refused. Open the checkout root to review and commit them.
+
 Collapsed section headers remain drop targets. Collapsing sections or changing modes preserves their state and the commit-message draft. A long section shows its first 200 files, then a line such as **480 files not shown** with **Show 200 more** to reveal the next ones in place; section counts remain full totals, and the current, previewed and selected files stay shown. Shift-click ranges cover shown rows only, so a bulk action never includes a file you cannot see. Staging/unstaging changes the index in the browsed worktree; committing records staged content only. Unstaging does not discard the worktree edit.
+
+Each worktree keeps its own commit-message draft. Staged discard confirmation includes affected unstaged edits even when the whitespace filter hides them.
 
 Review staged files before committing, especially when agents or another client also write there.
 
@@ -71,7 +87,7 @@ Review staged files before committing, especially when agents or another client 
 2. Use **Filter loaded commits…** to filter the loaded set, or **Load older commits** to fetch another page.
 3. Open a changed file with its eye action.
 
-Text history compares the commit with its first parent (or an empty base for a root commit). It does not switch HEAD or move sessions. Filtering loaded commits is not a server-wide Git log search. Refresh to start from current history after new commits; existing pagination retains its starting history snapshot.
+Text history compares the commit with its first parent (or an empty base for a root commit) and keeps HEAD and session placement unchanged. The filter searches only the commits already loaded. Refresh to start from current history after new commits; existing pagination retains its starting history snapshot.
 
 ## Whitespace and line endings {#whitespace-line-endings}
 
@@ -81,9 +97,9 @@ Text history compares the commit with its first parent (or an empty base for a r
 
 The setting is on by default. Its main effect is hiding qualifying unstaged tracked text modifications from the Changes list, counts, selection, bulk staging and drag actions. Hidden files remain unstaged. Staged files remain visible, as do untracked, added/deleted/renamed and binary files.
 
-Git's list detection can ignore inner whitespace, CRLF-only changes and added/removed final newlines. The diff reader's whitespace comparison is narrower: indentation and trailing spaces/tabs, not all inner whitespace. Stage and Commit always act on exact content, regardless of the display preference.
+Git’s list detection can ignore inner whitespace, CRLF-only changes and added or removed final newlines. With **Hide whitespace-only changes** on, the diff reader ignores indentation and trailing spaces or tabs. With it off, CodeNomad compares untrimmed lines: replacing a trailing space with a tab marks the line as changed. Stage and Commit act on the actual content regardless of the display preference.
 
-Line-ending and byte-order-mark differences may produce a factual note instead of highlighted lines. Turning the setting off cannot make the editor draw every line-ending/BOM change or every same-length trailing-whitespace swap. A visually empty diff is not proof of identical bytes.
+The diff reader normalizes line endings and strips an initial byte-order mark before comparing lines, regardless of the whitespace setting. If only those bytes changed, CodeNomad shows a note instead of highlighting lines. Inspect the file bytes when exact differences matter.
 
 ## Initialize Git {#initialize-git}
 

@@ -1,0 +1,1231 @@
+use super::Preferences;
+use crate::{backend::Backend, platform, strings::t};
+use codenomad_client::{
+    Receiver, Sender, bounded,
+    settings::remote::{self, Device, Pairing, Status, TunnelState},
+};
+use rune::{Waker, edit::TextEdit};
+use std::time::Duration;
+
+pub(super) mod approval;
+mod device_actions;
+mod direct;
+mod pairing_view;
+mod qr;
+mod server_target;
+#[cfg(test)]
+mod tests;
+mod view;
+
+const CONNECTING_POLL_DELAY: Duration = Duration::from_secs(3);
+
+fn connecting_poll_delay(consecutive_errors: u32) -> Duration {
+    CONNECTING_POLL_DELAY.saturating_mul(1u32 << consecutive_errors.min(4))
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ErrorText {
+    Key(&'static str),
+    Raw(String),
+}
+
+impl ErrorText {
+    pub fn from_remote(err: remote::Error, fallback_key: &'static str) -> Self {
+        match err {
+            remote::Error::Server(message) => Self::Raw(message),
+            remote::Error::Transport
+            | remote::Error::InvalidResponse
+            | remote::Error::SaveFailed => Self::Key(fallback_key),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Key(key) => t(key),
+            Self::Raw(message) => message,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Remote {
+    owner: Option<String>,
+    owner_server: Option<String>,
+    owner_drop_gen: Option<u64>,
+    owner_stream_drop_epoch: Option<u64>,
+    owner_auth_gen: u64,
+    snapshot_verified: bool,
+    devices_verified: bool,
+    snapshot: Option<Snapshot>,
+    pairing: Option<ActivePairing>,
+    flight: Option<Flight>,
+    starting: Option<Starting>,
+    start_pairing: Option<remote::StartResponse>,
+    detached_mutations: Vec<(String, Option<String>, Receiver<Reply>)>,
+    pending_refresh: bool,
+    recheck: Option<(Sender<()>, Receiver<()>)>,
+    consecutive_poll_errors: u32,
+    error: Option<ErrorText>,
+    mutation_error: Option<(MutationOutcome, ErrorText)>,
+    explicit_refresh: bool,
+    needs_read: bool,
+    unconfirmed: Option<Mutation>,
+    #[cfg(mobile)]
+    suspended_unconfirmed: bool,
+    disabled_info_open: bool,
+    previews_info_open: bool,
+    approval_draft: approval::Draft,
+    rename_draft: Option<(String, TextEdit)>,
+    direct_origin: Option<String>,
+    direct_origin_open: bool,
+    copy: pairing_view::Copy,
+    direct: direct::DirectAccess,
+    server: super::opencode::remote::State,
+}
+
+type FlightStamp = (String, Option<String>, u64, u64, u64);
+type Flight = (FlightStamp, Option<Sender<()>>, Receiver<Reply>);
+
+struct Starting {
+    id: String,
+    flight: Flight,
+}
+
+type Snapshot = (Status, Option<Vec<Device>>);
+
+struct SnapshotRead {
+    status: Status,
+    devices: Option<Vec<Device>>,
+    devices_error: Option<remote::Error>,
+    verified: bool,
+}
+
+pub(super) struct ActivePairing {
+    pub pairing: Pairing,
+    pub direct: bool,
+}
+
+#[derive(Clone)]
+enum Action {
+    Refresh { explicit: bool },
+    Start,
+    Stop,
+    CancelStart(String),
+    SetPreviews(bool),
+    PairTunnel,
+    PairDirect,
+    Revoke(String),
+    Rename(String, String),
+}
+
+fn can_stop(status: &Status) -> bool {
+    status.manageable
+        && !status.disabled_by_administrator
+        && (status.enabled || (status.starts_on_launch && status.state == TunnelState::Error))
+}
+
+#[derive(Clone)]
+enum MutationOutcome {
+    Start,
+    Stop,
+    SetPreviews(bool),
+    Pair,
+    Revoke(String),
+    Rename(String, String),
+}
+
+impl MutationOutcome {
+    fn confirmed(&self, status: &Status, devices: Option<&[Device]>, devices_error: bool) -> bool {
+        match self {
+            Self::Start => status.enabled,
+            Self::Stop => !status.enabled && !status.starts_on_launch,
+            Self::SetPreviews(desired) => status.previews == *desired,
+            Self::Pair => false,
+            Self::Revoke(id) => {
+                !devices_error && devices.is_some_and(|list| !list.iter().any(|d| d.id == *id))
+            }
+            Self::Rename(id, expected) => {
+                !devices_error
+                    && devices
+                        .is_some_and(|list| list.iter().any(|d| d.id == *id && d.name == *expected))
+            }
+        }
+    }
+}
+
+enum Mutation {
+    Start,
+    Stop,
+    SetPreviews(bool),
+    Pair,
+    Revoke(String, Option<ErrorText>),
+    Rename(String, String, Option<ErrorText>),
+}
+
+impl Mutation {
+    fn outcome(&self) -> MutationOutcome {
+        match self {
+            Self::Start => MutationOutcome::Start,
+            Self::Stop => MutationOutcome::Stop,
+            Self::SetPreviews(desired) => MutationOutcome::SetPreviews(*desired),
+            Self::Pair => MutationOutcome::Pair,
+            Self::Revoke(id, _) => MutationOutcome::Revoke(id.clone()),
+            Self::Rename(id, expected, _) => MutationOutcome::Rename(id.clone(), expected.clone()),
+        }
+    }
+}
+
+enum Reply {
+    Snapshot(Result<SnapshotRead, remote::Error>, Option<remote::Error>),
+    Started(Result<remote::StartResponse, remote::Error>),
+    Status(Result<Status, remote::Error>),
+    Pairing(Result<(Pairing, bool), remote::Error>),
+}
+
+async fn snapshot(backend: &Backend) -> Result<SnapshotRead, remote::Error> {
+    let status = remote::status(backend).await?;
+    let (devices, devices_error) = if status.manageable {
+        match remote::devices(backend).await {
+            Ok(devices) => (devices, None),
+            Err(err) => (None, Some(err)),
+        }
+    } else {
+        (None, None)
+    };
+    Ok(SnapshotRead {
+        status,
+        devices,
+        devices_error,
+        verified: true,
+    })
+}
+
+impl Remote {
+    #[cfg(mobile)]
+    pub(super) fn has_unresolved_write(&self) -> bool {
+        self.unconfirmed.is_some()
+            || self.suspended_unconfirmed
+            || self.starting.is_some()
+            || !self.detached_mutations.is_empty()
+            || matches!(self.flight, Some((_, None, _)))
+            || self.direct.has_unresolved_write()
+    }
+
+    pub fn close(&mut self) {
+        // Keep the UUID with its pending request. A completed Start only needs a fresh read.
+        let starting = self
+            .starting
+            .take_if(|start| start.flight.2.is_empty() && !start.flight.2.is_closed());
+        self.detach_active_mutation();
+        #[cfg(mobile)]
+        let suspended_unconfirmed = self.unconfirmed.is_some()
+            || self.suspended_unconfirmed
+            || starting.is_some()
+            || !self.detached_mutations.is_empty();
+        self.direct.close();
+        let direct = std::mem::take(&mut self.direct);
+        let mut server = std::mem::take(&mut self.server);
+        server.dismiss_picker();
+        *self = Self {
+            direct,
+            server,
+            starting,
+            detached_mutations: std::mem::take(&mut self.detached_mutations),
+            #[cfg(mobile)]
+            suspended_unconfirmed,
+            ..Self::default()
+        };
+    }
+
+    fn cancel_rename(&mut self) {
+        if let Some((id, _)) = self.rename_draft.take()
+            && matches!(&self.mutation_error, Some((MutationOutcome::Rename(err_id, _), _)) if *err_id == id)
+        {
+            self.mutation_error = None;
+            self.error = None;
+        }
+    }
+
+    fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
+        (
+            backend.client_id.clone(),
+            backend.client.server_identity().map(str::to_owned),
+            backend.client.drop_generation(),
+            backend.client.stream_drop_epoch(),
+            prefs
+                .authority_handle()
+                .load(std::sync::atomic::Ordering::SeqCst),
+        )
+    }
+
+    fn stamp_matches(prefs: &Preferences, backend: &Backend, stamp: &FlightStamp) -> bool {
+        !prefs.transport_lost()
+            && super::ServerOwner::backend_verified(backend)
+            && stamp.0 == backend.client_id
+            && stamp.1.as_deref() == backend.client.server_identity()
+            && stamp.2 == backend.client.drop_generation()
+            && stamp.3 == backend.client.stream_drop_epoch()
+            && stamp.4
+                == prefs
+                    .authority_handle()
+                    .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn matches_backend(&self, prefs: &Preferences, backend: &Backend) -> bool {
+        !prefs.transport_lost()
+            && super::ServerOwner::backend_verified(backend)
+            && self.owner.as_deref() == Some(backend.client_id.as_str())
+            && self.owner_drop_gen == Some(backend.client.drop_generation())
+            && self.owner_stream_drop_epoch == Some(backend.client.stream_drop_epoch())
+            && self.owner_server.as_deref() == backend.client.server_identity()
+            && self.owner_auth_gen
+                == prefs
+                    .authority_handle()
+                    .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn detach_active_mutation(&mut self) {
+        self.start_pairing = None;
+        if let Some(Starting {
+            flight: (stamp, _, receiver),
+            ..
+        }) = self.starting.take()
+        {
+            self.detached_mutations.push((stamp.0, stamp.1, receiver));
+        }
+        if let Some((stamp, None, receiver)) = self.flight.take() {
+            self.detached_mutations.push((stamp.0, stamp.1, receiver));
+        }
+    }
+
+    fn drain_detached_mutations(&mut self) -> bool {
+        let before = self.detached_mutations.len();
+        self.detached_mutations
+            .retain(|(_, _, rx)| rx.try_recv().is_err() && !rx.is_closed());
+        self.detached_mutations.len() != before
+    }
+
+    pub(super) fn poll_with_servers(
+        &mut self,
+        prefs: &Preferences,
+        servers_support: super::opencode::remote::ServersSupport,
+        wake: &Waker,
+    ) -> bool {
+        let mut changed = self.server.sync(prefs, servers_support, wake);
+        let is_local = self.server.is_local();
+        let backend_owned = self.active_backend(prefs).cloned();
+        let backend = backend_owned.as_ref();
+        let owner = backend.map(|backend| backend.client_id.as_str());
+        let drop_gen = backend.map(|b| b.client.drop_generation());
+        let stream_drop_epoch = backend.map(|b| b.client.stream_drop_epoch());
+        let server = backend.and_then(|b| b.client.server_identity());
+        let auth_gen = prefs
+            .authority_handle()
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if self.owner.as_deref() != owner {
+            self.close();
+            if let Some(start) = &self.starting
+                && !backend.is_some_and(|b| Self::stamp_matches(prefs, b, &start.flight.0))
+            {
+                self.detach_active_mutation();
+            }
+            self.owner = owner.map(str::to_owned);
+            self.owner_server = server.map(str::to_owned);
+            self.owner_drop_gen = drop_gen;
+            self.owner_stream_drop_epoch = stream_drop_epoch;
+            self.owner_auth_gen = auth_gen;
+            if let Some(backend) = backend {
+                self.detached_mutations.retain(|(id, saved, _)| {
+                    *id == backend.client_id || (server.is_some() && saved.as_deref() == server)
+                });
+                self.drain_detached_mutations();
+                self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+                if is_local {
+                    self.direct.poll(prefs, Some(backend), wake);
+                }
+            }
+            return true;
+        }
+        if let Some(backend) = backend
+            && (self.owner_drop_gen != drop_gen
+                || self.owner_stream_drop_epoch != stream_drop_epoch
+                || self.owner_server.as_deref() != server
+                || self.owner_auth_gen != auth_gen)
+        {
+            self.detach_active_mutation();
+            self.flight = None;
+            self.recheck = None;
+            self.consecutive_poll_errors = 0;
+            self.snapshot_verified = false;
+            self.devices_verified = false;
+            if let Some((_, devices)) = &mut self.snapshot {
+                *devices = None;
+            }
+            self.needs_read = true;
+            self.clear_pairing();
+            self.direct_origin_open = false;
+            if self.owner_server.as_deref() != server {
+                self.direct_origin = None;
+            }
+            self.owner_server = server.map(str::to_owned);
+            self.owner_drop_gen = drop_gen;
+            self.owner_stream_drop_epoch = stream_drop_epoch;
+            self.owner_auth_gen = auth_gen;
+            if is_local {
+                self.direct.on_unverified();
+            }
+            self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+            if is_local {
+                self.direct.refresh(prefs, backend, wake);
+            }
+            changed = true;
+        }
+        if self.drain_detached_mutations() {
+            self.pending_refresh = true;
+            changed = true;
+        }
+        if self.pending_refresh
+            && self.flight.is_none()
+            && let Some(backend) = backend
+        {
+            self.pending_refresh = false;
+            self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+            changed = true;
+        }
+        if is_local {
+            changed |= self.direct.poll(prefs, backend, wake);
+        }
+        changed |= self.copy.poll();
+        let expired = self
+            .pairing
+            .as_ref()
+            .is_some_and(|active| active.pairing.remaining().is_zero());
+        if expired {
+            self.clear_pairing();
+            changed = true;
+        }
+        if !self.direct_origin_open
+            && self.rename_draft.is_none()
+            && let Some((_, timer)) = &self.recheck
+            && timer.try_recv().is_ok()
+        {
+            self.recheck = None;
+            if self.flight.is_none()
+                && let Some(backend) = backend
+            {
+                self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+                changed = true;
+            }
+        }
+        let is_start = self.starting.as_ref().is_some_and(|start| {
+            let rx = &start.flight.2;
+            self.flight.is_none() || !rx.is_empty() || rx.is_closed()
+        });
+        if is_start {
+            // A completed Start supersedes any refresh begun while it was connecting.
+            self.flight = None;
+        }
+        let slot = if is_start {
+            self.starting.as_ref().map(|start| &start.flight)
+        } else {
+            self.flight.as_ref()
+        };
+        let Some((flight_stamp, _, flight)) = slot else {
+            return changed;
+        };
+        let result = match flight.try_recv() {
+            Ok(result) => result,
+            Err(_) if flight.is_closed() => {
+                self.flight = None;
+                self.start_pairing = None;
+                if is_start {
+                    self.starting = None;
+                }
+                self.snapshot_verified = false;
+                self.devices_verified = false;
+                self.needs_read = true;
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                self.sync_status_poll(wake);
+                return true;
+            }
+            Err(_) => return changed,
+        };
+        let flight_stamp = flight_stamp.clone();
+        if is_start {
+            self.starting = None;
+        } else {
+            self.flight = None;
+        }
+        let current_flight = backend.is_some_and(|b| {
+            self.matches_backend(prefs, b) && Self::stamp_matches(prefs, b, &flight_stamp)
+        });
+        match result {
+            Reply::Snapshot(Ok(read), revoke_err) => {
+                if !read.verified || !current_flight {
+                    self.start_pairing = None;
+                    self.snapshot_verified = false;
+                    self.devices_verified = false;
+                    self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                    self.clear_pairing();
+                    self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                    self.sync_status_poll(wake);
+                    return true;
+                }
+                self.consecutive_poll_errors = 0;
+                match self.unconfirmed.as_mut() {
+                    Some(Mutation::Revoke(id, stored)) if revoke_err.is_some() => {
+                        let err = revoke_err.unwrap();
+                        let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                        *stored = Some(err_text.clone());
+                        self.mutation_error = Some((MutationOutcome::Revoke(id.clone()), err_text));
+                    }
+                    Some(Mutation::Rename(id, expected, stored)) if revoke_err.is_some() => {
+                        let err = revoke_err.unwrap();
+                        let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                        *stored = Some(err_text.clone());
+                        self.mutation_error = Some((
+                            MutationOutcome::Rename(id.clone(), expected.clone()),
+                            err_text,
+                        ));
+                    }
+                    _ => {}
+                }
+                let status = read.status;
+                let devices = if !status.manageable {
+                    None
+                } else if read.devices_error.is_some() {
+                    self.devices_verified
+                        .then(|| self.snapshot.as_ref().and_then(|(_, d)| d.clone()))
+                        .flatten()
+                } else {
+                    read.devices
+                };
+                self.devices_verified =
+                    !status.manageable || (read.devices_error.is_none() && devices.is_some());
+                self.needs_read = matches!(
+                    self.unconfirmed,
+                    Some(Mutation::Revoke(_, _) | Mutation::Rename(_, _, _))
+                ) && (read.devices_error.is_some() || devices.is_none());
+                self.snapshot_verified = !self.needs_read;
+                #[cfg(mobile)]
+                if self.snapshot_verified && self.devices_verified {
+                    self.suspended_unconfirmed =
+                        !self.detached_mutations.is_empty() || self.pending_refresh;
+                }
+                if self.needs_read {
+                    let stored = self
+                        .mutation_error
+                        .as_ref()
+                        .map(|(_, e)| e.clone())
+                        .or_else(|| match &self.unconfirmed {
+                            Some(Mutation::Revoke(_, err) | Mutation::Rename(_, _, err)) => {
+                                err.clone()
+                            }
+                            _ => None,
+                        });
+                    self.error = stored
+                        .clone()
+                        .filter(|err| matches!(err, ErrorText::Raw(_)))
+                        .or_else(|| {
+                            read.devices_error
+                                .map(|err| ErrorText::from_remote(err, "remoteControl.state.error"))
+                        })
+                        .or(stored)
+                        .or(Some(ErrorText::Key("remoteControl.state.error")));
+                } else {
+                    if let Some(mutation) = self.unconfirmed.take() {
+                        let outcome = mutation.outcome();
+                        if outcome.confirmed(
+                            &status,
+                            devices.as_deref(),
+                            read.devices_error.is_some(),
+                        ) {
+                            if let Mutation::Rename(id, _, _) = &mutation
+                                && self
+                                    .rename_draft
+                                    .as_ref()
+                                    .is_some_and(|(draft_id, _)| draft_id == id)
+                            {
+                                self.rename_draft = None;
+                            }
+                        } else if self.mutation_error.is_none() {
+                            let err_text = match mutation {
+                                Mutation::Revoke(_, Some(err))
+                                | Mutation::Rename(_, _, Some(err)) => err,
+                                _ => ErrorText::Key("remoteControl.state.error"),
+                            };
+                            self.mutation_error = Some((outcome, err_text));
+                        }
+                    }
+                    if let Some((outcome, err)) = &self.mutation_error
+                        && (self.explicit_refresh || !matches!(err, ErrorText::Raw(_)))
+                        && (outcome.confirmed(
+                            &status,
+                            devices.as_deref(),
+                            read.devices_error.is_some(),
+                        ) || (self.explicit_refresh
+                            && read.devices_error.is_none()
+                            && matches!(outcome, MutationOutcome::Rename(_, _))))
+                    {
+                        self.mutation_error = None;
+                    }
+                    self.explicit_refresh = false;
+                    let explicit_mutation = self
+                        .mutation_error
+                        .as_ref()
+                        .map(|(_, err)| err.clone())
+                        .filter(|err| matches!(err, ErrorText::Raw(_)));
+                    self.error = explicit_mutation
+                        .or_else(|| {
+                            read.devices_error
+                                .map(|err| ErrorText::from_remote(err, "remoteControl.state.error"))
+                        })
+                        .or_else(|| self.mutation_error.as_ref().map(|(_, err)| err.clone()));
+                }
+                self.publish_snapshot(status, devices);
+                if let Some(started) = self.start_pairing.take()
+                    && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                        status.manageable
+                            && !status.disabled_by_administrator
+                            && status.enabled
+                            && status.remote_url == started.status.remote_url
+                            && started.pairing.id == status.tunnel_pairing_id
+                    })
+                {
+                    self.set_pairing(started.pairing, false);
+                }
+            }
+            Reply::Snapshot(Err(err), revoke_err) => {
+                self.start_pairing = None;
+                self.snapshot_verified = false;
+                self.devices_verified = false;
+                self.needs_read = true;
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                if !current_flight {
+                    self.unconfirmed = None;
+                    self.clear_pairing();
+                    self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                } else {
+                    match self.unconfirmed.as_mut() {
+                        Some(Mutation::Revoke(id, stored)) if revoke_err.is_some() => {
+                            let err = revoke_err.unwrap();
+                            let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                            *stored = Some(err_text.clone());
+                            self.mutation_error =
+                                Some((MutationOutcome::Revoke(id.clone()), err_text));
+                        }
+                        Some(Mutation::Rename(id, expected, stored)) if revoke_err.is_some() => {
+                            let err = revoke_err.unwrap();
+                            let err_text = ErrorText::from_remote(err, "remoteControl.state.error");
+                            *stored = Some(err_text.clone());
+                            self.mutation_error = Some((
+                                MutationOutcome::Rename(id.clone(), expected.clone()),
+                                err_text,
+                            ));
+                        }
+                        _ => {}
+                    }
+                    let stored = self.mutation_error.as_ref().map(|(_, err)| err.clone());
+                    self.error = stored
+                        .filter(|err| matches!(err, ErrorText::Raw(_)))
+                        .or_else(|| Some(ErrorText::from_remote(err, "remoteControl.state.error")));
+                }
+            }
+            Reply::Started(Ok(started)) => {
+                self.unconfirmed = None;
+                self.mutation_error = None;
+                if !current_flight {
+                    self.snapshot_verified = false;
+                    self.devices_verified = false;
+                    self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                    self.clear_pairing();
+                    self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                } else if let Some(backend) = backend {
+                    self.consecutive_poll_errors = 0;
+                    // A Stop in another window may have invalidated the Start receipt.
+                    self.start_pairing = Some(started);
+                    self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+                }
+            }
+            Reply::Started(Err(err)) => {
+                self.unconfirmed = Some(Mutation::Start);
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                let err_text = if current_flight {
+                    ErrorText::from_remote(err, "remoteControl.state.error")
+                } else {
+                    ErrorText::Key("remoteControl.state.error")
+                };
+                if current_flight {
+                    self.mutation_error = Some((MutationOutcome::Start, err_text.clone()));
+                }
+                self.error = Some(err_text);
+                if let Some(backend) = backend.filter(|b| self.matches_backend(prefs, b)) {
+                    self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+                } else {
+                    self.unconfirmed = None;
+                    self.snapshot_verified = false;
+                    self.devices_verified = false;
+                    self.needs_read = true;
+                    self.clear_pairing();
+                }
+            }
+            Reply::Status(Ok(status)) => {
+                let mutation = self.unconfirmed.take();
+                self.mutation_error = None;
+                if !current_flight {
+                    self.snapshot_verified = false;
+                    self.devices_verified = false;
+                    self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                    self.clear_pairing();
+                    self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                } else {
+                    self.consecutive_poll_errors = 0;
+                    self.needs_read = false;
+                    self.snapshot_verified = true;
+                    self.error = None;
+                    if matches!(mutation, Some(Mutation::Stop))
+                        && self.pairing.as_ref().is_some_and(|p| !p.direct)
+                    {
+                        self.clear_pairing();
+                    }
+                    let devices = if status.manageable {
+                        self.snapshot.as_ref().and_then(|(_, d)| d.clone())
+                    } else {
+                        self.devices_verified = true;
+                        None
+                    };
+                    self.publish_snapshot(status, devices);
+                }
+            }
+            Reply::Status(Err(err)) => {
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                let err_text = if current_flight {
+                    ErrorText::from_remote(err, "remoteControl.state.error")
+                } else {
+                    ErrorText::Key("remoteControl.state.error")
+                };
+                if current_flight
+                    && let Some(outcome) = self.unconfirmed.as_ref().map(Mutation::outcome)
+                {
+                    self.mutation_error = Some((outcome, err_text.clone()));
+                }
+                self.error = Some(err_text);
+                if let Some(backend) = backend.filter(|b| self.matches_backend(prefs, b)) {
+                    self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+                } else {
+                    self.unconfirmed = None;
+                    self.snapshot_verified = false;
+                    self.devices_verified = false;
+                    self.needs_read = true;
+                    self.clear_pairing();
+                }
+            }
+            Reply::Pairing(Ok((pairing, direct))) => {
+                self.unconfirmed = None;
+                self.mutation_error = None;
+                if !current_flight {
+                    self.snapshot_verified = false;
+                    self.devices_verified = false;
+                    self.needs_read = true;
+                    self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                    self.clear_pairing();
+                    self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                } else {
+                    self.consecutive_poll_errors = 0;
+                    self.needs_read = false;
+                    self.snapshot_verified = true;
+                    self.error = None;
+                    self.set_pairing(pairing, direct);
+                }
+            }
+            Reply::Pairing(Err(err)) => {
+                self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
+                let err_text = if current_flight {
+                    ErrorText::from_remote(err, "remoteControl.state.error")
+                } else {
+                    ErrorText::Key("remoteControl.state.error")
+                };
+                if current_flight {
+                    self.mutation_error = Some((MutationOutcome::Pair, err_text.clone()));
+                }
+                self.error = Some(err_text);
+                if let Some(backend) = backend.filter(|b| self.matches_backend(prefs, b)) {
+                    self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+                } else {
+                    self.unconfirmed = None;
+                    self.snapshot_verified = false;
+                    self.devices_verified = false;
+                    self.needs_read = true;
+                    self.clear_pairing();
+                }
+            }
+        }
+        if self.pending_refresh
+            && self.flight.is_none()
+            && let Some(backend) = backend.filter(|b| self.matches_backend(prefs, b))
+        {
+            self.pending_refresh = false;
+            self.start(prefs, backend, wake, Action::Refresh { explicit: false });
+        }
+        self.sync_status_poll(wake);
+        true
+    }
+
+    fn set_pairing(&mut self, pairing: Pairing, direct: bool) {
+        self.copy = Default::default();
+        if pairing.remaining().is_zero() {
+            self.pairing = None;
+            self.error = Some(ErrorText::Key("remoteControl.state.error"));
+        } else {
+            self.pairing = Some(ActivePairing { pairing, direct });
+        }
+    }
+
+    fn clear_pairing(&mut self) {
+        self.pairing = None;
+        self.copy = Default::default();
+    }
+
+    fn publish_snapshot(&mut self, status: Status, devices: Option<Vec<Device>>) {
+        // Legacy direct links have no ID on either the receipt or the status.
+        let replaced = self.pairing.as_ref().is_some_and(|active| {
+            if active.direct {
+                status.tunnel_pairing_id.is_some() || active.pairing.id != status.direct_pairing_id
+            } else {
+                !status.enabled
+                    || status.direct_pairing_id.is_some()
+                    || active.pairing.id != status.tunnel_pairing_id
+            }
+        });
+        if !status.manageable || status.disabled_by_administrator || replaced {
+            self.clear_pairing();
+        }
+        if self
+            .direct_origin
+            .as_ref()
+            .is_some_and(|origin| !status.direct_origins.contains(origin))
+        {
+            self.direct_origin = None;
+        }
+        if self.rename_draft.as_ref().is_some_and(|(id, _)| {
+            !status.manageable
+                || devices.as_ref().is_none_or(|list| {
+                    list.iter()
+                        .find(|d| d.id == *id)
+                        .is_none_or(|d| d.revocation_pending)
+                })
+        }) {
+            self.rename_draft = None;
+        }
+        self.snapshot = Some((status, devices));
+    }
+
+    fn selected_direct_origin<'a>(&'a self, status: &'a Status) -> Option<&'a str> {
+        self.direct_origin
+            .as_deref()
+            .or_else(|| {
+                self.server
+                    .is_local()
+                    .then(|| self.direct.recommended_origin())
+                    .flatten()
+                    .filter(|origin| {
+                        status
+                            .direct_origins
+                            .iter()
+                            .any(|entry| entry.as_str() == *origin)
+                    })
+            })
+            .or_else(|| status.direct_origins.first().map(String::as_str))
+    }
+
+    fn sync_status_poll(&mut self, wake: &Waker) {
+        let status = self.snapshot.as_ref().map(|(status, _)| status);
+        let connecting = self.starting.is_some() || status.is_some_and(|s| s.state.is_connecting());
+        let link_id = self.pairing.as_ref().and_then(|p| p.pairing.id.as_ref());
+        if !connecting && !status.is_some_and(|s| s.enabled) && link_id.is_none() {
+            self.recheck = None;
+            self.consecutive_poll_errors = 0;
+            return;
+        }
+        if self.recheck.is_some() || self.flight.is_some() {
+            return;
+        }
+        let (cancel, cancelled) = bounded(1);
+        let (out, ready) = bounded(1);
+        self.recheck = Some((cancel, ready));
+        let mut delay = connecting_poll_delay(self.consecutive_poll_errors);
+        if !connecting {
+            delay = delay.max(Duration::from_secs(15));
+        }
+        let wake = wake.clone();
+        platform::spawn(async move {
+            if platform::reads::cancellable(&cancelled, platform::sleep(delay))
+                .await
+                .is_some()
+                && out.send(()).await.is_ok()
+            {
+                wake();
+            }
+        });
+    }
+
+    fn start(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker, action: Action) {
+        if !self.matches_backend(prefs, backend) {
+            return;
+        }
+        let action = if matches!(action, Action::Stop)
+            && let Some(start) = self.starting.take()
+        {
+            self.flight = None;
+            Action::CancelStart(start.id)
+        } else {
+            action
+        };
+        let is_refresh = matches!(action, Action::Refresh { .. });
+        let is_cancel = matches!(action, Action::CancelStart(..));
+        if self.flight.is_some() || (self.starting.is_some() && !is_refresh) {
+            return;
+        }
+        if !is_refresh
+            && !is_cancel
+            && (!self.snapshot_verified || self.needs_read || !self.detached_mutations.is_empty())
+        {
+            return;
+        }
+        let eligible =
+            match &action {
+                Action::Refresh { .. } => true,
+                Action::CancelStart(..) => true,
+                Action::Start => {
+                    self.server.is_local()
+                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                            status.manageable
+                                && status.can_manage_tunnel()
+                                && !status.disabled_by_administrator
+                                && !status.enabled
+                        })
+                }
+                Action::Stop => {
+                    self.server.is_local()
+                        && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                            status.can_manage_tunnel() && can_stop(status)
+                        })
+                }
+                Action::SetPreviews(_) => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable && !status.disabled_by_administrator
+                }),
+                Action::PairTunnel => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable
+                        && !status.disabled_by_administrator
+                        && status.enabled
+                        && status.state == TunnelState::Connected
+                        && status.remote_url.is_some()
+                }),
+                Action::PairDirect => self.snapshot.as_ref().is_some_and(|(status, _)| {
+                    status.manageable
+                        && !status.disabled_by_administrator
+                        && self.selected_direct_origin(status).is_some()
+                }),
+                Action::Revoke(id) => {
+                    self.devices_verified
+                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                            status.manageable
+                                && devices.as_ref().is_some_and(|devices| {
+                                    devices.iter().any(|device| device.id == *id)
+                                })
+                        })
+                }
+                Action::Rename(id, name) => {
+                    self.devices_verified
+                        && codenomad_client::pairing::validate_device_name(name).is_some()
+                        && self.snapshot.as_ref().is_some_and(|(status, devices)| {
+                            status.manageable
+                                && devices.as_ref().is_some_and(|devices| {
+                                    devices.iter().any(|device| {
+                                        device.id == *id && !device.revocation_pending
+                                    })
+                                })
+                        })
+                }
+            };
+        if !eligible {
+            return;
+        }
+        self.direct_origin_open = false;
+        self.recheck = None;
+        if matches!(action, Action::Refresh { explicit: true } | Action::Start) {
+            self.consecutive_poll_errors = 0;
+        }
+        if !is_refresh {
+            self.mutation_error = None;
+            self.error = None;
+        }
+        self.explicit_refresh = matches!(action, Action::Refresh { explicit: true });
+        let flight_stamp = Self::current_stamp(prefs, backend);
+        let expected_server = flight_stamp.1.clone();
+        let verify_start = self.start_pairing.is_some();
+        let prepared_gen = flight_stamp.2;
+        let prepared_stream_epoch = flight_stamp.3;
+        let prefs_auth = prefs.authority_handle();
+        let prefs_gen = flight_stamp.4;
+        let pairing_origin = self.snapshot.as_ref().and_then(|(status, _)| match action {
+            Action::PairDirect => self.selected_direct_origin(status).map(str::to_owned),
+            Action::PairTunnel => status.remote_url.clone(),
+            _ => None,
+        });
+        let (cancel, cancelled) = bounded(1);
+        let (out, input) = bounded(1);
+        let start_id = if matches!(action, Action::Start) {
+            let Ok(id) = codenomad_client::http::random_uuid_v4() else {
+                self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                return;
+            };
+            self.starting = Some(Starting {
+                id: id.clone(),
+                flight: (flight_stamp, None, input),
+            });
+            self.sync_status_poll(wake);
+            Some(id)
+        } else {
+            self.flight = Some((flight_stamp, is_refresh.then_some(cancel), input));
+            None
+        };
+        let (backend, wake) = (backend.clone(), wake.clone());
+        match &action {
+            Action::Start => {}
+            Action::Stop | Action::CancelStart(..) => self.unconfirmed = Some(Mutation::Stop),
+            Action::SetPreviews(enabled) => {
+                self.unconfirmed = Some(Mutation::SetPreviews(*enabled))
+            }
+            Action::PairTunnel | Action::PairDirect => {
+                self.clear_pairing();
+                self.unconfirmed = Some(Mutation::Pair);
+            }
+            Action::Revoke(id) => self.unconfirmed = Some(Mutation::Revoke(id.clone(), None)),
+            Action::Rename(id, name) => {
+                let expected = codenomad_client::pairing::validate_device_name(name)
+                    .unwrap_or_else(|| name.trim().to_owned());
+                self.unconfirmed = Some(Mutation::Rename(id.clone(), expected, None));
+            }
+            Action::Refresh { .. } => {}
+        }
+        #[cfg(mobile)]
+        let marker_gen = crate::platform::storage::android_startup_generation();
+        platform::spawn(async move {
+            let still_ok = || {
+                prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == prefs_gen
+                    && backend.client.drop_generation() == prepared_gen
+                    && backend.client.stream_drop_epoch() == prepared_stream_epoch
+                    && super::ServerOwner::backend_verified(&backend)
+                    && expected_server
+                        .as_deref()
+                        .is_none_or(|id| backend.client.server_identity() == Some(id))
+            };
+            let attest = || async {
+                still_ok()
+                    && (!backend.client.tracks_server_attestation()
+                        || backend.attest_server().await.is_ok())
+                    && still_ok()
+            };
+            #[cfg(mobile)]
+            let marker_ok = if matches!(action, Action::Refresh { .. }) {
+                true
+            } else {
+                crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_ok()
+            };
+            #[cfg(not(mobile))]
+            let marker_ok = true;
+            let attest_ref = &attest;
+            let sanitize_err = |err: remote::Error| async move {
+                match err {
+                    remote::Error::Server(msg) if attest_ref().await => remote::Error::Server(msg),
+                    remote::Error::Server(_) => remote::Error::Transport,
+                    other => other,
+                }
+            };
+            let result = if !marker_ok {
+                match action {
+                    Action::Start => Reply::Started(Err(remote::Error::Transport)),
+                    Action::Stop | Action::CancelStart(..) | Action::SetPreviews(_) => {
+                        Reply::Status(Err(remote::Error::Transport))
+                    }
+                    Action::PairTunnel | Action::PairDirect => {
+                        Reply::Pairing(Err(remote::Error::Transport))
+                    }
+                    Action::Revoke(_) | Action::Rename(_, _) | Action::Refresh { .. } => {
+                        Reply::Snapshot(Err(remote::Error::Transport), None)
+                    }
+                }
+            } else {
+                match action {
+                    Action::Refresh { .. } => {
+                        let task = async {
+                            if !attest().await {
+                                return Err(remote::Error::Transport);
+                            }
+                            match snapshot(&backend).await {
+                                Ok(mut read) => {
+                                    read.verified = attest().await;
+                                    if read.verified && verify_start {
+                                        // The final status ties the active link to the attested server.
+                                        read.status = remote::status(&backend)
+                                            .await
+                                            .map_err(|_| remote::Error::Transport)?;
+                                        read.verified = still_ok()
+                                            && expected_server.as_deref().is_none_or(|expected| {
+                                                read.status.server_id.as_deref().map_or(
+                                                    read.status.tunnel_pairing_id.is_none(),
+                                                    |server| server == expected,
+                                                )
+                                            });
+                                    }
+                                    if !read.verified {
+                                        read.devices_error =
+                                            read.devices_error.map(|_| remote::Error::Transport);
+                                    }
+                                    Ok(read)
+                                }
+                                Err(err) => Err(sanitize_err(err).await),
+                            }
+                        };
+                        let Some(result) = platform::reads::cancellable(&cancelled, task).await
+                        else {
+                            return;
+                        };
+                        Reply::Snapshot(result, None)
+                    }
+                    Action::Start => {
+                        if let Some(id) = start_id.filter(|_| still_ok())
+                            && attest().await
+                        {
+                            match remote::start(&backend, &id).await {
+                                Ok(started) if attest().await => Reply::Started(Ok(started)),
+                                Ok(_) => Reply::Started(Err(remote::Error::Transport)),
+                                Err(err) => Reply::Started(Err(sanitize_err(err).await)),
+                            }
+                        } else {
+                            Reply::Started(Err(remote::Error::Transport))
+                        }
+                    }
+                    action @ (Action::Stop | Action::CancelStart(..)) => {
+                        let result = if !attest().await {
+                            Err(remote::Error::Transport)
+                        } else if let Action::CancelStart(id) = action {
+                            remote::cancel_start(&backend, &id).await
+                        } else {
+                            remote::stop(&backend).await
+                        };
+                        match result {
+                            Ok(status) if attest().await => Reply::Status(Ok(status)),
+                            Ok(_) => Reply::Status(Err(remote::Error::Transport)),
+                            Err(err) => Reply::Status(Err(sanitize_err(err).await)),
+                        }
+                    }
+                    Action::SetPreviews(enabled) => {
+                        if !attest().await {
+                            Reply::Status(Err(remote::Error::Transport))
+                        } else {
+                            match remote::set_previews(&backend, enabled).await {
+                                Ok(status) if attest().await => Reply::Status(Ok(status)),
+                                Ok(_) => Reply::Status(Err(remote::Error::Transport)),
+                                Err(err) => Reply::Status(Err(sanitize_err(err).await)),
+                            }
+                        }
+                    }
+                    Action::PairTunnel | Action::PairDirect => {
+                        let direct = matches!(action, Action::PairDirect);
+                        if !attest().await {
+                            Reply::Pairing(Err(remote::Error::Transport))
+                        } else {
+                            match pairing_origin {
+                                Some(origin) => {
+                                    let requested_origin = direct.then_some(origin.as_str());
+                                    match remote::pairing(&backend, requested_origin, &origin).await
+                                    {
+                                        Ok(p) if attest().await => Reply::Pairing(Ok((p, direct))),
+                                        Ok(_) => Reply::Pairing(Err(remote::Error::Transport)),
+                                        Err(err) => Reply::Pairing(Err(sanitize_err(err).await)),
+                                    }
+                                }
+                                None => Reply::Pairing(Err(remote::Error::InvalidResponse)),
+                            }
+                        }
+                    }
+                    Action::Revoke(id) => {
+                        if !attest().await {
+                            Reply::Snapshot(Err(remote::Error::Transport), None)
+                        } else {
+                            let revoke_err = match remote::revoke(&backend, &id).await {
+                                Ok(()) => None,
+                                Err(err) => Some(sanitize_err(err).await),
+                            };
+                            let snap = if attest().await {
+                                match snapshot(&backend).await {
+                                    Ok(mut read) => {
+                                        read.verified = attest().await;
+                                        if !read.verified {
+                                            read.devices_error = read
+                                                .devices_error
+                                                .map(|_| remote::Error::Transport);
+                                        }
+                                        Ok(read)
+                                    }
+                                    Err(err) => Err(sanitize_err(err).await),
+                                }
+                            } else {
+                                Err(remote::Error::Transport)
+                            };
+                            Reply::Snapshot(snap, revoke_err)
+                        }
+                    }
+                    Action::Rename(id, name) => {
+                        if !attest().await {
+                            Reply::Snapshot(Err(remote::Error::Transport), None)
+                        } else {
+                            let rename_err = match remote::rename_device(&backend, &id, &name).await
+                            {
+                                Ok(_) => None,
+                                Err(err) => Some(sanitize_err(err).await),
+                            };
+                            let snap = if attest().await {
+                                match snapshot(&backend).await {
+                                    Ok(mut read) => {
+                                        read.verified = attest().await;
+                                        if !read.verified {
+                                            read.devices_error = read
+                                                .devices_error
+                                                .map(|_| remote::Error::Transport);
+                                        }
+                                        Ok(read)
+                                    }
+                                    Err(err) => Err(sanitize_err(err).await),
+                                }
+                            } else {
+                                Err(remote::Error::Transport)
+                            };
+                            Reply::Snapshot(snap, rename_err)
+                        }
+                    }
+                }
+            };
+            let expiry = match &result {
+                Reply::Pairing(Ok((value, _))) => Some(value.remaining()),
+                Reply::Started(Ok(started)) => Some(started.pairing.remaining()),
+                _ => None,
+            };
+            if out.send(result).await.is_ok() {
+                wake();
+                if let Some(delay) = expiry {
+                    platform::sleep(delay).await;
+                    wake();
+                }
+            }
+        });
+    }
+}

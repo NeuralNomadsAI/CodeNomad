@@ -1,33 +1,36 @@
 # CodeNomad'i indirin
 
-Windows, macOS ve Linux için ücretsiz ve açık kaynaklı (MIT) masaüstü uygulaması ve uzak Android uygulaması. OpenCode hizmetinize bağlanır; önce [gereksinimleri](install.md#requirements) kontrol edin.
+Ücretsiz ve açık kaynaklıdır (MIT). Masaüstü uygulaması `codenomad-rs` ile gelir ve OpenCode hizmetinize bağlanır. Önce [gereksinimleri](install.md#requirements) kontrol edin.
 
-## Masaüstü ve Android uygulamaları {#desktop}
+## Masaüstü ve mobil uygulamalar {#desktop}
+
+Masaüstünde otomatik düğme ve aşağıdaki tablo en son kararlı CodeNomad sürümünü indirir. Telefon ve tabletlerde otomatik düğme [mobil erişim kılavuzunu](mobile.md) açar. Önizleme ve alfa sürümleri [sürümler sayfasında](https://github.com/NeuralNomadsAI/CodeNomad/releases) yer alır.
 
 {{release}}
 
 {{download-button}}
 
-| Platform | Rune (yeni yerel) | Tauri | Electron |
-| --- | --- | --- | --- |
-| Windows 10 veya sonrası | [Yükleyici, x64](release:rune-windows-x64) | [Yükleyici, x64](release:tauri-windows-x64) | [ZIP, x64](release:electron-windows-x64) |
-| macOS — Rune ve Tauri 14+; Electron 13.5+ | [Arşiv, Apple Silicon](release:rune-macos-arm64) · [Arşiv, Intel](release:rune-macos-x64) | [ZIP, Apple Silicon](release:tauri-macos-arm64) · [ZIP, Intel](release:tauri-macos-x64) | [ZIP, Apple Silicon](release:electron-macos-arm64) · [ZIP, Intel](release:electron-macos-x64) |
-| Linux (Ubuntu 24.04'te test edildi) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | [AppImage, x64](release:tauri-linux-x64) | [Debian paketi, x64](release:electron-linux-x64) |
-| Android 8.0 (API 26) veya sonrası | [İmzalı APK, arm64](release:rune-android-arm64) | — | — |
+| Platform | İndirme | Notlar |
+| --- | --- | --- |
+| Windows 10 veya sonrası | [Yükleyici, x64](release:rune-windows-x64) | Kullanıcı başına yükleyici (`setup.exe`); gömülü önizlemeler WebView2 kullanır. |
+| macOS 14 veya sonrası (profile göre önizlemeler) | [Arşiv, Apple Silicon](release:rune-macos-arm64) · [Arşiv, Intel](release:rune-macos-x64) | `CodeNomad.app` dosyasını çıkarır; gömülü önizlemeler WKWebView kullanır. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Gömülü önizlemeler için Vulkan/OpenGL sürücüleri ve WebKitGTK 4.1 gerekir. |
+| Android 8.0 (API 26) veya sonrası | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil erişim](mobile.md#android-app). |
+| iPhone ve iPad | [En son sürüm](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | İmzasız `CodeNomad-ios-<version>-unsigned.ipa`; bkz. [iPhone ve iPad’e kurulum](mobile.md#ios-app). |
 
-Her üç masaüstü sürümü de aynı çalışma alanını ve Windows, macOS ve Linux'ta ajanlar için yerel tarayıcı otomasyonunu sunar. Rune, yeni yerel Rust uygulamasıdır (Node.js çalışma zamanı olmadan `codenomad-rs` arka ucunu, ayrıca Linux arm64 ve uzak Android APK'sını içerir); Rune ve Tauri güncellemeleri uygulamanın içinden yükleyebilir, Electron ise yeni bir sürüm indirilerek güncellenir. macOS/Linux'ta Rune ve Tauri, motora özgü yoğunluk ve girdi sınırları olan yerel WebKit önizlemelerini kullanır. [Sürümleri karşılaştırın](install.md#desktop-downloads).
+Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar için yerel tarayıcı otomasyonu Windows, macOS ve Linux'ta desteklenir; macOS ve Linux, motora özgü yoğunluk ve girdi sınırları olan WebKit önizlemelerini kullanır. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. [Platform ayrıntıları](install.md#desktop-downloads).
 
 ## Bağımsız Rust sunucusu {#standalone-server}
 
-Web arayüzü ve eklentilerle birlikte gelen yerel `codenomad-rs` arşiviyle CodeNomad'i Node.js olmadan çalıştırın:
+Grafik arayüzü olmadan CodeNomad kurmak için platformunuza uygun arşivi indirin. Her arşiv `codenomad-rs`, web arayüzü ve eklentileri içerir.
 
-| Platform | Bağımsız Rust sunucusu (`codenomad-rs`) |
+| Platform | İndirme |
 | --- | --- |
 | Windows 10 veya sonrası | [ZIP, x64](release:server-windows-x64) |
 | macOS 14+ | [Arşiv, Apple Silicon](release:server-macos-arm64) · [Arşiv, Intel](release:server-macos-x64) |
 | Linux | [Arşiv, x64](release:server-linux-x64) · [Arşiv, arm64](release:server-linux-arm64) |
 
-Tek komutla kurun (`latest-rune.json` üzerinden SHA-256 doğrular) ve daha sonra `codenomad-rs --upgrade` ile yerinde güncelleyin:
+En son kararlı sunucuyu tek komutla kurmak için aşağıdaki betiği çalıştırın (önizleme sürümleri için `CODENOMAD_UPDATE_FEED=preview` değişkenini ayarlayın veya macOS ve Linux’ta çıktıyı `sh -s -- --channel preview` komutuna yönlendirin). macOS ve Linux’ta `python3`, `curl` ve `tar` araçlarını `PATH` üzerinde bulundurun. `latest-rune.json` SHA-256 özeti içeriyorsa yükleyici arşivi buna göre doğrular:
 
 ```sh
 # Linux / macOS
@@ -37,34 +40,25 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
-## Paket yöneticileri {#package-managers}
+## Paket yöneticileri ve bağımsız sunucu {#package-managers}
 
-Windows'ta winget, Rune sürümünü veya Tauri sürümünü yükler:
+Windows’ta imzalı kararlı sürümleri WinGet ile `winget install NeuralNomadsAI.CodeNomad` komutunu çalıştırarak veya yukarıdaki [yükleyici](#desktop) ile kurabilirsiniz.
 
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-winget install NeuralNomadsAI.CodeNomad
-```
-
-CodeNomad'i bağımsız bir sunucu olarak çalıştırıp bir tarayıcıda kullanmak için, Node.js 24 bulunan bir ana bilgisayarda npm ile başlatın:
+CodeNomad'i bağımsız bir sunucu olarak çalıştırıp bir tarayıcıda kullanmak için, ana bilgisayarda `codenomad-rs` aracını `public/` WebAssembly arayüz paketiyle başlatın:
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
-[Bağımsız sunucu](server.md#run) sayfası ilk oturum açmayı, genel kurulumu, adresleri ve kimlik doğrulamayı kapsar; [gereksinimler](install.md#requirements) Node.js, Git ve OpenCode'u listeler.
+Windows’ta tek komutla kurulumdan sonra kullanıcı `PATH` değerini almak için terminali yeniden açın. Gerekirse PowerShell’de `codenomad-rs` yerine `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` kullanın. macOS ve Linux’ta varsayılan sembolik bağlantı `~/.local/bin/codenomad-rs` olur; `~/.local/bin` `PATH` dışında kalıyorsa bu yolu kullanın. macOS ve Linux’ta yükleyici `PATH` değerini olduğu gibi bırakır.
+
+[Bağımsız sunucu](server.md#run) sayfası ilk oturum açmayı, arayüz paketi konumunu, adresleri ve kimlik doğrulamayı kapsar; [gereksinimler](install.md#requirements) Git ve OpenCode'u listeler (sunucu ana bilgisayarında Node.js çalışma zamanı gerekmez).
 
 ## Kurulum ve ilk başlatma {#verify-and-install}
 
 Yalnızca bu sayfadan veya [resmî sürümlerden](https://github.com/NeuralNomadsAI/CodeNomad/releases) indirin ve güvenilmeyen bir arşivi asla yalnızca bir uyarıyı atlamak için çalıştırmayın.
 
-- **Linux**: AppImage'ı çalıştırılabilir yapın (Rune x64/arm64 veya Tauri x64) ya da Electron Debian paketini kurun; bkz. [Linux üzerine kurulum](install.md#linux-install).
-- **macOS**: macOS ilk başlatmayı engellerse bkz. [macOS karantinası](troubleshooting.md#macos-quarantine).
-- **Android**: İmzalı Rune APK'sını kurun ve çalışan bir CodeNomad ana bilgisayarıyla eşleştirin; bkz. [Mobil ve PWA](mobile.md).
-- **Tüm platformlar**: [Gereksinimlerde](install.md#requirements) listelendiği gibi Git'i ve uyumlu bir OpenCode CLI'yi yükleyin, ardından [ilk başlatmada OpenCode'u seçin](install.md#first-launch). Diğer başlatma sorunları [sorun giderme](troubleshooting.md#desktop-launch) bölümünde ele alınır.
-
-## Geliştirmeyi destekleyin {#support-development}
-
-[CodeNomad'i destekleyin](sponsor.md) sayfası sponsorluğun neden önemli olduğunu ve nasıl yürütüldüğünü açıklar.
-
-{{funding}}
+- **Linux**: AppImage'ı çalıştırılabilir yapın (veya FUSE yoksa `--appimage-extract-and-run` ile çalıştırın); bkz. [Linux üzerine kurulum](install.md#linux-install).
+- **macOS**: `CodeNomad.app` uygulamasını çıkarın; macOS ilk başlatmayı engellerse bkz. [macOS karantinası](troubleshooting.md#macos-quarantine).
+- **Android**: APK'yı kurun ve ana bilgisayarınızla eşleştirin. Dosya adı `-debug.apk` ile biten önizleme sürümlerinde güncellemeleri elle kurun. Bkz. [Android uygulaması](mobile.md#android-app).
+- **Sunucu ana makinesi**: [Gereksinimlere](install.md#requirements) göre Git ve uyumlu OpenCode CLI kurun. Masaüstünde [ilk başlatmada OpenCode’u seçin](install.md#first-launch).

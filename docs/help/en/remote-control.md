@@ -2,10 +2,28 @@
 
 Remote Control lets a paired browser or desktop client use your running CodeNomad backend without opening an inbound network port. It does not require a server password, a non-loopback `--host`, or a VPN. It is a separate access path from [direct connections](remote-access.md).
 
+## Headless server {#headless-server}
+
+```sh
+codenomad-rs serve --remote-control
+```
+
+Use `codenomad-rs` as shown if it is on your `PATH`. If you extracted the server archive yourself, run from its directory with `./codenomad-rs` on macOS and Linux or `.\codenomad-rs.exe` in PowerShell instead.
+
+When stdout is a terminal, startup prints a one-use pairing link and QR code. Otherwise it prints the command to run in a terminal. To issue a fresh link for each device, run `codenomad-rs pair` in a terminal on the server host as the server user, using the same executable and configuration as `serve`, including `--config <path>` or `CLI_CONFIG` if set.
+
+Run `./codenomad-rs pair --invite --name Ada` in a terminal to create a named invitation.
+
+### Invite someone {#invite-someone}
+
+An invitation pairs one device through the tunnel and lasts seven days by default (`--days N`: 1–30). Share the link privately, like a password. They can scan the QR code or paste the link into CodeNomad. If 32 devices are already paired, revoke one before using the invitation.
+
+Use `pair --invites` to see which invitations have been used and when. Use `pair --revoke-invite Ada` to revoke an invitation; add `--with-devices` to also revoke the device it paired.
+
 ## Start and pair {#start-and-pair}
 
 1. On the host, open **Settings → Remote Access**.
-2. Choose **Start Remote Control**. Wait for **Ready for remote connections**; first use may take time to provision the tunnel identity and certificate.
+2. Choose **Start Remote Control**. Wait for **Ready for remote connections**; first use may take time to provision the tunnel identity and certificate. Choose **Stop Remote Control** while **Connecting…** is shown to cancel startup.
 3. Under **Connect another device**, scan the QR code or choose **Copy link**, then open that one-use link on the intended device.
 4. Keep the paired browser's site data. Reopen the tunnel address to reconnect while the backend is running.
 
@@ -15,39 +33,48 @@ On another desktop running CodeNomad, paste the pairing link into **Settings →
 
 To pair again, paste the new link into the connection form on the server or project row.
 
+## Add a device from a paired one {#add-device-from-paired-one}
+
+1. On the new device, open the Remote Control address or a [verified direct HTTPS address](#direct-https) in a browser, or enter it in CodeNomad under **Browse → Server address or link**, then choose **Request access**. If CodeNomad is at its initial connection screen, use **Server address or link**.
+2. To approve or refuse a request, use the CodeNomad app or CodeNomad web client on a paired device connected to the same address. Open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline. For a saved server, select it in **Browse** before opening Settings.
+
+Only a device paired on the same connection can approve: use the same tunnel or the same direct HTTPS address on both devices. Requests expire after three minutes. Choose **Cancel** on the pairing page or in CodeNomad to withdraw a waiting request. Keep CodeNomad open on a paired device to see the in-app notice.
+
 ## Pair over direct HTTPS {#direct-https}
 
-Where the tunnel is blocked but the backend is reachable over trusted HTTPS, for example through a reverse proxy with a real certificate, devices can pair on that address instead. Eligible addresses are this backend's own HTTPS addresses and the HTTPS origins in `CODENOMAD_ALLOWED_ORIGINS` (see [Allowed origins](remote-access.md#upgrading)); loopback names and plain HTTP never pair. Remote Control need not be started.
+Devices can pair directly over LAN or Tailscale with the tunnel stopped. Paste the link into CodeNomad or scan the pairing QR in CodeNomad on Android. CodeNomad verifies the generated certificate using the link; pair again with a fresh link if the certificate changes. For a saved server, select it in **Browse** and paste the fresh link into **New pairing link**. Browsers show a warning unless the certificate is trusted. [Configured DNS aliases and reverse proxies](remote-access.md#upgrading) use [trusted TLS](remote-access.md#tls).
+
+To keep multiple pairings in the same browser profile, use different hostnames. Cookies are shared across ports on the same hostname, so pairing on another port replaces that browser’s previous pairing cookie.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
-2. Under **Direct HTTPS pairing**, pick the **HTTPS address** when several are listed, then choose **Create HTTPS pairing link**.
-3. Open the link on the device, as for a tunnel link. You can click it from another page.
+2. Under **Direct HTTPS pairing**, select the address in **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.
+3. Under **Connect another device**, scan the pairing QR or open the link on the intended device.
 
-The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited. A reverse proxy must terminate trusted TLS, pass the original `Host` and `Origin` headers, and reach the backend over loopback or a protected network.
+The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited.
 
-Such a device connects only through its HTTPS address, never through the tunnel, and **Paired devices** shows that address under its name. Stopping Remote Control neither cancels the link nor disconnects these devices; **Revoke**, 30 days without use, the 32-device limit or removing the address from the configuration ends their access. A browser presenting a revoked or expired device credential on that address cannot fall back to the server password: pair again, or clear the site's data to sign in with the password.
+Such a device connects only through its HTTPS address, never through the tunnel, and **Paired devices** shows that address under its name. Stopping Remote Control neither cancels the link nor disconnects these devices; **Revoke**, 30 days without use, the 32-device limit or removing the address from the configuration ends their access. Direct HTTPS requires a paired device. If its credential expires, is revoked, or is cleared with the site's data, pair again with a new link.
 
 See [available surfaces](#remote-surface), including the direct HTTPS exception for SideCar content. Pairing grants no loopback privileges, even through a proxy on the host.
 
 ## Manage paired devices {#paired-devices}
 
 1. On the host, return to **Settings → Remote Access → Remote Control**.
-2. Review **Paired devices** and their **Last seen** time. Each device is named after the platform and browser that paired it, such as `iPhone · Safari`.
+2. Review **Paired devices** and their **Last seen** time. Native apps report the device or computer name, browsers use the platform and browser such as `iPhone · Safari`, and **Rename** edits any paired device name.
 3. Choose **Revoke** for a device that should no longer connect. If it shows **Revocation pending**, retry **Revoke** before restarting the host.
 
-Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a new pairing replaces the least recently seen device and closes its connections.
+Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. Revoke a device before using an invitation or approving a new device.
 
 Clearing site data, switching browser profiles or using private browsing can require pairing again.
 
-Changing the direct-access password does **not** revoke devices. **Stop Remote Control** disconnects the tunnel but retains the paired-device list; use **Revoke** when you want to remove authorization.
+Changing the local server password leaves device pairings in place. **Stop Remote Control** disconnects the tunnel but retains the paired-device list; use **Revoke** when you want to remove authorization.
 
 ### Re-pair without losing your place {#re-pair}
 
-1. If the client shows **Pair this device again**, leave that page open.
-2. On the host, create a link for the original connection: **Create new pairing link** for the tunnel, or select the original **HTTPS address** under **Direct HTTPS pairing** and choose **Create HTTPS pairing link**. Open it in the **same client browser/profile**. A fresh link for a separate remote window reuses that window's storage.
-3. Return to the waiting page and choose **Check connection**; it also checks again when the page regains focus.
+1. In a browser that shows **Pair this device again**, leave that page open. In a CodeNomad app, open the saved server's connection form from its server or project row.
+2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, select the original **HTTPS address** under **Direct HTTPS pairing**, then choose **Create HTTPS pairing link**.
+3. In the same browser profile, open the link, then return to the waiting page. It rechecks automatically when it regains focus or becomes visible; **Check connection** also checks manually. In the saved server's connection form, paste the link in **New pairing link** and choose **Connect**. If the Android app shows **Server address or link**, you can instead scan the new QR code with the button beside that field.
 
-Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it. A direct-access password cannot recover Remote Control pairing.
+Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it.
 
 ## Availability and lifetime {#lifetime}
 
@@ -57,9 +84,9 @@ Recovery preserves the open page and drafts; it does not replay a failed action.
 | Close the remote browser | Does not stop the host backend or revoke the device. |
 | Stop Remote Control | Disconnects tunnel access and clears automatic launch-resume; keeps device records. |
 | Backend shutdown / last desktop window closes and the app quits | Remote Control goes offline. OpenCode's shared service can remain running, but cannot serve this UI through a stopped backend. |
-| Launch after leaving Remote Control started | Reconnects in the background without issuing a new pairing link. Installations never started do not enable themselves. |
+| Launch after leaving Remote Control started | Reconnects in the background. For a headless server, use the [terminal pairing commands](#headless-server). |
 
-Automatic launch-resume is limited to one backend per configuration directory. Do not start competing hosts with the same configuration to obtain extra tunnel capacity. For a host that must stay reachable after a desktop exit, deploy a separately managed [standalone server](server.md); Remote Control is not an independent daemon.
+Use one backend per configuration directory for automatic launch-resume. To keep Remote Control available after the desktop app exits, run a separately managed [standalone server](server.md) and keep it running.
 
 ## Available and unavailable surfaces {#remote-surface}
 
@@ -68,17 +95,16 @@ Paired devices can use ordinary project/conversation APIs, send prompts, inspect
 | Surface | Through Remote Control |
 | --- | --- |
 | Normal authenticated UI, workspaces, conversations and SSE | Available to a paired device. |
-| Password login/logout, password changes, local token bootstrap | Unavailable; device credentials are required even if direct authentication is disabled. |
-| Remote Control status | Readable by a paired device; management is unavailable. Start/Stop, pairing creation, device list and revocation stay on the host access path. |
-| Saved servers and backend relay | Authenticated remote clients can use/manage all host-saved servers when the feature and host capabilities allow it. New server passwords/pairing links require Remote Control or HTTPS, not plain LAN HTTP. See [saved servers](remote-access.md#saved-servers). |
+| Password sign-in, password changes, local token bootstrap | Host loopback only. Devices authenticate by pairing. |
+| Remote Control status | Paired devices can read the status and see paired devices and pending access requests for their tunnel or direct HTTPS address. Starting or stopping Remote Control, creating pairing links, and revoking devices require host access. |
+| Saved servers and backend relay | Paired clients can use and manage host-saved servers when the feature and host capabilities allow it. See [saved servers](remote-access.md#saved-servers). |
+| Paired server administration | From CodeNomad Desktop, select a paired server in **Settings → Info**, **Settings → OpenCode**, **Settings → Remote Access**, or **Settings → Config Files** to inspect OpenCode logs, manage paired devices (pairing links, rename, revoke, and previews, without stopping the tunnel), edit OpenCode config files, or run **Update server** and **Restart server** on a standalone server. Paired browsers remain blocked from these controls. |
 | Desktop remote windows and window proxy | Host-only (`/api/remote-proxy/`). |
-| SideCar content and WebSockets (`/sidecars/`) | Unavailable through the tunnel. Use loopback or enable [direct HTTPS access to SideCars](browser-sidecars.md#register-sidecar) on the host. |
-| SideCar registration (`/api/sidecars`) | Available to paired devices and authenticated direct clients. |
+| SideCar pages and WebSockets (`/sidecars/`) | The tunnel blocks both. A browser paired over direct HTTPS can use them when the host turns on [**Open SideCars over HTTPS**](browser-sidecars.md#register-sidecar) in **Settings → SideCars**. |
+| SideCar registration (`/api/sidecars`) | Available to paired devices and local clients. |
 | Web preview content | [Open a session browser](browser-sidecars.md#session-browser) |
-| Automation bridge | Unavailable (`/api/opencode-plugin/`). Native desktop capabilities do not become browser capabilities. |
+| Automation bridge | Use the host's loopback listener for `/api/opencode-plugin/`. |
 | WebSocket upgrades | Available for web previews and, on paired devices, [live voice conversations](voice.md#conversation). |
-
-Use a loopback connection on the host for host-only proxy/WebSocket surfaces and Remote Control management (`/api/remote-control/`). Direct LAN access also requires loopback for these operations; see [Allowed origins](remote-access.md#upgrading).
 
 ## Relay and privacy {#relay-privacy}
 
@@ -90,4 +116,4 @@ TLS terminates in the CodeNomad backend. The relay forwards ciphertext and canno
 
 ## Administrator policy {#administrator-policy}
 
-An administrator can turn Remote Control off for everyone on a computer: set the environment variable `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide, then restart CodeNomad. The backend never connects a tunnel, refuses **Start Remote Control** and pairing links and does not reconnect at launch; Settings shows **Disabled by administrator**. Devices paired earlier cannot connect and stay listed so you can revoke them. Unset or empty means no policy; any other value, including spaces only, prevents the backend from starting.
+Set `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide and restart CodeNomad to turn off the tunnel and disable pairing and paired-device access on both the tunnel and direct HTTPS. Settings shows **Disabled by administrator**. Previously paired devices remain listed for revocation. An unset or empty value applies no policy. For a nonempty value, the backend trims surrounding whitespace and compares with `disabled` case-insensitively. Any value that fails that comparison, including whitespace alone, prevents the backend from starting.

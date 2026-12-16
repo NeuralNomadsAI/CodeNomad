@@ -30,18 +30,19 @@ authorization link वा code निदानमा सार्वजनिक
 | OpenAI / Codex | Codex browser/device OAuth subscription खाता; OpenAI pay-as-you-go key वा OpenAI ले usage नदिने ChatGPT sign-in विधि होइन। |
 | OpenCode Go | Go key, वा **Go प्रदायकका लागि मात्र** प्रयोग हुने OpenCode Console sign-in/key; Console का सशुल्क मोडेलको छनोट म्यानुअल रहन्छ। |
 | Anthropic | OpenCode को Claude Pro/Max OAuth login, Claude Code login **होइन**। |
+| Google | OpenCode को `gemini-cli` वा `antigravity` OAuth login (Antigravity का लागि रेकर्ड गरिएको परियोजना चाहिन्छ); कोटा मोडेल वा मोडेल परिवारअनुसार जाँचिन्छ। |
 | GitHub Copilot | पढ्न मिल्ने premium-request quota सहित OAuth; enterprise-endpoint credential पढ्न मिल्ने उम्मेदवार होइनन्। |
 | Coding plan | key-आधारित `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`। |
 
-हाल प्रयोग भइरहेको खाताको कोटा सकिँदा मात्र switch हुन्छ; बढी क्षमता भएको विकल्प हुँदैमा हुँदैन। Codex, Copilot र coding plan लाई प्रमाणित उपलब्ध उम्मेदवार चाहिन्छ। Go, Console र Claude ले हालैको native quota failure ले exhausted नचिनाए unknown-quota उम्मेदवार प्रयोग गर्न सक्छन्।
+हाल प्रयोग भइरहेको खाताको कोटा सकिँदा मात्र switch हुन्छ; बढी क्षमता भएको विकल्प हुँदैमा हुँदैन। Codex, Copilot र coding plan लाई प्रमाणित उपलब्ध उम्मेदवार चाहिन्छ। Go, Console, Claude र Google ले हालैको native quota failure ले exhausted नचिनाए unknown-quota उम्मेदवार प्रयोग गर्न सक्छन्।
 
-यो **चल्दाचल्दै failover होइन**। असफल अनुरोध पुनःप्रयास वा prompt, command अथवा परिवर्तन replay गर्दैन। environment जडान, मनपरी provider, pay-as-you-go balance वा बाह्य Claude Code login घुमाउँदैन।
+स्वतः चयन पठाउनुअघि र कोटा सकिएपछिको पुनःप्रयासका क्रममा माथिका योग्य सुरक्षित प्रमाणहरूमा लागू हुन्छ। कुनै योग्य खातामा कोटा बाँकी नहुँदा CodeNomad ले प्रदायकको प्रयोग पढाइ (निर्मित र प्लगइन दुवै प्रदायकका लागि) वा त्रुटि प्रतिक्रियाबाट भरिएको विन्डोको रिसेट समय पढ्छ: रिसेट २६ घण्टाभित्र भए OpenCode को मूल पुनःप्रयास त्यही समयमा तय गर्छ (तपाईंले नरोक्दासम्म चालु पालो यथावत रहन्छ); नत्र लगातार पुनःप्रयास रोक्छ। असफल भएपछि प्रम्प्ट, आदेश वा अर्को काम फेरि पठाउनुअघि सत्रको अवस्था जाँच्नुहोस्।
 
 ## मोडेल दृश्यता, मनपर्ने र Thinking {#models}
 
 1. मोडेल प्रदायकछेउ **मोडेलहरू व्यवस्थापन गर्नुहोस्** रोज्नुहोस्।
-2. नाम/ID बाट खोजेर दृश्यता बदल्नुहोस्; **सबै देखाउनुहोस्** र **सबै लुकाउनुहोस्** ले त्यस प्रदायकको selector सूची प्रभावित गर्छन्। धेरै मोडेलहरू एकैपटक परिवर्तन गर्न checkbox हरूमाथि ड्र्याग गर्नुहोस्।
-3. कुराकानीको **मोडेल** selector मा **मनपर्नेमा थप्नुहोस्** वा **मनपर्नेबाट हटाउनुहोस्** प्रयोग गर्नुहोस्; **सबै मोडेलहरू देखाउनुहोस्** ले favorites-only filtering छोड्छ।
+2. नाम वा ID बाट खोज्नुहोस् र हरेक मोडेलको चेकबक्सबाट दृश्यता बदल्नुहोस्। **सबै देखाउनुहोस्** र **सबै लुकाउनुहोस्** ले प्रदायकको छनोट सूची पूरै बदल्छन्।
+3. कुराकानीको **मोडेल** selector मा मोडेलको नाम, प्रदायकको नाम वा `provider_id/model_id` बाट खोज्नुहोस् र **मनपर्नेमा थप्नुहोस्** वा **मनपर्नेबाट हटाउनुहोस्** प्रयोग गर्नुहोस्; **सबै मोडेलहरू देखाउनुहोस्** ले favorites-only filtering छोड्छ। खोज शब्द लेखिएको बेला मनपर्ने मात्र टगल निष्क्रिय रहन्छ (टगल गर्न खोज खाली गर्नुहोस्) र हालको मोडेल देखिरहन्छ।
 4. चयनित मोडेलका variant का लागि कम्पोजरमा **सोचाइ** प्रयोग गर्नुहोस्।
 
 दृश्यता र मनपर्नेले CodeNomad selector व्यवस्थित गर्छन्; मोडेल uninstall, credential हटाइ वा अन्य OpenCode क्लाइन्टको प्रयोग रोक्दैनन्। Thinking ले पछिका पठाइको model variant रोज्छ, transcript मा भएको reasoning दृश्यता होइन। लुकेका मोडेल **मोडेलहरू व्यवस्थापन गर्नुहोस् → सबै देखाउनुहोस्** बाट फर्काउनुहोस्।
@@ -64,7 +65,7 @@ Console जडान त्रुटि (401 वा 403) आएमा **से�
 
 OpenAI ले एउटा ChatGPT sign-in विधिका लागि usage दिँदैन: त्यसमा **प्रयोग** ले quota window देखाउनुको सट्टा त्यही बताउँछ। ChatGPT मा एपहरूको प्रयोग हेर्न र आफ्नो योजना तथा क्रेडिटमा तिनको पहुँच व्यवस्थापन गर्न [ChatGPT को प्रयोग हेर्नुहोस्](https://chatgpt.com/settings/usage) रोज्नुहोस्।
 
-`anthropic`/`claude` मार्फत Claude ले OpenCode को Anthropic OAuth प्रयोग गर्छ। OpenCode को **Claude Agent** provider (`claude-agent`) र `claude-code` provider ले daemon होस्टको Claude Code login, त्यसको WSL वितरणसमेत, प्रयोग गर्छ: `CLAUDE_CODE_OAUTH_TOKEN`, त्यसपछि सुरक्षित login; `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` वा `~/.claude` ले फाइल भण्डारण निर्धारण गर्छन्; स्थानीय macOS ले Keychain प्रयोग गर्न सक्छ।
+`anthropic`/`claude` मार्फत Claude ले OpenCode को Anthropic OAuth प्रयोग गर्छ। **Claude Agent** (`claude-agent`) र `claude-code` ले यो कम्प्युटरको Claude Code लगइन पढ्छन् (`CLAUDE_CODE_OAUTH_TOKEN`, नभए `CLAUDE_CONFIG_DIR` वा `~/.claude`); यो Claude Agent ले प्रयोग गर्ने खाताभन्दा फरक हुन सक्छ।
 
 OpenRouter को **कुञ्जीको सीमा** ले कुञ्जीको खर्च सीमाको तुलनामा बाँकी USD रकम देखाउँछ; सीमा नभएको कुञ्जीमा यो पङ्क्ति हुँदैन। प्रयोगले प्रदायकको कन्फिगर गरिएको `baseURL` र त्यसको पथ उपसर्ग प्रयोग गर्छ; नभएमा `https://openrouter.ai/api/v1` प्रयोग गर्छ। लगइन विवरण, स्पष्ट पोर्ट, क्वेरी वा फ्र्याग्मेन्टबिनाको सार्वजनिक HTTPS होस्टनाम प्रयोग गर्नुहोस्; IP ठेगाना र localhost अस्वीकार गरिन्छ। अमान्य URL वा `/key` नभएको गेटवेमा प्रयोग उपलब्ध हुँदैन; कुञ्जी कन्फिगर गरिएको गन्तव्यमै रहन्छ र रिडाइरेक्ट अस्वीकार गरिन्छ।
 
@@ -84,7 +85,7 @@ OpenCode Go key को म्याद सकिए [OpenCode Console](https://o
 
 तलका variable बाट हाल मान्य Cursor पहुँच टोकन दिनुहोस्। Enterprise पढाइलाई टोलीको ड्यासबोर्ड डेटा पढ्ने अनुमति चाहिन्छ; [Admin API](https://cursor.com/docs/account/teams/admin-api) ले छुट्टै प्रशासनिक कुञ्जी प्रयोग गर्छ। म्याद सकिएको टोकन अद्यावधिक गरी नयाँ वातावरणसहित ब्याकएन्ड पुनः सुरु गर्नुहोस्।
 
-यी **CodeNomad ब्याकएन्ड प्रक्रियाको** वातावरणमा सुरु गर्नुअघि सेट गर्नुहोस्। सत्रको **वातावरण चरहरू (Environment Variables)** editor बदल्दा यी reader का लागि चलिरहेको ब्याकएन्डको `process.env` अद्यावधिक हुँदैन। बदल्दा अभिप्रेत वातावरणमा ब्याकएन्ड पुनः सुरु गर्नुहोस्; usage-reader variable का लागि मात्र साझा OpenCode सेवा restart नगर्नुहोस्।
+सुरु गर्नुअघि **CodeNomad सर्भर** को वातावरणमा यी चर राख्नुहोस्। परिवर्तन लागू गर्न यही सर्भर फेरि चलाउनुहोस्।
 
 | Usage integration | वातावरण variable |
 | --- | --- |

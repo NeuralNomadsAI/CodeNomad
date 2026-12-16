@@ -1,0 +1,75 @@
+# Rune in the Browser and on Mobile
+
+## Shared contract
+
+The client, state, and screens in `packages/rune-app` target desktop, browser (`wasm32-unknown-unknown`), Android and iOS. The mobile app uses the touch shell and a remote server (`packages/rune-app/build.rs`, `src/platform/`). The browser uses its origin and cookie store for asynchronous requests and EventSource (`crates/codenomad-client/src/{backend,stream_browser}.rs`).
+
+`--ui-dir` selects the Rune WebAssembly bundle (`public/` beside the binary by default, or `Contents/Resources/public` inside a macOS `.app`). For [paired headless access](../docs/help/en/remote-control.md#headless-server-headless-server), start with `codenomad-rs serve --remote-control` and pair using the printed link. The OpenTunnel transport in `packages/server-rs/src/remote_control/` reuses the shared `default` profile (`$XDG_DATA_HOME/opentunnel` or `~/.local/share/opentunnel`) and forwards traffic to the local loopback HTTP ingress without the PROXY protocol. A paired device loads the HTML shell, WASM module, scripts, and fonts from the same origin as the API. The `/` entry guides devices without a session cookie through pairing. On the direct HTTPS listener, the origin must be admissible and the certificate verified by the device.
+
+Desktop capabilities stay isolated behind platform adapters (`packages/rune-app/src/platform/`). Selecting a server folder retains an explicit path on the web. Local process launch belongs to the desktop host. Multi-window, file, notification, and clipboard features report their available capabilities before presenting controls.
+
+The pairing page (`scripts/rune/bundle-web.mjs`) embeds the generated theme and strings for all ten locales and removes the one-time code from the URL fragment before exchange. `packages/rune-app/src/platform/pairing{,_state}.rs` probes authentication on stream loss. `pairingRequired` displays pairing without discarding the open document or draft. Verify and foreground return recheck authentication; successful confirmation reconnects the same conversation and reloads history.
+
+The session list publishes the first page for the opened directory and follows declared worktree cursors (`packages/rune-app/src/workspace/state/catalogue.rs`, `shell/sidebar/`). Collection and results belong to the project tab. A pagination error leaves loaded rows visible; use **Retry** to recover the failed page. An explicit refresh starts from the first page. Search reads the same folders independently of displayed pages and cancels on project or query change.
+
+After a stream drop with unavailable history, the authenticated workspace inventory confirms whether the occurrence is absent. `packages/rune-app/src/chat/` and `workspace/state/` recover the same native session, reopening its folder on the attested server if needed. Preserve the open document and draft, reload the ordinary session catalogue even while search is open, and never replay a pending mutation as part of recovery.
+
+**Settings → General** writes host contrast, with **Auto** following `prefers-contrast: more` (`packages/rune-app/src/settings/web_contrast.rs`). **Providers** reads the captured project's catalogue even without an open conversation and cancels on invalidation before refreshing the same project. `bun packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected` exercises Providers and verifies saving contrast from **On** to **Off** in Chromium against a built WASM bundle.
+
+**Stats** reads the OpenCode service cache and aggregate through the project's backend in the browser's time zone. Hiding the document cancels reads and pending requests; returning to the foreground revalidates. Activity counts stay readable in the accessibility mirror. `bun packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected --stats` exercises Stats.
+
+**Right-panel scripts** run in Rune Web through PsychoScript (`codenomad-panel-script`), sharing the same right-panel tabs, activation toggles in **Customize right panel**, `@codenomad` host calls and `session.context` updates as desktop apps (floating detached windows and direct loopback viewport streams stay desktop-only). `bun packages/rune-app/fixtures/panel-scripts-web-fixture.mjs target/rune-web-connected` verifies `.tsx` rendering, `formatTime`, `session.context`, `preferences.set` and activation toggling in Chromium.
+
+## Qualification risks
+
+The root [`Cargo.toml`](../Cargo.toml) pins Rune. Qualify browser adapters on their actual targets; keep simulated runs and physical-device observations separate.
+
+| Risk | Inspected Rune mechanism | Required qualification |
+| --- | --- | --- |
+| Mobile keyboard and IME | Rune's browser text bridge and `packages/rune-app/src/composer/` | Android and iOS phones: focus, keyboard open/close, IME composition, autocorrect, draft and selection preservation |
+| Accessibility | Rune's browser accessibility mirror and the application's localized roles and live regions | Traversal, reading order, focus, roles, states, streaming announcements, and permission requests with a screen reader |
+| Phone usable viewport | Rune's `Cx` viewport and keyboard metrics (`visible_viewport`, `unoccluded_viewport_size`, `keyboard_inset`, `keyboard_resizes_viewport`); the generated HTML requests `interactive-widget=resizes-content` | Portrait and landscape, open keyboard, browser bar, safe area, zoom and resize |
+| Touch scrolling | Rune pointer adapters and `packages/rune-app/src/chat/` transcript scrolling | Streaming reads, inertia, selection, jump-to-bottom and anchor-preserving pagination |
+| Load time and transfer size | WebAssembly target and asynchronous graphics initialization | Raw and compressed byte sizes per asset, throttled network, cold/warm start, first useful paint |
+| Performance and power | Single-threaded web loop with demand-driven rendering | Physical phone: frame times, streaming responsiveness, memory, thermals, and battery drain over a representative session |
+| Host capabilities | Rune web adapter and CodeNomad platform boundary | Capability flags, navigation, and actionable errors for unavailable desktop actions |
+
+Isolate Rune defects in a minimal scene before filing upstream. Keep application fixes with the owning CodeNomad module.
+
+Project tabs expose separate selection and close controls. Shared action menus explicitly supply a menu role (`crates/rune-theme-codenomad/src/action_menu.rs`). Keyboard interaction routes through Rune's focus handling; mirror buttons supply assistive activation. Exercise both paths.
+
+On touch layouts, fixed project-bar controls need non-overlapping targets of at least 44 × 44 CSS px (`crates/rune-theme-codenomad/src/tabs/actions.rs`). `crates/rune-theme-codenomad/src/tabs/tests.rs` checks that the targets fit and do not overlap at widths of 320, 390 and 430 px.
+
+## Reproducible verification
+
+`bun packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
+
+The same launcher with `--web-keyboard-viewport` exercises `320`, `360`, and `390` CSS px (short edge) in portrait and landscape touch-emulated contexts with active permission and question requests—verifying top-of-stack return, inner top-edge conversation anchoring (`<= 2 px`) across shrink/restore, continuous composer focus and draft retention, partial interruption inputs, unclipped canvas rendering of interruption and send buttons, and real pointer activation (model picker toggle, composer focus, permission deny `POST 200`, and question cancel `DELETE 200`). On the Android emulator, `interactive-widget=resizes-content` resizes the layout viewport when Gboard opens. Detailed harness commands and limits live in [`scripts/rune/web-README.md`](../scripts/rune/web-README.md).
+
+From the repository root, build and check for `wasm32-unknown-unknown`:
+
+```powershell
+rustup target add --toolchain 1.99.1 wasm32-unknown-unknown
+cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-client -p rune-theme-codenomad
+cargo +1.99.1 check --locked --target wasm32-unknown-unknown -p codenomad-rune-app
+```
+
+Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#core-toolchain) and make it available on `PATH` or set `RUNE_WASM_BINDGEN` to its executable. Build a production bundle in the launcher fixture's default directory (`target/rune-web-connected`), keeping raw `app_bg.wasm` for the Providers and Stats fixture. For another output directory, set `RUNE_WEB_DIR` for the launcher and pass the directory to the Providers fixture.
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'target'
+bun install --frozen-lockfile --ignore-scripts
+cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
+rustup run 1.99.1 bun scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
+```
+
+For the launcher fixture, build the debug backend at its default path or set `RUNE_SERVER_EXE` to an absolute executable path:
+
+```powershell
+cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml --target-dir packages/server-rs/target
+bun ./node_modules/playwright/cli.js install chromium
+```
+
+Set `CODENOMAD_BROWSER_PATH` to use an existing Chromium instead. On Windows and macOS, also run `cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job` or set `CODENOMAD_FIXTURE_JOB_EXE` to the built executable's absolute path.
+
+`bun scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. It verifies that loopback conversation links open on the reader’s device and that link help on a remote browser origin says **Opens on your device, not the server**.

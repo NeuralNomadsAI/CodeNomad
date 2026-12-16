@@ -1,0 +1,547 @@
+use crate::{
+    Space, TextRole,
+    button::Button as ThemeButton,
+    icon_button::{ButtonIntent, IconButton as ThemeIconButton},
+    kit,
+    layout::{self, Layout, dark},
+    popup_list::{
+        DISABLED_OPTION_OPACITY, mount_anchored_picker, option_a11y, option_row_colors,
+        overlay_listbox,
+    },
+    select::{self, Select},
+    tokens,
+};
+pub use rune::Icon as Glyph;
+use rune::{El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use std::rc::Rc;
+
+pub enum ButtonLook {
+    Neutral,
+    Flat,
+    FlatWithHelp(String),
+    Submit,
+    WithIcon(&'static Glyph),
+}
+
+pub fn button<S: 'static>(
+    label: impl Into<String>,
+    look: ButtonLook,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let btn = match look {
+        ButtonLook::Neutral => ThemeButton::secondary(label),
+        ButtonLook::Flat => ThemeButton::ghost(label),
+        ButtonLook::FlatWithHelp(help) => ThemeButton::ghost(label).help(help),
+        ButtonLook::Submit => ThemeButton::primary(label),
+        ButtonLook::WithIcon(glyph) => ThemeButton::ghost(label).icon(glyph),
+    };
+    btn.disabled(disabled).on_press_tx(press).build()
+}
+
+pub fn icon_button<S: 'static>(
+    glyph: &'static Glyph,
+    name: impl Into<String>,
+    disabled: bool,
+    active: Option<bool>,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
+        .profile(crate::icon_button::IconButtonProfile::Toolbar)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
+}
+
+pub(crate) fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
+    let t = crate::tokens(dark());
+    let small = t.text(crate::TextRole::Small);
+    let ltr = rune::text::RichLayoutOptions::new().direction(rune::Direction::Ltr);
+    let path_width = rune::text::measure_with(label, &[], small, None, ltr).0;
+    let counts_width = counts.map_or(0.0, |(plus, minus)| {
+        let bold = super::diff::changes_count_style(t);
+        t.space(Space::Xs).px()
+            + rune::text::measure_with(&format!("+{plus}"), &[], bold, None, ltr).0
+            + rune::text::measure_with(&format!("−{minus}"), &[], bold, None, ltr).0
+    });
+    let item_chrome = 2.0 * t.space(Space::Md).px()
+        + t.length(crate::Length::Icon).px()
+        + 2.0 * t.space(Space::Sm).px();
+    let actions = 3.0 * t.length(crate::Length::IconButton).px()
+        + 2.0 * t.metric("fileRowActions", "gap").px()
+        + t.space(Space::Xs).px();
+    item_chrome + path_width + counts_width + actions
+}
+
+pub fn compact_file_actions(width: f32, label: &str, counts: Option<(u64, u64)>) -> bool {
+    let slop = crate::tokens(dark())
+        .metric("fileRowActions", "overflowSlop")
+        .px();
+    !width.is_finite() || file_row_budget(label, counts) > width + slop
+}
+
+pub fn fit_modes<S: 'static>(
+    labels: &[&str],
+    title: &str,
+    selected: Option<usize>,
+    panel_width: f32,
+    select: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    let dark = dark();
+    let t = crate::tokens(dark);
+    let kit = kit(dark);
+    // The Kit's fit mode makes equal columns; Solid sizes each segment to its own label.
+    let metric = |name| t.metric("gitModeButton", name).px();
+    let border = t.metric("gitModes", "borderTopWidth").px();
+    let divider = t.metric("gitModeDivider", "borderInlineStartWidth").px();
+    let edge = t.color("border-base");
+    let font =
+        rune::TextStyle::new(metric("fontSize"), metric("fontWeight")).lh(metric("lineHeight"));
+    let container = row()
+        .max_w(super::selector_width(panel_width).max(0.0))
+        .border(border, edge)
+        .border_layout();
+    let items = labels.iter().enumerate().map(|(i, &label)| {
+        let active = selected == Some(i);
+        let segment = row()
+            .shrink()
+            .px(metric("paddingLeft"))
+            .py(metric("paddingTop"))
+            .border_sides([0.0, 0.0, 0.0, if i == 0 { 0.0 } else { divider }], edge)
+            .border_layout()
+            .child(
+                text(label)
+                    .font(font)
+                    .color(t.color(if active { "text-primary" } else { "text-muted" }))
+                    .truncate()
+                    .shrink()
+                    .a11y_hidden(),
+            )
+            .focus_ring(border, -border, t.color("focus-ring-color"));
+        let segment = if active {
+            segment.fill(t.color("selection-neutral-strong-bg"))
+        } else {
+            kit.interactive(segment)
+        };
+        crate::segmented::CustomSegment::new(format!("git-mode-segment{i}"), label, segment)
+    });
+    crate::segmented::CustomSegmented::new("git-mode", title)
+        .selected(selected)
+        .container(container)
+        .items(items)
+        .on_select_tx(select)
+        .build()
+}
+
+pub fn worktree_picker<S: 'static>(
+    labels: &[String],
+    current: Option<&str>,
+    name: &str,
+    directory: Option<&str>,
+    width: f32,
+    open: bool,
+    disabled: bool,
+    toggle: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S) + 'static,
+    choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
+    overlay: &mut Vec<El>,
+) -> El {
+    let t = tokens(dark());
+    let selector_w = super::selector_width(width);
+    let mut select = Select::new("git-worktree", labels)
+        .label(name)
+        .current(current)
+        .width(selector_w)
+        .height(28.0)
+        .menu_width(selector_w)
+        .menu_max_height(220.0)
+        .value_role("text-muted")
+        .trigger_font(t.text(TextRole::Small))
+        .open(open)
+        .disabled(disabled)
+        .step_closed(true)
+        .on_toggle(toggle)
+        .on_close(close)
+        .on_choose(choose);
+    if let Some(directory) = directory {
+        select = select.help(directory).description(directory);
+    }
+    select.build(overlay)
+}
+
+pub fn session_worktree_picker<S: 'static>(
+    labels: &[String],
+    current: Option<&str>,
+    name: &str,
+    unavailable: &str,
+    open: bool,
+    disabled: bool,
+    toggle: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S) + 'static,
+    choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
+    overlays: &mut Vec<El>,
+) -> El {
+    if let Some(ctx) = crate::composer::worktree_bar_context() {
+        return crate::composer::worktree_bar_trigger(
+            &ctx,
+            labels,
+            current,
+            unavailable,
+            open,
+            disabled,
+            toggle,
+            close,
+            choose,
+            overlays,
+        );
+    }
+    Select::new("session-worktree", labels)
+        .label(name)
+        .placeholder(unavailable)
+        .current(current)
+        .width(160.0)
+        .height(28.0)
+        .open(open)
+        .disabled(disabled)
+        .step_closed(true)
+        .on_toggle(toggle)
+        .on_close(close)
+        .on_choose(choose)
+        .build(overlays)
+        .shrink()
+}
+
+/// Entry rendered in the rich session worktree menu (`session_worktree_bar`).
+pub struct WorktreeMenuEntry<'a> {
+    pub slug: &'a str,
+    pub label: &'a str,
+    pub directory: &'a str,
+    pub display_path: &'a str,
+    pub selected: bool,
+    pub removable: bool,
+    pub selectable: bool,
+}
+
+/// Properties for the rich session worktree menu (`~440px` wide with full path, Copy, Open, and Delete).
+pub struct WorktreeMenuProps<'a> {
+    pub entries: &'a [WorktreeMenuEntry<'a>],
+    pub current_label: Option<&'a str>,
+    pub unavailable: &'a str,
+    pub create_label: &'a str,
+    pub create_description: &'a str,
+    pub create_disabled: bool,
+    pub copy_label: &'a str,
+    pub open_in_file_manager_label: &'a str,
+    pub can_open_in_file_manager: bool,
+    pub delete_label: &'a str,
+    pub viewport_width: f32,
+    pub open: bool,
+    pub disabled: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn session_worktree_bar<S: 'static>(
+    props: WorktreeMenuProps<'_>,
+    toggle: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S) + 'static,
+    choose: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
+    on_create: impl Fn(&mut S, &mut Tx) + 'static,
+    on_copy: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
+    on_open_in_file_manager: impl Fn(&mut S, String, String, &mut Tx) + Clone + 'static,
+    on_delete: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
+    overlays: &mut Vec<El>,
+) -> Option<El> {
+    let ctx = crate::composer::worktree_bar_context()?;
+    let dark_mode = dark();
+    let t = tokens(dark_mode);
+    let k = kit(dark_mode);
+    let h = t.number("control-height-sm").px();
+    let display_value = props.current_label.unwrap_or(props.unavailable);
+    let aria_label = if ctx.prefix.is_empty() {
+        display_value.to_owned()
+    } else {
+        format!("{} {display_value}", ctx.prefix)
+    };
+    let toggle_action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
+    let click = toggle_action.clone();
+    let trigger = if ctx.compact_icon_only {
+        let press = toggle_action.clone();
+        select::inline_icon_trigger(
+            crate::composer::WORKTREE_TRIGGER,
+            aria_label,
+            &crate::icons::GIT_BRANCH,
+            h,
+            props.open,
+            props.disabled,
+            move |s, tx| press(s, tx),
+            layout::enter_action(toggle_action),
+        )
+    } else {
+        crate::composer::selector_trigger(
+            crate::composer::Selector {
+                key: crate::composer::WORKTREE_TRIGGER,
+                role: "combobox",
+                aria_label: aria_label.clone(),
+                help: &aria_label,
+                prefix: &ctx.prefix,
+                value: display_value,
+                show_prefix: ctx.show_prefix,
+                open: props.open,
+                disabled: props.disabled,
+                weight: 1.1,
+                compact: false,
+            },
+            move |s, tx| click(s, tx),
+        )
+    };
+
+    if props.open && !props.disabled {
+        let xs = t.number("font-size-xs").px();
+        let style = TextStyle::new(xs, t.number("font-weight-regular").px())
+            .lh((xs * t.number("line-height-tight").px()).ceil());
+        let path_style = style.clone().mono();
+        let entry_count = props.entries.len();
+        let total_options = entry_count + 1;
+        let on_create = Rc::new(on_create);
+        let create_click = on_create.clone();
+        let mut create_row = option_a11y(
+            col()
+                .key(crate::composer::WORKTREE_CREATE)
+                .w_full()
+                .min_w(0.0)
+                .px(t.space(Space::Sm).px())
+                .py(t.space(Space::Xs).px())
+                .gap(t.space(Space::Xxs).px())
+                .focusable(!props.create_disabled)
+                .focus_ring(1.0, -1.0, k.c.border_focus)
+                .child(
+                    text(props.create_label)
+                        .font(style.clone())
+                        .color(t.color(if props.create_disabled {
+                            "text-muted"
+                        } else {
+                            "text-primary"
+                        }))
+                        .truncate()
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(props.create_description)
+                        .font(style.clone())
+                        .color(t.color("text-muted"))
+                        .truncate()
+                        .a11y_hidden(),
+                ),
+            props.create_label,
+            None,
+            Some(props.create_description),
+            false,
+            props.create_disabled,
+            Some((0, total_options)),
+        );
+        if props.create_disabled {
+            create_row = create_row.opacity(DISABLED_OPTION_OPACITY);
+        } else {
+            create_row = create_row
+                .hover(t.color("menu-item-hover-bg"))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| create_click(s, tx))
+                .on_key(layout::enter_action(on_create));
+        }
+
+        let mut list = col().w_full().min_w(0.0).max_h(280.0).scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+
+        for (idx, entry) in props.entries.iter().enumerate() {
+            let slug = entry.slug.to_owned();
+            let choose_entry = choose.clone();
+            let choose_action =
+                Rc::new(move |s: &mut S, tx: &mut Tx| choose_entry(s, slug.clone(), tx));
+            let choose_click = choose_action.clone();
+            let path_text = if entry.display_path.is_empty() {
+                entry.directory
+            } else {
+                entry.display_path
+            };
+            let mut label_col = col()
+                .key(format!("session-worktree-option-{}", entry.slug))
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .justify_center()
+                .gap(4.0)
+                .focusable(entry.selectable)
+                .focus_ring(1.0, -1.0, k.c.border_focus)
+                .child(
+                    text(entry.label)
+                        .font(style.clone())
+                        .color(t.color(if entry.selectable || entry.selected {
+                            "text-primary"
+                        } else {
+                            "text-muted"
+                        }))
+                        .truncate()
+                        .a11y_hidden(),
+                );
+            if !path_text.is_empty() {
+                label_col = label_col.child(
+                    text(path_text)
+                        .key(format!("session-worktree-path-{}", entry.slug))
+                        .font(path_style.clone())
+                        .color(t.color("text-muted"))
+                        .literal_direction()
+                        .truncate()
+                        .a11y_hidden(),
+                );
+            }
+            let help = (!entry.directory.is_empty()).then_some(entry.directory);
+            let mut label_col = option_a11y(
+                label_col,
+                entry.label,
+                None,
+                help,
+                entry.selected,
+                !entry.selectable,
+                Some((idx + 1, total_options)),
+            );
+            if entry.selectable {
+                label_col = label_col
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |s: &mut S, tx: &mut rune::Tx| choose_click(s, tx))
+                    .on_key(layout::enter_action(choose_action));
+            } else if !entry.selected {
+                label_col = label_col.opacity(DISABLED_OPTION_OPACITY);
+            }
+
+            let mut actions_col = col().items_end().justify_between().gap(4.0);
+            if entry.removable {
+                let del_slug = entry.slug.to_owned();
+                let del_cb = on_delete.clone();
+                actions_col = actions_col.child(crate::list_row::row_action(
+                    &format!("session-worktree-delete-{}", entry.slug),
+                    &crate::shell::icons::TRASH,
+                    props.delete_label,
+                    false,
+                    crate::list_row::RowActionTone::Danger,
+                    move |s: &mut S, tx| del_cb(s, del_slug.clone(), tx),
+                ));
+            } else if !entry.directory.is_empty() {
+                actions_col = actions_col.child(
+                    el().size(
+                        crate::list_row::ROW_INLINE_ACTION_TARGET,
+                        crate::list_row::ROW_INLINE_ACTION_TARGET,
+                    )
+                    .a11y_hidden(),
+                );
+            }
+
+            if !entry.directory.is_empty() {
+                let copy_dir = entry.directory.to_owned();
+                let copy_cb = on_copy.clone();
+                let copy_btn = crate::list_row::row_action(
+                    &format!("session-worktree-copy-{}", entry.slug),
+                    &crate::shell::icons::COPY,
+                    props.copy_label,
+                    false,
+                    crate::list_row::RowActionTone::Default,
+                    move |s: &mut S, tx| copy_cb(s, copy_dir.clone(), tx),
+                );
+                let mut bottom_actions = row().items_center().gap(4.0).child(copy_btn);
+                if props.can_open_in_file_manager {
+                    let open_slug = entry.slug.to_owned();
+                    let open_dir = entry.directory.to_owned();
+                    let open_cb = on_open_in_file_manager.clone();
+                    bottom_actions = bottom_actions.child(crate::list_row::row_action(
+                        &format!("session-worktree-open-{}", entry.slug),
+                        &crate::workspace_tree::icons::FOLDER_OPEN,
+                        props.open_in_file_manager_label,
+                        false,
+                        crate::list_row::RowActionTone::Default,
+                        move |s: &mut S, tx| {
+                            open_cb(s, open_slug.clone(), open_dir.clone(), tx);
+                        },
+                    ));
+                }
+                actions_col = actions_col.child(bottom_actions);
+            }
+
+            let (bg, hover) = option_row_colors(dark_mode, entry.selected, false, false);
+            let mut item_row = row()
+                .key(format!("session-worktree-row-{}", entry.slug))
+                .w_full()
+                .min_w(0.0)
+                .min_h(59.0)
+                .px(12.0)
+                .py(10.0)
+                .items_center()
+                .gap(t.space(Space::Sm).px())
+                .hover_group()
+                .fill(bg)
+                .child(label_col);
+            if let Some(hover) = hover {
+                item_row = item_row.hover(hover);
+            }
+            if idx + 1 < entry_count {
+                item_row = crate::list_row::apply_divider(
+                    item_row,
+                    dark_mode,
+                    crate::list_row::RowDivider::Base,
+                );
+            }
+            if entry.removable || !entry.directory.is_empty() {
+                item_row = item_row.child(actions_col);
+            }
+
+            list = list.child(item_row);
+        }
+
+        let menu_label = if ctx.prefix.is_empty() {
+            display_value
+        } else {
+            ctx.prefix.as_str()
+        };
+        let max_width = if props.viewport_width > 0.0 {
+            (props.viewport_width - 16.0).clamp(240.0, 520.0)
+        } else {
+            520.0
+        };
+        let min_width = max_width.min(440.0);
+        let surface = overlay_listbox(crate::composer::WORKTREE_MENU, menu_label)
+            .focus_group()
+            .focusable(true)
+            .tab_index(-1)
+            .focus_return(crate::composer::WORKTREE_TRIGGER)
+            .modal_tx(true, move |s, _| close(s))
+            .min_w(min_width)
+            .max_w(max_width)
+            .border_layout()
+            .child(create_row)
+            .child(crate::primitives::horizontal_divider())
+            .child(list.hover_scrollbar());
+        mount_anchored_picker(
+            surface,
+            crate::composer::WORKTREE_TRIGGER,
+            rune_kit::Placement::TopStart,
+            crate::tokens::POPOVER_ATTACHED_GAP,
+            None,
+            true,
+            overlays,
+        );
+    }
+
+    Some(trigger)
+}
+
+pub fn with_file_drop<S: 'static>(
+    button: El,
+    drop: impl Fn(&mut S, [f32; 2], &mut Tx) + 'static,
+) -> El {
+    button.on_drag(move |s, drag, tx| {
+        if drag.phase == Phase::Move {
+            drag.data = 1.0;
+        }
+        if drag.phase == Phase::Up && !drag.cancelled() && drag.data != 0.0 {
+            drop(s, drag.window_point(), tx);
+        }
+    })
+}

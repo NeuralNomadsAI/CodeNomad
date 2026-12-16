@@ -8,7 +8,7 @@ bug report, current release र contribution का लागि repository प�
 2. GitHub issue form खोल्न **बग रिपोर्ट गर्नुहोस्** चयन गर्नुहोस्।
 3. prefilled version/client जानकारी समीक्षा गर्नुहोस्। न्यूनतम reproduction, अपेक्षित व्यवहार र वास्तविक नतिजा थपेर GitHub बाट बुझाउनुहोस्।
 
-कार्यले CodeNomad र OpenCode version (स्थापित भन्दा फरक हुँदा चलिरहेको OpenCode सेवासमेत), तपाईंको operating system, client प्रकार (web browser मा browser को user agent सहित) र server को operating system पूर्वभर्छ। listener address, workspace path, credential वा conversation text भर्दैन। form खोल्नु issue बुझाउनु होइन।
+कार्यले CodeNomad र OpenCode संस्करण (चलिरहेको सेवा स्थापितभन्दा फरक भए त्यो पनि), क्लाइन्ट OS र रनटाइम, सञ्झ्याल सन्दर्भ, UI स्रोत र सर्भरको OS तथा आर्किटेक्चर भर्छ। ब्राउजरमा user agent पनि समेटिन्छ। GitHub मा पठाउनुअघि मस्यौदा समीक्षा गर्नुहोस्।
 
 थप निदान चाहिए **क्लिपबोर्डमा प्रतिलिपि गर्नुहोस्** वा **.txt डाउनलोड गर्नुहोस्** ले छुट्टै report बनाउँछ। त्यस विस्तृत report मा local path र network address हुन सक्छन्: attach अघि review/redact गर्नुहोस्। automatic diagnostic report ले authentication secret हटाए पनि screenshot वा log अंशमा secret हुन सक्छन्।
 
@@ -29,20 +29,18 @@ CodeNomad नियन्त्रणभन्दा native OpenCode configurati
 
 ## source बाट build {#build-from-source}
 
-`.node-version` मा pinned Node.js संस्करण, npm, Git र compatible OpenCode CLI प्रयोग गर्नुहोस्। development checkout बाट आदेश चलाउनुहोस्:
+Windows मा MSVC C++ टुलचेनसहित Visual Studio Build Tools स्थापना गर्नुहोस्। macOS मा Xcode Command Line Tools (`xcode-select --install`) स्थापना गर्नुहोस्। Rust `1.99.1` (`rustup`), Git, compatible OpenCode CLI र `.opencode-bun` मा pinned OpenCode को अन्तर्निहित Bun (bundling र help script का लागि; Node.js आवश्यक छैन) प्रयोग गर्नुहोस्। x86_64 डेस्कटप होस्ट र Linux मा AVIF assembly का लागि `nasm` स्थापना गर्नुहोस्; Linux मा Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 र `pkg-config` विकास हेडर पनि चाहिन्छ। development checkout बाट आदेश चलाउनुहोस्:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` ले Electron development host सुरु गर्छ। Tauri मा पहिले Rust toolchain समेत [platform build prerequisites](https://v2.tauri.app/start/prerequisites/) स्थापना गरी चलाउनुहोस्:
-
-```sh
-npm run dev:tauri
-```
+प्याकेज बनाउन BUILD.md का [WebAssembly बन्डल](../../../BUILD.md#web--webassembly-bundle) वा [Android APK](../../../BUILD.md#android-apk-arm64) का पूरा आदेश प्रयोग गर्नुहोस्। `CARGO_TARGET_DIR` को निरपेक्ष पथ दिनुहोस्; वेबलाई `--wasm`, Android लाई `--lib` र `--abi` चाहिन्छ।
 
 native packaging लाई उचित target tool चाहिन्छ; target OS मै build प्राथमिकता दिनुहोस्।
 
@@ -50,27 +48,29 @@ native packaging लाई उचित target tool चाहिन्छ; targe
 
 | repository root बाट command | उद्देश्य |
 | --- | --- |
-| `npm run build` | Electron application resource build। |
-| `npm run build:tauri` | native prerequisite सहित Tauri application build। |
-| `npm run build:ui` | browser UI build। |
-| `npm run build --workspace @neuralnomads/codenomad` | standalone server र bundled asset build। |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Electron Debian release package। |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Linux Tauri AppImage package। |
-| `npm run typecheck` | root का configured TypeScript workspace जाँच। |
-| `npm run test:help` | सबै public-help locale र link validation। |
-| `npm run build:help` | standalone public help `dist/help` मा build। |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | डेस्कटप क्लाइन्ट (`codenomad-rune`) build। |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | standalone Rust सर्भर (`codenomad-rs`) build। |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | ब्राउजर र मोबाइल पहुँचका लागि WebAssembly क्लाइन्ट build। |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Android arm64 लाइब्रेरी build (`scripts/rune/bundle-android.mjs` बाट प्याकेज)। |
+| `cargo test --locked --workspace` | Rust क्लाइन्ट र साझा crate परीक्षण चलाउनुहोस्। |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Rust सर्भर परीक्षण चलाउनुहोस्। |
+| `cargo fmt --all -- --check` | Rust workspace ढाँचा जाँच (सर्भरका लागि `--manifest-path packages/server-rs/Cargo.toml`)। |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy शुद्धता र शङ्कास्पद कोड जाँच। |
+| `cargo run --locked -p rune-style-policy` | थिम टोकन र शैली नीति पालना प्रमाणीकरण। |
+| `bun run test:help` | सबै public-help locale र link validation। |
+| `bun run build:help` | standalone public help `dist/help` मा build। |
 
-help build लाई running CodeNomad वा OpenCode service चाहिँदैन। packaging विवरणका लागि [BUILD.md](../../../BUILD.md), scoped validation र PR convention का लागि [CONTRIBUTING.md](../../../CONTRIBUTING.md) हेर्नुहोस्; target package मा वास्तवमै भएका script प्रयोग गर्नुहोस्।
+help build लाई running CodeNomad वा OpenCode service चाहिँदैन। packaging विवरणका लागि [BUILD.md](../../../BUILD.md), scoped validation र PR convention का लागि [CONTRIBUTING.md](../../../CONTRIBUTING.md) हेर्नुहोस्।
 
 ## package नक्सा र योगदान {#contribute}
 
-| Package | जिम्मेवारी |
+| Package / crate | जिम्मेवारी |
 | --- | --- |
-| `packages/server` | workspace/API/Git नियन्त्रण, OpenCode जडान, auth, event र speech। |
-| `packages/ui` | SolidJS workspace, नियन्त्रण, localization र browser help entry point। |
-| `packages/electron-app` | Electron window, native integration र packaging। |
-| `packages/tauri-app` | Tauri window, platform integration र packaging। |
-| `packages/remote-tunnel` | backend-side OpenTunnel transport runtime। |
+| `packages/rune-app` (`codenomad-rune-app`) | डेस्कटप, WebAssembly, Android र iOS क्लाइन्ट, नियन्त्रण र एडाप्टर। |
+| `packages/server-rs` (`codenomad-rs`) | Rust सर्भर: workspace/API/Git नियन्त्रण, OpenCode जडान, auth, Remote Control, event र speech। |
+| `crates/rune-theme-codenomad` | थिम टोकन, साझा UI कम्पोनेन्ट, Markdown/गणित रेन्डरिङ र दस-भाषा सूची। |
+| `crates/codenomad-*` | क्लाइन्ट प्रोटोकल (`codenomad-client`), PsychoScript प्यानल-स्क्रिप्ट रनटाइम (`codenomad-panel-script`), डेस्कटप webview, host process, updater, installer र सूचना। |
+| `crates/rune-style-policy` | build-समय थिम र शैली-नीति जाँचकर्ता। |
 
 1. overlap हुने काम लागू गर्नुअघि सम्बन्धित issue मा scope छलफल गर्नुहोस्।
 2. `dev` बाट branch बनाई परिवर्तन केन्द्रित राख्नुहोस्।

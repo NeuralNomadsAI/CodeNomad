@@ -1,12 +1,14 @@
 # Unterhaltungen
 
-Nachrichten stellen Markdown, Code, Diffs und unterstützte Bilder aus Werkzeugergebnissen dar. Patches mit mehreren Dateien zeigen Änderungen pro Datei bis zur Anzeigegrenze; beim Kopieren der Werkzeugausgabe werden alle Dateien berücksichtigt. **Nachrichteninhalt** ändert die Sichtbarkeit, ohne gespeicherte Teile zu löschen; [Verlauf](history.md#operation-reference) unterscheidet Anzeigeeinstellungen und Bereinigung.
+Nachrichten stellen Markdown, Unicode-LaTeX-Mathematik, Code, Diffs und unterstützte Bilder aus Werkzeugergebnissen dar. Inline- (`$...$`, `\(...\)`) und Block-LaTeX-Formeln (`$$...$$`, `\[...\]`) werden als lesbare Unicode-Typografie gerendert, während Währungsbeträge, Shell-Variablen und Code unverändert bleiben. Patches mit mehreren Dateien zeigen Änderungen pro Datei bis zur Anzeigegrenze; beim Kopieren der Werkzeugausgabe werden alle Dateien berücksichtigt. **Nachrichteninhalt** ändert die Sichtbarkeit, ohne gespeicherte Teile zu löschen; [Verlauf](history.md#operation-reference) unterscheidet Anzeigeeinstellungen und Bereinigung.
 
 Kopfzeilen von Denkprozessen und Werkzeugen zeigen, wie lange jeder Schritt gedauert hat, und zählen live mit, solange er läuft; Dauern unter einer Sekunde werden nicht angezeigt. Wenn **Tokens** in **Nachrichteninhalt** angezeigt wird (die Voreinstellung **Alles** zeigt sie), endet jede Agentennachricht nach ihrem letzten Text mit einer Token- und Kostenzeile. Diese Zeile summiert die Nachricht und die Nachrichten mit den Werkzeugen und Denkprozessen, die ihre Aktion **Tools und Denkprozesse aus dieser Antwort entfernen** abdeckt, innerhalb des geladenen Verlaufs; klappen Sie sie für Denk- und Cache-Zähler auf.
 
 ## Mermaid-Diagramme {#mermaid}
 
-Codeblöcke mit `mermaid` oder `mmd` werden nach Ende der Übertragung mit Mermaid Tiny dargestellt. **Quelltext anzeigen** / **Diagramm anzeigen** im Codekopf wechselt die Ansicht; Kopieren übernimmt den Quelltext. Tiny enthält keine Mindmaps, Architekturdiagramme oder KaTeX. Die lokale Darstellung ohne Netzwerk ist auf 50.000 Zeichen und 500 Kanten begrenzt.
+Breite Flussdiagramme können von oben nach unten angeordnet werden, damit sie in die verfügbare Breite passen.
+
+CodeNomad zeichnet `mermaid`- und `mmd`-Blöcke, sobald vollständige Zeilen eintreffen. Lässt sich eine Zeile nicht zeichnen, kann bis zum Ende des Blocks das letzte gültige Diagramm sichtbar bleiben. **Quelltext anzeigen** / **Diagramm anzeigen** im Codekopf wechselt die Ansicht; Kopieren übernimmt den Quelltext. Architektur-, Kanban- und Paketdiagramme zeigen ihren Quelltext. Die lokale Darstellung ohne Netzwerk ist auf 50.000 Zeichen und 500 Kanten begrenzt.
 
 ## Unterhaltungen finden und navigieren {#navigate-conversations}
 
@@ -40,14 +42,21 @@ Wählen Sie **Sitzung archivieren** in den Zeilenaktionen, um den Verlauf zu beh
 ## Agent, Modell und Denkaufwand wählen {#agent-model-thinking}
 
 1. Verwenden Sie vor dem Senden die Agenten- und Modellauswahl in der Fußzeile des Eingabefelds.
-2. Falls das Modell Varianten anbietet, wählen Sie den Aufwand unter **Denken**; **Standard** verwendet weiterhin den nativen Standard.
+2. Falls das Modell Varianten anbietet, wählen Sie den Aufwand unter **Denken**; **Standard** verwendet weiterhin den nativen Standard. Die Stufe gilt für dieses Gespräch in allen Tabs. Neue Unteragenten übernehmen sie, sofern ihnen kein eigenes Modell zugewiesen ist.
 3. Senden Sie den nächsten Prompt und prüfen Sie zur Diagnose eines Ergebnisses die Agenten-/Modellmetadaten der Antwort.
 
-Eine neue Unterhaltung beginnt mit dem Agenten, den OpenCode als Standard auflöst und den ein Plugin festlegen kann, sofern Sie keinen anderen wählen. Die Tooltips der Auswahlfelder zeigen ihre Tastenkürzel.
+Eine neue Unterhaltung beginnt mit dem Agenten, den OpenCode als Standard auflöst und den ein Plugin festlegen kann, sofern Sie keinen anderen wählen. Unteragenten-Profile tragen in der Agentenauswahl und im `@`-Auswahlmenü das Abzeichen **Unteragent**. Die Tooltips der Auswahlfelder zeigen ihre Tastenkürzel.
 
 Dies sind Ausführungsentscheidungen für spätere Eingaben, keine Änderungen an früheren Antworten. Das Lesen einer alten Timeline-Passage ersetzt die aktuelle Auswahl im Eingabefeld nicht durch historische Metadaten. Modellsichtbarkeit, Favoriten und Anbieterverbindungen werden unter [Anbieter](providers.md) verwaltet.
 
 ## Entwürfe und Anhänge {#drafts-attachments}
+
+Markieren Sie Text in einer Nachricht und klicken Sie mit der rechten Maustaste auf die Auswahl. Auf dem Smartphone erscheinen die Aktionen automatisch. **Als Zitat hinzufügen** und **Als Code hinzufügen** fügen den Text an der Cursorposition ein oder ersetzen die Auswahl im Entwurf. **Kopieren** legt nur den markierten Text in die Zwischenablage.
+
+Bei aktivierter Startwiederherstellung stellt die Desktop-App Dateien und eingefügte Bilder in gespeicherten Entwürfen innerhalb der Anhangsgrenzen wieder her.
+
+Das Überfahren eines Bildanhangs zeigt eine Vorschau; mit **Bild vergrößern** öffnen Sie eine größere Ansicht.
+Mit **+** und **−** zoomen Sie. Wählen Sie die Prozentangabe, um das Bild ans Fenster anzupassen. **Esc** setzt zuerst den Zoom zurück und schließt dann die Vorschau.
 
 1. Schreiben Sie in der ausgewählten Unterhaltung. Ein Unterhaltungswechsel behält deren Entwurf, statt ihn zu senden.
 2. Wählen Sie für Dateien dieses Geräts **Datei anhängen…** im Menü **Weitere Aktionen** des Eingabefelds oder legen Sie sie ab bzw. fügen Sie sie ein; oder geben Sie `@` ein, um Projektdateien, Agenten oder Skills auszuwählen.
@@ -79,7 +88,7 @@ Entwürfe sind clientseitiger Arbeitszustand, keine gemeinsamen nativen Nachrich
 ## Befehle und Shell-Modus {#commands-shell}
 
 1. Geben Sie `/` ein, wählen Sie einen gefundenen benutzerdefinierten Befehl und geben Sie dessen Argumente an.
-2. Für einen direkten Shell-Befehl geben Sie am Anfang eines leeren Eingabefelds `!` ein, um den **Shell-Modus** zu aktivieren.
+2. Für einen direkten Shell-Befehl geben Sie `!` am Anfang eines leeren Eingabefelds ein — oder beim Lesen der Unterhaltung bei leerem Eingabefeld —, um es zu fokussieren und den **Shell-Modus** zu aktivieren.
 3. Senden Sie den Befehl. Der Befehl und seine Ausgabe erscheinen wie ein Shell-Aufruf des Agents im Gespräch. Verlassen Sie den Shell-Modus ohne Ausführung mit Escape oder mit Backspace im leeren Feld.
 
 Nur bekannte Slash-Befehlsnamen nehmen den Weg für benutzerdefinierte Befehle; unbekanntes `/text` ist ein normaler Prompt. Datei-/Bildanhänge werden auf diesem Weg nicht gesendet und bleiben für einen späteren Prompt erhalten; eingefügter Text in Argumenten wird in diese aufgelöst.
@@ -99,6 +108,8 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 
 Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Bearbeiten stellt einen wartenden Prompt samt entfernbaren Anhängen im Eingabefeld wieder her; **Bearbeitung abbrechen** verlässt die Bearbeitung. Ein bereits von OpenCode verarbeiteter Prompt ist kein bearbeitbarer wartender Eintrag mehr. Das Entfernen eines Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
 
+Bleibt die Sendung nach dem Sendeversuch unbestätigt, wähle **Als Entwurf behalten**. CodeNomad prüft einmalig: Ist die Sitzung inaktiv und meldet OpenCode, dass die Nachricht mit genau dieser ID fehlt, kannst du den Entwurf erneut senden. Läuft die Sitzung noch, wurde die Nachricht gefunden oder schlägt die Prüfung fehl, nennt CodeNomad den Grund für die Sperre. Nichts wird automatisch gesendet. Die ursprüngliche Nachricht kann noch ankommen oder bereits verarbeitet worden sein. Prüfe vor dem erneuten Senden die Unterhaltung und die Prompt-Warteschlange.
+
 ## Nebenfrage mit /btw stellen {#side-question}
 
 1. Senden Sie `/btw your question` in einer vorhandenen Unterhaltung oder `/btw`, um das Nebenfragefenster zu öffnen.
@@ -107,7 +118,7 @@ Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unm
 
 Dies ist eine separate Modellanfrage mit dem Sitzungskontext. Sie führt keine Werkzeugschleife und keine Aktionen aus und hängt Frage/Antwort nicht an die Unterhaltung an. Datei-/Bildanhänge bleiben im Eingabefeld; eingefügter Text in der Frage wird als Text einbezogen.
 
-Schließen bricht die wartende Nebenanfrage ab, ohne die Hauptsitzung zu unterbrechen. Das Verlassen der aktiven Unterhaltung leert dieses flüchtige Fenster; kopieren Sie benötigte Inhalte vorher.
+Das Zwischenfrage-Fenster schwebt als nicht-modales Overlay über der Unterhaltung, ohne das Eingabefeld zu verschieben; drücken Sie **Escape** zum Schließen und senden Sie `/btw` erneut, um die letzte Antwort ohne neue Modellanfrage wieder zu öffnen. Schließen bricht eine wartende Nebenanfrage ab, ohne die Hauptsitzung zu unterbrechen. Das Verlassen der aktiven Unterhaltung leert dieses flüchtige Fenster; kopieren Sie benötigte Inhalte vorher.
 
 ## Mit /goal auf ein Ziel hinarbeiten {#goal}
 
@@ -121,16 +132,22 @@ Ein Ziel gehört zu seiner Unterhaltung: Untersitzungen und Abzweigungen beginne
 
 1. Erstellen oder verwalten Sie zeit- oder ereignisgesteuerte Automationen in einer Unterhaltung mit `/automation` (oder über die Automationswerkzeuge des Agenten).
 2. Solange die Unterhaltung Automationen hat, zeigt **Status** sie über **Tokens** (unter **Ziel**, falls eines gesetzt ist): Jede Zeile zeigt ihren Zustand (**Aktiv**, **Pausiert** oder **Erledigt**), den Namen, die nächste Ausführung oder den Auslöser sowie die Anzahl der Ausführungen. Abgeschlossene Automationen bleiben unter **Erledigt (N)** eingeklappt.
-3. Zeigen Sie auf eine Zeile oder fokussieren Sie sie, um Auslöser, Zeitplan und letzte Ausgabe zu lesen, oder klicken Sie darauf, um das Detailfenster zu öffnen. Verwenden Sie **Automation pausieren**, **Automation fortsetzen** oder **Automation löschen** in einer Zeile zur direkten Steuerung.
+3. Zeigen Sie auf eine Zeile oder fokussieren Sie sie, um Auslöser, Zeitplan und letzte Ausgabe zu lesen, oder klicken Sie darauf, um das Detailfenster zu öffnen. Verwenden Sie **Jetzt ausführen** (für aktive zeitgesteuerte Automationen, sofern OpenCode dies unterstützt), **Automation pausieren**, **Automation fortsetzen** oder **Automation löschen** in einer Zeile zur direkten Steuerung. Während eine Ausführung läuft, zeigt die Zeile **Läuft** und blendet **Jetzt ausführen** aus.
 
 Es werden nur Automationen der aktiven Unterhaltung angezeigt. Das Löschen kann nicht rückgängig gemacht werden und macht bereits erledigte Arbeit nicht rückgängig. Ohne Automationen oder mit einem OpenCode-Dienst ohne Automations-API erscheint der Block nicht.
 
 ## Abzweigen, rückgängig machen und Fehler beheben {#fork-errors}
 
+Rückgängig setzt den ursprünglichen Text anstelle des Entwurfs ins Eingabefeld und stoppt zuvor eine laufende Antwort. **Letzte Nachricht wiederherstellen** über der Unterhaltung stellt den Verlauf wieder her. Rückgängig und das Entfernen von Tools und Denkprozessen benötigen Serverunterstützung.
+
 1. Wählen Sie an einer Nachricht **Nach dieser Nachricht abzweigen (Fork)**, um nach diesem Punkt eine Unterhaltung anzulegen, ohne das Original zu ersetzen.
-2. Prüfen Sie zum Rückgängigmachen **Änderungen bis hierhin rückgängig machen (löscht Nachrichten)** sorgfältig. Die Palette bietet **Letzte Nachricht rückgängig machen** und **Letzte Nachricht wiederherstellen** für die vorgemerkte Rücknahme. Rückgängigmachen ist ohne rücknehmbare Benutzernachricht deaktiviert; Wiederherstellen ist ohne vorgemerkte Rücknahme deaktiviert.
+2. Prüfen Sie zum Rückgängigmachen **Änderungen bis hierhin rückgängig machen (löscht Nachrichten)** sorgfältig. Die Palette bietet **Letzte Nachricht rückgängig machen** beim neuesten Gesprächsbeitrag an, wenn eine Benutzernachricht rückgängig gemacht werden kann, und **Letzte Nachricht wiederherstellen**, wenn eine Rücknahme vorgemerkt ist.
 3. Prüfen Sie bei fehlgeschlagener Ausführung vor erneutem Senden **Sitzungsfehler**, den Antwortfehler und gegebenenfalls Details unter **Senden fehlgeschlagen**.
 
 Abzweigen kopiert den Unterhaltungskontext bis zum ausgewählten Punkt; es erzeugt keinen Git-Worktree und isoliert keine Dateien. Zurücksetzen ist nicht bloß Navigation. Prüfen Sie vor dem Fortfahren Dateiauswirkungen und Rücknahmegrenze; nutzen Sie einen Fork für eine alternative Diskussion ohne Umschreiben des ursprünglichen Verlaufs.
 
 Ein Status **Wiederholung** mit Countdown bedeutet, dass OpenCode einen Anbieterfehler selbstständig erneut versucht; warten Sie darauf oder stoppen Sie die Sitzung, statt erneut zu senden. Ein fehlgeschlagener Lauf kann bereits Werkzeuge ausgeführt haben: Prüfen Sie vor dem Wiederholen [Dateien](files.md), offene [Anfragen](permissions.md) und native Aktivität. **Sitzung stoppen** unterbricht die Ausführung, macht aber keine Datei- oder externen Dienständerungen rückgängig.
+
+**Verbindung wird hergestellt** kann bedeuten, dass CodeNomad den Ereignisstream wiederherstellt oder den Gesprächsverlauf aktualisiert. In einer bereits geladenen Unterhaltung kannst du nach dem Wiederverbinden normale Nachrichten senden, während der Verlauf aktualisiert wird, sofern beim Verbindungsabbruch keine Anfrage für ältere Nachrichten lief. Aktionen, die den Verlauf verwenden, etwa `/undo`, warten auf die Aktualisierung. Wird ein Versand abgelehnt, bleibt der Entwurf erhalten und eine Fehlermeldung erscheint. Bleibt ein Prompt unbestätigt, prüfe ihn mit [**Als Entwurf behalten**](#follow-ups). Ein unbestätigter Slash-Befehl wartet auf seine Bestätigung. Beim Wiederverbinden wird nichts automatisch erneut gesendet.
+
+Beim automatischen Speichern können die ältesten ausstehenden Bestätigungen für Prompts oder Befehle in geschlossenen Unterhaltungen entfallen. Sie blockieren das Senden nach einem Neustart dann nicht mehr.

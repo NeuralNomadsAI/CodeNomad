@@ -3,57 +3,47 @@
 ## release feed रोज्नुहोस् {#feed}
 
 1. **सेटिङहरू → जानकारी → अपडेटहरू** खोल्नुहोस्।
-2. **अपडेट फिड** लाई **स्थिर रिलिजहरू** वा **पूर्वावलोकन र स्थिर रिलिजहरू** मा सेट गर्नुहोस्।
-3. refresh/check गरी installation स्वीकार्नुअघि offered release समीक्षा गर्नुहोस्।
+2. **अपडेट फिड** लाई **स्थिर रिलिजहरू**, **पूर्वावलोकन र स्थिर रिलिजहरू**, वा **अल्फा रिलिजहरू (Rune)** मा सेट गर्नुहोस्।
+3. अपडेट जाँच्न **रिफ्रेस** रोज्नुहोस् र स्थापना स्वीकार्नुअघि प्रस्तावित रिलिज समीक्षा गर्नुहोस्।
 
-फिडले प्रस्तावित रिलिजहरू मात्र बदल्छ। डेस्कटप डाटा प्रोफाइल, ड्राफ्ट, विन्डो, OpenCode सत्र र सेवा कन्फिगरेसन यथावत् रहन्छन्। स्पष्ट चयन नभए preview-labelled build को default preview र अन्यको stable हुन्छ।
+फिडले प्रस्तावित रिलिजहरू मात्र बदल्छ। डेस्कटप डाटा प्रोफाइल, ड्राफ्ट, विन्डो, OpenCode सत्र र सेवा कन्फिगरेसन यथावत् रहन्छन्। स्पष्ट चयन नभए `-alpha` build को default अल्फा, `-dev` build को default पूर्वावलोकन र अन्य build को स्थिर हुन्छ।
 
-Stable ले नवीनतम final release चयन गर्छ। Preview ले publication order पछ्याउँछ किनकि development build ले एउटै base version number साझा गर्न सक्छन्; numeric version मात्र तुलना नगर्नुहोस्। preview release यसका सबै build प्रकाशित भएपछि मात्र प्रस्ताव गरिन्छ। preview package prerelease व्यवहार परीक्षण गर्न इच्छुकका लागि हुन्; restart अघि release note जाँचेर महत्त्वपूर्ण draft जोगाउनुहोस्।
+स्थिर फिडले `latest-rune.json` भएको पछिल्लो अन्तिम रिलिज रोज्छ र कम सेमान्टिक संस्करण अस्वीकार गर्छ। पूर्वावलोकन र अल्फाले उपलब्ध हुँदा प्रकाशन समय प्रयोग गर्छन्, त्यसैले पछिको प्रकाशनमा कम संस्करण नम्बर भए पनि देखिन सक्छ। फेरि सुरु गर्नुअघि रिलिज टिप्पणी पढ्नुहोस् र महत्त्वपूर्ण ड्राफ्ट बचाउनुहोस्।
 
-## desktop स्थापना update {#desktop-update}
+## डेस्कटप वा Android स्थापना अपडेट गर्नुहोस् {#desktop-update}
 
-1. **मद्दत → अपडेटहरू जाँच गर्नुहोस्…**, update notification वा **सेटिङहरू → जानकारी → अपडेटहरू** को बटन प्रयोग गर्नुहोस्।
-2. Electron मा release page बाट आफ्नो host/platform को archive/package लिनुहोस्।
-3. योग्य local Tauri installation मा native offer समीक्षा गरी **स्थापना गरी पुनः सुरु गर्नुहोस्** स्पष्ट रोज्नुहोस्।
-4. installation/restart अघि हरेक window को महत्त्वपूर्ण काम बचत गरी relaunch पछि **जानकारी** जाँच्नुहोस्।
+1. डेस्कटपमा **मद्दत → अपडेटहरू जाँच गर्नुहोस्…**, अपडेट सूचना वा **सेटिङहरू → जानकारी → अपडेटहरू** प्रयोग गर्नुहोस्। Android मा **सेटिङहरू → जानकारी → अपडेटहरू** खोल्नुहोस् वा एपभित्रको अपडेट सूचना पछ्याउनुहोस्।
+2. योग्य डेस्कटप स्थापनामा प्रमाणित प्रस्ताव समीक्षा गरी **स्थापना गरी पुनः सुरु गर्नुहोस्** स्पष्ट रोज्नुहोस्।
+3. Android मा **स्थापना गरी पुनः सुरु गर्नुहोस्** रोज्नुहोस्। पहिलो पटक, Android ले खोलेको सेटिङ पृष्ठमा CodeNomad लाई एप स्थापना गर्न अनुमति दिनुहोस्। Android 12 र त्यसपछिमा, त्यसपछिका अपडेटहरू प्रायः पुष्टि बिना स्थापना हुन्छन्; एप बन्द हुन्छ र तपाईं फेरि खोल्नुहुन्छ।
+4. स्थापना/पुनः सुरु गर्नुअघि हरेक विन्डोको महत्त्वपूर्ण काम बचत गरी पुनः खुलेपछि **सेटिङहरू → जानकारी** प्रमाणित गर्नुहोस्।
 
-| Tauri स्थापना | in-app install योग्यता |
+| स्थापना | एपभित्रको अपडेट व्यवहार |
 | --- | --- |
-| Windows x64 NSIS installation | embedded updater key र signed release payload सहित समर्थित। |
-| macOS x64 / arm64 application | embedded updater key र signed `.app.tar.gz` payload सहित समर्थित। |
-| Linux x64 AppImage | AppImage bundle marker र nonempty `APPIMAGE` path, साथै signed update समर्थन चाहिन्छ। `APPRUN` मात्र पुग्दैन। |
-| Debian/RPM, loose Windows executable, unsigned/keyless build | in-app install को सट्टा release page खोल्छ। |
+| Windows x64 (`CodeNomad-windows-x64-<version>-setup.exe`) | इन्स्टलरको हस्ताक्षर र दिइएको भए SHA-256 जाँच्छ; त्यसपछि एप बदल्न र फेरि खोल्न तयार सेटअप चलाउँछ। |
+| macOS Apple Silicon / Intel (`.app` बन्डल) | हस्ताक्षरित `.app.tar.gz` पेलोड डाउनलोड र प्रमाणित गर्छ, लेख्न मिल्ने `.app` बन्डल एटोमिक रूपमा साट्छ, र पुनः सुरु गर्छ। |
+| Linux x64 / arm64 AppImage | एम्बेड गरिएको अपडेट कुञ्जी र लेख्न मिल्ने मूल डाइरेक्टरीको नियमित फाइल देखाउने `$APPIMAGE` चाहिन्छ। फाइल र त्यसको मूल डाइरेक्टरी दुवै सिम्बोलिक लिङ्क हुन मिल्दैनन्। अपडेटरले हस्ताक्षर गरिएको `.AppImage` डाउनलोड र प्रमाणित गर्छ, एकै चरणमा बदल्छ र एप फेरि खोल्छ। |
+| Android `arm64` APK | `latest-rune.json` र यसको Ed25519 minisign हस्ताक्षर (`latest-rune.json.sig`) प्रमाणित गर्छ, त्यसपछि **स्थापना गरी पुनः सुरु गर्नुहोस्** प्रदान गर्छ: एपले APK डाउनलोड गर्छ, यसको हस्ताक्षर र SHA-256 जाँच्छ, र आफूमाथि स्थापना गर्छ। |
+| म्यानुअल डाउनलोड | Android मा देखिएमा **APK डाउनलोड गर्नुहोस्** प्रयोग गर्नुहोस्। डेस्कटप र ब्राउजरमा **अपडेट डाउनलोड गर्नुहोस्** ले रिलिज पृष्ठ खोल्छ। |
 
-Tauri application र native **प्राथमिकताहरू** window मा release प्रस्ताव हुँदा अपडेटहरू card ले **अपडेट स्थापना गर्नुहोस्** देखाउँछ। यसले चयनित feed जाँच्छ र in-app update उपलब्ध हुँदा **स्थापना गरी पुनः सुरु गर्नुहोस्** प्रस्ताव गर्छ; अन्यथा card मा देखाइएको release page खोल्छ। Electron, web र remote window ले यसको सट्टा **अपडेट डाउनलोड गर्नुहोस्** link देखाउँछन्, native updater check गर्दैनन्।
+**सेटिङहरू → जानकारी → अपडेटहरू** मा प्रमाणित रिलिज हुँदा योग्य डेस्कटप र Android ले **स्थापना गरी पुनः सुरु गर्नुहोस्** देखाउँछन्। **मद्दत → अपडेटहरू जाँच गर्नुहोस्…** ले डेस्कटप अद्यावधिक जाँच्छ र तयार हुँदा जानकारी दिन्छ।
 
-Tauri को **मद्दत → अपडेटहरू जाँच गर्नुहोस्…** menu ले focus भएको application window मा update flow चलाउँछ। प्राथमिकताहरू वा remote window बाट प्रयोग गर्दा, यसले सबैभन्दा हाल प्रयोग गरिएको application window अगाडि ल्याएर check चलाउँछ; remote window मार्फत install गर्दैन।
+एपभित्र स्थापनाले प्याकेजको हस्ताक्षर र दिइएको भए SHA-256 जाँच्छ। स्थिर रिलिज र Android लाई `latest-rune.json` को छुट्टै हस्ताक्षरको जाँच र प्याकेजको SHA-256 पनि चाहिन्छ। अपडेट कुञ्जी नभएको डेस्कटप बिल्डले म्यानिफेस्ट नजाँची रिलिज पृष्ठ खोल्ने **अपडेट डाउनलोड गर्नुहोस्** देखाउन सक्छ।
 
-installation अघि native signature verification आवश्यक छ। updater signature OS notarization/code-signing आश्वासनभन्दा फरक हुन्।
+डेस्कटप स्थापनाले विन्डोको अवस्था बचत गर्छ, प्रोफाइलका विन्डो बन्द गर्छ र एप बदल्नुअघि स्थानीय `codenomad-rs` रोक्छ। CodeNomad सर्भरमा भर पर्ने सुविधाहरू एप फर्किन पर्खँदा साझा OpenCode सेवा चलिरहन्छ।
 
-installation ले app बदल्नु/restart अघि सबै app window flush र owned CodeNomad backend stop गर्छ। स्वतन्त्र OpenCode daemon यो shutdown को भाग होइन। CodeNomad बन्द हुँदा नफर्केसम्म backend-dependent सुविधा हराउँछन्; continuing OpenCode session बाट UI सेवा निर्बाध छ नठान्नुहोस्।
+## स्वतन्त्र सर्भर अपडेट गर्नुहोस् {#standalone-update}
 
-## standalone server update {#standalone-update}
+1. तपाईं `codenomad-rs` कसरी चलाउनुहुन्छ (रिलिज बाइनरी वा स्रोत build) पहिचान गरी त्यस ब्याकएन्डमा निर्भर काम बचत गर्नुहोस्।
+2. सामान्य प्रक्रिया वा सेवा नियन्त्रण प्रयोग गरी चलिरहेको `codenomad-rs` प्रक्रिया रोक्नुहोस्।
+3. `codenomad-rs` बाइनरी र त्यसको छेउका `public/` र `plugins/` दुवै डाइरेक्टरी एउटै सर्भर आर्काइभबाट बदल्नुहोस्। स्रोतबाट बनाउन [स्रोतबाट निर्माण](support.md#build-from-source) हेर्नुहोस्।
+4. उही `--config` पथ, प्रमाणीकरण र TLS फ्ल्यागसहित `codenomad-rs` पुनः सुरु गर्नुहोस्; [स्वतन्त्र सर्भर](server.md) हेर्नुहोस्।
 
-1.2 इन्टरफेसमा कुराकानीअनुसार अनुमति मिलाउन CodeNomad server **1.2.0 वा पछिल्लो** चाहिन्छ। पुराना server ले cache मा भएको वा साथमा आएको इन्टरफेस राख्छन्।
-
-1. CodeNomad कसरी launch भयो पहिचान गरी backend मा निर्भर काम बचत गर्नुहोस्।
-2. सामान्य process/service नियन्त्रणबाट त्यो CodeNomad server process रोक्नुहोस्।
-3. उही package installation update गरी अभिप्रेत configuration र flag सहित restart गर्नुहोस्।
-
-| Launch/install विधि | Update command |
-| --- | --- |
-| one-off stable npm launch | सामान्य flag सहित `npx @neuralnomads/codenomad@latest` |
-| global stable स्थापना | `npm install -g @neuralnomads/codenomad@latest` |
-| local stable स्थापना | त्यही package directory मा `npm install @neuralnomads/codenomad@latest` |
-| one-off preview launch | सामान्य flag सहित `npx @neuralnomads/codenomad-dev@latest` |
-| global/local preview स्थापना | उही global/local npm ढाँचामा `@neuralnomads/codenomad-dev@latest` स्थापना |
-
-npm ले स्थापना गर्‍यो भन्दै चलिरहेको process ले नयाँ code पाउँदैन। जानाजानी उही configuration path राख्नुहोस्; Settings मा feed चयनले npm package प्रतिस्थापन वा stable/preview package नाम स्वतः switch गर्दैन। relaunch गर्दा authentication/TLS flag जोगाउनुहोस्; [सर्भर](server.md) हेर्नुहोस्।
+समर्थित अलग स्थापनामा `codenomad-rs --upgrade` ले बाइनरी, वेब इन्टरफेस र सँगै आएका प्लगइन बदल्छ। फिडका लागि पहिले आर्गुमेन्ट, त्यसपछि `CODENOMAD_UPDATE_FEED` र अन्त्यमा स्थापित संस्करणमा आधारित पूर्वनिर्धारित मान प्रयोग हुन्छ। सेटिङको **अपडेट फिड** ले एपमा प्रस्ताव हुने रिलिज निर्धारण गर्छ। [अलग सर्भर](server.md) हेर्नुहोस्।
 
 ## OpenCode maintenance अलग राख्नुहोस् {#opencode-separate}
 
-CodeNomad update चयनित OpenCode CLI update होइन। CLI update चलिरहेको shared daemon restart होइन। native configuration reload आफ्नै loaded Location/request असर भएको अर्को स्पष्ट कार्य हो।
+CodeNomad अद्यावधिक, OpenCode CLI अद्यावधिक, साझा सेवा पुनः सुरु र नेटिभ कन्फिगरेसन फेरि लोड गर्नु छुट्टाछुट्टै काम हुन्। फेरि लोड गर्दा लोड भएका स्थान र अनुरोधमा असर पर्छ।
 
-desktop runtime app सँगै update हुन्छन्: Electron ले यसको integrated Node प्रयोग गर्छ, Tauri ले Node समावेश गर्छ र दुवैमा npm हुन्छ। system Node/npm, platform webview र OpenCode सेवा स्वतन्त्र रूपमा व्यवस्थापन गरिन्छन्।
+डेस्कटप build मा `CodeNomad`, नेटिभ `codenomad-rs` ब्याकएन्ड र WebAssembly UI बन्डल समावेश हुन्छन्; कुनै बन्डल गरिएको Node.js वा npm रनटाइम पठाइँदैन वा आवश्यक पर्दैन। प्रणाली उपकरण, प्लेटफर्म WebView (WebView2, WKWebView वा WebKitGTK) र OpenCode सेवा स्वतन्त्र रूपमा व्यवस्थापन गरिन्छन्।
 
 runtime चयन, installation/update र explicit service नियन्त्रणका लागि **सेटिङहरू → OpenCode** प्रयोग गर्नुहोस्। restart/reload अघि, विशेष गरी अन्य window/user वा Mission ले daemon साझा गर्दा, [OpenCode सेटअप](opencode.md) जाँच्नुहोस्। update/reconnect सकियो भन्दै अनिश्चित prompt वा mutation नदोहोर्‍याउनुहोस्।

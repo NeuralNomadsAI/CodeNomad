@@ -1,440 +1,198 @@
 # Remote Control
 
-Remote Control reaches CodeNomad from another device without an inbound port.
-Keep it independent of direct `--host` access; never fall back between them.
-
-```text
-browser ─TLS─▶ OpenTunnel relay (forwards ciphertext) ─▶ OpenTunnel SDK in the backend (TLS ends here)
-        ─TCP─▶ remote-only loopback ingress ─▶ remote gate ─▶ the normal CodeNomad application
-```
+Remote Control reaches CodeNomad without an inbound port. The OpenTunnel relay forwards encrypted traffic to the backend's OpenTunnel client, which terminates TLS and passes HTTP to a dedicated loopback ingress. TLS protects the application contents; hostnames, connection timing and traffic sizes remain visible to the relay. Direct HTTPS uses the backend's own TLS listener and its own paired devices.
 
 ## Transport
 
-- `packages/remote-tunnel` wraps `@opentunnel/client` behind CodeNomad-owned
-  types. The server build bundles it with its resolved Effect copy into
-  `dist/remote-control/tunnel-runtime.js`; never give the published server a
-  runtime dependency on the private workspace package.
-- CodeNomad claims one random route (`codenomad-<hex>`, persisted) on the
-  device's shared `default` identity. OpenCode's `opencode pair --remote` and
-  the OpenTunnel CLI use the same identity with their own routes. Stopping
-  closes CodeNomad's bridge only and never calls `tunnel.remove()`.
-- The relay observes hostnames, connection timing and sizes; TLS keeps traffic encrypted.
-  Impersonating the host requires a misissued certificate for the
-  tunnel hostname, which would appear in Certificate Transparency logs.
-  `opentunnel.xyz` is on the Public Suffix List, so other users' tunnels are
-  cross-site; OpenCode's route on the same device is same-site, so mutations
-  check `Origin` rather than rely on `SameSite`.
-- First use provisions the identity and its certificate (about 30 seconds);
-  the start request waits up to five minutes.
-- Start records the choice in the registry file and only Stop clears it. A
-  launch after Start reconnects in the background (`manager.resume()`) and
-  issues no pairing code; shutdown, a fatal tunnel stop and a failed resume keep
-  the choice, so the next launch retries. Only one backend per config
-  directory resumes (`remote-control.owner`, live-PID lease replaced after a
-  crash): OpenTunnel gives a route to one bridge and a contender retries until
-  it takes over, so a second backend would otherwise silently serve the paired
-  devices. An explicit Start always proceeds. Settings polls the status only while
-  the tunnel is (re)connecting, keeps paired devices listed while it is off and
-  offers Stop after a failed resume.
-- Keep OpenTunnel's per-route PROXY protocol off: the ingress expects plain
-  HTTP.
+`packages/server-rs/src/remote_control/tunnel.rs` uses the Rust OpenTunnel client and the device's shared `default` identity. CodeNomad persists its own random `codenomad-<hex>` route. Keep per-route PROXY protocol off. Start allows five minutes for identity, certificate and attachment; Stop closes the bridge and preserves the shared identity.
+
+`packages/server-rs/src/remote_control/mod.rs` persists launch resume in the device registry. Automatic resume requires the private data directory's live-PID `remote-control.owner` lease (`lease.rs`) and exits if another backend holds it. An explicit Start request from the UI can proceed while another backend holds the lease. A background resume from the saved choice issues no pairing code. Explicit Stop clears the launch choice; tunnel failure or backend shutdown leaves it available for a later launch. Rune Settings → Remote Access (`packages/rune-app/src/settings/remote.rs`) polls while connecting, shows devices even when the tunnel is off and offers Stop after a failed resume with launch still enabled. Start and its cancellation carry the same `X-CodeNomad-Remote-Start` UUID; a late receipt is reconciled by `tunnelPairingId`. Whole-tunnel Stop uses DELETE or a POST Stop without a Start UUID.
+
+Targeted Stop waits for the matching Start to roll back the saved launch choice, including during lease acquisition. If that write fails, Stop returns HTTP 503 and status reports `state: "error"` with `startsOnLaunch: true`. Retry with the same UUID or whole-tunnel Stop. A different UUID leaves that choice intact.
+
+Backend shutdown waits up to 15 seconds for Remote Control teardown. A timeout, lost completion signal or failed shutdown task makes the global shutdown result `incomplete`. Teardown continues after a timeout and retains the lease until the tunnel and ingress close.
 
 ## Administrator policy
 
-`server/network-policy.ts` reads two variables from the environment the backend
-inherits, so machine-wide values reach every desktop launch and the UI cannot
-override them. An unknown value refuses startup.
+`packages/server-rs/src/host/cli.rs` validates the inherited policy. An unrecognized nonempty `CODENOMAD_REMOTE_CONTROL` value or an invalid `CODENOMAD_LOCKED_HOST` stops startup.
 
-- `CODENOMAD_REMOTE_CONTROL=disabled`: the manager opens no tunnel, skips the
-  launch resume (keeping the registry's choice), refuses Start and pairing links
-  (`403`, `code: "remote_control_disabled"`) and authorizes no device. Its status
-  carries `disabledByAdministrator`; Settings shows that state, hides Start,
-  pairing and previews, and keeps paired devices listed for revocation.
-- `CODENOMAD_LOCKED_HOST=<address>`: the listening address, validated like
-  `--host`, wins over `--host`, `CLI_HOST` and the desktop listening switch (the
-  hosts still pass their own `--host`). `ServerMeta.listeningLocked` disables the
-  switch in Remote Access settings. An intranet address keeps direct access for
-  colleagues; `127.0.0.1` keeps it on this machine.
+- `CODENOMAD_REMOTE_CONTROL=disabled` disables tunnel start/resume, pairing and device authorization. The host can still list and revoke devices. Settings follows `disabledByAdministrator`.
+- `CODENOMAD_LOCKED_HOST=<address>` overrides the launch address, `--host` and saved listening mode. `/api/meta` reports `listeningLocked`; Rune disables the listening switch.
+
+## Rust server CLI
+
+- `codenomad-rs serve --remote-control` (`CLI_REMOTE_CONTROL`) starts the tunnel in the background. After acquiring `remote-control.owner`, it saves the launch-resume choice and connects. If another backend owns the lease or the tunnel fails to connect, the local server keeps running. `CODENOMAD_REMOTE_CONTROL=disabled` rejects the switch at startup (`packages/server-rs/src/host/cli.rs`, `packages/server-rs/src/main.rs`, `packages/server-rs/src/remote_control/mod.rs`).
+- The switch permits startup without a configured password. With local authentication enabled and no password, protected loopback routes require a session obtained by exchanging a token requested with `--generate-token` (`packages/server-rs/src/auth/mod.rs`).
+- On successful CLI startup, a terminal on stdout gets a five-minute, single-use pairing link and its QR code; redirected stdout gets a command hint. Run `codenomad-rs pair [--config <path>]` in a terminal as the server user with the same configuration (`CLI_CONFIG`) to request a fresh link from the connected tunnel. `pair` requires terminal stdout before requesting a link (`packages/server-rs/src/remote_control/cli_pair.rs`).
+- `pair --invite --name <label> [--days N]` issues a named, single-use tunnel invitation from a terminal (default seven days; range 1–30). The registry holds up to 32 invitations with unique names. `pair --invites` lists creation, expiry and use. `pair --revoke-invite <name>` removes the invitation; `--with-devices` also revokes the paired device and its preview capabilities. Invitation commands require a connected tunnel with the launch lease; writes recheck ownership before reporting success (`packages/server-rs/src/remote_control/cli_pair.rs`, `packages/server-rs/src/auth/devices/invitations.rs`).
+- Every non-fixture `serve` launch, including Rune's embedded backend, mounts `POST /api/remote-control/local-pair` on the loopback HTTP listener outside the UI session gate (`packages/server-rs/src/main.rs`, `packages/rune-app/src/platform/host/config.rs`). The route requires a loopback peer and the exact registered `Host` and rejects `Cookie`, `X-CodeNomad-Server-Request`, `Origin`, `Referer` and `Sec-Fetch-Site` before checking the request proof. The server checks the request HMAC and the CLI checks the reply HMAC in constant time, using the same secret and nonce and binding each proof to its message body. The connected tunnel's lease owner publishes the port and per-registration secret in private `remote-control-cli.json` in the configuration directory (Unix mode `0600`; private directory ACL on Windows). Tunnel teardown removes the registration before releasing the lease (`packages/server-rs/src/remote_control/cli_pair.rs`, `packages/server-rs/src/remote_control/mod.rs`, `packages/server-rs/src/remote_control/lease.rs`).
+- Fixture launches with `CNRS_FIXTURE_URL` ignore `CLI_REMOTE_CONTROL`, reject an explicit `--remote-control` or `pair`, and omit the local pairing route (`packages/server-rs/src/bench.rs`, `packages/server-rs/src/host/cli.rs`, `packages/server-rs/src/main.rs`).
+
+## Device approval
+
+- Production `serve` allows an unpaired client to request access on a tunnel or advertised direct HTTPS origin with an existing paired device on that channel. Unauthenticated `/api/auth/status` can advertise `deviceApprovalAvailable`. `POST /api/remote-control/device-requests` and its `/claim` and `/cancel` endpoints require the exact channel Host and Origin. The requester gets a six-character code and a claim proof; `/cancel` requires the requester's proof to match a live pending request or approval receipt on that channel. One request can be pending at a time; it lasts three minutes, and new requests are admitted at most once per minute. Tunnel Stop and failure clear tunnel requests and approvals; direct HTTPS requests keep their own lifetime (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/devices/approval.rs`).
+- Paired clients on the same channel read `GET /api/remote-control/device-requests` and approve or refuse through `POST /api/remote-control/device-requests/decision`. The read and decision check the live principal against the locked, persisted registry. Approval requires the typed code; wrong codes count toward the shared pairing failure limit and the five-attempt ceiling per request. `remoteControl.deviceRequestsChanged` invalidates the authorized read; Rune shows pending requests in **Settings → Remote Access → Paired devices** (`packages/server-rs/src/auth/devices/approval/decision.rs`, `packages/rune-app/src/settings/remote/approval.rs`).
+- An approved browser or native direct connection claims its device cookie using the proof. A saved-server requester polls for approval, then its home backend redeems the grant through `server-pair` on the same channel. The approver's logout invalidates an outstanding grant. Approval and redemption check the 32-device limit; if redemption hits that limit or persistence fails, it releases the claim reservation for retry within the grant's lifetime. Redemption rechecks the channel and approver authority through atomic publication, consumes the proof on success and stores the approver's name (`packages/server-rs/src/auth/devices/approval.rs`, `packages/server-rs/src/auth/devices/approval/redemption.rs`).
 
 ## Admission
 
-`server/src/remote-control/`:
+The ingress attaches its remote channel at socket acceptance (`packages/server-rs/src/remote_control/ingress.rs`); that membership is authoritative even though the peer is on loopback. `packages/server-rs/src/auth/remote.rs` matches `Host` to an admitted HTTPS origin. The gate validates origin-form paths before routing: it rejects absolute targets, malformed escapes and ambiguous decoded segments, with narrow allowances for instance storage keys, session media IDs and preview content paths. Static route matching uses the original segment spelling. Standard gate refusals, such as malformed paths or a mismatched `Host`, send `Connection: close` to prevent an unread body carrying over to the next request.
 
-- `ingress.ts` marks every accepted socket as remote before any request is
-  parsed and routes requests into the same Fastify application, with the
-   local listener's timeouts (no request timeout, 72 s keep-alive). Its two
-   WebSocket surfaces are live web preview capabilities and voice. The manager
-   routes each to its dedicated handler; other upgrades get 404.
-- `request-origin.ts` is the only authority for local privileges:
-  `isLocalRequest()` requires a loopback peer **and** a non-ingress socket.
-- The direct listener applies the shared host-only paths to every non-local
-  request, including encoded route targets and SideCar WebSocket upgrades.
-  Direct password login, its page and logout remain available to LAN clients.
-  `GET /api/remote-control/status` is available to authenticated clients and
-  returns `manageable: false` for non-local peers. SideCar registration APIs remain
-  available to authenticated clients; content and WebSockets require loopback,
-  except under the host's SideCar opt-in below.
-  Live preview capabilities retain their scoped admission. `/api/meta` reports
-   `localRequest` using that same transport authority; the UI restricts password changes
-   to that authority. `/api/meta` also reports
-  `sidecarsAllowed` (local, or admitted by the opt-in); the UI shows SideCar opening
-  and the picker only when it or `localRequest` is true.
-- SideCar opt-in over direct HTTPS: the host setting `server.sidecarsOverDirectHttps`
-  (`config.yaml`, off unless `true`; **Settings → SideCars → Open SideCars over HTTPS**,
-  shown to local clients only) lifts the host-only gate for `/sidecars/` content and
-  SideCar WebSocket upgrades, and nothing else, for a direct-listener request from a
-  verified direct HTTPS origin (`server/sidecar-direct-https.ts`). The origin rule is
-  `remote-control/direct-https.ts`: the `https:` advertised local/remote URLs, reachable
-  addresses and `CODENOMAD_ALLOWED_ORIGINS` entries, never loopback or unspecified
-  hosts; mutations need their own `Origin`; GET/HEAD/OPTIONS use `Origin`, else the
-  `Referer` origin, else `https://` plus `Host`; ingress sockets never qualify. Plain-HTTP
-  LAN, loopback-alias and foreign or opaque origins stay refused. Authentication, the
-  direct source policy, SideCar cookie stripping and WebSocket Origin/Referer checks
-  still apply. Admission reads the setting from `config.yaml` as it is now
-  (`SettingsService.serverFlag`, `settings/server-flag-reader.ts`: re-parsed when its stat
-  signature changes; missing, unreadable or invalid reads as off), never the display cache,
-  so a host edit applies to the next request. The config routes refuse a change to this key
-  from non-local requests with 403 (`settings/host-only-settings.ts`), including deleting
-  the server owner, judged against the authoritative document each write starts from.
-- `gate.ts` runs before CORS, authentication and routing. It requires the exact
-  tunnel `Host` and the public `Origin` on browser mutations, and strips forwarding
-  headers. It accepts origin-form targets only (no absolute-form, leading `//`
-  or fragment, which the router would reinterpret) and judges the path the
-  router routes (`server/routed-path.ts`). It denies host-only paths: login and token
-  bootstrap, Remote Control management, remote windows/proxy, SideCar content,
-  previews and the automation bridge. A live `/previews/<token>/…` capability
-  is admitted without a device cookie or public `Origin` (its sandboxed document
-  sends neither) while the host's **Web previews** switch is on, the default:
-  `devices.ts` stores only the opt-out, `PUT /api/remote-control/previews` is
-  host-only, and turning it off also closes live preview WebSockets. Remote
-  `/api/meta` reports `previewsUnavailable` while it is off, so the UI hides
-  its preview entry. Static UI bundle files stay public, as on local listeners,
-  because browsers fetch the PWA manifest without cookies. Packaged and
-  downloadable bundles include smaller `.br` and `.gz` variants beside
-  originals of at least 1 KiB (excluding `.map` source maps). Downloadable bundles keep HTML at its
-  original paths for compatible servers. Custom bundles can supply static
-  variants. The server negotiates on the original URL with `Accept-Encoding`
-  and preserves its media type; equal weights prefer Brotli to gzip.
-  HTML entry points and their compressed variants require a paired device.
-  Refusals close the connection,
-  because an unread body would otherwise break the client's next keep-alive
-  request.
-- Server-to-server `POST /api/remote-control/pair` accepts a valid one-use
-  code with no Origin, Referer or browser fetch metadata. Browser pairing
-  supplies the exact tunnel Origin. Other tunnel mutations require that Origin.
-- `GET` and `HEAD` navigations to `/remote-pair` and `/` accept external links
-  on the tunnel and verified direct HTTPS hosts. Direct entry reads without an
-  explicit `Origin` use the target host; API admission retains its source checks.
-- A remote `/api/auth/status` without a valid device reports
-  `pairingRequired`. The recovery dialog then explains how to pair again
-  instead of offering password login, keeping the page and its drafts.
-  Pairing from another tab restores it on the next check.
-- `devices.ts` issues one five-minute, single-use pairing code at a time, bound
-  to one channel: the tunnel, or one verified direct HTTPS origin. A code
-  redeems only on its channel, and the device it creates authenticates only
-  there. Stop and tunnel failure cancel only a tunnel code. The link carries
-  it in the fragment, never in the query or a log. It stores SHA-256 hashes of
-  device credentials and expires devices after 30 days without use.
-  `__Host-codenomad_device` is `Secure; HttpOnly; SameSite=Lax`. Revocation,
-  and replacement of the least recently seen device at the 32-device limit,
-  also destroy that device's open connections. The registry file is written
-  only once Remote Control is used.
-- Remote devices authenticate even with `--dangerously-skip-auth`, and the
-  local session cookie is never accepted on the ingress.
-- With `multiBackend` enabled, paste a pairing link into the server address field
-  in Browse or Settings → Servers. The host relay pairs as a device, keeps TLS
-  verification on and retains the device credential in its private store. The
-  profile saves the origin; the one-use code is cleared before network dispatch.
-- With `multiBackend` off, paste the link into the separate-window server dialog
-  (`lib/remote-pairing-link.ts`). It saves the origin and opens the link once in
-  the remote window. TLS verification stays on; a Tauri TLS-proxy window uses an
-  incognito store. Re-pairing against the same origin reuses that window's
-  device-cookie storage. See `tests/browser/remote-server-pairing.test.ts`.
-- `--connect-server` opens a saved server or URL at launch through the separate
-  desktop-window flow regardless of `multiBackend` ([architecture.md](architecture.md#native-profiles-windows-and-client-state)).
-  It refuses URLs with user info or a fragment, so a pairing code or password
-  never travels on a command line; use the pairing field instead.
+The HTTPS gate routes `/previews/` to [capability admission](#isolated-remote-preview-capabilities) before checking `Referer`. Outside preview content, upgrades are limited to `GET /api/speech/conversation/live`, its saved-server relay `GET /api/backends/:id/api/speech/conversation/live`, and opted-in SideCar WebSockets on direct HTTPS.
+
+On ordinary routes, browser mutations require the exact channel `Origin`. A supplied `Origin` must match, including on `GET`/`HEAD` entry navigations to `/` and `/remote-pair`. Outside those entry navigations, a supplied `Referer` must also parse to the channel's exact origin, even when `Origin` already matches. The device principal and its cancellation signal guard dispatch and the response stream.
+
+On the tunnel and on the direct listener's own origins, the first admitted device pins the connection. The gate refuses a request from a different device on that connection, and principal cancellation closes it. Origins added as proxy aliases instead authenticate each request independently so a pooled TLS connection can serve different devices. Cancelling one device's principal ends its requests and response streams while other devices can keep using the connection (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/tls.rs`, `packages/server-rs/src/remote_control/ingress.rs`).
+
+The HTTPS gate keeps `/login`, `/auth/token`, `POST /api/auth/login` and `POST /api/auth/token` on the local listener, even for paired callers on either remote channel. Local password administration, the private automation bridge and global OpenCode log snapshots also stay local. `/api/meta` reports `localRequest: true` on local HTTP and `false` on both HTTPS channels, including when a reverse proxy connects over loopback. Rune disables the listening switch for remote requests and shows password change controls only for local requests (`packages/server-rs/src/meta.rs`, `packages/rune-app/src/settings/remote/direct.rs`).
+
+For ordinary remote responses, a supplied matching channel `Origin` qualifies for credentialed CORS. The gate echoes it in `Access-Control-Allow-Origin` and adds `Access-Control-Allow-Credentials: true` (`packages/server-rs/src/auth/remote.rs`).
+
+Before dispatching a paired-device request to the application, the remote gate strips `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `X-CodeNomad-Remote-Control` and `X-CodeNomad-Backend-Authority`. It preserves the last header only for reviewed paired-browser routes. On configured proxy aliases, it also strips all `X-Forwarded-*` headers and preserves backend authority only on admitted `/api/backends/` routes and saved-server Connect (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/mod.rs`).
+
+The unpaired bundle path serves only assets classified public by `packages/server-rs/src/host/ui.rs`. On Rune, the pairing page is public and the app HTML and runtime assets require a paired device. Unpaired root HTML navigation redirects to `/remote-pair`; `/api/auth/status` reports `pairingRequired`.
+
+Static assets negotiate `Accept-Encoding`, preferring Brotli to gzip at equal weights. For an identity response, the server decodes packed Rune `app_bg.wasm.br` when the unpacked asset is unavailable (`packages/server-rs/src/host/ui.rs`).
+
+When a loaded Rune browser view confirms pairing is required, it shows the pairing overlay over the existing view. It rechecks on tab focus or visibility, on authenticated traffic, or when the user requests a check. After re-pairing, it reconnects the affected tab when ready (`packages/rune-app/src/platform/pairing_state.rs`, `packages/rune-app/src/platform/pairing.rs`).
+
+`packages/server-rs/src/auth/devices.rs` keeps one outstanding five-minute, single-use standard pairing code across the tunnel and all direct HTTPS origins. Issuing a new standard link replaces the prior standard code, even across channels. The link carries the code in its fragment; the code and resulting device credential are scoped to the requested channel. The private registry stores SHA-256 credential hashes. Browsers receive a `Secure; HttpOnly; SameSite=Lax` `__Host-codenomad_device` cookie. Idle devices expire after 30 days. The registry sweeps every 250 ms and cancels expired device principals, closing their pinned connections and streams. Revocation and least-recent eviction at the 32-device limit also cancel the affected principal. Stopping the tunnel or losing an active tunnel cancels its pending standard code and device principals, revokes its preview capabilities and closes its ingress. Direct HTTPS devices retain their authority (`packages/server-rs/src/remote_control/mod.rs`).
+
+Named invitations persist in `remote-control-devices.json` across restarts. The link carries a 192-bit secret in its URL fragment; redemption submits it as `code` in the pairing POST body. The registry stores a SHA-256 hash of the code and compares it in constant time. On either tunnel pairing endpoint, one locked registry write consumes the invitation and registers the device. At the 32-device limit redemption is refused without consuming the invitation. The device API and Rune's paired-device list show the invitation name (`packages/server-rs/src/auth/devices.rs`, `packages/server-rs/src/auth/devices/invitations.rs`, `packages/rune-app/src/settings/remote.rs`).
+
+The on-disk registry owns device membership. Before selecting the least recently seen device to evict, standard pairing merges newer in-memory activity for matching stored credentials (`packages/server-rs/src/auth/devices.rs`).
+
+The pairing page reads the one-use code and removes the fragment from browser history before submitting it. It submits the code only over HTTPS (`packages/server-rs/src/auth/pages/remote-pair.html`, `scripts/rune/web-pair.mjs`). `POST /api/remote-control/pair` requires the exact channel `Origin` on direct HTTPS. On the tunnel, the same route also accepts a native exchange with `Origin`, `Referer` and `Sec-Fetch-Site` all absent (`packages/server-rs/src/auth/remote.rs`).
+
+Server-to-server pairing uses `POST /api/remote-control/server-pair` with `X-CodeNomad-Server-Pairing: 1` and a strict JSON exchange on the ingress or an admitted direct HTTPS origin. Before redeeming the code, `packages/server-rs/src/auth/remote.rs` rejects `Cookie`, `Cookie2`, `Authorization`, `Proxy-Authorization`, `Origin`, `Referer`, and all `Sec-*` and `Access-Control-Request-*` headers, including empty values. Success delivers `{ device, credential }` as `Cache-Control: no-store` JSON without a `Set-Cookie` header (`packages/server-rs/src/auth/devices.rs`).
+
+Routes requiring a paired device derive authority exclusively from a valid device credential for their channel. Missing, expired, revoked or wrong-channel credentials fail device admission; local password cookies and skipped-auth settings apply to the local listener (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/devices.rs`).
+
+The closed method/path catalog applies to stored server devices even when they omit `X-CodeNomad-Server-Request`. With a valid paired credential, ordinary mutations without an `Origin` require `X-CodeNomad-Server-Request: 1` and the absence of browser metadata. On the [upstream voice hop](#live-voice-upgrades), the destination's HTTPS gateway requires that header, a paired server device and the exact channel `Origin`. Direct HTTPS rejects explicit server requests with browser metadata, allowing the voice handshake headers and its `Origin`. On the tunnel, an explicit request with the exact channel `Origin` can still pass the source and catalog checks with browser metadata (`packages/server-rs/src/auth/remote.rs`).
+
+The direct HTTPS memory exception covers `POST /api/memory` and `GET`, `HEAD` or `PUT /api/memory/settings`. It requires the server request class and a live credential registered as a server device for that HTTPS origin. On tunnel ingress these routes are available only to paired browsers with the host's explicit opt-in (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/memory/routes.rs`).
+
+The host can create pairing links and revoke devices through `/api/remote-control/`. Authenticated remote callers can read status with management disabled. Browser and server pairing on both channels share one failure bucket with incorrect device approval codes. A valid standard pairing code remains redeemable after the bucket is exhausted. Within the 4 KiB body limit, a well-formed exchange with an invalid or expired code returns HTTP 401, while a malformed `server-pair` body, including a code with invalid format, returns HTTP 400. Once rate-limited, both failures return HTTP 429 (`packages/server-rs/src/auth/devices.rs`).
+
+Pairing exchanges log one INFO record for a 401 or an invalid code format below the failure limit. It includes a fixed reason and the channel (`tunnel` or the verified direct HTTPS origin). Request tracing separately records static route patterns, method, status and timing.
+
+The registry removes the revoked credential in memory before persisting the change. If the write fails, the revoke request returns HTTP 503 and the device list retains the row with `revocationPending: true`. The failure locks authorization for all paired devices, cancels their active principals and revokes their preview capabilities. While locked, a well-formed pairing exchange returns HTTP 503. A host retry or a later successful registry mutation can persist the pending removal. Authorization unlocks once all pending revocations have been persisted (`packages/server-rs/src/auth/devices.rs`).
 
 ## Saved-profile relay
 
+Rune Settings → Servers and the launcher use the host's `/api/remote-servers/` and `/api/backends/` routes (`packages/server-rs/src/previews/backend.rs` and `packages/server-rs/src/previews/backend/endpoints.rs`). The local guard requires a live principal. It accepts an `Origin` equal to `http://<Host>`. With Origin absent, a same-origin `Referer` is accepted only on `GET`/`HEAD` with `Sec-Fetch-Site: same-origin`. Local requests with neither header require a single 43-character base64url-shaped `X-CodeNomad-Backend-Authority` header on `/api/backends/`; the handler checks it against the current destination generation. Local `bootstrap` requests use the ordinary Origin or applicable Referer path.
+
+`ui.settings.multiBackend` is enabled by default. It gates the reviewed relay operations for paired browsers on Remote Control or direct HTTPS, and also gates local Browse and Connect. Existing relay proofs are unusable while it is disabled. Writes to `ui.remoteServers` require a live principal; on either HTTPS channel they also require a paired browser and enabled `multiBackend`. The guard covers whole-owner writes that remove the list (`packages/server-rs/src/settings/mod.rs`).
+
+Only the host can change `ui.settings.multiBackend`. The config owner routes check the field under the write lock; the saved-profile relay refuses remote patches that name it or replace its parent. Without explicit `true`, paired browsers cannot access the dedicated memory routes, see `server.memoryEnabled` in server config, or read or change the `codenomad.memory` instruction entry. The config and instruction routes also enforce these browser rules through the saved-profile relay. The relay refuses the dedicated `/api/memory` and `/api/memory/settings` routes before dispatch. See [Agent memory](AGENT_MEMORY.md).
+
+On both HTTPS channels, `/api/meta` sets `serversUsable`, `serversManageable` and `secretEntryAllowed` to true only for a paired browser with `multiBackend` enabled. Rune reads these flags for its server controls (`packages/server-rs/src/meta.rs`, `packages/rune-app/src/settings/host_support.rs`).
+
+Rune applies changed fields to the authoritative saved profile and verifies the original destination before a retarget or pairing. It sends `X-CodeNomad-Server-Profiles-Revision` only if the authoritative read returned it. The server checks the revision only when supplied and returns HTTP 409 on a mismatch. Removal commits the profile change before calling Forget, so a refused write preserves the saved profile and connection (`packages/rune-app/src/settings/servers.rs`, `crates/codenomad-client/src/settings/servers.rs`, `packages/server-rs/src/settings/mod.rs`).
+
+Connect ordinarily takes the destination from the saved profile. When the caller supplies `expected`, the host compares its normalized `baseUrl`, `skipTlsVerify`, optional `tlsPin` and optional `ssh.host` to the saved destination. A mismatch returns HTTP 404 `unknown_server` before sending credentials (`packages/server-rs/src/previews/backend/endpoints.rs`).
+
+Rune clears the one-use link from the launcher field before dispatch and stages the candidate origin and TLS policy for Connect. The relay checks the candidate without sending the saved credential, redeems the link, then saves the profile and new credential after verifying the exchange (`packages/rune-app/src/launcher/server_add.rs`, `packages/server-rs/src/previews/backend/endpoints.rs`). Connect maps unsuccessful HTTP responses from the destination's server-pair route to HTTP 409: 401 yields `pairing_expired`, 404/405/503 yield `pairing_unavailable`, and 429 yields `pairing_rate_limited`. It preserves `approval_full` and `invitation_full` from upstream 409 responses; other failures use `invalid_server`.
+
+`POST /api/remote-servers/probe` accepts only a bare HTTP(S) origin with an optional trailing `/`. Userinfo, other paths, queries and fragments fail before DNS or dialing, with HTTP 400 and a fixed `invalid` error that omits the supplied URL (`packages/server-rs/src/previews/backend/credentials.rs`, `packages/server-rs/src/previews/backend/endpoints.rs`).
+
+Pairing uses standard TLS trust or a [pairing-link certificate pin](#direct-https-devices). For direct relay connections the client pins the checked DNS answers under the original destination hostname and retains that hostname for SNI. On unpinned profiles, `skipTlsVerify` bypasses certificate-chain and hostname verification while leaving SNI unchanged. A certificate pin requires HTTPS and `skipTlsVerify: false`. The client bypasses environment proxies and refuses redirects (`packages/server-rs/src/previews/proxy.rs`). Stored credentials match the exact origin, optional SSH host, TLS verification mode and optional pin. Credentials live in `remote-server-credentials.json` beside the host configuration (`packages/server-rs/src/previews/backend/credentials.rs`), written atomically with Unix mode `0600` (`packages/server-rs/src/auth/tls.rs`).
+
+Pre-admission uses dedicated, source-checked handlers (`packages/server-rs/src/previews/backend/endpoints.rs`). `GET /api/backends/:id/api/meta` accepts `X-CodeNomad-Backend-Authority: bootstrap`; `POST /api/backends/:id/api/auth/login` accepts `bootstrap` or an absent proof. A supplied proof other than `bootstrap` must match the current generation. Local `POST /api/remote-servers/:id/connect` uses no authority header: the local listener returns HTTP 403 before dispatch if the header is supplied outside `/api/backends/` (`packages/server-rs/src/auth/mod.rs`). On either HTTPS channel, Connect accepts `bootstrap` or an absent proof from a paired browser with `multiBackend` enabled and the exact channel `Origin` (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/previews/backend.rs`).
+
+Metadata returns the proof after verifying the destination. Connect and relay login return the proof header when the request supplied `expected` and destination metadata was verified and a generation published; other successful branches return only `{ "ok": true }` as the result.
+
+For a current, non-legacy password profile, metadata can restore the session after a credential refusal. For a known direct destination it attests the installation identity before sending the saved password, then retries metadata after login. Connect can restore the saved password session after a negative auth-status result when called without fresh credentials or a pairing link (`packages/server-rs/src/previews/backend/endpoints.rs`).
+
+The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource and the live voice WebSocket. `packages/server-rs/src/previews/backend/relay.rs` restricts destination method/path pairs to the closed catalog in `packages/server-rs/src/auth/remote.rs` plus the device approval snapshot and decision when the relay has a paired server credential. Nested `/api/backends/` relays, `/api/remote-servers/` management, destination pairing and password administration are outside the business relay.
+
+For ordinary HTTP the relay forwards only allowlisted caller headers. Caller cookies, authorization, Origin, forwarding headers and relay proofs stay local. The relay attaches the destination's private cookie when present, sends the exact saved destination Origin for password-backed writes and uses the server-device header for device requests. It dispatches the request once and returns the upstream status, including credential refusals. Response headers are allowlisted; the relay sets `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`.
+
+Address, SSH or TLS changes immediately invalidate the old relay generation. An SSH-only edit preserves the certificate pin for the same HTTPS origin while invalidating the old generation and credential; the new forward must establish its own authority (`packages/rune-app/src/settings/servers.rs`). Reconciliation cancels the old generation and removes stale credentials from disk on a best-effort basis; a credential still on disk is usable only for its matching destination and TLS policy (`packages/server-rs/src/previews/backend.rs`, `packages/server-rs/src/previews/backend/credentials.rs`). Forget reports success only after erasing the stored credential. Identity replacement and backend shutdown retire the corresponding authority. Forget and backend shutdown each wait up to five seconds for the owned SSH forwards to close. Read mutation receipts on their original backend and Location; see [Missions creation recovery](MISSIONS.md#mission-profile-selection-and-creation-recovery).
+
+A name-only rename preserves the proof. A successful reconnect reuses the live generation only when the destination, installation ID and credential digest all match. Renewing a cookie for the same saved username and password leaves the digest unchanged. A new credential with a different digest can replace the generation for the same installation, invalidating the old proof and cancelling its transfers (`packages/server-rs/src/previews/backend/credentials.rs`, `packages/server-rs/src/previews/backend/endpoints.rs`).
+
+A saved `ssh.host` selects an OpenSSH forward (`packages/server-rs/src/previews/ssh.rs`). The backend's HTTP client reaches the forward over a Unix socket or Windows named pipe. The listener accepts only the backend's own process ID, checked through OS peer credentials, and relays the connection over OpenSSH's standard I/O (`packages/server-rs/src/previews/ssh/pipe.rs`). The forward retains the destination HTTP Host and TLS identity and uses strict known-host checks and batch authentication.
+
+A replacement forward normally attests the same remote installation through an identity challenge or public metadata before sending credentials (`packages/server-rs/src/previews/backend/upstream.rs`). A key mismatch against the previous forward returns `ssh_host_key` before attestation and leaves the generation intact. The metadata check for a protected legacy peer uses only the existing session cookie bound to the expected installation, with the replacement's host key matching the recorded SSH host key. `verify_forward` retires the generation if the attestation step fails for a reason other than credential refusal. If attestation succeeds but the subsequent metadata has a missing, invalid or mismatched `serverId`, it retires the generation and attempts to erase the saved credential whose digest matches it. Connect and browse can report `ssh_unavailable`, `ssh_host_key` and `ssh_auth`; `GET /api/remote-servers/ssh-hosts` suggests concrete aliases from the backend user's SSH configuration.
+
 ### Remote UI operation lifetime
 
-Every admitted operation uses one request principal captured by the common `onRequest` hook before body parsing. Its signal follows queued work and IO; dispatch and publication check that same signal. Revocation closes the client response and upstream work. A completed explicit profile mutation retains its durable result.
-An originless native caller keeps local UI authority on a loopback target Host. A declared public HTTP Host through a loopback proxy keeps its remote class, including when Origin/Referer are absent; secret entry then remains refused.
-
-| Surface | Capture and revocation | Shared work | Publication and logs |
-|---|---|---|---|
-| `/api/backends/*`, bootstrap and ordinary reads/mutations | Common pre-body capture; signal through HTTP, queued authentication and raw uploads | Borrower-aware authentication observation, including calls without a proof | Check before dispatch and publication; proof carriers stripped upstream |
-| Backend SSE / streaming uploads | Same capture; invalidation aborts upstream and client streams | Each request owns its IO; shared authentication keeps independent borrowers | Stream signal remains live through the body |
-| Backend WebSocket upgrades | Closed with 404 before upstream IO | None | No relay authority or content publication |
-| `/api/remote-servers/:id/browse` | Common capture; signal enters the per-profile queue and each status/filesystem/state read | Borrower-aware observation; one cancellation releases only its own share | Check at queue entry, between IO and before returning the listing |
-| `/api/remote-servers/:id/connect`, including password/pairing | Common capture; queue and private connection/pairing client inherit its signal | Each connect owns its private candidate; destination-generation checks fence credential persistence | Check before dispatch and credential/result publication |
-| SSH forward readiness and renewal identity check | Each principal owns its interruptible wait; profile generation and forward identity fence readiness | The backend owns one bounded forward/identity check per profile generation, across principals | Cancelled waiters cannot resume business dispatch; retargeting, Forget and final-owner shutdown close shared infrastructure |
-| Probe, SSH-host/profile inventory, Forget and profile-state mutations | Common capture; probe IO inherits the signal; synchronous administration checks before mutation | None; explicit administration retains its profile-wide effects | Common pre-publication check |
-| Host `/api/memory` and `/api/memory/settings` | Common pre-body channel guard and principal capture; signal follows project identity, repository-lock waits, reads and locked decisions | The repository lock serializes transactions; each waiter retains its own signal | Recheck after awaits and immediately before the journal temporary file's atomic rename; published journals complete durably; acknowledgement uses the original principal |
-| Relayed memory and Tidy up preflight | Same relay capture, current destination proof and request signal | Existing backend client and borrower-aware authentication | Memory replies retain the relay header filter and publication fence; Tidy up retains its selected backend/project context |
-| Browser-device `POST /api/auth/logout` | Paired browser principal and channel mutation-Origin checks; explicit server-device protocol keeps its closed catalog | Ends the current browser login | Clears the Secure device cookie before returning |
-| Request logging, including rejected/malformed targets | Independent of admission | None | Static route template, method, status and duration only; raw paths, params, queries and bodies stay private |
-
-Registered wildcard families retain their static template, including `/api/backends/:id/*`. Only global `*` / `/*` fallbacks use `<catchall>`; unmatched routes use `<unmatched>`.
-
-Settings → Servers uses the host client for `POST /api/remote-servers/:id/connect` and `forget`, with caller cancellation and stable typed errors. Pairing keeps verified TLS, clears its field before waiting and saves only the origin. Its private device identity persists beside the host configuration across launches. Same-origin/TLS renames keep that identity. Address changes and removal check known tabs and use a known tab or recent project in the confirmation. Removal captures the profile policy, awaits Forget and then awaits profile persistence; a refused persistence leaves an actionable save error and the registered row. Mounting, adding and editing profiles are independent of backend attachment and project creation. View cancellation fences continuations while already dispatched durable mutations retain their result.
-
-An optional saved `ssh.host` routes the profile through a backend-owned OpenSSH local forward to its remote-visible `baseUrl`. The destination is part of credential scope and profile generation. Relay proofs bind that declared origin, SSH host and TLS policy. Each new forward with an admitted identity gates all waiting operations on one shared, bounded metadata check through that exact forward, using the saved TLS policy and declared server hostname. A matching `serverId` preserves the proof; a changed, missing or unreadable identity revokes it, removes credentials and closes the forward before business dispatch. Host retargeting also revokes the generation. SSH uses strict known-host verification and batch key authentication; the remote CodeNomad instance is already running. `GET /api/remote-servers/ssh-hosts` shares the authenticated UI relay guard and suggests concrete aliases from the backend account's `~/.ssh/config` and Includes. Stable failures are `ssh_unavailable`, `ssh_host_key` and `ssh_auth`. Tests in `codenomad-servers/ssh.test.ts` and `ssh-manager.test.ts` cover parsing, process readiness, authentication failure, credential scope, relay proof lifetime, concurrent renewal gates and shared tunnel ownership.
-
-The host connects to saved CodeNomad profiles through `codenomad-servers/`. Local relay callers retain exact loopback Origin provenance, or a loopback self Referer with `Sec-Fetch-Site: same-origin` for GET/HEAD. With the authoritative `config.ui.settings.multiBackend` setting enabled (the default), `createBackendUiAccess()` also admits authenticated UI clients for the reviewed `isBackendUiRoute()` method/path catalog: saved-profile browse/connect/forget, probe, SSH-host suggestions and backend business relays. All host profiles share this authority. SideCars share the local UI's application privileges and remain trusted extensions.
-
-| UI channel | Saved-server admission |
-|---|---|
-| Remote Control | Paired device on the physical ingress, exact tunnel Host, exact public Origin for mutations; supplied read Origin/Referer must also match. |
-| Direct HTTPS | Authenticated session or origin-bound device and `verifiedDirectHttpsOrigin()`, retaining the direct listener's source/CORS policy. |
-| Direct LAN HTTP | Authenticated session and an explicitly admitted non-loopback HTTP Origin; sensitive reads may instead supply its Referer. |
-| Installed PWA | Its current URL's channel rules. |
-
-`/api/meta` announces `serversUsable`, `serversManageable` and `secretEntryAllowed`. The UI uses these host capabilities alongside the strict feature flag. Password or pairing-link submission to connect and relay login is backend-refused with `403` / `secret_entry_forbidden` on LAN HTTP; Remote Control, verified HTTPS and local loopback permit it. Foreign, opaque, undeclared or absent LAN provenance is refused before destination access. Forwarding headers confer no authority. Explicit server-device traffic retains its closed protocol catalog; it never receives these browser exceptions. Remote-side administration, nested relays and remote-preview capability management keep their existing route boundaries. Administrator-disabled Remote Control supplies no ingress principal; the listening lock governs which direct peers can connect.
-
-Shared state writes that replace `ui.remoteServers`, delete that key or replace/delete its owner apply the same admission before persistence. Local preference writes retain their direct source policy. Non-loopback HTTP/HTTPS provenance through a loopback proxy retains its remote UI class and the strict feature flag. Probe URLs reject userinfo and pairing fragments before IO; malformed URL diagnostics omit the submitted value.
-
-The saved profile alone selects the destination and TLS verification policy. The explicit transport pins validated DNS answers to the connection, keeps the saved hostname for TLS verification and SNI, and never follows redirects. Password login and password-backed writes send the exact saved destination as `Origin` for its direct-listener CSRF check. Reads, server pairing and device traffic stay originless. Caller Origin, cookies, authorization and forwarding headers stay local; private session/device cookies stay in the backend's mode-0600 store beside its configuration. Response cookies and authentication headers remain private. Response documents receive sandbox CSP and `nosniff`; the relay publishes a small response-header allowlist. Log records retain fixed relay route names and completion metadata, excluding request payloads and target queries.
-
-`relay-principal.ts` captures each remote UI relay's authenticated principal before body parsing. Its signal spans queued work, upstream dispatch and response publication. Session logout, idle/absolute expiry and successful password replacement synchronously invalidate the captured session through `SessionManager.onInvalidated()`; watched sessions retain their ordinary activity deadlines. Device revocation and tunnel Stop close their tracked sockets; a 250 ms read-only device validity check also covers idle expiry and origin removal. Invalidation aborts the upstream and client response, while other principals retain their transfers and the host's saved connection. Local-loopback UI relays retain their local authority.
-
-Principal-bound relays use the shared client's borrower-aware status observation even for calls without a relay proof. Each authenticated waiter owns its cancellation; a departing waiter releases only its share of a pending private login. Local legacy callers retain their recovery contract.
-Browse without a saved credential turns a confirmed unauthenticated destination status into `409 needs_credentials` before any folder request, so the caller can sign in inline.
-
-HTTP, HTTPS and the private bridge share the backend's connection authority and private credential cache. Admission captures the profile id, exact origin, TLS policy and revocable generation before entering a queue; dispatch and publication recheck that owner. Retargeting or changing TLS invalidates pending and queued operations and the stored identity. Stored identities include their TLS policy; entries without that field bind to verified TLS. Forget through any listener closes all of that profile's streams and removes its identity for every listener. The backend owns shutdown; a standalone listener releases its shared lease without closing another listener's owner.
-
-Multi-backend registry candidates opt into a destination-generation proof. Their fresh, bounded metadata read observes remote `serverId`, rechecks the captured authority and returns the locally generated `X-CodeNomad-Backend-Authority` header. The candidate admits that proof once after compatibility validation. Its HTTP requests carry the header; resource and EventSource URLs carry `__codenomad_authority`. Both carriers stay local and are stripped upstream. Invalid or revoked proofs fail before client/fetch/DNS, with no recapture. Bootstrap is restricted to GET metadata, GET auth status and POST login for pre-admission authentication. Ordinary opted-in operations with no proof fail before dispatch. Existing clients without this opt-in keep their request contract.
-
-Removal/recreation, address/TLS changes, Forget, explicit authentication-principal replacement, observed remote identity change and last-owner shutdown revoke the proof. Rename and same-principal cookie renewal retain it. Cleanup retries, including cancel/release/close without an attachment signal, retain their original proof and can remain pending after revocation. A mutation already dispatched may finish remotely; revocation provides no rollback or replay. These fences complement the existing provenance, authentication, route and TLS admission.
-
-Proof-bearing and bootstrap transfers select status observation per call. On a business 401, the captured client observes `/api/auth/status` with its live private cookies before deciding whether to revoke its authority. Authenticated status preserves the original 401 and its body, credentials, proof and streams. False status permits one private password restoration and a fresh status, except when pairing is required; device/session identities retain their authentication kind. The business request is sent once, including after successful restoration. A confirmed rejection revokes only the still-current captured client. Network, TLS, timeout and invalid status responses remain unavailable and preserve the saved identity.
-
-Direct opted-in status reads join the same client/principal flight across caller signals. Its eight-second monotonic deadline is checked at dispatch, cookie effects and verdict publication, covering headers, body validation and cancellation, with at most two status GETs and one password login, including any preliminary or already-running login. Status JSON requires UTF-8, a matching schema and at most 4096 decoded bytes checked during streaming. Cancelling one follower releases only its wait; the last follower cancels its privately owned exchange, while a legacy-owned login retains its own cancellation. Completion releases the active observation by identity; later calls observe afresh, while already-admitted business calls retain their original deadline and quotas. Shared login IO and cookie effects belong to its live borrowing flights and any legacy owner, within the login's original ten-second limit. Legacy promotion carries the right to publish confirmed login rejection once; departed or expired borrowers lose their rights. Legacy calls keep their existing recovery contract on the same cached client.
-
-`POST /api/remote-control/server-pair` is a dedicated cookie-free protocol on the ingress or a verified direct HTTPS target with `X-CodeNomad-Server-Pairing: 1`, a strict JSON body and no Origin, Referer, authorization or browser metadata. It atomically consumes the five-minute pairing code for the targeted channel and returns one revocable device credential to the local backend. Invalid attempts have a backend-wide failure bucket; a valid high-entropy code remains usable. Servers without this route yield a stable `pairing_unavailable` result. Password connections use the direct listener's existing login policy and private session cookies.
-
-An authenticated device request carrying `X-CodeNomad-Server-Request: 1` can mutate through the ingress or direct listener while carrying no browser context: Origin, Referer, Fetch Metadata, client hints and preflight headers, including empty ones, exclude this admission. Browser requests continue to require the public Origin. Device scope applies on both listeners, with host-only paths and nested backend relays denied. Invalid explicit device credentials never fall back to password sessions or skipped authentication. Revocation, eviction and shutdown close admitted device sockets on both listeners. Stop and tunnel failure close only ingress sockets. Profile removal or retargeting similarly aborts local uploads/SSE and deletes its private identity; pending connection results check their captured owner before saving.
-
-`gate.ts` maintains the closed `SERVER_DEVICE_ROUTES` catalog of method/path pairs for the relay's existing backend API contracts. Additions require review of the caller and remote route together; unknown paths and unlisted methods return 404. Direct requests using the explicit device protocol stay within this catalog even when they carry browser headers, and never reach browser pairing. Server pairing checks the physical ingress or the exact verified direct HTTPS Host before handling the exchange. Browser pairing (`/remote-pair`, `/api/remote-control/pair`) requires ingress membership or a [verified direct HTTPS origin](#direct-https-devices).
-
-| Reviewed device-route family | Admission surface |
-|---|---|
-| Identity and connection | GET auth status, metadata, events and read-only Remote Control status; POST connection pong. |
-| Backend data and preferences | Explicit filesystem, config-file, storage owner/instance, usage, runtime, speech, SideCar/previews and panel-extension method/path pairs in `SERVER_DEVICE_ROUTES`; existing host-only exclusions still apply. |
-| Project operations | Workspace inventory/lifecycle, repository-source discovery, directory-owned background Shell inventory (GET), worktrees, files/Git, plugin/integration settings, accounts/usage, session media/history/pruning preview and mutation, pending requests, Missions and conversation permission-mode reads/writes. |
-| Agent memory | UI clients use exact POST `/api/memory` and GET/PUT `/api/memory/settings`; remote browser admission requires the strict host flag and channel provenance. Relayed memory requires its current proof. The explicit server-device catalog retains its authenticated direct transport and ingress boundary. Project-directory ownership and strict schemas apply at the destination. |
-| Native workspace API | `/workspaces/:id/instance/api/…` under the existing `isAllowedInstanceApiRoute()` allowlist and workspace/location ownership checks in `http-server.ts`. |
-
-Read the creation receipt on its original backend and project Location. See [Missions](MISSIONS.md#backend-routing) for request ownership and reconciliation.
-
-Browser traffic on the ingress retains its existing public-Origin and device admission. Browser-pairing authority comes from physical ingress membership or a verified direct HTTPS origin.
-
-### Host and device-local boundaries
-
-Authenticated browser admission retains these method/path boundaries:
-
-| Surface | Authority |
-|---|---|
-| `/login`, `/auth/token`; POST `/api/auth/{login,token,logout,password}` | Local bootstrap/password administration; direct password clients retain login/logout |
-| POST `/api/remote-control/{start,pairings}`; DELETE `/api/remote-control`; GET `/api/remote-control/devices`; DELETE `/api/remote-control/devices/:id`; PUT `/api/remote-control/previews` | Host administration under the Remote Control/listening policy |
-| Config document/owner patches changing `server.sidecarsOverDirectHttps` | Host-owned setting; authoritative before/after comparison |
-| GET `/api/opencode/logs`, including backend relays | Host-only global diagnostics: the absolute path and raw global log may contain credentials and data from other projects |
-| `/sidecars/:id` and descendants, HTTP/WS | Device-local content, with the explicit host-controlled direct HTTPS opt-in |
-| `/api/backends/:id/preview-capabilities` and `/:capability`; preview HTTP/WS content | Scoped preview authority; live ingress content additionally follows the Web previews switch. Under `multiBackend`, remote clients may POST the collection and DELETE their own capability through the authenticated UI guard; collection DELETE stays local |
-| Remote-client `/previews/<capability>/…` HTTP/WS content | Cookie-free; bound to the issuing principal's liveness, channel and exact Host; paired devices also follow the Web previews switch |
-| POST `/api/opencode-plugin/automation` | Private loopback native bridge and token |
-| POST `/api/remote-proxy/sessions`; DELETE `/api/remote-proxy/sessions/:id` | Local native window transport |
-| Nested relays and destination host administration | Closed relay boundary |
+- Relay dispatch carries the captured request principal and exact destination generation through upstream I/O and response streaming. Closing or revoking that authority ends its transfers. A mutation already dispatched may complete remotely; reconcile before retrying.
+- Browse, Connect and Forget use the same local/paired-browser guard. Browse returns HTTP 409 `needs_credentials` before requesting a folder listing if the destination reports that it is unauthenticated. A successful Browse can open and retain an SSH forward before any relay generation is published. The forward registry keys it by saved profile ID and reuses it for the same destination, independently of the waiting request. Check the profile again at credential or result publication (`packages/server-rs/src/previews/backend/relay.rs`, `packages/server-rs/src/previews/backend.rs`).
+- Preview grants retain their own ownership checks; see [remote-client path capabilities](BROWSER_AUTOMATION.md#remote-client-path-capabilities) for content and revocation. Relayed live voice is the only supported business WebSocket upgrade.
 
 ## Direct HTTPS devices
 
-Where the tunnel is blocked but a direct HTTPS deployment exists (a TLS-terminating reverse proxy with a real certificate, or the backend's own HTTPS listener), browsers and saved servers pair and authenticate as devices on that origin. Plain-HTTP and loopback pages stay password-only.
+Direct pairing supports eligible HTTPS IP origins and configured HTTPS hostname aliases. Listener addresses come from the explicit bind or startup interface discovery for a wildcard bind. Explicit TLS binds accept loopback, private IPv4 or unique-local IPv6 addresses (`packages/server-rs/src/auth/tls.rs`, `packages/server-rs/src/host/addresses.rs`). The pairing check (`direct_origin` in `packages/server-rs/src/auth/devices.rs`) excludes loopback and unspecified addresses, including their IPv4-mapped forms, `localhost` and `*.localhost` names, and hosts starting with `0.`.
 
-- **Verified direct HTTPS origins** (`remote-control/direct-https.ts` `verifiedHttpsOrigins()`) are the `https:` origins the direct listener already trusts for mutations: the advertised `localUrl`, `remoteUrl` and reachable addresses, plus `CODENOMAD_ALLOWED_ORIGINS`. Loopback (`localhost`, `*.localhost`, `127/8`, `[::1]`, mapped IPv4 loopback) and unspecified hosts never qualify, nor do the UI development origin and same-origin loopback aliases. Removing an origin from the configuration ends its devices' authority at the next request.
-- `verifiedDirectHttpsOrigin()` checks browser provenance. It never accepts an ingress socket. Unsafe methods need their own `Origin`; safe methods use `Origin`, else the `Referer` origin, else the targeted `Host` as `https`, because same-origin navigations and fetches send neither header. Opaque (`null`), empty, `http:` and unlisted values give null. The listener's transport is deliberately ignored: behind a TLS-terminating proxy the request reaches a plain-HTTP socket, so the configured public origin, which the proxy forwards in `Host`/`Origin`, is the evidence. Browsers send the `Secure`, host-only `__Host-` cookie only over TLS to the host that received it, and pairing sets it only in response to a verified origin. The proxy must forward the public `Host` and `Origin` and reach the backend over loopback or a protected hop.
-- `gate.ts` `gateDirectHttpsDevice()` judges a direct request carrying the device cookie only on a verified origin; elsewhere the cookie is ignored and password rules apply unchanged. Pairing paths and `/previews/<token>/…` capability paths pass through untouched. A valid device of that origin (`registry.authenticate(token, origin)`) is attached with `attachRemoteDevice()`, so `isRemoteRequest()`, `isLocalRequest()` and the auth manager treat it like an ingress device: no loopback privileges, even through a proxy on loopback; host-only paths return 404 except for the reviewed authenticated UI catalog under `multiBackend`; forwarding headers are stripped. `isDirectHttpsDeviceRequest()` marks it separately; the direct origin policy uses it to keep the direct listener's CORS origins instead of the tunnel origin. An invalid, revoked, expired or other-channel credential marks the request refused (`isRefusedDeviceRequest()`): the auth manager returns no session, so it never falls back to a password session or skipped authentication; `/api/auth/status` reports `pairingRequired`, the static bundle stays public, HTML navigations redirect to `/remote-pair` and everything else gets 401.
-- The host creates a link with `POST /api/remote-control/pairings` and body `{ "origin": "https://…" }` (host-only; 409 for an unverified origin). `GET /api/remote-control/status` lists `directOrigins` for local requests only, and Remote Access settings offer **Direct HTTPS pairing** in the Remote Control card, with a native select when several origins exist; the tunnel need not run. The direct exchange requires its own verified `Origin`, redeems only that origin's code, counts failures in the backend-wide bucket shared with server pairing (a valid code is checked first) and sets the same `__Host-codenomad_device` cookie. The direct listener's host-only hook admits `/api/remote-control/pair` only on a verified origin. The pairing page refuses to post a code from a non-`https:` page.
-- Direct devices are independent of the tunnel: Stop, tunnel failure and resume neither cancel their codes nor close their sockets (`directDeviceSockets` in `manager.ts`). Revocation, eviction at the device limit and shutdown destroy them. `isDeviceAuthorized()` accepts a direct device while its origin remains verified, so Missions human-answer and recurrence proofs keep working. The inventory exposes `origin` for direct devices; Settings labels each device with its HTTPS origin or Remote Control.
-- `verifiedDirectHttpsOrigin()` and the explicit server-device protocol stay separate: `X-CodeNomad-Server-Request: 1` uses the same closed catalog on either channel. Direct server requests carry no browser context and match the credential to the verified HTTPS Host.
+`CODENOMAD_ALLOWED_ORIGINS` is parsed at startup as comma-separated canonical HTTP(S) origins, for example `https://code.example.test,https://vpn.example.test:8443`. Whitespace around entries and empty entries are ignored. Invalid entries stop startup, including paths, trailing slashes, explicit default ports, credentials and wildcards (`packages/server-rs/src/config.rs`). The direct TLS listener adds HTTPS entries to its accepted origin set and exposes eligible entries for pairing. Only entries that extend the listener's own origin set get the per-request proxy admission described above; HTTP entries grant no listener or pairing authority (`packages/server-rs/src/auth/tls.rs`).
+
+Use HTTPS from the proxy to the backend and preserve the public `Host` and any `Origin`. The gate selects the configured origin from `Host`; a non-default port must match, while `:443` is equivalent to an omitted port. The matched origin governs device scope, source checks, credentialed CORS and the SideCar opt-in. Removing an alias and restarting ends its devices' authority unless that origin remains among the listener's own origins (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/auth/devices.rs`).
+
+With standard TLS trust, the backend certificate must cover the name or IP used by its TLS client, whether a device or a reverse proxy. Generated certificate names come from `localhost`, `127.0.0.1`, the explicit bind name (or `0.0.0.0` for an IPv4 wildcard and `::1` for an IPv6 wildcard), and extra names from `--tlsSANs` (`CLI_TLS_SANS`). A supplied certificate provides its own names. These inputs establish certificate identity; pairing authority comes from the listener's eligible origins and configured HTTPS aliases (`packages/server-rs/src/auth/tls.rs`).
+
+Generate a direct pairing link from the local **Direct HTTPS pairing** control or `POST /api/remote-control/pairings` with `{ "origin": "https://…" }`. The response contains `url`, `expiresAt` and an opaque UUID `id` generated independently of the code. Browser pairing requires the channel's exact `Origin` and code; server pairing redeems the code with `Origin` absent (`packages/server-rs/src/auth/remote.rs`). Stopping the tunnel preserves an unused direct link, but issuing any new standard link, including a tunnel link, replaces it in the shared pairing slot. Already paired direct devices keep their credentials through tunnel Stop and link issuance while their origin remains advertised (`packages/server-rs/src/auth/devices.rs`, `packages/server-rs/src/remote_control/mod.rs`).
+
+Local management status (`GET /api/remote-control/status` and mutation status snapshots) includes the installation's `serverId` when available, eligible `directOrigins` and `directPairingId` even with the tunnel stopped. `directPairingId` is the current direct link's `id` or `null` after consumption, expiry or replacement by a tunnel link. `tunnelPairingId` appears only for an enabled, permitted tunnel with a live standard tunnel link. These fields are local-only. Keep codes and pairing URLs out of all status responses.
+
+For eligible listener-owned origins using the generated certificate, the link and QR carry `#<code>&tlsPin=<64 lowercase hex digits>`. Supplied certificates, proxy-only aliases and tunnel links use standard certificate trust. Browsers extract the code and use browser certificate trust. Native Rune and the host relay verify the exact SHA-256 of the DER leaf and the TLS handshake signature. Native Rune stores the pin with the origin and device credential in `paired-device.json`; the relay binds it to the saved profile, credentials and relay generation. A pin mismatch requires a fresh pairing link (`packages/server-rs/src/auth/tls.rs`, `packages/server-rs/src/auth/devices.rs`, `crates/codenomad-tls-pin/src/native.rs`, `packages/rune-app/src/platform/paired_device.rs`).
+
+**Request access** reuses the saved pairing's certificate pin when its normalized HTTPS origin matches exactly, falling back to the current connection's pin if there is no matching saved record. Native Rune keeps pinned device cookies in the pin-enforcing HTTP client and excludes them from WebView cookie seeding (`packages/rune-app/src/launcher/access_request.rs`, `packages/rune-app/src/platform/paired_device.rs`, `crates/codenomad-client/src/http/auth.rs`).
+
+The desktop listening switch selects Local or All and saves `server.listeningMode` for the next launch (`packages/rune-app/src/settings/remote/direct.rs`). On desktop startup with `--host-from-config`, Local binds HTTPS to `127.0.0.1`; All binds HTTPS to `0.0.0.0` (all IPv4 interfaces). An explicit host via `--host` or `CLI_HOST` takes precedence over that setting, and `CODENOMAD_LOCKED_HOST` takes precedence over both. HTTP stays on `127.0.0.1` (`packages/server-rs/src/host/cli.rs`).
+
+## Local HTTP source checks and password sessions
+
+Before password-session admission, `packages/server-rs/src/auth/mod.rs` requires exactly one `Host`, `localhost:<port>` or `127.0.0.1:<port>` for the local listener. A supplied `Origin`, or the parsed `Referer` origin if Origin is absent, must equal `http://<Host>`; duplicate source headers fail. Local clients can omit both. A password cookie combined with `Sec-Fetch-Site: cross-site` or `same-site` is refused even when both source headers are absent. These source checks apply with `--dangerously-skip-auth`.
+
+The local gate rejects the forwarding and authority headers listed under [Admission](#admission), with `X-CodeNomad-Backend-Authority` reserved for `/api/backends/`. The `__codenomad_authority` query carrier is reserved for the relay's exact EventSource and live voice GET routes.
+
+A reverse proxy in front of loopback HTTP must enforce its own access boundary if it presents requests as local. A loopback `Host` with neither `Origin` nor `Referer` passes the local source check; with `--dangerously-skip-auth`, the backend also skips password authentication.
+
+The default server-side session expiry is 24 hours idle and seven days absolute; `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` override these limits. The password-session cookie has a fixed seven-day `Max-Age`, independent of the server-side deadlines. A successful password save replaces the credential and revokes that user's local sessions. A failed save returns HTTP 409 and preserves the current credential and sessions (`packages/server-rs/src/auth/mod.rs`).
+
+`POST /api/auth/logout` on the local listener revokes the current server-side session and clears its cookie. For paired browsers on either HTTPS channel it clears the device cookie and revokes that device's preview capabilities while keeping its paired-device registration (`packages/server-rs/src/auth/mod.rs`, `packages/server-rs/src/auth/remote.rs`). Remote HTTPS and the tunnel require pairing independently of local password or skipped-auth settings.
 
 ### Isolated remote preview capabilities
 
-The [Browser Automation contract](BROWSER_AUTOMATION.md#remote-preview-content-transport) defines capability APIs and lifetime.
-Local management requires the host's local-origin guard and current relay proof;
-ingress content follows Remote Control's **Web previews** switch. Remote clients
-receive host path capabilities instead, bound to their principal, channel and
-Host ([Remote-client path capabilities](BROWSER_AUTOMATION.md#remote-client-path-capabilities)).
-The manager's `hasPreview` admits them beside local previews.
-HTTP/WS transports pin the saved destination, verify its TLS hostname and borrow
-the identity-gated SSH forward. Private connection credentials serve only preview
-creation/deletion; content uses the cookie-free remote capability protocol.
+Ordinary session preview tokens admit `/previews/<token>/…` content without a device cookie on both HTTPS channels when **Web previews** is enabled and source checks pass. A live token accepts an absent `Origin`, the opaque `null` value, or the exact channel origin. Established ingress transfers, including WebSockets, are tied to the preview's lifetime, the ingress socket and the remote-preview cutoff signal. Ordinary direct HTTPS transfers follow the preview's own lifetime (`packages/server-rs/src/previews/mod.rs`).
 
-Preview and SideCar proxies apply a per-listener target boundary before HTTP,
-asset-fallback and WebSocket dispatch. Control APIs on this backend's own origins
-and loopback aliases, and every preview capability origin, return 404 before IO.
-Ordinary application targets retain their proxy behavior. Direct HTTPS SideCar
-opt-in admits only SideCar content, including an authenticated direct browser
-device. Backend relays, memory and remote-client preview management follow the
-authenticated UI matrix; preview content retains its capability lifetime rules.
+**Web previews** is enabled by default (`packages/server-rs/src/auth/devices.rs`). The local `PUT /api/remote-control/previews` controls new admission on both channels. Disabling it cuts ingress preview transfers and revokes device-owned preview capabilities on both channels. `/api/meta` reports `previewsUnavailable` to remote views. Live voice follows the [separate gateway and relay lifetimes](#live-voice-upgrades).
 
-The administrator's listening lock governs the ordinary application listener.
-Relay APIs share that listener and apply the authenticated UI admission matrix.
-Outbound profile transports, SSH forwards and the isolated preview listener keep
-their private lifetimes and bindings; a local relay operation leaves the Remote
-Control administrator policy unchanged.
+The local listener handles preview capabilities before password authentication. Per-token `*.preview.localhost` hosts serve only preview content and reject application routes. An exact live `/previews/<token>/…` path on `127.0.0.1:<port>` or `localhost:<port>` goes directly to the content handler after source checks, without granting an application principal (`packages/server-rs/src/main.rs`, `packages/server-rs/src/previews/mod.rs`).
 
-## Direct listener origins and password sessions
+The separate preview asset fallback exists only on the local router. It requires a principal from local authentication and a same-origin `Referer` naming a live preview. `/` and the `/api`, `/workspaces`, `/sidecars`, `/auth`, `/login` and `/previews` route families are excluded.
 
-The password session cookie persists for seven days across browser restarts.
-The backend enforces idle and absolute deadlines and revokes the session on sign-out.
+`packages/server-rs/src/previews/proxy.rs` rejects preview capability hosts and the isolated listener's port. On backend and ingress ports, localhost names and loopback or unspecified addresses count as local, including IPv4-mapped aliases of those addresses. The proxy rejects the destination if any resolved address is protected; host interface addresses also count on the remote HTTPS port. Eligible addresses are pinned for the HTTP or WebSocket connection. Saved-server relay previews use a separate content capability scoped to the saved destination generation; private credentialed calls create and delete the remote token. Pinned HTTPS previews and embedded SideCars use a certificate-checking content relay for HTTP and WebSocket traffic. See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-transport).
 
-The direct listener grants credentialed CORS to its advertised local and remote
-origins, reachable interface addresses and explicit `CODENOMAD_ALLOWED_ORIGINS`.
-This environment variable is a comma-separated list of exact HTTP(S) origins,
-for example `https://code.example.test,https://ui.example.test:8443`. Paths,
-credentials, opaque origins and wildcards fail startup. Configure DNS aliases,
-reverse-proxy public origins and separately hosted UIs here, then restart.
-For a separately hosted UI, deploy it and reload open tabs and windows before updating the backend.
-Forwarding headers grant neither origins nor local privileges; a proxy connected
-over loopback has the privileges of its loopback transport and needs an enforcing
-trusted perimeter. The configured UI development origin is admitted for local
-requests. A same-origin local request (Origin equal to the targeted Host) also
-reaches the listening socket under the loopback names its bind address covers,
-with the socket's protocol and port: `localhost` for `127.0.0.1` and `::1`, plus
-`127.0.0.1` for `0.0.0.0`, plus `[::1]` for `::`. An alias page targeting another
-authority stays cross-origin, since the name can resolve to a sibling listener.
-Configured and development origins stay exact; their ports open no loopback
-alias. CORS for opaque preview documents is scoped to live preview capabilities.
-Preview capability admission requires the matched route's `previewCapability`
-configuration; a capability Host on an ordinary application route retains that
-route's authentication, origin and host-only checks.
+The SideCar proxy checks its loopback destination port against the host's HTTP, HTTPS and ingress listeners before dialing. On HTTP requests and WebSocket handshakes it removes the configured session cookie, `codenomad_session`, the `codenomad_session_` namespace and `__Host-codenomad_device` from the upstream request, and filters those same names out of response `Set-Cookie` (`packages/server-rs/src/sidecars/proxy.rs`).
 
-Outbound HTTP proxies and preview/SideCar WebSockets resolve their destination
-once and connect only to those pinned answers while retaining the target's HTTP Host
-and TLS identity. `server/proxy-destination.ts` refuses any destination address/port
-covered by a live backend listener, including sibling HTTP/HTTPS listeners,
-remote proxy session HTTPS listeners and the Remote Control ingress. Unspecified
-destinations (`0.0.0.0`, `::` and mapped forms) match every local listener on
-that port. Wildcard binds cover loopback and the host's current interface
-addresses. Other loopback ports and LAN applications remain eligible.
+Local SideCars are trusted application-origin content. Rune's Web client allows both scripts and same-origin access for their frames (`packages/rune-app/src/preview/web.rs`). Cookie filtering protects the upstream exchange; served scripts retain application-origin access. Open only trusted local SideCars.
 
-Direct state-changing requests check Origin first, then the origin of Referer
-when Origin is absent. Non-local mutations require an allowed source; native
-loopback calls may omit both. Read-only methods are GET, HEAD and OPTIONS.
-Authentication and the host-only gate also apply with explicitly allowed origins;
-`--dangerously-skip-auth` retains the origin and host-only gates.
-
-SideCar WebSocket upgrades apply this same Origin/Referer policy before opening
-an upstream connection, alongside their loopback transport (or the host's direct
-HTTPS opt-in) and session checks.
-Native loopback upgrades may omit both source headers. Preview WebSockets use
-their scoped capability admission.
-
-Password sessions expire after 24 hours without an authenticated request and
-after seven days from creation. `CODENOMAD_SESSION_IDLE_SECONDS` and
-`CODENOMAD_SESSION_ABSOLUTE_SECONDS` configure positive integer lifetimes in
-seconds at startup. Logout revokes its current token; a successful persistent
-password change revokes every session for that user, including the caller.
-A failed password change preserves the existing sessions. Remote Control device
-credentials follow their separate registry lifetime and revocation rules.
-
-- Desktop remote windows delegate [device-engine dictation](DESKTOP_SPEECH.md#remote-server-windows)
-   to the client without sending capture audio through the tunnel. Paired
-   browsers can use the configured API path.
+Both remote HTTPS channels admit authenticated paired callers to SideCar registration: `GET` and `POST /api/sidecars`, and `PUT` and `DELETE /api/sidecars/:id` (`packages/server-rs/src/sidecars/mod.rs`). For `/sidecars/` content, the local listener uses its ordinary gate. Direct HTTPS admits paired browsers and sets `/api/meta.sidecarsAllowed` when the current `server.sidecarsOverDirectHttps` flag is explicitly `true`. On the host, **Settings → SideCars → Open SideCars over HTTPS** sets this flag (`packages/rune-app/src/settings/sidecars/view.rs`). A direct WebSocket upgrade requires a matching channel `Origin` or `Referer` and retains the device principal's cancellation signal (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/meta.rs`, `packages/server-rs/src/sidecars/proxy.rs`). The flag remains host-only: remote writes are checked against the authoritative before and after documents, including removal of an enabled flag in a whole-owner patch (`packages/server-rs/src/settings/mod.rs`, `packages/server-rs/src/settings/normalize.rs`).
 
 ### Live voice upgrades
 
-- `/api/speech/conversation/live?engine=…` accepts only the canonical URL
-  for Gemini Live or OpenAI Realtime. It requires an exact secure-context
-  `Origin` (HTTPS or loopback HTTP). The direct listener uses its normal
-  origin policy and password session; when direct authentication is explicitly
-  disabled, voice is limited to loopback peers and loopback origins. Opaque
-  documents and preview capability hosts cannot upgrade. Logout, password
-  changes, session expiry and listener shutdown terminate those connections.
-- Remote Control checks the exact tunnel `Host` and HTTPS `Origin`, plus its
-  paired-device cookie on every voice upgrade. It binds the socket to the
-  device, independently of the local authentication setting. The gateway's
-  single-conversation slot is keyed by paired device at this ingress and by
-  username on the direct listener. Device revocation or tunnel shutdown ends
-  voice; the preview switch affects previews alone. A failed revocation write
-  denies the device in memory and keeps its row marked as pending so the host
-  can retry Revoke. Any successful registry write also commits the removal.
-- The Tauri TLS-exception proxy accepts this one upgrade from its exact window
-  origin and checks a per-window HttpOnly credential from bootstrap. The proxy
-  connects only to that window's configured HTTPS target via the pinned DNS
-  destination guard, sending the target's origin and its rewritten login cookies.
-  It relays bounded WebSocket messages without forwarding handshake headers or
-  provider credentials. The target performs voice admission as usual. Disposing
-  the window proxy ends both streams.
+The voice gateway accepts `GET /api/speech/conversation/live` with a raw query of exactly `engine=gemini-live` or `engine=openai-realtime` and rejects `Sec-WebSocket-Protocol` (`packages/server-rs/src/speech/live/contract.rs`, `packages/server-rs/src/speech/live/mod.rs`). It requires an exact secure-context `Origin` and rejects preview capability hosts (`*.preview.localhost`) in either `Host` or `Origin`, even over HTTPS. The local listener accepts a loopback `Origin`. For password-authenticated local voice, the gateway retains the session principal and ends the stream when logout, session expiry or successful password replacement cancels it (`packages/server-rs/src/auth/mod.rs`).
+
+Both remote channels require their exact HTTPS Origin and a paired device. An upgrade carrying `X-CodeNomad-Server-Request: 1` requires a paired server device (`packages/server-rs/src/auth/remote.rs`). The gateway ties that stream to the device principal across the HTTP-to-WebSocket handoff. Paired-browser voice also tracks the accepting socket on the tunnel and listener-owned HTTPS origins; proxy aliases use the device principal for that lifetime. Device revocation or expiry cancels the device principal, and backend shutdown ends all voice streams.
+
+On the browser-facing HTTPS hop, `GET /api/backends/:id/api/speech/conversation/live` requires a paired browser, enabled `multiBackend`, and the exact channel `Origin`. The relay guard rejects `X-CodeNomad-Server-Request` on this hop (`packages/server-rs/src/previews/backend.rs`, `packages/server-rs/src/auth/remote.rs`).
+
+Before forwarding the upgrade, the relay verifies the proof and strips it from the query if present. On the upstream hop it sends the destination's `Origin` and attaches its private cookie when present. It adds `X-CodeNomad-Server-Request: 1` only for a server-device credential. When SSH reaches a password-backed server's loopback HTTP listener, the cookie authenticates the upgrade as a local session and the voice gateway uses that session's principal (`packages/server-rs/src/previews/backend/relay.rs`, `packages/server-rs/src/speech/live/mod.rs`).
+
+The relay tunnel ends when either side closes, the caller's principal is cancelled or the saved destination generation retires. The target backend supplies the provider settings and keys. In a saved-server session, desktop Rune reads the engine preference from the local host and falls back to the app's saved choice if the host has none. Rune Web reads the browser-local choice directly. Both local stores key the choice by the local host's origin and default to Classic when the choice or origin is missing. Before connecting, Rune checks local consent for the saved destination and engine (`packages/rune-app/src/composer/live_voice.rs`, `packages/rune-app/src/settings/speech/conversation.rs`, `crates/codenomad-client/src/backend.rs`). Read [desktop speech](DESKTOP_SPEECH.md#remote-server-windows) for local device dictation.
 
 ## Validation
 
-- `remote-control/password-relay.test.ts` exercises HTTPS browser admission, private sign-in, folder browsing and project creation/reload against a password-protected destination on a non-loopback interface.
-- `remote-control/logs-host-only.test.ts` uses the production global-log reader
-  with synthetic credentials and private paths. Remote browser/device channels
-  and relays refuse before host binary discovery or upstream IO; native loopback
-  retains the host diagnostic view.
-- `remote-control/memory-remote.test.ts` covers the exact host/relay memory catalog,
-  channel provenance, strict feature flag, schemas, project ownership, proofs and
-  principal revocation before body parsing, during lock waits and before publication.
-  `memory-project-remotes.test.ts` exercises real Git-backed A/B project stores
-  with colliding raw IDs over ingress, a TLS reverse proxy and non-loopback LAN,
-  including destination-owned Tidy up eligibility and strict mutation revisions.
-- `remote-control/security-sentinels.test.ts` scans admitted Remote Control, TLS reverse-proxy and non-loopback LAN flows over direct and injected SSH TCP-forward transports. Controlled A/B destinations exercise stored password/device identities, private SSH/TLS material, pairing tokens and relay proofs. Captured response bodies/headers, redirect failures, rejected raw targets, exposed URL carriers, persisted state and trace-level application logs are checked together. Relay proofs retain their authorized bootstrap-header/resource-query contract; every other response, state/log field and upstream request keeps them private. Rejected targets retain the fixed namespace log treatment even when path admission refuses their syntax.
-- Remote preview coverage: [Browser Automation](BROWSER_AUTOMATION.md#focused-validation).
-- `codenomad-servers/relay-principal.test.ts` drives real HTTP streams through logout, idle/absolute session expiry, persistent password replacement, device revocation/expiry and tunnel Stop, checking bounded upstream/client closure and isolation of other principals and local-loopback authority.
-
-- `codenomad-servers/ssh-manager.test.ts` exercises private authentication restoration through the owned SSH dial, single business dispatch and stale-proof refusal before IO after SSH retargeting. Concurrent mutations, direct status reads and post-401 observations share the renewal identity gate; a changed, missing or refused identity prevents status dispatch through the replacement forward.
-
-- `codenomad-servers/review-regressions.test.ts` covers queued credentials across address/TLS changes, persisted TLS binding, cross-listener Forget, and shared-owner shutdown. `remote-control/device-relay-admission.test.ts` exercises the closed route/method catalog and preserves browser pairing on the ingress.
-
-- `remote-surface.test.ts` drives the real `createHttpServer` through the
-  ingress. It covers unpaired access, pairing, `Origin`/`Host` checks,
-  host-only paths including encoded ones, loopback privileges, spoofed headers,
-  upgrades, web previews and their switch, revocation of a live stream, skipped
-  local auth and tunnel failure.
-- `remote-control/direct-https.test.ts` covers verified-origin pairing from
-  loopback/LAN, channel and device scope, no credential fallback, failure limits,
-  origin revocation, and socket lifetimes across Stop, revocation and eviction.
-- `speech/live-voice-gateway.test.ts` uses both simulated providers over the
-  direct listener, the Remote Control ingress and a TLS-exception window proxy.
-- `server/preview-proxy-boundary.test.ts` uses simulated DNS and local listeners
-  to check refusal before upstream contact, password-enabled and skipped-auth
-  previews, capability hosts, Referer fallback, SideCar HTTP and both WebSocket
-  proxies, unspecified destinations, bound-interface matching and a pinned
-  ordinary dev-server connection. `server/__tests__/remote-proxy.test.ts`
-  checks registration of the remote proxy session's HTTPS listener.
-- Isolated preview listeners and SSH reservation/forward addresses register with
-  `guardProxyListener`. Forward protection lasts until observed child exit;
-  proof-owned capability WebSockets keep their captured pinned dial and TLS policy.
-- `direct-listener.test.ts` exercises the real application with LAN and loopback
-  peers, credentialed CORS, Origin/Referer checks and host-only routes.
-  `server/__tests__/sidecar-proxy.test.ts` covers SideCar upgrade source checks,
-  refusal before upstream contact, authenticated and skipped-auth exchanges,
-  native origin-less calls and logout revocation, and the direct HTTPS opt-in for
-  content and upgrades. `remote-control/direct-https.test.ts` covers the verified
-  origin rule, the opt-in's `/api/meta` matrix, the other host-only paths and the
-  ingress; `routes/settings.test.ts` covers the host-only setting guard and config writes
-  that start from the file on disk. The SideCar and settings tests use the real settings
-  service and edit `config.yaml` as the host would, including revocation after the display
-  cache loaded the opt-in.
-  `session-manager.test.ts` covers idle/absolute deadlines, configuration and
-  revocation; `auth-responsiveness.test.ts` covers logout and password replacement
-  through real auth routes alongside concurrent credential checks.
-- `manager.test.ts` covers resuming after a restart, Stop, never-started
-  installations, failed resumes and backends sharing a configuration;
-  `owner-lease.test.ts` the lease; `tests/browser/remote-control-settings.test.ts`
-  the settings panel after a failed, skipped or slow resume and across a reconnect.
-- `scripts/remote-control-live.test.ts` (opt-in,
-  `CODENOMAD_REMOTE_CONTROL_LIVE=1`) repeats the flow through the hosted
-  relay, using a throwaway profile and data directory, and deletes that tunnel
-  afterwards. It creates a public, certificate-logged hostname.
-- The packaged smoke test imports the packaged server with each host's server
-  runtime: Tauri's bundled Node, or the Electron executable with
-  `ELECTRON_RUN_AS_NODE=1` and `ELECTRON_NO_ASAR=1`.
+- `packages/server-rs/src/remote_control/tests.rs` covers launch resume, cancellation, ownership and tunnel lifecycle with simulated transport.
+- `packages/server-rs/src/auth/remote_tests.rs`, `packages/server-rs/src/auth/devices.rs` and `packages/server-rs/src/auth/logout_tests.rs` cover pairing, channel admission and revocation.
+- `packages/server-rs/src/memory/tests.rs` covers memory opt-in revocation while requests wait for the repository lock. `packages/server-rs/src/previews/backend/tests.rs` covers config and instruction admission and response redaction through SSH.
+- `packages/server-rs/tests/serve/remote_control_cli.rs` covers configured HTTPS aliases, exact-origin pairing, SideCar opt-in and device revocation across pooled requests.
+- Relay, preview and SSH coverage lives in `packages/server-rs/src/previews/backend/tests.rs`, `packages/server-rs/src/previews/direct_tests.rs` and `packages/server-rs/src/previews/ssh/tests.rs`. Voice coverage lives in `packages/server-rs/src/speech/live_tests.rs`.
 
 ## Agent conventions
 
-- Remote Access settings put Remote Control first. Direct/LAN access (listening mode, server password, reachable addresses) sits in one collapsed disclosure that opens by itself while the server listens beyond localhost. Its texts refer to password-based direct connections only, because Remote Control pairs devices and needs neither a password nor an open port. Device pairing on direct HTTPS origins lives in the Remote Control card with the pairing link and device inventory. It uses the shared `.settings-disclosure` (`styles/components/settings-disclosure.css`).
-- The tunnel runtime (`build:remote-tunnel`) keeps its own backend-side Effect runtime, separate from OpenCode's native plugin graph. Ingress sockets are remote by membership: grant local privileges only through `isLocalRequest()`/`isLoopbackRequest()`, never peer addresses or headers. The resume lease lives in `owner-lease.ts`; never auto-start an installation that was not started. Run the Validation tests above when changing the transport.
+- Keep Remote Control first in Remote Access. The direct HTTPS picker lists the recommended reachable address first when available and shares the pairing link and QR card with the tunnel. Listening mode, the loopback password and reachable addresses with expandable QR codes live in **Direct access**. The disclosure defaults to open in listening mode All and collapsed in Local; a manual toggle overrides that default (`packages/rune-app/src/settings/remote.rs`, `packages/rune-app/src/settings/remote/direct.rs`).
+- Keep ingress membership authoritative. Never grant local authority from a forwarding header or substitute direct access for a stopped tunnel.

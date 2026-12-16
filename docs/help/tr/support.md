@@ -8,7 +8,7 @@ Hata raporları, güncel sürümler ve katkılar için depoyu kullanın. [Sorun 
 2. GitHub sorun formunu açmak için **Hata bildir** öğesini seçin.
 3. Önceden doldurulan sürüm/istemci bilgilerini inceleyin. En küçük yeniden üretme örneğini, beklenen davranışı ve gerçek sonucu ekleyip GitHub üzerinden gönderin.
 
-Eylem, CodeNomad ve OpenCode sürümlerini (kurulu olandan farklıysa çalışan OpenCode hizmetininki dahil), işletim sisteminizi, istemci türünü (web tarayıcısında tarayıcının kullanıcı aracısıyla birlikte) ve sunucunun işletim sistemini önceden doldurur. Dinleyici adreslerini, çalışma alanı yollarını, kimlik bilgilerini veya konuşma metnini önceden doldurmaz. Formu açmak bir sorun göndermiyor.
+İşlem CodeNomad ve OpenCode sürümlerini (kurulu sürümden farklıysa çalışan hizmeti de), istemcinin işletim sistemi ve çalışma ortamını, pencere bağlamını, arayüz kaynağını ve sunucunun işletim sistemiyle mimarisini doldurur. Tarayıcıda kullanıcı aracısı da eklenir. GitHub’da göndermeden önce taslağı inceleyin.
 
 Daha fazla tanılama gerekiyorsa **Panoya kopyala** veya **.txt indir** ayrı rapor üretir. Bu kapsamlı rapor yerel yolları ve ağ adreslerini içerebilir: eklemeden önce inceleyip hassas bilgileri gizleyin. Otomatik rapor kimlik doğrulama sırlarını hariç tutsa da ekran görüntüsü veya günlük alıntısı sır içerebilir.
 
@@ -29,20 +29,18 @@ CodeNomad kontrolleri yerine yerel OpenCode yapılandırmasıyla ilgili sorunlar
 
 ## Kaynaktan derleyin {#build-from-source}
 
-`.node-version` dosyasında sabitlenen Node.js sürümü, npm, Git ve uyumlu OpenCode CLI kullanın. Komutları geliştirme çalışma kopyasında çalıştırın:
+Windows’ta MSVC C++ araç zinciriyle Visual Studio Build Tools’u kurun. macOS’ta Xcode Command Line Tools’u (`xcode-select --install`) kurun. Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.opencode-bun` dosyasında sabitlenen OpenCode yerleşik Bun'ını (paketleme ve yardım betikleri için; Node.js gerekmez) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev`, Electron geliştirme ana bilgisayarını başlatır. Tauri'yi kullanmak için önce Rust araç zinciri dahil olmak üzere [platform oluşturma önkoşullarını](https://v2.tauri.app/start/prerequisites/)'yi yükleyin ve ardından şunu çalıştırın:
-
-```sh
-npm run dev:tauri
-```
+Paketlemek için BUILD.md'deki [WebAssembly paketi](../../../BUILD.md#web--webassembly-bundle) veya [Android APK](../../../BUILD.md#android-apk-arm64) komutlarını izleyin. Mutlak bir `CARGO_TARGET_DIR` kullanın; web betiği `--wasm`, Android betiği `--lib` ve `--abi` alır.
 
 Yerel paketlemenin uygun hedef araçlara ihtiyacı vardır; hedef işletim sistemi üzerinde derlemeleri tercih edin.
 
@@ -50,27 +48,29 @@ Yerel paketlemenin uygun hedef araçlara ihtiyacı vardır; hedef işletim siste
 
 | Komut, depo kökünden | Amaç |
 | --- | --- |
-| `npm run build` | Electron uygulama kaynaklarını oluşturun. |
-| `npm run build:tauri` | Tauri uygulamasını yerel önkoşullarıyla derleyin. |
-| `npm run build:ui` | Tarayıcı kullanıcı arayüzünü oluşturun. |
-| `npm run build --workspace @neuralnomads/codenomad` | Bağımsız sunucuyu ve paketlenmiş varlıkları oluşturun. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Electron Debian sürümünü paketleyin. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Bir Linux Tauri AppImage'ı paketleyin. |
-| `npm run typecheck` | Kökün yapılandırılmış TypeScript çalışma alanlarını kontrol edin. |
-| `npm run test:help` | Tüm genel yardım yerel ayarlarını ve bağlantılarını doğrulayın. |
-| `npm run build:help` | `dist/help`'de bağımsız kamu yardımını oluşturun. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Masaüstü istemcisini (`codenomad-rune`) derleyin. |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Bağımsız Rust sunucusunu (`codenomad-rs`) derleyin. |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Tarayıcı ve mobil erişim için WebAssembly istemcisini derleyin. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Android arm64 kütüphanesini derleyin (`scripts/rune/bundle-android.mjs` ile paketlenir). |
+| `cargo test --locked --workspace` | Rust istemci ve ortak crate testlerini çalıştırın. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Rust sunucu testlerini çalıştırın. |
+| `cargo fmt --all -- --check` | Rust çalışma alanı biçimlendirmesini denetleyin (sunucu için `--manifest-path packages/server-rs/Cargo.toml`). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy doğruluk ve şüpheli kod denetimlerini çalıştırın. |
+| `cargo run --locked -p rune-style-policy` | Tema belirteci ve stil politikası uyumluluğunu doğrulayın. |
+| `bun run test:help` | Tüm genel yardım yerel ayarlarını ve bağlantılarını doğrulayın. |
+| `bun run build:help` | `dist/help`'de bağımsız kamu yardımını oluşturun. |
 
-Yardım derlemesi çalışan CodeNomad veya OpenCode hizmeti gerektirmez. Paketleme için [BUILD.md](../../../BUILD.md), kapsamlı doğrulama ve PR kuralları için [CONTRIBUTING.md](../../../CONTRIBUTING.md) sayfalarına bakın; hedef pakette gerçekten bulunan betikleri kullanın.
+Yardım derlemesi çalışan CodeNomad veya OpenCode hizmeti gerektirmez. Paketleme için [BUILD.md](../../../BUILD.md), kapsamlı doğrulama ve PR kuralları için [CONTRIBUTING.md](../../../CONTRIBUTING.md) sayfalarına bakın.
 
 ## Paket haritası ve katkı {#contribute}
 
-| Paket | Sorumluluk |
+| Paket / crate | Sorumluluk |
 | --- | --- |
-| `packages/server` | Çalışma alanı/API/Git kontrolleri, OpenCode bağlantısı, kimlik doğrulama, olaylar ve ses. |
-| `packages/ui` | SolidJS çalışma alanı, kontroller, yerelleştirme ve tarayıcı yardımı giriş noktası. |
-| `packages/electron-app` | Electron pencereler, yerel entegrasyon ve paketleme. |
-| `packages/tauri-app` | Tauri pencereler, platform entegrasyonu ve paketleme. |
-| `packages/remote-tunnel` | Arka uç tarafı OpenTunnel taşıma çalışma zamanı. |
+| `packages/rune-app` (`codenomad-rune-app`) | Masaüstü, WebAssembly, Android ve iOS istemcileri, denetimler ve uyarlayıcılar. |
+| `packages/server-rs` (`codenomad-rs`) | Rust sunucusu: çalışma alanı/API/Git kontrolleri, OpenCode bağlantısı, kimlik doğrulama, Uzaktan Kontrol, olaylar ve ses. |
+| `crates/rune-theme-codenomad` | Tema belirteçleri, ortak arayüz bileşenleri, Markdown/matematik işleme ve on dilli kataloglar. |
+| `crates/codenomad-*` | İstemci protokolü (`codenomad-client`), PsychoScript panel betiği çalışma zamanı (`codenomad-panel-script`), masaüstü web görünümleri, ana bilgisayar süreci, güncelleyici, yükleyiciler ve bildirimler. |
+| `crates/rune-style-policy` | Derleme zamanı tema ve stil politikası denetleyicisi. |
 
 1. Örtüşen çalışmayı uygulamaya koymadan önce ilgili konunun kapsamını tartışın.
 2. `dev` üzerinden dal oluşturup değişikliği odaklı tutun.

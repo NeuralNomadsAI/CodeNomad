@@ -1,588 +1,121 @@
-# External right-panel extensions — APIs 1 to 4
+# External right-panel extensions
 
-CodeNomad panel extensions are independently distributed right-panel **UI
-addons**. Open **Customize right panel → Extensions** to browse/search installed
-addons and the official catalogue together, choose an addon, review the
-downloaded package and confirm installation, which applies immediately. Manual
-ZIP installation serves offline/unlisted packages.
+CodeNomad loads independently distributed Rune panel scripts. **Customize right panel → Extensions** in `packages/rune-app/src/shell/right_panel_customize/` opens one searchable list for installed and offered packages, with refresh and ZIP import. The disclosure starts collapsed. Collapsing it, changing scope or dismissing the customizer discards any pending package review, removal confirmation and ZIP import. Each installed package's checkbox above the disclosure is its native activation control; layout reset leaves grants intact. The connected backend owns packages and grants profile-wide.
 
-Extensions list rows carry install, version-change and removal icons beside
-ZIP/refresh actions; disposal never replays a mutation.
+Installed rows take precedence over offers with the same package ID. Discovery deduplicates integration IDs, so two integrations can offer the same panel ID. For an uninstalled ID, each offer is searchable by its own name, ID and description. **Install** opens review for that row's integration and digest. An installed row offers replacement when the first matching offer has a different digest, and a separate removal confirmation tied to the installed ID and digest. Review shows the selected version, permissions and explicit trust, with repository and digest in expandable details. **Install** enables a new tab across the connected profile. Rune sends the observed digest with each mutation and reconciles the backend inventory afterward. Reconnect revalidates installed packages. A failed inventory refresh, including a non-array reply, keeps the last successful installed rows visible and blocks review and mutations until a read succeeds. The catalog loads on opening Extensions when it is unread or failed, and on explicit refresh. A backend or workspace change discards the old review (`packages/rune-app/src/panel_scripts/`).
 
-The official index lives in
-[`NeuralNomadsAI/CodeNomad-Extensions`](https://github.com/NeuralNomadsAI/CodeNomad-Extensions).
-The catalogue points to exact release assets in official or third-party addon repositories.
+## Rune panel scripts
 
-API 1 exposes context only (session ID, locale, appearance). API 2 adds
-`session.assets.read` for the independent **MCP Assets** addon:
-bounded tool-result asset metadata and demand-only embedded bytes from the
-currently displayed session, never prompts, transcript text, arbitrary URLs,
-local files, credentials or a generic RPC proxy. API 3 adds the explicit
-`repository.workItems.read` permission: bounded issue and pull request pages of
-the project's GitHub, GitLab or Gitea/Forgejo repository, read by the host, and
-opening one item's page in the browser. API 4 carries `session.context` plus any
-non-empty subset of a finite permission set used by the independent **Design**
-image companion ([API 4](#api-4)): read-back images of the displayed conversation, their prompts,
-composer prefill, the Images conversation, the Design agent, panel preferences and per-conversation notes,
-and by the **Contribute** addon: the repository's work items, their linked worktrees and, after
-CodeNomad's own confirmation, creating one and moving the conversation there.
+PsychoScript runs JavaScript/TypeScript panels using Rune elements in both native apps and Rune Web (`wasm32`). The host lives in `packages/rune-app/src/panel_scripts/`; the permission-scoped bridge and `@rune/ui` helpers live in `crates/codenomad-panel-script/src/lib.rs`. On any backend admitting `/api/panel-scripts` (including saved servers through the saved-profile relay), both native apps and Rune Web can browse, inspect, install, toggle activation, remove and run panel scripts in the right panel; floating detached panel windows and direct loopback viewport streams use the native desktop host (Rune Web uses encoded HTTP viewport frames). The server-device route catalogue (`packages/server-rs/src/auth/remote.rs`) and saved-profile relay (`packages/server-rs/src/previews/backend/relay.rs`) admit the `/api/panel-scripts/*` routes (constraining `{id}` segments to the manifest ID format) and forward the `x-frame-{format,width,height,seq}` headers for `/viewport-frame`. Both remote HTTPS calls and the saved-profile relay strip host-local `direct_stream` and `local_rgba` descriptors from viewport `call` responses, remote HTTPS refuses raw RGBA on `/viewport-frame`, and Rune only dials direct loopback viewport streams or requests raw RGBA frames on local plain-HTTP loopback native backends.
 
-## Package layout
+### Package layout and limits
 
-The ZIP contains exactly two UTF-8 files at its root:
+A ZIP contains `manifest.json` (`apiVersion: 1`, at most 4 KiB) and exactly one of `init.js`, `init.ts`, `init.jsx` or `init.tsx`. A second entry filename is rejected even if its file is empty. The sole entry must contain non-whitespace text. Additional root files match `^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$`. With `opencode.agents`, include at least one `opencode/agents/<id>.md` or `opencode/skills/<id>/SKILL.md`; notices may use `opencode/<name>.md` or `.txt`. At most 16 files besides the manifest, including agents, skills and notices. ZIP and expanded content are each bounded to 2 MiB.
 
-```text
-manifest.json
-panel.html
-```
+Rune and HTML ZIPs share the manifest metadata validator (`packages/server-rs/src/extensions/mod.rs`). Use a stable `namespace.name` ID: each segment starts with a lowercase ASCII letter and contains 2–40 lowercase ASCII letters, digits or hyphens. Versions use three numeric components of 1–5 digits each and an optional prerelease of 1–40 ASCII letters, digits, dots or hyphens. The nonempty name, author, license and repository are capped at 80, 120, 80 and 512 UTF-16 units respectively. The repository must be an HTTPS `github.com` owner/repository URL without credentials, query or fragment. The namespace and publisher metadata are self-declared. Include `apiVersion` and `permissions`. Inspection parses in memory and rejects duplicate entries, symlinks, encryption, invalid UTF-8 and unrecognised paths or manifest fields.
 
-`panel.html` is self-contained: inline JavaScript/CSS and optional data-URI assets.
-Build with any framework outside CodeNomad, then bundle into that one HTML file.
-Symlinks, extra files, nested paths, duplicate ZIP entries, encrypted entries and
-invalid UTF-8 are rejected. Limits: 2 MiB ZIP, 4 KiB manifest, 2 MiB uncompressed
-HTML, 32 installed extensions, 16 MiB persisted installed-extension store.
+### Permissions and `@codenomad` API
 
-```json
-{
-  "id": "example.session",
-  "name": "Session example",
-  "version": "1.0.0",
-  "apiVersion": 1,
-  "author": "Example",
-  "license": "MIT",
-  "repository": "https://github.com/example/session",
-  "permissions": ["session.context"]
-}
-```
+Every manifest includes `session.context` plus any unique subset of the optional capabilities below. Use `require("@codenomad")` and the supported Rune APIs. Scripts can also load bundled modules with `require("./helpers")` relative to the calling file or `require("@self/helpers")` from the package root. Never add ambient filesystem, network or OpenCode access.
 
-- ID: lowercase `namespace.name`, each segment 2–40 characters, letters/digits/
-  hyphens, starting with a letter. Use your GitHub account/organization namespace;
-  maintain the same ID across releases. The namespace and all other metadata are
-  unverified claims.
-- Version: `major.minor.patch`, optionally `-prerelease`. Publish new code under a
-  new version; never replace the bytes of an already published release asset.
-- API version: the extension-host contract major, independent of the application
-  version. This host supports APIs 1 to 4. API 2 requires exactly
-  `["session.context", "session.assets.read"]` and API 3 exactly
-  `["session.context", "repository.workItems.read"]`; API 4 takes
-  `session.context` plus a non-empty subset of its ten permissions, each at most
-  once, in any order, each dependent one only with the one it extends. An unsupported major API or unknown permission is
-  rejected, without executing author code, and the catalogue shows it incompatible.
-- Author, name, license and repository are mandatory. Repository must be an HTTPS
-  GitHub repository URL, without credentials/query/fragment. Use a real
-  repository, SPDX license where possible, and include that license's notice in
-  the source and in the self-contained panel.
-- Unknown manifest fields are rejected. Additive API-1 evolution must preserve
-  existing packages; breaking changes require a new API major and an explicit
-  migration.
+| Permission | Script surface |
+|---|---|
+| `session.context` | `context()` returns `sessionId`, `locale`, `appearance`, `layout` and `wide`; `contextChanged` signals a new context and carries the same fields. |
+| `session.images.read` | `images.status()`, `images.list(cursor?)`, themed `ui.image`. |
+| `session.images.prompts` | Adds prompt metadata to gallery reads only for a root session marked `codenomad.companion: design`. Requires `session.images.read`. |
+| `composer.prefill` | `composer.prefill({ text, refs? })` inserts text into the existing draft and resolves to `"added"`. A floating panel returns `"added"` when it queues the insertion for the main window. With a nonempty `refs` array, `{{1}}`, `{{2}}`, … refer to its entries in order. Rune validates all entries before substituting backtick-quoted paths relative to the displayed conversation's Location; a failed entry returns `invalid`. Each substitution runs on the result of the previous one, so the second substitution also rewrites `{{2}}` inside a first path such as `images/{{2}}.png`. An absent, empty or non-array `refs` inserts the text as given. Never send or run the draft from the panel. |
+| `images.conversation` | `conversation.status()`, `conversation.open()`, `conversation.startNew()`. |
+| `opencode.agents` | An enabled ZIP package can supply OpenCode agents and skills through the `codenomad` lease. The user's own definitions take precedence. |
+| `panel.preferences` | `preferences.get()`, `preferences.set(object)`; one JSON object per package, at most 4 KiB. |
+| `panel.clipboard` | `clipboard.writeText(text)` copies UTF-8 text (up to 64 KiB) to the host clipboard and resolves `"copied"`, `"invalid"`, `"too-large"` or `"unavailable"`. |
+| `panel.links` | `links.open(target)` opens `{ url }` (external `http:`/`https:`, rate-limited to 1/s), `{ file, line? }` (relative path inside the active workspace), `{ preview }` (session web preview) or `{ sidecar }` (configured SideCar ID or name) and resolves `"opened"`, `"invalid"`, `"rate-limited"`, `"not-found"` or `"unavailable"`. |
+| `repository.workItems.read` | `workItems.list({ kind, query, page })` returns `{ status: "ok", repository, items, page, hasMore }` with `total` (number or `null`) on paginated results, or `{ status: "unavailable", reason }`. Reasons include `no_remote`, `unsupported_host`, `sign_in` and `rate_limited`. `workItems.open({ kind, number, repository })` requests opening the item. |
+| `repository.worktrees.read` | `worktrees.list()` returns `{ repository, links }`; `worktrees.changed` fires on worktree changes and native stream connections, including reconnects, for the panel's workspace. Requires `repository.workItems.read`. |
+| `repository.worktrees.write` | `worktrees.open({ kind, number, repository })` requests a worktree move. Rune sends the mutation only after the user approves its confirmation dialog. Requires `repository.worktrees.read`. |
+| `panel.notes` | `notes.get()`, `notes.set({ text, revision, sessionID? })`, `notes.list(cursor?)`, `notes.delete({ sessionID, revision })`, `notes.open(sessionID)`, `notes.changed`. |
+| `integration.viewport` | `viewport.state(input)`, `viewport.frame(input)`, `viewport.input(input)`, `viewport.changed`, themed `ui.viewport`. When the direct stream ends, `changed` delivers `{ integration, disconnected: true }` without `state`. |
+| `plugin.data` | `plugin.getData({ scope?: "session" \| "global" })` reads the latest pushed JSON snapshot (up to 256 KiB) for this panel's bound OpenCode plugin (`session` verifies workspace ownership of the displayed session; `global` reads without a session); `plugin.changed` signals `{ scope, sessionId }` on push or invalidation. |
+| `plugin.actions` | `plugin.action({ action, payload? })` invokes `<pluginId>/panelAction` on this panel's bound OpenCode plugin (up to 64 KiB payload, 256 KiB output) and resolves to `{ status: "ok", result }` or `{ status: "unavailable" }`. |
 
-## Installation and updates
+Both `workItems.open()` and `worktrees.open()` take `repository` as a `"host/path"` string. From the `workItems.list()` result, join `repository.host` and `repository.path` with `/`.
 
-Inspection shows the manifest and SHA-256 of the exact ZIP bytes before install.
-The user acknowledges trust; installation starts **disabled** until the addon's
-**Customize right panel** checkbox enables it for every project on this
-backend/profile; legacy per-window hide flags are ignored. State lives under the
-selected profile's `panel-extensions/`, never in a repository or OpenCode
-discovery/database directories; in remote access it belongs to the **server
-profile**, and each profile/channel installs separately. Legacy global grants
-load as enabled and folder-only grants as disabled, with installed packages kept;
-reads never rewrite storage, and the next explicit mutation drops folder grants.
+`packages/server-rs/src/extensions/scripts.rs` serves only the enabled exact digest's modules at `/api/panel-scripts/{id}/sources`. `POST /api/panel-scripts/{id}/call` checks permission and digest up front, and checks the grant again before returning daemon results. Revocation of the caller's principal during the call returns HTTP 401 independently of the package grant. For calls without a session, `images.list` and viewport operations return an empty page or `unavailable`, respectively, after daemon acquisition and preparation and before the final grant check. Daemon work starts with a 19-second deadline; viewport RPCs use it through response headers, then read the body separately with a 16 MiB limit. Rune owns window actions such as composer prefill, opening a repository item and displaying a conversation (`packages/rune-app/src/panel_scripts/runtime.rs`).
 
-The displayed project's backend owns inventory, catalogue reads, package inspection,
-installation, activation and removal. `panel-extensions-backend.ts` captures that
-backend's attachment before IO; API 2/3/4 and panel-document requests resolve the
-same owner, translating the opaque UI instance key to its raw workspace ID only at
-the HTTP boundary. Missing backend registrations fail closed. The registered local
-backend preserves the injected local URL concatenation and request bytes.
-Downloaded HTML becomes a local sandboxed `srcdoc` document. Every HTTP response
-and decoded JSON value retains its captured attachment authority; revocation drops
-results, closes the frame's port and removes its document. Manager confirmations
-belong to the current project/attachment lifetime. Inventory invalidations share
-one running read and one trailing refresh, with generation-owned publication and
-indicator release; prefill rate limits belong to each backend attachment.
-Inventory reads require a JSON array before publishing a verified catalogue;
-malformed responses follow the read-failure path and retain the last good display.
-Every connected stream notification fences pending inventory reads and reconciles
-the catalogue, including the first native SSE open after the initial HTTP snapshot.
+Store order determines which package supplies a duplicate agent or skill path: the first accepted package wins. The serialized `codenomad` lease sorts definitions by path key. `packages/server-rs/src/extensions/scripts.rs` skips all additions from a package if they would make the serialized lease exceed 1 MiB, independently of the 2 MiB ZIP budget. `packages/opencode-plugins/src/opencode/extension-agents.ts` parses the definitions and reloads them on a lease change through OpenCode's agent/skill capabilities. Agent and skill files travel through the lease; panel source reads return script modules only.
 
-To update, download and inspect a new release ZIP and install it over the same ID.
-Compare the displayed digest with the publisher's checksum through a trusted
-channel. Replacing code revokes **all** activation grants, even when permissions
-are unchanged, and drops the record's API 4 preferences. The old package remains
-intact on validation, conflict or storage failure. Concurrent mutations compare
-exact digests. Removal is explicit and removes only the installed code, its grants,
-its preferences and its notes; replacement keeps the notes.
+Themed controls from `@rune/ui`:
 
-Never add an arbitrary URL installer, silent update, automatic project discovery,
-signature authority or remote-code startup hook. Keep trusted source/releases
-available for audit; never regard a SHA-256 or a GitHub URL alone as proof of trust.
+- `ui.button(text, { label, disabled, onPress })` invokes `onPress()`; `label` optionally sets the accessible name.
+- `ui.choice({ label, options, selected, onChange })` invokes `onChange({ index })`; indices are zero-based.
+- `ui.field({ key, value, label, placeholder, rows, disabled, onChange })` invokes `onChange({ text })` after an edit. Edit state follows the package ID and field key. A new `value` that differs from the current text replaces it and resets caret and undo state while preserving focus. Reusing the last `value` or echoing the current text preserves the edit state.
+- `ui.badge(label, { tone? })` renders a themed pill badge (`neutral`, `muted`, `accent`, `success`, `warning`, `danger`).
+- `ui.section(title, { open?, count?, onToggle? }, children)` shows a title and an optional count chip. Without `onToggle`, the title is a static heading and the children stay visible and accessible even with `open: false`. With `onToggle`, activating the disclosure button calls `onToggle()`; the script controls child visibility through `open` (default `false`).
+- An optional `badge()` export on the panel module returns a short tab badge (up to 8 characters) displayed on the right-panel tab strip (including while detached). `codenomad.formatTime(ms, "relative")` formats localized relative timestamps alongside `"time"` and `"date"`.
+- Local development: `POST /api/panel-scripts/dev-folder` (`packages/server-rs/src/extensions/script_dev_folder.rs`, strictly loopback-only) loads or hot-reloads an unpacked panel folder (`{ path, enabled? }`), rejecting symlinks and preserving `enabled` and `preferences` on safe reload without new permissions. Ambient TypeScript types live in `docs/panel-scripts/codenomad.d.ts`, and `crates/codenomad-panel-script/examples/session-docs/` provides a starter `.tsx` panel runnable with `panel-preview`.
 
-## Public browser API
+- Images use the bounded [gallery](SESSION_PRUNING_RPC.md#image-gallery) and image-read RPCs for the displayed conversation. `images.list()` returns `{ status: "page", entries, cursor }` or `{ status: "blocked", reason }`. On `{ status: "blocked", reason: "conflict" }`, discard the cursor and call `images.list()` without one to restart at the first page. Without a displayed conversation, the list returns `{ status: "page", entries: [], cursor: null }`. `packages/opencode-plugins/src/opencode/session-pruning/assets-gallery.ts` enforces the Design companion restriction. With `composer.prefill`, the backend accepts 1–16 cited targets for `composer.references` and calls `imageReference` for each. Each call opens its own read transaction, so references in one prefill can be verified against different snapshots.
+- The bridge exposes `images.changed` for `session.images.read` (`crates/codenomad-panel-script/src/lib.rs`). Rune leaves the signal idle, so panels refresh images by calling the read methods.
+- `images.status()` reports the owned Location's `generation` (`available`, `disabled` or `unsupported`), `imageModels` (whether any image models are listed), `designAgent` (`present`, `absent` or `user`) and `contentVersion` (the Design content marker's numeric version or `null`). `chatModelSeesImages` is `null`.
+- `conversation.status()` returns `lookup` (`found`, `absent` or `unknown`) and the boolean `displayedIsImages`; `imageCount`, `lastUsed` and `gitExclusion` are `null`. The server dispatches the lookup before waiting for scoped pruning-plugin readiness. If the RPC returns HTTP 400 `rpc.unavailable` and the backend has a strict readiness lease, it waits for readiness at that Location, rechecks ownership and the package grant, then retries once within the original deadline (`packages/server-rs/src/sessions/pruning.rs`). `conversation.open()` and `conversation.startNew()` use the pruning plugin's Images conversation RPC and resolve to `{ opened, created, sessionID }`, with `sessionID: null` if no conversation is returned. Rune queues display when the reply has a session ID. A failed conversation call resolves to `null`.
+- Panel preferences are replaced as one plain JSON object under the store lock; the save outcome is `saved`, `invalid` or `too-large`. Saving writes the store directly, leaving the catalogue unchanged and emitting no `storage.stateChanged` event for `panelScripts`. A stored value of the wrong shape reads as `{}`. Rune resolves a failed preferences read or save to `null`. Disabling keeps preferences; removal drops them. Treat preference data as display settings.
+- `packages/server-rs/src/git/work_items.rs` reads the current checkout's forge (GitHub, GitLab or Gitea). `kind` selects `issue` or `pullRequest` (merge request on GitLab). A query of one to nine ASCII digits, optionally prefixed by `#`, selects that item in any state. Other queries, including longer numbers, search open items, with GitHub terms quoted after stripping operators. Pages hold at most 20 through page 50. Results carry repository provider, host, path and access; item rows carry kind, number, title, state, draft, labels, author and update time. The backend accepts forge items only when their reported URL agrees with the expected repository page.
+- `packages/server-rs/src/git/repository_source.rs` prefers `upstream`, then `origin`, then other remotes. `packages/server-rs/src/git/work_items/transport.rs` tries the signed-in `gh`, `glab` or `tea` CLI first; only `github.com`, `gitlab.com`, `codeberg.org` and `gitea.com` allow anonymous fallback. The `tea` login's parsed host and port must match the repository authority. Forge CLI calls run without a shell and cap stdout at 4 MiB and stderr at 64 KiB; the HTTP body cap is also 4 MiB. Listing uses four admission slots and a 14-second deadline. Item open resolves a host-derived URL after checking the requested repository against the checkout. After either operation produces a result, the server rechecks the session directory (workspace path without a session), owned checkout identity and current OpenCode connection, then the package grant before returning the result (`packages/server-rs/src/extensions/scripts.rs`).
+- Worktree lists report the `"host/path"` repository and up to 200 `{ kind, number, branch, worktree, current }` links (`packages/server-rs/src/worktrees/linked.rs`, `packages/server-rs/src/git/work_items/branches.rs`). `worktree` means the branch has a checkout; `current` compares it to the request's checkout.
+- Both panel confirmation dialogs focus **Cancel** first. The [docked dialog](../packages/rune-app/src/panel_scripts/confirmation.rs) checks the active backend, session and enabled package's ID and digest, and refuses while another worktree dialog is open. The [floating dialog](../packages/rune-app/src/panel_scripts/detached.rs) checks its own pending dialog and displayed session; approval rechecks the session and requires the panel to stay detached. In both cases the server rechecks the package grant, repository and approved plan. It reuses the checkout recorded in that plan or one with the resolved branch and HEAD found on a fresh inventory read. It creates a checkout for the family move only if neither exists (`packages/server-rs/src/extensions/scripts.rs`, `packages/server-rs/src/extensions/work_items.rs`).
+- `worktrees.open()` resolves a status string. Before a dialog, `no-session` means there is no displayed conversation and `conflict` means preparation found a branch or checkout conflict. Dismissing the dialog resolves `cancelled`. After approval, `current` means the source checkout is already the destination and `opened` means the move succeeded. A busy dialog, changed selection or failed request can resolve `busy`, `changed` or `unavailable`; a stale approved plan can also resolve `conflict`.
+- A work-item branch is identified by its `branch.<name>.codenomad-work-item` link and provenance. The link encodes `<host>/<path>#<kind>/<number>@<start>/<name>` (Git config uses `pullrequest` for the PR kind). An existing branch with the expected name and an absent or invalid link conflicts, as does a branch whose name differs only in ASCII case. The reflog's matching creation marker supports reuse across rebases. Reflog evidence of copying, renaming or a different creation can trigger a conflict. With a matching link and no decisive reflog evidence, reuse requires the recorded start to remain an ancestor.
+- Branch lookup and creation resolve the checkout's current forge repository and require it to match the requested identity. Creation serializes per Git common directory. `issue-N` starts at the source checkout's HEAD. `pr-N` fetches `refs/merge-requests/<n>/head` on GitLab or `refs/pull/<n>/head` on GitHub and Gitea from the selected remote into a scratch ref. The explicit scratch refspec and empty `--refmap=` leave configured remote-tracking refs untouched. The fetch runs in a dedicated process group (a Job Object on Windows), which is killed if execution is dropped, including at the 30-second deadline. The backend attempts scratch-ref cleanup after success or failure. After resolving the start commit, it checks that the repository identity and selected remote still match before creating the branch (`packages/server-rs/src/git/work_items/branches.rs`). Creation also requires the confirmed session placement, source HEAD and grant to still match. Placement requires the destination's branch and HEAD to match the expected branch and revision (`packages/server-rs/src/worktrees/linked/placement.rs`); a mismatch refuses the family move. A failed move leaves a successfully created worktree in place.
+- Notes (`packages/server-rs/src/extensions/script_notes.rs`) live in `panel-script-notes/<id>/<project>.json`, keyed by [agent-memory project identity](AGENT_MEMORY.md#project-identity): one per conversation, up to 256 notes of at most 32 KiB each and 9 MiB of encoded JSON per package and project. A duplicate conversation or a note revision above the project revision counter makes the entire file unavailable; the backend leaves the file intact. Resolve identity from the displayed conversation's Location, or from the workspace's Location directory (falling back to its path) when no conversation is displayed. Every notes call needs backend host Git to resolve that identity, including to establish the fallback for a non-Git folder.
+  - `notes.get()` returns `{ note: { text, revision } }`, or `{ note: null }` when there is no note or no displayed conversation. A failed call resolves to `null` in Rune.
+  - `notes.set()` takes `revision: 0` for a conversation without a note, or the note's current revision. A nonempty save advances the project's revision and returns `{ status: "saved", revision }`. Empty text deletes and returns `{ status: "saved", revision: 0 }`; either delete path preserves the project's revision counter for the next nonempty save. A deferred save can name another owned conversation in the same project.
+  - A stale `notes.set()` returns `{ status: "conflict", note }` with the current note or `null`. Other save statuses are `too-large` for oversized text, `full` for the note-count or encoded-size limit, and `no-session` when neither a target nor a displayed conversation is available.
+  - `notes.delete({ sessionID, revision })` matches the stored note by conversation ID and current revision in the package's resolved project, without looking up the target conversation. Orphan notes can also be deleted. The result is `{ status: "deleted" }` or `{ status: "conflict" }`.
+  - `notes.list()` returns `{ notes: [{ sessionID, title, text, revision, updated, orphan }], cursor }`, newest first, with descending revision breaking timestamp ties and at most 50 notes per page. `title` is the conversation title captured at the last note save, capped at 256 Unicode code points; renaming the conversation leaves the saved title intact. A native session lookup returning HTTP 404 keeps the note with `orphan: true`. Pass the returned string cursor to the next call; `null` ends the list.
+  - A successful `notes.open(sessionID)` call returns `{ opened: true, sessionID }` for a noted conversation the workspace still owns in the same project, or `{ opened: false }` when the server declines to open it. Rune resolves a failed call to `null`. Writes take `panel-scripts.lock`, recheck the package grant and compare the note revision under the lock. `storage.stateChanged` with `owner: "panelScriptNotes"` carries only the package ID; Rune signals `notes.changed` to that package's panels through the conversation stream or, for a project without an active conversation, the launcher catalogue stream. Disabling a package keeps its notes. Package removal attempts to delete them after committing removal.
+- Integration viewport services are fixed host operations. Before sending a state, frame or input RPC, including from the binary frame endpoint, the backend resolves the displayed conversation's native Location and checks that the workspace owns its checkout. Rune can use a native loopback stream offered by the displayed conversation's integration state, or request frames through the bounded route in `packages/server-rs/src/extensions/scripts_integration.rs`. A direct stream accepts every input kind by default; an `inputs` list restricts it to the listed kinds. Rune falls back to the integration RPC when it cannot queue an input on the stream. A successful enqueue returns `{ status: "ok", direct: true }`; a later socket write or flush failure ends the writer and discards unsent inputs. Rune closes old streams on a conversation change, when the panel closes, or when the latest `viewport.state` RPC result stops offering the stream. A state packet on an active direct stream updates the cache and emits `viewport.changed` with `{ integration, state }` to the panel script while the stream stays open (`packages/rune-app/src/panel_scripts/viewport_stream.rs` and `crates/codenomad-panel-script/src/lib.rs`).
+- Plugin data snapshots and actions (`packages/server-rs/src/extensions/script_plugin_data.rs`):
+  - Active OpenCode plugins can push per-session or global JSON snapshots (up to 256 KiB; `data: null` clears) by emitting `rpc.<pluginId>.panel_data` on their RPC event channel, or send an invalidation-only `rpc.<pluginId>.panel_changed` (carrying `scope` or `sessionID`). Authenticated clients can also write snapshots for enabled `plugin.data` packages via `PUT /api/panel-scripts/{id}/data`. Snapshots live as compact serialized JSON bytes in a bounded in-memory store (at most 64 plugins, 64 session snapshots + 1 global snapshot per plugin, 16 MiB total, LRU-evicted) and broadcast compact `storage.stateChanged` (`owner: "panelPluginData"`, without foreign `sessionID`s); raw upstream `panel_data` and `panel_changed` events are consumed at the bridge and never relayed verbatim.
+  - Panels holding `plugin.data` read only their own bound plugin's snapshots (`pluginId` stored on plugin install, else `manifest.id`) via `plugin.getData({ scope?: "session" | "global" })`; session-scoped reads verify workspace ownership of the displayed session, while global reads work without an active session. Panels holding `plugin.actions` invoke `<pluginId>/panelAction` via `plugin.action({ action, payload? })`. Removing a package clears its stored snapshots.
 
-The host supplies `window.codenomad` before author scripts run:
+### Inspection and installation
 
-```js
-const unsubscribe = codenomad.onContext(context => {
-  // { apiVersion: 1, sessionId: string | null, locale, appearance: "light" | "dark" }
-  document.querySelector("#session").textContent = context.sessionId ?? "—"
-})
-// codenomad.getContext() returns the latest context, or null before initialization.
-// unsubscribe() removes this listener.
-```
+`GET /api/panel-scripts` returns an array of `{ manifest, digest, enabled }` objects for installed packages the host recognises.
 
-Never add an instance URL, auth token, directory, prompt, transcript, credential,
-filesystem handle, eval callback or native bridge to this API. Panels translate
-themselves using `context.locale`. Honor appearance, keyboard navigation, accessible labels and square host chrome.
-The panel can be unmounted whenever hidden, disconnected, disabled, replaced,
-removed, or when the project/session changes. Treat DOM state as disposable.
+- **ZIP**: `packages/rune-app/src/panel_scripts/import.rs` picks and uploads the file to `POST /api/panel-scripts/inspect`. The picker filters by MIME type `application/zip` on Android and by the `.zip` extension elsewhere. Review shows manifest, permissions and SHA-256; `POST /api/panel-scripts` sends the exact bytes, reviewed digest, observed installed digest (or `null`) and explicit trust.
+- **Catalogue**: `GET /api/panel-scripts/catalog` lists OpenCode integration bundles first, then adds entries from the [CodeNomad-Panels catalogue](https://github.com/NeuralNomadsAI/CodeNomad-Panels) only if their package IDs are still absent. The public index is a JSON object with a required `extensions` array, bounded to 256 KiB and 64 accepted entries. Each entry requires `manifest`, `digest` and `release: { tag, asset }`; `description` defaults to an empty string when omitted. The backend GET projects `manifest`, `description` and `digest`, with `integrationId` for a discovered bundle. `POST /api/panel-scripts/catalog/install` requires `acknowledged: true`, rereads the index and returns HTTP 404 if the package ID is absent. It checks the requested digest and verifies the exact release archive's digest and manifest against the fresh entry. It also checks the reviewed `manifest` and observed `installed` digest when supplied. Rune sends the acknowledgement and both review fields, with `installed: null` for a new install (`crates/codenomad-client/src/panel_scripts.rs`). Use immutable release assets with a stable package ID. Installed inventory and ZIP import use the local store independently of the catalogue. Removing a package from the public index leaves any installed copy and its activation grant intact.
+- **Integration bundles**: `packages/server-rs/src/extensions/scripts_integration.rs` filters inventory to active `neuralnomads.<id>` integrations and active third-party OpenCode plugins advertising `features.rpc: true` with a valid plugin ID. It probes `<pluginId>/panelBundle` for up to 32 distinct qualifying plugins, with a four-second deadline for headers and body and a 4 MiB body limit. Discovery returns the integration/plugin ID, manifest, description and deterministic digest. The combined catalogue probes the first ready workspace, or the first workspace if none is ready. `GET /api/panel-scripts/integrations?instanceId=…` discovers bundles for the specified workspace. `POST /api/panel-scripts/integrations/install` takes `{ instanceId, integrationId, id, digest, manifest, installed?, acknowledged: true }` and enforces the request deadline across headers and body. The repeat `panelBundle` call uses the supplied workspace's root directory, so an offer visible in the combined catalogue can fail to revalidate there. Before storing, the server compares the returned manifest, package `id` and digest with the reviewed selection, records the supplying `pluginId`, and checks `installed` against the current digest (absent or `null` expects a new install).
 
-Each mounting has a new one-use MessageChannel handshake bound to the injected
-document; never turn parent-window messages into an RPC dispatcher. Late HTTP
-results and old ports cannot initialize a different session or a
-reloaded/navigated document.
+Integration bundle discovery and installation use the same module validator as ZIP imports and installed inventory (`valid_files` in `packages/server-rs/src/extensions/scripts.rs`). Integration bundles accept only root-level script and JSON modules. Use a ZIP to ship `opencode.agents`, which requires at least one agent or skill file under `opencode/`.
 
-## Isolation and limits
+All three reviewed installation routes accept the query `?enableByDefault=true` to enable new packages and preserve the current activation choice on replacement. Catalogue activation requires the reviewed manifest and observed `installed` field. An omitted flag leaves changed code disabled. Identical packages retain their grant. On an installation receipt without `activationHandled`, the client enables a new package or a changed, previously enabled package by exact digest through the activation route.
 
-### API 2 assets
+Replacement keeps notes and copies preferences from an installed record the host recognises. A same-ID install over an incompatible hidden record starts with empty preferences. Installation, activation and removal write under `panel-scripts.lock`, which also covers any installed-digest comparison. The `panel-scripts.json` store holds at most 32 records and 16 MiB. Records this host cannot run stay out of the list and persist until a same-ID replacement.
 
-Use `apiVersion: 2` and the two permissions above. Inspection shows the additional
-current-session asset permission before the trust checkbox. The injected context
-advertises that package's API version.
-API 2 also receives `context.colors` (`background`, `surface`, `text`, `muted`,
-`border`, `focus`) from the current host palette. Palette changes republish context.
-`background` matches the native panel sections (`--surface-secondary`); `surface`
-is the reading canvas (`--surface-canvas`, resolved to a concrete colour). Apply
-`background` to the panel document so its `color-scheme` cannot substitute a
-browser-default canvas color.
+Enable or disable with `PATCH /api/panel-scripts/{id}` and `{ digest, enabled }`; remove with `DELETE /api/panel-scripts/{id}` and `{ digest }`. Both require the current installed digest and return `{ changed: true }` on success.
 
-```js
-const page = await codenomad.assets.list() // or list(page.cursor) for older pages
-// { status: "page", entries: [{ target, name, tool, mime, available }], cursor }
-const image = await codenomad.assets.read(page.entries[0].target)
-// { status: "asset", mime, uri: "data:...;base64,..." }
-const small = await codenomad.assets.read(page.entries[0].target, { thumbnail: true })
-// Raster-only, max 256px on either axis, PNG data URI.
-const stop = codenomad.assets.onChanged(() => { /* refresh displayed metadata */ })
-```
+Installed integration or plugin panels can follow their own OpenCode plugin without a separate review. An authenticated successful integration inventory read (`packages/server-rs/src/integrations/mod.rs`) queues a background check at the validated Location. It considers installed `neuralnomads.<id>` panels and panels with a recorded `pluginId`, and accepts a runnable bundle from that same plugin with a higher semantic version, the same panel ID, author and repository, and a permission set contained in the installed one. Under the store lock, the old digest must still match. The replacement keeps activation and preferences and publishes a store change so Rune can reload the installed list. On an inventory refresh, Rune disposes a running docked panel and its transient field state if its exact enabled digest is absent, whether the package was disabled, removed or replaced (`packages/rune-app/src/panel_scripts/poll.rs`). A floating panel keeps the installed list in demand even while the right pane is hidden; Rune closes the floating window when its running digest is revoked (`packages/rune-app/src/panel_scripts/detached.rs`). Other changes use explicit review.
 
-The host owns instance/session/package/digest selectors; the addon supplies only
-a bounded cursor or exact asset target. Each server call checks enabled API 2
-consent and fresh session Location ownership before and after the fixed native RPC.
-The existing presence-owned history bundle validates daemon-storage identity and
-session/project/workspace membership again. Reads refuse reverted, removed or
-replaced assets; targets carry the URI digest. Tool files stored as OpenCode media
-refs list and read as the inline data URIs native reads return (digest of the stored
-ref, sizes from the blob without loading it); a ref whose blob is gone is no asset.
+The public index is fixed to `https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json`. Publish catalog ZIPs as release assets in `NeuralNomadsAI/CodeNomad-Panels`: the backend downloads `https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download/<tag>/<asset>` using the validated index entry. Both downloads use bounded, credential-free HTTPS with a 15-second request limit. The index request stops at a redirect. Release downloads starting on `github.com` follow at most three redirects to `github.com`, `release-assets.githubusercontent.com` or `objects.githubusercontent.com` on the standard HTTPS port. Digest and manifest comparisons establish package integrity; publisher identity and ownership of the declared repository require separate verification. Never add arbitrary URL installation or a generic script RPC bridge.
 
-Pages return at most 64 metadata entries, examine at most 32 assistant messages and
-32 MiB of stored JSON per request (16 MiB per message), yielding between messages.
-The newest-first cursor is session/location/undo-bound and fixes the upper sequence;
-refresh includes later output, and listed message content may still change. One
-SQLite step/JSON parse remains synchronous and bounded by those byte limits. Read
-payloads are at most 8 MiB of embedded data URI; remote/local references stay
-listed as unavailable, and the host never fetches a URL or opens a local file.
+## HTML package endpoints
 
-The host fences old ports/session transitions, caps each frame at four concurrent
-reads, aborts on unmount/disconnect, and sends coalesced invalidations for tool
-completion, content changes, undo, deletion and reconnect. Thumbnails are derived
-only from authorized embedded raster bytes and never mount or change transcript rows.
-Before host bitmap decoding, PNG/JPEG/GIF/static-WebP headers must admit at most
-8,192 pixels per axis and 4,194,304 source pixels (summed across GIF frames).
-Malformed/ambiguous headers, animated WebP and AVIF have no host thumbnail;
-their metadata and demand-only full preview remain available to the addon.
+`packages/server-rs/src/extensions/mod.rs` serves a separate `panel-extensions.json` store (up to 32 records and 16 MiB) through `/api/panel-extensions`. The ZIP contains exactly two UTF-8 root files, `manifest.json` and `panel.html`, bounded to 2 MiB of ZIP, 4 KiB of manifest and 2 MiB of HTML. The parser rejects duplicate entries, encryption and symlinks. The API accepts `apiVersion: 1` with exactly `["session.context"]` as `permissions`, and the [API 4 manifest below](#api-4). Inspect returns manifest and digest. Install requires trust; omit `previousDigest` or pass `null` for a new ID, and supply the exact installed digest for an existing ID. New or changed packages start disabled; an identical digest preserves the existing record. Activation and removal compare the exact digest. Rune's Extensions manager uses the separate panel script store.
 
-### API 3 work items
+One stored API 2, API 3 or unsupported API 4 record makes the entire HTML store unavailable. The backend leaves the file intact and returns HTTP 503 for listing, retrieval and mutations, including activation, removal and replacement of the incompatible record. ZIP inspection validates the archive independently of the store.
 
-Use `apiVersion: 3` and its two permissions. Inspection shows the repository
-permission before the trust checkbox; the context also carries `colors` (API 2).
+HTML package activation is profile-wide: each package has one enable flag shared across the backend's workspaces. `GET /api/panel-extensions/{id}/panel?instanceId=…&digest=…` validates both query fields before checking the workspace or grant. An incomplete query returns `panel-extension-invalid` (HTTP 400). The route checks that the workspace exists, then checks the exact digest and enable flag before returning `{ html }`. Any workspace on that backend can retrieve the enabled package.
 
-```js
-const page = await codenomad.workItems.list({ kind: "pullRequest", query: "", page: 1 })
-// { status: "ok", repository: { provider, host, path, webUrl, access }, items, page, hasMore, total }
-// or { status: "unavailable", reason: "no_remote" | "unsupported_host" | "sign_in" | "rate_limited" }
-// items: [{ kind, number, title, state: "open" | "closed" | "merged", draft, author, labels, updatedAt, url }]
-await codenomad.workItems.open("pullRequest", page.items[0].number) // { opened: boolean }
-```
+The [HTML panel package example](../examples/panel-extension/README.md) shows inspection, installation, activation and retrieval through this API. The endpoint returns HTML as data; Rune's panel host executes PsychoScript ZIPs.
 
-`kind` is `issue` or `pullRequest` (GitLab merge requests). `query` holds words
-(a search among open items: literal quoted terms on GitHub, whose search
-qualifiers and operators are stripped) or `#number`/`number` (that item in any
-state, or none); pages hold at most 20 items, up to page 50, and never advertise
-a later one; `fresh` bypasses the 30-second cache. Addons choose only kind,
-query, page or number: the host (`server/src/forge/`) reads the project folder's
-`upstream` remote, else `origin`, else any forge remote (strictly validated host,
-HTTPS port and path segments), and never shows the addon the folder, the remote
-URL or credentials. Only items whose page lies under the repository's web
-address are published.
-
-github.com, gitlab.com, codeberg.org and gitea.com are read through the user's
-signed-in `gh api`, `glab api` or `tea api` (tea ≥ 0.12, with the login matching
-the exact host and port, its stderr status checked), falling back to their
-anonymous REST API (public repositories, low rate limits). Any other host is
-identified and read only through a CLI signed in to it, never contacted
-anonymously. CLIs run without a shell, with prompts, pagers, colour, update
-checks and telemetry disabled, a 15-second limit and a 4 MiB output budget;
-anonymous bodies are bounded to 4 MiB while streaming. CodeNomad stores no token.
-Private repositories without a sign-in report `sign_in`.
-`ForgeWorkItems.openRepository` shares this detection and bounded transport with
-Missions repository-activity reads. Remote discovery ignores inherited Git redirection,
-checks cancellation between Git reads and uses one ten-second discovery deadline.
-
-Repository discovery and page reads are shared loads (`forge/shared-loads.ts`):
-identical callers join one load, which is cancelled (CLI process or fetch) once
-every caller has gone; a caller already gone starts nothing, a cancelled load is
-never joined and cache eviction never drops a running one. Every CLI process or
-fetch, discovery included, runs within one host-wide budget: four at once,
-sixteen waiting, further reads refused. The
-routes cancel a read whose caller disconnects, recheck consent before and after
-each read and drop the result when the project closed meanwhile. `open` asks the
-server for the item's page on the repository's own forge (`forgeWebUrl`), never
-an addon URL, and opens it through the host's external link opener: one open at
-a time, at most once a second measured at the opener. The channel caps four
-requests per frame and aborts on unmount and transport loss.
+The manifest requires `id`, `version`, `name`, `author`, `license`, `repository`, `apiVersion` and `permissions`; unknown fields are rejected. The HTML endpoint uses the same [manifest metadata rules](#package-layout-and-limits) as the Rune ZIP endpoint.
 
 ### API 4
 
-Use `apiVersion: 4`, `session.context` and at least one of the permissions below.
-Each permission is one capability with fixed methods and one install sentence
-(`panelExtensions.api4.<permission>` in every locale); inspection lists them before
-the trust checkbox, activation grants the whole set and replacement revokes it. The
-bridge defines only the objects of declared permissions, and every server route
-(`server/routes/panel-extension-api4.ts`) checks its own permission on the enabled
-exact package before and after IO. Never add a permission registry, generic RPC or partial grant.
-
-| Permission | Frame API | Host authority |
-|---|---|---|
-| `session.images.read` | `images.status()`, `images.list(cursor?)`, `images.read(target, { thumbnail })`, `images.onChanged(listener)` | displayed conversation; session-pruning `images`/`imageRead` ([gallery](SESSION_PRUNING_RPC.md#image-gallery)) |
-| `session.images.prompts` (requires the above) | adds `prompt`, `promptTruncated`, `model` to generations and proven images | only in a root session marked `codenomad.companion: images`, enforced by the plugin |
-| `composer.prefill` | `composer.prefill({ text, refs? })` | displayed conversation's composer; `imageReference` per target |
-| `images.conversation` | `conversation.status()`, `conversation.open()`, `conversation.startNew()` | the displayed conversation's Location (else the instance's), `images-conversation.ts` |
-| `opencode.designAgent` | none | while enabled, this backend's leases request the Design agent (`opencode/design/demand.ts`) |
-| `panel.preferences` | `preferences.get()`, `preferences.set(object)` | the server profile's store, per extension |
-| `panel.notes` | `notes.get()`, `notes.set(text, revision)`, `notes.list(cursor?)`, `notes.delete(sessionID, revision)`, `notes.open(sessionID)`, `notes.onChanged(listener)` | displayed conversation; the server profile's store, per extension and [project identity](AGENT_MEMORY.md) |
-| `repository.workItems.read` | API 3's `workItems.list(options)`, `workItems.open(kind, number)`, same messages and routes | as API 3, through API 3's own dispatcher and limits (not the API 4 channel's) |
-| `repository.worktrees.read` (requires the above) | `worktrees.list()`, `worktrees.onChanged(listener)` | the repository's linked branches (`forge/work-item-branches.ts`) joined to the worktree inventory |
-| `repository.worktrees.write` (requires the above) | `worktrees.open(kind, number)` | a host dialog, then `workItemBranch`, `createWorktree` and the family move |
-
-```js
-const status = await codenomad.images.status()
-// { generation: "available" | "disabled" | "unsupported", imageModels, designAgent: "present" | "absent" | "user",
-//   contentVersion, chatModelSeesImages: boolean | null }
-const page = await codenomad.images.list() // { status: "page", entries, cursor } or { status: "blocked", reason }
-const image = await codenomad.images.read(page.entries[0].target, { thumbnail: true })
-// { status: "asset", mime, uri } | { status: "not-previewable" } | { status: "blocked", reason }
-codenomad.images.onChanged(({ gallery, status }) => { /* gallery: restart from page 1; status: read it again */ })
-await codenomad.composer.prefill({ text: "Refine {{1}}", refs: [target] }) // "added" | "busy" | "no-session" | "too-long" | "invalid"
-await codenomad.conversation.status()
-// { lookup: "found" | "absent" | "unknown", imageCount: number | null, lastUsed: number | null, displayedIsImages,
-//   gitExclusion: "excluded" | "missing" | "not-repository" | "unavailable" | null }
-await codenomad.conversation.open() // { opened, created }; codenomad.conversation.startNew() → { opened }
-await codenomad.preferences.get() // object, or "unavailable"
-await codenomad.preferences.set({ imagesPerTurn: 3 }) // "saved" | "too-large" | "invalid" | "unavailable"
-await codenomad.notes.get() // { text, revision } | null (no note, or no displayed conversation)
-await codenomad.notes.set("Plan", 0) // { status: "saved", revision } | { status: "conflict", note } | { status: "too-large" | "full" | "no-session" }
-await codenomad.notes.list() // { notes: [{ sessionID, title, text, revision, updated, orphan }], cursor }
-await codenomad.notes.delete(sessionID, revision) // { status: "deleted" | "conflict" }
-await codenomad.notes.open(sessionID) // { opened }
-codenomad.notes.onChanged(() => { /* read again */ })
-await codenomad.worktrees.list() // [{ kind, number, branch, worktree, current }], or "unavailable"
-await codenomad.worktrees.open("pullRequest", 7) // "confirming" | "current" | "conflict" | "busy" | "no-session" | "unavailable"
-codenomad.worktrees.onChanged(() => { /* list again */ })
-```
-
-- **Status** reads the session's Location (without a displayed conversation, the
-  instance's current Location): generation from `experimental.image_generate` in the
-  daemon schema and its effective value, on unless `false` (`opencode/image-settings.ts`), image models
-  from the Location's image catalog, the Design agent's content mark
-  (`opencode/design/status.ts`), and whether the effective chat model (session,
-  else its agent's when available, else the native default) lists an `image*`
-  input. No provider name or key leaves the host.
-- **Gallery** pages are the plugin's own, with `blocked` reasons passed through
-  (`conflict` restarts from the first page). Full-size reads and thumbnails both pass
-  `assertThumbnailBounds` first; outside the bounds the answer is `not-previewable`,
-  which AVIF always is, since its grids cannot be bounded before decoding. Without a
-  displayed conversation the list is empty.
-- **Invalidations** reuse native events, coalesced over 300 ms into one
-  `images:changed`, delivered to each `images.onChanged` listener as a frozen
-  `{ gallery, status }`: the displayed session's tool calls and results, synthetic
-  notices, updates, moves, deletion, reverts, compaction and prunes set `gallery`
-  (restart from the first page); agent, skill, configuration, plugin, model, provider,
-  integration and credential events set `status` (read `images.status()` again);
-  reconnects set both. Never poll.
-- **Prefill** (`components/panel-extensions/composer-prefill.ts`, [Composer](COMPOSER.md)):
-  `{{n}}` markers (1 to 16) must match `refs` exactly; each reference is revalidated by
-  its own `imageReference` call, in that call's own read transaction, when the request
-  arrives, and cited as a backtick-quoted Location-relative path, never substituted;
-  any refused reference makes the whole prefill `invalid`. The added text is at most
-  2,048 UTF-8 bytes after substitution; the resulting draft is refused when its trimmed
-  text starts with `/` or when the picker's own `findMentionStart` finds an open
-  mention at its end. One write of the draft captured at mount, rechecked just before.
-  At most one request a second per extension and window: every request accepted past
-  the session, shell and rate checks counts, including one that then answers `invalid`
-  (malformed input and more than 16 references are refused before counting); shell
-  mode answers `busy`. Desktop focuses the composer and retakes focus once a frame
-  later; a phone answers, then closes the floating panel and requests composer focus.
-  Prefill only writes the draft: never send, attach or run anything from it.
-- **Conversation**: `open`/`startNew` resolve title, agent and model as the host's own
-  action (`stores/images-conversation.ts`), answer the frame, then show the
-  conversation (closing the phone panel); they alone append the `.codenomad/design/`
-  exclusion. `status` never writes. For a found conversation it adds its last update
-  (`lastUsed`), `imageCount` (its read-back images when the whole gallery fits the one
-  page read, i.e. no further cursor; otherwise `null`, never a partial total) and
-  `gitExclusion` from a read-only check (`checkDesignFolderExclusion`): the execution
-  host's Git resolves the exclude file as for the append, and its lines, compared as Git
-  reads them, give `excluded` or `missing`; `not-repository` and `unavailable` as for
-  the append.
-- **Preferences**: one plain JSON object per installed record, replaced whole, at most
-  4 KiB serialized; written through the store's queue and atomic write without a
-  catalogue change event. Disabling keeps them; replacement and removal drop them. Only
-  the enabled exact package declaring the permission reads or writes them; a corrupt
-  store, another digest or a missing package answers `unavailable`, never rewriting the
-  file. An invalid stored entry alone reads `{}`. Panels keep only their own display
-  settings there; never treat preferences as a security boundary.
-- **Notes**: one plain-text note per session, at most 32 KiB UTF-8 and 256 per project,
-  filed in `panel-extensions/notes/<key>/<project>.json`, where `<key>` is a random UUID the
-  installed record holds (kept by replacement), under the agent-memory project
-  identity of the displayed conversation's Location (else the instance's): worktrees of
-  one repository share them, clones only when their selected remotes normalize to the
-  same repository (a local-path remote identifies each clone's own root). Like agent
-  memory, notes need Git to resolve that identity; without it they are unavailable.
-  `get`/`set` act only on the displayed conversation; `set` replaces the note when
-  `revision` is its current one (0 for none), else answers `conflict` with the current
-  note; empty text deletes it. Each project file keeps the highest revision it issued,
-  deleted notes' included, so a recreated note never takes a stale writer's; a file
-  listing a session twice or a revision above that mark is corrupt.
-- **Notes writes**: every catalogue mutation (preferences included), note write and note
-  read runs in the store queue under one profile-wide cross-process lock (agent memory's
-  `memory/lock.ts`, `panel-extensions/catalogue.lock`): across backends sharing the
-  profile, the exact grant, the compare and the write are one transaction, and no read
-  sees a removal in progress. A slow release delays the answer at most 250 ms; the next
-  acquisition awaits it. Under it a write rechecks the project identity, read again
-  uncached, then the session's Location (or the instance Location's ownership), before
-  any answer (a `conflict` included), then, once the bytes are staged and right before
-  the rename, the request's deadline, connection, instance placement and the anchor
-  worktree's deletion fence. Passing that last check starts the commit: from then on the
-  rename's own outcome settles the route, not the deadline or the caller's departure,
-  and a committed write answers `saved` as is. Reads recheck the project identity after
-  their last read; `open` also its target's, and the target worktree's deletion fence.
-- **Notes reads**: `list` pages the project's notes newest first (16 a page, decimal
-  cursor; same-instant writes by revision), with the session's current title while it is
-  still in the project as some open window resolves it, else the last title written
-  (titles at most 256 UTF-16 units, never half a character); deleted sessions are
-  `orphan`s. `delete` takes any note of the project at its revision; `open` shows only a
-  session with a note in the project, owned by this window and still in that project,
-  answering the frame first; its navigation gesture is taken when the request arrives,
-  so a later user action wins, and it stops on unmount, on any disconnection (even once
-  reconnected) or a native generation change. Writes publish a data-free
-  `panelExtensions.notesChanged { id }` on their backend; the channel coalesces it with
-  reconnects, with session deletions in any instance and with any other instance's
-  reconnection (another clone may share the project) into `notes:changed` for that
-  package only, and the frame reads again. Another backend sharing the profile sees
-  the change on its next read, as for the catalogue and preferences. Deactivation and
-  replacement keep notes. Removal drops the record and with it the key, so the catalogue
-  write alone commits it (a failure or a crash before it keeps everything, and a
-  reinstall gets a new key); the files are deleted after, best effort. The confirmation
-  names them.
-- **Worktrees** (`forge/work-item-branches.ts`, `worktrees` in `api4-channel.ts`):
-  - *Link.* Host-owned data in the repository's config:
-    `branch.<name>.codenomad-work-item = <host>/<path>#<kind>/<number>@<start commit>/<name>`, where
-    `<name>` is `issue-N` or `pr-N` and the identity keeps the path's case (only the host is lowered).
-    Git drops it with the branch; a copy or rename never matches its own name. A branch name alone is
-    never proof.
-  - *Identity.* The exact lookup (`workItemBranchLookup`, used to open) accepts the branch when its
-    reflog's creation entry is CodeNomad's own (`update-ref -m 'codenomad: work item <kind>/<number>'`,
-    from the null object ID; read through Git when reflogs are not files, as with reftable), whatever
-    rewrites followed (a rebase). Without that entry (expired, or no reflog) the start commit must still
-    be an ancestor. Any other creation entry, a logged copy or rename into the name, an unlinked branch
-    of that name, or one differing only by case (one ref on case-insensitive file systems) answers
-    `conflict`. Every lookup and write first requires the selected remote, read without the forge cache,
-    to still name the repository (an `upstream` added meanwhile included): otherwise a lookup or list
-    answers `unavailable` and a write `changed`.
-  - *List.* `list` joins the links (at most 200, advisory) to the server's fresh worktree inventory:
-    `worktree` when any checkout has the branch, even one lacking the opened folder; `current` when every
-    loaded member of the displayed family is in it. `onChanged` fires when the inventory, a worktree's
-    branch or the family's worktree changes, and once after a reconnection; not when a link alone changes.
-  - *Open.* `open` answers `conflict` or `unavailable` (a checkout lacking the opened folder) before any
-    dialog, `current` when the family is already there, else `confirming`, then shows the host's own
-    confirmation (title: the extension's name; detail: the repository), one at a time, never over another
-    host dialog, reserved before answering (a concurrent `open` answers `busy`), aborted on unmount,
-    connection loss or the frame navigating away, and `busy` for 10 s after a refusal so a panel cannot
-    hold the modal up. Acceptance looks the item up again against the fresh inventory (consent rechecked)
-    and refuses any changed repository or target.
-  - *Create.* `workItemBranch` (given the confirmed repository) returns the linked branch or creates one,
-    never forced, one at a time per Git common directory: `issue-N` at the HEAD of the family's worktree
-    checkout root (`fromSlug`, issues only), or `pr-N` at `refs/pull/N/head` (GitHub, Gitea) or
-    `refs/merge-requests/N/head` (GitLab), fetched from the selected remote by name with `--refmap=` into
-    a scratch ref, in its own process outside the shared Git worker, its tree stopped
-    (`stopWindowsProcessTree` on Windows, its process group elsewhere) when the caller goes away or after
-    15 s. The remote and consent are checked right before `update-ref` creates the branch (only if absent)
-    and again right after; a late change undoes the write: the link always, the ref at that tip unless a
-    checkout or other branch settings adopted it meanwhile.
-  - *Move.* Before each host mutation the exact lookup must still grant the item's branch for the
-    confirmed repository. `createWorktree` checks out that branch only at the returned tip (`revision`;
-    never recreated or guessed from a remote-tracking branch), and `setWorktreeSlugForParentSession`
-    moves the whole family (`wholeFamily`), rechecking inside the move queue right before dispatch and on
-    the server (`branch`) that the target still checks out that branch. A refused move keeps the created
-    worktree and reports its own failure.
-- **Channel** (`api4-channel.ts`): one dispatcher per mounting. Frame-supplied capability
-  and method names select only own entries of `Map`s; never index an object with frame
-  data (inherited names such as `constructor` would run). Inputs are validated per
-  method, and deferred host actions are host functions only (`typeof after === "function"`). The bridge refuses a
-  fifth pending request and the host refuses one too, so the cap holds for any sender on
-  the port. Each request is answered or failed within 19.5 s (the bridge's own limit is
-  20 s), its fetch aborted so the route cancels the plugin call. Results after unmount, a
-  session change or the deadline are dropped. Host actions that remove the frame
-  (showing the conversation, closing the phone panel) run one task after the answer is
-  posted, so the frame handles its answer first; showing the conversation then selects
-  it only if the mount's conversation is still the selected one after hydration (a
-  conversation the user picks meanwhile wins; the phone panel still closes).
-- **Server routes** settle on their 19 s deadline or the caller's departure even while a
-  read still waits: the answer races the abort, and the signal reaches every daemon read
-  the route makes (each also bounded to 8 s), image settings included. The conversation
-  helper (`resolveImagesConversationAt`) unwinds on abort too, so its worktree-deletion
-  fence is released at once. Each read registers a fence; after the last
-  read the route re-reads the session (same Location, still owned) or the Location's
-  ownership, then the extension's consent, then asserts every connection it read through
-  as current, synchronously, before answering. Any change fails the request.
-
-Prompts reach the frame only with their separate permission; an approved author can
-exfiltrate them like API 2 bytes, which the install sentence and the help state.
-
-### Sandbox
-
-Author code runs in an iframe with `sandbox="allow-scripts"` as its only grant.
-The sandbox flags, CSP and document prefix come from `lib/offline-html-frame.ts`,
-which the workspace HTML preview shares (`dev-docs/FILES_PANEL.md`).
-A host-inserted CSP precedes author bytes and allows only inline scripts/styles
-and data/blob image assets: network APIs, external scripts/styles/images, nested
-frames, base URLs, objects and form targets are blocked. Windows Tauri may inject
-native bridge objects into subframes; the frame's opaque origin, CSP and native
-transport restrictions must prevent their use.
-
-A hostile approved author can still hang its renderer and attempt
-self-navigation, which CSP blocks only partly; a navigated document never
-acquires the context handshake and is detached on the next load. Install only
-trusted authors and never pass secrets to extensions. Qualify desktop-native
-command denial with the native fixture, beyond Chromium frame tests.
-
-## Independent GitHub repository rules
-
-Copy `examples/panel-extension/` into a separate repository, replace its example
-identity/repository, and commit source, license, README, manifest and build recipe.
-Publish a GitHub Release with:
-
-1. A tag matching the manifest version, e.g. `v1.0.0`.
-2. An immutable `namespace.name-1.0.0.zip` release asset and SHA-256 file.
-3. Supported API major, requested permissions, changelog, maintainer and issue URL.
-4. Reproducible build/test instructions and dependency licenses if bundling a UI.
-5. Security reports handled by the extension author; never request credentials,
-   weaken the sandbox, depend on application internals or auto-run commands.
-
-Build the ZIP and its `.sha256` file with the commands in
-`examples/panel-extension/README.md` and publish that asset (never GitHub's
-source ZIP, which adds a parent directory and extra files). Submit a catalogue PR to the official
-repository with the full manifest, plain-text description, exact tag/ZIP filename
-and SHA-256; see its `CONTRIBUTING.md`.
-
-## Online catalogue and download boundary
-
-The backend fetches only the fixed public HTTPS index
-`https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Extensions/main/catalog.json`.
-Opening the manager loads catalogue metadata only. Display reads coalesce
-and cache for 30 seconds; Refresh bypasses the snapshot. A failed online read never
-disables installed addons or local ZIP installation. The UI shows unsupported
-API/permission entries as incompatible and disables their install action.
-
-Selecting an entry reads a fresh index and downloads that **exact** tagged asset.
-The hash and full ZIP manifest must match the catalogue. Confirmation repeats the
-fresh index/download verification: withdrawal, changed digest/metadata, corrupt
-bytes, a changed installed target or missing consent cannot silently install a
-different package.
-
-Index schema 1 is `{ schemaVersion: 1, extensions: [...] }`. Each entry has
-`manifest`, `description`, `digest` and `release: { tag, asset }`; unknown fields
-and duplicate addon IDs are rejected. Limits are 128 entries and 256 KiB UTF-8.
-Packages use the same existing ZIP/storage budgets and disabled-first policy.
-
-Clients submit only the addon ID/digest; repository/tag/asset URLs are derived
-from the validated index. Downloads allow only HTTPS `github.com` and its exact
-public release CDN hosts `release-assets.githubusercontent.com` and
-`objects.githubusercontent.com`, with at most three redirects and a 15-second
-deadline. Credentials, nonstandard ports, arbitrary hosts/protocols, redirected
-catalogues and oversized streamed bodies fail closed. Never send a GitHub token,
-CodeNomad cookie, directory, session content or provider secret upstream.
-
-The reviewed index is the sole integrity source. Removing an index entry blocks
-only future online installation; installed copies and local ZIP installation remain.
+The HTML package endpoint accepts API 4 with exactly `session.context` and `opencode.designAgent`. The latter serves only as a manifest compatibility field. The Design agent comes from enabled Rune scripts with `opencode.agents` through the `codenomad` lease (`packages/server-rs/src/extensions/lifecycle.rs`).
 
 ## Checks
 
-```sh
-node --import tsx --test packages/server/src/panel-extensions/extension.test.ts
-node --import tsx --test packages/server/src/panel-extensions/catalog.test.ts
-node --import tsx --test packages/server/src/opencode/session-pruning/assets.test.ts packages/server/src/server/routes/panel-extension-assets.test.ts
-node scripts/test-panel-extension-native.mjs # isolated Tauri: WebView2, WKWebView or WebKitGTK
-node scripts/test-panel-extension-native.mjs --api2
-node scripts/test-panel-extension-native.mjs --api3
-node scripts/test-panel-extension-native.mjs --api4
-node scripts/test-panel-extension-electron.mjs # real preload, createWindow webPreferences; Linux may add --no-sandbox
-node --import tsx --test packages/server/src/forge/forge.test.ts packages/server/src/forge/work-item-branches.test.ts packages/server/src/server/routes/panel-extension-work-items.test.ts
-node --conditions=browser --import tsx --test packages/ui/src/components/panel-extensions/work-items-channel.test.ts
-node --conditions=browser --import tsx --test packages/ui/src/lib/backend-panel-extensions-routing.test.ts
-node --import tsx --test packages/ui/src/components/panel-extensions/image-bounds.test.ts
-node --import tsx --test packages/server/src/panel-extensions/api4.test.ts packages/server/src/server/routes/panel-extension-api4.test.ts packages/server/src/remote-control/panel-extension-remote.test.ts
-node --conditions=browser --import tsx --test packages/ui/src/components/panel-extensions/composer-prefill.test.ts packages/ui/src/components/panel-extensions/api4-messages.test.ts
-node scripts/run-session-pruning-native.mjs /absolute/path/to/opencode # isolated CLI/config/database
-# from packages/ui:
-node --import tsx --test tests/browser/panel-extensions.test.ts
-node --import tsx --test tests/browser/panel-extension-api4.test.ts # real composer beside the real panel
-```
-
-Server checks cover format/permission/API validation, ZIP bounds/path attacks,
-durable general activation, conservative legacy consent, replacement revocation,
-concurrent changes and corrupt-state preservation. Catalogue checks cover SSRF/redirect/budget rejection, manifest/hash
-verification, metadata-only discovery and withdrawn selections after warm reads.
-Rendered tests use the real right panel, installer, routes and event dispatcher
-for online browse/search/consent, offline fallback, incompatibility and lifecycle.
-The native runners share `scripts/panel-extension-native-probe.mjs`: the frame is
-built from `PANEL_EXTENSION_SANDBOX` and `panelExtensionDocument` (the real panel
-must use that constant as its only sandbox), and must report `self.origin === "null"`,
-an unreachable `parent.document`, no native line besides the host's positive
-control, no request to the loopback leak counter (fetch, XHR, beacons, sockets,
-event streams, workers, images, scripts, styles, fonts, media, frames, objects,
-forms, popups) and exactly one port answer per declared method. Each run also hosts
-the same frame with `allow-same-origin` added and with the CSP meta removed, and
-fails unless the probe detects both.
-
-The macOS (WKWebView) and Linux (WebKitGTK) runs are manual, on the macOS and
-Ubuntu test VMs, after each change to the frame document, bridge, panel iframe or
-desktop hosts. Each host needs a checkout of the change with `npm ci` and
-`npx --no install-electron` (Electron's binary), the Node release pinned in
-`.node-version`, Rust's `cargo` on `PATH` and Tauri 2's platform
-prerequisites (Xcode Command Line Tools; WebKitGTK 4.1 and libsoup 3 development
-packages). Both webviews need the desktop session of a logged-in user:
-
-- **Ubuntu (GNOME Wayland)**: with the user logged in at the console, a shell over
-  SSH reaches that session by exporting
-  `WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus XDG_SESSION_TYPE=wayland`,
-  then runs `node scripts/test-panel-extension-native.mjs` with no option and with
-  `--api2`, `--api3` and `--api4`, and `node scripts/test-panel-extension-electron.mjs`.
-  Electron's OS sandbox needs `node_modules/electron/dist/chrome-sandbox` owned by
-  root with mode 4755; otherwise Electron refuses to start, and
-  `--no-sandbox` runs the probe without that OS layer.
-- **macOS**: log in to the desktop at the VM console (after resuming, correct the
-  clock with `sudo sntp -sS time.apple.com`), open Terminal in that session, and run
-  the same five commands. Over SSH without a desktop login the WKWebView host
-  never loads its page and the runner fails on its 60-second limit.
-
-A run counts only when every command prints its summary and exits 0; record the
-host, OS version and each summary's `real` line in the review.
-
-## Agent conventions
-
-- Right-panel customization keeps Extensions below a separator in a native disclosure, collapsed on each popup opening. Expanding mounts one compact searchable list combining installed and online addons, deduplicated by ID; collapse, dismissal and inactive/instance changes dispose its requests and confirmations; never add separate list modes or a floating extension window. The per-addon checkbox above the disclosure is the sole activation control, including for disabled installed addons; never add a manager switch or a per-window visibility gate. Reset changes built-in layout only, never addon consent. Keep metadata on hover/focus and technical consent details folded; retain explicit trust and digest-bound replacement/removal. Installation and activation are profile-wide. Legacy folder grants never become general consent.
-- External panel extensions use `components/panel-extensions/` and `styles/panels/panel-extensions.css`. The official online catalogue is in `NeuralNomadsAI/CodeNomad-Extensions`; metadata discovery never downloads author code. Inspect/install revalidate the exact index/manifest/digest and use bounded credential-free HTTPS GitHub release downloads, never client-provided URLs. Never import author JavaScript into the main renderer or expose native/OpenCode bridges. ZIPs contain only a manifest and a self-contained HTML panel; install/replacement revokes activation. API versions cover only the public `window.codenomad` contract; never make internal Solid modules or import paths part of it.
-- Extension API 3 requires explicit `repository.workItems.read` consent. `work-items-channel.ts` takes only kind/query/page/number from addons; the project folder, remote, provider and credentials stay host-side in `server/src/forge/` (CLI sign-ins or anonymous REST on the public forges only, never stored tokens, never `--paginate`, never addon text inside forge query syntax, never anonymous requests to other hosts). Opening uses the server-built forge page through `openExternalUrl`, rate-limited; never open addon-supplied URLs. Each API version carries exactly its own capability.
-- API 4 worktree writes happen only after the host's own dialog; addons never name a branch, remote, revision or worktree.
-- Extension API 4 is a finite permission set (`PANEL_EXTENSION_API4_PERMISSIONS` in `panel-extensions/contract.ts`): one permission = one capability, fixed methods, one install sentence in every locale and its own server-side check. Adding a permission means a new contract entry, schema case, bridge object, route and sentence together; never a registry, a pass-through method or an author-chosen session/Location. `api4-channel.ts` owns the 19.5 s deadline, four-request cap and mount/session fencing for every API 4 method except `workItems`, which keeps the API 3 channel and its limits; keep APIs 1 to 3 on their exact tuples and channels. Worktree placement follows [WORKTREE_SESSION_PLACEMENT.md](WORKTREE_SESSION_PLACEMENT.md).
-- Extension API 1 stays context-only; API 2 requires explicit `session.assets.read` consent. `assets-channel.ts` derives session authority from the current mounted host, never author selectors, and exposes only bounded asset pages/exact digest-bound embedded reads. Use the presence-owned history bundle's fixed `assets`/`assetRead` methods, never transcript stores, generic RPC, remote downloads or filesystem fallbacks. Recheck consent and Location ownership after IO; revoke old-port/session/reconnect results. Gallery HTML belongs in the independent catalogue repository; never add it to the application renderer.
+- `cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml extensions` covers ZIP limits, manifest, grants, catalogue installation, stored packages, notes and bundle parsing.
+- `cargo +1.99.1 test -p codenomad-panel-script` covers the script bridge and Rune controls.
+- `cargo +1.99.1 test --manifest-path packages/rune-app/Cargo.toml panel_scripts` covers the native panel host and ZIP review.
+- For authoring, the `panel-preview` example (`crates/codenomad-panel-script/examples/panel-preview.rs`) reloads a panel from `PANEL_DIR` and can use `preview.json` for host replies. Run `PANEL_DIR="/path/to/panel" cargo +1.99.1 run -p codenomad-panel-script --features preview --example panel-preview` in a POSIX shell.

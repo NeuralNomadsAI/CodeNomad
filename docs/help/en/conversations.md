@@ -1,12 +1,14 @@
 # Conversations
 
-Messages render Markdown, code, diffs and supported tool-result images. Multi-file patches show per-file changes up to the display limit; copying the tool output includes all files. **Message content** changes visibility without deleting stored parts; [History](history.md#operation-reference) distinguishes display controls from cleanup.
+Messages render Markdown, Unicode LaTeX math, code, diffs and supported tool-result images. Inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) LaTeX math render as readable Unicode typography while leaving currency amounts, shell variables and code untouched. Multi-file patches show per-file changes up to the display limit; copying the tool output includes all files. **Message content** changes visibility without deleting stored parts; [History](history.md#operation-reference) distinguishes display controls from cleanup.
 
 Reasoning and tool headers show how long each step took, counting live while it runs; durations under one second are not shown. When **Tokens** is shown in **Message content** (the **Everything** preset shows it), each agent message ends with one token and cost line after its final text. That line adds up the message and the messages holding the tools and reasoning that its **Remove tools and reasoning from this response** action covers, within the loaded transcript; expand it for reasoning and cache counts.
 
 ## Mermaid diagrams {#mermaid}
 
-Fenced `mermaid` and `mmd` blocks render with Mermaid Tiny after streaming finishes. Use **Show source** / **Show diagram** in the code header; Copy keeps the source text. Tiny excludes mindmaps, architecture diagrams and KaTeX. Rendering is local and network-disabled, with a 50,000-character and 500-edge limit.
+Wide flowcharts can switch to a top-down layout to fit the available width.
+
+Fenced `mermaid` and `mmd` blocks render as native diagrams as complete lines arrive. If a line cannot be drawn, the last valid diagram can stay visible until the block closes. Use **Show source** / **Show diagram** in the code header; Copy keeps the source text. Architecture, kanban and packet diagrams show their source. Rendering is local and network-disabled, with a 50,000-character and 500-edge limit.
 
 ## Find and navigate conversations {#navigate-conversations}
 
@@ -40,14 +42,21 @@ Open **Search sessions…** and choose **Archived sessions** or **All sessions**
 ## Choose Agent, Model and Thinking {#agent-model-thinking}
 
 1. Use the composer footer's agent and model selectors before sending.
-2. If the model exposes variants, select its **Thinking** effort; **Default** leaves the native default in use.
+2. If the model exposes variants, select its **Thinking** effort; **Default** leaves the native default in use. The level belongs to the conversation across tabs. New subagents inherit it unless they have their own model.
 3. Send the next prompt and check the response's agent/model metadata when diagnosing a result.
 
-A new conversation starts with the agent OpenCode resolves as its default, which a plugin can set, unless you choose another. The selectors' tooltips show their shortcuts.
+A new conversation starts with the agent OpenCode resolves as its default, which a plugin can set, unless you choose another. Subagent profiles are marked with a **subagent** badge in the agent selector and the `@` picker. The selectors' tooltips show their shortcuts.
 
 These are execution choices for subsequent sends, not edits to earlier responses. Reading an old timeline passage does not replace the composer's current choices with historical metadata. Model visibility, favorites and provider connections are managed in [Providers](providers.md).
 
 ## Drafts and attachments {#drafts-attachments}
+
+Select message text and right-click the selection. On a phone, the actions appear automatically. **Add as quote** and **Add as code** insert the text at the draft cursor or replace the selected part of the draft. **Copy** puts just the selected text on the clipboard.
+
+With startup restoration enabled, the desktop app restores files and pasted images in saved drafts, within the attachment limits.
+
+Hover over an image attachment to preview it, or use **Enlarge image** to open it at a larger size.
+Use **+** and **−** to zoom. Select the percentage to fit the image to the window. **Esc** resets the zoom first, then closes the preview.
 
 1. Compose in the selected conversation. Switching conversations retains its draft rather than sending it.
 2. Choose **Attach file…** in the composer's **More actions** menu, or drop or paste, for files from this device; or type `@` to select project files, agents or skills.
@@ -79,7 +88,7 @@ Drafts are client-side working state, not shared native messages. Startup restor
 ## Commands and Shell mode {#commands-shell}
 
 1. Type `/` and select a discovered custom command, then supply its arguments.
-2. For a direct shell command, type `!` at the start of an empty composer to enter **Shell mode**.
+2. For a direct shell command, type `!` at the start of an empty composer — or while reading the conversation with an empty composer — to focus it and enter **Shell mode**.
 3. Send the command. The command and its output appear in the conversation like an agent shell call. To leave Shell mode without running it, use Escape, or Backspace in an empty field.
 
 Only known slash-command names take the custom-command route; unknown `/text` is an ordinary prompt. File/image attachments are not sent through that command route and remain available for a later prompt; pasted text used in arguments is resolved into the arguments.
@@ -99,6 +108,8 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Editing restores a pending prompt and its removable attachments into the composer; **Cancel editing** leaves the edit flow. A prompt already consumed by OpenCode is no longer an editable pending entry. Removing an entry does not undo work already performed.
 
+If a prompt stays unconfirmed after the send attempt ends, choose **Keep as draft**. CodeNomad checks once: if the session is idle and OpenCode reports the exact message ID missing, you can send the draft again. If the session is still running, the message is found, or the check fails, CodeNomad shows why sending remains blocked. Nothing is sent automatically. The original message may still arrive or may have run; check the conversation and prompt queue before sending again.
+
 ## Ask a side question with /btw {#side-question}
 
 1. Send `/btw your question` in an existing conversation, or `/btw` to open the side-question window.
@@ -107,7 +118,7 @@ At rest, an ordinary send uses the normal immediate route regardless of that swi
 
 This is one separate model request using the session context. It does not run a tool loop, take actions or append its question/answer to the conversation. File/image attachments stay in the composer; pasted text used in the question is included as text.
 
-Closing cancels the pending side request without interrupting the main session. Leaving the active conversation clears this ephemeral window; copy anything you need first.
+The side-question window floats as a non-modal overlay over the conversation without shifting the composer; press **Escape** to close it, and send `/btw` again to reopen the last answer without another model request. Closing cancels a pending side request without interrupting the main session. Leaving the active conversation clears this ephemeral window; copy anything you need first.
 
 ## Keep working toward a goal with /goal {#goal}
 
@@ -121,16 +132,22 @@ A goal belongs to its conversation: subsessions and forks start without one. Ope
 
 1. Create or manage scheduled or event-driven automations in a conversation with `/automation` (or through the agent's automation tools).
 2. While the conversation has automations, **Status** lists them above **Tokens** (below **Goal** when one is set): each row shows its state (**Active**, **Paused** or **Done**), name, next run or schedule, and run count. Completed automations stay folded under **Done (N)** until expanded.
-3. Hover or focus a row to read its trigger, schedule and last output, or click it to open its details window. Use **Pause automation**, **Resume automation**, or **Delete automation** on a row to control it directly.
+3. Hover or focus a row to read its trigger, schedule and last output, or click it to open its details window. Use **Run now** (for active timed automations when supported by OpenCode), **Pause automation**, **Resume automation**, or **Delete automation** on a row to control it directly. While a run is in progress, the row shows **Running** and hides **Run now**.
 
 Only automations belonging to the active conversation are shown. Deleting an automation cannot be undone and does not revert work already performed. Without automations, or with an OpenCode service that does not expose the automation API, the block does not appear.
 
 ## Fork, undo and recover a failed run {#fork-errors}
 
+Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
+
 1. On a message, choose **Fork after this message** to create a conversation after that point without replacing the original.
-2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** and **Redo Last Message** for the staged undo. Undo is disabled without an undoable user message; Redo is disabled without a staged undo.
+2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** at the latest turn when there is an undoable user message, and **Redo Last Message** when there is a staged undo.
 3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
 
 Forking copies conversation context through the selected point; it does not create a Git worktree or isolate files. Revert is not merely navigation. Review file effects and the undo boundary before continuing; use a fork when you want an alternative discussion without rewriting the original path.
 
 A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
+
+**Reconnecting** can mean CodeNomad is restoring the event stream or refreshing conversation history. In an already-loaded conversation, you can send ordinary messages while the transcript catches up after reconnection, unless an older-page request was in flight at disconnect. Actions that use the transcript, such as `/undo`, wait for the refresh. A rejected send keeps the draft and shows an error. If a prompt stays unconfirmed, [check it with **Keep as draft**](#follow-ups). An unconfirmed slash command waits for its receipt. Reconnecting never resends either automatically.
+
+Autosave may drop the oldest unconfirmed prompt or command receipts for closed conversations. A dropped receipt no longer blocks sending after a restart.

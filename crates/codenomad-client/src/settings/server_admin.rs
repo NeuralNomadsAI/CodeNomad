@@ -1,0 +1,183 @@
+//! Client API for standalone server self-update (`GET/POST /api/server/update`) and restart
+//! (`POST /api/server/restart`).
+use crate::backend::{Backend, read_json_limited};
+use serde::Deserialize;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
+
+const MAX_BODY_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    Unavailable(Option<String>),
+    InProgress,
+    Server(String),
+    Transport,
+    InvalidResponse,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheck {
+    pub supported: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub feed: Option<String>,
+    #[serde(default)]
+    pub current_version: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub next_version: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateApply {
+    pub outcome: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub restarting: bool,
+}
+
+async fn map_error(response: reqwest::Response) -> Error {
+    let status = response.status();
+    let body = read_json_limited(response, 4096).await.ok();
+    let code = body
+        .as_ref()
+        .and_then(|v| v["code"].as_str())
+        .map(str::to_owned);
+    let msg = body
+        .as_ref()
+        .and_then(|v| v["error"].as_str())
+        .map(str::to_owned);
+    if status == reqwest::StatusCode::CONFLICT {
+        if code.as_deref() == Some("update_in_progress") {
+            return Error::InProgress;
+        }
+        return Error::Unavailable(code.or(msg));
+    }
+    if matches!(
+        status,
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED
+    ) {
+        return Error::Unavailable(code);
+    }
+    match msg {
+        Some(message) if !message.trim().is_empty() => Error::Server(message),
+        _ => Error::Transport,
+    }
+}
+
+pub async fn check_update(backend: &Backend) -> Result<UpdateCheck> {
+    let request = backend
+        .client
+        .get(format!("{}api/server/update", backend.base));
+    #[cfg(not(target_arch = "wasm32"))]
+    let request = request.timeout(Duration::from_secs(30));
+    #[cfg(target_arch = "wasm32")]
+    let request = request.fetch_cache_no_store();
+    let response = request.send().await.map_err(|_| Error::Transport)?;
+    if !response.status().is_success() {
+        return Err(map_error(response).await);
+    }
+    let value = read_json_limited(response, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| Error::InvalidResponse)?;
+    serde_json::from_value(value).map_err(|_| Error::InvalidResponse)
+}
+
+pub async fn apply_update(backend: &Backend) -> Result<UpdateApply> {
+    let request = backend
+        .client
+        .post(format!("{}api/server/update", backend.base));
+    #[cfg(not(target_arch = "wasm32"))]
+    let request = request.timeout(Duration::from_secs(180));
+    let response = request.send().await.map_err(|_| Error::Transport)?;
+    if !response.status().is_success() {
+        return Err(map_error(response).await);
+    }
+    let value = read_json_limited(response, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| Error::InvalidResponse)?;
+    serde_json::from_value(value).map_err(|_| Error::InvalidResponse)
+}
+
+pub async fn restart(backend: &Backend) -> Result<()> {
+    let request = backend
+        .client
+        .post(format!("{}api/server/restart", backend.base));
+    #[cfg(not(target_arch = "wasm32"))]
+    let request = request.timeout(Duration::from_secs(15));
+    let response = request.send().await.map_err(|_| Error::Transport)?;
+    if !response.status().is_success() {
+        return Err(map_error(response).await);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::remote::Status;
+    use serde_json::json;
+
+    #[test]
+    fn deserializes_update_check_and_apply_responses() {
+        let check: UpdateCheck = serde_json::from_value(json!({
+            "supported": true,
+            "feed": "stable",
+            "currentVersion": "2.0.0",
+            "status": "available",
+            "nextVersion": "2.0.1",
+            "tag": "v2.0.1"
+        }))
+        .unwrap();
+        assert!(check.supported);
+        assert_eq!(check.status.as_deref(), Some("available"));
+        assert_eq!(check.next_version.as_deref(), Some("2.0.1"));
+
+        let apply: UpdateApply = serde_json::from_value(json!({
+            "outcome": "upgraded",
+            "from": "2.0.0",
+            "to": "2.0.1",
+            "tag": "v2.0.1",
+            "restarting": true
+        }))
+        .unwrap();
+        assert_eq!(apply.outcome, "upgraded");
+        assert!(apply.restarting);
+    }
+
+    #[test]
+    fn tunnel_manageable_defaults_to_true_and_respects_false() {
+        let legacy: Status = serde_json::from_value(json!({
+            "enabled": true,
+            "manageable": true,
+            "state": "connected"
+        }))
+        .unwrap();
+        assert!(legacy.can_manage_tunnel());
+
+        let remote_admin: Status = serde_json::from_value(json!({
+            "enabled": true,
+            "manageable": true,
+            "tunnelManageable": false,
+            "state": "connected"
+        }))
+        .unwrap();
+        assert!(!remote_admin.can_manage_tunnel());
+    }
+}

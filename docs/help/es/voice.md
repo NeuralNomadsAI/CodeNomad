@@ -1,10 +1,12 @@
 # Dictado, reproducción y conversación por voz
 
+Usa las funciones de voz en escritorio y navegadores compatibles. Las aplicaciones de Android y iPhone/iPad no las incluyen.
+
 ## Configurar Voz {#configure}
 
-Abre **Preferencias → Voz** (**Configuración → Voz** en un navegador o una ventana remota). Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
+Abre **Configuración → Voz**. En escritorio se abre la ventana nativa de ajustes también para proyectos remotos guardados. En el navegador, los ajustes están en la vista principal y la captura por micrófono requiere un contexto seguro. Las tarjetas **Dictado**, **Reproducción** y **Conversación** muestran su estado.
 
-1. En **Dictado**, elige el [motor del dispositivo](#desktop-dictation) en las preferencias locales de escritorio. El navegador y el móvil solo usan la API.
+1. En la ventana de escritorio **Configuración**, elige el [motor del dispositivo](#desktop-dictation) en **Dictado**. El navegador usa la API.
 2. Para el dictado por API y la reproducción, abre **Credenciales de API** desde cualquiera de las dos tarjetas. Introduce **Clave API** y, si hace falta, **URL base**, **Modelo de transcripción** y **Modelo de voz**. Para usar dos servicios, activa **Proveedores separados para entrada y salida**, rellena sus campos y pulsa **Guardar**.
 3. **Reproducción** muestra el **Proveedor**. Ajusta **Voz predeterminada**, **Modo de reproducción** y **Formato de salida** y pulsa **Guardar**.
 
@@ -14,9 +16,9 @@ El backend también puede usar `OPENAI_API_KEY` y `OPENAI_BASE_URL` como valores
 
 | Ajuste | Significado / valor predeterminado |
 | --- | --- |
-| URL base | Raíz API compatible con OpenAI, por defecto `https://api.openai.com/v1`. La entrada usa `audio/transcriptions`; la salida, `audio/speech`. |
-| Modelo de transcripción / Modelo de entrada | Modelo aceptado por el endpoint STT; por defecto `gpt-4o-mini-transcribe`. |
-| Modelo de voz / Modelo de salida | Modelo aceptado por el endpoint TTS; por defecto `gpt-4o-mini-tts`. |
+| URL base | Raíz API compatible con OpenAI, por defecto `https://api.openai.com/v1`. La entrada usa `audio/transcriptions`; la salida usa `realtime` (WebSocket, WAV) para modelos `gpt-realtime-*` y `audio/speech` para otros modelos TTS. |
+| Modelo de transcripción / Modelo de entrada | Modelo aceptado por el endpoint STT; por defecto `gpt-transcribe`. |
+| Modelo de voz / Modelo de salida | Modelo aceptado por el endpoint TTS; por defecto `gpt-realtime-2.1-mini`. |
 | Voz predeterminada | Identificador de voz del proveedor; por defecto `alloy`. No es un selector de voces del sistema operativo. |
 | Streaming | Predeterminado. Empieza a reproducir conforme llega el audio, cuando proveedor y navegador admiten el formato seleccionado. |
 | Con búfer | Espera la respuesta de audio completa antes de reproducir. |
@@ -35,17 +37,15 @@ La prueba de reproducción usa inmediatamente el modo y el formato seleccionados
 ## Dictar un mensaje {#dictate}
 
 1. Mantén activada **Entrada de voz del prompt** en **Voz** (está activada por defecto).
-2. En **Más acciones**, marca **Modo de dictado**. Desmarca el modo activo antes de elegir el otro.
-3. Mantén pulsado el micrófono junto a **Más acciones**, habla y suéltalo para transcribir. Concede acceso al micrófono si se solicita. En una ventana remota compatible, púlsalo para abrir los controles de dictado locales.
+2. En **Más acciones**, marca **Modo de dictado** (marcar cualquiera de los modos de voz cambia directamente a él y muestra su botón junto a **Más acciones**).
+3. Usa el mismo micrófono del cuadro de mensaje, junto a **Más acciones**, para proyectos locales y remotos guardados. Mantén pulsado el botón (o la barra espaciadora mientras el botón tenga el foco), habla y suelta para transcribir. Concede acceso al micrófono si se solicita. Cambiar de conversación o cerrar el cuadro de mensaje cancela el dictado.
 4. Revisa el texto. Solo sustituye la selección original si el borrador y la selección no han cambiado. Si han cambiado, elige **Insertar la transcripción** en modo normal o **Descartar la transcripción** antes de volver a dictar. El dictado nunca envía el mensaje.
 
-Si la API recurre a WAV en Tauri para Linux, el dictado y la prueba de entrada detienen la grabación a los 24 segundos. El fragmento queda en este dispositivo hasta que elijas **Transcribir** para enviarlo al proveedor de voz o **Cancelar** para descartarlo.
-
-Las grabaciones comprimidas para la API también se detienen al alcanzar el límite de tamaño y ofrecen **Transcribir** o **Cancelar**.
+Las grabaciones locales de Hex se detienen a los 120 segundos. Las grabaciones por API se detienen automáticamente al alcanzar el límite de tamaño de la solicitud (unos 49 segundos para captura WAV en escritorio, o hasta 120 segundos dentro del límite de tamaño del navegador) y se transcriben automáticamente.
 
 ### Elegir un motor en el escritorio {#desktop-dictation}
 
-En **Preferencias → Voz → Dictado** de la aplicación de escritorio local, elige el **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos del dispositivo. **Proveedor de API** usa los ajustes del servidor conectado y necesita un contexto seguro para el micrófono.
+En escritorio, abre **Configuración → Voz → Dictado** y configura **Motor de dictado en este dispositivo**. La elección se aplica a todos los proyectos de este dispositivo. **Proveedor de API** usa los ajustes del servidor del proyecto conectado.
 
 - Si el motor guardado no está disponible, elige aquí **Hex (local)**, si se ofrece, o **Proveedor de API**. En los Mac Intel o con una versión anterior a macOS 15, usa **Proveedor de API**.
 - Voz muestra qué componentes faltan y el tamaño de descarga de cada uno y del total. Un clic en **Activar Hex** verifica y reutiliza los archivos compatibles, descarga lo que falta y selecciona Hex cuando está listo. Sigue el progreso en Voz. Puedes usar **Cancelar la activación de Hex** y, cuando aparezca, **Reanudar la activación de Hex**. Si falla o se cancela, se mantiene el motor anterior. Abrir Preferencias, seleccionar **Hex (local)** cuando ya está listo o dictar con él no inicia otra descarga.
@@ -55,11 +55,7 @@ Ubuntu 24.04 cumple el requisito de glibc, mientras que Ubuntu 22.04 no. Hex det
 
 Hex carga su modelo en segundo plano al iniciar la grabación y lo mantiene listo durante tres minutos tras el último dictado.
 
-El reconocimiento local funciona sin conexión, también en proyectos WSL abiertos en la aplicación local. En una ventana remota compatible, pulsa el micrófono para abrir **Dictar en este dispositivo**. Comprueba el destino y usa los controles de grabación e inserción de esa ventana. Solo vuelve el texto al borrador. El proyecto remoto sigue necesitando conexión con su servidor.
-
-En una ventana remota de Tauri en Linux, **Probar entrada por API** comprueba la API de voz del servidor sin cambiar el motor de dictado. Comprueba la dirección del servidor en el cuadro de diálogo nativo del micrófono antes de confirmar cada grabación para la API. La captura usa PulseAudio o el servicio PulseAudio de PipeWire y siempre se aplica el límite de WAV de 24 segundos descrito arriba.
-
-Gemini Live y OpenAI Realtime no están disponibles en las ventanas remotas de Tauri en Linux: esas ventanas usan la grabadora nativa para el dictado y las pruebas de entrada, y WebKit bloquea el acceso directo al micrófono.
+En una pestaña de proyecto de escritorio, usa el micrófono del editor para proyectos locales o remotos. **Hex (local)** transcribe sin conexión en este dispositivo, incluidos proyectos WSL. **Proveedor de API** envía la grabación a través del backend del proyecto seleccionado. Revisa el texto en el editor.
 
 ## Leer mensajes en voz alta {#playback}
 
@@ -71,12 +67,12 @@ La reproducción usa la proyección de texto de CodeNomad, no una captura narrad
 
 ## Conversación por voz {#conversation}
 
-Gemini Live y OpenAI Realtime solo están disponibles para las sesiones del servidor que abrió esta ventana.
+En una sesión de un servidor guardado, Gemini Live y OpenAI Realtime se ejecutan en ese servidor con su configuración y claves de proveedor, usando el motor elegido en este dispositivo; cada servidor guardado pide su propio consentimiento.
 
 En **Conversación**, elige el **Motor de conversación**:
 
-- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones**. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues.
-- **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, elige **Modo de conversación** en **Más acciones** y, cuando aparezca el aviso del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono.
+- **Clásico** solo requiere reproducción configurada en un formato compatible. Marca **Modo de conversación** en **Más acciones** y usa el botón de altavoz junto a **Más acciones** para iniciarlo o detenerlo. CodeNomad lee el resumen `spoken` completo de la respuesta en la sesión principal activa. Se aplica a la pestaña del proyecto hasta que lo desmarques o recargues.
+- **Gemini Live** y **OpenAI Realtime** tienen cada uno su propia **Clave API**, su **Modelo** y una **Voz** opcional. Guarda los ajustes del proveedor elegido. Abre la sesión de destino, marca **Modo de conversación** en **Más acciones**, activa el botón de altavoz junto a **Más acciones** y, cuando aparezca el diálogo de consentimiento del proveedor, pulsa **Aceptar y empezar**. Permite el acceso al micrófono.
 
 Si el proveedor deja de estar disponible mientras el aviso sigue abierto, elige **Ajustes de voz** para abrir la tarjeta de conversación.
 

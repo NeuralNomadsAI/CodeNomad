@@ -1,90 +1,67 @@
-// Standard npm --global install into a fresh synthetic user's prefix.
-// No real user PATH/registry/profile changes and no shared daemon.
 import assert from "node:assert/strict"
-import { mkdtemp, mkdir, cp, copyFile, chmod, rm } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { access, readFile, rm } from "node:fs/promises"
 import path from "node:path"
-import os from "node:os"
-import { execFileSync, spawn } from "node:child_process"
-import { once } from "node:events"
-import { tsImport } from "tsx/esm/api"
-import { fixtureRuntime } from "./opencode-fixture-runtime.mjs"
-const { installSharedOpenCode, resolveDefaultInstallation, findPathOpenCode } = await tsImport("../packages/server/src/opencode-update/shared-installation.ts", import.meta.url)
-const { registerUserPath } = await tsImport("../packages/server/src/opencode-update/user-path.ts", import.meta.url)
-const { MINIMUM_OPENCODE_VERSION } = await tsImport("../packages/server/src/opencode/runtime-support.ts", import.meta.url)
-const parent = path.join(os.tmpdir(), "opencode")
-await mkdir(parent, { recursive: true })
-const root = await mkdtemp(path.join(parent, "codenomad-install-native-"))
-const runtime = path.join(root, "runtime")
-await mkdir(runtime)
-const selected = await fixtureRuntime(root)
-const node = selected.electron ? selected.node : path.join(runtime, process.platform === "win32" ? "node.exe" : "bin/node")
-if (!selected.electron) {
-  await mkdir(path.dirname(node), { recursive: true })
-  await copyFile(selected.node, node)
-  await chmod(node, 0o755)
-  const npmRoot = path.resolve(selected.npm, "../..")
-  await cp(npmRoot, path.join(runtime, process.platform === "win32" ? "node_modules/npm" : "lib/node_modules/npm"), { recursive: true })
-}
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PATH|OPENCODE_|XDG_|npm_)/i.test(key)))
-// npm invokes the OS shell for package lifecycle scripts; provide that shell
-// explicitly without admitting /usr/bin/node or any other system Node to PATH.
-Object.assign(env, { HOME: root, USERPROFILE: root, LOCALAPPDATA: root, APPDATA: path.join(root, "AppData"),
-  ZDOTDIR: root, SHELL: process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",
-  npm_config_cache: path.join(root, "npm-cache"), npm_config_userconfig: path.join(root, "npmrc"),
-  ...selected.env, PATH: process.platform === "win32" ? `${process.env.SystemRoot}\\System32` : path.join(root, "tools") })
-try {
-  let registered = false
-  const options = { home: root, node, ...(selected.electron ? { npm: selected.npm } : {}), env, registerPath: directory => registerUserPath(directory, {
-    home: root, env, registerWindowsPath: async () => { registered = true },
-  }) }
-  const binary = await installSharedOpenCode(MINIMUM_OPENCODE_VERSION, options)
-  assert.equal(resolveDefaultInstallation(options).source, "path")
-  assert.equal(resolveDefaultInstallation(options).path, findPathOpenCode(options))
-  if (process.platform === "win32") assert.equal(registered, true)
-  assert.match(execFileSync(binary, ["--version"], { encoding: "utf8", env }), new RegExp(MINIMUM_OPENCODE_VERSION.replaceAll(".", "\\.")))
-  const terminalVersion = process.platform === "win32"
-    ? execFileSync(process.env.ComSpec || "C:\\Windows\\System32\\cmd.exe", ["/d", "/s", "/c", "opencode2 --version"], { cwd: root, encoding: "utf8", env })
-    : execFileSync("opencode2", ["--version"], { cwd: root, encoding: "utf8", env })
-  assert.match(terminalVersion, new RegExp(MINIMUM_OPENCODE_VERSION.replaceAll(".", "\\.")))
-  const commandDirectory = path.dirname(findPathOpenCode(options))
-  const removeCommands = () => Promise.all(["opencode", "opencode2"].flatMap(name =>
-    (process.platform === "win32" ? ["", ".cmd", ".ps1"] : [""]).map(extension =>
-      rm(path.join(commandDirectory, name + extension), { force: true }))))
-  await removeCommands()
-  await installSharedOpenCode(MINIMUM_OPENCODE_VERSION, options)
-  assert.ok(findPathOpenCode(options), "same-version npm install repairs missing terminal commands")
-  if (process.platform === "win32") {
-    // A private foreground server maps the real OpenCode image for Electron;
-    // standalone Node also supports the small mapped-executable fixture.
-    const backup = path.join(root, "original-opencode.exe")
-    if (!selected.electron) {
-      await copyFile(binary, backup)
-      await copyFile(node, binary)
+import { launchFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import {
+  command, installCliEnvironment, installation, minimumVersion, publishOpenCode,
+  reportedVersion, runInstaller, terminalVersion, version, waitForWritableImage, windows, withInstallRoot, withPublishedRegistry,
+} from "./fixtures/opencode-installation.mjs"
+
+const target = await minimumVersion()
+await withPublishedRegistry(async registry => {
+  await publishOpenCode(registry, target)
+  await withInstallRoot(async root => {
+    const { prefix, commands, binary } = installation(root)
+    const env = await installCliEnvironment(root, registry)
+    const install = code => runInstaller(root, env, ["install", target], code)
+    const status = () => runInstaller(root, env, ["status"])
+    const pathRegistration = path.join(root, "user-path-registration.txt")
+    assert.equal((await status()).installed.version, null)
+    if (windows) await assert.rejects(access(pathRegistration), { code: "ENOENT" })
+    assert.deepEqual(await install(), { ok: true, installed: { prefix, binary, version: target, previous: null } })
+    if (windows) assert.equal(await readFile(pathRegistration, "utf8"), commands, "install requests user PATH registration")
+    assert.deepEqual((await status()).resolved, { path: binary, source: "user" })
+    assert.equal(await version(binary, root, env), target)
+    const terminalPath = { ...env, PATH: `${commands}${path.delimiter}${env.PATH}` }
+    const commandName = windows ? "opencode2.cmd" : "opencode2"
+    const readTerminalVersion = () => terminalVersion("opencode2", root, terminalPath)
+    assert.deepEqual((await runInstaller(root, terminalPath, ["status"])).resolved,
+      { path: path.join(commands, commandName), source: "path" })
+    assert.equal(await readTerminalVersion(), target)
+    if (!windows) {
+      const profile = path.join(root, ".profile")
+      assert.match(await readFile(profile, "utf8"), /export PATH=/)
+      assert.equal(reportedVersion(await command("/bin/sh", ["-c",
+        '. "$HOME/' + path.basename(profile) + '"; opencode2 --version'], root, env)), target,
+      "the private profile makes the terminal command discoverable")
     }
-    const child = spawn(binary, selected.electron ? ["serve", "--hostname", "127.0.0.1", "--port", "0"]
-      : ["-e", "console.log('ready'); setInterval(() => {}, 1000)"], { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-    try {
-      await once(child.stdout, "data")
-      // Same-version repair still uses direct npm/preflight. Missing launchers
-      // force that write path instead of the already-satisfied no-op path.
-      await removeCommands()
-      let executed = false
-      await assert.rejects(installSharedOpenCode(MINIMUM_OPENCODE_VERSION, { ...options,
-        probe: async () => ({ valid: true, version: MINIMUM_OPENCODE_VERSION }),
-        execute: async () => { executed = true },
-      }), error => error.code === "installation_in_use")
-      assert.equal(executed, false, "npm must not retire the live package")
-      assert.equal(child.exitCode, null, "installation never stops a running executable")
-    } finally {
-      const closed = once(child, "close")
-      child.kill()
-      await closed
-      if (!selected.electron) await copyFile(backup, binary)
+
+    const removeCommands = () => Promise.all(["opencode", "opencode2"].flatMap(name =>
+      (windows ? ["", ".cmd", ".ps1"] : [""]).map(ext => rm(path.join(commands, name + ext)))))
+    await removeCommands()
+    assert.equal((await install()).installed.version, target)
+    assert.equal(await readTerminalVersion(), target)
+    if (windows) {
+      const mapped = launchFixture(binary, ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+        cwd: root, fixtureRoot: root, env: {
+          ...env, OPENCODE_SERVER_PASSWORD: randomUUID(), OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1",
+        },
+      })
+      try {
+        await mapped.ready(stdout => /^server listening on http:\/\/127\.0\.0\.1:\d+/m.test(stdout), 30_000)
+        await removeCommands()
+        const refused = await install(1)
+        assert.equal(refused.code, "installation_in_use")
+        await assert.rejects(access(path.join(commands, commandName)), { code: "ENOENT" })
+        assert.equal(mapped.child.exitCode, null, "repair leaves the mapped executable alive")
+      } finally { await mapped.stop() }
+      await waitForWritableImage(binary)
+      assert.equal((await install()).installed.version, target)
+      assert.equal(await readTerminalVersion(), target)
     }
-    await installSharedOpenCode(MINIMUM_OPENCODE_VERSION, options)
-    assert.ok(findPathOpenCode(options), "repair succeeds after the mapped fixture executable exits")
-    assert.match(execFileSync(binary, ["--version"], { encoding: "utf8", env }), new RegExp(MINIMUM_OPENCODE_VERSION.replaceAll(".", "\\.")))
-    console.log("PASS: Windows live-executable repair deferred before npm; original installation retained")
-  }
-  console.log(`PASS: shared user npm installation with an isolated ${selected.electron ? "Electron" : "Node"} runtime, no system Node PATH; backend and terminal both resolve ${MINIMUM_OPENCODE_VERSION}`)
-} finally { await rm(root, { recursive: true, force: true }) }
+  })
+})
+
+console.log(`PASS published OpenCode ${target}: no system Node, discovery, terminal command and same-version repair`)

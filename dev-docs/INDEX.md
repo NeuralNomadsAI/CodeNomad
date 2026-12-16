@@ -13,7 +13,6 @@
 - [Agent memory](AGENT_MEMORY.md): entry format, project identity, local Git transactions and recovery, authorized API/tool contracts, safe session instructions, Preferences review and cleanup sessions.
 - [Session recovery](SESSION_RECOVERY.md): reconciling saved session activity with native state.
 - [Cache refresh conventions](CACHE_REFRESH_CONVENTIONS.md): display snapshots, invalidation and authoritative mutation reads.
-- [Bundled runtime maintenance](RUNTIME_MAINTENANCE.md): Node/npm pinning, update proposals, the npm audit and CI download caches.
 
 ## History and pruning
 
@@ -25,10 +24,10 @@
 
 ## UI and extensions
 
-- [UI conventions](UI_CONVENTIONS.md): dialogs, utility windows, icon toggles, surfaces and scrollbars.
+- [Rune application](RUNE.md): code style, UI rules, crate ownership and module contracts for `codenomad-rune`.
+- [Rune web and mobile](RUNE_WEB.md): shared-platform contract, WebAssembly browser bundle, browser capabilities and mobile qualification requirements.
+- [Rune release workflow](RUNE_SWITCHOVER.md): development, preview and stable release branches and verification.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
-- [Composer](COMPOSER.md): context selectors, height, focus, delivery, attachments and mentions.
-- [Transcript rendering](TRANSCRIPT.md): Message content presets, token lines, tool renderers and lifecycle signals.
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
 - [Public user help](USER_HELP.md): multilingual static site, stable anchors, local search, app entry points and Pages validation.
@@ -37,7 +36,7 @@
 - [Keyboard shortcuts](HOTKEYS.md): the shortcut catalog, recording and dispatch.
 - [Provider accounts](PROVIDER_ACCOUNTS.md): native account selection, usage credentials and bounded quota/rotation policy.
 - [Plugin controls](PLUGIN_CONTROLS.md): adding and removing plugin sources, explicit Global/Project activation, versions and native package check/update.
-- [OpenCode integrations](OPENCODE_INTEGRATIONS.md): the integration marker, catalog and RPC contract, its parity with the vendored specification, and the fake registry and integration fixtures.
+- [OpenCode integrations](OPENCODE_INTEGRATIONS.md): package recognition, catalog and RPC validation, installation, native host attachment, and [Rust HTTP tests with a mock daemon](../packages/server-rs/src/integrations/tests/mod.rs).
 - [Panel extensions](PANEL_EXTENSIONS.md): distribution, trust, consent and sandbox/API boundaries.
 - [Palette sources](PALETTE_SOURCES.md): color provenance and validation.
 
@@ -51,13 +50,16 @@
 ## Desktop automation and validation
 
 - [Desktop instrumentation and browser automation](BROWSER_AUTOMATION.md): always-available automation tools, authenticated transport, owned native previews and targeting.
-- [Browser test suite](BROWSER_TESTING.md): the runner-owned fixture daemon, tiered local runner, CI shards, logs and cleanup, exemption map, and the native fixtures' fake registry and integration.
+- [Native fixtures](NATIVE_FIXTURES.md): isolated OpenCode daemons, the fake npm registry and the fake integration for `scripts/test-*-native.mjs`.
 - [Device emulation](BROWSER_DEVICE_EMULATION.md): touch profiles and sizing contracts.
 - [Desktop data profiles](DESKTOP_DATA_PROFILES.md): profile resolution, isolation and cleanup.
 - [Desktop dictation](DESKTOP_SPEECH.md): device preference, native authority and driver contract.
-- [Tauri updates](TAURI_UPDATER.md): signed updates, the update feed and Linux AppImage distribution.
+- [Desktop updates](TAURI_UPDATER.md#rune): signed updates (`latest-rune.json` / minisign Ed25519), the update feed and Linux AppImage distribution.
 - [Remote Control](REMOTE_CONTROL.md): OpenTunnel transport, pairing and device admission.
-- [Vendored Tauri crates](../packages/tauri-app/vendor/README.md): vendored crate provenance, local patches, re-qualification, validation commands and override removal criteria.
-- [Build guide](../BUILD.md): packaging and platform build commands.
+- [Rust backend user-service installation](../packages/server-rs/install/README.md): signed `codenomad-rs` releases, key rotation and unattended Linux/Windows services.
+- [Rune qualification commands](../scripts/rune/QUALIFICATION.md): headless native checks and latency benchmarks.
+- [Rune web shell packaging](../scripts/rune/web-README.md): WebAssembly bundling, Brotli serving and browser/Android test harnesses.
+- [Vendored crates](../vendor/README.md): vendored crate provenance, local patches, re-qualification, validation commands and override removal criteria.
+- [Build guide](../BUILD.md): Rust, WebAssembly and Android packaging and platform build commands.
 - [Code signing policy](../CODE_SIGNING.md): Windows SignPath signing in the release workflows, its configuration and approvals.
 - [Contributing](../CONTRIBUTING.md): development and test workflows.

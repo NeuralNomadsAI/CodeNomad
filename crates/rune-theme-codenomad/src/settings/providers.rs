@@ -1,0 +1,185 @@
+use super::{icons, setting_label_style, setting_row_with_info, stacked_controls, stacked_row};
+use crate::{
+    Space, TextRole,
+    layout::{self, Layout},
+    section_header::{HeaderScale, SectionHeader},
+    selection_controls::Checkbox,
+    tokens,
+};
+use rune::{El, ScrollSpec, col, el, row, text};
+
+/// Provider card header row: name + info icon on the left, optional "Manage models" button on the right.
+pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El {
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .wrap_anywhere(true)
+        .inline_after_title(info)
+        .maybe_trailing(manage_btn)
+        .build()
+}
+
+/// Provider "Active account" row: label on left, dropdown + compact icon buttons inline.
+pub fn account_picker_row(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
+    let stacked = stacked_controls();
+    let mut controls = row()
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .child(if stacked {
+            el().grow(1.0).shrink().min_w(0.0).child(picker)
+        } else {
+            el().shrink().min_w(0.0).child(picker)
+        })
+        .children(actions);
+    if stacked {
+        controls = controls.full_width();
+        return stacked_row(label, None, controls);
+    }
+    setting_row_with_info(label, None, controls)
+}
+
+/// Compact bordered icon button for provider accounts and config-file toolbars.
+pub fn tool_icon_button<S: 'static>(
+    icon_kind: &str,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let glyph: &'static rune::Icon = match icon_kind {
+        "plus" => &icons::PLUS,
+        "pencil" => &icons::PENCIL,
+        "trash" => &icons::TRASH_2,
+        "lock" => &icons::LOCK,
+        "save" => &icons::SAVE,
+        "reload" => &crate::icons::REFRESH_CW,
+        "back" => &icons::ARROW_LEFT,
+        "mic" => &icons::MIC,
+        "volume" => &icons::VOLUME_2,
+        _ => &icons::INFO,
+    };
+    let mut button = if icon_kind == "trash" {
+        crate::icon_button::IconButton::danger(glyph, label)
+    } else {
+        crate::icon_button::IconButton::action(glyph, label)
+    }
+    .profile(crate::icon_button::IconButtonProfile::ControlToolbar)
+    .size(34.0)
+    .disabled(disabled)
+    .disabled_opacity(0.5)
+    .activate_on_space(true)
+    .on_press_tx(press);
+    if icon_kind == "back" {
+        button = button.mirror_in_rtl(true);
+    }
+    button.build()
+}
+
+/// Static lock indicator on environment-variable provider accounts.
+pub fn account_env_badge(label: &str) -> El {
+    let t = tokens(layout::dark());
+    el().label(label)
+        .help(label)
+        .size(34.0, 34.0)
+        .center()
+        .fill(t.color("surface-inset"))
+        .border(1.0, t.color("border-base"))
+        .child(
+            rune::icon(&icons::LOCK, 15.0)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+}
+
+/// Model visibility manager header.
+pub fn model_visibility_header(back_btn: El, title: &str, info: El) -> El {
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .leading(back_btn)
+        .inline_after_title(info)
+        .build()
+}
+
+/// Model visibility manager toolbar: search input + visible count + Show all / Hide all.
+pub fn model_visibility_toolbar(search: El, count: &str, show_all: El, hide_all: El) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .separate(Space::Sm)
+        .child(el().grow(1.0).shrink().min_w(180.0).child(search))
+        .child(
+            text(count)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .role("status"),
+        )
+        .child(show_all)
+        .child(hide_all)
+}
+
+/// Scrollable list of toggleable provider models.
+pub fn model_visibility_list(label: &str, rows: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    col()
+        .key("provider-model-visibility-list")
+        .role("list")
+        .label(label)
+        .full_width()
+        .min_w(0.0)
+        .max_h(440.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .border(1.0, t.color("border-base"))
+        .fill(t.color("surface-canvas"))
+        .children(rows)
+        .hover_scrollbar()
+}
+
+/// Single model visibility checkbox row.
+pub fn model_visibility_row<S: 'static>(
+    name: &str,
+    id: &str,
+    checked: bool,
+    disabled: bool,
+    first: bool,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let id_font = rune::TextStyle::new(12.0, t.number("font-weight-regular").px())
+        .lh(16.0)
+        .mono();
+    let content = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(2.0)
+        .a11y_hidden()
+        .child(
+            text(name)
+                .font(setting_label_style())
+                .color(t.color("text-primary"))
+                .truncate(),
+        )
+        .child(
+            text(id)
+                .font(id_font)
+                .color(t.color("text-muted"))
+                .literal_direction()
+                .truncate(),
+        );
+    let mut item = Checkbox::custom(format!("{name} ({id})"), checked, content)
+        .disabled(disabled)
+        .on_toggle(toggle)
+        .build()
+        .px(10.0)
+        .py(8.0);
+    if !first {
+        item = item.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"));
+    }
+    item
+}

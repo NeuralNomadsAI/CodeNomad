@@ -1,0 +1,237 @@
+use super::{
+    ARROW_UP_RIGHT, ActionTone, EYE, PLAY, SQUARE, TOOLBAR_BUTTON_SIZE, TOOLBAR_ICON_SIZE, TRASH,
+};
+use crate::{
+    Space,
+    action_menu::MenuTrigger,
+    button::{Button, ButtonVariant, ControlSize},
+    icon_button::{ButtonIntent, IconButton},
+    layout::{Layout, dark},
+    tokens,
+};
+use rune::{El, Icon, Tx, col, row};
+
+/// Solid-parity Missions header (`MissionPanelHeader` in `mission-picker.tsx`):
+/// row 1 is the right-aligned panel-wide toolbar (Create, Preferences, Refresh);
+/// row 2 is the selected-mission toolbar + mission search field. No panel title row.
+pub fn header_band(
+    actions_label: &str,
+    create_button: El,
+    preferences_button: El,
+    refresh_button: El,
+    selection_toolbar: El,
+    search_field: Option<El>,
+) -> El {
+    let t = tokens(dark());
+    let panel_actions = row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .gap(2.0)
+        .role("toolbar")
+        .label(actions_label)
+        .child(row().remaining())
+        .child(create_button)
+        .child(preferences_button)
+        .child(refresh_button);
+    let mut selection_line = row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(t.space(Space::Xs).px())
+        .child(selection_toolbar);
+    if let Some(field) = search_field {
+        // Keep the filter field inline to the right of the toolbar icons down to 260 px,
+        // and wrap cleanly onto a full-width line when narrower (or in touch mode).
+        selection_line =
+            selection_line.child(row().w(60.0).grow(1.0).shrink().min_w(60.0).child(field));
+    }
+    col()
+        .full_width()
+        .min_w(0.0)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Sm).px())
+        .separate(Space::Xs)
+        .fill(t.color("surface-secondary"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .child(panel_actions)
+        .child(selection_line)
+}
+
+/// Compact square icon button for the Missions panel and selection toolbars
+/// (mirrors `.mission-control-icon-button` in `mission-control.css` / `mission-action-bar.tsx`):
+/// Action (`active: None`), Toggle (`active: Some(on)`), or Danger (`ActionTone::Danger`).
+pub fn toolbar_icon_button<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    tone: ActionTone,
+    disabled: bool,
+    focusable_when_disabled: bool,
+    active: Option<bool>,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let button = match tone {
+        ActionTone::Danger => IconButton::danger(glyph, label),
+        ActionTone::Primary | ActionTone::Neutral | ActionTone::Ghost => {
+            IconButton::new(glyph, label, ButtonIntent::value_toggle(active))
+        }
+    };
+    build_toolbar_icon(button, disabled, focusable_when_disabled, press)
+}
+
+/// Shared `…` menu trigger sized for the Missions selection toolbar.
+pub fn toolbar_menu_trigger(label: &str) -> MenuTrigger {
+    let trigger = if crate::layout::touch_controls() {
+        MenuTrigger::toolbar(label, true)
+    } else {
+        MenuTrigger::compact(label)
+            .size(TOOLBAR_BUTTON_SIZE)
+            .icon_size(TOOLBAR_ICON_SIZE)
+    };
+    trigger.disabled_opacity(0.35)
+}
+
+fn build_toolbar_icon<S: 'static>(
+    button: IconButton<S>,
+    disabled: bool,
+    focusable_when_disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    button
+        .profile(crate::icon_button::IconButtonProfile::Toolbar)
+        .disabled(disabled)
+        .disabled_opacity(0.35)
+        .focusable_when_disabled(focusable_when_disabled)
+        .on_press_tx(press)
+        .build()
+}
+
+/// Disabled idle selection toolbar matching `.mission-picker-idle-actions`
+/// when no Mission is selected (exact 6-button Solid layout).
+#[allow(clippy::too_many_arguments)]
+pub fn idle_action_bar<S: 'static>(
+    toolbar_label: &str,
+    start_label: &str,
+    stop_label: &str,
+    overview_label: &str,
+    open_label: &str,
+    delete_label: &str,
+    more_label: &str,
+) -> El {
+    let noop = |_: &mut S, _: &mut Tx| {};
+    row()
+        .center_y()
+        .gap(2.0)
+        .role("toolbar")
+        .label(toolbar_label)
+        .child(
+            toolbar_icon_button(
+                &PLAY,
+                start_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-control-primary"),
+        )
+        .child(
+            toolbar_icon_button(
+                &SQUARE,
+                stop_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-control-stop"),
+        )
+        .child(
+            toolbar_icon_button(
+                &EYE,
+                overview_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                Some(false),
+                noop,
+            )
+            .key("mission-toolbar-overview"),
+        )
+        .child(
+            toolbar_icon_button(
+                &ARROW_UP_RIGHT,
+                open_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-toolbar-open-conversation"),
+        )
+        .child(
+            toolbar_icon_button(
+                &TRASH,
+                delete_label,
+                ActionTone::Danger,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-toolbar-delete"),
+        )
+        .child(
+            toolbar_menu_trigger(more_label)
+                .disabled(true)
+                .build(false, Some("mission-toolbar-more-menu"))
+                .key("mission-toolbar-more"),
+        )
+}
+
+/// Horizontal wrapper for the live selection toolbar in the header.
+pub fn selection_toolbar(toolbar_label: &str) -> El {
+    row()
+        .center_y()
+        .gap(2.0)
+        .role("toolbar")
+        .label(toolbar_label)
+}
+
+pub fn action_bar() -> El {
+    let t = tokens(dark());
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(t.space(Space::Xs).px())
+}
+
+/// Compact icon+label Mission lifecycle / briefing action button.
+pub fn action_button<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    tone: ActionTone,
+    disabled: bool,
+    focusable_when_disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let variant = match tone {
+        ActionTone::Primary => ButtonVariant::Primary,
+        ActionTone::Neutral => ButtonVariant::Secondary,
+        ActionTone::Danger => ButtonVariant::Danger,
+        ActionTone::Ghost => ButtonVariant::Ghost,
+    };
+    Button::new(label, variant)
+        .control_size(ControlSize::Small)
+        .icon(glyph)
+        .disabled(disabled)
+        .focusable_when_disabled(focusable_when_disabled)
+        .on_press_tx(press)
+        .build()
+}

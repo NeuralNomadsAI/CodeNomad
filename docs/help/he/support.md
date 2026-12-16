@@ -8,7 +8,7 @@
 2. בחרו **דווח על באג** לפתיחת טופס דיווח התקלה ב־GitHub.
 3. בדקו את פרטי הגרסה/הלקוח שמולאו מראש. הוסיפו שחזור מינימלי, התנהגות צפויה ותוצאה בפועל, ואז שלחו דרך GitHub.
 
-הפעולה ממלאת מראש את גרסאות CodeNomad ו־OpenCode (לרבות שירות OpenCode הפועל כשהוא שונה מהגרסה המותקנת), את מערכת ההפעלה שלכם, את סוג הלקוח (עם ה־user agent של הדפדפן בדפדפן אינטרנט) ואת מערכת ההפעלה של השרת. היא אינה ממלאת מראש כתובות מאזינים, נתיבי סביבת עבודה, פרטי התחברות או טקסט שיחה. פתיחת הטופס אינה שליחת דיווח.
+הפעולה ממלאת את גרסאות CodeNomad ו־OpenCode (לרבות השירות הפעיל אם הוא שונה מהגרסה המותקנת), מערכת ההפעלה וסביבת ההרצה של הלקוח, הקשר החלון, מקור הממשק ומערכת ההפעלה והארכיטקטורה של השרת. בדפדפן מצורף גם סוכן המשתמש. בדקו את הטיוטה לפני שליחה ב־GitHub.
 
 אם דרוש אבחון נוסף, **העתק ללוח** או **הורד .txt** מפיקים דוח נפרד. דוח מפורט זה יכול להכיל נתיבים מקומיים וכתובות רשת: בדקו והשחירו אותו לפני צירופו. צילום מסך או קטע יומן עדיין יכולים להכיל סודות גם כשדוח האבחון האוטומטי אינו כולל סודות אימות.
 
@@ -29,20 +29,18 @@
 
 ## בנייה מקוד מקור {#build-from-source}
 
-השתמשו בגרסת Node.js המקובעת ב־`.node-version`, ב־npm, ב־Git וב־OpenCode CLI תואם. הריצו את הפקודות מעותק פיתוח:
+ב־Windows התקינו Visual Studio Build Tools עם ערכת MSVC C++. ב־macOS התקינו את כלי שורת הפקודה של Xcode‏ (`xcode-select --install`). השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם וב־Bun המובנה של OpenCode המקובע ב־`.opencode-bun` (לסקריפטים של אריזה ועזרה; אין צורך ב־Node.js). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` מפעיל את מארח הפיתוח של Electron. לשימוש ב־Tauri, התקינו תחילה את [דרישות הבנייה לפלטפורמה](https://v2.tauri.app/start/prerequisites/), לרבות כלי Rust, ואז הריצו:
-
-```sh
-npm run dev:tauri
-```
+לאריזה, פעלו לפי הפקודות ב־BUILD.md עבור [חבילת WebAssembly](../../../BUILD.md#web--webassembly-bundle) או [APK ל־Android](../../../BUILD.md#android-apk-arm64). השתמשו בנתיב מוחלט ב־`CARGO_TARGET_DIR`. לאריזת ווב דרוש `--wasm`, ול־Android דרושים `--lib` ו־`--abi`.
 
 אריזה מקורית דורשת את כלי היעד המתאימים; העדיפו בנייה במערכת ההפעלה של היעד.
 
@@ -50,27 +48,29 @@ npm run dev:tauri
 
 | פקודה, משורש המאגר | מטרה |
 | --- | --- |
-| `npm run build` | בניית משאבי יישום Electron. |
-| `npm run build:tauri` | בניית יישום Tauri עם דרישות הקדם המקוריות שלו. |
-| `npm run build:ui` | בניית ממשק הדפדפן. |
-| `npm run build --workspace @neuralnomads/codenomad` | בניית השרת העצמאי והנכסים הכלולים. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | אריזת גרסת Debian של Electron. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | אריזת AppImage של Tauri ל־Linux. |
-| `npm run typecheck` | בדיקת סביבות העבודה של TypeScript שהוגדרו בשורש. |
-| `npm run test:help` | אימות כל שפות העזרה הציבורית והקישורים. |
-| `npm run build:help` | בניית העזרה הציבורית העצמאית אל `dist/help`. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | בניית לקוח שולחן העבודה (`codenomad-rune`). |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | בניית שרת ה־Rust העצמאי (`codenomad-rs`). |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | בניית לקוח ה־WebAssembly לגישה מהדפדפן ומהנייד. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | בניית ספריית Android arm64 (נארוזת עם `scripts/rune/bundle-android.mjs`). |
+| `cargo test --locked --workspace` | הרצת בדיקות לקוח ה־Rust וה־crates המשותפים. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | הרצת בדיקות שרת ה־Rust. |
+| `cargo fmt --all -- --check` | בדיקת עיצוב קוד ב־workspace של Rust (`--manifest-path packages/server-rs/Cargo.toml` לשרת). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | הרצת בדיקות Clippy לתקינות ולקוד חשוד. |
+| `cargo run --locked -p rune-style-policy` | אימות עמידה באסימוני ערכת העיצוב ובמדיניות הסגנון. |
+| `bun run test:help` | אימות כל שפות העזרה הציבורית והקישורים. |
+| `bun run build:help` | בניית העזרה הציבורית העצמאית אל `dist/help`. |
 
-בניית העזרה אינה דורשת שירות CodeNomad או OpenCode פועל. ראו [BUILD.md](../../../BUILD.md) לפרטי אריזה ו־[CONTRIBUTING.md](../../../CONTRIBUTING.md) לאימות ממוקד ולנוהלי PR; השתמשו בסקריפטים הקיימים בפועל בחבילת היעד.
+בניית העזרה אינה דורשת שירות CodeNomad או OpenCode פועל. ראו [BUILD.md](../../../BUILD.md) לפרטי אריזה ו־[CONTRIBUTING.md](../../../CONTRIBUTING.md) לאימות ממוקד ולנוהלי PR.
 
 ## מפת החבילות ותרומה {#contribute}
 
-| חבילה | אחריות |
+| חבילה / crate | אחריות |
 | --- | --- |
-| `packages/server` | פקדי סביבת עבודה/API/Git, חיבור OpenCode, אימות, אירועים וקול. |
-| `packages/ui` | סביבת העבודה של SolidJS, פקדים, תרגום ונקודת הכניסה לעזרה בדפדפן. |
-| `packages/electron-app` | חלונות Electron, שילוב מקורי ואריזה. |
-| `packages/tauri-app` | חלונות Tauri, שילוב פלטפורמה ואריזה. |
-| `packages/remote-tunnel` | סביבת תעבורת OpenTunnel בצד שרת הקצה. |
+| `packages/rune-app` (`codenomad-rune-app`) | לקוחות שולחן עבודה, WebAssembly, Android ו־iOS, פקדים ומתאמים. |
+| `packages/server-rs` (`codenomad-rs`) | שרת Rust: פקדי סביבת עבודה/API/Git, חיבור OpenCode, אימות, שליטה מרחוק, אירועים וקול. |
+| `crates/rune-theme-codenomad` | אסימוני ערכת עיצוב, רכיבי ממשק משותפים, עיבוד Markdown/מתמטיקה וקטלוגי שפה בעשר שפות. |
+| `crates/codenomad-*` | פרוטוקול לקוח (`codenomad-client`), סביבת סקריפטים PsychoScript (`codenomad-panel-script`), תצוגות רשת בשולחן עבודה, תהליך מארח, מעדכן, מתקינים והתראות. |
+| `crates/rune-style-policy` | בודק עמידה בערכת העיצוב ובמדיניות הסגנון בזמן בנייה. |
 
 1. דונו בהיקף בדיווח הרלוונטי לפני מימוש עבודה חופפת.
 2. הסתעפו מ־`dev` ושמרו על שינוי ממוקד.

@@ -4,10 +4,10 @@ Bir proje sekmesi CodeNomad'i arka uç bilgisayarındaki bir klasöre bağlar. S
 
 ## Bir proje açın {#open-project}
 
-Yeni bir boş sekme açmak için **Yeni instance** (`+`) veya `Ctrl/Cmd+N` kullanın. **Son sekmeler** ya da **Gözat** üzerinden proje seçin. Geri yüklenecek sekme olmadığında veya son sekme kapatıldığında CodeNomad boş bir sekme gösterir. Klonlama ve geçici sekmeler yerel sunucuyu kullanır.
+Hiç sekme geri yüklenmediğinde veya son sekme kapandığında CodeNomad boş bir sekme gösterir. Proje sekmesinden boş sekme açmak için **Yeni sekme** (`+`) veya `Ctrl/Cmd+N` kullanın. Bağlı ve hazır bir boş sekmede odak başlatıcıda metin alanı dışındaysa aynı kısayol **Klasör seç** işlemini açar. **Gözat** veya **Son sekmeler** bölümünden proje seçin. **Geçici sekme** ve **Git Deposunu Klonla** yerel sunucuyu kullanır.
 
 
-Son sekmelerde **Aç**, bu penceredeki sekmeye geçer. Yeşil **Başka bir pencerede açık** noktası, projenin sunucusunda bu pencerenin dışında bir bağlantı olduğunu gösterir. Satırı seçmek ayrı bir sekme açar.
+Son sekmelerde **Aç** düğmesi temanın vurgu rengindedir. Bu penceredeki mevcut sekmeye geçmek için düğmeye tıklayın. Yeşil **Başka bir pencerede açık** noktası, projenin sunucusunda bu pencerenin dışında bir bağlantı olduğunu gösterir. Satırı seçmek ayrı bir sekme açar.
 
 [Uzak projeyi sekmede açma](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 
@@ -17,14 +17,16 @@ Uzak bir sunucuya göz atmak, telefonunuzun veya dizüstü bilgisayarınızın d
 
 Klonlama hedefe bir depo yazar. **Hedef klasör zaten varsa önce onu kaldırın.** yıkıcıdır: yalnızca zaten orada olan her şeyin silinebildiği durumlarda etkinleştirin. Emin değilseniz yeni bir hedef kullanın. Başarısız bir klon, mevcut bir projeyi silmek için bir neden değildir; yeniden denemeden önce bildirilen hedefi ve hatayı inceleyin.
 
-Son kullanılanlar kısayoldur. Boş sekmenin eylem menüsü uygun olduğunda **Workspace'i yeniden adlandır** ve **Son kullanılanlardan kaldır** sunar; dosyalar ve konuşmalar korunur. Boş sekme ve hızlı başlatıcıda yerel/uzak proje veya SideCar satırına tıklamak, zaten açık olsa da yeni bir örnek oluşturur. Ayrı **Aç** eylemi (**Açık projeye geç**) mevcut örneği seçer.
+Son kullanılanlar kısayoldur. Boş sekmenin eylem menüsü uygun olduğunda **Workspace'i yeniden adlandır** ve **Son kullanılanlardan kaldır** sunar; dosyalar ve konuşmalar korunur. Boş sekme ve hızlı başlatıcıda yerel/uzak proje veya SideCar satırına tıklamak, zaten açık olsa da yeni bir örnek oluşturur. Ayrı **Aç** eylemi (**Açık projeye geç**) mevcut örneği seçer. **Son sekmelerde ara** alanı **Son sekmeler** listesini ada veya yola göre süzer. **Son sekmeler** son açılan 200 sekmeyi tutar.
 
 Açık sekmeye geçme eylemi sunucusunu bekleyen sekmeyi de seçer ve başlangıçtaki boş sekmeyi kapatır.
 
-## Yeni örnek başlatıcıyı kullanın {#new-instance-launcher}
+## Yeni sekme menüsünü kullanın {#new-instance-launcher}
 
-`+`'ye uzun basın veya sağ tıklayın; Klavye odağı oradayken **Alt+Down**, **Shift+F10** veya Menü tuşunu kullanın.
-Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine döndürür.
+`+` düğmesinin köşesindeki küçük üçgeni seçin veya `+` düğmesine uzun basın ya da sağ tıklayın. Klavye odağı oradayken **Alt+Down**, **Shift+F10** veya Menü tuşunu kullanın.
+Tab ile arama alanına geçin. Bir satırı vurgulamak için işaretçiyi üzerine getirin veya ok tuşlarını kullanın. Enter vurgulanan sonucu, vurgulanan sonuç yoksa ilk sonucu açar. Escape odağı `+` düğmesine döndürür.
+
+Çalışan bir SideCar’ı yeni sekmede açmak için başlatıcıda adını seçin.
 
 ## Bir projeyi kapatın {#close-stop}
 
@@ -37,7 +39,7 @@ Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine 
 | Sekmeyi Kapat | O sekmenin CodeNomad proje bağlantısını kaldırır; aynı klasörde ayrı açılmış başka bir sekme etkilenmez | Proje dosyalarını veya yerel geçmişi silmez, oturumları durdurmaz veya OpenCode'un Location bağlamını kaldırmaz |
 | Oturumu durdur | Seçilen görüşmenin yürütülmesi | Projeyi kapatmaz veya geçmişini silmez |
 
-Kapatılan sekmenin gönderilmemiş taslakları ve ekleri, aynı klasörü o pencerede yeniden açtığınızda geri gelir; pencere bunları yeniden yüklenene veya kapanana kadar en son kapatılan 16 proje için tutar. Başlangıç geri yüklemesine dahil değildir.
+Aynı klasörü aynı pencerede yeniden açtığınızda gönderilmemiş taslaklar ve ekler geri gelir. Pencere açıkken yakın zamanda kapatılan en fazla 16 projenin normal taslakları tutulur. CodeNomad, doğrulanmamış bir istemin durumunu denetlemek gerektiğinde uygun kapalı sekme taslaklarını ve eklerini yeniden yüklemeden sonra da saklar.
 
 Bir pencereyi veya tarayıcı sekmesini kapattığınızda ya da yenilediğinizde veya uygulamadan çıktığınızda CodeNomad sunuculardan ilgili proje bağlantılarını bırakmalarını ister. Sunucuya ulaşılamazsa kayıtlar sunucuda kalabilir. Diğer pencerelerin sekmeleri açık kalır. Başlangıçta geri yükleme, kayıtlı sekmeleri yeniden bağlar ve açık geçici klasörleri korur. Yürütmeyi sonlandırmak için ilgili çalıştırmaları açıkça durdurun; paylaşılan hizmetin bakımı için [OpenCode kurulumu](opencode.md) bölümüne bakın.
 
@@ -47,7 +49,7 @@ Bir tarayıcı sekmesini çoğaltmak, o sekmeye ait ayrı proje bağlantıları 
 
 ## Uzak sekmeleri geri yükleme {#restore-remote-tabs}
 
-Geri yükleme açıkken yeniden yüklediğinizde uzak sekmelerin sırası, seçimi ve taslakları korunur. Kullanılamayan sunucu bekleyen bir sekme bırakır: sunucu döndüğünde **Yeniden dene**, ya da kullanıcı adı/parola veya **Yeni eşleştirme bağlantısı** alanındaki bağlantıyla **Bağlan** seçin. Diğer sunucular kullanılabilir kalır. **Sunucu bulunamadı**, kayıtlı sunucunun eksik olduğunu gösterir.
+Geri yükleme açıksa uzak sekmeler sıralarını, seçimlerini ve taslaklarını korur. Sunucu geri geldiğinde **Yeniden dene** seçeneğini kullanın. HTTPS veya tünel üzerinden yeniden eşleştirmek için **Yeni eşleştirme bağlantısı** alanına yeni bağlantı yapıştırıp **Bağlan** düğmesini seçin. Kullanıcı adı ve parolayı yalnızca döngüsel HTTP için kullanın. Diğer sunucular çalışır. **Sunucu bulunamadı** kayıtlı sunucunun bulunamadığını belirtir.
 
 **Yeniden dene**, kayıtlı sunucudaki projeye yeniden bağlanır ve gerekirse bağlantıyı yeniden oluşturur.
 
@@ -61,19 +63,21 @@ Geri yükleme açıkken yeniden yüklediğinizde uzak sekmelerin sırası, seçi
 
 | Seçim | Etki | Kurtarma |
 | --- | --- | --- |
-| Sakla | Projeyi CodeNomad'de kapatır, klasörü ve konuşmaları korur, geçici durumunu kaldırır ve son kullanılan projelere ekler | Son kullanılanlardan yeniden açın; klasör taşınmaz |
+| Sakla | Projeyi CodeNomad'de kapatır, klasörü ve konuşmaları korur, geçici durumunu kaldırır ve **Son sekmeler** listesine ekler | **Son sekmeler** listesinden yeniden açın; klasör taşınmaz |
 | At | Geçici çalışma alanının konuşmalarını, dosyalarını ve gönderilmemiş taslaklarını siler | Geri alma yok; ihtiyaç duyulan her şeyi önce başka bir yere kaydedin |
 | İptal | Geçici çalışma alanını açık bırakır | Çalışmaya devam edin veya daha sonra karar verin |
 
 Hiçbir konuşma, dosya veya gönderilmemiş taslak içermeyen, dokunulmamış bir geçici sekme, kapatıldığında sessizce atılır. Açık geçici sekmeler normal başlangıç geri yüklemesine katılır.
 
-Bir konuşma çalışırken veya klasör başka sekmede/pencerede açıkken At işlemi reddedilir. Önce çalıştırmayı durdurup diğer görünümleri kapatın. Atma başarısız olursa çalışma alanı geçici kalır: üst dizini elle silmek yerine bildirilen sorunu çözüp yeniden deneyin.
+Bir konuşma çalışırken veya klasör başka sekmede/pencerede açıkken At işlemi reddedilir. Önce çalıştırmayı durdurup diğer görünümleri kapatın. Klasör kaldırılamadıysa bildirilen sorunu çözüp yeniden deneyin. Klasör ve çalışma alanı kaydı kaldırıldıktan sonra sicile yazma işlemi başarısız olabilir. Bu durumda yeniden denenecek bir çalışma alanı kalmaz.
 
 ## Bir çalışma ağacı seçin veya oluşturun {#select-create-worktree}
 
 1. Bir üst konuşma açıp ileti düzenleyicisindeki çalışma ağacı seçicisini kullanın. Dar yerleşimlerde bu kontrol yalnızca bir ok gösterir.
 2. Mevcut keşfedilen bir çalışma ağacını seçin veya **+ Worktree oluştur** öğesini seçin.
 3. Oluşturmak için **Ad** girin ve **Worktree oluştur ve kullan** öğesini seçin.
+
+Her worktree satırı ayrıca **Yolu kopyala** ve masaüstü uygulamasındaki yerel projeler için **Dosya yöneticisinde aç** eylemlerini sunar.
 
 Proje bir depo içindeki klasörse yalnızca o klasörü içeren çalışma ağaçları listelenir. Böyle bir klasörden çalışma ağacı oluşturmak için Git'in onu izlemesi gerekir. Yeni dal adı seçili çalışma kopyasının HEAD revizyonundan başlar. Mevcut dal adı o dalın güncel revizyonunu kullanır; Git başka yerde kullanıma alınmış dalı reddedebilir. Çalışma ağaçları varsayılan `.codenomad/worktrees` konumunu kullanır. Commit edilmemiş değişiklikler özgün çalışma kopyasında kalır; oluşturma bunları yeni çalışma ağacına kopyalamaz.
 

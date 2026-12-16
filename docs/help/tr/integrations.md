@@ -21,7 +21,7 @@ Yerel entegrasyonlar, OpenCode izinlerine tabi olarak kendi ana makine işlemler
 
 Bu Location bağlamını kullanan diğer istemciler bağlantı değişikliğini gözlemleyebilir. Bağlantının kesilmesi sunucu bildirimini kaldırmaz veya yürütülebilir dosyasını kaldırmaz.
 
-Bağlantı başarısız olursa sunucunun yapılandırmasını, gerekli ortamı ve kimlik doğrulamayı kontrol edin; anahtar OAuth'yi tamamlamaz.
+OAuth gerektiren sunucular **Giriş gerekli** durumunu gösterir. OpenCode sunucu için bir OAuth entegrasyonu sunduğunda, tarayıcıda yetkilendirme sayfasını açmak için **Giriş yap** öğesini seçin (veya anahtarını değiştirin); satırda **Yetkilendirme bekleniyor**, **İptal** ve tarayıcı açılmadıysa **Yetkilendirme sayfasını aç** görünür. **Bağlanıyor…** durumundaki sunucular durum yerleşene kadar anahtarı devre dışı bırakır; **İstemci kaydı gerekli** durumunda veya bağlantı başarısız olduğunda yürütme ana bilgisayarındaki sunucu yapılandırmasını ve ortamı kontrol edin.
 
 ## Eklentileri Genel veya Proje kapsamında etkinleştirin {#plugins}
 

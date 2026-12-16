@@ -4,13 +4,13 @@
 
 ### macOS-Quarantäne {#macos-quarantine}
 
-Die macOS-Releases von CodeNomad sind nicht von Apple notarisiert. macOS kann daher den ersten Start einer heruntergeladenen Kopie blockieren, auch einer aus dem offiziellen Repository überprüften: Es kann **"CodeNomad" Not Opened** melden (Apple konnte nicht überprüfen, ob sie frei von Schadsoftware ist) oder dass die Anwendung beschädigt ist.
+macOS kann den ersten Start eines Downloads unter Quarantäne blockieren, etwa ohne Apple-Notarisierung. Vergleichen Sie das Archiv mit der offiziellen Veröffentlichung, bevor Sie es freigeben.
 
 1. Prüfen Sie Download-Herkunft und installierten App-Pfad.
-2. Ist die App im folgenden Pfad installiert, entfernen Sie ihr Quarantäneattribut:
+2. Ist die App unter `/Applications/CodeNomad.app` installiert, entfernen Sie ihr Quarantäneattribut:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/CodeNomad.app
+xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ```
 
 3. Starten Sie erneut. Bei der Meldung **Not Opened** können Sie nach dem blockierten Start stattdessen in **System Settings → Privacy & Security** für CodeNomad **Open Anyway** wählen und mit Ihrem Administratorpasswort bestätigen.
@@ -19,13 +19,19 @@ Dies ändert das macOS-Quarantäneattribut dieser Anwendung. Es repariert keinen
 
 ### Linux-Grafik und FUSE {#linux-graphics}
 
-Ein unter Wayland/NVIDIA sofort endendes Tauri-AppImage kann vom DMA-BUF-/GBM-Renderer von WebKitGTK betroffen sein. Starten Sie das heruntergeladene AppImage mit der gezielten Umgebungsüberschreibung:
+Kann das AppImage wegen fehlendem FUSE nicht eingebunden werden, verwenden Sie den Entpacken-und-Ausführen-Modus (ersetzen Sie `x64` auf ARM64-Hosts durch `arm64`); siehe [Linux-Installation](install.md#linux-install):
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-Tauri-linux-x64-<version>.AppImage
+./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Electron verwendet Chromium und ist auf demselben Host eine Alternative. Kann das AppImage wegen fehlendem FUSE nicht eingebunden werden, verwenden Sie stattdessen `--appimage-extract-and-run`; siehe [Linux-Installation](install.md#linux-install). Diese Abhilfen benötigen keine deaktivierte Electron-Sandbox.
+Wenn sich das Linux-Fenster nicht öffnet oder leer bleibt, prüfen Sie die Grafiktreiber. Installieren Sie unter Debian oder Ubuntu den Vulkan-Loader und passende Mesa-Treiber (`libvulkan1`, `mesa-vulkan-drivers`). Starten Sie CodeNomad zur Diagnose mit bevorzugtem CPU-Start:
+
+```sh
+RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
+```
+
+Geeignete undurchsichtige Fenster bleiben beim CPU-Renderer, bis ein Bild eine GPU-Funktion benötigt. Transparente Fenster können die GPU weiterhin verwenden. Startet der lokale `codenomad-rs` nicht, öffnen Sie das AppImage im Terminal, lesen Sie die Startfehler und prüfen Sie Architektur und glibc-Version.
 
 ## Git und Arbeitsbereichsverfügbarkeit {#git-and-workspaces}
 
@@ -39,13 +45,13 @@ Lässt sich ein zugehöriger Worktree oder Unterhaltungsort nicht überprüfen, 
 
 ## OpenCode-Laufzeit und WSL {#opencode-runtime}
 
-Wählen Sie im Dialog für Startfehler **OpenCode-Einstellungen öffnen**, um Programmdatei und Version zu prüfen; wechseln Sie für eigene Umgebungswerte zu **Erweitert → Umgebungsvariablen**.
+Nutzen Sie für Umgebungsvariablen **Erweitert → Umgebungsvariablen**.
 
-1. Öffnen Sie **Einstellungen → OpenCode** und prüfen Sie die Karte **OpenCode-Version** (installierte Version und Status des laufenden Dienstes), dann die gewählte Programmdatei unter **OpenCode-Binärdatei**.
-2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.4.2**; empfohlene/qualifizierte Version: **2.4.3**.
+1. Öffnen Sie **Einstellungen → OpenCode**. Prüfen Sie unter **OpenCode-Version** die installierte Version und den Dienststatus, dann unter **OpenCode-Binärdatei** die ausgewählte Programmdatei.
+2. Verwenden Sie die unterstützte Installation/Aktualisierung, falls die erforderliche Laufzeit fehlt. Aktuelles Minimum: **2.4.2**; empfohlene/qualifizierte Version: **2.5.1**.
 3. Weicht die installierte CLI vom laufenden Dienst ab, entscheiden Sie ausdrücklich über einen Neustart des gemeinsamen Dienstes.
 
-**OpenCode-Dienst neu starten** ist unter **Fehlerbehebung** verfügbar und benötigt Bestätigung. Es unterbricht aktive Arbeit in jedem verbundenen Client, behält aber Sitzungsverlauf. Konfigurationsneuladen ist separat: Es behält den Prozess, erstellt aber geladene Locations neu und storniert offene Fragen/Berechtigungen. Beides ist keine harmlose Aktualisierung.
+**OpenCode-Dienst neu starten** unter **Fehlerbehebung** erfordert eine Bestätigung. Der Neustart unterbricht laufende Arbeit in allen verbundenen Clients und erhält den Sitzungsverlauf. Beim Neuladen der Konfiguration läuft der Prozess weiter; geladene Locations werden neu aufgebaut, offene Fragen und Berechtigungsanfragen abgebrochen. Planen Sie eine Arbeitsunterbrechung ein, bevor Sie eine der Aktionen auslösen.
 
 Prüfen Sie für WSL-Programmdateien vorgesehene Distribution und Windows-Localhost-Weiterleitung. Dienstlebenszyklus läuft in Linux; CodeNomad muss dessen Loopback-Endpunkt weiterhin von Windows erreichen. Bearbeiten Sie niemals Dienstregistrierung/Datenbank und senden Sie aus Windows keine Signale an geratene Linux-Prozess-IDs.
 
@@ -53,25 +59,24 @@ Prüfen Sie für WSL-Programmdateien vorgesehene Distribution und Windows-Localh
 
 | Symptom | Sichere Prüfung und Wiederherstellung |
 | --- | --- |
-| **Erneut bei CodeNomad anmelden** | Seite offen lassen, Serverbenutzername/-passwort eingeben und **Anmelden** wählen. Wiederherstellung verbindet an Ort und Stelle neu, um Entwürfe zu bewahren; sie wiederholt keine fehlgeschlagene Aktion. |
+| **Erneut bei CodeNomad anmelden** | Geben Sie unter Loopback-HTTP die Anmeldedaten ein und wählen Sie **Anmelden**. [Koppeln Sie erneut](remote-control.md#re-pair), wenn die Verbindung gekoppelt war. Die offene Seite behält Entwürfe. |
 | Server nicht erreichbar | Backend-Lauf prüfen und ausgegebene Adresse/tatsächlichen Port verwenden. |
-| Zertifikatsnamen-/Vertrauensfehler | Tatsächlichen Hostnamen/IP mit SANs vergleichen und vorgesehenes CA-Vertrauen oder gültiges Serverzertifikat installieren. TLS-Prüfung nicht deaktivieren. |
+| Zertifikatsnamen-/Vertrauensfehler | Prüfen Sie im Browser IP oder Hostnamen gegen die SANs des Zertifikats und vertrauen Sie der ausstellenden CA. Ändert sich in CodeNomad ein angeheftetes generiertes Zertifikat, koppeln Sie erneut mit einem neuen Link. Siehe [Generierte lokale CA](remote-access.md#generated-certificates). |
 | Direktverbindung verweigert | Effektive HTTP-/HTTPS-Bindung, Firewall und Routing prüfen. |
 
 Laufzeitpasswörter müssen bei jedem Backend-Start angegeben werden; über Einstellungen gespeicherte Passwörter bleiben erhalten. Siehe [Sicherheit](security.md), [TLS-/Bindungsregeln](remote-access.md) und [Server-Referenz](server.md).
 
 ## Fernsteuerungskopplung {#pairing}
 
-1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und prüfen Sie laufende Fernsteuerung.
-2. Erzeugen Sie einen frischen Kopplungslink und öffnen Sie ihn vor Ablauf auf dem vorgesehenen Gerät.
-3. Zeigt der Client **Dieses Gerät erneut koppeln**, koppeln Sie vom Host aus und wählen dann **Verbindung prüfen** im Client.
+1. Erstellen Sie auf dem Host einen neuen Link für die ursprüngliche Verbindung ([Fernsteuerung](remote-control.md#start-and-pair) oder [direktes HTTPS](remote-control.md#direct-https)). Scannen Sie den QR-Code oder öffnen Sie den Link vor Ablauf auf dem vorgesehenen Gerät.
+2. Zeigt der Client **Dieses Gerät erneut koppeln**, koppeln Sie vom Host aus und wählen dann **Verbindung prüfen** im Client.
 
-Kopplungslinks sind einmalig und kurzlebig; das Direktzugriffspasswort ersetzt sie nicht. Widerrufene oder wegen Inaktivität abgelaufene Gerätezugangsdaten benötigen erneute Kopplung. Das Schließen des letzten Desktop-Fensters stoppt dessen Backend und damit die Fernsteuerung; ein aktivierter Dienst setzt beim nächsten App-Start fort. Nur auf dem Host verfügbare Oberflächen und Widerruf erläutert [Fernsteuerung](remote-control.md).
+Widerrufene oder wegen Inaktivität abgelaufene Gerätezugangsdaten benötigen erneute Kopplung. Das Schließen des letzten Desktop-Fensters stoppt dessen Backend und damit die Fernsteuerung; ein aktivierter Dienst setzt beim nächsten App-Start fort. Nur auf dem Host verfügbare Oberflächen und Widerruf erläutert [Fernsteuerung](remote-control.md).
 
 ## Anbieter-, Plugin- und Erweiterungszustand {#providers-and-addons}
 
 - Hinzugefügtes Plugin fehlgeschlagen oder **Nicht bestätigt** — Prüfen Sie Paketname, Version und Registry-Zugriff des OpenCode-Hosts. Suchen Sie im OpenCode-Protokoll nach der Fehlerreferenz aus dem Plugin-Tooltip. **Nicht bestätigt** erscheint auch für ein deaktiviertes Plugin.
-- Installierte Erweiterung fehlt — Aktivieren Sie sie in der Panel-Anpassung. Installation/Ersatz lässt sie deaktiviert, bis Sie ausdrücklich aktivieren und erforderlicher Zustimmung zustimmen.
+- Installierte Erweiterung fehlt — Aktivieren Sie sie in der Panel-Anpassung.
 - **Vollständige Zeitleiste nicht verfügbar** — Lesen Sie den Ladefehler von `codenomad-session-pruning` im OpenCode-Protokoll.
 
 Siehe [Anbieter](providers.md), [Integrationen](integrations.md) und [Erweiterungen](extensions.md).
@@ -84,8 +89,8 @@ Lesen Sie bei abgebrochener/teilweiser Bereinigung Fortschritt/Belege vor weiter
 
 ## Logs und sichere Diagnosen {#diagnostics}
 
-1. Öffnen Sie **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Die globale Datei `opencode.log` des ausgewählten Ausführungshosts wird mit `opencode debug paths log` ermittelt. Es zeigt höchstens die letzten 128 KiB; **Aktualisieren** liest die Datei erneut.
-2. Wählen Sie unter **Einstellungen → OpenCode** nur bei Bedarf an mehr Details den vorgesehenen **Standard-Log-Level**. Für eigenständiges CodeNomad-Logging verwenden Sie die [Logging-Optionen der Server-CLI](server.md). Der CodeNomad-Server führt außerdem ein eigenes Log in `logs/server.log` neben seiner Konfigurationsdatei (standardmäßig `~/.config/codenomad`); die vorherige volle Datei heißt `server.previous.log`.
+1. Öffnen Sie auf dem Host **Einstellungen → OpenCode → OpenCode-Protokolle anzeigen**. Das Fenster zeigt bis zu 128 KiB am Ende des globalen Logs des gewählten Ausführungshosts. Wählen Sie **Aktualisieren**, um es neu zu laden.
+2. Für mehr Details öffnen Sie **OpenCode Log-Level** unter **Einstellungen → OpenCode**. Zur Serverprotokollierung siehe [CLI-Referenz](server.md#cli-reference).
 3. Öffnen Sie **Einstellungen → Info → Diagnose** und verwenden Sie **Fehler melden**, **In Zwischenablage kopieren** oder **.txt herunterladen**.
 
 Ausführliche Logs können Pfade, Ausgaben und Anwendungsdaten offenlegen. Schwärzen Sie Zugangsdaten, Kopplungslinks, Netzwerkadressen, private Pfade und Unterhaltungsinhalte vor Teilen von Logs/Aufnahmen. Der vollständige Diagnosebericht enthält Pfade/Adressen; das vorausgefüllte Fehlerformular schließt sie bewusst aus. Siehe [Fehler melden](support.md#report-a-bug).

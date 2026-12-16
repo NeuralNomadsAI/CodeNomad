@@ -1,12 +1,14 @@
 # Konuşmalar
 
-Mesajlar Markdown, kod, farklar ve desteklenen araç sonucu görüntülerini işler. Çok dosyalı yamalar değişiklikleri görüntüleme sınırına kadar dosya dosya gösterir; araç çıktısı kopyalandığında tüm dosyalar dahil edilir. **Mesaj içeriği** saklanan parçaları silmeden görünürlüğü değiştirir; [Geçmiş](history.md#operation-reference) görünüm kontrolleriyle temizliği ayırır.
+Mesajlar Markdown, Unicode LaTeX matematik ifadeleri, kod, farklar ve desteklenen araç sonucu görüntülerini işler. Satır içi (`$...$`, `\(...\)`) ve blok (`$$...$$`, `\[...\]`) LaTeX ifadeleri para birimlerine, kabuk değişkenlerine ve koda dokunmadan okunaklı Unicode tipografisiyle gösterilir. Çok dosyalı yamalar değişiklikleri görüntüleme sınırına kadar dosya dosya gösterir; araç çıktısı kopyalandığında tüm dosyalar dahil edilir. **Mesaj içeriği** saklanan parçaları silmeden görünürlüğü değiştirir; [Geçmiş](history.md#operation-reference) görünüm kontrolleriyle temizliği ayırır.
 
 Akıl yürütme ve araç başlıkları her adımın ne kadar sürdüğünü gösterir; süre, adım çalışırken canlı olarak sayılır ve bir saniyenin altındaki süreler gösterilmez. **Mesaj içeriği** içinde **Tokenlar** gösterildiğinde (**Her şey** hazır ayarı bunu gösterir), her ajan mesajı son metninden sonra tek bir token ve maliyet satırıyla biter. Bu satır, yüklenmiş konuşma dökümü içinde mesajı ve **Bu yanıttan araçları ve akıl yürütmeyi kaldır** eyleminin kapsadığı araçları ve akıl yürütmeyi içeren mesajları toplar; akıl yürütme ve önbellek sayıları için satırı genişletin.
 
 ## Mermaid diyagramları {#mermaid}
 
-`mermaid` ve `mmd` kod blokları akış tamamlandıktan sonra Mermaid Tiny ile çizilir. Kod başlığında **Kaynağı göster** / **Diyagramı göster** kullanın; Kopyala kaynak metni korur. Tiny; zihin haritaları, mimari diyagramlar ve KaTeX içermez. Çizim yereldir, ağ erişimi yoktur; sınır 50.000 karakter ve 500 kenardır.
+Geniş akış şemaları, kullanılabilir genişliğe sığmak için yukarıdan aşağıya düzenlenebilir.
+
+CodeNomad, `mermaid` ve `mmd` bloklarını tamamlanan satırlar geldikçe çizer. Bir satır çizilemezse son geçerli diyagram blok kapanana kadar görünür kalabilir. Kod başlığında **Kaynağı göster** / **Diyagramı göster** kullanın; Kopyala kaynak metni korur. Mimari, kanban ve packet diyagramları kaynaklarını gösterir. Çizim yereldir, ağ erişimi yoktur; sınır 50.000 karakter ve 500 kenardır.
 
 ## Konuşmaları bulma ve gezinme {#navigate-conversations}
 
@@ -40,14 +42,21 @@ Oturum aramasını açıp **Arşivlenmiş oturumlar** veya **Tüm oturumlar** se
 ## Ajan, Model ve Düşünme seçimi {#agent-model-thinking}
 
 1. Göndermeden önce ileti düzenleyicisinin altındaki ajan ve model seçicilerini kullanın.
-2. Model varyant sunuyorsa **Düşünme** düzeyini seçin; **Varsayılan** OpenCode varsayılanını kullanır.
+2. Model varyant sunuyorsa **Düşünme** düzeyini seçin; **Varsayılan** OpenCode varsayılanını kullanır. Düzey tüm sekmelerde aynı konuşma için geçerlidir. Ayrı bir model atanmamışsa yeni alt ajanlar bu düzeyi devralır.
 3. Bir sonucu teşhis ederken sonraki istemi gönderin ve yanıtın aracı/model meta verilerini kontrol edin.
 
-Yeni bir konuşma, siz başka birini seçmedikçe OpenCode'un varsayılan olarak çözümlediği ajanla başlar; bu varsayılanı bir eklenti belirleyebilir. Seçicilerin araç ipuçları kısayollarını gösterir.
+Yeni bir konuşma, siz başka birini seçmedikçe OpenCode'un varsayılan olarak çözümlediği ajanla başlar; bu varsayılanı bir eklenti belirleyebilir. Alt ajan profilleri ajan seçicisinde ve `@` seçicisinde **alt ajan** rozetiyle işaretlenir. Seçicilerin araç ipuçları kısayollarını gösterir.
 
 Bunlar daha önceki yanıtlara yönelik düzenlemeler değil, sonraki gönderimlere yönelik yürütme seçenekleridir. Eski bir zaman çizelgesi pasajını okumak, ileti düzenleyicisinin mevcut seçimlerini tarihsel meta verilerle değiştirmez. Model görünürlüğü, sık kullanılanlar ve sağlayıcı bağlantıları [Sağlayıcılar](providers.md)'de yönetilir.
 
 ## Taslaklar ve ekler {#drafts-attachments}
+
+Mesajdaki metni seçip seçime sağ tıklayın. Telefonda seçenekler otomatik olarak görünür. **Alıntı olarak ekle** ve **Kod olarak ekle** metni imlecin bulunduğu yere ekler veya taslakta seçili kısmın yerine koyar. **Kopyala** yalnızca seçili metni panoya aktarır.
+
+Başlangıçta geri yükleme açıksa masaüstü uygulaması, ek sınırları dahilinde kayıtlı taslaklardaki dosyaları ve yapıştırılan görselleri geri yükler.
+
+Ekli bir görseli önizlemek için üzerine gelin veya **Görseli büyüt** seçeneğini kullanın.
+Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullanın. Görseli pencereye sığdırmak için yüzdeye tıklayın. **Esc** önce yakınlaştırmayı sıfırlar, ardından önizlemeyi kapatır.
 
 1. Seçili konuşmada yazın. Konuşma değiştirmek taslağı göndermez, korur.
 2. Bu cihazdaki dosyalar için ileti düzenleyicisinin **Diğer eylemler** menüsünde **Dosya ekle…** öğesini seçin ya da dosyaları bırakın veya yapıştırın; proje dosyalarını, aracıları veya becerileri seçmek için `@` yazın.
@@ -79,7 +88,7 @@ Taslaklar paylaşılan OpenCode mesajları değil, istemci çalışma durumudur.
 ## Komutlar ve Shell modu {#commands-shell}
 
 1. `/` yazın ve bulunan özel bir komutu seçin, ardından bağımsız değişkenlerini sağlayın.
-2. Doğrudan kabuk komutu için boş ileti düzenleyicisinin başına `!` yazarak **Shell modu** durumuna geçin.
+2. Doğrudan kabuk komutu için boş ileti düzenleyicisinin başına `!` yazın — ya da ileti düzenleyicisi boşken konuşmayı okurken `!` yazın — böylece alan odaklanır ve **Shell modu** açılır.
 3. Komutu gönderin. Komut ve çıktısı, sohbet içinde bir aracı kabuk çağrısı gibi görünür. Shell modundan çalıştırmadan çıkmak için Escape veya boş alanda Backspace kullanın.
 
 Yalnızca bilinen eğik çizgi komut adları özel komut yolunu kullanır; bilinmeyen `/text` sıradan istemdir. Dosya/görüntü ekleri bu yolla gönderilmez ve sonraki istem için kalır; argümanlarda kullanılan yapıştırılmış metin argümanlara çözümlenir.
@@ -99,6 +108,8 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
 
+Gönderme girişimi bittiği hâlde gönderim doğrulanmadıysa **Taslak olarak sakla** seçeneğini seçin. CodeNomad bir kez kontrol eder: Oturum boştaysa ve OpenCode tam olarak bu kimliğe sahip mesajın bulunamadığını bildirirse taslağı yeniden gönderebilirsiniz. Oturum hâlâ çalışıyorsa, mesaj bulunduysa veya kontrol başarısız olursa CodeNomad gönderimin neden engellendiğini gösterir. Hiçbir şey otomatik olarak gönderilmez. İlk mesaj hâlâ ulaşabilir veya zaten işlenmiş olabilir; yeniden göndermeden önce konuşmayı ve mesaj kuyruğunu kontrol edin.
+
 ## /btw ile yan soru sorun {#side-question}
 
 1. Mevcut bir görüşmede `/btw your question`'yi veya yan soru penceresini açmak için `/btw`'yi gönderin.
@@ -107,7 +118,7 @@ Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart he
 
 Bu, oturum bağlamını kullanan ayrı bir model isteğidir. Bir araç döngüsü çalıştırmaz, eylemde bulunmaz veya sorusunu/cevabını konuşmaya eklemez. Dosya/resim ekleri ileti düzenleyicisinde kalır; Soruda kullanılan yapıştırılan metin metin olarak dahil edilir.
 
-Kapatmak ana oturumu kesmeden bekleyen yan isteği iptal eder. Etkin konuşmadan ayrılmak bu geçici pencereyi temizler; gerekeni önce kopyalayın.
+Yan soru penceresi, ileti düzenleyicisini kaydırmadan konuşmanın üzerinde kalıcı olmayan bir katman olarak yüzer; kapatmak için **Escape** tuşuna basın ve yeni bir model isteği başlatmadan son yanıtı yeniden açmak için `/btw` gönderin. Kapatmak ana oturumu kesmeden bekleyen yan isteği iptal eder. Etkin konuşmadan ayrılmak bu geçici pencereyi temizler; gerekeni önce kopyalayın.
 
 ## /goal ile bir hedefe doğru çalışmayı sürdürün {#goal}
 
@@ -121,16 +132,22 @@ Bir hedef kendi görüşmesine aittir: alt oturumlar ve çatallar hedefsiz başl
 
 1. Bir konuşmada `/automation` ile (veya ajanın otomasyon araçlarıyla) zamanlanmış ya da olay tabanlı otomasyonlar oluşturun veya yönetin.
 2. Konuşmanın otomasyonları olduğu sürece **Durum**, bunları **Tokenlar** üzerinde (etkin bir hedef varsa **Hedef** altında) listeler: her satır durumu (**Etkin**, **Duraklatıldı** veya **Tamamlandı**), adı, sonraki çalıştırmayı ya da kuralı ve çalıştırma sayısını gösterir. Tamamlananlar açılana kadar **Tamamlananlar (N)** altında katlı kalır.
-3. Tetikleyiciyi, zamanlamayı ve son çıktıyı görmek için satırın üzerine gelin veya odaklanın ya da ayrıntı penceresini açmak için tıklayın. Satırdaki **Otomasyonu duraklat**, **Otomasyonu sürdür** veya **Otomasyonu sil** düğmeleriyle doğrudan yönetin.
+3. Tetikleyiciyi, zamanlamayı ve son çıktıyı görmek için satırın üzerine gelin veya odaklanın ya da ayrıntı penceresini açmak için tıklayın. Satırdaki **Şimdi çalıştır** (OpenCode desteklediğinde etkin zamanlanmış otomasyonlar için), **Otomasyonu duraklat**, **Otomasyonu sürdür** veya **Otomasyonu sil** düğmeleriyle doğrudan yönetin. Bir çalıştırma sürerken satır **Çalışıyor** gösterir ve **Şimdi çalıştır** düğmesini gizler.
 
 Yalnızca etkin konuşmaya ait otomasyonlar gösterilir. Bir otomasyonu silmek geri alınamaz ve yapılmış işi geri çevirmez. Otomasyon yoksa veya otomasyon API'sini sunmayan bir OpenCode hizmetinde blok görünmez.
 
 ## Başarısız bir çalıştırmayı çatallayın, geri alın ve kurtarın {#fork-errors}
 
+Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce devam eden yanıtı durdurur. Geçmişi geri yüklemek için konuşmanın üzerindeki **Son Mesajı Yinele** düğmesini kullanın. Geri alma ve araçları ve akıl yürütmeyi kaldırma, sunucu desteği gerektirir.
+
 1. Bir mesajda, bu noktadan sonra orijinali değiştirmeden bir konuşma oluşturmak için **Bu mesajdan sonra fork'la** öğesini seçin.
-2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Palet, aşamalı geri alma için **Son Mesajı Geri Al** ve **Son Mesajı Yinele** öğesini sunuyor. Geri alınabilecek kullanıcı mesajı yoksa geri alma, hazırlanmış geri alma yoksa yineleme devre dışıdır.
+2. Geri almak için **Buraya kadarki değişiklikleri geri al (mesajları siler)** öğesini dikkatlice inceleyin. Son tur yüklendiğinde geri alınabilecek bir kullanıcı mesajı varsa palette **Son Mesajı Geri Al**, hazırlanmış bir geri alma işlemi varsa **Son Mesajı Yinele** kullanılabilir.
 3. Yürütme başarısız olursa, tekrar göndermeden önce **Session hatası** öğesini, yanıt hatasını ve tüm **Gönderme başarısız** ayrıntılarını inceleyin.
 
 Çatallama seçilen noktaya kadar konuşma bağlamını kopyalar; Git çalışma ağacı oluşturmaz veya dosyaları yalıtmaz. Geri alma yalnızca gezinme değildir. Devam etmeden önce dosya etkilerini ve geri alma sınırını inceleyin; özgün akışı yeniden yazmadan alternatif konuşma istiyorsanız çatallama kullanın.
 
 Geri sayım içeren bir **Yeniden deneniyor** durumu, OpenCode'un bir sağlayıcı hatasını kendiliğinden yeniden denediği anlamına gelir; tekrar göndermek yerine bekleyin veya oturumu durdurun. Başarısız çalıştırma araçları zaten yürütmüş olabilir: yeniden denemeden önce [Dosyalar](files.md), bekleyen [istekler](permissions.md) ve OpenCode etkinliğini inceleyin. **Session'ı durdur** yürütmeyi keser, dosya veya dış hizmet değişikliklerini geri almaz.
+
+**Yeniden bağlanıyor**, CodeNomad'ın olay akışını yeniden kurduğunu veya konuşma geçmişini yenilediğini gösterebilir. Zaten yüklenmiş bir konuşmada, bağlantı kesildiğinde daha eski bir sayfa isteği sürmüyorsa yeniden bağlandıktan sonra geçmiş güncellenirken normal mesajlar gönderebilirsiniz. `/undo` gibi geçmişi kullanan işlemler yenilemenin tamamlanmasını bekler. Gönderim reddedilirse taslak korunur ve hata gösterilir. Gönderim doğrulanmadıysa [**Taslak olarak sakla**](#follow-ups) ile kontrol edin. Doğrulanmamış bir eğik çizgi komutu alındısını bekler. Yeniden bağlanınca hiçbir şey otomatik olarak tekrar gönderilmez.
+
+Otomatik kaydetme, kapalı konuşmalardaki doğrulanmamış mesaj veya komutların en eski gönderim kayıtlarını kaldırabilir. Kaldırılan kayıtlar yeniden başlatmadan sonra gönderimi engellemez.

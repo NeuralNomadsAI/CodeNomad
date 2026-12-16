@@ -1,0 +1,499 @@
+//! Map shared CodeNomad surface roles onto rune-kit's generic semantic schema.
+//! Component geometry, glyphs and spring-curve parity remain explicit qualification gaps.
+use crate::{
+    Length, MotionRole, Space, TextRole,
+    palettes::{CustomPalette, ResolvedPalette},
+    tokens,
+};
+use rune::{Color, Spring};
+use rune_kit::{
+    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics, IconButtonLook,
+    IconButtonMetrics, ImageZoomMetrics, Kit, MenuCheckPlacement, MenuMetrics, Metrics, Motion,
+    Palette, PopoverMetrics, PopupRowMetrics, ProgressMetrics, RadioLook, Radius, SegmentedMetrics,
+    SelectMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
+};
+use std::{ops::Deref, rc::Rc, sync::OnceLock};
+
+pub(crate) enum DynamicKit {
+    Base,
+    Field,
+    Code,
+}
+
+enum KitRefInner {
+    Static(&'static Kit),
+    Dynamic(Rc<CustomPalette>, DynamicKit),
+}
+
+pub struct KitRef(KitRefInner);
+
+impl KitRef {
+    pub(crate) fn static_kit(kit: &'static Kit) -> Self {
+        Self(KitRefInner::Static(kit))
+    }
+
+    pub(crate) fn dynamic(palette: Rc<CustomPalette>, variant: DynamicKit) -> Self {
+        Self(KitRefInner::Dynamic(palette, variant))
+    }
+}
+
+impl Deref for KitRef {
+    type Target = Kit;
+    fn deref(&self) -> &Kit {
+        match &self.0 {
+            KitRefInner::Static(kit) => kit,
+            KitRefInner::Dynamic(palette, DynamicKit::Base) => palette.kit(),
+            KitRefInner::Dynamic(palette, DynamicKit::Field) => palette.field_kit(),
+            KitRefInner::Dynamic(palette, DynamicKit::Code) => palette.code_kit(),
+        }
+    }
+}
+
+impl AsRef<Kit> for KitRef {
+    fn as_ref(&self) -> &Kit {
+        self
+    }
+}
+
+pub fn kit(dark: bool) -> KitRef {
+    if let Some(palette) = crate::palettes::effective(dark) {
+        return match palette {
+            ResolvedPalette::BuiltIn(palette) => KitRef::static_kit(palette.kit()),
+            ResolvedPalette::Custom(palette) => KitRef::dynamic(palette, DynamicKit::Base),
+        };
+    }
+    static KITS: [OnceLock<Box<Kit>>; 2] = [const { OnceLock::new() }; 2];
+    KitRef::static_kit(KITS[usize::from(dark)].get_or_init(|| build(dark)))
+}
+pub fn field_kit(dark: bool) -> KitRef {
+    if let Some(palette) = crate::palettes::effective(dark) {
+        return match palette {
+            ResolvedPalette::BuiltIn(palette) => KitRef::static_kit(palette.field_kit()),
+            ResolvedPalette::Custom(palette) => KitRef::dynamic(palette, DynamicKit::Field),
+        };
+    }
+    static FIELDS: [OnceLock<Box<Kit>>; 2] = [const { OnceLock::new() }; 2];
+    KitRef::static_kit(FIELDS[usize::from(dark)].get_or_init(|| build_field_kit(&kit(dark))))
+}
+#[inline(never)]
+pub(crate) fn build_field_kit(base: &Kit) -> Box<Kit> {
+    let mut kit = Box::new(base.clone());
+    kit.c.bg_base = kit.c.surface_base;
+    kit
+}
+pub(crate) fn field_metrics(dark: bool) -> FieldMetrics {
+    field_kit(dark)
+        .metrics
+        .field
+        .expect("field_kit defines field metrics")
+}
+#[inline(never)]
+pub(crate) fn build(dark: bool) -> Box<Kit> {
+    let t = tokens(dark);
+    build_from(dark, &|name| t.color(name))
+}
+
+#[inline(never)]
+fn build_palette(dark: bool, c: &dyn Fn(&str) -> Color) -> Palette {
+    let state = |bg, fg| StateColors {
+        bg: c(bg),
+        fg: c(fg),
+        border: c(fg),
+        icon: c(fg),
+    };
+    Palette {
+        page: c("surface-canvas"),
+        bg_base: c("surface-canvas"),
+        bg_deep: c("surface-inset"),
+        layer_01: c("surface-secondary"),
+        layer_02: c("surface-overlay"),
+        layer_03: c("surface-overlay"),
+        // Distinct off-track capsule surface for rune_kit::Switch across every palette.
+        layer_04: crate::palettes::mix_oklab_color(
+            c("text-muted"),
+            if dark { 0.34 } else { 0.28 },
+            c("surface-secondary"),
+        ),
+        bg_inverse: c("text-primary"),
+        bg_contrast: c("accent-primary"),
+        bg_button_neutral: c("surface-control"),
+        bg_icon_button_contrast: c("accent-primary"),
+        bg_accent: c("accent-primary"),
+        // CodeNomad's primary button is flat; its computed stylesheet has no gradient sheen.
+        submit_highlight: Color::TRANSPARENT,
+        submit_hover: c("accent-hover"),
+        submit_fg: c("text-on-accent"),
+        submit_icon: c("text-on-accent"),
+        text_base: c("text-primary"),
+        text_muted: c("text-secondary"),
+        text_faint: c("text-muted"),
+        text_inverse: c("text-on-accent"),
+        text_contrast: c("text-on-accent"),
+        text_accent: c("accent-primary"),
+        icon_base: c("text-primary"),
+        icon_muted: c("text-secondary"),
+        icon_faint: c("text-muted"),
+        icon_inverse: c("text-on-accent"),
+        icon_contrast: c("text-on-accent"),
+        icon_accent: c("accent-primary"),
+        border_muted: c("border-muted"),
+        border_base: c("border-base"),
+        border_strong: c("border-strong"),
+        border_focus: c("focus-ring-color"),
+        hover: c("surface-hover-overlay"),
+        pressed: c("surface-hover-overlay"),
+        contrast_hover: c("accent-hover"),
+        contrast_pressed: c("accent-hover"),
+        scrim: c("overlay-scrim"),
+        depth_top: Color::TRANSPARENT,
+        depth_bottom: Color::TRANSPARENT,
+        white: c("text-on-accent").alpha(1.0),
+        black: c("overlay-scrim").alpha(1.0),
+        knob: if dark {
+            c("text-primary")
+        } else {
+            c("surface-field")
+        },
+        knob_on: c("text-on-accent"),
+        success: state("status-ready-bg", "status-ready-fg"),
+        warning: state("status-starting-bg", "status-starting-fg"),
+        danger: state("status-error-bg", "status-error-fg"),
+        info: state("badge-neutral-bg", "accent-primary"),
+        surface_base: c("surface-field"),
+        surface_weak: c("surface-muted"),
+        surface_hover: c("surface-hover"),
+        surface_raised: c("surface-overlay"),
+        surface_raised_base: c("surface-overlay"),
+        surface_raised_hover: c("surface-hover"),
+        surface_float: c("surface-overlay"),
+        surface_disabled: c("surface-control"),
+        border_weak: c("border-muted"),
+        border_hover: c("border-strong"),
+        border_active: c("accent-primary"),
+        border_disabled: c("border-muted"),
+        text_strong: c("text-primary"),
+        text_weak: c("text-secondary"),
+        text_invert_strong: c("text-on-accent"),
+        icon_weaker: c("text-muted"),
+        std_border: c("border-base"),
+        std_icon: c("text-primary"),
+        std_icon_invert: c("text-on-accent"),
+        std_icon_strong: c("text-primary"),
+        std_text: c("text-primary"),
+    }
+}
+
+#[inline(never)]
+fn build_elevation(dark: bool, c: &dyn Fn(&str) -> Color) -> Elevation {
+    let shadow = |name| css::box_shadows(tokens(dark).shadow_css(name), |color| color);
+    let border = vec![rune::Shadow {
+        spread: 1.0,
+        color: c("border-base"),
+        inset: true,
+        ..rune::Shadow::default()
+    }];
+    let mut elevation = Elevation::default().with_input(border.clone());
+    elevation.button_neutral = border;
+    elevation.raised = shadow("panel-shadow");
+    elevation.floating = shadow("popover-shadow");
+    elevation.overlay = shadow("panel-shadow-strong");
+    elevation.md = shadow("panel-shadow");
+    elevation
+}
+
+#[inline(never)]
+fn build_type(dark: bool) -> Type {
+    let t = tokens(dark);
+    let medium = |role| {
+        let mut style = t.text(role);
+        style.weight = t.number("font-weight-medium").px();
+        style
+    };
+    Type {
+        ui: t.text(TextRole::Body),
+        ui_medium: t.text(TextRole::Button),
+        ui_compact: t.text(TextRole::Label),
+        small: t.text(TextRole::Small),
+        small_medium: medium(TextRole::Small),
+        body: t.text(TextRole::Body),
+        body_medium: medium(TextRole::Body),
+        text_small: t.text(TextRole::Body),
+        text_small_medium: medium(TextRole::Body),
+        text_xsmall: t.text(TextRole::Label),
+        text_xsmall_medium: t.text(TextRole::Button),
+        mono: t.text(TextRole::Mono),
+    }
+}
+
+#[inline(never)]
+fn fill_control_metrics(
+    metrics: &mut Metrics,
+    dark: bool,
+    c: &dyn Fn(&str) -> Color,
+    radius: &Radius,
+) {
+    let t = tokens(dark);
+    let button_radius = t.number("button-radius").px();
+    let pad_xxs = t.space(Space::Xxs).px();
+    let pad_xs = t.space(Space::Xs).px();
+    let pad_sm = t.space(Space::Sm).px();
+    let pad_md = t.length(Length::ButtonPadX).px();
+    let pad_lg = t.space(Space::Lg).px();
+    let control_height = t.length(Length::Control).px();
+    let mini_height = t.length(Length::ControlSmall).px() - pad_xs;
+    let icon_sm = t.space(Space::Md).px();
+    let icon_md = t.length(Length::Icon).px();
+    let icon_lg = t.space(Space::Lg).px();
+    let switch_inset = pad_xxs;
+    let switch = |track_width, track_height| {
+        let knob = track_height - 2.0 * switch_inset;
+        SwitchMetrics {
+            track_width,
+            track_height,
+            knob_width: knob,
+            knob_height: knob,
+            inset: switch_inset,
+        }
+    };
+    metrics.button = Some(BySize {
+        mini: ButtonMetrics {
+            height: mini_height,
+            padding_x: pad_sm,
+            radius: button_radius,
+            icon: icon_sm,
+        },
+        small: ButtonMetrics {
+            height: t.length(Length::ControlSmall).px(),
+            padding_x: pad_sm,
+            radius: button_radius,
+            icon: icon_md,
+        },
+        regular: ButtonMetrics {
+            height: control_height,
+            padding_x: pad_md,
+            radius: button_radius,
+            icon: icon_md,
+        },
+        large: ButtonMetrics {
+            height: t.length(Length::TouchCompact).px(),
+            padding_x: pad_md,
+            radius: button_radius,
+            icon: icon_lg,
+        },
+        extra_large: ButtonMetrics {
+            height: t.length(Length::TouchTarget).px(),
+            padding_x: pad_lg,
+            radius: button_radius,
+            icon: icon_lg,
+        },
+    });
+    let (active_fill, active_hover) =
+        crate::tokens::icon_toggle_active_fills_from(c("accent-primary"), c("accent-hover"));
+    metrics.icon_button_look = Some(IconButtonLook {
+        active_fill: Some(active_fill),
+        active_hover: Some(active_hover),
+        active_ink: Some(c("text-on-accent")),
+    });
+    metrics.icon_button = Some(BySize {
+        mini: IconButtonMetrics {
+            size: mini_height,
+            radius: button_radius,
+            icon: icon_sm,
+        },
+        small: IconButtonMetrics {
+            size: t.length(Length::IconButton).px(),
+            radius: button_radius,
+            icon: icon_md,
+        },
+        regular: IconButtonMetrics {
+            size: control_height,
+            radius: button_radius,
+            icon: icon_md,
+        },
+        large: IconButtonMetrics {
+            size: t.length(Length::TouchCompact).px(),
+            radius: button_radius,
+            icon: icon_lg,
+        },
+        extra_large: IconButtonMetrics {
+            size: t.length(Length::TouchTarget).px(),
+            radius: button_radius,
+            icon: icon_lg,
+        },
+    });
+    // Circular thumb (knob_width == knob_height) inside a capsule track, matching switches.css.
+    metrics.switch = Some(BySize {
+        mini: switch(control_height, pad_lg),
+        small: switch(t.length(Length::TouchCompact).px(), mini_height),
+        regular: switch(
+            t.length(Length::Selector).px(),
+            t.length(Length::ControlSmall).px(),
+        ),
+        large: switch(t.length(Length::TouchTarget).px(), control_height),
+        extra_large: switch(
+            t.length(Length::TouchTarget).px() + pad_sm,
+            t.length(Length::TouchCompact).px(),
+        ),
+    });
+    metrics.switch_look = Some(SwitchLook {
+        sheen: false,
+        knob_depth: false,
+        track_border: 1.0,
+        track_border_off: c("border-base"),
+        track_border_on: c("accent-primary"),
+    });
+    // Keep the 1px inset focus ring so full-width fields inside scroll clips stay unclipped.
+    metrics.field = Some(FieldMetrics {
+        height: control_height,
+        large_height: t.length(Length::TouchCompact).px(),
+        padding_x: pad_sm,
+        radius: radius.md,
+        focus_width: 1.0,
+        focus_offset: -1.0,
+    });
+    metrics.text_area = Some(TextAreaMetrics {
+        style: t.text(TextRole::Body),
+        padding: pad_sm,
+    });
+    let accent = c("accent-primary");
+    let unchecked_border = crate::selection_controls::unchecked_border(dark, c);
+    metrics.checkbox = Some(CheckboxColors {
+        fill: accent,
+        border: accent,
+        mark: c("text-on-accent"),
+        unchecked_fill: Some(c("surface-field")),
+        unchecked_border: Some(unchecked_border),
+        size: crate::selection_controls::INDICATOR_SIZE,
+        radius: radius.sm,
+        border_width: 1.0,
+    });
+    metrics.radio_look = Some(RadioLook {
+        size: crate::selection_controls::INDICATOR_SIZE,
+        dot_size: crate::selection_controls::INDICATOR_SIZE * 0.5,
+        sheen: false,
+        dot_depth: false,
+        border_width: 1.0,
+        unchecked_fill: Some(c("surface-field")),
+        unchecked_border: Some(unchecked_border),
+        checked_fill: Some(accent),
+        checked_border: Some(accent),
+        dot_fill: Some(c("text-on-accent")),
+    });
+    metrics.segmented = Some(SegmentedMetrics {
+        height: control_height,
+        padding_x: pad_md,
+        radius: button_radius,
+        inset: 0.0,
+        gap: 0.0,
+    });
+}
+
+#[inline(never)]
+fn fill_overlay_metrics(
+    metrics: &mut Metrics,
+    dark: bool,
+    c: &dyn Fn(&str) -> Color,
+    radius: &Radius,
+) {
+    let t = tokens(dark);
+    let pad_xxs = t.space(Space::Xxs).px();
+    let pad_xs = t.space(Space::Xs).px();
+    let pad_lg = t.space(Space::Lg).px();
+    let control_height = t.length(Length::Control).px();
+    let mini_height = t.length(Length::ControlSmall).px() - pad_xs;
+    let icon_sm = t.space(Space::Md).px();
+    metrics.dialog = Some(DialogMetrics {
+        radius: radius.md,
+        padding: pad_lg,
+        title: Some(t.text(TextRole::Title)),
+        fill: Some(c("surface-overlay")),
+        border_width: t.metric("actionMenu", "borderTopWidth").px(),
+        border_color: Some(c("border-base")),
+        close_button_size: None,
+    });
+    metrics.image_zoom = Some(ImageZoomMetrics {
+        bar_radius: radius.lg,
+        preview_bar_fill: Some(c("surface-overlay")),
+        stage_backdrop_fill: Some(c("surface-canvas")),
+        stage_bar_fill: Some(c("surface-overlay")),
+        stage_bar_border_width: t.metric("actionMenu", "borderTopWidth").px(),
+        stage_bar_border_color: Some(c("border-base")),
+    });
+    metrics.popup_row = Some(PopupRowMetrics {
+        height: control_height,
+        radius: radius.sm,
+        selected_fill: None,
+    });
+    metrics.select = Some(SelectMetrics {
+        chevron: icon_sm,
+        chevron_box: mini_height,
+    });
+    metrics.popover = Some(PopoverMetrics {
+        min_width: t.metric("actionMenu", "minWidth").px(),
+        max_width: 320.0,
+        border_width: 1.0,
+        border_color: None,
+    });
+    metrics.menu = Some(MenuMetrics {
+        padding: pad_xxs,
+        standard_padding: t.metric("actionMenu", "paddingTop").px(),
+        separator_above: pad_xxs,
+        separator_below: pad_xxs,
+        standard_separator_above: pad_xs,
+        standard_separator_below: pad_xs,
+        standard_inner_border: t.metric("actionMenu", "borderTopWidth").px(),
+        border_width: 0.0,
+        border_color: None,
+        fill: None,
+        check_placement: MenuCheckPlacement::Trailing,
+        check_color: None,
+        selected_fill: None,
+    });
+    metrics.progress = Some(ProgressMetrics {
+        height: 8.0,
+        border_width: 1.0,
+        track_radius: 0.0,
+        fill_radius: 0.0,
+    });
+}
+
+#[inline(never)]
+pub(crate) fn build_from(dark: bool, color_of: &dyn Fn(&str) -> Color) -> Box<Kit> {
+    let t = tokens(dark);
+    let radius = Radius {
+        xs: t.number("radius-xs").px(),
+        sm: t.number("radius-sm").px(),
+        md: t.number("radius-md").px(),
+        lg: t.number("radius-lg").px(),
+        xl: t.number("radius-xl").px(),
+    };
+    let mut kit = Box::new(Kit {
+        dark,
+        c: build_palette(dark, color_of),
+        elevation: build_elevation(dark, color_of),
+        glyph: glyphs::DEFAULT,
+        // Text roles fall back to the palette (`Kit::c`).
+        roles: Default::default(),
+        ty: build_type(dark),
+        radius,
+        // Source durations are exact; CSS easing and spring curves require separate qualification.
+        motion: Motion {
+            control: Spring::new(t.duration_seconds(MotionRole::Control), 0.0),
+            overlay: Spring::new(t.duration_seconds(MotionRole::Control), 0.0),
+            disclosure: Spring::new(t.duration_seconds(MotionRole::Disclosure), 0.0),
+            hover: None,
+            press: None,
+        },
+        blend_over: Some(color_of("surface-canvas")),
+        ring: None,
+        invalid_text: false,
+        segments_fit_labels: false,
+        popover_escape: false,
+        forced: None,
+        metrics: Metrics::default(),
+        extensions: Default::default(),
+    });
+    fill_control_metrics(&mut kit.metrics, dark, color_of, &kit.radius);
+    fill_overlay_metrics(&mut kit.metrics, dark, color_of, &kit.radius);
+    kit
+}

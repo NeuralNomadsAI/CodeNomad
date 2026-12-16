@@ -1,12 +1,14 @@
 # Conversaciones
 
-Los mensajes muestran Markdown, código, diferencias e imágenes compatibles de resultados de herramientas. Los parches de varios archivos muestran los cambios por archivo hasta el límite de visualización; al copiar la salida de la herramienta se incluyen todos los archivos. **Contenido de los mensajes** cambia la visibilidad sin eliminar las partes almacenadas; [Historial](history.md#operation-reference) distingue los controles de visualización de la limpieza.
+Los mensajes muestran Markdown, matemáticas LaTeX en Unicode, código, diferencias e imágenes compatibles de resultados de herramientas. Las expresiones LaTeX en línea (`$...$`, `\(...\)`) y en bloque (`$$...$$`, `\[...\]`) se muestran con tipografía Unicode legible sin alterar importes monetarios, variables de shell ni código. Los parches de varios archivos muestran los cambios por archivo hasta el límite de visualización; al copiar la salida de la herramienta se incluyen todos los archivos. **Contenido de los mensajes** cambia la visibilidad sin eliminar las partes almacenadas; [Historial](history.md#operation-reference) distingue los controles de visualización de la limpieza.
 
 Los encabezados de razonamiento y de herramientas muestran cuánto duró cada paso, con un contador en vivo mientras se ejecuta; no se muestran duraciones inferiores a un segundo. Cuando **Tokens** se muestra en **Contenido de los mensajes** (el preajuste **Todo** lo muestra), cada mensaje del agente termina con una línea de tokens y coste después de su texto final. Esa línea suma el mensaje y los mensajes que contienen las herramientas y el razonamiento que cubre su acción **Eliminar herramientas y razonamientos de esta respuesta**, dentro de la transcripción cargada; despliégala para ver los recuentos de razonamiento y de caché.
 
 ## Diagramas Mermaid {#mermaid}
 
-Los bloques `mermaid` y `mmd` se representan con Mermaid Tiny al terminar la transmisión. Usa **Mostrar código fuente** / **Mostrar diagrama** en la cabecera del código; Copiar conserva el texto fuente. Tiny excluye mapas mentales, diagramas de arquitectura y KaTeX. El renderizado es local, sin red, con un límite de 50.000 caracteres y 500 aristas.
+Los diagramas de flujo anchos pueden disponerse de arriba abajo para ajustarse al ancho disponible.
+
+CodeNomad dibuja los bloques `mermaid` y `mmd` a medida que llegan líneas completas. Si una línea no se puede dibujar, el último diagrama válido puede seguir visible hasta que se cierre el bloque. Usa **Mostrar código fuente** / **Mostrar diagrama** en la cabecera del código; Copiar conserva el texto fuente. Los diagramas de arquitectura, kanban y paquetes muestran su código fuente. El renderizado es local, sin red, con un límite de 50.000 caracteres y 500 aristas.
 
 ## Buscar y recorrer conversaciones {#navigate-conversations}
 
@@ -40,14 +42,21 @@ Abre la búsqueda de sesiones y elige **Sesiones archivadas** o **Todas las sesi
 ## Elegir Agente, Modelo y Razonamiento {#agent-model-thinking}
 
 1. Usa los selectores de agente y modelo del pie del editor de mensajes antes de enviar.
-2. Si el modelo ofrece variantes, selecciona su esfuerzo de **Razonamiento**; **Por defecto** mantiene el valor nativo predeterminado.
+2. Si el modelo ofrece variantes, selecciona su esfuerzo de **Razonamiento**; **Por defecto** mantiene el valor nativo predeterminado. El nivel sigue a la conversación en todas las pestañas. Los nuevos subagentes lo heredan salvo que tengan su propio modelo.
 3. Envía el siguiente mensaje y comprueba los metadatos de agente/modelo de la respuesta al diagnosticar un resultado.
 
-Una conversación nueva empieza con el agente que OpenCode resuelve como predeterminado, que un plugin puede establecer, salvo que elijas otro. Las informaciones emergentes de los selectores muestran sus atajos.
+Una conversación nueva empieza con el agente que OpenCode resuelve como predeterminado, que un plugin puede establecer, salvo que elijas otro. Los perfiles de subagente se marcan con la insignia **subagente** en el selector de agentes y en el selector `@`. Las informaciones emergentes de los selectores muestran sus atajos.
 
 Son elecciones de ejecución para los envíos posteriores, no modificaciones de respuestas anteriores. Leer un pasaje antiguo de la línea de tiempo no reemplaza las elecciones actuales del editor con metadatos históricos. La visibilidad de modelos, los favoritos y las conexiones de proveedores se gestionan en [Proveedores](providers.md).
 
 ## Borradores y adjuntos {#drafts-attachments}
+
+Selecciona texto en un mensaje y haz clic derecho en la selección. En el teléfono, las acciones aparecen automáticamente. **Añadir como cita** y **Añadir como código** insertan el texto en la posición del cursor o sustituyen la selección del borrador. **Copiar** lleva solo el texto seleccionado al portapapeles.
+
+Con la restauración al iniciar activada, la aplicación de escritorio recupera los archivos y las imágenes pegadas en los borradores guardados dentro de los límites de adjuntos.
+
+Pasa el puntero por una imagen adjunta para verla o elige **Ampliar imagen**.
+Usa **+** y **−** para cambiar el zoom. Selecciona el porcentaje para ajustar la imagen a la ventana. **Esc** primero restablece el zoom y después cierra la vista previa.
 
 1. Escribe en la conversación seleccionada. Cambiar de conversación conserva su borrador en lugar de enviarlo.
 2. Elige **Adjuntar archivo…** en el menú **Más acciones** del editor, o arrastra o pega, para archivos de este dispositivo; o escribe `@` para seleccionar archivos del proyecto, agentes o habilidades.
@@ -79,7 +88,7 @@ Los borradores son estado de trabajo del cliente, no mensajes nativos compartido
 ## Comandos y modo shell {#commands-shell}
 
 1. Escribe `/` y selecciona un comando personalizado descubierto; después, proporciona sus argumentos.
-2. Para un comando de shell directo, escribe `!` al principio de un editor vacío para entrar en **Modo shell**.
+2. Para un comando de shell directo, escribe `!` al principio de un editor vacío —o mientras lees la conversación con el editor vacío— para enfocarlo y entrar en **Modo shell**.
 3. Envía el comando. El comando y su salida aparecen en la conversación como una llamada de shell del agente. Para salir del modo shell sin ejecutarlo, usa Escape o Retroceso con el campo vacío.
 
 Solo los nombres conocidos de comandos con barra usan la ruta de comandos personalizados; un `/text` desconocido es un mensaje normal. Los adjuntos de archivo/imagen no se envían por esa ruta de comandos y quedan disponibles para un mensaje posterior; el texto pegado usado en los argumentos se resuelve dentro de ellos.
@@ -99,6 +108,8 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 
 En reposo, un envío normal usa la ruta inmediata habitual independientemente de ese interruptor, y la alternativa de **Más acciones** no está disponible. Editar restaura un mensaje pendiente y sus adjuntos removibles en el editor; **Cancelar edición** sale del proceso de edición. Un mensaje ya consumido por OpenCode deja de ser una entrada pendiente editable. Eliminar una entrada no deshace el trabajo ya realizado.
 
+Si el envío sigue sin confirmarse después del intento, elige **Conservar como borrador**. CodeNomad comprueba una vez si la sesión está inactiva y OpenCode indica que no encontró el mensaje con ese ID exacto. Si se cumplen ambas condiciones, puedes volver a enviar el borrador. Si la sesión sigue activa, se encuentra el mensaje o falla la comprobación, CodeNomad indica por qué el envío sigue bloqueado. No se envía nada automáticamente. El mensaje original aún podría llegar o haberse procesado; revisa la conversación y la cola de mensajes antes de enviarlo de nuevo.
+
 ## Hacer una pregunta aparte con /btw {#side-question}
 
 1. Envía `/btw your question` en una conversación existente, o `/btw` para abrir la ventana de pregunta aparte.
@@ -107,7 +118,7 @@ En reposo, un envío normal usa la ruta inmediata habitual independientemente de
 
 Es una solicitud de modelo independiente que usa el contexto de la sesión. No ejecuta un bucle de herramientas, no realiza acciones ni añade su pregunta/respuesta a la conversación. Los adjuntos de archivo/imagen permanecen en el editor; el texto pegado usado en la pregunta se incluye como texto.
 
-Cerrar cancela la solicitud aparte pendiente sin interrumpir la sesión principal. Salir de la conversación activa borra esta ventana efímera; copia primero lo que necesites.
+La ventana de pregunta aparte flota como una superposición no modal sobre la conversación sin desplazar el editor; pulsa **Escape** para cerrarla y envía `/btw` de nuevo para volver a abrir la última respuesta sin lanzar otra petición al modelo. Cerrar cancela una solicitud aparte pendiente sin interrumpir la sesión principal. Salir de la conversación activa borra esta ventana efímera; copia primero lo que necesites.
 
 ## Seguir trabajando hacia un objetivo con /goal {#goal}
 
@@ -121,16 +132,22 @@ Un objetivo pertenece a su conversación: las subsesiones y las bifurcaciones em
 
 1. Crea o gestiona automatizaciones programadas o por eventos en una conversación con `/automation` (o mediante las herramientas de automatización del agente).
 2. Mientras la conversación tiene automatizaciones, **Estado** las muestra encima de **Tokens** (debajo de **Objetivo** si hay uno activo): cada fila muestra su estado (**Activa**, **En pausa** o **Finalizada**), el nombre, la próxima ejecución o regla y el número de ejecuciones. Las finalizadas permanecen plegadas bajo **Finalizadas (N)** hasta que las despliegues.
-3. Pasa el puntero por una fila o dale el foco para ver su disparador, programación y última salida, o haz clic para abrir la ventana de detalles. Usa **Pausar automatización**, **Reanudar automatización** o **Eliminar automatización** en la fila para controlarla directamente.
+3. Pasa el puntero por una fila o dale el foco para ver su disparador, programación y última salida, o haz clic para abrir la ventana de detalles. Usa **Ejecutar ahora** (en automatizaciones programadas activas cuando OpenCode lo admite), **Pausar automatización**, **Reanudar automatización** o **Eliminar automatización** en la fila para controlarla directamente. Mientras una ejecución está en curso, la fila muestra **En ejecución** y oculta **Ejecutar ahora**.
 
 Solo se muestran las automatizaciones de la conversación activa. Eliminar una automatización es irreversible y no deshace el trabajo ya realizado. Sin automatizaciones, o con un servicio de OpenCode sin API de automatizaciones, el bloque no aparece.
 
 ## Bifurcar, deshacer y recuperar una ejecución fallida {#fork-errors}
 
+Deshacer vuelve a poner el texto original en el cuadro de redacción, en lugar del borrador, y antes detiene una respuesta en curso. Usa **Rehacer último mensaje** encima de la conversación para recuperar el historial. Deshacer y eliminar herramientas y razonamientos requieren compatibilidad del servidor.
+
 1. En un mensaje, elige **Bifurcar después de este mensaje** para crear una conversación después de ese punto sin reemplazar la original.
-2. Para deshacer, revisa cuidadosamente **Deshacer cambios hasta aquí (elimina mensajes)**. La paleta ofrece **Deshacer último mensaje** y **Rehacer último mensaje** para la operación de deshacer preparada. Deshacer se desactiva si no hay un mensaje de usuario que se pueda deshacer; Rehacer se desactiva si no hay una operación de deshacer preparada.
+2. Para deshacer, revisa cuidadosamente **Deshacer cambios hasta aquí (elimina mensajes)**. La paleta ofrece **Deshacer último mensaje** en el turno más reciente si hay un mensaje de usuario que se pueda deshacer, y **Rehacer último mensaje** si hay una operación de deshacer preparada.
 3. Si la ejecución falla, inspecciona **Error de sesión**, el error de la respuesta y los detalles de **Error al enviar** antes de volver a enviar.
 
 La bifurcación copia el contexto de la conversación hasta el punto seleccionado; no crea un worktree de Git ni aísla los archivos. Revertir no es simplemente navegar. Revisa los efectos sobre los archivos y el límite de lo que se deshace antes de continuar; usa una bifurcación cuando quieras una discusión alternativa sin reescribir el recorrido original.
 
 Un estado **Reintentando** con cuenta atrás significa que OpenCode está reintentando por sí mismo tras un error del proveedor; espera o detén la sesión en lugar de volver a enviar. Una ejecución fallida puede haber ejecutado ya herramientas: inspecciona [Archivos](files.md), las [solicitudes](permissions.md) pendientes y la actividad nativa antes de reintentar. **Detener sesión** interrumpe la ejecución, no revierte los cambios en archivos o servicios externos.
+
+**Reconectando** puede indicar que CodeNomad está restableciendo el flujo de eventos o actualizando el historial de la conversación. En una conversación ya cargada, puedes enviar mensajes normales mientras el historial se pone al día tras la reconexión, salvo que hubiera una solicitud de página anterior en curso al desconectarse. Las acciones que usan el historial, como `/undo`, esperan a que termine la actualización. Un envío rechazado conserva el borrador y muestra un error. Si un mensaje sigue sin confirmarse, compruébalo con [**Conservar como borrador**](#follow-ups). Un comando de barra sin confirmar espera su confirmación. Al reconectar no se reenvía nada automáticamente.
+
+El guardado automático puede descartar las confirmaciones pendientes más antiguas de mensajes o comandos en conversaciones cerradas. Las confirmaciones descartadas dejan de bloquear el envío tras reiniciar.

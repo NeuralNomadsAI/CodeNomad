@@ -6,32 +6,35 @@ import { DatabaseSync } from "node:sqlite"
 import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { build } from "esbuild"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
-const source = "packages/server/src/opencode/session-pruning/history-store.ts"
+const source = "packages/opencode-plugins/src/opencode/session-pruning/history-store.ts"
 const baseline = process.argv[2] ?? "HEAD"
+// A revision older than the plugin workspace keeps the file under packages/server.
+const showAt = (revision, file) => { try { return execFileSync("git", ["show", `${revision}:${file}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) } catch { return execFileSync("git", ["show", `${revision}:${file.replace("packages/opencode-plugins/", "packages/server/")}`], { cwd: root, encoding: "utf8" }) } }
 const implementations = []
 for (const [name, contents] of [
-  [baseline, execFileSync("git", ["show", `${baseline}:${source}`], { cwd: root, encoding: "utf8" })],
+  [baseline, showAt(baseline, source)],
   ["working tree", readFileSync(resolve(root, source), "utf8")],
 ]) {
-  const result = await build({ stdin: { contents, resolveDir: dirname(resolve(root, source)), loader: "ts" },
-    bundle: true, write: false, format: "esm", platform: "node" })
-  const { queryHistoryPage } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`)
+  const result = await bundleWithBun({ stdin: { contents, resolveDir: dirname(resolve(root, source)), loader: "ts" },
+    write: false, format: "esm", target: "node" })
+  const { queryHistoryPage } = await import(`data:text/javascript;base64,${Buffer.from(result.text).toString("base64")}`)
   implementations.push([name, queryHistoryPage])
 }
 const db = new DatabaseSync(":memory:")
-db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY, directory TEXT, workspace_id TEXT, project_id TEXT);
-  CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT);
-  INSERT INTO session_v2 VALUES ('s', '/repo', NULL, 'p')`)
-const insert = db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?)")
+db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY, directory TEXT, workspace_id TEXT, project_id TEXT, revert TEXT);
+  CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT, seq INTEGER NOT NULL, data TEXT);
+  CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+  INSERT INTO session_v2 VALUES ('s', '/repo', NULL, 'p', NULL)`)
+const insert = db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?)")
 const payload = JSON.stringify({ content: [
   { type: "reasoning", text: "thinking ".repeat(10000) },
   { type: "tool", state: { content: [{ type: "text", text: "large output ".repeat(80000) }] } },
   { type: "text", text: "A searchable needle answer" },
 ] })
-for (let n = 0; n < 128; n++) insert.run(`m-${n}`, payload)
+for (let n = 0; n < 128; n++) insert.run(`m-${n}`, n + 1, payload)
 let materialized = 0
 const prepare = db.prepare.bind(db)
 db.prepare = sql => {

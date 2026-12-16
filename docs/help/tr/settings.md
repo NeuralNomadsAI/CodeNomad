@@ -1,20 +1,20 @@
 # Ayarlar ve düzen
 
-Tercihler, proje ayarları, sağlayıcılar, istatistikler ve bellek düzenleme için seçili projenin sunucusunu kullanır. Sunucu kullanılamıyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCars yerel kalır. Görseller ve Web araması ayarları, genel varsayılanlar dahil projenin sunucusuna aittir.
+Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar ve istatistikler için seçili projenin sunucusunu kullanır. **Bellek** ve **Düzenle**, yerel ve doğrudan bağlantılarda bu sunucuyu kullanır. Kayıtlı sunucu aktarıcısı üzerinden bu özellikler kullanılamaz. Sunucu erişilemiyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCar’lar yerelde kalır. Görsel ve web araması ayarları proje sunucusunu ve genel varsayılanlarını izler.
 
 ## Ayarları açın ve kapsamını belirleyin {#open-settings}
 
-1. Sekme çubuğundaki **Ayarları aç** dişli simgesiyle **Ayarlar** öğesini açın. Model seçicideki **Provider'ları yönet**, Görevler panelinin dişli simgesi veya bildirim geçmişindeki **Ayarlar** dişli simgesi gibi kısayollar ilgili bölümü doğrudan açar.
-2. Bir bölüm seçin. Yerel Electron ve Tauri pencereleri bir yerel Tercihler penceresini açar veya odaklar; tarayıcı ve uzak görünümler yerleşik ayarlar ekranını kullanır.
+1. Sekme çubuğundaki **Ayarları aç** dişlisini kullanın. Pencereyi kapatmak için dişliye tekrar tıklayın. Masaüstü uygulaması kayıtlı bir uzak projeden de yerel pencere açar. Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir.
+2. Bir bölüm seçin. Model seçicide **Provider'ları yönet** ve bildirim geçmişindeki dişli kendi bölümlerini doğrudan açar. Görevler panelindeki dişli **Ayarlar** ekranını açar; orada **Görevler** bölümünü seçin.
 3. Ayrılmadan önce ayarın kapsamını ve herhangi bir **Kaydet** eylemini kontrol edin.
 
-Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses API’si ayarları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesinin üzerine gelin veya odaklanın. Yardım bağlantısı varsa tıklamak, Enter'a basmak veya dokunmak ilgili bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. Yalnızca ipucu içeren simgeler dokunulduğunda açıklamayı gösterir. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
+Her değişikliği siz yaptıkça kaydeden Görev tercihleri dahil, çoğu seçim hemen uygulanır. Ses API’si ayarları, özel palet renkleri ve Yapılandırma Dosyaları için **Kaydet** düğmesine basın. Kısa açıklama için ayar başlığının yanındaki **i** simgesine tıklayın, Enter'a basın veya dokunun; tekrarlamak açıklamayı kapatır. Ayarın kendi yardım bölümü varsa **i** bu bölümü arayüz dilinde sistem tarayıcısında ya da ayrı bir sekmede açar. **Ayarlar → Bilgi** bölümünde ayrıca **CodeNomad'i destekleyin** kartı bulunur: **Sponsor olun veya katkıda bulunun**, [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
 
 | Durum | Neyi yönetir |
 | --- | --- |
 | CodeNomad yapılandırması | Paylaşılan arayüz tercihleri ve ses API’si, SideCars, Uzaktan Kontrol ve Ortam Değişkenleri gibi **Sunucu ayarı** olarak işaretlenen seçenekler. |
 | Ses motorları | [Masaüstü dikte motoru](voice.md#desktop-dictation) cihazdaki tüm projeler için geçerlidir. [Sohbet motoru](voice.md#conversation), masaüstü profiline veya tarayıcı profili ile bağlı sunucuya göre seçilir. |
-| Pencere/proje sekmesi düzeni | Açık paneller, seçilen sekmeler, okuyucu durumu ve geri yüklenebilir taslaklar/düzen. Bunlar OpenCode yapılandırması değildir. |
+| Pencere/proje sekmesi düzeni | CodeNomad görünüm durumu: açık paneller, seçili sekmeler, okuyucu durumu ve geri yüklenebilir taslaklar ile düzen. |
 | Genel/Proje OpenCode ayarları | Görüntülenen kapsamda yerel eklenti/yapılandırma değişiklikleri. Proje kontrolleri etkin bir proje/Location gerektirir. |
 | Masaüstü veri profili | Yerel pencereler, yapılandırma dosyasından ve paylaşılan OpenCode hizmetinden bağımsız olarak geri yükleme durumu ve tarayıcı depolaması. Bkz. [Masaüstü pencereleri ve veriler](desktop.md). |
 
@@ -38,22 +38,20 @@ Renklerin okunması zorlaşırsa **Kontrast → Açık** seçin. Yerleşik bir p
 
 ## Bilgisayarı uyanık tutma {#keep-computer-awake}
 
-**Ayarlar → Genel** bölümündeki **CodeNomad çalışırken bilgisayarı uyanık tut** seçeneği varsayılan olarak kapalıdır. Hiçbir oturum çalışmasa bile yerel bir CodeNomad penceresi açıkken (simge durumuna küçültülmüş olsa bile) sistemin uykuya geçmesini önlemek için açın; ekran yine de kapanabilir. Bu seçenek kapalıyken CodeNomad, bilgisayarı yalnızca bir oturum çalışırken uyanık tutar. Seçenek yalnızca masaüstü uygulamasının yerel pencerelerinde ve Tercihler penceresinde görünür; tarayıcı ve uzak görünümlerde gizlidir.
+Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken bilgisayarı uyanık tut** varsayılan olarak kapalıdır. Windows, macOS ve Linux’ta yerel bir pencere açıkken, simge durumuna küçültülmüş olsa bile, sistemin uyumasını önlemek için açın. Kapalıyken de etkin çalışma sistemin uyumasını önler. Ekran her iki durumda da kapanabilir. Görüntülenen konuşmanın klasöründe hâlâ çalışan bir arka plan kabuğu etkin iş sayılır; diğer sekme veya klasörlerdeki kabuklar sayılmaz.
 
-## Yeni konuşmaların izinleri {#new-conversation-permissions}
+## Yeni konuşmalar için özerk izinler {#new-conversation-permissions}
 
-CodeNomad’da oluşturduğunuz yeni ana konuşmalar için **Ayarlar → Genel → Yeni konuşmaların izinleri** bölümünden **Özerk** (varsayılan) veya **Denetimli** modunu seçin. Mevcut konuşmalar değişmez. Bir konuşmanın modunu değiştirmek için o konuşmada [Durum → İzinler](permissions.md#conversation-mode) bölümünü açın.
+**Ayarlar → Genel** bölümündeki **Yeni konuşmalar için özerk izinler** seçeneği varsayılan olarak etkindir; böylece CodeNomad’da oluşturduğunuz yeni ana konuşmalar **Özerk** modda başlar. **Denetimli** modda başlatmak için işareti kaldırın. Mevcut konuşmalar değişmez. Bir konuşmanın modunu değiştirmek için o konuşmada [Durum → İzinler](permissions.md#conversation-mode) bölümünü açın.
 
 ## Kalıcı ajan belleği {#agent-memory}
 
-Uzaktan Kontrol, doğrulanmış HTTPS, LAN veya yüklü PWA üzerinden kimliği doğrulanmış kullanıcılar seçili yerel ya da uzak projenin belleğini inceleyebilir, değiştirebilir ve **Düzenle** işlemini kullanabilir.
+Belleği yerel veya doğrudan bağlantıyla inceleyip düzenleyin. Uzaktan Kontrol veya doğrudan HTTPS kullanan eşleştirilmiş tarayıcılar ve yüklü PWA’lar için ana makinenin `config.yaml` dosyasında `ui.settings.multiBackend: true` gerekir.
 
-CodeNomad oturumun eski bellek talimatlarını kaldırmayı dener; temizleme de başarısız olursa önceki talimatlar başarılı bir yenilemeye kadar kalabilir.
-
-**Tercihler → Genel → Bellek** yolunu açın (tarayıcıda **Ayarlar → Genel**). Bellek varsayılan olarak kapalıdır. Ajanın yararlı bilgileri ve tercihleri konuşmalar arasında saklaması için etkinleştirin. Anahtar bağlı CodeNomad yapılandırması için geçerlidir; kapatmak kayıtları ve geçmişlerini korur. Kapalıyken ajanlar bellek aracı almaz; değişiklik yeniden başlatmadan, birkaç saniye içinde devam eden konuşmalara da uygulanır.
+**Ayarlar → Genel** bölümünde **Bellek** öğesini açın. Bellek varsayılan olarak kapalıdır. Ajanın konuşmalar arasında yararlı bilgileri ve tercihleri saklaması için açın. Seçim bağlı CodeNomad yapılandırmasına uygulanır; kapatıldığında kayıtlar ve geçmiş korunur. Bellek kapalıyken ajanlar bellek aracını kullanamaz. Değişiklik yeniden başlatmadan birkaç saniyede uygulanır. Sonraki istemde CodeNomad, konuşmaya önceden eklenmiş bellek talimatlarını kaldırmayı dener. Temizlik başarısız olursa bu talimatlar konuşmaya bağlı kalabilir.
 
 - **Hakkınızda**: bu yapılandırmayı kullanan projeler arasında paylaşılan en fazla 60 kayıt.
-- **Proje**: en fazla 200 kayıt. Bu arayüz Tercihler’de seçilen projeyi, gömülü Ayarlar ise ana pencerenin etkin projesini kullanır. Sunucu depoyu normalleştirilmiş Git uzak adresiyle, bu yoksa yerel depo yoluyla tanımlar; worktree’ler bu belleği paylaşır. Bu kapsamı seçmek için bir proje açın.
+- **Proje**: en fazla 200 kayıt. Masaüstü **Ayarlar** penceresinde seçilen proje veya gömülü ayarlarda ana pencerenin etkin projesi kullanılır. Sunucu depoyu normalleştirilmiş uzak Git adresiyle, yoksa yerel yolla tanır. Çalışma ağaçları belleği paylaşır. Bu kapsamı seçmek için bir proje açın.
 
 1. Kapsamı seçin, kayıt sayısını (örneğin **7/200**) açın ve bir kayıt seçin. **Yeni** ve **Değiştirildi**, bu tarayıcı veya masaüstü görünümünde kapsamın kayıtlarının son gösteriminden sonraki değişiklikleri gösterir; daraltılmış sayaç satırı da bunları gösterir ve geçerli ziyaret boyunca görünür kalırlar.
 2. **Başlık**, **Tür** (**Bilgi**, **Tercih** veya **Referans**) ve **Metin** alanlarını düzenleyip **Kaydet** seçeneğini kullanın. Başlık 60, metin 2.000 karakterle sınırlıdır. **İptal** kayıtlı içeriği geri getirir. Kayıt başka yerde değiştiyse **Yeniden yükle** ile inceleyip sonra kaydedin.
@@ -62,7 +60,7 @@ CodeNomad oturumun eski bellek talimatlarını kaldırmayı dener; temizleme de 
 
 **İnceleme gerekli**, korumaları aşabilecek veya kimlik bilgilerini açığa çıkarabilecek şüpheli talimatları işaretler. Bu kayıtlar burada düzenlenebilir, sınıra dahil edilir ve ajanın başlık listesinden ve okumalarından çıkarılır. Her okumada kontrol edilirler; içeriği düzeltip kaydedin veya **Unut** seçeneğini kullanın.
 
-**Düzenle**, onaydan sonra seçilen kapsamı doğrulayıp birleştirmek için Tercihler’de gösterilen projede yeni bir konuşma açar. Doğrulanamayan kayıtları ve dış referansları korur ve değişiklikleri bildirir. Açık bir proje ve en az bir işaretlenmemiş kaydı bulunan etkin, okunabilir ve yazılabilir bellek gerektirir.
+**Düzenle** onay ister, ardından seçilen kapsamı doğrulayıp birleştirmek için **Ayarlar** bölümünde gösterilen projede yeni bir konuşma açar. Doğrulanamayan kayıtları ve dış referansları korur, değişiklikleri bildirir. Açık bir proje ile en az bir işaretlenmemiş kayıt içeren etkin, okunabilir ve yazılabilir bellek gerekir.
 
 Belleği ajan yönetir. Zaten `.claude/…/MEMORY.md` gibi başka bir yerde bellek tutuyorsa ona bir **Referans** kaydeder; dış bellek dosyaları kendi yönetimlerinde kalır. Depolama yalnızca yereldir, uzak eşitleme yapılmaz. Yapılandırma ve profil sınırları için [Masaüstü pencereleri ve verileri](desktop.md) bölümüne bakın.
 
@@ -73,7 +71,7 @@ Belleği ajan yönetir. Zaten `.claude/…/MEMORY.md` gibi başka bir yerde bell
 Sabitlenmiş bir paneli yeniden boyutlandırmak için iç kenarını sürükleyin.
 
 1. Panelleri göstermek/gizlemek için dış başlık köşelerindeki **Sol panel** ve **Sağ panel** kontrollerini veya **Görünüm** menüsündeki karşılıklarını kullanın.
-2. Sağ panelde **Sağ paneli özelleştir** öğesini açın. Yerleşik sekmeleri ve Durum bölümlerini seçmek için onay kutularını kullanın; en az bir Durum bölümü görünür durumda kalır. Birkaçını tek seferde ayarlamak için bu onay kutularının üzerinde sürükleyin.
+2. Sağ panelde **Sağ paneli özelleştir** öğesini açın. Yerleşik sekmeleri ve Durum bölümlerini seçmek için onay kutularını kullanın; en az bir Durum bölümü görünür durumda kalır. Birkaçını tek seferde değiştirmek için işaretçiyle bu onay kutularının üzerinde sürükleyin.
 3. Yeniden sıralamak için sağ panel sekmelerini sürükleyin. Yerleşik düzen seçeneklerini geri yüklemek için **Sıfırla** öğesini kullanın.
 
 Tüm Durum bölümlerini tutamacından sürükleyerek veya Yukarı/Aşağı tuşlarıyla sıralayın. Görünürlük ve sıra yeniden yüklemelerde korunur.
@@ -105,13 +103,17 @@ Görevlerin teknik oturumları sıkıştırıldığında bildirim gösterilmez.
 
 Varsayılan olarak **Bir oturum yanıtınızı bekliyor** ve **Bir oturum tamamlandı** yalnızca Sistem'e gider; böylece geçici oturum durumları Geçmiş'te birikmez. Bunlar alt ajanları değil ana oturumları ilgilendirir ve sizin durdurduğunuz bir oturum duyurulmaz. Hatalar, tablo ne gösterirse göstersin her zaman ekranda ve Geçmiş'te görünür; kısa ilerleme mesajları ise yalnızca ekranda kalır.
 
-Tarayıcı/İşletim Sistemi izni cihaza ve uygulama kaynağına aittir; kaydedilmiş bir tercih bir reddi geçersiz kılamaz. Engellenirse tarayıcı veya işletim sistemi ayarlarında bildirimleri etkinleştirin ve ardından buraya geri dönün. Desteklenmeyen ortamlarda Sistem sütunu devre dışı kalır.
+Tarayıcı/İşletim Sistemi izni cihaza ve uygulama kaynağına aittir; kaydedilmiş bir tercih bir reddi geçersiz kılamaz. Engellenirse tarayıcı veya işletim sistemi ayarlarında bildirimleri etkinleştirin ve ardından buraya geri dönün. Android uygulaması dahil desteklenmeyen ortamlarda **Sistem** sütunu ve **Uygulama odaktayken bildir** devre dışı kalır (uygulama içi bildirimler ve geçmiş çalışmaya devam eder).
 
-Yalnızca Geçmiş'e yönlendirilen bildirimleri sayan zil/okunmamış geçmiş sayısı, tarayıcı favicon noktasını ve yerel uygulama rozetini yönlendirir.
+Yalnızca Geçmiş'e yönlendirilen bildirimleri sayan zil/okunmamış geçmiş sayısı, tarayıcı favicon noktasını ve yerel uygulama rozetini yönlendirir. Bir konuşmayı görüntülemek bildirimlerini okundu olarak işaretler. **Uygulama simgesi** altında **Konuşma durumunu göster**, simgenin bunun yerine yanıt bekleyen veya bitip henüz görüntülenmemiş konuşmaları saymasını sağlar; Windows'ta görev çubuğu düğmesi ayrıca bir konuşma beklerken kehribar, çalışırken hareketli bir çubuk gösterir.
 
 Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşma hâlâ açıksa gösterilir. Pencerenin öne gelip gelmemesi masaüstü ortamına bağlıdır.
 
 ## Gelişmiş seçenekler {#advanced}
+
+Bir anahtarın neden devre dışı olduğunu görmek için yanındaki **i** simgesine tıklayın veya dokunun. Yapılandırma düzenleyicisi JSON/JSONC söz dizimi hatalarının satırını gösterir ve kaydetmeye izin verir.
+
+Yapılandırma düzenleyicisi, çalışan bir OpenCode hizmetine bağlantı gerektirir. Kaydetme sırasında çakışma veya olası bir kısmi yazma bildirilirse CodeNomad taslağınızı korur. Dosyayı yeniden yüklemeden önce saklamak istediğiniz değişiklikleri kopyalayın. Eski sunucular diskteki değişiklikleri denetlemeden kaydedebilir. Eski bir sunucunun yanıtı kaybolursa yeni istemci kaydı doğrulayamaz; sunucu çözümlenen dosya yolunu veya içeriğin özet değerini döndürmez.
 
 1. **Gelişmiş** öğesini açın.
 2. Yalnızca ihtiyacınız olan seçenekleri işaretleyin veya işaretini kaldırın; her değişiklik CodeNomad tercihleri aracılığıyla kaydedilir. Oturum yürütme ortamını değiştirmek için sondaki katlanmış **Ortam Değişkenleri** grubunu genişletin.
@@ -123,6 +125,7 @@ Sistem bildirim eylemlerini destekliyorsa, bildirime tıkladığınızda konuşm
 | Mevcut pencereyi ikinci başlatmaya odakla | Yalnızca yerel masaüstü; sekme oluşturmayı değil, ikinci başlatma penceresi davranışını değiştirir. |
 | Sağlayıcı kredi bakiyesi | Kullanımdaki ek bakiyeleri gösterir; kredi satın almaz veya hesap değiştirmez. |
 | Yalnızca boşluk değişikliklerini gizle | Stage edilmemiş, yalnızca boşluk/satır sonu değişen dosyaları Değişiklikler ve toplu işlemlerinden çıkarır; stage edilmiş dosyalar görünür kalır. Bkz. [Dosyalar](files.md). |
+| .gitignore dosyalarını dikkate al | Varsayılan olarak kapalıdır. Etkinleştirildiğinde Git tarafından yok sayılan dosya ve klasörleri Dosyalar panelinden (Çalışma alanı) ve `@` dosya aramasından gizler; `.ignore` kuralları (`!` olumsuzlama dahil) `@` aramasında her zaman geçerlidir. Bkz. [Dosyalar](files.md). |
 | Uzun asistan yanıtlarını beklet | Bir akış yanıtı görünümün ötesine geçtiğinde otomatik takibi durdurur. |
 | Ortam Değişkenleri | Her istem veya oturum komutundan önce sunucu tarafında uygulanır; okumalar halihazırda çalışmakta olan yürütmeyi güncellemez. Bkz. [OpenCode kurulumu](opencode.md). |
 

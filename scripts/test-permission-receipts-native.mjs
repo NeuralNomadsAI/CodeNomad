@@ -1,123 +1,140 @@
-// Reuses the isolated CLI/database/config runner; never discovers a shared daemon.
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
-import { setTimeout as delay } from "node:timers/promises"
-import { register } from "tsx/esm/api"
-import pino from "pino"
-import { runIsolated } from "./test-opencode-location-native.mjs"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
-export async function testNativePermissionReceiptRecovery({ client, connection, root }) {
-  // One loader namespace preserves the production event-provenance WeakMap.
-  const loader = register({ namespace: "permission-receipts-native" })
-  const { WorkspaceManager } = await loader.import("../packages/server/src/workspaces/manager.ts", import.meta.url)
-  const { EventBus } = await loader.import("../packages/server/src/events/bus.ts", import.meta.url)
-  const { PermissionReceipts } = await loader.import("../packages/server/src/permissions/receipts.ts", import.meta.url)
-  const { PermissionReceiptStore } = await loader.import("../packages/server/src/permissions/receipt-store.ts", import.meta.url)
-  const { nativeEventConnections } = await loader.import("../packages/server/src/workspaces/opencode-service.ts", import.meta.url)
-  const { InstanceEventBridge } = await loader.import("../packages/server/src/workspaces/instance-events.ts", import.meta.url)
-  const repo = path.join(root, "receipt-project"), worktree = path.join(root, "receipt-worktree")
-  await mkdir(repo)
-  const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe" })
-  git("init"); git("config", "user.name", "Receipt fixture"); git("config", "user.email", "fixture@example.invalid")
-  await mkdir(path.join(repo, "packages", "app"), { recursive: true })
-  await writeFile(path.join(repo, "packages", "app", "fixture.txt"), "synthetic fixture\n")
-  git("add", "."); git("commit", "-m", "fixture"); git("worktree", "add", "-b", "receipt-fixture", worktree)
-  const locations = await Promise.all([repo, worktree, path.join(repo, "packages", "app"), path.join(worktree, "packages", "app")]
-    .map(directory => client.location.get({ location: { directory } })))
-  const bus = new EventBus(), logger = pino({ level: "silent" })
-  let refreshes = 0
-  const managerClient = { ...client, worktree: { ...client.worktree, refresh: async (...args) => {
-    refreshes++; return client.worktree.refresh(...args)
-  } } }
-  const manager = new WorkspaceManager({ rootDir: root, settings: { getOwner: () => ({ environmentVariables: {} }) },
-    binaryResolver: { resolveDefault: () => ({ path: process.execPath, label: "Isolated receipt fixture" }) },
-    eventBus: bus, logger,
-    // Event-purpose ownership reads the existing connection, like the production shared service.
-    sharedService: { client: async () => managerClient, acquire: async () => connection, existingConnection: () => connection, headers: async () => ({}),
-      subscribe: async options => (async function* () {
-        for await (const event of client.event.subscribe(options)) {
-          nativeEventConnections.set(event, connection)
-          yield event
-        }
-      })(),
-      validateLocation: async location => client.location.get({ location }), shutdown: async () => {} },
-  })
-  const { workspace } = await manager.create(repo)
-  const storePath = path.join(root, "receipt-store")
-  const receipts = new PermissionReceipts(new PermissionReceiptStore(storePath), manager, bus, logger)
-  const sessions = [], creations = [], requests = []
-  let bridge, connected = false, streamError
-  bus.on("instance.eventStatus", event => {
-    connected = event.status === "connected"
-    if (event.status === "error") streamError = new Error(event.reason)
-  })
-  const until = async predicate => {
-    const deadline = Date.now() + 15_000
-    while (!await predicate()) {
-      if (streamError) throw streamError
-      assert.ok(Date.now() < deadline, "receipt recovery timed out")
-      await delay(20)
+let repo, worktree, eventStream, reconnect, refreshes = 0
+const nested = path.join("packages", "app")
+const digest = value => createHash("sha256").update(value).digest("hex")
+await withCodenomadRs({
+  cli: process.argv[2], git: false,
+  async prepare({ root, env }) {
+    repo = path.join(root, "receipt-project")
+    worktree = path.join(root, "receipt-worktree")
+    await initRepository(env, repo, path.join(nested, "fixture.txt"))
+    git(env, repo, "worktree", "add", "-b", "receipt-fixture", worktree)
+  },
+  async onNativeRequest(req, res, url) {
+    if (req.method === "POST" && url.pathname === "/api/worktree/refresh") refreshes++
+    if (req.method === "GET" && url.pathname === "/api/event") {
+      eventStream = res
+      if (reconnect) {
+        reconnect.entered = true
+        await reconnect.release.promise
+      }
     }
+  },
+}, async ({ root, client, openWorkspace, subscribeEvents, fetch, restartServer, signal }) => {
+  const native = { signal }
+  const locations = await Promise.all([repo, worktree, path.join(repo, nested), path.join(worktree, nested)]
+    .map(directory => client.location.get({ location: { directory } }, native)))
+  let workspace
+  const all = []
+  const read = ({ sessionID, source }) => request(fetch,
+    `/api/workspaces/${workspace.id}/sessions/${sessionID}/permission-receipts?${new URLSearchParams({ messageId: source.messageID })}`)
+  const wait = (fn, label) => until(fn, label, 15_000, signal)
+  const store = path.join(root, "identity.data", "permission-receipts")
+  async function captured(pending) {
+    for (const scope of await readdir(store).catch(error => {
+      if (error.code === "ENOENT") return []
+      throw error
+    })) {
+      const file = path.join(store, scope, digest(pending.sessionID), `${digest(pending.id)}.json`)
+      try {
+        const { request } = JSON.parse(await readFile(file, "utf8"))
+        if (request?.source?.messageId === pending.source.messageID) return true
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error
+      }
+    }
+    return false
   }
+
+  async function createPending(generation) {
+    const pending = []
+    for (const [index, { directory }] of locations.entries()) {
+      const session = await client.session.create({ location: { directory },
+        permissions: [{ action: "receipt_fixture", resource: "*", effect: "ask" }] }, native)
+      const source = { type: "tool", messageID: `msg_receipt_fixture_${generation}_${index}`, id: `call_${generation}_${index}` }
+      const resource = `synthetic-${generation}-${index}`
+      const created = await client.permission.create({ sessionID: session.id, action: "receipt_fixture", resources: [resource], source }, native)
+      assert.equal(created.effect, "ask")
+      pending.push({ id: created.id, sessionID: session.id, source, resource })
+    }
+    for (const { data } of await Promise.all([client.permission.request.list({}, native),
+      ...locations.slice(0, 2).map(({ directory }) => client.permission.request.list({ location: { directory } }, native))])) {
+      assert.ok(pending.slice(-2).every(entry => !data.some(value => value.id === entry.id)),
+        "Root-scoped lists must not include descendant Location requests")
+    }
+    const daemonDefault = await client.permission.request.list({}, native)
+    assert.ok(pending.every(entry => !daemonDefault.data.some(value => value.id === entry.id)))
+    return pending
+  }
+
+  const events = []
+  const hasStatus = (status, since) => events.slice(since).some(event => event.type === "instance.eventStatus" &&
+    event.instanceId === workspace.id && event.status === status)
+  async function recover(pending, before, since) {
+    await wait(() => hasStatus("connected", since), "receipt relay connection")
+    for (const entry of pending) await wait(() => captured(entry), `recovered ${entry.resource}`)
+    assert.equal(refreshes, before, "Recovery must not invoke native worktree strategy discovery")
+    for (const entry of pending) {
+      assert.ok(!events.some(event => event.type === "instance.event" &&
+        event.event.type === "permission.asked" && event.event.data.id === entry.id))
+      await client.permission.reply({ sessionID: entry.sessionID, requestID: entry.id, decision: "once" }, native)
+      await wait(async () => (await read(entry)).receipts.length === 1, `receipt for ${entry.resource}`)
+    }
+    all.push(...pending)
+  }
+
+  const initial = await createPending(1)
+  const beforeOpen = refreshes
+  workspace = await openWorkspace(repo)
+  const unsubscribe = await subscribeEvents(event => events.push(event))
+  await recover(initial, beforeOpen, 0)
+
+  const daemon = await client.server.info(native)
+  const beforeReconnect = refreshes
+  const since = events.length
+  const hold = { entered: false, release: Promise.withResolvers() }
+  let missed
+  reconnect = hold
   try {
-    for (let generation = 1; generation <= 2; generation++) {
-      // Initial attachment and reconnect both miss the native asked events.
-      for (const [index, location] of locations.entries()) {
-        const session = await client.session.create({ location: { directory: location.directory },
-          permissions: [{ action: "receipt_fixture", resource: "*", effect: "ask" }] })
-        sessions.push(session)
-        const source = { type: "tool", messageID: `msg_receipt_fixture_${generation}_${index}`, id: `call_${generation}_${index}` }
-        const resource = `synthetic-${generation}-${index}`
-        const creating = client.permission.create({ sessionID: session.id, action: "receipt_fixture", resources: [resource], source })
-        creations.push(creating.catch(() => {}))
-        let pending
-        await until(async () => { pending = (await client.permission.list({ sessionID: session.id }))[0]; return pending })
-        requests.push({ ...pending, expectedResource: resource, expectedSource: source })
-      }
-      const unscoped = await client.permission.request.list()
-      assert.ok(requests.every(request => !unscoped.data.some(value => value.id === request.id)), "daemon cwd must not contain project requests")
-      const nested = requests.slice(-2)
-      for (const location of locations.slice(0, 2)) {
-        const rootPending = await client.permission.request.list({ location: { directory: location.directory } })
-        assert.ok(nested.every(request => !rootPending.data.some(value => value.id === request.id)), "root lists must not cover descendant Location permissions")
-      }
-      const beforeRecovery = refreshes
-      receipts.start()
-      bridge = new InstanceEventBridge({ workspaceManager: manager, eventBus: bus, logger })
-      bus.publish({ type: "workspace.started", workspace })
-      await until(() => connected)
-      await receipts.stop() // Drain the initial/reconnect snapshot before external decisions.
-      assert.equal(refreshes, beforeRecovery, "recovery must use registered inventory without native strategy discovery")
-      receipts.start()
-      for (const request of requests.slice(-locations.length)) {
-        await client.permission.reply({ sessionID: request.sessionID, requestID: request.id, decision: "once" })
-        await until(async () => (await receipts.list(workspace.id, request.sessionID, { messageId: request.source.messageID })).receipts.length === 1)
-      }
-      await receipts.stop()
-      bridge.shutdown()
-    }
-    const reload = new PermissionReceipts(new PermissionReceiptStore(storePath), manager, bus, logger)
-    for (const request of requests) {
-      const [receipt] = (await reload.list(workspace.id, request.sessionID, { messageId: request.source.messageID })).receipts
-      assert.equal(receipt.origin, "native")
-      assert.equal(receipt.action, "receipt_fixture")
-      assert.deepEqual(receipt.resources, [request.expectedResource])
-      assert.deepEqual(receipt.source, { messageId: request.expectedSource.messageID, callId: request.expectedSource.id })
-    }
-    console.log("PASS: isolated native initial/reconnect permission recovery across project + worktree roots AND descendants, external replies and reload persistence")
+    assert.ok(eventStream?.headersSent && !eventStream.destroyed, "the native event stream is live")
+    // Drop only the Rust relay's native SSE and hold its next subscription. The
+    // CodeNomad subscriber stays connected, and the workspace stays open.
+    eventStream.destroy()
+    await wait(() => hold.entered && hasStatus("error", since), "native stream disconnected and reattachment is held")
+    missed = await createPending(2)
   } finally {
-    await receipts.stop()
-    bridge?.shutdown()
-    await Promise.allSettled(sessions.map(session => client.session.remove({ sessionID: session.id })))
-    await Promise.allSettled(creations)
-    await manager.shutdown()
-    await loader.unregister()
+    reconnect = undefined
+    hold.release.resolve()
   }
-}
+  await recover(missed, beforeReconnect, since)
+  assert.equal((await client.server.info(native)).pid, daemon.pid)
+  await unsubscribe()
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await runIsolated(process.argv[2], testNativePermissionReceiptRecovery)
-}
+  await restartServer()
+  const afterRestart = await createPending(3)
+  const beforeReopen = refreshes
+  const reopenedSince = events.length
+  workspace = await openWorkspace(repo)
+  const unsubscribeReopened = await subscribeEvents(event => events.push(event))
+  await recover(afterRestart, beforeReopen, reopenedSince)
+  for (const entry of all) {
+    const { receipts } = await read(entry)
+    assert.equal(receipts.length, 1)
+    const [receipt] = receipts
+    assert.equal(receipt.origin, "native")
+    assert.equal(receipt.decision, "once")
+    assert.equal(receipt.action, "receipt_fixture")
+    assert.deepEqual(receipt.resources, [entry.resource])
+    assert.deepEqual(receipt.source, { messageId: entry.source.messageID, callId: entry.source.id })
+  }
+  await unsubscribeReopened()
+})
+
+console.log("PASS receipt recovery at initial attach, in-process SSE reconnect and backend restart across roots and descendants")

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_title">Scan QR code</string>
+    <string name="qr_scan_close">Close</string>
+    <string name="qr_scan_torch_on">Turn on flashlight</string>
+    <string name="qr_scan_torch_off">Turn off flashlight</string>
+</resources>

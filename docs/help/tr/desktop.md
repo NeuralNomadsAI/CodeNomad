@@ -2,54 +2,57 @@
 
 ## Pencereler, sekmeler ve paylaşılan hizmet {#windows-tabs}
 
-1. Geçerli pencerede boş bir sekme açmak için **Yeni instance** öğesini kullanıp proje seçin.
-2. Ayrı bir uygulama penceresi için yerel **Pencere → Yeni pencere** (`Ctrl+Shift+N` veya `Cmd+Shift+N`) kullanın.
-3. **Ayarlar → Gelişmiş** bölümünde, başka bir başlatmanın yeni bir pencere açmak yerine en son kullanılan pencereye odaklanması gerekiyorsa **İkinci başlatmada mevcut pencereye odaklan** öğesini etkinleştirin.
+Windows ve Linux’ta bir menüyü açıp işaretçiyi başka bir menünün başlığına götürerek o menüye geçebilirsiniz.
 
-Proje sekmeleri, seçilen konuşmalar ve düzen bir pencereye aittir. OpenCode oturumları/mesajları paylaşılan yerel OpenCode hizmetine aittir: aynı konuşmayı başka bir pencere görebilir. Proje sekmesini kapatmak projeyi CodeNomad'de kapatır, OpenCode oturumlarını kapatmaz; onları yeniden bulmak için projeyi tekrar açın. Aynı proje bağlantısını gösteren başka bir pencere de sekmesini kapatır ve bir bildirim gösterir; aynı klasörün ayrı açılmış sekmeleri etkilenmez. Bir pencerenin tamamını kapatmak, uygulamadan çıkmak veya yeniden yüklemek proje bağlantılarını geri yükleme için korur; bkz. [Projeler](projects.md). Kapanan pencereleri bir temsilcinin veya planlanmış Görevin durduğunun kanıtı olarak kullanmayın.
+1. Geçerli pencerede boş bir sekme açmak için **Yeni sekme** öğesini kullanıp proje seçin.
+2. Ayrı bir uygulama penceresi için **Pencere → Yeni pencere** öğesini kullanın: Windows'ta `Ctrl+Shift+N`, Linux'ta `Ctrl+Alt+N` veya macOS'ta `Cmd+Option+N`.
+3. Yeni bir pencere açmak yerine açık bir pencereye dönmek için **Ayarlar → Gelişmiş** bölümünde **İkinci başlatmada mevcut pencereye odaklan** öğesini etkinleştirin.
 
-Yerel uygulama menüleri, bir pencere yüklendikten sonra CodeNomad'ın arayüz dilini kullanır; o zamana kadar İngilizce görünür. **Yardım → CodeNomad hakkında** (macOS uygulama menüsünde de bulunur), sürüm, güncellemeler ve tanılamayla birlikte **Ayarlar → Bilgi** bölümünü açar. **Yardım → CodeNomad'i destekleyin**, [CodeNomad'i destekleyin](sponsor.md) sayfasını tarayıcınızda açar.
+Yerel projelerde **Dosya** menüsü ve **Komut Paleti**, etkin çalışma ağacını dosya yöneticisinde, terminalde veya desteklenen bir düzenleyicide açar. Sistemde bir dosya veya klasör açmak için **Dosyalar → Çalışma alanı** bölümündeki ilgili satırın eylemlerini kullanın.
+
+Proje sekmeleri, seçilen konuşmalar ve düzen bir pencereye aittir. OpenCode oturumları/mesajları paylaşılan yerel OpenCode hizmetine aittir: aynı konuşmayı başka bir pencere görebilir. Proje sekmesini kapatmak projeyi CodeNomad'de kapatır, OpenCode oturumlarını kapatmaz; onları yeniden bulmak için projeyi tekrar açın. Aynı proje bağlantısını gösteren başka bir pencere de sekmesini kapatır ve bir bildirim gösterir; aynı klasörün ayrı açılmış sekmeleri etkilenmez. Bir pencereyi kapatırken veya yeniden yüklerken ya da uygulamadan çıkarken CodeNomad, pencere durumu kaydedildikten sonra sunucudaki proje bağlantılarını serbest bırakır. Başlangıçta geri yükleme, kayıtlı sekmeleri yeniden bağlar; bkz. [Projeler](projects.md). Pencere kapandıktan sonra da OpenCode çalışması ve planlanmış Görevler devam edebilir.
 
 Pencere değiştirseniz bile masaüstü otomasyonu aracının incelediği pencerede kalır. Aracı, `codenomad.inspect({targets:true})` ile kullanılabilir yerel pencereleri listeleyebilir ve döndürülen kimlikle başka bir pencereyi inceleyebilir.
+
+Aracı ana pencereden **Ayarlar** bölümünü açabilir, `settings` penceresini seçebilir, tercihleri değiştirip pencereyi kapatabilir. Kaydedilmemiş değişiklikler için elle kullanımdaki onaylar geçerlidir.
 Uygulama penceresindeki yerel işaretçi ve klavye girdileri ana sayfayla sınırlıdır. Bir konuşmanın web önizlemesi için ayrı önizleme araçlarını kullanın.
+
+Uygulama menüleri, bir pencere yüklendikten sonra CodeNomad'ın arayüz dilini kullanır. **Yardım → CodeNomad hakkında**, sürüm, güncellemeler ve tanılamayla birlikte **Ayarlar → Bilgi** bölümünü açar. **Yardım → CodeNomad'i destekleyin**, [CodeNomad'i destekleyin](sponsor.md) sayfasını tarayıcınızda açar.
 
 ## Masaüstü başlatma argümanları {#desktop-cli}
 
-Bu argümanları **masaüstü çalıştırılabilir dosyasından** (Tauri veya Electron) sonra, terminalde ya da Windows kısayolunun **Hedef** alanında kullanın. Örnek dosya yollarını kendi dosya yolunuzla değiştirin.
+Bu argümanları masaüstü çalıştırılabilir dosyasından (`CodeNomad`) sonra, terminalde ya da Windows kısayolunun **Hedef** alanında kullanın. Örnek dosya yollarını kendi dosya yollarınızla değiştirin.
 
 | Argüman | Etki |
 | --- | --- |
-| `--connect-server <name-or-url>` | `multiBackend` değerinden bağımsız olarak HTTP(S) URL’si, kayıtlı ad veya kimlikle ayrı bir uzak pencere açar. [Uzak bağlantılara](remote-access.md#connect-server) bakın. |
-| `--folder <path>` | Var olan bir proje klasörünü açar. Birden çok klasör için tekrarlayın; göreli yollar başlatma çalışma klasörüne göredir. |
-| `<path> ...` | `--folder` yazmadan proje klasörlerini açar. **Windows Tauri zaten çalışıyorsa:** her klasör için `--folder` kullanın. Konumsal yolları `--folder` ile karıştırmak da tüm klasör açma isteğini düşürür. |
-| `--new-window` | Yeni başlatmanın normalde mevcut pencereyi odaklayacağı durumda bile yeni bir uygulama penceresi ister. |
-
-`--connect-server=<name-or-url>` ve `--folder=<path>` da çalışır. Boşluk içeren yol ve adları tırnak içine alın. Yalnızca uzak pencereyi açmak için klasör veya `--new-window` eklemeden `--connect-server` kullanın. Açık bir yerel pencere isteği işler; başlangıçta yerel pencereler yalnızca bağlantı başarısız olursa geri yüklenir.
+| `--new-window` | **İkinci başlatmada mevcut pencereye odaklan** etkin olsa bile aynı profilde (çalışan yerel arka uca bağlanarak) yeni bir uygulama penceresi ister. |
+| `--uninstall` *(Windows)* | Kullanıcı başına Windows kurulumunu kaldırır. Sessiz kaldırma için `--quiet` ekleyin. |
 
 **PowerShell** içinde:
 
 ```powershell
-& "C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"
-& "C:\path\to\CodeNomad.exe" --new-window --folder "D:\Projects\demo"
+& "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-Windows kısayolunun **Hedef** alanına `"C:\path\to\CodeNomad.exe" --connect-server "https://server.example:9898"` yazın (`&` PowerShell’e aittir). Linux’ta AppImage dosyasını kullanın; örneğin `./CodeNomad.AppImage --connect-server "https://server.example:9898"`.
+Windows kısayolunun **Hedef** alanına `"C:\path\to\CodeNomad.exe" --new-window` yazın (`&` PowerShell'e aittir). Linux'ta AppImage çalıştırılabilir dosyasını kullanın; örneğin `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
 
-Masaüstü profili ve yapılandırması için başlatmadan önce `CODENOMAD_PROFILE` ve `CLI_CONFIG` ayarlayın; [Veri profillerine](#data-profiles) bakın. Backend dinleme, TLS ve kimlik doğrulama seçenekleri [sunucu CLI başvurusundadır](server.md#cli-reference). Windows Tauri, `|` içeren argümanları reddeder; URL kullanın veya kayıtlı sunucuyu yeniden adlandırın.
+Başka bir CodeNomad sunucusuna bağlanmak veya yerel ve uzak projeleri sekmelerde açmak için boş bir sekmede **Gözat** öğesini ya da **Ayarlar → Sunucular** bölümünü kullanın; bkz. [kayıtlı sunucular](remote-access.md#saved-servers) ve [uzak proje sekmeleri](remote-access.md#remote-project-tabs).
 
-## Tercihler ve başlangıç geri yüklemesi {#preferences-startup}
+Masaüstü profilleri ve yapılandırması için başlatmadan önce `CODENOMAD_PROFILE` ve `CLI_CONFIG` ayarlayın; [Veri profillerine](#data-profiles) bakın. Arka uç dinleme, TLS ve kimlik doğrulama seçenekleri [sunucu CLI başvurusundadır](server.md#cli-reference).
 
-1. Yapılandırmak istediğiniz pencereden Ayarlar'ı açın. Yerel masaüstü giriş noktaları, açıcının projesi/Location ile tek yerel Tercihler penceresine odaklanır.
+## Ayarlar ve başlangıçta geri yükleme {#preferences-startup}
+
+1. Yapılandırmak istediğiniz masaüstü penceresinden **Ayarlar** öğesini açın. Yerel pencere kayıtlı bir uzak proje de dahil olmak üzere etkin projenin konumunu kullanır.
 2. **Genel** bölümünde **Önceki durumu geri yükle** öğesini açın veya kapatın.
-3. Bu pencerenin kayıtlı düzenini unutmak için **Kaydedilen başlangıç durumunu temizle** öğesini kullanın. Onay istemeden hemen uygulanır.
+3. Bu pencerenin kayıtlı geri yükleme verilerini temizlemek, profilin kayıtlı pencere listesini sıfırlamak ve diğer pencerelerin kayıtlı konumlarını temizlemek için **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanın. İşlem onay istemeden hemen uygulanır.
 
-Geri yükleme, çalışma alanı/SideCar sekmelerini ve etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere yerleşimini ve yakınlaştırmayı yeniden açabilir. Bu, yerel konuşma veritabanının bir kopyası değil, pencere başına istemci durumudur. Temizlendiğinde kayıtlı sekmeler, taslaklar ve düzen kaldırılır; CodeNomad yapılandırmasını veya OpenCode konuşmalarını silmez. Gönderilmemiş önemli taslakları önce başka bir yere kaydedin.
+Geri yükleme; çalışma alanı ve SideCar sekmelerini, etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere konumunu ve yakınlaştırmayı geri getirebilir. Sekmeler, taslaklar ve düzen pencere başına kaydedilir. Başlangıç durumunu temizlemek bu pencerenin kayıtlı öğelerini kaldırır; CodeNomad yapılandırması ve OpenCode konuşmaları korunur. Önemli gönderilmemiş taslakları önce başka bir yere kaydedin.
 
 Her proje sekmesi, aynı konuşma için açılan birden fazla sekme dahil, kendi sağ panel seçimini, Dosyalar modunu ve Görev okuyucusunu/seçimini geri yükler. Kaydedilen tarayıcı URL'leri ve geçmişi istek üzerine yeniden açılır; bkz. [Tarayıcı önizlemeleri ve SideCars](browser-sidecars.md#session-browser).
 
-Tercihler penceresinin ayrı bir geri yükleme durumu yoktur: bu kontroller, Tercihler'i açan pencereyi hedefler. Bu pencere kapanmışsa veya Tercihler başlangıçta yeniden açıldığı için bilinmiyorsa, kontroller en son kullanılan pencereyi izler; başka bir pencere için hazırlanan değişiklik asla uygulanmaz, kontroller önce yeni pencerenin değerini gösterir. Belirli bir pencereyi yapılandırmak için Tercihler'i o pencereden açın. Proje kapsamlı ayarlar aynı şekilde açıcının Location'sini kullanır; biri olmadan kullanılamaz durumda kalırlar. Tercihler başlangıçta yeniden açıldığında, bu ayarlar ilgili proje açılmayı bitirince yeniden bağlanır; klasör hâlâ başlatılırken veya birkaç sekmede açıkken, Tercihler'i amaçlanan pencereden açana kadar kullanılamaz kalırlar.
+**Ayarlar** bölümündeki başlangıç denetimleri, açıldıkları pencereyi; bu pencere kapalı veya belirsizse en son kullanılan pencereyi kullanır. Değişiklikten önce geçerli pencerenin değerleri gösterilir. Belirli bir pencereyi ya da proje konumunu ayarlamak için **Ayarlar** bölümünü oradan açın. **Ayarlar** başlangıçta yeniden açılırsa, proje denetimleri proje açıldıktan sonra bağlanır. Klasör birden fazla sekmede açıksa **Ayarlar** bölümünü istediğiniz sekmeden yeniden açın.
 
-Tarayıcı ve uzak istemciler gömülü ayarları kullanır.
+Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir.
 
 [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 
@@ -72,27 +75,29 @@ Bağımsız bir sunucu yapılandırması için başlatmadan önce `CLI_CONFIG`'y
 | Masaüstü veri profiliyle yalıtılmış | Otomatik olarak izole edilmedi |
 | --- | --- |
 | Pencere/sekme geri yükleme durumu, gönderilmemiş taslaklar ve masaüstü tekil/arka uç kapsamı | OpenCode oturumları, mesajları, sağlayıcı kimlik bilgileri ve yürütme |
-| Platform sınırları içinde profile ait native Chromium/WebView depolaması | Yapılandırma paylaşılmışsa CodeNomad yapılandırması/tercihleri, ses hizmeti anahtarları, SideCars ve uzantı etkinleştirmesi |
-| Ana makinesi/profili içindeki yerel önizleme depolaması | Açılan projelerdeki dosyalar; uzak sunucuların verileri |
+| İşletim sistemi sınırlarına tabi olarak bu profille ilişkili gömülü WebView önizleme ve SideCar depolaması | Yapılandırma paylaşılmışsa CodeNomad yapılandırması/tercihleri, ses hizmeti anahtarları, SideCars ve uzantı etkinleştirmesi |
+| Profil/yapılandırma kapsamı içindeki yerel önizleme depolaması | Açılan projelerdeki dosyalar; uzak sunucuların verileri |
 
-macOS Tauri'de kapsamlı profiller sistem WebKit depolama alanını, oturum açma işlemlerini ve önbelleğini paylaşır; hesap güvenliği izolasyonu olarak profil adlarını kullanmayın. Electron, web verilerini profilinde saklar. Yüklü sürüm ve **Güncelleme akışı** asla başka bir veri profili seçmez. Paketlenmemiş geliştirme lansmanları, açıkça seçilmediği sürece `dev` profilini kullanır.
+macOS 14 ve sonraki sürümlerde gömülü WebKit önizlemeleri ve SideCar’lar, profil klasörlerinin dışında macOS tarafından yönetilen her profile özel `WKWebsiteDataStore` kapsayıcılarını kullanır. Önceki sürümlerde web önizlemeleri paylaşılan WebKit depolamasını, SideCar’lar ise kalıcı olmayan depolamayı kullanır. Profil adlarını hesapları güvenli biçimde birbirinden ayırmak için kullanmayın. Yüklü sürüm ve **Güncelleme akışı** başka bir veri profili seçmez. Paketlenmemiş hata ayıklama derlemeleri, açıkça başka bir profil seçilmedikçe `dev` profilini kullanır.
 
 ## Kayıtlı bir profili sil {#delete-profiles}
 
 1. **Veri profili** öğesini yukarıdaki gibi genişletin ve gerekirse listeyi yenileyin.
 2. Kaldırılacak profildeki silme düğmesini seçin. Açık profilde bu düğme yoktur.
-3. Yalnızca ihtiyacınız olan taslakları/oturum açma bilgilerini koruduktan sonra onaylayın. Yeniden denemeden önce eksik kaldırma raporlarını inceleyin.
+3. İhtiyacınız olan taslakları başka bir yere kaydettikten ve gerekli oturumları koruduktan sonra onaylayın. Profili silmek, gönderilmemiş taslaklarını kalıcı olarak siler. Yeniden denemeden önce varsa tamamlanmamış kaldırma raporunu inceleyin.
 
-Silme işlemi, başka bir yapılandırmadan listelenen bir profil de dahil olmak üzere o profilin kayıtlı sekmelerini, taslaklarını, düzenini ve sahip olunan web depolama/önbellek/oturum açma bilgilerini kaldırır. Açık profili, OpenCode konuşmalarını ve proje dosyalarını korur. Açık veya durumu bilinmeyen bir profil silinemez; ilgili CodeNomad pencerelerini kapatın, listeyi yenileyin ve yeniden deneyin. Tanınmayan içerik, genel olarak silinmek yerine saklanır ve raporlanır.
+Silme işlemi, başka bir yapılandırmadan listelenenler dahil, profilin kayıtlı sekmelerini, taslaklarını, düzenini ve profil klasörlerindeki web verilerini kaldırır. Açık profil, OpenCode konuşmaları ve proje dosyaları korunur. Açık veya durumu bilinmeyen bir profili silmek için ilgili CodeNomad pencerelerini kapatın, listeyi yenileyin ve tekrar deneyin. Tanınmayan içerik saklanır ve raporlanır.
 
-Tauri'nin macOS'taki ortak web depolama alanı, oturum açma bilgileri ve önbelleği korunur. Bu temizlik geri alınamaz: korunan OpenCode konuşması, silinmiş gönderilmemiş taslağı geri getirmez. Yalnızca güncel pencereyi sıfırlamak istiyorsanız **Kaydedilen başlangıç durumunu temizle** daha dar kapsamlı eylemdir.
+macOS’ta bir profili silmek, sistemin yönettiği WebKit deposunu ve site verilerini olduğu gibi bırakır. Açık profilin başlangıç verilerini sıfırlamak için [**Kaydedilen başlangıç durumunu temizle**](#preferences-startup) bölümüne bakın.
 
 ## Yakınlaştırma ve panel geometrisi {#zoom-panels}
 
-1. Yerel **Görünüm → Yakınlaştır**, **Uzaklaştır** veya **Gerçek boyut** kullanın; klavye/tekerlek girişi de ana bilgisayar desteğini takip eder.
+Kaydırma çubuğunu görmek için imleci alana sığmayan içeriğin üzerine getirin. Geniş bir Markdown tablosunda konuşmayı kaydırmadan diğer sütunları görmek için alttaki çubuğu sürükleyin.
+
+1. **Görünüm → Yakınlaştır**, **Uzaklaştır** veya **Gerçek boyut** öğesini kullanın (Windows ve Linux'ta `Ctrl++`, `Ctrl+-`, `Ctrl+0`; macOS'ta `Cmd++`, `Cmd+-`, `Cmd+0`).
 2. Paneller arasında geçiş yapmak için sabit dış başlık köşelerinde **Sol panel** ve **Sağ panel** öğesini kullanın. Bu düzen izin verdiğinde çekmeceleri sabitleyin/sabitlemeyi kaldırın.
-3. Kontroller artık sığmıyorsa yakınlaştırmayı azaltın veya pencereyi genişletin; dar düzenler kontrolleri menülere taşır ve artık sığmayan panelleri kapatır.
+3. Kontroller sığmıyorsa yakınlaştırmayı azaltın veya pencereyi genişletin; dar düzenler kontrolleri menülere taşır ve sığmayan panelleri kapatır.
 
-Ana yerel ve uzak masaüstü pencereleri, uygulama yakınlaştırmasına göre ölçeklenen ve monitörün çalışma alanıyla sınırlanan en az 390 × 600 CSS pikselini ayırır. Yakınlaştırma çok küçük bir pencereyi büyütebilir; uzaklaştırmak zaten daha büyük olanı küçültmez. Tercihler ve tarayıcı önizleme alt öğelerinin ayrı boyut kuralları vardır.
+Ana masaüstü pencereleri minimum bir içerik boyutu (480 × 360 mantıksal piksel) uygular ve uygulama yakınlaştırması %50 ile %200 arasında ölçeklenir. **Ayarlar** ve tarayıcı önizleme pencerelerinin boyut kuralları ayrıdır.
 
-Paneller minimum bir konuşma genişliği bırakır. Artık sığmayan sabitlenmiş bir panel, önce sağ panel olmak üzere, kapanır ve sabitlenmişken onu kapatmadıysanız pencerede yeniden yer olduğunda geri gelir; yer yokken açtığınız bir panel konuşmanın üzerinde yüzer. Konuşma genişliğinin 420 CSS pikselinin altında, zaman çizelgesi gizlenir ve başlık eylemleri taşma menüsünü kullanır; kaydedilen zaman çizelgesi tercihi korunur. Bu geometri değişiklikleri istem taslağınızı veya yerel oturumunuzu değiştirmez. Bkz. [Ayarlar ve düzen](settings.md) ve [Tarayıcı önizlemeleri ve SideCars](browser-sidecars.md).
+Paneller konuşma için en az 390 piksel genişlik bırakır. Sığmayan sabit paneller sağdaki önce olmak üzere kapanır; sabitken kendiniz kapatmadıysanız yer açıldığında geri döner. Yer yokken açtığınız panel konuşmanın üzerinde yüzer. Konuşma genişliği 420 pikselin altına indiğinde zaman çizelgesi gizlenir ve kayıtlı tercihi korunur. 480 pikselin altında başlık eylemleri her zaman taşma menüsüne geçer; yer darsa daha büyük genişliklerde de geçebilir. Bu düzen değişiklikleri istem taslağınızı ve yerel oturumunuzu korur. Bkz. [Ayarlar ve düzen](settings.md) ve [Tarayıcı önizlemeleri ve SideCar’lar](browser-sidecars.md).

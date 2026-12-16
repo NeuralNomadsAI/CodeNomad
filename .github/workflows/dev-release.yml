@@ -11,6 +11,11 @@ on:
         required: false
         default: false
         type: boolean
+      fast_build:
+        description: "Disable LTO, use 16 codegen units, and skip the size-tuned Windows profile for a faster manual prerelease"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   actions: read
@@ -34,74 +39,84 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UNIFIED_RUNE_RELEASE: ${{ vars.UNIFIED_RUNE_RELEASE }}
         run: |
           set -euo pipefail
 
           api() {
-            curl -sS \
+            curl -fsS \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "$1"
           }
 
-          DEV_SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/dev" | jq -r '.object.sha')
-          if [ -z "$DEV_SHA" ] || [ "$DEV_SHA" = "null" ]; then
+          # Recover the original draft or publication before resolving a moving dev head.
+          PREVIOUS=""
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            PREVIOUS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              | jq -r --arg prefix "<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} " '
+                [.[][] | select(any((.body // "") | split("\n")[]; startswith($prefix)))]
+                | if length == 0 then empty
+                  elif length == 1 then .[0] | [.target_commitish, .tag_name] | @tsv
+                  else error("Ambiguous dev release plan") end')
+          fi
+          if [[ -n "$PREVIOUS" ]]; then
+            read -r DEV_SHA PREVIOUS_TAG <<< "$PREVIOUS"
+          else
+            DEV_SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/dev" | jq -r '.object.sha')
+          fi
+          if ! [[ "$DEV_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "Failed to resolve dev head SHA" >&2
             exit 1
           fi
+          if [[ -n "$PREVIOUS" ]]; then
+            api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${DEV_SHA}...refs/heads/dev" \
+              | jq -e '.status == "identical" or .status == "ahead"' >/dev/null
+          fi
 
-          DATE=$(date -u +%Y%m%d)
+          # The commit's UTC time keeps a fixed width so GitHub lists same-day previews in dev order,
+          # and stays the same for every run of one SHA so an unpublished draft is still reused.
+          COMMITTED=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${DEV_SHA}" | jq -r '.commit.committer.date')
+          STAMP=$(date -u -d "$COMMITTED" +%Y%m%d-%H%M%S) || { echo "Failed to read the commit date of ${DEV_SHA}" >&2; exit 1; }
           SHA8="${DEV_SHA::8}"
-          VERSION_SUFFIX="-dev-${DATE}-${SHA8}"
-          # Rune comes from rust, which can move while dev doesn't: once today's prerelease of this
-          # dev commit is published, this run's number names the next one. It survives reruns and
-          # grows, and the longer suffix sorts after the shorter one.
-          if [ "${UNIFIED_RUNE_RELEASE}" != "false" ]; then
-            BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${DEV_SHA}" \
-              | jq -r '.content' | base64 -d | jq -r '.version')
-            if [ -z "$BASE_VERSION" ] || [ "$BASE_VERSION" = "null" ]; then
-              echo "Failed to read the base version of ${DEV_SHA}" >&2
-              exit 1
-            fi
-            # Published releases only: an unpublished draft of this tag is reused.
-            STATUS=$(curl -sS -o published.json -w '%{http_code}' \
+          VERSION_SUFFIX="-dev-${STAMP}-${SHA8}"
+          BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${DEV_SHA}" \
+            | jq -r '.content' | base64 -d | jq -r '.version')
+          if [ -z "$BASE_VERSION" ] || [ "$BASE_VERSION" = "null" ]; then
+            echo "Failed to read the base version of ${DEV_SHA}" >&2
+            exit 1
+          fi
+          TAG="v${BASE_VERSION}${VERSION_SUFFIX}"
+          REPEAT_TAG="${TAG}-$(printf '%09d' "$GITHUB_RUN_NUMBER")"
+          SHOULD_RUN=true
+          if [[ -n "$PREVIOUS" ]]; then
+            [[ "$PREVIOUS_TAG" == "$TAG" || "$PREVIOUS_TAG" == "$REPEAT_TAG" ]]
+            TAG="$PREVIOUS_TAG"
+          else
+            # Scheduled runs can execute on the default branch. Check the actual dev tag.
+            STATUS=$(curl -sS -o /dev/null -w '%{http_code}' \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/v${BASE_VERSION}${VERSION_SUFFIX}")
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
             case "$STATUS" in
               404) ;;
-              200) VERSION_SUFFIX="${VERSION_SUFFIX}-$(printf '%09d' "${GITHUB_RUN_NUMBER}")" ;;
+              200)
+                if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                  TAG="$REPEAT_TAG"
+                else
+                  SHOULD_RUN=false
+                fi ;;
               *)
-                echo "GitHub API error (HTTP ${STATUS}) checking release v${BASE_VERSION}${VERSION_SUFFIX}" >&2
+                echo "GitHub API error (HTTP ${STATUS}) checking release ${TAG}" >&2
                 exit 1
                 ;;
             esac
           fi
 
-          SHOULD_RUN="false"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            SHOULD_RUN="true"
-          else
-            # Nightly: run if dev or (in unified mode) rust has advanced since the last successful dev-release build.
-            LAST_RUN=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/dev-release.yml/runs?branch=dev&status=success&per_page=1")
-            LAST_SHA=$(jq -r '.workflow_runs[0].head_sha // empty' <<< "$LAST_RUN")
-            LAST_CREATED_AT=$(jq -r '.workflow_runs[0].created_at // empty' <<< "$LAST_RUN")
-            if [ -z "${LAST_SHA}" ] || [ "${LAST_SHA}" != "${DEV_SHA}" ]; then
-              SHOULD_RUN="true"
-            elif [ "${UNIFIED_RUNE_RELEASE}" != "false" ]; then
-              RUST_COMMIT_AT=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/refs/heads/rust" | jq -r '.commit.committer.date // empty')
-              if [ -n "${RUST_COMMIT_AT}" ] && [ -n "${LAST_CREATED_AT}" ] && [[ "${RUST_COMMIT_AT}" > "${LAST_CREATED_AT}" ]]; then
-                SHOULD_RUN="true"
-              fi
-            fi
-          fi
-
           echo "run=${SHOULD_RUN}" >> "$GITHUB_OUTPUT"
           echo "dev_sha=${DEV_SHA}" >> "$GITHUB_OUTPUT"
-          echo "version_suffix=${VERSION_SUFFIX}" >> "$GITHUB_OUTPUT"
+          echo "version_suffix=${TAG#"v${BASE_VERSION}"}" >> "$GITHUB_OUTPUT"
 
   prerelease:
     needs: gate
@@ -110,10 +125,7 @@ jobs:
     with:
       ref: ${{ needs.gate.outputs.dev_sha }}
       version_suffix: ${{ needs.gate.outputs.version_suffix }}
-      npm_package_name: "@neuralnomads/codenomad-dev"
-      dist_tag: latest
       prerelease: true
-      release_ui: false
+      fast_build: ${{ github.event_name == 'workflow_dispatch' && inputs.fast_build == true }}
       windows_signing_policy: ${{ inputs.signpath_test_signing && 'test-signing' || '' }}
-      rune_ref: ${{ vars.UNIFIED_RUNE_RELEASE != 'false' && 'rust' || '' }}
     secrets: inherit

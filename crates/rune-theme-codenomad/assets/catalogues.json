@@ -1,0 +1,26 @@
+{
+  "directions": {
+    "de": "ltr",
+    "en": "ltr",
+    "es": "ltr",
+    "fr": "ltr",
+    "he": "rtl",
+    "ja": "ltr",
+    "ne": "ltr",
+    "ru": "ltr",
+    "tr": "ltr",
+    "zh-Hans": "ltr"
+  },
+  "locales": [
+    "en",
+    "es",
+    "fr",
+    "ru",
+    "ja",
+    "zh-Hans",
+    "he",
+    "de",
+    "ne",
+    "tr"
+  ]
+}

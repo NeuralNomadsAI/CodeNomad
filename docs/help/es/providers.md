@@ -30,18 +30,19 @@ Con varias credenciales guardadas en una integración compatible, **Seleccionar 
 | OpenAI / Codex | Cuentas de suscripción OAuth de Codex por navegador/dispositivo, no claves de pago por uso de OpenAI ni el método de inicio de sesión de ChatGPT cuyo uso OpenAI no proporciona. |
 | OpenCode Go | Clave Go o inicio de sesión/clave de OpenCode Console usados **solo para el proveedor Go**; los modelos de pago de Console siguen siendo manuales. |
 | Anthropic | Inicio de sesión OAuth de Claude Pro/Max de OpenCode, **no** el inicio de sesión de Claude Code. |
+| Google | Inicio de sesión OAuth `gemini-cli` o `antigravity` de OpenCode (Antigravity requiere un proyecto registrado); la cuota se evalúa por modelo o familia de modelos. |
 | GitHub Copilot | OAuth con cuota legible de solicitudes premium; las credenciales de endpoint empresarial no son candidatas legibles. |
 | Planes de programación | Basados en claves: `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Solo una cuenta actual con la cuota agotada provoca el cambio; tener una alternativa con más capacidad no basta. Codex, Copilot y los planes de programación requieren una candidata con disponibilidad demostrable. Go, Console y Claude pueden usar una candidata con cuota desconocida salvo que un fallo nativo reciente de cuota la marque como agotada.
+Solo una cuenta actual con la cuota agotada provoca el cambio; tener una alternativa con más capacidad no basta. Codex, Copilot y los planes de programación requieren una candidata con disponibilidad demostrable. Go, Console, Claude y Google pueden usar una candidata con cuota desconocida salvo que un fallo nativo reciente de cuota la marque como agotada.
 
-Esto **no es conmutación durante una solicitud en curso**. No reintenta solicitudes fallidas ni repite mensajes, comandos o modificaciones. No rota conexiones de entorno, proveedores arbitrarios, saldos de pago por uso ni inicios de sesión externos de Claude Code.
+La selección automática actúa antes del envío y durante los reintentos por agotamiento de cuota con las credenciales guardadas aptas indicadas arriba. Cuando ninguna cuenta apta tiene cuota disponible, CodeNomad lee la hora de restablecimiento de la ventana agotada desde la lectura de uso del proveedor (tanto integrados como plugins) o desde la respuesta de error: si el restablecimiento ocurre en menos de 26 horas, programa el reintento nativo de OpenCode para esa hora (manteniendo el turno intacto hasta que lo detengas); de lo contrario detiene los reintentos repetidos. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
 
 ## Visibilidad de modelos, favoritos y Razonamiento {#models}
 
 1. Elige **Gestionar modelos** junto a un proveedor de modelos.
-2. Busca por nombre/ID y cambia la visibilidad; **Mostrar todos** y **Ocultar todos** afectan a la lista del selector de ese proveedor. Arrastra sobre las casillas para cambiar varios modelos a la vez.
-3. En el selector **Modelo** de una conversación, usa **Agregar a favoritos** o **Quitar de favoritos**; **Mostrar todos los modelos** sale del filtrado de solo favoritos.
+2. Busca por nombre o ID y cambia la visibilidad de cada modelo con su casilla. **Mostrar todos** y **Ocultar todos** afectan a toda la lista del proveedor en el selector.
+3. En el selector **Modelo** de una conversación, busca por nombre de modelo, nombre de proveedor o `provider_id/model_id`, y usa **Agregar a favoritos** o **Quitar de favoritos**; **Mostrar todos los modelos** sale del filtrado de solo favoritos. Mientras haya una búsqueda activa, el interruptor de solo favoritos permanece desactivado (borra la búsqueda para cambiarlo) y el modelo actual sigue visible.
 4. Usa **Razonamiento** en el editor para las variantes que ofrezca el modelo seleccionado.
 
 La visibilidad y los favoritos organizan los selectores de CodeNomad; no desinstalan modelos, eliminan credenciales ni impiden que otros clientes OpenCode los usen. Razonamiento selecciona una variante del modelo para envíos posteriores, no la visibilidad del razonamiento ya presente en la transcripción. Restaura modelos ocultos con **Gestionar modelos → Mostrar todos**.
@@ -64,7 +65,7 @@ El uso gratuito y los contadores de pago de Console son solo informativos; la se
 
 OpenAI no proporciona datos de uso para uno de los métodos de inicio de sesión de ChatGPT: Uso lo indica en lugar de mostrar periodos de cuota. Elija [Ver uso de ChatGPT](https://chatgpt.com/settings/usage) para consultar el uso de las aplicaciones y gestionar su acceso a su plan y créditos en ChatGPT.
 
-Claude mediante `anthropic`/`claude` usa el OAuth de Anthropic de OpenCode. El proveedor **Claude Agent** de OpenCode (`claude-agent`) y el proveedor `claude-code` usan el inicio de sesión de Claude Code en el equipo del daemon, incluida su distribución WSL: `CLAUDE_CODE_OAUTH_TOKEN`, después el inicio de sesión almacenado, con `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` o `~/.claude` determinando el almacenamiento de archivos; macOS local puede usar el Llavero.
+Claude mediante `anthropic`/`claude` usa el OAuth de Anthropic de OpenCode. **Claude Agent** (`claude-agent`) y `claude-code` leen el inicio de sesión de Claude Code de este equipo (`CLAUDE_CODE_OAUTH_TOKEN`, si no `CLAUDE_CONFIG_DIR` o `~/.claude`), que puede diferir de la cuenta que usa Claude Agent.
 
 En OpenRouter, **Límite de la clave** muestra el importe restante en USD frente al límite de gasto de la clave; las claves sin límite no tienen esa fila. Uso emplea el `baseURL` configurado del proveedor, incluido su prefijo de ruta, o `https://openrouter.ai/api/v1` si no existe. Usa un nombre de host HTTPS público sin credenciales, puerto explícito, consulta ni fragmento; se rechazan direcciones IP y localhost. Una URL no válida o una pasarela sin `/key` deja el uso no disponible; la clave permanece en el destino configurado y se rechazan las redirecciones.
 
@@ -84,7 +85,7 @@ Si una clave OpenCode Go ha caducado, crea otra en [OpenCode Console](https://op
 
 Proporciona un token de acceso de Cursor vigente mediante las variables siguientes. Las lecturas Enterprise requieren permiso para leer los datos del panel del equipo; la [API de administración](https://cursor.com/docs/account/teams/admin-api) usa una clave administrativa independiente. Actualiza el token caducado y reinicia el backend con el entorno actualizado.
 
-Establécelas en el entorno del **proceso del backend de CodeNomad** antes de iniciarlo. Cambiar el editor **Variables de entorno** de la sesión no actualiza el `process.env` de un backend en ejecución para estos lectores. Reinicia el backend con el entorno previsto al cambiarlas; no reinicies el servicio compartido de OpenCode solo por una variable del lector de uso.
+Define las variables en el entorno del **servidor CodeNomad** antes de iniciarlo. Reinicia ese servidor para aplicar cambios.
 
 | Integración de uso | Variable de entorno |
 | --- | --- |

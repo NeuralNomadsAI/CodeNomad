@@ -30,18 +30,19 @@
 | OpenAI / Codex | Codex 浏览器/设备 OAuth 订阅账户，不包括 OpenAI 按量付费密钥，也不包括 OpenAI 不提供用量的 ChatGPT 登录方式。 |
 | OpenCode Go | Go 密钥，或**仅用于 Go 提供商**的 OpenCode Console 登录/密钥；Console 付费模型仍需手动选择。 |
 | Anthropic | OpenCode 的 Claude Pro/Max OAuth 登录，**不是** Claude Code 登录。 |
+| Google | OpenCode 的 `gemini-cli` 或 `antigravity` OAuth 登录（Antigravity 需要已记录的项目）；配额按模型或模型系列检查。 |
 | GitHub Copilot | 可读取高级请求配额的 OAuth；企业端点凭据不是可读取候选。 |
 | 编码计划 | 基于密钥的 `zai-coding-plan`、`zhipuai-coding-plan`、`kimi-for-coding`、`minimax-coding-plan`、`minimax-cn-coding-plan`。 |
 
-仅当前账户配额耗尽才触发切换；仅有额度更充足的替代账户不会触发。Codex、Copilot 和编码计划要求候选明确可用。Go、Console 和 Claude 可以使用配额未知的候选，除非近期原生配额失败将其标记为耗尽。
+仅当前账户配额耗尽才触发切换；仅有额度更充足的替代账户不会触发。Codex、Copilot 和编码计划要求候选明确可用。Go、Console、Claude 和 Google 可以使用配额未知的候选，除非近期原生配额失败将其标记为耗尽。
 
-这**不是运行中的故障转移**。它既不重试失败请求，也不重放提示词、命令或修改操作。不会轮换环境连接、任意提供商、按量付费余额或外部 Claude Code 登录。
+自动选择在发送前及配额耗尽重试期间适用于上文列出的合格已保存凭据。当没有可用配额的合格账户时，CodeNomad 会从提供商的用量读数（同时支持内置和插件提供商）或错误响应中读取已满窗口的重置时间：如果重置时间在 26 小时以内，则将 OpenCode 的原生重试安排到该时刻（在您手动停止前保持当前回合不中断）；否则停止循环重试。失败后，请检查会话状态，再决定是否重新发送提示词、命令或其他操作。
 
 ## 模型可见性、收藏和思考 {#models}
 
 1. 选择模型提供商旁的**管理模型**。
-2. 按名称/ID 搜索并更改可见性；**全部显示**和**全部隐藏**影响该提供商的选择器列表。在复选框上拖动可一次更改多个模型。
-3. 在对话的**模型**选择器中使用**添加到收藏**或**从收藏移除**；**显示所有模型**会退出仅收藏筛选。
+2. 按名称或 ID 搜索，逐个使用复选框切换模型的可见性。**全部显示** 和 **全部隐藏** 会更改该提供商整个选择列表的可见性。
+3. 在对话的**模型**选择器中，可按模型名称、提供商名称或 `provider_id/model_id` 搜索，并使用**添加到收藏**或**从收藏移除**；**显示所有模型**会退出仅收藏筛选。输入搜索词期间，仅收藏开关处于禁用状态（清空搜索后即可切换），当前模型仍会保持显示。
 4. 使用输入框中的**思考**选择所选模型提供的变体。
 
 可见性和收藏用于组织 CodeNomad 选择器；不会卸载模型、移除凭据或阻止其他 OpenCode 客户端使用它们。思考选择后续发送的模型变体，而非对话中已有推理的可见性。使用**管理模型 → 全部显示**恢复隐藏模型。
@@ -64,7 +65,7 @@ Google 的 [Antigravity 常见问题](https://antigravity.google/docs/faq/)指�
 
 OpenAI 不为某一种 ChatGPT 登录方式提供用量：此时用量面板会说明这一点，而不显示配额窗口。选择[查看 ChatGPT 用量](https://chatgpt.com/settings/usage)，即可在 ChatGPT 中查看应用用量，并管理应用对您的套餐和额度的访问。
 
-通过 `anthropic`/`claude` 使用 Claude 时，采用 OpenCode 的 Anthropic OAuth。OpenCode 的 **Claude Agent** 提供商（`claude-agent`）和 `claude-code` 提供商使用守护进程主机上的 Claude Code 登录，包括其 WSL 发行版：先用 `CLAUDE_CODE_OAUTH_TOKEN`，再用已存储登录，文件存储由 `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` 或 `~/.claude` 决定；本地 macOS 可使用钥匙串。
+通过 `anthropic`/`claude` 使用 Claude 时，采用 OpenCode 的 Anthropic OAuth。**Claude Agent**（`claude-agent`）和 `claude-code` 读取本机的 Claude Code 登录（`CLAUDE_CODE_OAUTH_TOKEN`，否则为 `CLAUDE_CONFIG_DIR` 或 `~/.claude`），它可能与 Claude Agent 使用的账户不同。
 
 OpenRouter 的 **密钥限额** 显示密钥支出上限及其剩余美元金额；没有支出上限的密钥不显示此行。用量使用提供商配置的 `baseURL`（保留路径前缀），未配置时使用 `https://openrouter.ai/api/v1`。请使用不含凭据、显式端口、查询或片段的公共 HTTPS 主机名；IP 地址和 localhost 会被拒绝。URL 无效或网关不支持 `/key` 时，用量不可用；密钥仅发送至配置的目标，重定向会被拒绝。
 
@@ -84,7 +85,7 @@ OpenCode Go 密钥过期时，在 [OpenCode Console](https://opencode.ai/console
 
 请通过下列变量提供有效的 Cursor 访问令牌。Enterprise 读取需要团队仪表板数据的读取权限；[管理 API](https://cursor.com/docs/account/teams/admin-api) 使用独立的管理密钥。请更新过期令牌，并以更新后的环境重启后端。
 
-启动前在 **CodeNomad 后端进程**环境中设置以下变量。更改会话**环境变量**编辑器不会更新运行中后端供这些读取器使用的 `process.env`。更改时请以目标环境重启后端；不要仅为用量读取器变量重启共享 OpenCode 服务。
+请在启动前将变量设置到 **CodeNomad 后端进程**的环境中。重启后端以应用更改。
 
 | 用量集成 | 环境变量 |
 | --- | --- |

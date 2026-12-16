@@ -9,7 +9,7 @@ to the official V2 docs for native configuration details.
 
 - `docs/help/site.json`: the ten app locales and the ordered section/page list.
   Section ids are `start`, `workflows`, `opencode-setup`, `remote-access`,
-  `customize`, `extensions`, `desktop`, `help`. The approved 28 pages each appear once; `index` comes first,
+  `customize`, `extensions`, `desktop`, `help`. Each page appears once; `index` comes first,
   then `download`, which the header **Download** link (`download.label`) opens on every page. The `help`
   section ends with `support` (bug reports and source builds) and `sponsor` (**Support CodeNomad**:
   why and how to fund development).
@@ -26,9 +26,9 @@ Every H2/H3 (and deeper heading, if used) needs an explicit ASCII kebab-case id:
 ## Answer requests {#answer-requests}
 ### Permissions {#permissions}
 
-[Another page](permissions.md#answer-requests)
+[Another page](permissions.md#answer-questions-forms)
 [This page](#permissions)
-![Workspace](../../screenshots/workspace-0.20.png)
+![Workspace](../../screenshots/newSession.png)
 ```
 
 The builder strips the suffix and assigns the id. Do not translate or reorder
@@ -49,34 +49,31 @@ page, including the locale directory.
 ## Release links and generated blocks
 
 `docs/help/downloads.json` (untranslated, read from this repository even with
-`--content`) lists the stable release assets in display order across Tauri,
-Electron and Rune: each entry has `id`, `platform` (`windows`/`macos`/`linux`/`android`),
-`host` (`tauri`/`electron`/`rune`/`server`), `arch` (`x64`/`arm64`) and an asset-name
+`--content`) lists the stable Rune and standalone server release assets in display
+order: each entry has `id`, `platform` (`windows`/`macos`/`linux`/`android`),
+`host` (`rune`/`server`), `arch` (`x64`/`arm64`) and an asset-name
 `template` with one `{version}` (the tag's `MAJOR.MINOR.PATCH`). Templates must
 match the real asset names of a published release.
 
 `[label](release:<id>)` links to that asset. With release data the link is the
 exact download URL followed by `<span class="download-size">`, decimal megabytes
-formatted for the page locale; without release data (local and pull-request builds,
-or before a stable `rune-v*` release is published for Rune entries) Tauri/Electron
-links open `releases/latest` and Rune links open `releases` without a size. An id
-missing from `downloads.json` is an `unknown-release-asset` problem.
+formatted for the page locale; without release data (local and pull-request builds)
+links open `releases/latest` without a size. An id missing from `downloads.json`
+is an `unknown-release-asset` problem.
 
 A directive is a top-level paragraph containing only `{{name}}`; the builder
 replaces it with generated HTML that has no headings and never becomes the meta
 description. `{{release}}` renders a `release-line` paragraph from
-`release.published` (and `release.publishedRune` ahead of it when a stable Rune
-release is resolved) or, without release data, `release.unavailable` linked to
+`release.published` or, without release data, `release.unavailable` linked to
 the latest release.
 `{{download-button}}` is allowed only on `download.md` (elsewhere `misplaced-directive`)
 and makes that page load `help-download.js` (see below). It renders a hidden
 `div.download-primary` holding one hidden `data-download-os` block per target
 (`windows`, `macos`, `linux`, `mobile`), each with its final `a.download-main` label and
 href: the Rune Windows x64, macOS arm64 and Linux x64 assets from `downloads.json`
-when resolved (falling back to the matching Tauri assets if no stable `rune-v*`
-release is resolved) with a detail line and size, a secondary Intel Mac link
-(macOS x64), and `mobile.html` for phones and tablets. Without release data the
-desktop targets open `releases/latest`.
+with a detail line and size, a secondary Intel Mac link (macOS x64), and
+`mobile.html` for phones and tablets. Without release data the desktop targets
+open `releases/latest`.
 Labels are the `download.*` chrome strings; search excerpts omit the hidden block.
 `{{tour-video}}` is allowed only on `index.md` and renders `figure.tour`: a silent
 `<video autoplay muted loop playsinline controls preload="metadata">` (`tour.label` as
@@ -90,8 +87,7 @@ player without a video appears. A browser that loads a narrow page and is then w
 keeps that sourceless player until reload. Keep the clip silent H.264 4:2:0, 1280x720,
 40-50 s, faststart and at most 3.5 MB, and the poster a 1280x720 JPEG of at most 200 KB;
 provenance and encoding live in `docs/screenshots/README.md`.
-`{{funding}}` is allowed only on `sponsor.md` and `download.md` (`#support-development`, the
-download page's last section, never gating the download) and renders `ul.funding`: one outlined
+`{{funding}}` is allowed only on `sponsor.md` and renders `ul.funding`: one outlined
 44px button per channel of `docs/help/funding.json`, in file order, labelled `funding.action`
 with the channel name in `<bdi>`.
 With an empty `funding.json` a page using it is a fatal `missing-funding` problem.
@@ -105,17 +101,16 @@ A paragraph containing nothing but one link to a help page (`[Download CodeNomad
 gets `class="action"` and renders as the accent button, full width under 720px. Only
 the home page uses one; write such a lone link elsewhere only for a primary call to action.
 
-Release data is `{ tag, version, publishedAt, assets: { <id>: { url, size } }, rune?: { tag, version, publishedAt, assets } }`,
+Release data is `{ tag, version, publishedAt, assets: { <id>: { url, size } } }`,
 passed as `buildHelp({ release })` or `--release <file>`; the builder never makes
 network requests. It revalidates the data and throws on any deviation: exact
-stream keys, a `vMAJOR.MINOR.PATCH` tag for Tauri/Electron assets and (when
-present) a `rune-vMAJOR.MINOR.PATCH` tag for Rune assets with each `version`
-equal to its `MAJOR.MINOR.PATCH`, valid UTC timestamps, exact stream
-`downloads.json` ids, each URL equal to
+keys, a `vMAJOR.MINOR.PATCH` or `rune-vMAJOR.MINOR.PATCH` tag with `version`
+equal to its `MAJOR.MINOR.PATCH`, valid UTC timestamps, exact `downloads.json`
+ids, each URL equal to
 `https://github.com/NeuralNomadsAI/CodeNomad/releases/download/<tag>/<asset>`
 with URI-encoded components, and safe positive integer sizes. Version, date and
 size are escaped before they fill chrome templates. Tests use the offline fixture
-`scripts/fixtures/help-release.json` (`v1.0.0` + `rune-v1.2.1`) and fail if `fetch` is called.
+`scripts/fixtures/help-release.json` and fail if `fetch` is called.
 
 ## Funding channels
 
@@ -132,7 +127,7 @@ Tests may inject channels with `buildHelp({ funding })`, validated like the file
 when at least one channel exists and the `sponsor` page is built. Tests allow sponsorship URLs
 (GitHub Sponsors, Open Collective, Liberapay, Polar, thanks.dev, PayPal, Patreon, Buy Me a
 Coffee, Ko-fi) only inside the generated block, which must list exactly `funding.json`, and only
-on `sponsor.html` and `download.html`; never hand-write a funding link in Markdown.
+on `sponsor.html`; never hand-write a funding link in Markdown.
 
 ## Translation workflow
 
@@ -149,17 +144,18 @@ offers a contribution link for that locale; existing pages link to their editor.
 
 The full check fails for missing translations, heading-id drift, unresolved
 links/anchors/images, duplicate or missing heading ids and invalid page
-structure. `--locale en` checks English alone while translation is pending.
+structure. `CODENOMAD_HELP_LOCALE=en` checks English alone while translation is pending.
 
 ## Build and check
 
 ```sh
-npm ci --ignore-scripts
-npm run test:help -- --locale en
-npm run test:help
-npm run build:help
-node --import tsx --test packages/ui/src/lib/help-url.test.ts
-node scripts/test-help-browser.mjs
+bun install --frozen-lockfile --ignore-scripts
+CODENOMAD_HELP_LOCALE=en bun run test:help
+bun run test:help
+bun run build:help
+# Optional browser checks: install Chromium or set CODENOMAD_BROWSER_PATH.
+bun ./node_modules/playwright/cli.js install chromium
+bun scripts/test-help-browser.mjs
 ```
 
 Output is `dist/help/<locale>/<page>.html`, with `index.html` also serving each
@@ -169,9 +165,9 @@ needed. The builder uses the `marked` dependency. To exercise a
 throwaway source tree without editing real content:
 
 ```sh
-node scripts/build-help.mjs <output-directory> --content <source-directory>
-node scripts/build-help.mjs <output-directory> --release scripts/fixtures/help-release.json
-node scripts/test-help.mjs --locale en --content <source-directory>
+bun scripts/build-help.mjs <output-directory> --content <source-directory>
+bun scripts/build-help.mjs <output-directory> --release scripts/fixtures/help-release.json
+CODENOMAD_HELP_LOCALE=en CODENOMAD_HELP_CONTENT=<source-directory> bun test --timeout 120000 ./scripts/test-help.mjs
 ```
 
 The source override needs its own `site.json` and locale directories; site CSS,
@@ -202,7 +198,7 @@ page plus `help-download.js` on `download.html` alone, and reject any other, inl
 remote script, `on*` attributes and inline styles. The build records both scripts in
 `.help-output.json` like every owned output file.
 
-The article CSP adds `media-src 'self'` for the home tour alone. Tests allow exactly its
+The article CSP permits same-origin media. Tests allow exactly the home tour's
 `<video>` and `<source>` on `index.html`, reject media elsewhere and any iframe, audio,
 embed, object or track, resolve `poster` like every local `href`/`src`, and check the
 clip and poster files against their budget by parsing the MP4 boxes and JPEG header.
@@ -212,8 +208,10 @@ Never embed YouTube or other remote media; link to it.
 The named pure `detectDownloadPlatform(navigator)` checks phones and tablets first
 (client-hint `mobile`, Android, iPhone/iPad/iPod, and iPadOS's Mac platform with more
 than one touch point), then `navigator.userAgentData.platform`, then the user agent and
-`navigator.platform`; Windows on ARM gets the x64 build, while ChromeOS, ARM Linux and
-unknown systems get nothing. The script reveals the matching block and its container only
+`navigator.platform`. Windows on ARM gets the x64 build. On Linux, an ARM marker in
+`navigator.platform` or the user agent suppresses the x64 button; a browser reporting
+only Linux still gets it. Recognized ChromeOS and unknown systems get no button.
+The script reveals the matching block and its container only
 when that link has an href and a label, so without JavaScript, on failure or for an
 unknown system the button stays hidden and the always-rendered table is the download
 path. Print hides the button; under 720px it spans the article. The detector and reveal
@@ -234,31 +232,7 @@ code/key chords isolate LTR, and selected rows follow the app's 40%/50% accent-i
 
 ## Application entry points
 
-Electron and both Tauri Help-menu branches put **CodeNomad Help** first, then
-**Support CodeNomad**, before the update/About items. The hosts send `open-help`
-or `open-sponsor` to the primary renderer; its palette-command dispatch executes
-the localized **Open help** or **Support CodeNomad** command and uses the current
-UI locale. Browser and remote users can run the same commands from the palette;
-Settings → Info's Support CodeNomad card opens the same `sponsor` page.
-
-`packages/ui/src/lib/help-url.ts` owns the base URL and locale→path mapping
-(`helpUrl(locale, page, anchor)` accepts ASCII kebab-case page names and section ids, falling back to the locale home for an invalid page and omitting an invalid anchor). Contextual `SettingsInfoTip.help` destinations use published page/section pairs checked across all ten locales by `lib/help-url.test.ts`;
-`openExternalUrl` opens the system browser on native hosts (Electron's
-new-window policy handles `window.open` and reports asynchronous opener failures
-through a visible host error) or a separate browser tab. Tauri remote windows
-have no generic opener/native capability: their owned new-window/navigation policy
-hands only credential-free HTTPS URLs under `https://codenomad.neuralnomadsai.org/`
-(and `https://neuralnomadsai.github.io/CodeNomad/` for older remote servers)
-on port 443 to the system browser, denying other external targets and native guests.
-New-window callbacks recheck the registered window generation before opening.
-Help never
-navigates the application renderer. Preferences/remote/loading windows without
-a primary menu listener fall back to the root chooser for help and to the
-English `sponsor` page for Support CodeNomad (Tauri `SPONSOR_URL`). The custom Windows
-titlebar's `help` menu opens the same native submenu.
-Malformed locale tags are rejected before prefix mapping. Opening failures use
-localized renderer alerts or a native host error; actions are never replayed.
-Treat `window.open` returning null with `noopener` as success.
+In `codenomad-rune` (`packages/rune-app`), the desktop Help menu (`platform/titlebar.rs`) puts **CodeNomad Help** first, then **Support CodeNomad**, before **Get updates** and **About**. Command Palette commands and configurable shortcuts (`open-help`, `open-sponsor` in `shell/command_palette/commands.rs` and `shell/shortcuts.rs`) open `https://codenomad.neuralnomadsai.org/<locale>/` and `https://codenomad.neuralnomadsai.org/<locale>/sponsor.html` in the system browser (desktop/Android) or a new browser tab (WebAssembly), using the active UI locale. The launcher (`launcher/view.rs`) exposes **Support CodeNomad**, and **Preferences → Info** (`settings/info.rs`) provides the Support CodeNomad card.
 
 Search suppresses Chromium/WebKit's native search-cancel affordance; the single
 labelled Clear button retains its 44px touch target.
@@ -270,18 +244,17 @@ Pages is enabled with **GitHub Actions** as the source at
 
 `.github/workflows/help-pages.yml` runs on `main` pushes, manual runs, pull requests
 and completed **Release Binaries** (`release.yml`, pushes to `main`) and
-**Rune Stable Release** (`rune-release.yml`, runs on `rust`/`dev`/`main`) runs,
-so a new stable release in either stream republishes the download links. It deploys only from `main`
+**Rune Stable Release** (`rune-release.yml`) runs. It deploys only from `main`
 (pushes to `main`, manual runs from `main` and accepted release events, which always check out
 `main`). Help sources, screenshots, images, help scripts, the
-`scripts/fixtures/help-*.json` fixtures, shared URL module, manifests/lockfile and
-`.node-version` trigger the push and pull-request runs. No extra hosting secret is needed.
+`scripts/fixtures/help-*.json` fixtures, manifests, lockfile and `.opencode-bun`,
+and the Pages workflow itself are in the push and pull-request path filters.
 
-- A release event is accepted only when that run succeeded in this repository and
-  either ran **Release Binaries** on a `push` to `main` or ran **Rune Stable Release**
-  on `rust`, `dev` or `main` (`workflow_dispatch` or `push`); the job gate is checked before checkout. Accepted
-  events check out the trusted `main` sources; never use the release run's commit
-  (`head_sha`) or artifacts.
+- **Rune Stable Release** starts by manual dispatch. The separate Pages gate admits
+  successful runs in this repository: **Release Binaries** on a push to `main`,
+  or **Rune Stable Release** on `rust`, `dev` or `main` with event type
+  `workflow_dispatch` or `push`. Accepted events check out the trusted `main`
+  sources; never use the release run's commit (`head_sha`) or artifacts.
 - The build job has `contents: read` and a checkout without persisted credentials;
   only the resolver step receives `GH_TOKEN: ${{ github.token }}`. Deployment alone
   has `pages: write` and `id-token: write`.
@@ -289,39 +262,32 @@ so a new stable release in either stream republishes the download links. It depl
   resolution, build and deployment for every `main` / release run without cancelling the one in
   progress. Pull requests use per-PR groups that cancel superseded runs; rejected
   release events use a per-run group, leaving a pending production run in place.
-- Pull requests run `npm run test:help` and build without release data, skipping
+- Pull requests run `bun run test:help` and build without release data, skipping
   resolution and deployment.
 
-Every other run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`
-after the tests, then `build-help.mjs --release` on that file. The resolver runs only
-when `GITHUB_ACTIONS` is `true` and `GH_TOKEN` is set, so a local build cannot reach
-the API; locally, omit `--release` or pass the fixture. It lists every release page
+Every other admitted run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`
+after the tests, then `bun scripts/build-help.mjs --release` on that file.
+Release resolution requires `GITHUB_ACTIONS=true` and `GH_TOKEN`. For local builds,
+omit `--release` or pass the fixture. The resolver lists every release page
 (`per_page=100`, at most 10 pages, 20-second timeout per request, no redirects) and
 follows a `Link` `rel="next"` only to `https://api.github.com` release listings of
-this repository. `selectRelease(releases, downloads)` is pure. Non-draft,
-non-prerelease `vMAJOR.MINOR.PATCH` tags supply Tauri/Electron assets and
-`rune-vMAJOR.MINOR.PATCH` tags supply Rune assets. It rejects malformed
-entries or assets, a candidate's invalid `published_at`, duplicate candidate tags
-and duplicate asset names, orders each stream by `published_at` and picks the
-newest where each stream asset in `downloads.json` is exactly one
-`uploaded` asset with a positive size at the expected download URL. Newer stable
-releases still missing assets (a release exists before its uploads finish) produce a
-`::notice::` naming the missing files, and the previous complete release is used.
-The Rune stream is optional until a complete `rune-v*` release exists: omitting
-`rune` keeps Tauri/Electron publishing working without failing the build.
-API, authentication, pagination or validation failures and the absence of any
-complete `vMAJOR.MINOR.PATCH` release exit nonzero with an `::error::`: the build fails and the previously
-published site stays live. The written file is revalidated with `validateRelease`
-before the resolver exits successfully. It reads release metadata only; never add
-binary downloads to it.
+this repository. `selectRelease` checks all release records and rejects duplicate
+stable candidate tags. It examines `vMAJOR.MINOR.PATCH` and
+`rune-vMAJOR.MINOR.PATCH` candidates newest publication first and stops at the
+first complete release. For each examined candidate, it rejects duplicate
+matches for expected `downloads.json` names and requires one uploaded,
+positive-size asset at the expected URL per entry. Incomplete newer candidates
+produce a notice with their missing files. Invalid metadata, request failures or
+absence of a complete release fail publishing and leave the deployed site live.
+The resolver revalidates the output and reads only release metadata; keep
+binaries out of this job.
 
 Tests run the resolver offline against trimmed recordings of the release listing,
 `scripts/fixtures/help-release-api-page1.json` and `help-release-api-page2.json`,
-with an injected fake `fetch`; the recorded `v1.0.0` and `rune-v1.2.1` must resolve
-exactly to `scripts/fixtures/help-release.json`. A workflow test parses
+with an injected fake `fetch` and compare the selected release to
+`scripts/fixtures/help-release.json`. A workflow test parses
 `help-pages.yml` and checks the trigger, gate, permissions, token scope, concurrency
 and pull-request path.
 
-To republish by hand (for example after a release run whose help build failed), run
-the workflow manually from `dev` or push a help change to `dev`.
+To republish by hand, run **Publish help** from `main`.
 The full multilingual check intentionally blocks publishing incomplete translations.

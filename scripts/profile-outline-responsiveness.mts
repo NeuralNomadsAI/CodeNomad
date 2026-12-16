@@ -3,27 +3,31 @@ import { performance } from "node:perf_hooks"
 import { setImmediate as turn } from "node:timers/promises"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { buildSync } from "esbuild"
-import { readSessionOutline as currentOutline } from "../packages/server/src/opencode/session-pruning/outline-index"
+import { parseArgs } from "node:util"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
+import { readSessionOutline as currentOutline } from "../packages/opencode-plugins/src/opencode/session-pruning/outline-index"
 
-const baseline = process.argv.includes("--baseline")
+const { values: { baseline }, positionals } = parseArgs({
+  allowPositionals: true, options: { baseline: { type: "boolean", default: false } },
+})
+const count = Number(positionals[0] ?? 256)
+const bytes = Number(positionals[1] ?? 262144)
+if (positionals.length > 2 || !Number.isInteger(count) || count < 1 || count > 1024 || !Number.isInteger(bytes) || bytes < 1 || bytes > 1048576) {
+  throw new Error("Use 1–1024 rows and 1–1048576 payload bytes per row")
+}
+
 let readSessionOutline = currentOutline
 if (baseline) {
   // Compile the immutable pre-mission source without changing the working tree.
-  const directory = fileURLToPath(new URL("../packages/server/src/opencode/session-pruning/", import.meta.url))
+  const directory = fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/", import.meta.url))
   const source = execFileSync("git", ["show", "366830f6:packages/server/src/opencode/session-pruning/outline-index.ts"],
-    { cwd: directory, encoding: "utf8" })
-  const built = buildSync({ stdin: { contents: source, loader: "ts", resolveDir: directory }, bundle: true,
-    platform: "node", format: "esm", write: false })
-  readSessionOutline = (await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`)).readSessionOutline
+    { cwd: directory, encoding: "utf8", windowsHide: true })
+  const built = await bundleWithBun({ stdin: { contents: source, loader: "ts", resolveDir: directory },
+    target: "node", format: "esm", write: false })
+  readSessionOutline = (await import(`data:text/javascript;base64,${Buffer.from(built.text).toString("base64")}`)).readSessionOutline
 }
 
 // Synthetic memory-only database. Never discovers or opens an OpenCode database.
-const count = Number(process.argv[2] ?? 256)
-const bytes = Number(process.argv[3] ?? 262144)
-if (!Number.isInteger(count) || count < 1 || count > 1024 || !Number.isInteger(bytes) || bytes < 1 || bytes > 1048576) {
-  throw new Error("Use 1–1024 rows and 1–1048576 payload bytes per row")
-}
 const db = new DatabaseSync(":memory:")
 try {
   db.exec(`CREATE TABLE session_v2(id TEXT,directory TEXT,project_id TEXT,workspace_id TEXT,revert TEXT);

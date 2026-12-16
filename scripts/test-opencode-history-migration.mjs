@@ -1,34 +1,35 @@
 // Native migration only: isolated synthetic storage, never service discovery or
 // a user's database. Keep an untouched seed and migrate a copied DB via OpenCode.
 import assert from "node:assert/strict"
-import { spawn, execFileSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import { randomUUID, createHash } from "node:crypto"
-import { mkdtemp, mkdir, readFile, writeFile, copyFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
+import { initScenarioRepository } from "./fixtures/scenario-repository.mjs"
+import { git } from "./fixtures/workspaces-native.mjs"
 import path from "node:path"
 import os from "node:os"
 import { setTimeout as delay } from "node:timers/promises"
-import { tsImport } from "tsx/esm/api"
 import { OpenCode } from "@opencode/client"
 import { Service } from "@opencode/client/service"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
-import { fixturePaginationGuard, stopFixtureChild } from "./native-fixture-guards.mjs"
+import { fixturePaginationGuard, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 const deadlineAt = Date.now() + 180_000
 const signal = AbortSignal.timeout(180_000)
 const [oldCli, newCli] = process.argv.slice(2)
 if (![oldCli, newCli].every(value => value && path.isAbsolute(value))) throw new Error("Pass absolute old and target CLI paths")
 const parent = path.join(os.tmpdir(), "opencode")
 await mkdir(parent, { recursive: true })
-const root = await mkdtemp(path.join(parent, "codenomad-history-migration-"))
+const root = temporaryFixtureRoot(path.join(parent, "codenomad-history-migration-"))
 const repo = path.join(root, "repo"), worktree = path.join(root, "worktree")
 await mkdir(repo)
-const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe", timeout: 15_000 })
-git("init"); git("config", "user.name", "Synthetic fixture"); git("config", "user.email", "fixture@example.invalid")
+const env = await initScenarioRepository(root, repo)
 await writeFile(path.join(repo, "fixture.txt"), "synthetic")
-git("add", "."); git("commit", "-m", "fixture"); git("worktree", "add", "-b", "fixture-worktree", worktree)
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCODE_|XDG_)/.test(key)))
-for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
+git(env, repo, "add", "--", "fixture.txt")
+git(env, repo, "commit", "-m", "fixture")
+git(env, repo, "worktree", "add", "-b", "fixture-worktree", worktree)
 const password = randomUUID()
-Object.assign(env, { HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
+Object.assign(env, {
   OPENCODE_CONFIG_DIR: path.join(root, "config"), OPENCODE_CONFIG_PROJECT_DISABLE: "1",
   OPENCODE_SERVER_PASSWORD: password, OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1", OPENCODE_CONFIG_CONTENT: "{}" })
 await mkdir(env.OPENCODE_CONFIG_DIR)
@@ -37,7 +38,7 @@ const providerConfig = JSON.stringify({ providers: { openai: { settings: { apiKe
 const configFile = path.join(env.OPENCODE_CONFIG_DIR, "opencode.json")
 await writeFile(configFile, providerConfig)
 const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
-const versions = [oldCli, newCli].map(cli => execFileSync(cli, ["--version"], { encoding: "utf8", timeout: 15_000 }).trim())
+const versions = [oldCli, newCli].map(cli => execFileSync(cli, ["--version"], { env, encoding: "utf8", timeout: 15_000 }).trim())
 const hashes = await Promise.all([oldCli, newCli].map(async cli => createHash("sha256").update(await readFile(cli)).digest("hex")))
 await writeFile(path.join(root, "artifacts.json"), JSON.stringify({ versions, hashes }, null, 2))
 
@@ -45,7 +46,7 @@ async function start(cli, database, name) {
   signal.throwIfAborted()
   let output = ""
   const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {
-    cwd: root, env: { ...env, OPENCODE_DB: database }, windowsHide: true,
+    cwd: root, fixtureRoot: root, env: { ...env, OPENCODE_DB: database }, windowsHide: true,
   })
   const stopped = new Promise(resolve => child.once("close", resolve))
   let spawnError
@@ -226,8 +227,8 @@ await writeFile(path.join(root, "forms-restart-control.json"), JSON.stringify(fo
 const target = await start(newCli, migratedDb, "target")
 let shared
 try {
-  const { OpenCodeCliService } = await tsImport("../packages/server/src/workspaces/opencode-cli-service.ts", import.meta.url)
-  const { OpenCodeSharedService } = await tsImport("../packages/server/src/workspaces/opencode-service.ts", import.meta.url)
+  const { OpenCodeCliService } = await import("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts")
+  const { OpenCodeSharedService } = await import("../packages/opencode-plugins/src/workspaces/opencode-service.ts")
   const lifecycle = new OpenCodeCliService({ label: "Migration fixture", timeoutMs: 30_000, command: args => ({ command: newCli, args, options: {} }) },
     { execFile: async (_file, args) => ({ stdout: args.at(-1) === "password" ? password : target.baseUrl, stderr: "" }) })
   shared = new OpenCodeSharedService({ headers: Service.headers, makeClient: options => OpenCode.make({ ...options,

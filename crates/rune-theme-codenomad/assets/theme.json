@@ -1,0 +1,527 @@
+{
+  "blend": {
+    "mode": "srgb",
+    "over": "surface-canvas"
+  },
+  "dangerIcon": {
+    "hover": "#bd0e1d",
+    "pressed": "#e81123",
+    "ink": "#ffffff"
+  },
+  "dark": {
+    "accent-hover": "#0066ccff",
+    "accent-primary": "#0080ffff",
+    "attachment-chip-bg": "#0080ff1a",
+    "attachment-chip-ring": "#0082ff33",
+    "badge-neutral-bg": "#0080ff26",
+    "badge-success-bg": "#4dad5238",
+    "border-base": "#3a3a3aff",
+    "border-divider": "#525354ff",
+    "border-muted": "#3a3a3aff",
+    "border-row": "#3a3a3ac7",
+    "border-strong": "#3a3a3aff",
+    "button-danger-bg": "#ef4444d9",
+    "button-danger-hover-bg": "#ef4444e6",
+    "button-danger-text": "#ffffffff",
+    "focus-ring-color": "#0080ffff",
+    "list-item-highlight-bg": "#0082ff33",
+    "list-item-highlight-border": "#0080ff66",
+    "markdown-table-row-odd": "#0f1114ff",
+    "menu-item-hover-bg": "#d5d5e312",
+    "menu-item-selected-bg": "#0080ff2e",
+    "message-assistant-bg": "#212529ff",
+    "message-assistant-border": "#d96906ff",
+    "message-part-header-type": "#999999ff",
+    "message-tool-border": "#adb5bdff",
+    "message-user-bg": "#2c3238ff",
+    "message-user-border": "#2196f3ff",
+    "new-tab-bg": "#2a2a2aff",
+    "overlay-scrim": "#00000099",
+    "scrollbar-thumb": "#9b9b9b2e",
+    "scrollbar-thumb-hover": "#9999996b",
+    "selection-neutral-bg": "#d5d5e312",
+    "selection-neutral-strong-bg": "#ced8d81a",
+    "session-active-bg": "#15324eff",
+    "session-status-compacting-bg": "#be85fb47",
+    "session-status-compacting-fg": "#c084fcff",
+    "session-status-idle-bg": "#49df8038",
+    "session-status-idle-fg": "#4ade80ff",
+    "session-status-permission-bg": "#f6727238",
+    "session-status-permission-fg": "#f87171ff",
+    "session-status-working-bg": "#fbcb1440",
+    "session-status-working-fg": "#facc15ff",
+    "status-error": "#f44336ff",
+    "status-error-bg": "#f0464633",
+    "status-error-fg": "#ef4444ff",
+    "status-ready-bg": "#23c35f33",
+    "status-ready-fg": "#22c55eff",
+    "status-starting-bg": "#facd1433",
+    "status-starting-fg": "#facc15ff",
+    "status-stopped-bg": "#69738233",
+    "status-stopped-fg": "#9ca3afff",
+    "status-success": "#4caf50ff",
+    "status-success-ring": "#4baf5073",
+    "status-warning": "#ff9800ff",
+    "surface-canvas": "#1e1e1eff",
+    "surface-chrome": "#262626ff",
+    "surface-code": "#1e1e1eff",
+    "surface-control": "#252525ff",
+    "surface-field": "#1a1a1aff",
+    "surface-hover": "#3a3a3aff",
+    "surface-hover-overlay": "#cccce60a",
+    "surface-inset": "#1e1e1eff",
+    "surface-interactive-hover": "#303030ff",
+    "surface-muted": "#212529ff",
+    "surface-overlay": "#1e1e1eff",
+    "surface-secondary": "#2a2a2aff",
+    "surface-shade-light": "#262626ff",
+    "surface-shade-strong": "#1e1e1eff",
+    "surface-subtle": "#202020ff",
+    "tab-active-text": "#cfd4dcff",
+    "tab-border": "#3a3a3aff",
+    "tab-inactive-hover-bg": "#212529ff",
+    "tab-inactive-text": "#999999ff",
+    "tabFocus-offset": "#ffffffff",
+    "tabFocus-ring": "#3b82f680",
+    "text-muted": "#999999ff",
+    "text-on-accent": "#ffffffff",
+    "text-on-success": "#ffffffff",
+    "text-primary": "#cfd4dcff",
+    "text-secondary": "#999999ff",
+    "text-tertiary": "#999999ff",
+    "transcript-search-active": "#facc15ff",
+    "transcript-search-active-ink": "#111827ff",
+    "transcript-search-mark": "#fde04794"
+  },
+  "light": {
+    "accent-hover": "#0052ccff",
+    "accent-primary": "#0066ffff",
+    "attachment-chip-bg": "#0062ff1a",
+    "attachment-chip-ring": "#0062ff1a",
+    "badge-neutral-bg": "#0062ff0d",
+    "badge-success-bg": "#4aad521f",
+    "border-base": "#e0e0e0ff",
+    "border-divider": "#b6b8bbff",
+    "border-muted": "#e0e0e0ff",
+    "border-row": "#e0e0e0c7",
+    "border-strong": "#898d94ff",
+    "button-danger-bg": "#ef4444d9",
+    "button-danger-hover-bg": "#ef4444e6",
+    "button-danger-text": "#ffffffff",
+    "focus-ring-color": "#0066ffff",
+    "list-item-highlight-bg": "#0062ff1a",
+    "list-item-highlight-border": "#0068ff40",
+    "markdown-table-row-odd": "#00000000",
+    "menu-item-hover-bg": "#0e1c2a12",
+    "menu-item-selected-bg": "#0063ff1f",
+    "message-assistant-bg": "#f8f8f8ff",
+    "message-assistant-border": "#d97706ff",
+    "message-part-header-type": "#64748bff",
+    "message-tool-border": "#64748bff",
+    "message-user-bg": "#eaf0f6ff",
+    "message-user-border": "#2196f3ff",
+    "new-tab-bg": "#f5f5f5ff",
+    "overlay-scrim": "#00000080",
+    "scrollbar-thumb": "#4853692e",
+    "scrollbar-thumb-hover": "#4756696b",
+    "selection-neutral-bg": "#0e1c2a12",
+    "selection-neutral-strong-bg": "#1414271a",
+    "session-active-bg": "#e5f0ffff",
+    "session-status-compacting-bg": "#6f27d82e",
+    "session-status-compacting-fg": "#6d28d9ff",
+    "session-status-idle-bg": "#19a24b29",
+    "session-status-idle-fg": "#15803dff",
+    "session-status-permission-bg": "#ec444429",
+    "session-status-permission-fg": "#b91c1cff",
+    "session-status-working-bg": "#f39b0c29",
+    "session-status-working-fg": "#b45309ff",
+    "status-error": "#f44336ff",
+    "status-error-bg": "#eb45451a",
+    "status-error-fg": "#dc2626ff",
+    "status-ready-bg": "#1dc4621a",
+    "status-ready-fg": "#16a34aff",
+    "status-starting-bg": "#f5ce141a",
+    "status-starting-fg": "#ca8a04ff",
+    "status-stopped-bg": "#6c76801a",
+    "status-stopped-fg": "#6b7280ff",
+    "status-success": "#4caf50ff",
+    "status-success-ring": "#4baf5073",
+    "status-warning": "#ff9800ff",
+    "surface-canvas": "#fcfcfcff",
+    "surface-chrome": "#f7f7f7ff",
+    "surface-code": "#fcfcfcff",
+    "surface-control": "#f8f8f8ff",
+    "surface-field": "#ffffffff",
+    "surface-hover": "#e0e0e0ff",
+    "surface-hover-overlay": "#1a1a330a",
+    "surface-inset": "#fcfcfcff",
+    "surface-interactive-hover": "#eaebecff",
+    "surface-muted": "#f8fafcff",
+    "surface-overlay": "#fcfcfcff",
+    "surface-secondary": "#f5f5f5ff",
+    "surface-shade-light": "#f7f7f7ff",
+    "surface-shade-strong": "#fcfcfcff",
+    "surface-subtle": "#fbfbfbff",
+    "tab-active-text": "#111827ff",
+    "tab-border": "#e0e0e0ff",
+    "tab-inactive-hover-bg": "#f8fafcff",
+    "tab-inactive-text": "#475569ff",
+    "tabFocus-offset": "#ffffffff",
+    "tabFocus-ring": "#3b82f680",
+    "text-muted": "#475569ff",
+    "text-on-accent": "#ffffffff",
+    "text-on-success": "#ffffffff",
+    "text-primary": "#111827ff",
+    "text-secondary": "#334155ff",
+    "text-tertiary": "#475569ff",
+    "transcript-search-active": "#facc15ff",
+    "transcript-search-active-ink": "#111827ff",
+    "transcript-search-mark": "#fde04794"
+  },
+  "metrics": {
+    "shared": {
+      "actionMenu": {
+        "borderRadius": 0,
+        "borderTopWidth": 1,
+        "gutter": 4,
+        "minWidth": 192,
+        "paddingLeft": 4,
+        "paddingTop": 4,
+        "viewportInset": 16
+      },
+      "actionMenuDisabled": {
+        "opacity": 0.5
+      },
+      "actionMenuIcon": {
+        "height": 16,
+        "width": 16
+      },
+      "actionMenuItem": {
+        "borderRadius": 0,
+        "columnGap": 8,
+        "fontSize": 13,
+        "fontWeight": 400,
+        "lineHeight": 15.6,
+        "minHeight": 32,
+        "paddingLeft": 8,
+        "paddingTop": 6.4
+      },
+      "button": {
+        "borderTopWidth": 1,
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 18,
+        "minHeight": 28
+      },
+      "disclosure": {
+        "transitionDuration": "0.15s"
+      },
+      "fileRowAction": {
+        "minHeight": 24,
+        "minWidth": 24,
+        "opacity": 0.7,
+        "paddingLeft": 0
+      },
+      "fileRowActionFocus": {
+        "outlineOffset": -1,
+        "outlineWidth": 1
+      },
+      "fileRowActionGlyph": {
+        "height": 14,
+        "width": 14
+      },
+      "fileRowActions": {
+        "gap": 2,
+        "inlineGap": 2,
+        "overflowSlop": 0.5,
+        "pinnedGap": 2
+      },
+      "gitCommitSummary": {
+        "borderBottomWidth": 1,
+        "paddingLeft": 12,
+        "paddingTop": 12
+      },
+      "gitContext": {
+        "borderBottomWidth": 1,
+        "paddingLeft": 12,
+        "paddingTop": 12
+      },
+      "gitCount": {
+        "opacity": 0.65
+      },
+      "gitHistoryRow": {
+        "columnGap": 8,
+        "paddingLeft": 12,
+        "paddingTop": 8
+      },
+      "gitModeButton": {
+        "fontSize": 11,
+        "fontWeight": 400,
+        "lineHeight": 16.5,
+        "paddingLeft": 8,
+        "paddingTop": 4
+      },
+      "gitModeDivider": {
+        "borderInlineStartWidth": 1
+      },
+      "gitModes": {
+        "borderTopWidth": 1
+      },
+      "gitSection": {
+        "columnGap": 8
+      },
+      "gitSectionCount": {
+        "fontSize": 10,
+        "lineHeight": 15,
+        "opacity": 0.65,
+        "paddingLeft": 6,
+        "paddingTop": 2
+      },
+      "gitSectionTitle": {
+        "fontSize": 11,
+        "fontWeight": 600,
+        "lineHeight": 16.5
+      },
+      "gitTools": {
+        "borderBottomWidth": 1,
+        "paddingLeft": 12,
+        "paddingTop": 8
+      },
+      "input": {
+        "fontSize": 12,
+        "fontWeight": 400,
+        "lineHeight": 18,
+        "outlineOffset": 2,
+        "outlineWidth": 2
+      },
+      "readerDirectory": {
+        "fontSize": 11,
+        "fontWeight": 400,
+        "lineHeight": 16.5
+      },
+      "readerHeader": {
+        "borderBottomWidth": 1,
+        "columnGap": 8,
+        "paddingTop": 8
+      },
+      "readerHeading": {
+        "minWidth": 100,
+        "rowGap": 4
+      },
+      "readerHeading1": {
+        "fontSize": 16,
+        "lineHeight": 20.8
+      },
+      "readerHeading2": {
+        "fontSize": 15.5,
+        "lineHeight": 20.15
+      },
+      "readerHeading3": {
+        "fontSize": 15,
+        "lineHeight": 19.5
+      },
+      "readerHeading4": {
+        "fontSize": 14.5,
+        "lineHeight": 18.85
+      },
+      "readerMarkdown": {
+        "fontSize": 13,
+        "fontWeight": 400,
+        "lineHeight": 19.5
+      },
+      "readerTitle": {
+        "fontSize": 12,
+        "fontWeight": 700,
+        "lineHeight": 18
+      },
+      "secondary": {
+        "fontSize": 11,
+        "fontWeight": 500,
+        "lineHeight": 16.5
+      },
+      "tabActive": {
+        "borderBottomWidth": 1,
+        "borderLeftWidth": 1,
+        "borderRadius": 0,
+        "borderRightWidth": 1,
+        "borderTopWidth": 1,
+        "columnGap": 8,
+        "fontSize": 12,
+        "fontWeight": 400,
+        "height": 39,
+        "lineHeight": 18,
+        "maxWidth": 300,
+        "paddingBottom": 0,
+        "paddingLeft": 12,
+        "paddingTop": 0
+      },
+      "tabClose": {
+        "paddingLeft": 2
+      },
+      "tabCloseGlyph": {
+        "width": 12
+      },
+      "tabFocus": {
+        "extent": 3,
+        "ringOffset": 1,
+        "ringWidth": 2
+      },
+      "tabGlyph": {
+        "width": 16
+      },
+      "tabInactive": {
+        "maxWidth": 200
+      },
+      "timelineFocus": {
+        "extent": 4,
+        "ringWidth": 2
+      },
+      "timelineGap": {
+        "height": 5.59375
+      },
+      "timelineGlyph": {
+        "width": 12
+      },
+      "timelineMarker": {
+        "borderTopWidth": 1,
+        "minHeight": 20,
+        "opacity": 0.65,
+        "separatorFraction": 0.4,
+        "separatorHeight": 1
+      },
+      "timelineRail": {
+        "edgeWidth": 1
+      },
+      "title": {
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 15
+      },
+      "transition": {
+        "transitionDuration": "0.15s"
+      },
+      "windowIcon": {
+        "borderRadius": 0,
+        "height": 24,
+        "width": 24
+      },
+      "windowIconFocus": {
+        "outlineOffset": -1,
+        "outlineWidth": 1
+      },
+      "windowIconGlyph": {
+        "width": 14
+      },
+      "workspaceRoot": {
+        "glyph": 15
+      },
+      "workspaceRow": {
+        "actionGap": 2,
+        "base": 8,
+        "busy": 12,
+        "chevron": 12,
+        "columnGap": 5,
+        "fontSize": 11,
+        "fontWeight": 400,
+        "icon": 14,
+        "lineHeight": 16.5,
+        "minHeight": 27,
+        "paddingBottom": 3,
+        "paddingInlineEnd": 8,
+        "paddingTop": 3,
+        "spinSeconds": 1,
+        "step": 14
+      }
+    }
+  },
+  "name": "CodeNomad",
+  "numbers": {
+    "shared": {
+      "button-padding-x": 12,
+      "button-padding-y": 8,
+      "button-radius": 0,
+      "chip-radius": 999,
+      "chrome-height": 36,
+      "control-height": 28,
+      "control-height-sm": 24,
+      "font-size-base": 13,
+      "font-size-lg": 16,
+      "font-size-sm": 12,
+      "font-size-xl": 18,
+      "font-size-xs": 11,
+      "font-weight-bold": 700,
+      "font-weight-medium": 500,
+      "font-weight-regular": 400,
+      "font-weight-semibold": 600,
+      "icon-button-size": 26,
+      "icon-size": 14,
+      "line-height-normal": 1.5,
+      "line-height-tight": 1.25,
+      "panel-header-action-center": 27,
+      "panel-header-height": 60,
+      "radius-lg": 0,
+      "radius-md": 0,
+      "radius-sm": 0,
+      "radius-xl": 0,
+      "radius-xs": 0,
+      "scrollbar-size": 8,
+      "selector-height": 36,
+      "space-2xs": 2,
+      "space-lg": 16,
+      "space-md": 12,
+      "space-sm": 8,
+      "space-xl": 24,
+      "space-xs": 4,
+      "touch-target-size": 40,
+      "touch-target-size-compact": 32
+    }
+  },
+  "shadows": {
+    "dark": {
+      "panel-shadow": "#00000059 0px 6px 24px 0px",
+      "panel-shadow-strong": "#00000073 0px 12px 32px 0px",
+      "popover-shadow": "#0000008c 0px 16px 40px 0px",
+      "scroll-elevation-shadow": "#00000059 0px 10px 25px 0px"
+    },
+    "light": {
+      "panel-shadow": "#0000001f 0px 6px 24px 0px",
+      "panel-shadow-strong": "#0000002e 0px 12px 32px 0px",
+      "popover-shadow": "#0000002e 0px 16px 40px 0px",
+      "scroll-elevation-shadow": "#00000014 0px 10px 25px 0px"
+    }
+  },
+  "strings": {
+    "dark": {
+      "border-base": "#3a3a3a",
+      "focus-ring-color": "#0080ff",
+      "surface-canvas": "color-mix(in oklab, #2a2a2a 25%, #1a1a1a)",
+      "surface-control": "color-mix(in oklab, #2a2a2a 72%, #1a1a1a)",
+      "surface-overlay": "color-mix(in oklab, #2a2a2a 25%, #1a1a1a)",
+      "text-muted": "#999999",
+      "text-primary": "#cfd4dc"
+    },
+    "light": {
+      "border-base": "#e0e0e0",
+      "focus-ring-color": "#0066ff",
+      "surface-canvas": "color-mix(in oklab, #f5f5f5 25%, #ffffff)",
+      "surface-control": "color-mix(in oklab, #f5f5f5 72%, #ffffff)",
+      "surface-overlay": "color-mix(in oklab, #f5f5f5 25%, #ffffff)",
+      "text-muted": "#475569",
+      "text-primary": "#111827"
+    },
+    "shared": {
+      "button-padding-x": "0.75rem",
+      "button-padding-y": "0.5rem",
+      "button-radius": "0",
+      "control-height": "28px",
+      "font-family-mono": "ui-monospace, SFMono-Regular, \"SF Mono\", Menlo, Consolas, \"Liberation Mono\", monospace",
+      "font-family-sans": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "font-size-base": "13px",
+      "font-size-lg": "16px",
+      "line-height-normal": "1.5",
+      "space-md": "12px",
+      "space-sm": "8px",
+      "space-xl": "24px"
+    }
+  }
+}

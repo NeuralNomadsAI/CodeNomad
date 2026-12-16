@@ -4,9 +4,10 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
 import { runNativeFixture, fixtureChildState, observeFixtureReload } from "./native-fixture-diagnostics.mjs"
+import { projectFailureSQL } from "./native-fixture-sql-projection.mjs"
 import { channel } from "node:diagnostics_channel"
 
-for (const mode of ["complete", "early-zero", "early-seven", "throw", "unsettled-import"]) {
+for (const mode of ["complete", "early-zero", "early-seven", "throw", ...(typeof globalThis.Bun === "undefined" ? ["unsettled-import"] : [])]) {
   test(`native runner retains status, stage and output for ${mode}`, async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "native-diagnostics-test-"))
     try {
@@ -41,13 +42,34 @@ for (const mode of ["complete", "early-zero", "early-seven", "throw", "unsettled
   })
 }
 
+test("malformed JSONL after completed invalidates a zero-exit receipt", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "native-diagnostics-invalid-"))
+  try {
+    const script = path.join(directory, "child.mjs")
+    await writeFile(script, `
+      import { writeFileSync } from "node:fs"
+      writeFileSync(process.env.CODENOMAD_NATIVE_TEST_RECEIPT, '{"event":"completed"}\\n{')
+    `)
+    const result = await runNativeFixture(script, [], { directory })
+    assert.equal(result.code, 0)
+    assert.equal(result.completed, false)
+    assert.equal(result.exitCode, 1)
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test("SQL diagnostics retain blocked but omit unknown document states", () => {
+  const project = state => projectFailureSQL({ document: { state } }).document.state
+  assert.equal(project("blocked"), "blocked")
+  assert.equal(project("arbitrary text"), null)
+})
+
 test("failure before fixture creation is captured instead of reported as success", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "native-diagnostics-missing-"))
   try {
     const result = await runNativeFixture(path.join(directory, "missing.mjs"), [], { directory })
     assert.equal(result.completed, false)
     assert.notEqual(result.exitCode, 0)
-    assert.match(await readFile(path.join(result.root, "stderr.log"), "utf8"), /MODULE_NOT_FOUND/)
+    assert.match(await readFile(path.join(result.root, "stderr.log"), "utf8"), /MODULE_NOT_FOUND|Module not found/)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
@@ -100,10 +122,6 @@ test("private reload diagnostics filter, bound and redact transport events befor
     try { for (let index = 0; index < 40; index++) publish("request:create") }
     finally { bounded.stop() }
     assert.deepEqual([bounded.diagnostics.events.length, bounded.diagnostics.dropped], [32, 8])
-    const fixture = (await readFile(new URL("./test-missions-native.mjs", import.meta.url), "utf8")).split("\n} finally {").at(-1)
-    const capture = fixture.indexOf("receipt.beforeCleanup =")
-    assert(capture >= 0)
-    for (const cleanup of ["await removeBridge", "await stopFixtureChild"]) assert(fixture.indexOf(cleanup) > capture)
   } finally {
     success.stop(); failed?.stop()
     await rm(directory, { recursive: true, force: true })

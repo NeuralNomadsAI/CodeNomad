@@ -8,39 +8,32 @@
 //          proven, with lineage and pixels.
 //   AC-52: a completed generation without read-back, its reference, the request sent, a read
 //          more than 32 messages later, shown with its pixels and an unverifiable origin.
-// Usage: node scripts/test-design-companion-native.mjs <absolute opencode executable> [--ui <design ZIP>]
-// `--ui` plays the AC-52 request through the real panel, composer and transcript (AC-54).
-// Requires the session-pruning bundle (npm run build:pruning --workspace @neuralnomads/codenomad).
+// Usage: bun scripts/test-design-companion-native.mjs <absolute opencode executable>
+// Requires the unified codenomad bundle (bun run --cwd packages/opencode-plugins build).
 import assert from "node:assert/strict"
-import { spawn, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { crc32, deflateSync } from "node:zlib"
-import { tsImport } from "tsx/esm/api"
 import { OpenCode } from "@opencode/client"
-import { clearFixtureGitEnvironment, stopFixtureChild } from "./native-fixture-guards.mjs"
+import { clearFixtureGitEnvironment, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
+import { pruningPages } from "./native-pruning-checks.mjs"
 
-const load = file => tsImport(`../packages/server/src/${file}`, import.meta.url)
+const load = file => import(`../packages/opencode-plugins/src/${file}`)
 const { DesktopPluginLifecycle, prepareDesktopPluginPresence } = await load("opencode/desktop-plugin-lifecycle.ts")
 const { resolveDesktopPluginPaths } = await load("opencode/desktop-plugin-paths.ts")
-const { designLeaseContent } = await load("opencode/design/activation.ts")
 const { locationRequestOptions } = await load("opencode/compatibility/location.ts")
 const { imagesResultSchema } = await load("opencode/session-pruning/assets-gallery-contract.ts")
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
-const uiIndex = process.argv.indexOf("--ui")
-const designZip = uiIndex > 0 ? process.argv[uiIndex + 1] : undefined
-assert(uiIndex < 0 || (designZip && path.isAbsolute(designZip)), "--ui takes the absolute path of the packaged Design ZIP")
-// Browser dependencies load before the native preamble (see test-session-pruning-ui.mjs).
-const companionUI = designZip ? await import("./test-design-companion-ui.mjs") : undefined
-await companionUI?.loadDesignCompanionUIDependencies()
 // Project discovery walks every ancestor directory: outside CI the fixture lives outside the home.
-const root = await mkdtemp(path.join(await fixtureParent({ projectConfig: true }), "design-companion-"))
+const root = temporaryFixtureRoot(path.join(await fixtureParent({ projectConfig: true }), "design-companion-"))
 const configDirectory = path.join(root, "config")
 const project = path.join(root, "project")
 await mkdir(configDirectory, { recursive: true })
@@ -184,11 +177,11 @@ const env = await fixtureEnvironment(root, {
 })
 
 let output = ""
-const daemon = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
+const daemon = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const daemonStopped = new Promise(resolve => daemon.once("close", resolve))
 daemon.stdout.on("data", data => { output += data })
 daemon.stderr.on("data", data => { output += data })
-const lifecycle = new DesktopPluginLifecycle("session-pruning")
+const lifecycle = new DesktopPluginLifecycle("codenomad")
 const results = { version }
 let passed = false
 
@@ -220,13 +213,14 @@ try {
   results.models = await models()
   assert(results.models.every(ref => /^(fixture|fiximg)\//.test(ref)), `only fixture models are discovered: ${results.models}`)
   assert.deepEqual(await models("image"), ["fiximg/image"])
-  await lifecycle.setLeaseContent(designLeaseContent(true))
+  // A stand-in Design agent, as an enabled extension's lease carries it: the gallery is under test, not its prompt.
+await lifecycle.setLeaseContent(JSON.stringify({ version: 1, opencode: { "agents/design.md": "---\ndescription: Fixture Design agent\n---\nFixture." } }))
   await prepareDesktopPluginPresence(await resolveDesktopPluginPaths({ client, assertCurrent() {} }, { kind: "host", platform: process.platform, binary: "fixture" }),
     () => {}, { pruning: lifecycle })
   await until("Design agent and gallery RPC", async () => (await client.agent.list({ location })).data.some(agent => agent.id === "design")
     && await rpc("imagesConversation", { mode: "lookup" }).then(answer => answer.status === "absent", () => false))
 
-  const opened = await rpc("imagesConversation", { mode: "open", title: "Images", agent: "design", model: { providerID: "fixture", id: "vision" } })
+  const opened = await rpc("imagesConversation", { mode: "open", title: "Design", agent: "design", model: { providerID: "fixture", id: "vision" } })
   assert.equal(opened.created, true, JSON.stringify(opened))
   const sessionID = opened.sessionID
   const messages = async () => {
@@ -246,14 +240,11 @@ try {
   // Every page, as the panel reads them; each answer is checked against the published contract.
   async function gallery() {
     const entries = []
-    let cursor
-    do {
-      const page = await rpc("images", { sessionID, prompts: true, ...(cursor ? { cursor } : {}) })
+    for await (const page of pruningPages(rpc, "images", { sessionID, prompts: true })) {
       assert.equal(page.status, "page", JSON.stringify(page))
       imagesResultSchema.parse(page)
       entries.push(...page.entries)
-      cursor = page.cursor
-    } while (cursor)
+    }
     return entries
   }
   const pixels = async target => {
@@ -329,12 +320,9 @@ try {
   const generatedAt = (await messages()).findLastIndex(message => message.type === "assistant" && message.content.some(part =>
     part.type === "tool" && (part.name === imageTool || (part.name === "execute" && part.state?.metadata?.toolCalls?.some(c => c.tool === imageTool)))))
 
-  if (companionUI) await companionUI.testDesignCompanionUI({ cli, client, url, password, root, location, sessionID, designZip, until, idle })
-  else {
-    // The Design extension's English request, as `composer.prefill` substitutes its reference.
-    await turn(`Read the generated image \`${reference.path}\` and show it here with your critique.`,
-      list => readParts(list).length >= 4 && answered(list, "Here it is"), "late read-back", 120_000)
-  }
+  // The Design extension's English request, as `composer.prefill` substitutes its reference.
+  await turn(`Read the generated image \`${reference.path}\` and show it here with your critique.`,
+    list => readParts(list).length >= 4 && answered(list, "Here it is"), "late read-back", 120_000)
 
   const after = await messages()
   const lateRead = readParts(after).at(-1)
@@ -350,8 +338,8 @@ try {
   assert.deepEqual(await rpc("imageReference", { sessionID, target: late[0].target }), { status: "refused", reason: "unverifiable" })
   // The earlier series stay proven on older pages.
   assert.deepEqual(entries.filter(entry => entry.kind === "image" && entry.label !== "icon-mono-a").map(entry => entry.origin), ["proven", "proven", "proven"])
-  results.ac52 = { assistantMessagesBetween: between, origin: late[0].origin, ui: Boolean(designZip) }
-  console.log(`PASS AC-52${designZip ? " (native and browser)" : " (native)"}: no read-back, reference, request sent, read ${between} assistant messages later, pixels, unverifiable origin`)
+  results.ac52 = { assistantMessagesBetween: between, origin: late[0].origin }
+  console.log(`PASS AC-52 (native): no read-back, reference, request sent, read ${between} assistant messages later, pixels, unverifiable origin`)
   assert.equal(state.imageCalls.length, 4, "every image request reached the fake image provider")
   console.log(`PASS ${version}: ${JSON.stringify({ ...results, imageCalls: state.imageCalls.length, chatRequests: state.chat })}`)
   passed = true

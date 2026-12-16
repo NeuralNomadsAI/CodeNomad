@@ -1,9 +1,13 @@
 # Soft palette sources and adaptation
 
 CodeNomad's soft collection adapts the referenced editor themes' surface
-relationships under its own localized names and semantic roles; it ships only
-CodeNomad color values in `soft-color-schemes.ts`. The picker is flat and
-filters by fixed mode; Auto exposes both slots for editing.
+relationships under its own localized names and semantic roles. Built-in 13-color
+inputs live in `crates/rune-theme-codenomad/assets/palettes.json`, and
+`crates/rune-theme-codenomad/src/palettes/derive.rs` derives all normal and
+high-contrast tokens from them at runtime.
+`packages/rune-app/src/settings/{general,palettes}.rs` filters the palette picker
+by appearance. Auto shows one picker for the currently resolved appearance; an
+in-progress draft keeps the appearance it was opened for.
 
 | CodeNomad family | Light ID | Dark ID | Visual reference |
 | --- | --- | --- | --- |
@@ -22,49 +26,25 @@ The six soft light palettes put the lightest surface in Base, followed by Second
 ## Contrast curve
 
 Effective high contrast transforms every palette input before the shared token
-and Classic surface derivation. `HIGH_CONTRAST_CURVE` in `lib/high-contrast.ts`
+and Classic surface derivation. `high_contrast_colors` in `crates/rune-theme-codenomad/src/palettes/derive.rs`
 sets contrast `1.3` and pivot shift `0.3`. Each normalized sRGB channel uses
 `c' = clamp(pivot + (c - pivot) * contrast, 0, 1)`, rounded to an 8-bit channel.
 The pivot mirrors around `0.5`: `0.5 - pivotShift` (`0.2`) for dark palettes,
 `0.5 + pivotShift` (`0.8`) for light palettes. All palette inputs share this
 image-editor contrast operation. Ordinary token derivation then uses these colors.
-Filled-action ink (`--text-on-accent`, `--text-inverted`) chooses black or white
-by the higher contrast ratio against the palette's original accent, keeping the
-same ink in normal and high contrast. Saved palette inputs remain intact, and
-Off derives the normal tokens directly from them.
+Filled-action ink (`--text-on-accent`, `--text-on-success`,
+`--button-danger-text`) chooses white for fills with OKLab perceptual lightness
+`L < 0.70` and black otherwise. Accent ink (`--text-on-accent`)
+follows the palette's original accent, keeping the same ink in normal and high
+contrast. Saved palette inputs remain intact, and Off derives the normal tokens
+directly from them.
 
-Palette style mutations refresh concrete-color consumers through their existing
-palette observers (Monaco and extension frames); CSS consumers follow tokens.
+## Theme references
 
-The soft light canvases are darker than the original editor whites. Dark
-canvases use mid-dark grays instead of near-black. `palette-quality.test.ts`
-checks text at 4.5:1 on base, panel, muted, user-message and assistant/tool
-surfaces, with exact `textMuted` exceptions: Slate `#9DB5D2` on `#404E65`
-uses 3.99:1; Clay `#C6B9A5` on `#55524E` uses 4.02:1. Participant colors
-use 3:1, except Porcelain `compactionAccent` `#A07AFF` on `#CFD1D4`,
-`#E1E3E5`, `#BDC1C6` or `#C5CBD0`, which uses 1.72:1.
-
-The 3:1 emphasis check on base/panel surfaces exempts these exact pairs:
-
-- Porcelain `compactionAccent` `#A07AFF` on `#CFD1D4` / `#E1E3E5`.
-- Dawn `accentPrimary` `#7F69E2` on `#BCD2E5`.
-- Parchment `accentPrimary` `#A9BA45` on `#D5C09E` / `#E2CEB0`.
-- Linen `accentPrimary` `#9D8325` and `statusSuccess` `#699245` on `#E6E0CE`.
-- Iris `accentPrimary` `#6B7CFF` on `#E0D4E5` / `#EDDFEF`.
-- Sage Light `accentPrimary` `#6C7FCB` on `#CBD8C1` / `#DCE6D2`.
-
-These thresholds apply at full opacity; decorative resting icons keep their
-partial opacity.
-
-## Reference revisions
-
-- Zed One, Ayu and Gruvbox: `zed-industries/zed` commit
-  `6f73c7d0a4aae8e32afb5d01b0fcb89e5e3642ff`, under `assets/themes/`.
+- Zed One, Ayu and Gruvbox: [Zed theme assets](https://github.com/zed-industries/zed/tree/main/assets/themes).
 - [Catppuccin for Zed](https://github.com/catppuccin/zed).
 - [Everforest for Zed](https://github.com/albertsko/zed-everforest).
 - [Original Solarized](https://github.com/altercation/solarized), MIT licensed.
-  The GPL Zed Solarized extension was inspected as a visual reference only;
-  none of its code, JSON or color values is included in Linen's definition.
 
 ## Theme attribution and MIT notices
 
@@ -100,5 +80,6 @@ SOFTWARE.
 
 ## Agent conventions
 
-- Soft palette families live in `packages/ui/src/lib/soft-color-schemes.ts`. Participant identity colors are shared within each appearance; selection uses a neutral surface tint, never a participant color; transcript/composer surfaces stay distinct. Run `palette-quality.test.ts` and inspect real rendered captures when changing palette colors or their token mapping.
-- Palette settings follow the resolved appearance in Auto mode. Keep the picker, square swatches and trailing actions on one line while they fit at their natural width, measured by `settings/palette-strip-fit.ts` rather than a breakpoint because the actions change with edits; otherwise the swatch strip moves below the picker and its actions (`data-stacked`) and wraps onto further lines instead of scrolling. Swatch names use tooltips and accessible input labels. Swatch styles live in `styles/components/theme-scheme-swatches.css`.
+- UI state accepts a color delta only against an existing preset. A mutation introducing a preset supplies its name, appearance and colors; the server checks this under the state owner lock before committing any selection changes in the same patch.
+- Rune's built-in palettes, soft families included, declare their 13 source colors in `crates/rune-theme-codenomad/assets/palettes.json` and derive all tokens at runtime through `crates/rune-theme-codenomad/src/palettes/derive.rs`. Participant identity colors are shared within each appearance; selection uses a neutral surface tint, never a participant color; transcript/composer surfaces stay distinct. When changing palette colors or their token mapping, run `cargo +1.99.1 test --locked -p rune-theme-codenomad palettes` and inspect real rendered captures.
+- Palette settings follow the resolved appearance in Auto mode. `packages/rune-app/src/settings/general.rs` passes the measured workbench and action widths to `crates/rune-theme-codenomad/src/settings/palette.rs`. The palette workbench stacks when space or touch geometry requires it; square swatches wrap and expose localized field names in tooltips and accessible labels.

@@ -1,33 +1,36 @@
 # Télécharger CodeNomad
 
-Application de bureau libre et open source (MIT) pour Windows, macOS et Linux, accompagnée d’une application Android distante. Elle se connecte à votre service OpenCode ; vérifiez d’abord les [prérequis](install.md#requirements).
+Gratuit et open source (MIT). L’application de bureau inclut `codenomad-rs` et se connecte à votre service OpenCode ; vérifiez les [prérequis](install.md#requirements).
 
-## Applications de bureau et Android {#desktop}
+## Applications de bureau et mobiles {#desktop}
+
+Sur ordinateur, le bouton automatique et le tableau ci-dessous téléchargent la dernière version stable de CodeNomad. Sur téléphone ou tablette, le bouton automatique ouvre le [guide d’accès mobile](mobile.md). Les préversions et versions alpha sont disponibles sur la [page des versions](https://github.com/NeuralNomadsAI/CodeNomad/releases).
 
 {{release}}
 
 {{download-button}}
 
-| Plateforme | Rune (nouvelle native) | Tauri | Electron |
-| --- | --- | --- | --- |
-| Windows 10 ou ultérieur | [Installateur, x64](release:rune-windows-x64) | [Installateur, x64](release:tauri-windows-x64) | [ZIP, x64](release:electron-windows-x64) |
-| macOS – Rune et Tauri 14+ ; Electron 13.5+ | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | [ZIP, Apple Silicon](release:tauri-macos-arm64) · [ZIP, Intel](release:tauri-macos-x64) | [ZIP, Apple Silicon](release:electron-macos-arm64) · [ZIP, Intel](release:electron-macos-x64) |
-| Linux (testé sur Ubuntu 24.04) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | [AppImage, x64](release:tauri-linux-x64) | [Paquet Debian, x64](release:electron-linux-x64) |
-| Android 8.0 (API 26) ou ultérieur | [APK signé, arm64](release:rune-android-arm64) | — | — |
+| Plateforme | Téléchargement | Remarques |
+| --- | --- | --- |
+| Windows 10 ou ultérieur | [Installateur, x64](release:rune-windows-x64) | Installateur par utilisateur (`setup.exe`) ; aperçus intégrés via WebView2. |
+| macOS 14 ou ultérieur (aperçus par profil) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extrait `CodeNomad.app` ; aperçus intégrés via WKWebView. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requiert les pilotes Vulkan/OpenGL et WebKitGTK 4.1 pour les aperçus intégrés. |
+| Android 8.0 (API 26) ou ultérieur | [APK signé, arm64](release:rune-android-arm64) | Client distant pour un hôte CodeNomad actif ; voir [Accès mobile](mobile.md#android-app). |
+| iPhone et iPad | [Dernière version](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Fichier non signé `CodeNomad-ios-<version>-unsigned.ipa` ; voir [Installation sur iPhone et iPad](mobile.md#ios-app). |
 
-Les trois distributions de bureau offrent le même espace de travail et l’automatisation native du navigateur par les agents sous Windows, macOS et Linux. Rune est la nouvelle application native Rust (embarquant le backend `codenomad-rs` sans runtime Node.js, avec Linux arm64 et un APK Android distant) ; Rune et Tauri installent les mises à jour depuis l’application, tandis qu’Electron se met à jour en téléchargeant une nouvelle version. Sous macOS/Linux, Rune et Tauri utilisent des aperçus WebKit natifs avec des limites de densité et de saisie propres au moteur. [Comparer les distributions](install.md#desktop-downloads).
+Les versions de bureau embarquent l’application native, le backend `codenomad-rs` et le paquet navigateur WebAssembly, avec mises à jour intégrées et sans Node.js ni npm requis. L’automatisation native du navigateur par les agents est prise en charge sous Windows, macOS et Linux ; macOS et Linux utilisent des aperçus WebKit avec des limites de densité et de saisie propres au moteur. Sous Linux, les aperçus intégrés exigent une fenêtre X11 ; les fenêtres Wayland natives sont incompatibles. [Détails par plateforme](install.md#desktop-downloads).
 
 ## Serveur Rust autonome {#standalone-server}
 
-Exécutez CodeNomad en serveur autonome sans Node.js avec l’archive native `codenomad-rs` (livrée avec l’interface web et les plugins) :
+Pour installer CodeNomad sans interface graphique, téléchargez l’archive correspondant à votre plateforme. Chaque archive contient `codenomad-rs`, son interface web et ses plugins.
 
-| Plateforme | Serveur Rust autonome (`codenomad-rs`) |
+| Plateforme | Téléchargement |
 | --- | --- |
 | Windows 10 ou ultérieur | [ZIP, x64](release:server-windows-x64) |
 | macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-Installez-le en une commande (vérification SHA-256 via `latest-rune.json`) puis mettez-le à jour sur place avec `codenomad-rs --upgrade` :
+Pour installer la dernière version stable du serveur en une commande (pour les préversions, définissez `CODENOMAD_UPDATE_FEED=preview`, ou redirigez vers `sh -s -- --channel preview` sur macOS et Linux), utilisez le script ci-dessous. Sur macOS et Linux, `python3`, `curl` et `tar` doivent être dans votre `PATH`. Le programme d’installation vérifie l’archive à l’aide du condensat SHA-256 si `latest-rune.json` le fournit :
 
 ```sh
 # Linux / macOS
@@ -37,34 +40,25 @@ curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scrip
 irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
-## Gestionnaires de paquets {#package-managers}
+## Gestionnaires de paquets et serveur autonome {#package-managers}
 
-Sous Windows, winget installe la distribution Rune ou la distribution Tauri :
+Sur Windows, installez les versions stables signées via WinGet avec `winget install NeuralNomadsAI.CodeNomad`, ou utilisez le [programme d’installation](#desktop) ci-dessus.
 
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-winget install NeuralNomadsAI.CodeNomad
-```
-
-Pour exécuter CodeNomad comme serveur autonome et l’utiliser dans un navigateur, lancez-le avec npm sur un hôte disposant de Node.js 24 :
+Pour exécuter CodeNomad comme serveur autonome et l’utiliser dans un navigateur, démarrez `codenomad-rs` sur l’hôte avec son dossier d’interface WebAssembly `public/` :
 
 ```sh
-npx @neuralnomads/codenomad --generate-token --launch
+codenomad-rs serve --generate-token
 ```
 
-La page du [serveur autonome](server.md#run) couvre la première connexion, l’installation globale, les adresses et l’authentification ; les [prérequis](install.md#requirements) indiquent Node.js, Git et OpenCode.
+Sous Windows, après l’installation en une commande, rouvrez le terminal pour charger le `PATH` utilisateur. Au besoin, remplacez `codenomad-rs` par `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` dans PowerShell. Sous macOS et Linux, le lien symbolique par défaut est `~/.local/bin/codenomad-rs` ; utilisez ce chemin si `~/.local/bin` est hors du `PATH`. Sous macOS et Linux, le programme d’installation conserve le `PATH` existant.
+
+La page du [serveur autonome](server.md#run) couvre la première connexion, l’emplacement du paquet d’interface, les adresses et l’authentification ; les [prérequis](install.md#requirements) indiquent Git et OpenCode (aucun environnement Node.js n’est requis sur l’hôte serveur).
 
 ## Installation et premier lancement {#verify-and-install}
 
 Téléchargez uniquement depuis cette page ou les [versions officielles](https://github.com/NeuralNomadsAI/CodeNomad/releases), et n’exécutez jamais une archive non fiable simplement pour contourner un avertissement.
 
-- **Linux** : rendez l’AppImage exécutable (Rune x64/arm64 ou Tauri x64) ou installez le paquet Debian Electron ; voir [Installer sous Linux](install.md#linux-install).
-- **macOS** : si macOS bloque le premier lancement, voir [Quarantaine macOS](troubleshooting.md#macos-quarantine).
-- **Android** : installez l’APK Rune signé et appairez-le avec un hôte CodeNomad actif ; voir [Mobile et PWA](mobile.md).
-- **Toutes les plateformes** : installez Git et une CLI OpenCode compatible comme indiqué dans les [prérequis](install.md#requirements), puis [sélectionnez OpenCode au premier lancement](install.md#first-launch). Les autres problèmes de lancement sont traités dans le [dépannage](troubleshooting.md#desktop-launch).
-
-## Soutenir le développement {#support-development}
-
-La page [Soutenir CodeNomad](sponsor.md) explique pourquoi le parrainage compte et comment il est géré.
-
-{{funding}}
+- **Linux** : rendez l’AppImage exécutable (ou lancez-la avec `--appimage-extract-and-run` si FUSE est indisponible) ; voir [Installer sous Linux](install.md#linux-install).
+- **macOS** : extrayez `CodeNomad.app` ; si macOS bloque le premier lancement, voir [Quarantaine macOS](troubleshooting.md#macos-quarantine).
+- **Android** : installez l’APK et appairez-le avec votre hôte. Pour une préversion `-debug.apk`, installez les mises à jour manuellement. Voir [Application Android](mobile.md#android-app).
+- **Hôte du serveur** : installez Git et une version compatible de la CLI OpenCode (voir les [prérequis](install.md#requirements)). Sur ordinateur, [sélectionnez OpenCode au premier lancement](install.md#first-launch).

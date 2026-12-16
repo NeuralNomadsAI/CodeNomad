@@ -21,7 +21,7 @@ Native Integrationen haben die Rechte ihres Hostprozesses unter OpenCodes Berech
 
 Andere Clients dieser Location können die Verbindungsänderung beobachten. Trennen entfernt weder die Serverdeklaration noch deinstalliert es dessen Programmdatei.
 
-Prüfen Sie bei Verbindungsfehlern Serverkonfiguration, erforderliche Umgebung und Authentifizierung; der Schalter schließt OAuth nicht ab.
+Server, die OAuth erfordern, zeigen **Anmeldung erforderlich**. Wenn OpenCode eine OAuth-Integration für den Server bereitstellt, wählen Sie **Anmelden** (oder schalten Sie den Schalter um), um die Autorisierungsseite im Browser zu öffnen; die Zeile zeigt **Warten auf Autorisierung** mit **Abbrechen** sowie, falls der Browser nicht geöffnet wurde, **Autorisierungsseite öffnen**. Server im Zustand **Verbindung wird hergestellt…** deaktivieren den Schalter, bis der Zustand feststeht; bei **Client-Registrierung erforderlich** oder Verbindungsfehlern prüfen Sie Serverkonfiguration und Umgebung auf dem Ausführungshost.
 
 ## Plugins global oder projektbezogen aktivieren {#plugins}
 

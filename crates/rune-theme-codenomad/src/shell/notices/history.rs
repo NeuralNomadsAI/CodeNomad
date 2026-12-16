@@ -1,0 +1,574 @@
+//! Notification history popover, filter toolbar, date groups and items aligned with Solid `toast-history-panel.tsx`.
+use crate::{
+    Length, Space, TextRole,
+    icons::TRASH_2,
+    layout::{self, Layout},
+    tokens,
+};
+use rune::{Align, Color, El, ScrollSpec, Side, TextStyle, Tx, col, el, icon, row, text};
+use std::rc::Rc;
+
+const MOBILE_BREAKPOINT: f32 = 720.0;
+const DESKTOP_WIDTH: f32 = 380.0;
+const INDICATOR_SIZE: f32 = 6.0;
+const ITEM_ACTION_ICON_SIZE: f32 = 12.0;
+const EMPTY_ICON_SIZE: f32 = 24.0;
+const BADGE_HEIGHT: f32 = 16.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Variant {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+impl Variant {
+    fn indicator_token(self) -> &'static str {
+        match self {
+            Self::Info => "accent-primary",
+            Self::Success => "status-success",
+            Self::Warning => "status-warning",
+            Self::Error => "status-error",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+impl Filter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Info,
+        Self::Success,
+        Self::Warning,
+        Self::Error,
+    ];
+
+    pub const fn matches(self, variant: Variant) -> bool {
+        match self {
+            Self::All => true,
+            Self::Info => matches!(variant, Variant::Info),
+            Self::Success => matches!(variant, Variant::Success),
+            Self::Warning => matches!(variant, Variant::Warning),
+            Self::Error => matches!(variant, Variant::Error),
+        }
+    }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::All => "toastHistory.filter.all",
+            Self::Info => "toastHistory.filter.info",
+            Self::Success => "toastHistory.filter.success",
+            Self::Warning => "toastHistory.filter.warning",
+            Self::Error => "toastHistory.filter.error",
+        }
+    }
+
+    pub const fn key_suffix(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Info => "info",
+            Self::Success => "success",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateGroup {
+    Today,
+    Yesterday,
+    Earlier,
+}
+
+impl DateGroup {
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Today => "toastHistory.today",
+            Self::Yesterday => "toastHistory.yesterday",
+            Self::Earlier => "toastHistory.earlier",
+        }
+    }
+
+    pub const fn key_suffix(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+            Self::Yesterday => "yesterday",
+            Self::Earlier => "earlier",
+        }
+    }
+}
+
+pub struct HistoryChrome<'a> {
+    pub title: &'a str,
+    pub unread_badge: Option<(String, String)>,
+    pub close_control: El,
+    pub actions_toolbar: Option<El>,
+    pub filter_toolbar: Option<El>,
+}
+
+pub struct HistoryItem<'a> {
+    pub id: u64,
+    pub variant: Variant,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub time: &'a str,
+    pub read: bool,
+    pub reveal_delete: bool,
+    pub read_label: &'a str,
+    pub delete_label: &'a str,
+}
+
+pub fn is_mobile_viewport(width: f32) -> bool {
+    width > 0.0 && width <= MOBILE_BREAKPOINT
+}
+
+pub struct HistoryAction<'a, S> {
+    pub label: &'a str,
+    pub invoke: Box<dyn Fn(&mut S, &mut Tx)>,
+}
+
+pub fn history<S: 'static>(
+    chrome: HistoryChrome<'_>,
+    body_items: impl IntoIterator<Item = El>,
+    viewport: (f32, f32),
+    close: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let mobile = is_mobile_viewport(viewport.0);
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let md = t.space(Space::Md).px();
+    let lg = t.space(Space::Lg).px();
+    let chrome_h = t.length(Length::Chrome).px();
+    let control_h = t.length(Length::Control).px();
+    let icon_size = t.length(Length::Icon).px();
+
+    let mut header_left = row()
+        .center_y()
+        .gap(sm)
+        .min_w(0.0)
+        .shrink()
+        .child(
+            icon(&super::super::icons::BELL, icon_size)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+        .child(
+            text(chrome.title)
+                .font(t.text(TextRole::Title))
+                .color(t.color("text-primary"))
+                .truncate()
+                .min_w(0.0)
+                .shrink()
+                .role("heading"),
+        );
+    if let Some((count_text, aria_label)) = chrome.unread_badge {
+        header_left = header_left.child(
+            crate::chip::Chip::new(count_text)
+                .key("notification-history-unread-badge")
+                .tone(crate::chip::ChipTone::AccentSolid)
+                .padding(xs, 0.0)
+                .square()
+                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .a11y_label(aria_label)
+                .hide_inner_text()
+                .build()
+                .min_w(BADGE_HEIGHT)
+                .h(BADGE_HEIGHT)
+                .justify_center(),
+        );
+    }
+
+    let header =
+        crate::window_frame::UtilityHeader::custom_heading(header_left.grow(1.0).min_w(0.0))
+            .surface(crate::window_frame::HeaderSurface::Chrome)
+            .min_height_px(chrome_h)
+            .pad_xy(Space::Md, Space::Xs)
+            .close_control(chrome.close_control)
+            .build();
+
+    let toolbar_rows = usize::from(chrome.actions_toolbar.is_some())
+        + usize::from(chrome.filter_toolbar.is_some());
+    let chrome_overhead = chrome_h + (toolbar_rows as f32) * (control_h + xs * 2.0) + 4.0;
+
+    let panel_max_h = if mobile {
+        (viewport.1 * 0.80).max(160.0)
+    } else {
+        (viewport.1 - chrome_h - lg).max(160.0)
+    };
+    let list_max_h = (panel_max_h - chrome_overhead).max(120.0);
+
+    let panel = crate::window_frame::WindowFrame::new(chrome.title)
+        .key("notification-history")
+        .header(header)
+        .maybe_child(chrome.actions_toolbar)
+        .maybe_child(chrome.filter_toolbar)
+        .child(
+            col()
+                .key("notification-history-list")
+                .full_width()
+                .max_h(list_max_h)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .children(body_items)
+                .hover_scrollbar(),
+        )
+        .elevation(crate::window_frame::WindowElevation::Floating)
+        .build();
+    if mobile {
+        panel
+            .w(viewport.0)
+            .max_h(panel_max_h)
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .modal_tx(true, close)
+            .raise()
+    } else {
+        panel
+            .w((viewport.0 - md * 2.0).max(0.0).min(DESKTOP_WIDTH))
+            .max_h(panel_max_h)
+            .anchored_fit(super::ANCHOR, Side::Bottom, Align::End, sm)
+            .modal_tx(true, close)
+            .raise()
+    }
+}
+
+pub fn actions_toolbar<S: 'static>(
+    has_items: bool,
+    has_unread: bool,
+    mark_all_label: &str,
+    clear_all_label: &str,
+    settings_label: &str,
+    on_mark_all: impl Fn(&mut S, &mut Tx) + 'static,
+    on_clear_all: impl Fn(&mut S, &mut Tx) + 'static,
+    on_settings: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let xs = t.space(Space::Xs).px();
+    let md = t.space(Space::Md).px();
+    let control_h = t.length(Length::Control).px();
+    let btn_h = t.length(Length::ControlSmall).px();
+    let icon_size = t.length(Length::Icon).px();
+
+    let mut bar = row()
+        .key("notification-actions-toolbar")
+        .full_width()
+        .min_h(control_h)
+        .px(md)
+        .py(xs)
+        .center_y()
+        .justify_end()
+        .gap(xs)
+        .wrap()
+        .fill(t.color("surface-chrome"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
+
+    if has_items {
+        let mark_btn = crate::button::Button::secondary(mark_all_label)
+            .key("notification-mark-all-read")
+            .control_size(rune_kit::ControlSize::Small)
+            .surface(crate::button::ButtonSurface::Outline)
+            .muted(true)
+            .help(mark_all_label)
+            .disabled(!has_unread)
+            .focusable_when_disabled(true)
+            .on_press_tx(on_mark_all)
+            .build();
+
+        let clear_btn = crate::icon_button::IconButton::danger(&TRASH_2, clear_all_label)
+            .profile(crate::icon_button::IconButtonProfile::Compact)
+            .key("notification-clear-all")
+            .size(btn_h)
+            .icon_size(icon_size)
+            .activate_on_space(false)
+            .on_press_tx(on_clear_all)
+            .build();
+
+        bar = bar.child(mark_btn).child(clear_btn);
+    }
+
+    let settings_btn =
+        crate::icon_button::IconButton::action(&super::super::icons::SETTINGS, settings_label)
+            .profile(crate::icon_button::IconButtonProfile::Compact)
+            .key("notification-open-settings")
+            .size(btn_h)
+            .icon_size(icon_size)
+            .activate_on_space(false)
+            .on_press_tx(on_settings)
+            .build();
+
+    bar.child(settings_btn)
+}
+
+pub fn filter_bar<S: 'static>(
+    group_label: &str,
+    active: Filter,
+    labels: [(Filter, &str); 5],
+    select: impl Fn(&mut S, Filter, &mut Tx) + Clone + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let xxs = t.space(Space::Xxs).px();
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let md = t.space(Space::Md).px();
+    let control_h = t.length(Length::Control).px();
+    let btn_h = t.length(Length::ControlSmall).px();
+    let filter_font = t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium");
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+
+    let filter_px = (xs + xxs).min(sm);
+    let container = row()
+        .key("notification-filter-bar")
+        .full_width()
+        .min_h(control_h)
+        .px(md)
+        .py(xs)
+        .center_y()
+        .gap(xs)
+        .wrap()
+        .fill(t.color("surface-subtle"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
+    let filters = labels.map(|(f, _)| f);
+    let selected = filters.iter().position(|&filter| filter == active);
+    let items = labels.into_iter().map(|(filter, label)| {
+        let is_active = filter == active;
+        let key = format!("notification-filter-{}", filter.key_suffix());
+        let chip = row()
+            .min_h(btn_h)
+            .px(filter_px)
+            .center()
+            .fill(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                t.color("surface-interactive-hover")
+            })
+            .border(
+                1.0,
+                t.color(if is_active {
+                    "border-divider"
+                } else {
+                    "border-base"
+                }),
+            )
+            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+            .child(
+                text(label)
+                    .font(filter_font)
+                    .color(t.color(if is_active {
+                        "text-primary"
+                    } else {
+                        "text-secondary"
+                    }))
+                    .a11y_hidden(),
+            );
+        crate::segmented::CustomSegment::new(key, label, chip)
+    });
+    crate::segmented::CustomSegmented::new("notification-filter-bar", group_label)
+        .selected(selected)
+        .container(container)
+        .items(items)
+        .on_select_tx(move |s: &mut S, index, tx| {
+            if let Some(&filter) = filters.get(index) {
+                select(s, filter, tx);
+            }
+        })
+        .build()
+}
+
+pub fn empty_state(message: &str, key: &'static str) -> El {
+    let t = tokens(layout::dark());
+    // Solid's `text-[var(--font-size-xs)]` is treated as an invalid color under Tailwind 3,
+    // so the message renders at inherited `--font-size-base`.
+    let body = t.text(TextRole::Body);
+    crate::feedback::EmptyState::panel(message)
+        .key(key)
+        .icon(
+            &super::super::icons::BELL,
+            EMPTY_ICON_SIZE,
+            t.color("text-secondary").alpha(0.4),
+        )
+        .font(body.lh(body.line_px().ceil()))
+        .title_color(t.color("text-secondary"))
+        .live_status(false)
+        .build()
+}
+
+pub fn group_section(
+    group: DateGroup,
+    occurrence: usize,
+    label: &str,
+    items: impl IntoIterator<Item = El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let key = if occurrence == 0 {
+        format!("notification-group-{}", group.key_suffix())
+    } else {
+        format!("notification-group-{}-{occurrence}", group.key_suffix())
+    };
+    col()
+        .key(key)
+        .full_width()
+        .px(sm)
+        .py(xs)
+        .child(
+            row().full_width().px(xs).py(xs).child(
+                text(label.to_uppercase())
+                    .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(14.0))
+                    .color(t.color("text-muted"))
+                    .label(label),
+            ),
+        )
+        .child(col().full_width().role("list").children(items))
+}
+
+pub fn history_item<S: 'static>(
+    item: HistoryItem<'_>,
+    action: Option<HistoryAction<'_, S>>,
+    on_read: impl Fn(&mut S, &mut Tx) + 'static,
+    on_delete: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let xxs = t.space(Space::Xxs).px();
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    // Solid's `text-[var(--font-size-xs)]` is parsed as `color` by Tailwind 3 (invalid at
+    // computed-value time), so item titles and bodies actually render at `--font-size-base`
+    // and bodies inherit `text-primary`.
+    let body = t.text(TextRole::Body);
+    let body_font = body.lh(body.line_px().ceil());
+    let title_font = t.with_weight(body_font, "font-weight-medium");
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+
+    // Solid's `<li class="toast-history-item bg-transparent">` keeps all rows transparent at rest
+    // (Tailwind utilities override `.toast-history-item-unread`), while `.toast-history-item-unread:hover`
+    // applies the 8% sRGB accent hover tint.
+    let hover_bg = if item.read {
+        t.color("surface-interactive-hover")
+    } else {
+        crate::palettes::mix_srgb_color(t.color("accent-primary"), 0.08, t.color("surface-overlay"))
+    };
+
+    let indicator = el()
+        .key(format!("notification-indicator-{}", item.id))
+        .size(INDICATOR_SIZE, INDICATOR_SIZE)
+        .mt(6.0)
+        .fill(t.color(item.variant.indicator_token()))
+        .a11y_hidden();
+
+    let mut header_row = row().full_width().center_y().gap(sm);
+    if !item.read {
+        header_row = header_row.child(
+            el().key(format!("notification-unread-dot-{}", item.id))
+                .size(INDICATOR_SIZE, INDICATOR_SIZE)
+                .fill(t.color("accent-primary"))
+                .a11y_hidden(),
+        );
+    }
+    if !item.title.is_empty() {
+        header_row = header_row.child(
+            text(item.title)
+                .font(title_font)
+                .color(t.color("text-primary"))
+                .wrap_anywhere()
+                .min_w(0.0)
+                .shrink(),
+        );
+    }
+    if !item.time.is_empty() {
+        header_row = header_row.child(
+            text(item.time)
+                .key(format!("notification-time-{}", item.id))
+                .font(TextStyle::new(10.0, t.number("font-weight-regular").px()).lh(14.0))
+                .color(t.color("text-muted")),
+        );
+    }
+
+    let read_act = Rc::new(on_read);
+    let read_press = read_act.clone();
+    let read_surface = col()
+        .key(format!("notification-read-{}", item.id))
+        .role("button")
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true)
+        .label(item.read_label)
+        .full_width()
+        .min_w(0.0)
+        .gap(xxs)
+        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| read_press(s, tx))
+        .on_key(crate::primitives::enter_or_space_action(read_act))
+        .child(header_row)
+        .child(
+            text(item.body)
+                .font(body_font)
+                .color(t.color("text-primary"))
+                .wrap_anywhere(),
+        );
+
+    let mut copy_col = col().grow(1.0).min_w(0.0).gap(xs).child(read_surface);
+    if let Some(action) = action {
+        let invoke = action.invoke;
+        copy_col = copy_col.child(
+            crate::button::Button::link(action.label)
+                .control_size(crate::button::ControlSize::Mini)
+                .icon(&crate::file_row_actions::icons::EXTERNAL_LINK)
+                .icon_size(ITEM_ACTION_ICON_SIZE)
+                .key(format!("notification-action-{}", item.id))
+                .on_press_tx(move |s, tx| invoke(s, tx))
+                .build(),
+        );
+    }
+
+    let delete_btn = crate::window_control::close_button(
+        crate::window_control::CloseKind::Dismiss,
+        item.delete_label,
+        on_delete,
+    )
+    .key(format!("notification-dismiss-{}", item.id));
+    let delete_wrap = crate::list_row::RowActions::new(
+        crate::list_row::RowActionReveal::from_always(item.reveal_delete),
+    )
+    .key(format!("notification-dismiss-wrap-{}", item.id))
+    .child(delete_btn)
+    .build();
+
+    crate::list_row::apply_divider(
+        row()
+            .key(format!("notification-{}", item.id))
+            .role("listitem")
+            .full_width()
+            .items_start()
+            .gap(sm)
+            .px(xs)
+            .py(sm)
+            .hover_group()
+            .fill(Color::TRANSPARENT)
+            .hover(hover_bg)
+            .child(indicator)
+            .child(copy_col)
+            .child(delete_wrap),
+        layout::dark(),
+        crate::list_row::RowDivider::Base,
+    )
+}

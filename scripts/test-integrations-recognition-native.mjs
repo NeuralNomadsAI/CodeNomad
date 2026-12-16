@@ -1,94 +1,180 @@
-// OpenCode integration recognition against a real isolated daemon (dev-docs/OPENCODE_INTEGRATIONS.md, Recognition):
-// the loopback fake registry installs the fake integration (loaded, answering `status`), a marker-mismatch variant
-// (non-conforming) and a third one disabled by its exact `-neuralnomads.<id>` rule, which OpenCode does not list. The
-// integrations read recognises each by the catalog, calls only the catalog's RPC IDs, and adding a native
-// integration to Project is refused before any write. A package absent from the registry fails before exporting its
-// plugin ID and is still attributed by its one exact source; installation by catalog ID writes the catalog spec and
-// refuses Project, declared and loaded integrations without writing.
 import assert from "node:assert/strict"
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
-import { packFakeIntegration } from "./fixtures/fake-integration/index.mjs"
+import { fileURLToPath } from "node:url"
+import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { assertNoSentinels, FAKE_INTEGRATION_SENTINELS, packFakeIntegration, startFakeHost } from "./fixtures/fake-integration/index.mjs"
+import { assertIntegrationMarker, assertIntegrationRpcOutput } from "./fixtures/fake-integration/contract.mjs"
+import { assertNativeCallSet, auditNative, integrationRpc, scanIntegrationLogs, startCatalog } from "./fixtures/fake-integration/product.mjs"
 import { startFakeNpmRegistry } from "./fixtures/fake-npm-registry.mjs"
-import { withProductRuntime } from "./native-product-fixture.mjs"
-import { catalogEntry, catalogOf } from "../packages/server/src/opencode/integrations/catalog-fixture.ts"
-import { IntegrationInstaller } from "../packages/server/src/opencode/integrations/install.ts"
-import { IntegrationsReader } from "../packages/server/src/opencode/integrations/integrations.ts"
-import { PluginControls } from "../packages/server/src/opencode/plugin-controls.ts"
-import { PluginSources } from "../packages/server/src/opencode/plugin-sources.ts"
+import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
+import { jsonRequest, jsonResponse, pluginSourcePost, workspaceApi } from "./fixtures/native-product-http.mjs"
+import { spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
+import { fixtureFetch, resolveLocalExecutable } from "./native-fixture-http.mjs"
+import { fixturePath } from "./native-fixture-location.mjs"
 
-const registry = await startFakeNpmRegistry()
-const catalog = catalogOf(catalogEntry("fixture"), catalogEntry("drift"), catalogEntry("off"), catalogEntry("absent"), catalogEntry("broken"),
-  catalogEntry("later"))
-const catalogSource = { read: async () => ({ state: "fresh", fetchedAt: new Date(0).toISOString(), catalog }) }
-let configDirectory
+const script = fileURLToPath(new URL("./fixtures/fake-integration/python-host.py", import.meta.url))
+const pythonPath = process.env.CODENOMAD_FIXTURE_PYTHON ?? (process.platform === "win32" ? "" : "/usr/bin/python3")
+assert(path.isAbsolute(pythonPath), "Set CODENOMAD_FIXTURE_PYTHON to the absolute path of a Python 3 executable")
+const python = resolveLocalExecutable(pythonPath, "fixture Python 3 executable")
+const ids = ["fixture", "drift", "off", "absent", "broken", "later"]
+const audit = auditNative()
+let registry, host, catalog, globalFile
+
+async function runPython(fixture, action, service) {
+  const { root, env, signal } = fixture
+  signal.throwIfAborted()
+  const child = spawnFixtureChild(python, ["-I", "-B", script], { cwd: root, env, fixtureRoot: root, windowsHide: true })
+  const closed = new Promise((resolve, reject) => {
+    child.once("close", resolve)
+    child.once("error", reject)
+  })
+  let stdout = "", stderr = ""
+  child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk })
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk })
+  child.stdin.on("error", () => {})
+  const daemonPort = Number(new URL(service.url).port)
+  child.stdin.end(JSON.stringify({
+    action, rpc_id: "neuralnomads.fixture", offer: host.advertiseInput(), config_dir: env.OPENCODE_CONFIG_DIR, daemon_port: daemonPort,
+  }))
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+  const stop = () => stopFixtureChild(child, closed)
+  const onAbort = () => { void stop().catch(() => {}) }
+  deadline.addEventListener("abort", onAbort, { once: true })
+  try {
+    const code = await closed
+    deadline.throwIfAborted()
+    for (const secret of [FAKE_INTEGRATION_SENTINELS.token, service.password])
+      assert(!(stdout + stderr).includes(secret), "Python prints no fixture token or password")
+    assert.equal(code, 0, stderr)
+    const report = JSON.parse(stdout)
+    assert.deepEqual(report.services, [service.url], "discovery finds only the private daemon")
+    for (const access of report.accesses) {
+      if (access.kind === "connect") assert.equal(access.address, `127.0.0.1:${daemonPort}`)
+      else if (access.kind === "resolve") assert.equal(access.address, "127.0.0.1")
+      else fixturePath(root, access.path)
+    }
+    assert(report.accesses.some(access => access.kind === "list" && path.resolve(access.path) === path.join(env.XDG_STATE_HOME, "opencode")))
+    assert.equal(report.candidates[0], path.join(env.XDG_CONFIG_HOME, "opencode"))
+    return report.results
+  } finally {
+    deadline.removeEventListener("abort", onAbort)
+    await stop()
+  }
+}
+
 try {
-  await withProductRuntime(process.argv[2], async ({ root, configDirectory: directory }) => {
-    configDirectory = directory
-    const packs = [await packFakeIntegration(root), await packFakeIntegration(root, { id: "drift", markerMismatch: true }), await packFakeIntegration(root, { id: "off" })]
-    for (const pack of packs) registry.publish(pack.name, pack.version, pack.tarball)
-    await writeFile(path.join(directory, "opencode.jsonc"), JSON.stringify({
-      plugins: [...packs.map(pack => `${pack.name}@${pack.version}`), "-neuralnomads.off", "@neuralnomads/opencode-broken@0.1.0"] }))
-    return {}
-  }, async ({ client, root, connection }) => {
-    const location = { directory: root }
-    await client.location.get({ location })
-    const calls = []
-    const recorded = { ...connection, client: { ...connection.client, rpc: { call: (request, options) => {
-      calls.push(request.rpcID)
-      return connection.client.rpc.call(request, options)
-    } } } }
-    const workspaceManager = {
-      get: () => ({}), getSharedServiceConnection: async () => recorded,
-      getServiceDirectoryForPath: async (_id, value) => value === root ? root : undefined,
-      ownsLocation: async (_id, candidate) => candidate.directory === root,
-      getWorktreeIdentityForPath: async () => "fixture-root", getServicePathStyle: () => process.platform === "win32" ? "win32" : "posix",
-      getServiceWslDistro: () => undefined, getHostPathForServicePath: async (_id, value) => value,
+  registry = await startFakeNpmRegistry()
+  host = await startFakeHost({ leaky: true })
+  catalog = await startCatalog(ids)
+  await withCodenomadRs({ cli: process.argv[2], plugins: false, registry: registry.url, catalog: catalog.url, onNativeRequest: audit.observe,
+    afterShutdown: logs => scanIntegrationLogs(logs, host),
+    async prepare({ root, configDirectory }) {
+      const packs = [await packFakeIntegration(root), await packFakeIntegration(root, { id: "drift", markerMismatch: true }),
+        await packFakeIntegration(root, { id: "off" })]
+      for (const pack of packs) {
+        const manifest = JSON.parse(await readFile(path.join(pack.directory, "package.json"), "utf8"))
+        assertIntegrationMarker(manifest.opencodeIntegration, pack.name)
+        registry.publish(pack.name, pack.version, pack.tarball)
+      }
+      globalFile = path.join(configDirectory, "opencode.jsonc")
+      await writeFile(globalFile, JSON.stringify({
+        plugins: [...packs.map(pack => `${pack.name}@${pack.version}`), "-neuralnomads.off", "@neuralnomads/opencode-broken@0.1.0"],
+      }))
+    },
+  }, async fixture => {
+    const workspace = await fixture.openWorkspace()
+    const { read, send, location } = workspaceApi(fixture, workspace)
+    const check = (value, label) => assertNoSentinels(value, { port: host.port }, label)
+    const nativeRpc = integrationRpc(fixture, location, check)
+    const rpc = async (id, method, input) => {
+      const output = await nativeRpc(id, method, input)
+      assertIntegrationRpcOutput(method, output)
+      return output
     }
-    const controls = new PluginControls({ workspaceManager, worktreeDeletionFence: { enter: () => () => {} }, logger: { info() {} } })
-    const reader = new IntegrationsReader({ controls, workspaceManager, catalog: catalogSource })
-    const states = response => Object.fromEntries(response.integrations.map(item => [item.id, item.state]))
-    let response
-    for (const deadline = Date.now() + 90_000; ; await delay(250)) {
-      response = await reader.read("fixture", location)
-      if (states(response).fixture === "ok" && states(response).drift !== "inactive" && states(response).broken === "failed") break
-      if (Date.now() > deadline) assert.fail(`Integrations did not load: ${JSON.stringify(states(response))}`)
-    }
-    assert.deepEqual(states(response), { fixture: "ok", drift: "non-conforming", off: "inactive", absent: "absent", broken: "failed", later: "absent" })
-    const off = response.integrations.find(item => item.id === "off")
-    assert.equal(off.configured, true, "The disabled integration is recognised by its exact rule")
-    assert.deepEqual(off.scopes, ["global"])
-    const facts = Object.fromEntries(response.integrations.map(item => [item.id, item.plugin]))
-    assert.deepEqual(facts, {
+    await activePlugins(fixture, location, ["neuralnomads.fixture", "neuralnomads.drift"])
+    const status = await rpc("fixture", "status")
+    assert.deepEqual(status.integration, { id: "fixture", version: "0.1.0", family: "native", spec: 0 })
+    assert.deepEqual(status.host, { state: "absent", expectedRange: "^0.1.0", action: "install" })
+    assert.equal(status.connection.state, "none")
+    assert.equal((await rpc("drift", "status")).integration.id, "drift-other")
+    assert(registry.requested.includes("/@neuralnomads/opencode-fixture"), "the fixture package loads from the loopback registry")
+    const unknown = await fixtureFetch(`${registry.url}/@neuralnomads/opencode-unknown`, { signal: fixture.signal })
+    assert.equal(unknown.status, 404)
+    await unknown.arrayBuffer()
+
+    await until(async () => (await read("plugin-controls")).runtime.find(item =>
+      item.source.target === "@neuralnomads/opencode-broken@0.1.0" && item.state.status === "failed"),
+    "native ID-less registry failure", 60_000, fixture.signal).then(failed => assert.equal(failed.id, undefined))
+    audit.calls.length = 0
+    const response = await read("integrations")
+    const byId = Object.fromEntries(response.integrations.map(item => [item.id, item]))
+    assert.deepEqual(Object.fromEntries(response.integrations.map(item => [item.id, item.state])),
+      { fixture: "ok", drift: "non-conforming", off: "inactive", absent: "absent", broken: "failed", later: "absent" })
+    assert.equal(byId.off.configured, true)
+    assert.deepEqual(byId.off.scopes, ["global"])
+    assert.deepEqual(Object.fromEntries(response.integrations.map(item => [item.id, item.plugin])), {
       fixture: { declared: true, runtime: "loaded", runtimeId: "neuralnomads.fixture" },
       drift: { declared: true, runtime: "loaded", runtimeId: "neuralnomads.drift" },
-      off: { declared: true }, absent: { declared: false }, broken: { declared: true, runtime: "failed" }, later: { declared: false } })
-    assert.equal(response.integrations.some(item => item.ambiguous), false)
-    assert.equal(response.integrations.find(item => item.id === "drift").ambiguous, undefined, "a marker mismatch is not ambiguity")
-    const failed = (await controls.read("fixture", location)).runtime.find(item => item.source.type === "package"
-      && item.source.target === "@neuralnomads/opencode-broken@0.1.0")
-    assert.equal(failed?.id, undefined, "A real native failure precedes the exported plugin ID")
-    assert.equal(JSON.stringify(response).includes("127.0.0.1"), false, "Registry addresses and native errors stay out of the projection")
-    assert.deepEqual(response.integrations.find(item => item.id === "fixture").status.host, { state: "absent", expectedRange: "^0.1.0", action: "install" })
-    assert.deepEqual([...new Set(calls)].sort(), ["neuralnomads.drift", "neuralnomads.fixture"], "Only loaded integrations are called, under catalog RPC IDs")
+      off: { declared: true }, absent: { declared: false }, broken: { declared: true, runtime: "failed" }, later: { declared: false },
+    })
+    assert(!response.integrations.some(item => item.ambiguous))
+    assert.equal(byId.drift.ambiguous, undefined)
+    assert.doesNotMatch(JSON.stringify(response), /127\.0\.0\.1/)
+    assert.deepEqual(byId.fixture.status.host, status.host)
+    assertNativeCallSet(audit, ["/api/rpc/neuralnomads.drift/status", "/api/rpc/neuralnomads.fixture/status"])
 
-    const before = await readFile(path.join(configDirectory, "opencode.jsonc"), "utf8")
-    const sources = new PluginSources({ documents: controls, logger: { info() {} }, catalog: catalogSource })
-    await assert.rejects(sources.add("fixture", { location, scope: "project", spec: "@neuralnomads/opencode-absent@0.1.0" }), error => error.code === "global-only")
-    await assert.rejects(sources.add("fixture", { location, scope: "global", spec: "@neuralnomads/opencode-fixture@latest" }), error => error.code === "duplicate")
-    assert.equal(await readFile(path.join(configDirectory, "opencode.jsonc"), "utf8"), before, "Refused adds write nothing")
+    const before = await readFile(globalFile, "utf8")
+    assert.equal((await send("plugin-sources", "POST", { scope: "project", spec: "@neuralnomads/opencode-absent@0.1.0" }, 422)).code, "global-only")
+    assert.equal((await send("plugin-sources", "POST", { scope: "global", spec: "@neuralnomads/opencode-fixture@latest" }, 409)).code, "duplicate")
+    const install = (id, scope, status) => fixture.fetch(
+      `/api/workspaces/${workspace.id}/integrations/${id}/install?${new URLSearchParams(location)}`, pluginSourcePost({ scope }),
+    ).then(response => jsonResponse(response, status))
+    assert.equal((await install("later", "project", 422)).code, "global-only")
+    for (const id of ["fixture", "off", "broken"]) assert.equal((await install(id, "global", 409)).code, "duplicate")
+    assert.equal(await readFile(globalFile, "utf8"), before)
+    const spec = "@neuralnomads/opencode-later@^0.1"
+    assert.deepEqual(await install("later", "global", 200), { scope: "global", spec, reloadPending: true })
+    assert.equal(JSON.parse(await readFile(globalFile, "utf8")).plugins.at(-1), spec)
+    assert.equal((await install("later", "global", 409)).code, "duplicate")
+    console.log("PASS mixed integration inventory, private status calls, and catalog-based install admission")
 
-    const installer = new IntegrationInstaller({ controls, workspaceManager, catalog: catalogSource, sources })
-    for (const [id, scope, code] of [["later", "project", "global-only"], ["fixture", "global", "duplicate"], ["off", "global", "duplicate"], ["broken", "global", "duplicate"]]) {
-      await assert.rejects(installer.install("fixture", id, location, scope), error => error.code === code, `${id} ${scope}`)
+    const service = await fixture.registerService()
+    await activePlugins(fixture, { directory: fixture.env.OPENCODE_CONFIG_DIR }, ["neuralnomads.fixture"])
+    const { id: sessionID } = await fixture.client.session.create({ location }, { signal: fixture.signal })
+    const attachment = async (action, input) => {
+      const response = await fixture.fetch(`/api/workspaces/${workspace.id}/integrations/fixture/${action}?${new URLSearchParams(location)}`,
+        input && jsonRequest("POST", input))
+      check([...response.headers], `integration ${action} headers`)
+      const result = await jsonResponse(response)
+      check(result, `integration ${action} response`)
+      return result
     }
-    assert.equal(await readFile(path.join(configDirectory, "opencode.jsonc"), "utf8"), before, "Refused installs write nothing")
-    assert.deepEqual(await installer.install("fixture", "later", location, "global"), { scope: "global", spec: "@neuralnomads/opencode-later@^0.1", reloadPending: true })
-    assert.deepEqual(JSON.parse(await readFile(path.join(configDirectory, "opencode.jsonc"), "utf8")).plugins.at(-1), "@neuralnomads/opencode-later@^0.1")
-    await assert.rejects(installer.install("fixture", "later", location, "global"), error => error.code === "duplicate", "A written install is a declaration")
-  }, { registry: registry.url })
-  console.log("PASS integration recognition: loaded, marker mismatch, normalized disabled rule, absent, failed package without ID, plugin facts; Global-only and duplicate adds and installs refused, install by catalog ID written")
+    assert.deepEqual(await runPython(fixture, "advertise", service), [{ service: "service.json", outcome: "accepted" }])
+    const { offers } = await attachment("hosts")
+    assert.equal(offers.length, 1)
+    assert.deepEqual(Object.keys(offers[0]).sort(), ["label", "offerID", "protocol"])
+    assert.deepEqual(await attachment("attach", { offerID: offers[0].offerID, sessionID }), { outcome: "attached" })
+    const attached = await rpc("fixture", "status")
+    assert.equal(attached.host.state, "ok")
+    assert.deepEqual(attached.connection, { state: "attached", offers: 1, attachedSessions: 1 })
+    assert.deepEqual(await attachment("detach", { sessionID }), { outcome: "detached" })
+
+    // Give the raw RPC checks their own live lease; Rust can drop fields before the HTTP response.
+    const { outcome } = await rpc("fixture", "advertise", host.advertiseInput())
+    assert(outcome === "accepted" || outcome === "renewed", "the raw RPC checks have a live offer")
+    const { offers: rawOffers } = await rpc("fixture", "hosts")
+    assert.equal(rawOffers.length, 1)
+    assert.deepEqual(Object.keys(rawOffers[0]).sort(), ["label", "offerID", "protocol"])
+    assert.deepEqual(await rpc("fixture", "attachHost", { offerID: rawOffers[0].offerID, sessionID }), { outcome: "attached" })
+    assert.deepEqual(await rpc("fixture", "detachHost", { sessionID }), { outcome: "detached" })
+
+    assert.deepEqual(await runPython(fixture, "withdraw", service), [{ service: "service.json", outcome: "withdrawn" }])
+    assert.deepEqual(await attachment("hosts"), { offers: [] })
+    assert.deepEqual(await rpc("fixture", "hosts"), { offers: [] })
+    console.log("PASS Python discovery isolation, native integration host lifecycle, and RPC secret scans")
+  })
 } finally {
-  await registry.close()
+  await Promise.all([catalog?.close(), host?.close(), registry?.close()])
 }

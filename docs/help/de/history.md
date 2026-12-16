@@ -7,7 +7,7 @@ Gespeicherter Verlauf, aktuell angezeigter Gesprächsverlauf und komprimierter M
 1. Öffnen Sie **Chat-Verlauf durchsuchen** im Unterhaltungskopf oder verwenden Sie das zugewiesene Tastenkürzel (standardmäßig **Ctrl/Cmd+F**).
 2. Wählen Sie **Gesamte Sitzung** oder **Gesamter Arbeitsbereich** und geben Sie einen Suchbegriff ein.
 3. Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, wenn Sie neben lesbarem Text auch technische Inhalte benötigen.
-4. Wählen Sie einen Auszug. Unter **Gesamte Sitzung** blättern Sie mit **Weitere Ergebnisse** durch chronologische Seiten.
+4. Wählen Sie einen Auszug. Unter **Gesamte Sitzung** erscheinen die neuesten Treffer zuerst. Mit **Weitere Ergebnisse** sehen Sie ältere Treffer.
 
 **Gesamte Sitzung** sucht eine wörtliche Phrase ohne Beachtung der Groß-/Kleinschreibung im gespeicherten Verlauf. **Gesamter Arbeitsbereich** durchsucht den autorisierten Verzeichnisbaum und die Worktrees des geöffneten Projekts mit bis zu sechs Suchbegriffen und zeigt höchstens 40 beste Treffer in einer Liste. Der beste Treffer jeder Unterhaltung kommt zuerst; Titel und aktuelle Worktree-Namen bleiben in Rangfolge. Begriffe werden in Auszügen und nach **In Sitzung öffnen** im Zieltranskript hervorgehoben. Durchsucht werden lesbarer Text und optional Werkzeuge und Denkblöcke.
 
@@ -29,14 +29,18 @@ Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein dort ausgeblendeter Werkz
 
 Bei zu schmaler Unterhaltung (unter 420 CSS-Pixeln) ist die Timeline ausgeblendet; verwenden Sie dort Suche und Verlaufssteuerung. Die gespeicherte Sichtbarkeitseinstellung wird durch diese responsive Änderung nicht gelöscht.
 
+Eine eingeklappte Werkzeuggruppe hat in der Zeitleiste eine Markierung mit dem Symbol des ersten Werkzeugs. Klappen Sie die Gruppe auf, um die einzelnen Werkzeugsymbole zu sehen.
+
 ## Richtigen Verlaufsvorgang wählen {#operation-reference}
+
+Die Suche klappt das gewählte Ergebnis auf. Ist es ausgeblendet, blende seinen Typ oder die Tool-Eingaben unter **Nachrichteninhalt** ein und wähle es erneut. Bei einem ausgeblendeten Ergebnis in einer anderen Sitzung bleibt die aktuelle Unterhaltung geöffnet.
 
 | Vorgang | Wo | Umfang und Folgen |
 | --- | --- | --- |
 | Anzeigefilter | **Nachrichteninhalt** oder **Einstellungen → Chat** | Gemeinsame Anzeigeeinstellungen; Inhalte ausblenden/einklappen, ohne sie zu löschen |
 | Komprimierung | Palette **Sitzung komprimieren** | Native Zusammenfassung/Kontextkomprimierung der ausgewählten Sitzung, keine Löschung technischer Ausgabe |
 | Einzelantwort bereinigen | Nachricht **Weitere Aktionen → Tools und Denkprozesse aus dieser Antwort entfernen** | Entfernt geeignete abgeschlossene technische Teile dauerhaft; behält endgültigen Text |
-| Technische Sitzungsbereinigung | Palette **Sitzungs-Tools und Denkprozesse entfernen** | Plant über den gesamten gespeicherten Sitzungsverlauf einschließlich Nachrichten vor der Komprimierung; behält endgültigen Text und Nachrichten-/Sitzungsmetadaten |
+| Technische Sitzungsbereinigung | Palette **Sitzungs-Tools und Denkprozesse entfernen** | Denkprozesse, Tools oder ältere Nachrichten entfernen |
 | Sitzung löschen | Sitzungszeile **Sitzung löschen** oder Löschung ausgewählter Sitzungen | Löscht die native Unterhaltung und ihre nachgeordneten Untersitzungen/Verläufe nach Bestätigung rekursiv; nicht rückgängig zu machen |
 | Sitzungen bereinigen | Befehlspalette | Weiter gefasste Sitzungslöschung, keine Anzeige- oder Kontextgrößeneinstellung |
 
@@ -50,17 +54,19 @@ Unter **Werkzeuggruppen** schalten Sie das Auge aus, um jeden Aufruf einzeln anz
 2. Führen Sie **Sitzung komprimieren** in der Befehlspalette aus.
 3. Warten Sie auf das native Komprimierungsergebnis oder prüfen Sie **Komprimierung fehlgeschlagen**, bevor Sie über eine Wiederholung entscheiden.
 
-Komprimierung ändert den Kontext, mit dem OpenCode die Sitzung fortsetzt. Sie garantiert keine Löschung früherer gespeicherter Nachrichten: Vollverlaufssuche und technische Bereinigung erreichen weiterhin Inhalte vor der Komprimierung. Verwenden Sie Komprimierung nicht als Ersatz zum Löschen sensibler gespeicherter Verläufe.
+Die Komprimierung ändert den Kontext, mit dem OpenCode die Sitzung fortsetzt. Früher gespeicherte Nachrichten bleiben über die Suche im gesamten Verlauf und die technische Bereinigung zugänglich.
 
 ## Werkzeuge und Denkprozesse entfernen {#technical-cleanup}
 
+Die Bereinigung behält aktive Anweisungsänderungen und ältere Nachrichten, die OpenCode für den Kontext einer gespeicherten Zusammenfassung benötigt. Der verbleibende Verlauf kann daher 64 MB überschreiten.
+
 1. Wählen Sie die Einzelantwort-Aktion oder führen Sie **Sitzungs-Tools und Denkprozesse entfernen** für die ausgewählte Sitzung aus.
-2. Prüfen Sie die geplanten Werkzeug-/Denkprozesszahlen und Warnungen zu übersprungenen Inhalten.
-3. Bestätigen Sie **Entfernen**. Verfolgen Sie bei ganzen Sitzungen den Fortschritt über dem Verlauf und verwenden Sie bei Bedarf die Abbruchsteuerung.
+2. Bei der Sitzungsbereinigung sind **Denkprozesse** und **Tools** vorausgewählt. Sie können eine oder beide Optionen abwählen.
+3. **Alle Nachrichten vor den neuesten 64 MB** ist standardmäßig aus. Falls aktiviert, werden zuerst ältere Nachrichten einschließlich Fragen und Antworten gelöscht. Die neuesten 64 MB umfassen gespeicherte Nachrichten und deren Teile vor der Bereinigung. Der Austausch an der Grenze bleibt vollständig erhalten. Prüfen Sie die Anzahl und bestätigen Sie mit **Entfernen**.
 
-Nur geeignete abgeschlossene Werkzeuge und Denkprozesse werden entfernt. Aktive/unvollständige Inhalte werden nicht bereinigt, ebenso wenig eine Nachricht, die in der von OpenCode gelesenen Form (einschließlich angehängter Dateien) größer als 16 MB ist und als übersprungener Inhalt zählt; geänderte Inhalte werden abgelehnt, statt den bestätigten Umfang stillschweigend auszuweiten. Endgültiger Text und Nachrichten-/Sitzungsmetadaten bleiben erhalten, entfernte technische Ausgaben lassen sich aber nicht wiederherstellen. Sichern Sie benötigte Inhalte vor der Bestätigung.
+Im übrigen Verlauf, auch vor der Komprimierung, werden nur die ausgewählten abgeschlossenen Teile entfernt. Der finale Text bleibt erhalten. Unvollständige, geänderte oder von OpenCode mit über 16 MB gelesene Nachrichten (einschließlich Anhängen) werden übersprungen oder abgelehnt.
 
-Sitzungsbereinigung ist nicht über die gesamte Sitzung atomar. Frühere erfolgreiche Entfernungen bleiben bestehen, wenn eine spätere Nachricht einen Konflikt oder Fehler verursacht. **Abbrechen stoppt künftige Stapel; ein bereits versandter Stapel wird nicht zurückgerollt** und kann weiterhin festgeschrieben werden.
+Das Löschen ist endgültig. Schlägt ein späterer Stapel fehl, bleiben frühere Löschungen bestehen.
 
 ## Sitzungen löschen und bereinigen {#delete-scrub}
 

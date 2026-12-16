@@ -8,7 +8,7 @@ Use the repository for bug reports, current releases and contributions. The [tro
 2. Select **Report a bug** to open the GitHub issue form.
 3. Review the prefilled version/client information. Add a minimal reproduction, expected behavior and actual result, then submit through GitHub.
 
-The action prefills the CodeNomad and OpenCode versions (including the running OpenCode service when it differs from the installed one), your operating system, the client type (with the browser's user agent in a web browser) and the server's operating system. It does not prefill listener addresses, workspace paths, credentials or conversation text. Opening the form is not submitting an issue.
+The action prefills the CodeNomad and OpenCode versions (including the running OpenCode service when it differs from the installed one), client OS and runtime, window context, UI source, and server OS and architecture. In a browser it also includes the user agent. Review the draft before submitting it on GitHub.
 
 If you need more diagnostics, **Copy to clipboard** or **Download .txt** produces a separate report. That fuller report can contain local paths and network addresses: review and redact it before attaching it. A screenshot or log excerpt can still contain secrets even when the automatic diagnostic report excludes authentication secrets.
 
@@ -29,20 +29,18 @@ For issues with native OpenCode configuration rather than CodeNomad controls, co
 
 ## Build from source {#build-from-source}
 
-Use the Node.js version pinned in `.node-version`, npm, Git and a compatible OpenCode CLI. Run the commands from a development checkout:
+Use Rust `1.99.1` (`rustup`), Git, a compatible OpenCode CLI and OpenCode's embedded Bun pinned in `.opencode-bun` (for bundling and help scripts; no Node.js required). On Windows, install Visual Studio Build Tools with the MSVC C++ toolchain. On macOS, install Xcode Command Line Tools (`xcode-select --install`). On x86_64 desktop hosts and Linux, install `nasm` for AVIF assembly; Linux also requires Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 and `pkg-config` development headers. Run the commands from a development checkout:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --workspaces --include=optional
-npm run dev
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
+cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-`npm run dev` starts the Electron development host. To use Tauri, first install its [platform build prerequisites](https://v2.tauri.app/start/prerequisites/), including the Rust toolchain, then run:
-
-```sh
-npm run dev:tauri
-```
+For packaging, follow the complete commands in BUILD.md for the [WebAssembly bundle](../../../BUILD.md#web--webassembly-bundle) or the [Android APK](../../../BUILD.md#android-apk-arm64). Use an absolute `CARGO_TARGET_DIR`; the web bundler takes `--wasm`, and the Android bundler takes `--lib` and `--abi`.
 
 Native packaging needs the appropriate target tools; prefer builds on the target OS.
 
@@ -50,27 +48,29 @@ Native packaging needs the appropriate target tools; prefer builds on the target
 
 | Command, from the repository root | Purpose |
 | --- | --- |
-| `npm run build` | Build the Electron application resources. |
-| `npm run build:tauri` | Build the Tauri application with its native prerequisites. |
-| `npm run build:ui` | Build the browser UI. |
-| `npm run build --workspace @neuralnomads/codenomad` | Build the standalone server and bundled assets. |
-| `npm run build:linux --workspace @neuralnomads/codenomad-electron-app` | Package the Electron Debian release. |
-| `npm exec --workspace @codenomad/tauri-app -- tauri build --bundles appimage` | Package a Linux Tauri AppImage. |
-| `npm run typecheck` | Check the root's configured TypeScript workspaces. |
-| `npm run test:help` | Validate all public-help locales and links. |
-| `npm run build:help` | Build the standalone public help into `dist/help`. |
+| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Build the desktop client (`codenomad-rune`). |
+| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Build the standalone Rust server (`codenomad-rs`). |
+| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Build the WebAssembly client for browser and mobile access. |
+| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Build the Android arm64 library (packaged with `scripts/rune/bundle-android.mjs`). |
+| `cargo test --locked --workspace` | Run the Rust client and shared crate tests. |
+| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Run the Rust server tests. |
+| `cargo fmt --all -- --check` | Check Rust workspace formatting (`--manifest-path packages/server-rs/Cargo.toml` for the server). |
+| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Run Clippy correctness and suspicious-code lints. |
+| `cargo run --locked -p rune-style-policy` | Verify theme token and style-policy compliance. |
+| `bun run test:help` | Validate all public-help locales and links. |
+| `bun run build:help` | Build the standalone public help into `dist/help`. |
 
-The help build does not need a running CodeNomad or OpenCode service. See [BUILD.md](../../../BUILD.md) for packaging details and [CONTRIBUTING.md](../../../CONTRIBUTING.md) for scoped validation and PR conventions; use the scripts actually present in the target package.
+The help build does not need a running CodeNomad or OpenCode service. See [BUILD.md](../../../BUILD.md) for packaging details and [CONTRIBUTING.md](../../../CONTRIBUTING.md) for scoped validation and PR conventions.
 
 ## Package map and contribution {#contribute}
 
-| Package | Responsibility |
+| Package / crate | Responsibility |
 | --- | --- |
-| `packages/server` | Workspace/API/Git controls, OpenCode connection, auth, events and speech. |
-| `packages/ui` | SolidJS workspace, controls, localization and browser help entry point. |
-| `packages/electron-app` | Electron windows, native integration and packaging. |
-| `packages/tauri-app` | Tauri windows, platform integration and packaging. |
-| `packages/remote-tunnel` | Backend-side OpenTunnel transport runtime. |
+| `packages/rune-app` (`codenomad-rune-app`) | Desktop, WebAssembly, Android and iOS clients, controls and platform adapters. |
+| `packages/server-rs` (`codenomad-rs`) | Rust server: workspace/API/Git controls, OpenCode connection, auth, Remote Control, events and speech. |
+| `crates/rune-theme-codenomad` | Theme tokens, shared UI components, Markdown/math rendering and ten-locale catalogues. |
+| `crates/codenomad-*` | Client protocol (`codenomad-client`), PsychoScript panel-script runtime (`codenomad-panel-script`), desktop webviews, host process, updater, installers and notifications. |
+| `crates/rune-style-policy` | Build-time theme and style-policy checker. |
 
 1. Discuss the scope in the relevant issue before implementing overlapping work.
 2. Branch from `dev` and keep the change focused.

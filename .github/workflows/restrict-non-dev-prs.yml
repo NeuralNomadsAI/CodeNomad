@@ -27,8 +27,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          normalized=",${ALLOWED_ACTORS},"
-          if [[ "$normalized" == *",${PR_AUTHOR},"* ]]; then
+          if [[ -n "$PR_AUTHOR" && ",$ALLOWED_ACTORS," =~ ,[[:space:]]*"$PR_AUTHOR"[[:space:]]*, ]]; then
             echo "authorized=true" >> "$GITHUB_OUTPUT"
           else
             echo "authorized=false" >> "$GITHUB_OUTPUT"

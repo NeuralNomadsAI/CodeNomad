@@ -7,13 +7,13 @@ L’historique enregistré, ce que la transcription affiche actuellement et le c
 1. Ouvrez **Rechercher dans l'historique du chat** dans l’en-tête de conversation, ou utilisez son raccourci configuré (**Ctrl/Cmd+F** par défaut).
 2. Sélectionnez **Session entière** ou **Workspace entier** et saisissez un terme.
 3. Activez **Inclure les outils et réflexions** si vous avez besoin du contenu technique en plus du texte lisible.
-4. Sélectionnez un extrait. Dans **Session entière**, utilisez **Résultats suivants** pour parcourir les pages chronologiques.
+4. Sélectionnez un extrait. Dans **Session entière**, les résultats les plus récents s’affichent en premier. Utilisez **Résultats suivants** pour voir les résultats plus anciens.
 
 **Session entière** recherche une expression littérale sans tenir compte de la casse dans l’historique enregistré. **Workspace entier** classe les résultats de l’arborescence et des worktrees autorisés du projet ouvert à partir de six termes au maximum et affiche les 40 meilleurs dans une liste. Le meilleur résultat de chaque conversation apparaît d’abord, avec son titre et son worktree actuel dans l’ordre du classement. Les termes sont surlignés dans les extraits et dans la conversation après **Ouvrir dans la session**. Le contenu recherché comprend le texte lisible et, en option, les outils et réflexions.
 
 Les pages de conversation affichent **Cette page : … résultats · … messages parcourus** à mesure que les lots arrivent. Le projet affiche **Meilleurs résultats : …** et des avis compacts pour les analyses partielles ou les dossiers exclus. Si le classement est indisponible dans cet environnement, utilisez **Session entière**. Les messages ignorés sont signalés ; relancez la recherche pour inclure les nouveaux messages.
 
-L’analyse commence par les 16 384 messages enregistrés les plus récents au maximum par emplacement. **Chercher plus loin dans le passé** remplace la liste par les meilleurs résultats de la fenêtre précédente. La note indique la plage examinée, du plus récent au plus ancien dans chaque emplacement du projet. Le classement porte uniquement sur cette fenêtre. Modifier la requête, la portée ou l’option de contenu technique, fermer la recherche ou quitter la session réinitialise la fenêtre. Une nouvelle recherche inclut les nouveaux messages.
+L’analyse commence par les 16 384 messages enregistrés les plus récents au maximum par emplacement. **Chercher plus loin dans le passé** remplace la liste par les meilleurs résultats de la fenêtre précédente. La note indique la plage examinée, du plus récent au plus ancien dans chaque emplacement du projet. Le classement porte uniquement sur cette fenêtre. Modifier la requête, la portée ou **Inclure les outils et réflexions**, fermer la recherche ou quitter la session réinitialise la fenêtre. Une nouvelle recherche inclut les nouveaux messages.
 
 Si une fenêtre de recherche expire ou si son historique change, **Relancer la recherche** repart des messages les plus récents avec la même requête et les mêmes options.
 
@@ -29,14 +29,18 @@ Les marqueurs d’outils suivent **Contenu des messages** : un type d’outil ma
 
 La chronologie est masquée si la conversation est trop étroite (moins de 420 pixels CSS) ; utilisez alors la recherche et les commandes de transcription. Sa préférence de visibilité enregistrée n’est pas effacée par cette adaptation.
 
+Un groupe d’outils replié a un seul repère dans la chronologie, avec l’icône du premier outil. Dépliez le groupe pour voir l’icône de chaque outil.
+
 ## Choisir la bonne opération sur l’historique {#operation-reference}
+
+La recherche déplie le résultat sélectionné. S’il est masqué, affichez son type ou les entrées des outils dans **Contenu des messages**, puis sélectionnez-le de nouveau. Un résultat masqué dans une autre session vous laisse dans la conversation actuelle.
 
 | Opération | Où | Portée et conséquence |
 | --- | --- | --- |
 | Filtrage d’affichage | **Contenu des messages**, ou **Paramètres → Chat** | Préférences d’affichage de transcription partagées ; masque/replie le contenu sans le supprimer |
 | Compactage | Palette **Compacter la session** | Résumé/compactage natif du contexte de la session sélectionnée, pas une suppression des sorties techniques |
 | Nettoyage d’une réponse | Message **Plus d'actions → Supprimer les outils et raisonnements de cette réponse** | Retire définitivement les parties techniques terminées admissibles ; conserve le texte final |
-| Nettoyage technique de session | Palette **Supprimer les outils et raisonnements de la session** | Planifie sur tout l’historique enregistré, y compris avant compactage ; conserve le texte final et les métadonnées de message/session |
+| Nettoyage technique de session | Palette **Supprimer les outils et raisonnements de la session** | Supprimer les pensées, les outils ou les anciens messages |
 | Supprimer une session | Ligne de session **Supprimer la session**, ou suppression des sessions sélectionnées | Supprime récursivement la conversation native, ses sous-sessions descendantes et leur historique après confirmation ; aucune annulation |
 | Nettoyer les sessions | Palette de commandes | Suppression plus large de sessions, pas un réglage d’affichage ou de taille du contexte |
 
@@ -50,17 +54,19 @@ Dans **Groupes d’outils**, désactivez l’œil pour afficher chaque appel sé
 2. Exécutez **Compacter la session** depuis la palette de commandes.
 3. Attendez le résultat du compactage natif ou consultez **Échec du compactage** avant de décider de réessayer.
 
-Le compactage change le contexte utilisé par OpenCode pour poursuivre la session. Il ne promet pas d’effacer les anciens messages enregistrés : la recherche dans tout l’historique et le nettoyage technique peuvent encore atteindre le contenu antérieur. Ne compactez pas à la place de supprimer un historique sensible enregistré.
+Le compactage modifie le contexte qu’OpenCode utilise pour poursuivre la session. Les messages antérieurs enregistrés restent accessibles via la recherche dans tout l’historique et le nettoyage technique.
 
 ## Retirer les outils et raisonnements {#technical-cleanup}
 
+Le nettoyage conserve les mises à jour d’instructions actives et les échanges nécessaires à OpenCode pour reconstituer le contexte d’un résumé conservé. L’historique restant peut donc dépasser 64 Mo.
+
 1. Choisissez l’action d’une seule réponse, ou exécutez **Supprimer les outils et raisonnements de la session** pour la session sélectionnée.
-2. Vérifiez les nombres d’outils/raisonnements prévus et les avertissements de contenu ignoré.
-3. Confirmez **Supprimer**. Pour une session entière, suivez la progression au-dessus de la transcription et utilisez sa commande d’annulation au besoin.
+2. Pour une session, **Pensées** et **Outils** sont cochées par défaut. Vous pouvez décocher l’une ou les deux cases.
+3. La case **Tous les messages au-delà des 64 Mo les plus récents** est décochée par défaut. Si vous la cochez, les anciens échanges sont supprimés en premier, questions et réponses comprises. Les 64 Mo sont mesurés sur les messages et leurs contenus enregistrés avant nettoyage. L’échange à cheval sur la limite reste entier. Vérifiez le nombre de messages, puis confirmez avec **Supprimer**.
 
-Seuls les outils et raisonnements terminés admissibles sont retirés. Le contenu actif/incomplet n’est pas élagué, pas plus qu’un message de plus de 16 Mo tel qu’OpenCode le lit (fichiers joints compris), qui compte comme contenu ignoré ; un contenu modifié est refusé plutôt que d’élargir silencieusement votre confirmation. Le texte final et les métadonnées de message/session restent, mais les sorties techniques supprimées ne sont pas récupérables. Préservez ce dont vous avez besoin avant de confirmer.
+Dans l’historique restant, même avant compactage, seuls les éléments terminés sélectionnés sont supprimés. Le texte final reste intact. Les messages incomplets, modifiés ou de plus de 16 Mo à la lecture par OpenCode (pièces jointes comprises) sont ignorés ou refusés.
 
-Le nettoyage n’est pas atomique sur toute la session. Les suppressions antérieures réussies restent si un message ultérieur entre en conflit ou échoue. **L’annulation arrête les lots futurs ; elle n’annule pas un lot déjà envoyé**, qui peut encore être appliqué.
+La suppression est irréversible. Si un lot échoue, les suppressions précédentes restent effectives.
 
 ## Supprimer et nettoyer les sessions {#delete-scrub}
 

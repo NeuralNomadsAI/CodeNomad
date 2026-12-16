@@ -1,0 +1,598 @@
+use super::Scoped;
+use crate::{
+    missions::directory::{Panel, StagedAction, StagedPrimaryKind, ToolbarStaging},
+    strings::t,
+};
+use codenomad_client::missions::{CalendarView, RunState, Status, Summary};
+use rune::{El, Tx};
+use rune_theme_codenomad::{
+    action_menu::{self, SurfaceOptions},
+    missions::{self as mtheme, ActionTone},
+};
+use std::{any::Any, rc::Rc};
+
+const MENU_TRIGGER: &str = "mission-toolbar-more";
+const MENU_SURFACE: &str = "mission-toolbar-more-menu";
+
+fn mission_menu_item<S: 'static>(
+    key: &'static str,
+    glyph: &'static mtheme::Glyph,
+    label: &str,
+    help: Option<&str>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> action_menu::Item<S> {
+    let mut item = action_menu::Item::new(key, label, press);
+    item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
+    item.description = help.map(Into::into);
+    item.disabled = disabled;
+    item
+}
+
+fn conversation_button<S: 'static>(ui: &Panel, scoped: Scoped<S>, label: &'static str) -> El {
+    mtheme::toolbar_icon_button(
+        &mtheme::ARROW_UP_RIGHT,
+        label,
+        ActionTone::Neutral,
+        !ui.follow_conversation && ui.selected_conversation().is_none(),
+        false,
+        Some(ui.follow_conversation),
+        move |state, tx| {
+            if let Some(panel) = scoped.get(state).0 {
+                panel.toggle_conversation();
+                tx.instant();
+            }
+        },
+    )
+    .key("mission-toolbar-open-conversation")
+}
+
+fn disabled_icon_button<S: 'static>(
+    glyph: &'static mtheme::Glyph,
+    label: &'static str,
+    tone: ActionTone,
+    key: &'static str,
+) -> El {
+    mtheme::toolbar_icon_button(
+        glyph,
+        label,
+        tone,
+        true,
+        false,
+        None,
+        |_: &mut S, _: &mut Tx| {},
+    )
+    .key(key)
+}
+
+fn staged_icon_button<S: 'static>(
+    action: StagedAction,
+    key: &'static str,
+    extra_disabled: bool,
+    with_help: bool,
+) -> El {
+    let press = action.press;
+    let button = mtheme::toolbar_icon_button(
+        action.glyph,
+        action.label,
+        ActionTone::Neutral,
+        action.disabled || extra_disabled,
+        action.focusable_when_disabled,
+        None,
+        move |state: &mut S, tx| {
+            if let Some(app_state) = (state as &mut dyn Any).downcast_mut::<crate::State>() {
+                press(app_state, tx);
+            }
+        },
+    )
+    .key(key);
+    if with_help && let Some(help) = action.help {
+        button.help(help).description(help)
+    } else {
+        button
+    }
+}
+
+fn staged_menu_item<S: 'static>(
+    key: &'static str,
+    action: StagedAction,
+    owner: Scoped<S>,
+) -> action_menu::Item<S> {
+    let press = action.press;
+    mission_menu_item(
+        key,
+        action.glyph,
+        action.label,
+        action.help,
+        action.disabled,
+        move |state: &mut S, tx| {
+            if let Some(panel) = owner.get(state).0 {
+                panel.overflow_menu_open = false;
+            }
+            if let Some(app_state) = (state as &mut dyn Any).downcast_mut::<crate::State>() {
+                press(app_state, tx);
+            }
+        },
+    )
+}
+
+fn reader_toggle_button<S: 'static>(
+    active: bool,
+    scoped: Scoped<S>,
+    on_reader_open: fn(&mut S, &mut Tx),
+    toggle: impl Fn(&mut Panel) -> bool + 'static,
+) -> El {
+    mtheme::toolbar_icon_button(
+        &mtheme::EYE,
+        t("missionsPanel.overview"),
+        ActionTone::Neutral,
+        false,
+        false,
+        Some(active),
+        move |state, tx| {
+            if let Some(panel) = scoped.get(state).0 {
+                let trigger = "mission-toolbar-overview";
+                if toggle(panel) {
+                    panel
+                        .reader
+                        .set_return_focus(tx.focused().unwrap_or(trigger).to_owned());
+                    on_reader_open(state, tx);
+                    tx.focus("mission-reader-close", tx.focus_visible());
+                } else if let Some(back) = panel.reader.take_return_focus() {
+                    tx.focus(back, tx.focus_visible());
+                }
+                tx.instant();
+            }
+        },
+    )
+    .key("mission-toolbar-overview")
+}
+
+fn build_task_toolbar<S: 'static>(
+    ui: &Panel,
+    selected_task: &crate::missions::directory::SelectedTask,
+    scoped: Scoped<S>,
+    recovery: Option<StagedAction>,
+    on_reader_open: fn(&mut S, &mut Tx),
+) -> El {
+    let task_mid = selected_task.mission_id.clone();
+    let task_id = selected_task.task_id.clone();
+    let task_key = selected_task.task_key.clone();
+    let active_eye = ui.reader.is_task_open(&task_mid, &task_id);
+    let eye_btn = reader_toggle_button(active_eye, scoped.clone(), on_reader_open, move |panel| {
+        panel.toggle_task(&task_mid, &task_id, &task_key)
+    });
+    let open_btn = conversation_button(ui, scoped, t("missionsPanel.task.openConversation"));
+
+    mtheme::selection_toolbar(t("missionsPanel.picker.actions"))
+        .child(match recovery {
+            Some(action) => staged_icon_button::<S>(action, "mission-control-primary", false, true),
+            None => disabled_icon_button::<S>(
+                &mtheme::PLAY,
+                t("missionsPanel.action.start"),
+                ActionTone::Neutral,
+                "mission-control-primary",
+            ),
+        })
+        .child(disabled_icon_button::<S>(
+            &mtheme::SQUARE,
+            t("missions.control.run.stop"),
+            ActionTone::Neutral,
+            "mission-control-stop",
+        ))
+        .child(eye_btn)
+        .child(open_btn)
+        .child(disabled_icon_button::<S>(
+            &mtheme::TRASH,
+            t("missionsPanel.picker.delete"),
+            ActionTone::Danger,
+            "mission-toolbar-delete",
+        ))
+        .child(
+            mtheme::toolbar_menu_trigger(t("messageItem.actions.more"))
+                .disabled(true)
+                .build(false, Some(MENU_SURFACE))
+                .key(MENU_TRIGGER),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_primary_button<S: 'static>(
+    selected_summary: Option<&Summary>,
+    selected_cal: Option<&CalendarView>,
+    between: bool,
+    checking: bool,
+    form_open: bool,
+    cal_busy: bool,
+    recovery: Option<StagedAction>,
+    primary: Option<StagedAction>,
+    scoped: Scoped<S>,
+) -> El {
+    if let Some(cal) = selected_cal
+        && between
+        && !checking
+    {
+        let cal_id = cal.id.clone();
+        let paused = cal.paused;
+        let glyph = if paused {
+            &mtheme::PLAY
+        } else {
+            &mtheme::PAUSE
+        };
+        let label = format!(
+            "{} · {}",
+            t("missions.scheduling.title"),
+            t(if paused {
+                "missionsPanel.action.resume"
+            } else {
+                "missionsPanel.action.pause"
+            })
+        );
+        mtheme::toolbar_icon_button(
+            glyph,
+            &label,
+            ActionTone::Neutral,
+            form_open || cal_busy,
+            true,
+            None,
+            move |state, tx| {
+                if let Some(panel) = scoped.get(state).0 {
+                    panel.toggle_calendar_pause(&cal_id);
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-control-primary")
+    } else if let Some(action) = recovery {
+        staged_icon_button::<S>(action, "mission-control-primary", false, true)
+    } else if let Some(action) = primary {
+        staged_icon_button::<S>(
+            action,
+            "mission-control-primary",
+            form_open || (selected_cal.is_some() && cal_busy),
+            false,
+        )
+    } else {
+        let (glyph, label) = match selected_summary.map(|row| (row.status, row.run_state)) {
+            Some((Status::Active, Some(RunState::Paused))) => {
+                (&mtheme::PLAY, t("missionsPanel.action.resume"))
+            }
+            Some((Status::Active, Some(RunState::Running) | None)) => {
+                (&mtheme::PAUSE, t("missionsPanel.action.pause"))
+            }
+            _ => (&mtheme::PLAY, t("missionsPanel.action.start")),
+        };
+        disabled_icon_button::<S>(glyph, label, ActionTone::Neutral, "mission-control-primary")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_stop_button<S: 'static>(
+    selected_cal: Option<&CalendarView>,
+    between: bool,
+    checking: bool,
+    form_open: bool,
+    cal_busy: bool,
+    stop: Option<StagedAction>,
+    scoped: Scoped<S>,
+) -> El {
+    if let Some(cal) = selected_cal
+        && between
+    {
+        let cal_id = cal.id.clone();
+        mtheme::toolbar_icon_button(
+            &mtheme::SQUARE,
+            t("missions.scheduling.stop"),
+            ActionTone::Neutral,
+            form_open || cal_busy || checking,
+            false,
+            None,
+            move |state, tx| {
+                if let Some(panel) = scoped.get(state).0 {
+                    panel.request_calendar_delete(&cal_id);
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-control-stop")
+    } else if let Some(action) = stop {
+        staged_icon_button::<S>(
+            action,
+            "mission-control-stop",
+            form_open || (selected_cal.is_some() && cal_busy),
+            false,
+        )
+    } else {
+        disabled_icon_button::<S>(
+            &mtheme::SQUARE,
+            t("missions.control.run.stop"),
+            ActionTone::Neutral,
+            "mission-control-stop",
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_overflow_menu<S: 'static>(
+    ui: &Panel,
+    selected_id: &str,
+    selected_cal: Option<&CalendarView>,
+    detail_current: bool,
+    form_open: bool,
+    cal_busy: bool,
+    checking: bool,
+    interrupt: Option<StagedAction>,
+    replay: Option<StagedAction>,
+    scoped: Scoped<S>,
+) -> El {
+    let mut items = Vec::new();
+    if let Some(action) = interrupt {
+        items.push(staged_menu_item(
+            "mission-menu-interrupt",
+            action,
+            scoped.clone(),
+        ));
+    } else {
+        items.push(mission_menu_item(
+            "mission-menu-interrupt",
+            &mtheme::PAUSE_CIRCLE,
+            t("missionsPanel.action.interruptNow"),
+            None,
+            true,
+            |_: &mut S, _: &mut Tx| {},
+        ));
+    }
+    if let Some(action) = replay {
+        items.push(staged_menu_item(
+            "mission-menu-replay",
+            action,
+            scoped.clone(),
+        ));
+    }
+    // Older servers only expose launch criteria in the calendar view.
+    let edit_owner = scoped.clone();
+    if let Some(cal) = selected_cal
+        && ui.detail.snapshot.as_ref().is_some_and(|snap| {
+            snap.header.root.id == selected_id && snap.header.root.edit_configuration().is_none()
+        })
+    {
+        let cal_id = cal.id.clone();
+        items.push(mission_menu_item(
+            "mission-menu-edit",
+            &mtheme::PENCIL,
+            t("missionsPanel.picker.edit"),
+            None,
+            ui.one_time.busy || form_open || cal_busy || checking,
+            move |state, tx| {
+                if let Some(panel) = edit_owner.get(state).0 {
+                    panel.open_calendar_editor(&cal_id);
+                    tx.instant();
+                }
+            },
+        ));
+    } else {
+        let edit_id = selected_id.to_owned();
+        items.push(mission_menu_item(
+            "mission-menu-edit",
+            &mtheme::PENCIL,
+            t("missionsPanel.picker.edit"),
+            None,
+            ui.one_time.busy || form_open || cal_busy || checking || !detail_current,
+            move |state, tx| {
+                if let Some(panel) = edit_owner.get(state).0 {
+                    panel.open_edit_mission(&edit_id);
+                    tx.instant();
+                }
+            },
+        ));
+    }
+    let sub_id = selected_id.to_owned();
+    let sub_owner = scoped.clone();
+    items.push(mission_menu_item(
+        "mission-menu-new-sub-mission",
+        &mtheme::PLUS,
+        t("missions.action.newSubMission"),
+        None,
+        ui.one_time.busy || form_open,
+        move |state, tx| {
+            if let Some(panel) = sub_owner.get(state).0 {
+                panel.open_create_sub_mission(&sub_id);
+                tx.instant();
+            }
+        },
+    ));
+    let save_id = selected_id.to_owned();
+    let save_owner = scoped.clone();
+    items.push(mission_menu_item(
+        "mission-menu-save-brief",
+        &mtheme::BOOK_OPEN,
+        t("missions.create.brief.saveAs"),
+        None,
+        form_open || ui.recorded_brief(&save_id).is_none(),
+        move |state, tx| {
+            if let Some(panel) = save_owner.get(state).0 {
+                panel.save_selected_brief(&save_id);
+                crate::missions::briefs_view::focus_name(tx);
+                tx.instant();
+            }
+        },
+    ));
+    let dismiss_owner = scoped;
+    action_menu::surface(
+        MENU_SURFACE.into(),
+        t("messageItem.actions.more"),
+        MENU_TRIGGER,
+        SurfaceOptions {
+            bounds: Some("missions-panel"),
+            min_width: Some(action_menu::COMPACT_OVERLAY_MIN_WIDTH),
+            ..Default::default()
+        },
+        action_menu::controlled_rows(items, true),
+        move |state, tx| {
+            if let Some(panel) = dismiss_owner.get(state).0 {
+                panel.overflow_menu_open = false;
+                tx.instant();
+            }
+        },
+    )
+}
+
+pub(super) fn build_selection_toolbar<S: 'static>(
+    ui: &Panel,
+    scoped: Scoped<S>,
+    staged: ToolbarStaging,
+    on_reader_open: fn(&mut S, &mut Tx),
+) -> (El, Option<El>) {
+    let Some(selected_id) = ui.selected.clone() else {
+        return (
+            mtheme::idle_action_bar::<S>(
+                t("missionsPanel.picker.actions"),
+                t("missionsPanel.action.start"),
+                t("missions.control.run.stop"),
+                t("missionsPanel.overview"),
+                t("missionsPanel.action.openConversation"),
+                t("missionsPanel.picker.delete"),
+                t("messageItem.actions.more"),
+            ),
+            None,
+        );
+    };
+    // When a child task is selected, the single header toolbar hands off to that task
+    // (mirrors `MissionTaskActions` in `packages/ui/src/components/mission-task-actions.tsx`):
+    // Play/Stop/Delete/More stay in place disabled, Eye toggles the task reader, and Open
+    // conversation targets the task's exact owned worker session (never falling back to coordinator).
+    if let Some(selected_task) = ui
+        .selected_task
+        .as_ref()
+        .filter(|st| st.mission_id == selected_id)
+    {
+        return (
+            build_task_toolbar(ui, selected_task, scoped, staged.recovery, on_reader_open),
+            None,
+        );
+    }
+
+    let selected_summary = ui.summaries.iter().find(|row| row.id == selected_id);
+    let selected_cal = ui
+        .calendars
+        .entries
+        .iter()
+        .find(|cal| cal.current_mission_id() == Some(selected_id.as_str()));
+    let detail_root = ui
+        .detail
+        .snapshot
+        .as_ref()
+        .filter(|snapshot| snapshot.header.root.id == selected_id)
+        .map(|snapshot| &snapshot.header.root);
+    let detail_state = detail_root.map(|root| (root.status, root.run_state, root.revision));
+    let summary_state = selected_summary.map(|row| (row.status, row.run_state, row.revision));
+    let detail_current = detail_state.is_some_and(|(_, _, revision)| {
+        summary_state.is_none_or(|(_, _, summary_revision)| revision >= summary_revision)
+    });
+    let latest_state = detail_state.filter(|_| detail_current).or(summary_state);
+    let between = latest_state.is_some_and(|(status, run_state, _)| {
+        status != Status::Active || run_state == Some(RunState::Prepared)
+    });
+    let form_open = ui.inline_form_open();
+    let cal_busy = ui.calendars.busy_mutation();
+    let checking = staged
+        .primary
+        .as_ref()
+        .is_some_and(|action| action.primary_kind == Some(StagedPrimaryKind::Check));
+
+    let primary_btn = build_primary_button(
+        selected_summary,
+        selected_cal,
+        between,
+        checking,
+        form_open,
+        cal_busy,
+        staged.recovery,
+        staged.primary,
+        scoped.clone(),
+    );
+    let stop_btn = build_stop_button(
+        selected_cal,
+        between,
+        checking,
+        form_open,
+        cal_busy,
+        staged.stop,
+        scoped.clone(),
+    );
+    let active_eye = ui.reader.is_overview_open(&selected_id);
+    let overview_id = selected_id.clone();
+    let overview_btn =
+        reader_toggle_button(active_eye, scoped.clone(), on_reader_open, move |panel| {
+            panel.toggle_overview(&overview_id)
+        });
+    let open_btn = conversation_button(
+        ui,
+        scoped.clone(),
+        t("missionsPanel.action.openConversation"),
+    );
+    let delete_id = selected_id.clone();
+    let delete_scoped = scoped.clone();
+    let delete_btn = mtheme::toolbar_icon_button(
+        &mtheme::TRASH,
+        t("missionsPanel.picker.delete"),
+        ActionTone::Danger,
+        ui.one_time.busy || form_open || selected_cal.is_some() && (cal_busy || checking),
+        false,
+        None,
+        move |state, tx| {
+            if let Some(panel) = delete_scoped.get(state).0 {
+                panel.open_delete_mission(&delete_id);
+                tx.instant();
+            }
+        },
+    )
+    .key("mission-toolbar-delete");
+    let more_open = ui.overflow_menu_open;
+    let more_scoped = scoped.clone();
+    let more_btn = action_menu::trigger_view(
+        mtheme::toolbar_menu_trigger(t("messageItem.actions.more")),
+        more_open,
+        MENU_TRIGGER,
+        MENU_SURFACE,
+        Some("mission-menu-interrupt".into()),
+        Some("mission-menu-save-brief".into()),
+        move |state, toggle, tx| {
+            if let Some(panel) = more_scoped.get(state).0 {
+                panel.overflow_menu_open = if toggle {
+                    !panel.overflow_menu_open
+                } else {
+                    true
+                };
+                tx.instant();
+                panel.overflow_menu_open
+            } else {
+                false
+            }
+        },
+    );
+
+    let bar = mtheme::selection_toolbar(t("missionsPanel.picker.actions"))
+        .child(primary_btn)
+        .child(stop_btn)
+        .child(overview_btn)
+        .child(open_btn)
+        .child(delete_btn)
+        .child(more_btn);
+
+    let overlay = more_open.then(|| {
+        build_overflow_menu(
+            ui,
+            &selected_id,
+            selected_cal,
+            detail_current,
+            form_open,
+            cal_busy,
+            checking,
+            staged.interrupt,
+            staged.replay,
+            scoped,
+        )
+    });
+    (bar, overlay)
+}

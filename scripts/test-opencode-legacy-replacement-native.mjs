@@ -1,73 +1,120 @@
-// Run with: node --import tsx scripts/test-opencode-legacy-replacement-native.mjs
-// Real npm and published packages in an isolated home/prefix/cache. Never touches
-// the user's npm prefix, PATH, OpenCode installation or shared daemon.
 import assert from "node:assert/strict"
-import { execFile } from "node:child_process"
-import { existsSync } from "node:fs"
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
-import { promisify } from "node:util"
-import os from "node:os"
+import { createReadStream } from "node:fs"
+import { access, copyFile, readdir, stat, unlink } from "node:fs/promises"
 import path from "node:path"
-import { installSharedOpenCode, npmCommandDirectory, npmExecutable, resolveDefaultInstallation, sharedInstallationPlan } from "../packages/server/src/opencode-update/shared-installation.ts"
-import { legacyNativeImages, legacyNpmPackageRoot } from "../packages/server/src/opencode-update/legacy-installation.ts"
-import { executeNpm } from "../packages/server/src/opencode-update/npm-runtime.ts"
-import { fixtureRuntime } from "./opencode-fixture-runtime.mjs"
-import { RECOMMENDED_OPENCODE_VERSION } from "../packages/server/src/opencode/runtime-support.ts"
+import { createHash, randomUUID } from "node:crypto"
+import { launchFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import {
+  installCliEnvironment, installation, publishOpenCode, recommended, runInstaller, seedPublishedNpmPackage,
+  terminalVersion, version, waitForWritableImage, windows, withPublishedRegistry,
+} from "./fixtures/opencode-installation.mjs"
 
-const LEGACY_VERSION = process.env.CODENOMAD_FIXTURE_LEGACY_VERSION || "1.18.10"
-const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-legacy-replacement-"))
-const selected = await fixtureRuntime(root)
-const { node, npm } = selected
-const prefix = path.join(root, "npm prefix")
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !/^(OPENCODE_|CODENOMAD_|CLI_|XDG_|npm_|PATH$|NODE_|ELECTRON_|WEBVIEW2_)/i.test(key)))
-Object.assign(env, {
-  HOME: root, USERPROFILE: root, APPDATA: path.join(root, "AppData"), LOCALAPPDATA: path.join(root, "LocalAppData"),
-  XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "data"), XDG_STATE_HOME: path.join(root, "state"),
-  XDG_CACHE_HOME: path.join(root, "cache"), npm_config_prefix: prefix, npm_config_cache: path.join(root, "npm-cache"),
-  npm_config_userconfig: path.join(root, "npmrc"),
-  // The user's PC: the npm prefix holding OpenCode 1.x is on PATH.
-  ...selected.env, PATH: [npmCommandDirectory(prefix), selected.path].join(path.delimiter),
-})
-for (const key of ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) await mkdir(env[key], { recursive: true })
-const run = (args) => executeNpm(node, [npm, ...args], env, process.platform, prefix, async (file, args, env, options) => {
-  await promisify(execFile)(file, args, { ...options, env, timeout: 300_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })
-})
-const options = { home: root, env, node, npm, registerPath: async () => {} }
-const result = { root, legacyVersion: LEGACY_VERSION, target: RECOMMENDED_OPENCODE_VERSION }
-try {
-  // A user's 1.x installation ran its postinstall: allow exactly it (npm 12+ blocks it).
-  await run(["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", "--registry", "https://registry.npmjs.org",
-    `--allow-scripts=opencode-ai@${LEGACY_VERSION}`, `opencode-ai@${LEGACY_VERSION}`])
-  const plan = sharedInstallationPlan(options)
-  assert.equal(plan.prefix, prefix)
-  assert.equal(plan.legacy?.version, LEGACY_VERSION, "the published 1.x shim is recognized from its manifest and target")
-  result.legacyCommand = plan.legacy.command
+const legacyVersion = process.env.CODENOMAD_FIXTURE_LEGACY_VERSION ?? "1.18.10"
 
-  // Fact check: npm refuses to link @opencode/cli's `opencode` bin over the 1.x shim.
-  const collision = await run(["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", "--registry", "https://registry.npmjs.org",
-    `@opencode/cli@${RECOMMENDED_OPENCODE_VERSION}`]).then(() => undefined, error => `${error.stderr ?? error.message}`)
-  assert.ok(collision && /EEXIST/.test(collision), "plain npm installation collides with the 1.x shim")
-  result.collision = collision.split(/\r?\n/).find(line => /EEXIST/.test(line))
-  assert.equal(sharedInstallationPlan(options).legacy?.version, LEGACY_VERSION, "the failed plain install left 1.x in place")
-
-  await assert.rejects(installSharedOpenCode(RECOMMENDED_OPENCODE_VERSION, options), /explicit confirmation/)
-  assert.ok(existsSync(legacyNpmPackageRoot(prefix, process.platform)))
-
-  result.nativeImages = legacyNativeImages(legacyNpmPackageRoot(prefix, process.platform)).map(image => path.relative(prefix, image))
-  assert.ok(result.nativeImages.some(image => /\.exe$|[\\/]\.opencode$/.test(image)), "the package's native executable is preflighted")
-  const consent = { path: plan.legacy.command, version: LEGACY_VERSION }
-  await assert.rejects(installSharedOpenCode(RECOMMENDED_OPENCODE_VERSION, { ...options, replaceLegacy: { ...consent, version: "1.0.0" } }), /explicit confirmation/)
-  assert.equal(await installSharedOpenCode(RECOMMENDED_OPENCODE_VERSION, { ...options, replaceLegacy: consent }), npmExecutable(prefix))
-  assert.equal(existsSync(legacyNpmPackageRoot(prefix, process.platform)), false)
-  assert.deepEqual(sharedInstallationPlan(options), { prefix })
-  const resolved = resolveDefaultInstallation(options)
-  assert.equal(resolved.source, "path")
-  const version = (await promisify(execFile)(npmExecutable(prefix), ["--version"], { cwd: root, env, timeout: 60_000, windowsHide: true })).stdout.trim()
-  assert.equal(version.replace(/^opencode2? v?/, ""), RECOMMENDED_OPENCODE_VERSION)
-  result.resolved = resolved
-  result.success = true
-} finally {
-  await writeFile(path.join(root, "result.json"), JSON.stringify(result, null, 2))
-  console.log(JSON.stringify(result, null, 2))
+async function selectedLegacyImage(launcher, platformRoot) {
+  const paths = (await readdir(platformRoot)).filter(name => /^opencode-[a-z\d-]+$/.test(name))
+    .map(name => path.join(platformRoot, name, "bin", windows ? "opencode.exe" : "opencode"))
+  const target = await stat(launcher, { bigint: true })
+  for (const candidate of paths) {
+    const info = await stat(candidate, { bigint: true })
+    if (target.ino !== 0n && target.ino === info.ino && target.dev === info.dev) return candidate
+  }
+  // The published installer copies the image on filesystems without hard links.
+  const digest = async file => {
+    const hash = createHash("sha512")
+    for await (const chunk of createReadStream(file)) hash.update(chunk)
+    return hash.digest("hex")
+  }
+  const expected = await digest(launcher)
+  for (const candidate of paths) {
+    if (await digest(candidate) === expected) return candidate
+  }
+  assert.fail("The legacy launcher must match an image in its installed platform packages")
 }
+
+await withPublishedRegistry(async registry => {
+  await publishOpenCode(registry, legacyVersion, "opencode-ai")
+  await publishOpenCode(registry, recommended)
+  let env, legacyRoot, manifest, nativeImage
+  await withCodenomadRs({
+    cli: process.argv[2], registry: registry.url,
+    async prepare({ root }) {
+      env = await installCliEnvironment(root, registry)
+      const seeded = await seedPublishedNpmPackage(root, env, "opencode-ai", legacyVersion)
+      legacyRoot = seeded.directory
+      manifest = seeded.manifest
+      const launcher = path.join(legacyRoot, manifest.bin.opencode)
+      nativeImage = await selectedLegacyImage(launcher, path.join(legacyRoot, "node_modules"))
+      if (windows) {
+        await unlink(launcher)
+        await copyFile(nativeImage, launcher)
+      }
+      assert.equal(await version(launcher, root, env), legacyVersion)
+      return {}
+    },
+  }, async ({ root, fetch, serverOutput }) => {
+    const { prefix, commands, binary } = installation(root)
+    const legacyCommand = path.join(commands, windows ? "opencode.cmd" : "opencode")
+    const status = async () => {
+      const response = await fetch("/api/opencode/update?recheck=1")
+      assert.equal(response.status, 200, await response.clone().text())
+      return response.json()
+    }
+    const checked = await status()
+    const identity = { path: legacyCommand, version: legacyVersion }
+    assert.deepEqual(checked.legacyReplacement, identity)
+    const onPath = { ...env, PATH: `${commands}${path.delimiter}${env.PATH}` }
+    const plan = await runInstaller(root, onPath, ["status"])
+    assert.equal(plan.plan, prefix)
+    assert.deepEqual(plan.resolved, { path: legacyCommand, source: "path" })
+    assert.deepEqual(plan.legacyReplacement, identity)
+    const update = async (payload, expectStatus, expectBody) => {
+      const response = await fetch("/api/opencode/update", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000),
+      })
+      assert.deepEqual({ status: response.status, body: await response.json() },
+        { status: expectStatus, body: expectBody }, serverOutput().slice(-3000))
+    }
+    const needsConsent = { success: false, error: "legacy_replacement_required" }
+    const verifyLegacy = async () => {
+      assert.deepEqual((await status()).legacyReplacement, identity)
+      assert.equal(await version(path.join(legacyRoot, manifest.bin.opencode), root, env), legacyVersion)
+      assert.equal(await version(nativeImage, root, env), legacyVersion)
+    }
+    await update({}, 409, needsConsent)
+    await verifyLegacy()
+    await update({ replaceLegacy: { ...identity, version: "1.0.0" } }, 409, needsConsent)
+    await verifyLegacy()
+    if (windows) {
+      // Copying the top-level executable keeps this a check of the nested image preflight.
+      const old = launchFixture(nativeImage, ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+        cwd: root, fixtureRoot: root, env: {
+          ...env, OPENCODE_CONFIG_DIR: path.join(root, "legacy-config"), OPENCODE_DB: path.join(root, "legacy.db"),
+          OPENCODE_SERVER_PASSWORD: randomUUID(), OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1",
+        },
+      })
+      try {
+        await old.ready(stdout => /http:\/\/127\.0\.0\.1:\d+/m.test(stdout), 30_000)
+        await update({ replaceLegacy: identity }, 409, { success: false, error: "installation_in_use" })
+        assert.equal(old.child.exitCode, null, "preflight leaves the mapped 1.x image alive")
+        await verifyLegacy()
+      } finally { await old.stop() }
+      await waitForWritableImage(nativeImage)
+    }
+    await update({ replaceLegacy: identity }, 200, { success: true, version: recommended })
+    await assert.rejects(access(legacyRoot), { code: "ENOENT" })
+    assert.equal((await status()).legacyReplacement, undefined)
+    assert.equal(await version(binary, root, env), recommended)
+    const installed = await runInstaller(root, onPath, ["status"])
+    assert.equal(installed.installed.prefix, prefix)
+    assert.equal(installed.resolved.source, "path")
+    assert.equal(installed.installed.version, recommended)
+    assert.equal(await terminalVersion("opencode", root, onPath), recommended,
+      "the terminal command points to the new package")
+  })
+})
+
+console.log(`PASS published OpenCode ${legacyVersion} consent, replacement and terminal discovery`)

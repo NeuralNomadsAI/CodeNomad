@@ -54,7 +54,8 @@ after(async () => {
 for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme of ["light", "dark"]) for (const [size, viewport] of [
   ["desktop", { width: 1440, height: 1000 }], ["intermediate", { width: 1024, height: 900 }], ["narrow", { width: 800, height: 900 }], ["mobile", { width: 390, height: 844 }],
 ]) test(`${locale}: ${size} ${colorScheme} chrome, navigation and keyboard access`, async (ctx) => {
-  const page = await browser.newPage({ viewport, colorScheme })
+  // Navigation can abort the tour download. Its playback has a dedicated test below.
+  const page = await browser.newPage({ viewport, colorScheme, reducedMotion: "reduce" })
   const errors = [], failedRequests = [], remoteRequests = []
   page.on("pageerror", (error) => errors.push(error.message))
   page.on("requestfailed", (request) => failedRequests.push(request.url()))
@@ -76,7 +77,7 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
       assert.equal(await page.locator('.topics').getAttribute('open'), null)
       assert.equal(await page.locator('.outline details').getAttribute('open'), null)
       assert.ok(await page.locator('.table-scroll').evaluateAll((elements) => elements.some(element => element.scrollWidth > element.clientWidth)), 'wide tables scroll locally')
-      assert.ok(await page.locator('pre').evaluateAll((elements) => elements.some(element => element.scrollWidth > element.clientWidth)), 'long code scrolls locally')
+      assert.ok(await page.locator('pre').evaluateAll((elements) => elements.every(element => getComputedStyle(element).overflowX === 'auto')), 'code blocks allow local horizontal scrolling')
       for (const selector of ['#help-query', '.search-controls button']) assert.ok((await page.locator(selector).boundingBox()).height >= 44)
     }
     assert.ok(await page.locator(size === 'desktop' ? '.outline-wide' : '.outline summary').isVisible(), 'outline remains available at every width')
@@ -131,9 +132,9 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
     assert.equal(await page.locator(':focus').getAttribute('class'), 'brand')
     assert.equal(await page.locator('.search-results').isVisible(), false)
     await page.keyboard.press('Control+k')
-    await page.locator('#help-query').fill('zzzz-no-result-123')
+    await page.locator('#help-query').fill('zzzz$&')
     assert.equal(await page.locator('#help-results a').count(), 0)
-    assert.ok((await page.locator('.search-status').innerText()).includes('zzzz-no-result-123'))
+    assert.ok((await page.locator('.search-status').innerText()).includes('zzzz$&'))
     await page.screenshot({ path: join(screenshots, `${locale}-${size}-${colorScheme}-no-results.png`), fullPage: true })
     await page.locator('.search-controls button').click()
     assert.equal(await page.locator('#help-query').inputValue(), '')
@@ -239,7 +240,10 @@ test("the download button reveals one platform, fits narrow screens, and stays h
       assert.equal(await page.locator(".download-primary [data-download-os]:visible").count(), 1)
       const button = await page.locator('[data-download-os="linux"] .download-main').boundingBox()
       assert.ok(button.height >= 44, "the button keeps a 44px target")
-      if (width === 390) assert.ok(button.width >= (await page.locator("article").boundingBox()).width - 1, "the button spans narrow screens")
+      if (width === 390) {
+        assert.ok(button.width >= (await page.locator("article").boundingBox()).width - 1, "the button spans narrow screens")
+        assert.ok(await page.locator("pre").evaluateAll((elements) => elements.some(element => element.scrollWidth > element.clientWidth)), "long code scrolls locally")
+      }
       assert.equal(await page.locator(".download-main").first().evaluate((element) => getComputedStyle(element).borderRadius), "0px")
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       assert.deepEqual(errors, [])
@@ -253,7 +257,9 @@ test("the download button reveals one platform, fits narrow screens, and stays h
     const page = await context.newPage()
     await page.goto(`${base}en/download.html`)
     assert.equal(await page.locator(".download-primary").isVisible(), false)
-    assert.ok(await page.locator("article table").isVisible(), "the full table is the download path without JavaScript")
+    assert.equal(await page.locator("article table").count(), 2, "desktop/mobile and standalone server tables are both rendered")
+    assert.ok(await page.locator("article table").first().isVisible(), "the full table is the download path without JavaScript")
+    assert.ok(await page.locator("article table").nth(1).isVisible(), "the standalone server table is visible without JavaScript")
   } finally { await context.close() }
 })
 
@@ -263,16 +269,14 @@ test("funding buttons are square 44px targets that span narrow screens, in both 
     const page = await browser.newPage({ viewport: { width, height: 900 } })
     const label = JSON.parse(await readFile(resolve(root, `docs/help/i18n/${locale}.json`), "utf8")).funding.action.replace("{channel}", channel.name)
     try {
-      for (const slug of ["sponsor", "download"]) {
-        await page.goto(`${base}${locale}/${slug}.html`)
-        const button = page.locator(".funding a").first()
-        assert.equal(await button.innerText(), label, `${locale}/${slug}: the label keeps its spaces around the channel name`)
-        const box = await button.boundingBox()
-        assert.ok(box.height >= 44, `${locale}/${slug}: 44px target`)
-        assert.equal(await button.evaluate((element) => getComputedStyle(element).borderRadius), "0px")
-        if (width === 390) assert.ok(box.width >= (await page.locator("article").boundingBox()).width - 1, `${locale}/${slug}: the button spans narrow screens`)
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${locale}/${slug}: no overflow at ${width}px`)
-      }
+      await page.goto(`${base}${locale}/sponsor.html`)
+      const button = page.locator(".funding a").first()
+      assert.equal(await button.innerText(), label, `${locale}/sponsor: the label keeps its spaces around the channel name`)
+      const box = await button.boundingBox()
+      assert.ok(box.height >= 44, `${locale}/sponsor: 44px target`)
+      assert.equal(await button.evaluate((element) => getComputedStyle(element).borderRadius), "0px")
+      if (width === 390) assert.ok(box.width >= (await page.locator("article").boundingBox()).width - 1, `${locale}/sponsor: the button spans narrow screens`)
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${locale}/sponsor: no overflow at ${width}px`)
       const path = join(screenshots, `sponsor-${locale}-${width}.png`)
       await page.screenshot({ path, fullPage: true })
       ctx.diagnostic(path)
@@ -321,6 +325,37 @@ test("the home tour plays muted on wide screens, and narrow screens or reduced m
       ctx.diagnostic(path)
     } finally { await context.close() }
   }
+})
+
+test('search counts every match and lets the keyboard reach the last one', async () => {
+  const page = await browser.newPage()
+  try {
+    const entries = Array.from({ length: 31 }, (_, i) => ({
+      title: 'Topic', heading: `Section ${i + 1}`, excerpt: '', href: `index.html#section-${i + 1}`,
+    }))
+    await page.route('**/search-index.json', route => route.fulfill({ json: entries }))
+    await page.goto(`${base}en/`)
+    await page.locator('#help-query').fill('topic')
+    await page.locator('#help-results a').first().waitFor()
+    assert.equal(await page.locator('.search-status').innerText(), '31 results')
+    await page.keyboard.press('ArrowUp')
+    assert.equal(await page.locator('#help-results a[data-selected]').getAttribute('href'), entries.at(-1).href)
+    assert.match(await page.locator('.search-status').innerText(), /^31 results:/)
+  } finally { await page.close() }
+})
+
+test('search restores the original focus after repeated shortcuts', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(`${base}en/`)
+    await page.locator('.brand').focus()
+    await page.keyboard.press('Control+k')
+    await page.keyboard.press('Control+k')
+    assert.equal(await page.locator(':focus').getAttribute('id'), 'help-query')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.search-results').isVisible(), false)
+    assert.equal(await page.locator(':focus').getAttribute('class'), 'brand')
+  } finally { await page.close() }
 })
 
 test('search failure is actionable and navigation remains usable', async () => {

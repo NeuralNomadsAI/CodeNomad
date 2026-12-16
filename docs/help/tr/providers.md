@@ -30,18 +30,19 @@ Desteklenen entegrasyonda birden fazla kayıtlı kimlik bilgisi varsa **Hesabı 
 | OpenAI / Codex | Codex tarayıcı/cihaz OAuth abonelik hesapları; OpenAI kullandıkça öde anahtarları veya kullanım verisini OpenAI'ın sağlamadığı ChatGPT oturum açma yöntemi değil. |
 | OpenCode Go | Go anahtarı veya **yalnızca Go sağlayıcısı** için kullanılan OpenCode Console girişi/anahtarı; ücretli Console modelleri elle seçilir. |
 | Anthropic | OpenCode'un Claude Pro/Max OAuth girişi; Claude Code girişi **değil**. |
+| Google | OpenCode'un `gemini-cli` veya `antigravity` OAuth girişi (Antigravity kayıtlı bir proje gerektirir); kota model veya model ailesine göre kontrol edilir. |
 | GitHub Copilot | Okunabilir premium istek kotasına sahip OAuth; kurumsal uç nokta kimlik bilgileri okunabilir aday değildir. |
 | Kodlama planları | Anahtar tabanlı `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; alternatif hesabın daha fazla kapasitesi olması yetmez. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console ve Claude, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir.
+Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; alternatif hesabın daha fazla kapasitesi olması yetmez. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console, Claude ve Google, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir.
 
-Bu, **devam eden istek için otomatik geçiş değildir**. Başarısız istekleri yeniden denemez; istemleri, komutları veya değişiklik işlemlerini yeniden yürütmez. Ortam bağlantılarını, isteğe bağlı sağlayıcıları, kullandıkça öde bakiyelerini veya harici Claude Code girişlerini döndürmez.
+Otomatik seçim gönderimden önce ve kota tükenmesi yeniden denemeleri sırasında yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Hiçbir uygun hesapta kota kalmadığında CodeNomad, dolan pencerenin sıfırlama zamanını sağlayıcının kullanım bilgisinden (hem yerleşik hem de eklenti sağlayıcılar için) veya hata yanıtından okur: sıfırlama 26 saat içindeyse OpenCode'un yerel yeniden denemesini o zamana planlar (siz durdurana kadar mevcut tur korunur); aksi halde döngüsel yeniden denemeleri durdurur. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
 
 ## Model görünürlüğü, favoriler ve Düşünme {#models}
 
 1. Model sağlayıcının yanında **Modelleri yönet** öğesini seçin.
-2. Ada/kimliğe göre arama yapın ve görünürlüğü değiştirin; **Tümünü göster** ve **Tümünü gizle**, söz konusu sağlayıcının seçici listesini etkiler. Birden fazla modeli tek seferde değiştirmek için onay kutularının üzerinde sürükleyin.
-3. Bir konuşmanın **Model** seçicisinde **Favorilere ekle** veya **Favorilerden kaldır** öğesini kullanın; **Tüm modelleri göster** yalnızca favorilere yönelik filtrelemeyi bırakır.
+2. Ada veya kimliğe göre arayın ve her modelin görünürlüğünü kendi onay kutusuyla değiştirin. **Tümünü göster** ve **Tümünü gizle** sağlayıcının seçim listesinin tamamını etkiler.
+3. Bir konuşmanın **Model** seçicisinde model adı, sağlayıcı adı veya `provider_id/model_id` ile arama yapın ve **Favorilere ekle** veya **Favorilerden kaldır** öğesini kullanın; **Tüm modelleri göster** yalnızca favorilere yönelik filtrelemeyi bırakır. Bir arama sorgusu giriliyken yalnızca favoriler anahtarı devre dışıdır (değiştirmek için aramayı temizleyin) ve geçerli model görünmeye devam eder.
 4. Seçilen modelin sunduğu varyantlar için ileti düzenleyicisinde **Düşünme** öğesini kullanın.
 
 Görünürlük ve sık kullanılanlar, CodeNomad'in seçicilerini düzenler; modelleri kaldırmaz, kimlik bilgilerini kaldırmaz veya diğer OpenCode istemcilerinin bunları kullanmasını engellemez. Düşünme, zaten konuşma dökümünde bulunan akıl yürütmenin görünürlüğünü değil, sonraki gönderimler için bir model çeşidi seçer. Gizli modelleri **Modelleri yönet → Tümünü göster** ile geri yükleyin.
@@ -58,13 +59,13 @@ Geçersiz veya süresi dolmuş Console OAuth bağlantısını, API anahtarı da 
 
 Console bağlantı hatasında (401 veya 403) **Ayarlar → Provider'lar** altında oturum açmayı, kuruluş kimliğini ve **Usage › Read** iznini kontrol edin, ardından **Kullanım** bölümünü yenileyin. OAuth için `https://opencode.ai/console` gerekir.
 
-Ücretsiz OpenCode modellerinde (`big-pickle` ve kimliği `-free` ile biten modeller) **Kullanım** tek bir çubuk gösterir: bağlı Console hesabının Console'a göre son 24 saatteki ücretsiz istekleri, **800** referansıyla karşılaştırılır; gerçek sınırlar değişebilir. Sayaç hesabın diğer istemcilerini de kapsar ve sıfırlanma zamanı yoktur. **Sağlayıcı kredi bakiyesi** açıkken Console kredi bakiyesi **Kredi** olarak görünür. Ücretsiz model isteklerini izlemek için **Ayarlar → Sağlayıcılar** üzerinden OpenCode Console'u bağlayın.
+Ücretsiz OpenCode modellerinde (`big-pickle` ve kimliği `-free` ile biten modeller) **Kullanım** tek bir çubuk gösterir: bağlı Console hesabının Console'a göre son 24 saatteki ücretsiz istekleri, **800** referansıyla karşılaştırılır; gerçek sınırlar değişebilir. Sayaç hesabın diğer istemcilerini de kapsar ve sıfırlanma zamanı yoktur. **Sağlayıcı kredi bakiyesi** açıkken Console kredi bakiyesi **Kredi** olarak görünür. Ücretsiz model isteklerini izlemek için **Ayarlar → Provider'lar** üzerinden OpenCode Console'u bağlayın.
 
 Ücretsiz kullanım ve ücretli Console sayaçları yalnızca görüntüleme içindir; otomatik hesap seçimi ayrı okuyucular ve kurallar kullanır.
 
 OpenAI, ChatGPT oturum açma yöntemlerinden biri için kullanım verisi sağlamaz: Kullanım, kota pencereleri göstermek yerine bunu belirtir. ChatGPT'de uygulama kullanımını incelemek ve planınıza ve kredilerinize erişimi yönetmek için [ChatGPT kullanımını görüntüle](https://chatgpt.com/settings/usage) seçeneğini kullanın.
 
-Claude, `anthropic`/`claude` üzerinden OpenCode Anthropic OAuth girişini kullanır. OpenCode'un **Claude Agent** sağlayıcısı (`claude-agent`) ve `claude-code` sağlayıcısı, WSL dağıtımı dahil daemon ana bilgisayarındaki Claude Code girişini kullanır: önce `CLAUDE_CODE_OAUTH_TOKEN`, sonra kayıtlı giriş; dosya deposunu `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` veya `~/.claude` belirler; native macOS Keychain kullanılabilir.
+Claude, `anthropic`/`claude` üzerinden OpenCode'un Anthropic OAuth oturumunu kullanır. **Claude Agent** (`claude-agent`) ve `claude-code`, bu bilgisayardaki Claude Code oturumunu okur (`CLAUDE_CODE_OAUTH_TOKEN`, yoksa `CLAUDE_CONFIG_DIR` veya `~/.claude`); bu oturum Claude Agent'ın kullandığı hesaptan farklı olabilir.
 
 OpenRouter **Anahtar sınırı**, anahtarın harcama sınırına göre kalan USD tutarını gösterir; sınırı olmayan anahtarda bu satır bulunmaz. Kullanım, yol öneki dahil sağlayıcının yapılandırılmış `baseURL` değerini, yoksa `https://openrouter.ai/api/v1` adresini kullanır. Kimlik bilgisi, açık port, sorgu veya parça içermeyen, herkese açık bir HTTPS ana makine adı kullanın; IP adresleri ve localhost reddedilir. Geçersiz URL veya `/key` içermeyen ağ geçidi kullanımı erişilemez kılar; anahtar yapılandırılmış hedefte kalır ve yönlendirmeler reddedilir.
 
@@ -84,7 +85,7 @@ OpenCode Go anahtarının süresi dolduysa [OpenCode Console](https://opencode.a
 
 Aşağıdaki değişkenlerle güncel bir Cursor erişim belirteci sağlayın. Enterprise okumaları takımın pano verilerini okuma izni gerektirir; [Yönetici API'si](https://cursor.com/docs/account/teams/admin-api) ayrı bir yönetim anahtarı kullanır. Süresi dolmuş belirteci güncelleyin ve arka ucu güncel ortamla yeniden başlatın.
 
-Bunları başlatmadan önce **CodeNomad arka uç sürecinin** ortamında ayarlayın. Oturum **Ortam Değişkenleri** düzenleyicisini değiştirmek çalışan arka ucun bu okuyucular için kullandığı `process.env` değerini güncellemez. Değiştirirken arka ucu amaçlanan ortamda yeniden başlatın; yalnızca kullanım okuyucusu değişkeni için ortak OpenCode hizmetini yeniden başlatmayın.
+Başlatmadan önce bu değişkenleri **CodeNomad sunucusunun** ortamında ayarlayın. Değişiklikleri uygulamak için bu sunucuyu yeniden başlatın.
 
 | Kullanım entegrasyonu | Ortam değişkeni |
 | --- | --- |

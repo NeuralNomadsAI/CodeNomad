@@ -1,0 +1,496 @@
+use super::{DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
+use crate::{
+    Length, Space,
+    icon_button::{IconButton, IconButtonProfile},
+    layout::{self, Layout},
+    tokens,
+};
+use rune::{El, Icon, TextStyle, Tx, col, row, text};
+use std::rc::Rc;
+
+/// Right-panel customize trigger (`.icon-toggle` button with Settings2 sliders icon).
+pub fn customize_trigger<S: 'static>(
+    label: &str,
+    open: bool,
+    touch: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::disclosure(&SETTINGS_2, label, open)
+        .profile(IconButtonProfile::Header { touch })
+        .key("right-panel-customize-toggle")
+        .on_press_tx(press)
+        .build()
+}
+
+/// Detach active right-panel extension to a floating secondary window.
+pub fn detach_trigger<S: 'static>(
+    label: &str,
+    touch: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::action(&DETACH_WINDOW, label)
+        .profile(IconButtonProfile::Header { touch })
+        .key("right-panel-detach-toggle")
+        .on_press_tx(press)
+        .build()
+}
+
+/// Reattach a floating extension window back to the main window's right panel.
+pub fn reattach_trigger<S: 'static>(
+    label: &str,
+    touch: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    IconButton::action(&DOCK_BACK, label)
+        .profile(IconButtonProfile::Header { touch })
+        .key("detached-panel-reattach")
+        .on_press_tx(press)
+        .build()
+}
+
+/// Shell chrome for a detached floating right-panel extension window.
+pub fn detached_panel_window(title: &str, reattach_btn: El, body: El) -> El {
+    let t = tokens(layout::dark());
+    let header = crate::window_frame::UtilityHeader::new(title)
+        .surface(crate::window_frame::HeaderSurface::PanelBar)
+        .height_px(t.length(Length::PanelHeader).px())
+        .pad_xy(Space::Sm, Space::Xs)
+        .title_style(customize_font("font-weight-semibold"))
+        .heading_role(false)
+        .action(reattach_btn)
+        .build();
+    col()
+        .full_width()
+        .full_height()
+        .reading_surface()
+        .child(header)
+        .child(body.remaining())
+}
+
+/// Right-panel header bar with the customize icon button positioned to the left of the tabs.
+pub fn right_panel_header(left: bool, right: bool, touch: bool, customize: El, tabs: El) -> El {
+    right_panel_header_with_action(left, right, touch, customize, tabs, None)
+}
+
+/// Right-panel header bar with optional trailing action (such as detaching an extension tab).
+pub fn right_panel_header_with_action(
+    left: bool,
+    right: bool,
+    touch: bool,
+    customize: El,
+    tabs: El,
+    trailing_action: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let control = t
+        .length(if touch {
+            Length::TouchCompact
+        } else {
+            Length::IconButton
+        })
+        .px();
+    let inset = |reserve| {
+        if reserve {
+            t.space(Space::Xs).px() + control + t.space(Space::Sm).px()
+        } else {
+            t.space(Space::Sm).px()
+        }
+    };
+    let action_h = t.number("panel-header-action-center").px() * 2.0;
+    let border = t.metric("tabActive", "borderBottomWidth").px();
+    let edge = t.color("tab-border");
+    row()
+        .w_full()
+        .h(t.length(Length::PanelHeader).px())
+        .items_end()
+        .fill(t.color("surface-shade-light"))
+        .child(
+            col()
+                .h_full()
+                .pl(inset(left))
+                .pr(t.space(Space::Xs).px())
+                .border_sides([0.0, 0.0, border, 0.0], edge)
+                .border_layout()
+                .child(row().h(action_h).items_center().child(customize)),
+        )
+        .child(tabs)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(inset(right))
+                .h_full()
+                .pr(inset(right))
+                .justify_end()
+                .items_start()
+                .border_sides([0.0, 0.0, border, 0.0], edge)
+                .border_layout()
+                .children(trailing_action.map(|btn| {
+                    row()
+                        .key("right-panel-header-trailing")
+                        .h(action_h)
+                        .items_center()
+                        .child(btn)
+                })),
+        )
+}
+
+/// Width of Solid's `.right-panel-customization-popover` (`18rem`).
+const CUSTOMIZE_WIDTH: f32 = 288.0;
+/// Solid's `.right-panel-customization-row-indent` (`1.5rem`).
+const CUSTOMIZE_INDENT: f32 = 24.0;
+
+pub(super) static FILE_ARCHIVE: Icon = Icon {
+    name: "lucide-file-archive",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12v-1"/><path d="M10 18v-2"/><path d="M10 7V6"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v16a2 2 0 0 0 .274 1.01"/><circle cx="10" cy="20" r="2"/></g>"#,
+};
+
+/// A press handler shared by a button and its Enter key.
+pub type Press<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+/// An offered action: its label, whether it is disabled, and what it does.
+pub type Offer<'a, S> = (&'a str, bool, Press<S>);
+/// Moves a row one step up (-1) or down (1).
+pub type Move<S> = Rc<dyn Fn(&mut S, i8, &mut Tx)>;
+
+/// The popover's own text: Solid's `.right-panel-customization-label` (`0.75rem`).
+pub(super) fn customize_font(weight: &str) -> TextStyle {
+    TextStyle::new(12.0, tokens(layout::dark()).number(weight).px())
+}
+
+pub(super) fn customize_text(label: &str) -> El {
+    text(label)
+        .font(customize_font("font-weight-regular"))
+        .color(tokens(layout::dark()).color("text-primary"))
+        .truncate()
+        .shrink()
+        .min_w(0.0)
+}
+
+/// A paragraph of the Extensions section: it wraps to the popover's width.
+pub(super) fn customize_paragraph(message: &str, color: &str) -> El {
+    text(message)
+        .font(customize_font("font-weight-regular"))
+        .color(tokens(layout::dark()).color(color))
+        .wrap()
+        .w_full()
+        .min_w(0.0)
+}
+
+/// Small bordered text button for right-panel customization actions.
+pub(super) fn customize_action<S: 'static>(
+    key: &str,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    crate::button::Button::secondary(label)
+        .key(key)
+        .control_size(rune_kit::ControlSize::Small)
+        .surface(crate::button::ButtonSurface::Outline)
+        .muted(true)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
+}
+
+/// Floating popover for right-panel tabs and Status sections customization, following
+/// Solid's `RightPanelCustomizationPopover`: the tab rows, Reset, then the Extensions section.
+/// `panel_width` is the right panel's: the popover is `min(18rem, 100% - 1rem)` wide, and it
+/// scrolls once it would pass the panel's bottom edge.
+#[allow(clippy::too_many_arguments)]
+pub fn customization_popover<S: 'static>(
+    title: &str,
+    panel_width: f32,
+    floating: bool,
+    touch: bool,
+    rows: impl IntoIterator<Item = El>,
+    reset_label: &str,
+    on_reset: impl Fn(&mut S, &mut Tx) + 'static,
+    on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    extensions: impl IntoIterator<Item = El>,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = crate::kit(dark);
+    let sm = t.space(Space::Sm).px();
+    let reset_btn = crate::button::Button::secondary(reset_label)
+        .key("right-panel-customize-reset")
+        .control_size(rune_kit::ControlSize::Small)
+        .surface(crate::button::ButtonSurface::Outline)
+        .muted(true)
+        .on_press_tx(on_reset)
+        .build()
+        .w_full()
+        .mt(sm);
+    let popover = crate::shell::popover::overlay_chrome(
+        col()
+            .key("right-panel-customization-scroll")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .pad(Space::Sm)
+            .child(
+                col()
+                    .key("right-panel-customization-grid")
+                    .w_full()
+                    .gap(sm)
+                    .children(rows),
+            )
+            .child(reset_btn)
+            .children(extensions)
+            .hover_scrollbar()
+            .key("right-panel-customization-popover")
+            .role("dialog")
+            .label(title)
+            .focusable(true)
+            .tab_index(-1)
+            .focus_return("right-panel-customize-toggle")
+            .modal_tx(true, on_dismiss)
+            .raise(),
+        dark,
+        crate::shell::popover::PopoverBorder::Base,
+        true,
+    )
+    .on_mount(|_: &mut S, tx| {
+        tx.focus("right-panel-customization-popover", tx.focus_visible());
+    })
+    .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
+    .instant_changes();
+    // Anchor directly below the customize trigger on the shared header action line (matching
+    // `right_panel_header_with_action` in docked, floating-drawer, and touch modes), and shrink
+    // to scroll before the bottom edge.
+    let control = t
+        .length(if touch {
+            Length::TouchCompact
+        } else {
+            Length::IconButton
+        })
+        .px();
+    let width = CUSTOMIZE_WIDTH.min(panel_width - 2.0 * sm).max(0.0);
+    let anchor_left = if floating {
+        t.space(Space::Xs).px() + control + sm
+    } else {
+        sm
+    };
+    let left = anchor_left.min((panel_width - sm - width).max(sm));
+    let top = t.number("panel-header-action-center").px() + control / 2.0 + t.popover_gap();
+    col()
+        .pin(Some(left), Some(top), None, Some(sm))
+        .w(width)
+        .child(k.elevate(popover, &k.elevation.floating))
+}
+
+fn touch_reorder_controls<S: 'static>(
+    key_prefix: &str,
+    label: &str,
+    is_section: bool,
+    on_move: &Move<S>,
+) -> El {
+    let locale = crate::catalogue::render_locale(|| "en");
+    let up_key = if is_section {
+        "instanceShell.rightPanel.customize.moveStatusSectionUp"
+    } else {
+        "instanceShell.rightPanel.customize.moveTabUp"
+    };
+    let down_key = if is_section {
+        "instanceShell.rightPanel.customize.moveStatusSectionDown"
+    } else {
+        "instanceShell.rightPanel.customize.moveTabDown"
+    };
+    let up_label = crate::catalogue::format(locale, up_key, &[("label", label)]);
+    let down_label = crate::catalogue::format(locale, down_key, &[("label", label)]);
+    let side = tokens(layout::dark()).length(Length::TouchTarget).px();
+    let move_up = on_move.clone();
+    let move_down = on_move.clone();
+    row()
+        .key(format!("{key_prefix}-reorder"))
+        .items_center()
+        .gap(tokens(layout::dark()).space(Space::Xxs).px())
+        .child(
+            IconButton::action(&super::ARROW_UP, up_label)
+                .key(format!("{key_prefix}-move-up"))
+                .size(side)
+                .icon_size(14.0)
+                .activate_on_space(false)
+                .on_press_tx(move |s, tx| move_up(s, -1, tx))
+                .build(),
+        )
+        .child(
+            IconButton::action(&super::ARROW_DOWN, down_label)
+                .key(format!("{key_prefix}-move-down"))
+                .size(side)
+                .icon_size(14.0)
+                .activate_on_space(false)
+                .on_press_tx(move |s, tx| move_down(s, 1, tx))
+                .build(),
+        )
+}
+
+/// Parent "Status" row in customization popover with expand chevron.
+pub fn customization_status_parent_row<S: 'static>(
+    label: &str,
+    expanded: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    customization_status_parent_row_movable(label, expanded, toggle, None)
+}
+
+/// Parent "Status" row in customization popover with optional keyboard (`ArrowUp`/`ArrowDown`) and
+/// touch reorder controls.
+pub fn customization_status_parent_row_movable<S: 'static>(
+    label: &str,
+    expanded: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    on_move: Option<Move<S>>,
+) -> El {
+    let t = tokens(layout::dark());
+    let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-muted"));
+    let touch_reorder = on_move.is_some() && layout::touch_controls();
+    let mut trigger = crate::disclosure::DisclosureHeader::new(expanded)
+        .key("right-panel-customize-status-group")
+        .label(label)
+        .grow_trigger(touch_reorder)
+        .gap(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .chevron(chev)
+        .child(customize_text(label))
+        .on_toggle_tx(toggle)
+        .build();
+    if let Some(move_key) = on_move.clone() {
+        trigger = trigger
+            .shortcut_hint("ArrowUp ArrowDown")
+            .on_key(move |s: &mut S, event, tx| {
+                if event.mods == rune::Mods::default() {
+                    let step = match event.key {
+                        rune::Key::Up => -1,
+                        rune::Key::Down => 1,
+                        _ => 0,
+                    };
+                    if step != 0 {
+                        move_key(s, step, tx);
+                        return true;
+                    }
+                }
+                false
+            });
+    }
+    if let Some(on_move) = on_move
+        && layout::touch_controls()
+    {
+        return row()
+            .key("right-panel-customize-status-group-row")
+            .w_full()
+            .items_center()
+            .gap(t.space(Space::Xs).px())
+            .child(trigger)
+            .child(touch_reorder_controls(
+                "customize-tab-status",
+                label,
+                false,
+                &on_move,
+            ));
+    }
+    trigger
+}
+
+/// Checkbox row in customization popover, for a tab or an indented Status section.
+/// `locked` keeps the box checked while the row stays focusable; `on_move` reorders the row with
+/// the Up and Down keys (and inline Up/Down buttons in touch mode).
+#[allow(clippy::too_many_arguments)]
+pub fn customization_item_row<S: 'static>(
+    key: String,
+    label: &str,
+    checked: bool,
+    locked: bool,
+    disabled: bool,
+    indented: bool,
+    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    on_move: Option<Move<S>>,
+) -> El {
+    let t = tokens(layout::dark());
+    let key_for_touch = key.clone();
+    let mut item =
+        crate::selection_controls::Checkbox::custom(label, checked, customize_text(label))
+            .disabled(disabled)
+            .locked(locked)
+            .on_toggle_tx(on_toggle)
+            .build()
+            .key(key)
+            .py(t.space(Space::Xs).px())
+            .pl(if indented { CUSTOMIZE_INDENT } else { 0.0 });
+    if disabled {
+        return item;
+    }
+    if on_move.is_some() {
+        item = item.shortcut_hint("ArrowUp ArrowDown");
+    }
+    let touch_move = on_move.clone();
+    let trigger = if let Some(on_move) = on_move {
+        item.on_key(move |s: &mut S, key, tx| {
+            if key.mods != rune::Mods::default() {
+                return false;
+            }
+            let step = match key.key {
+                rune::Key::Up => -1,
+                rune::Key::Down => 1,
+                _ => 0,
+            };
+            if step == 0 {
+                return false;
+            }
+            on_move(s, step, tx);
+            true
+        })
+    } else {
+        item
+    };
+    if let Some(on_move) = touch_move
+        && layout::touch_controls()
+    {
+        return row()
+            .key(format!("{key_for_touch}-row"))
+            .w_full()
+            .items_center()
+            .gap(t.space(Space::Xs).px())
+            .child(trigger.grow(1.0).min_w(0.0))
+            .child(touch_reorder_controls(
+                &key_for_touch,
+                label,
+                indented,
+                &on_move,
+            ));
+    }
+    trigger
+}
+
+/// Solid's `.panel-extension-divider` between Reset and the Extensions section.
+pub fn customization_divider() -> El {
+    let t = tokens(layout::dark());
+    crate::primitives::horizontal_divider()
+        .key("right-panel-customize-divider")
+        .min_h(1.0)
+        .max_h(1.0)
+        .my(t.space(Space::Sm).px())
+        .a11y_hidden()
+}
+
+/// The Extensions section's summary line, a native disclosure in Solid.
+pub fn customization_disclosure<S: 'static>(
+    label: &str,
+    expanded: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let marker = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-primary"));
+    crate::disclosure::DisclosureHeader::new(expanded)
+        .key("right-panel-customize-extensions")
+        .label(label)
+        .py(t.space(Space::Xs).px())
+        .chevron(marker)
+        .child(customize_text(label))
+        .on_toggle_tx(toggle)
+        .build()
+}

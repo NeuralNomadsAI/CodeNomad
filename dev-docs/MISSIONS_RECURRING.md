@@ -1,117 +1,49 @@
-# Mission launch criteria and documents
+# Mission schedules and event triggers
 
-Programmed Missions (the native Automations that launch a Mission again) are described in
-[Missions](MISSIONS.md), §Mission calendar tool. The Wayfinder UI-answer mark below applies to every Mission.
+Mission schedules live directly inside `MissionDocV3.schedules[]` (`packages/opencode-plugins/src/missions-v3/schema.ts`) and execute inside OpenCode via native Automations (`ctx.experimental.automation`).
 
-## Launch criteria
+## Schedule kinds
+- `mission`: starts the Mission session with its opening prompt and the stored continuation driver. A final report returns it to `idle` for the next tick.
+- `prompt`: sends a scheduled prompt to the Mission session (with event summary when conditions triggered) using the same driver.
+- `shell`: reserves a run with `shell: true`, executes a bounded command (`windowsHide: true`, 60 s timeout) in the project directory and settles it from the command result without invoking the LLM. Recovery checks the run ID before retrying a write. An orphaned command is recorded as failed; never replay it to recover a missing result.
 
-A launch policy (`missions/launch-policy.ts`) is one ordered list `{ when }` of criteria, each a
-schedule (`{ kind: "now" }` once at Play, or one cron with its IANA zone) or an event. A sole
-`now` criterion and an empty list make a one-time Mission.
-
-`missionCriteriaStructure` (`missions/mission-launch-kind.ts`) is the one parser the codec, the
-calendars, the editor and the list summary share. It reads the list as groups of consecutive
-schedules or events. Between two adjacent cards the connector depends only on their kinds: same
-kind **or**, schedule → event **if**.
-
-- Events alone launch on each new occurrence (OR), checked every 15 minutes.
-- Events after a schedule group are the conditions (OR) of every schedule of that group: at each
-  of its slots the Mission launches only if one of them changed since the last successful launch.
-
-The editor keeps schedules above events. `missionCalendarAutomations`
-(`missions/calendar-automation.ts`) refuses what a calendar cannot carry: a schedule group after
-events, an end date or count, followed conversations, and the events of other Missions or of
-conversations. A stored policy naming one of those events stays under "Stored scheduling policy" in the form until it is replaced.
-
-## Wayfinder human decision mark — both execution modes
-
-When the user answers a native Form through CodeNomad's InterruptionDock, the
-backend records `{ formID, sessionID, answeredAt, via: "ui" }` in two phases:
-a `pending` mark with a fresh `attemptID` before forwarding, promoted to
-`confirmed` only after the native reply returns positively for that attempt.
-A definitely failed forward (Form still observed pending) removes the mark; a
-lost/uncertain reply leaves it pending forever. Pending never qualifies, so a
-later non-UI answer cannot borrow an earlier failed UI attempt; the coordinator may ask again.
-A Wayfinder decision readout that claims the human's answer passes only with a native
-Form carrying the matching confirmed UI mark; the coordinator's own decision
-(`decidedBy: "coordinator"`) needs no mark and is never shown or counted as the
-human's (`MISSIONS.md`, §Human questions and decisions). A refusal reaches the model
-as "Human decision required: the user must answer this question from the CodeNomad
-interface", with the gate's cause as a detail.
-The gate also proves the asking conversation natively. The coordinator asks from its
-own root conversation (`coordinator-form-answer`): the Form's session must be that
-mission's coordinator and a root, the cited field's own question must end with the
-cited decision task's `questionTag` with no other tag in its question or header, the
-answer must postdate the task's declaration, and one Form field settles at most one
-live decision task. A decision conversation's own question (`native-form-answer`, missions whose
-decision workers asked themselves) needs a fresh child of the expected parent's exact
-`subagent` call whose prompt carries the declared assignment. Answers
-and execution failures are read from durable message projections (completed question
-part, `idle` outcome). Native question and delegation evidence counts only from
-local tool parts and events: `isLocalNativeTool` (`missions/native-call-observation.ts`)
-accepts `executed === false`; `true` (provider-hosted) or a missing flag never qualifies.
-Do not infer identity from answer text, tool completion or the agent's assertion.
-
-Only Forms whose session belongs to a Mission family take the mark path: a root
-with `codenomad.mission` metadata, or a metadata-less root (an attached
-existing coordinator) that the plugin finds as the coordinator actor of a
-Mission in the project's durable one-time journal, after walking the bounded
-native parent chain to exactly that root. Every other Form uses the ordinary
-native reply unchanged and gets no mark. Marks live under
-`codenomad-missions/human-marks-v1`.
-
-The UI principal is explicit in the private bridge proof: a local login cookie
-session (auth enabled), or a paired Remote Control device chosen by ingress
-socket membership. A device qualifies only while Remote Control is connected
-and the device is still paired, unrevoked and unexpired; the route and the
-bridge callback revalidate that principal across native I/O. A device ID never
-poses as a cookie session. When the mark cannot be prepared before forwarding
-(no authenticated principal, plugin/binding unavailable, revocation or a
-session move), the answer falls back to the ordinary reply without a mark; the
-user is never blocked from answering. The human-answer header alone (automation,
-SDK) never mints a mark. The dock sends `x-codenomad-human-answer` only for a
-real pointer click or submit keydown on that exact question, never for
-`element.click()`, `requestSubmit()`, synthetic events, developer automation,
-automatic or SDK calls (`tests/browser/interruption-dock.test.ts`,
-`automation-input.test.ts`). The input captures a one-use token bound to the exact
-request, schema and answer (`lib/form-answer-interaction.ts`); it expires with that
-input task and is consumed at the SDK send in `stores/instances.ts`. Only a dispatched mark reply with a lost outcome is
-reported as uncertain.
-
-Missing evidence leaves the gate unmet and never replays an answer; the ordinary
-answer path keeps its ownership and uncertainty checks.
-
-## Agent conventions
-
-### Unified document foundation
-
-`missions/launch-policy.ts` and `mission-document{,-state,-store}.ts` provide a
-strict internal configuration codec and conditional document store. Their
-`codenomad-missions/documents-v1` namespace owns paused creation, launch criteria
-(triggers and conditions), the stored legacy policies read
-through `missionLaunchModel`, the single deferred launch and an admitted-passage
-count. Relative legacy origins are frozen at first Play; the slot end applies to
-recorded due times, including late arrivals. Engine code reads launch policies only
-through `missionLaunchModel` and its helpers, never their stored fields.
-Each passage references its execution journal by immutable mission ID. The existing
-journal ranges, deletion reserve and activation index own execution history.
-
-
-The store requires transactional revision compare-and-set and a synchronous fresh
-ownership guard. `opencode/missions/native-mission-document-storage.ts` acquires
-the private Database in the current RPC graph and performs revision/byte-checked
-publication inside an immediate transaction. One-time product creation and first
-Play use this adapter through `mission-document-one-time.ts`; their immutable
-creation receipt reserves the coordinator identity before native creation, and the
-first Play retains its original lifecycle request/message and admission count.
-Panel reads project bounded document metadata through the existing map RPCs.
-
-`documentCapabilities` qualifies new unified document creation. Journal-only
-one-time maps keep their existing execution controls, declarations, continuations
-and final reports through the journal path, with their stored representation
-preserved.
-
-`documentCapabilities` qualifies new unified document creation. Journal-only
-one-time maps keep their existing execution controls, declarations, continuations
-and final reports through the journal path, with their stored representation
-preserved.
+## Triggers and conditions
+- The shared Mission form reads the full title, parent and editable launch policy from the detail revision. A single conditional update saves the playbook, profiles, text, parent and scheduling. An omitted launch keeps all schedule identities and checkpoints; explicit `null` converts to manual operation. Between passes `scheduleEnabled` selects `idle` or `paused`. Deleting a paused calendar between passes sends `schedules: []` with `scheduleEnabled: false` to preserve suspension until Stop at the returned revision. The coordinator session stays attached.
+- The runtime confirms replacement registrations and withdrawals before publishing the edit and parent links against the original revision. A new past deadline is rejected before withdrawal, including during suspension or when the rule is disabled. A refused edit keeps the prior document and reconciles withdrawn registrations against the surviving rules.
+- An unchanged, elapsed one-shot missing from the final inventory is retired with the sibling edit after checking for a caller in flight. The active pass keeps its identity and status even when the last registration is retired. A verified tick queued behind a running shell remains eligible when the command settles.
+- A pause preserves the verified instant of an unchanged countdown independently of the registration ID. Reactivation registers only future, unspent one-shots. A revoked deferred decision stays consumed. Resume continues a running pass first, otherwise selects `idle` for an enabled calendar, then the last admitted result or `draft` without a result. Between passes the parent link retains the child's completed or failed outcome until a new launch. Before the first pass, the link follows the current assignment: `ready` for a manual draft or available coordinator launch, `blocked` during pause, `cancelled` on stop and `failed` for an exhausted calendar. Only an available launch permits automatic waiting. A confirmed registration reopens the link even when the child stays `idle`.
+- If an edit withdraws a one-shot and its write fails after the deadline, reconciliation preserves a matching native call already waiting for admission. Otherwise it retires the missing registration as failed, preserving launch count and tick history. With no executable rules or deferred decisions, the idle calendar takes its last admitted result, defaulting to failed. A conditional one-shot consumed without a launch likewise preserves the last result in the parent plan.
+- Disabling a calendar by editing it records `calendarSuspended` privately. This provenance survives individual rule changes, including disabling the last rule. An edit also preserves suspension established by a failed registration. A verified one-shot beneath it can retain its admission decision in `deferredTicks` until the branch is released. A manual tree pause suspends the descendants themselves and revokes their pending ticks.
+- After a one-shot falls due, an autonomous parent waits for a matching native registration, an identified call in flight or a valid deferred decision. An unavailable inventory preserves the wait. Startup and parent checks retire a confirmed missing registration under the child's lifecycle lock before publishing the link, even when a sibling can still launch. Attachment commits the withdrawal and link together after checking the revision, ancestry and concurrent callers. Retirement preserves tick history and the last admitted result; with no result or remaining coordinator launch, the child link fails. Removing the calendar before the first pass returns the child to a manual draft and reopens its assignment.
+- Native triggers: `cron` (`cron`, `tz`), `every` (`every`, optional `tz`), and `at` (`at`, optional `tz`).
+- Enabled rules on `running` and `idle` Missions use OpenCode Automations that call `tools.codenomad.mission_tick(args)` in the coordinator session. Reconciliation checks the native inventory by Mission, session, rule and action before adopting a registration or replacing it. Pause, stop and deletion request removal of owned registrations. Resume requires a verified inventory for enabled rules.
+- The action carries a schedule generation. Each replacement attempt gets a fresh nonzero generation, including restoration after withdrawal during a refused edit. A confirmed withdrawal matches the owned definition and generation even when the registration ID was never saved. An uncertain withdrawal requires fresh inventory evidence. The generation fences the withdrawn action even if restoration fails. Check the generation and any native caller ID before recovering a missed pass. Two-field actions remain valid for intact historical schedules.
+- A one-shot `at` rule checks its deadline again at admission. For a relative date, `oneShotDueAt` records the native deadline. If its write failed, recover it from a unique matching registration. An inherited ID with an unknown deadline prevents restarting the duration; the parent waits only while a matching action is visible or the inventory is unavailable. Confirmed absence settles the link and preserves the ID. When a missing creation receipt pauses a calendar, preserve the intact countdown across reloads for Resume to adopt. `lastTickAt` marks a consumed one-shot.
+- If dispatch removes a countdown between inventory reads, suspension and individual rule disable retain its verified instant. Reject ambiguous identity, conflicting deadlines or disappearance without a verified instant before withdrawing siblings.
+- Migrated recurring policies retain the launch cap (`launchLimit`) and end instant (`launchEndsAt`, epoch milliseconds). Both gate manual starts and scheduled admissions. Expiry skips the tick and disables the rules. An active pass settles normally; between passes the Mission and its parent link take the last admitted outcome, defaulting to completed for an empty calendar. Pausing between passes preserves the rules for resume; pausing an admitted pass preserves the run. A delayed launch uses its saved `oneShotAt`.
+- Optional `conditions[]` (`events.ts`) evaluate deterministic checkpoints before firing:
+  - `files-changed`: SHA-256 digest of relative project files (path-traversal and symlink rejected, 4 MiB cap)
+  - `branch-commits`: local `git rev-parse --verify <ref>`
+  - `remote-branch-commits`, `repository-activity`, `github-*`: authenticated forge API queries via `src/forge/`
+- Ticks serialize per Mission. After condition evaluation the runtime rechecks the rule, deadline and current pass under the lifecycle lock. A busy Mission skips the tick and retains the prior checkpoint. A verified, due one-shot is consumed even when a final report closes the observed pass or another pass starts while the tick waits. After a pass change the tick records only the skipped deadline and leaves the new pass to its own lifecycle. The stored `reportedRunID` identifies the explicit finish across report eviction. Admission commits a triggering checkpoint with its run. A replacement rule discards the obsolete observation.
+- Each new coordinator pass of a programmed Mission keeps linked children, open tasks and their dependencies. Retired results, including summaries written directly on tasks, are archived by task identity within the report limit so a new task can reuse the key.
+- For the `autonomy` driver, five stagnant turns, execution failures, exhausted quota retries, inactivity and undelivered continuations fail the scheduled pass. The runtime cancels its running tasks, interrupts verified workers and releases waiting parents. The Mission returns to `idle` while schedules remain enabled and to `failed` otherwise. User interruptions and token-budget exhaustion suspend the Mission until Resume.
+- A fresh autonomous pass reserves its opening before publication, through parent and calendar synchronization and the final profile and Goal checks. Locations share the dispatch boundary by run ID for a fresh opening and by native message ID for a restored one. Step accounting, idle hooks, reconciliation, provider failures and inactivity exclude work predating dispatch. After three unavailable session reads, a detailed terminal event retains priority for up to two delayed single reads. Each rechecks the owner, active pass, turn and execution boundary. An explicit user interruption during admission revokes the opening before releasing its controller, even while accounting delays the pause.
+- A revoked autonomous opening retains its text and native message ID in `pendingInstruction` and the actual dispatch time in `openingSince` in one write. Recovery checks the session context and requeues a missing opening with the same ID. Recognition clears the matching receipt and keeps the dispatch boundary. Resume acknowledges earlier interruptions. A verified quota deadline supersedes the opening receipt. Refusal fails only the matching pass. An idle hook before acknowledgement records owned background work until the completion notice releases the wait.
+- A stored `pendingPrompt` with `since: 0` identifies an undelivered opening. Recovery waits for prior work to finish, then delivers the stored text at turn zero. The prior execution's result and usage belong to that work. A blocked admission or explicit Resume gives the text a stable native message ID, including on sub-Missions. If `experimental.idle` admits the text into its current execution, `sharedBusyAt` identifies that exact execution across reloads; its end must follow the send. Automatic pre-dispatch read failures use the bounded reconciliation retries. After exhaustion an exact-key read can authorize only a pause of the matching pass and receipt.
+- When storage rejects confirmation of a recognized or positively queued opening, Locations in the same process share that evidence and its dispatch time. Bounded recovery revalidates the matching receipt, coordinator, ancestry and Goal before retrying only the confirmation.
+- A coordinator waiting for children keeps its execution watch. Recovery and child-triggered admission check the coordinator's own outcome before continuing. A failure settles the pass and an interruption suspends it, including when a child report precedes the native terminal event.
+- A synthetic turn admitted by `experimental.idle` shares the current native execution. Admission deferred behind accounting rechecks the same execution. Successive turns sharing an inherited opening keep its exact `sharedBusyAt`, even when it predates the pass. A replacement must start after the latest dispatch. Reconciliation checks the end against the latest turn.
+- The context hook binds step usage to the coordinator's execution and its ancestor passes. A pending opening requires dispatch or native message recognition and a check for an independent Goal. Tool lookups preserve this binding through the final report. An unbound step end uses the current execution check.
+- A completed command can follow a running coordinator in stored history, including records without a `shell` marker. Opening receipts, coordinator controls, idle watches, Goal restart receipts and activation checks follow the active run. A parent pause retains the matching coordinator's Goal dispatch or observed activation for Resume. Writes preserve command results and their order. Delayed final usage must match both the bound run and `reportedRunID`.
+- Attachment, calendar removal and expiry select the latest admitted run by `startedAt`, breaking ties by receipt order and excluding skipped ticks. A later attachment or move keeps the terminal outcome and takes its summary only from a matching admission. A waiting parent receives the closing pass's own summary. An implicit Goal completion or clear without a summary leaves the result text empty.
+- Turn decisions yield to queued charges for the same pass and detailed events within the current execution boundary. After the queue drains, recovery rechecks the same coordinator, pass and turn under the lifecycle lock. The fifth stagnant turn checks the coordinator's native outcome before closing the pass, including on a child report.
+- An independent active Goal prevents profile changes and delivery. A fresh scheduled opening then fails only its admitted pass, leaving subsequent deadlines enabled. An existing `pendingInstruction` stays paused for Resume with its original message ID, even when startup recognizes the message in the native context. An incomplete Resume verification restores the parent's pause before releasing the branch, including read errors, unloading and collisions with startup.
+- Locations in the same process share the receipt of a queued root continuation until the turn is saved. Recovery checks the session, pass and prior turn, then restores progress and stall accounting while preserving subsequent usage charges. Quota retries additionally match the cooldown deadline.
+- A refused profile switch fails the restored opening or the scheduled continuation. Startup watches the current busy execution through idle publication, matching the session, pass, execution start, turn number and dispatch time. A detailed execution event queued during verification takes precedence over the generic session outcome. Missing inventory reads use the bounded delivery retries. A quota deadline that finds a busy session watches that execution's idle publication with the same pass, turn and deadline. The hook or the publication can release that retry. A quota deadline gets one delayed recheck for unavailable admission reads. Exhausted reads fail the scheduled pass or suspend a one-time Mission.
+- For the native Goal driver, `calendarPass` privately records whether a manual or parent launch was admitted with an enabled calendar. A stored pass without this field uses its calendar before the first edit. This evidence follows the same run through pause, resume and rule changes. An enabled calendar, including one added during a pass, also allows scheduled settlement. Without either, a manual pass awaits its report. Scheduled triggers and migrated launch limits retain scheduled settlement.
+- A scheduled Goal pass also ends when its coordinator goes idle without a final report: a cleared or completed goal completes it, a goal OpenCode paused (a refused prompt, no progress) fails it with the goal's reason (`idlePassEnd`). A resumable restart or an exact `waitForChildren` pause receipt keeps the same pass running. The idle hook applies this; a paused-goal event, startup reconciliation and the next tick apply it too when the session went idle after the pass started, covering a failed execution without idle event and an idle event missed across a restart. A goal paused by a restart that will not be resumed ends the pass without that idle check.
+- When a Goal change releases an autonomous parent, the runtime checks for an eligible implicit end before waking it. Settlement publishes the run outcome and parent link first. A non-closing change rechecks the wait directly. The same order applies to events queued during native commands, with pending reports taking priority.
+- A queued restart resume records its daemon queue, session, pass and native pause timestamp. A new daemon may retry that same goal and boot against the exact pause, within the pass's three-resume limit. A restart pause after a queued child wake or a pending delivery repair can confirm activation of the same goal. Startup retries unavailable checks within its read budget and verifies the exact native pause after applying the coordinator profile.
+- Profiles follow CodeNomad's contract on every write (IDs of 1–240 characters, roles from the template's playbook, two distinct Compare models): one invalid row would fail CodeNomad's whole Missions list.
+- The coordinator session is switched to `profiles.coordinator` (agent, model and variant) before any `/goal` command or opening prompt wakes it; `profiles.roles` reaches the coordinator through its Mission context so it runs each task with that role's execution. Playbook role IDs are CodeNomad's profile role IDs.

@@ -1,10 +1,12 @@
 # Dictation, playback and voice conversation
 
+Use voice features in a desktop client or supported browser. The Android and iPhone/iPad apps omit them.
+
 ## Set up Voice {#configure}
 
-Open **Preferences → Voice** (**Settings → Voice** in a browser or remote window). The **Dictation**, **Playback** and **Conversation** cards each show their status.
+Open **Settings → Voice**. On desktop this is the native Settings window, including for saved remote projects. In a browser, Settings is inside the main view, and microphone capture requires a secure context. The **Dictation**, **Playback** and **Conversation** cards each show their status.
 
-1. In **Dictation**, choose the [device engine](#desktop-dictation) in local desktop Preferences. Browser and mobile clients use the API only.
+1. In the desktop **Settings** window, choose the [device engine](#desktop-dictation) under **Dictation**. Browser clients use the API.
 2. For API dictation and playback, open **API credentials** from either card. Enter the **API key** and optionally set the **Base URL**, **Transcription model** and **Speech model**. If the two directions need different services, enable **Separate providers for input and output**, fill their fields, then **Save**.
 3. **Playback** shows the **Provider**. Set **Default voice**, **Playback mode** and **Output format**, then **Save**.
 
@@ -14,9 +16,9 @@ The backend can also use `OPENAI_API_KEY` and `OPENAI_BASE_URL` for shared defau
 
 | Setting | Meaning / default |
 | --- | --- |
-| Base URL | OpenAI-compatible API root, default `https://api.openai.com/v1`. Input uses `audio/transcriptions`; output uses `audio/speech`. |
-| Transcription model / Input model | Model accepted by the STT endpoint; default `gpt-4o-mini-transcribe`. |
-| Speech model / Output model | Model accepted by the TTS endpoint; default `gpt-4o-mini-tts`. |
+| Base URL | OpenAI-compatible API root, default `https://api.openai.com/v1`. Input uses `audio/transcriptions`; output uses `realtime` (WebSocket, WAV) for `gpt-realtime-*` models and `audio/speech` for other TTS models. |
+| Transcription model / Input model | Model accepted by the STT endpoint; default `gpt-transcribe`. |
+| Speech model / Output model | Model accepted by the TTS endpoint; default `gpt-realtime-2.1-mini`. |
 | Default voice | Provider voice identifier; default `alloy`. It is not an OS voice picker. |
 | Streaming | Default. Begins playback as audio arrives, when provider and browser support the selected format. |
 | Buffered | Waits for the complete audio response before playing. |
@@ -35,17 +37,15 @@ The playback test uses the selected playback mode/format immediately, but endpoi
 ## Dictate a prompt {#dictate}
 
 1. Keep **Prompt voice input** enabled in **Voice** (it is on by default).
-2. In **More actions**, check **Dictation mode**. Uncheck the active mode before choosing the other one.
-3. Hold the microphone next to **More actions** (or hold Space with the button focused), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
+2. In **More actions**, check **Dictation mode** (checking either voice mode switches directly to it and shows its button next to **More actions**).
+3. Use the same composer microphone next to **More actions** for local and saved remote projects. Hold the button (or hold Space while it has focus), speak, then release to transcribe. Allow microphone access when prompted. Switching conversations or closing the composer cancels dictation.
 4. Review the text. It replaces the original selection only if the draft and selection are unchanged; otherwise choose **Insert transcript** in normal mode or **Discard transcript** before dictating again. Dictation never sends the prompt.
 
-If the API uses WAV fallback on Linux Tauri, dictation and **Test API input** stop recording at 24 seconds. The clip stays on this device until you choose **Transcribe** to send it to the speech provider or **Cancel** to discard it.
-
-Encoded API recordings also stop at a size limit and offer the same **Transcribe** and **Cancel** choices.
+Local Hex recordings stop at 120 seconds. API recordings stop automatically at the request size limit (about 49 seconds for desktop WAV capture, or up to 120 seconds within the browser size budget) and transcribe automatically.
 
 ### Choose a desktop engine {#desktop-dictation}
 
-In local desktop **Preferences → Voice → Dictation**, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected server's API settings and requires a secure context for microphone access.
+In desktop **Settings → Voice → Dictation**, set **Dictation engine on this device**. This choice applies across projects on the device. **API provider** uses the connected project's server settings.
 
 - If your saved engine is unavailable, choose **Hex (local)** if offered, or **API provider**. On Intel Macs and Macs running versions before macOS 15, use **API provider**.
 - **Dictation** shows the remaining download size, per component and in total, before you choose **Activate Hex**. Activation verifies and reuses compatible files, downloads what is missing, and selects Hex when ready. Use **Cancel Hex activation** to stop or **Resume Hex activation** when offered. Failure or cancellation keeps your previous engine. Selecting ready **Hex (local)** starts no download.
@@ -55,11 +55,7 @@ Ubuntu 24.04 meets the glibc requirement; Ubuntu 22.04 does not. Hex detects the
 
 Hex loads its model in the background when you start recording and keeps it ready for three minutes after the last dictation.
 
-Local recognition works offline, including with WSL projects opened in the local app. In a compatible remote-server window, click the microphone to open the local **Dictate on this device** window. Check the destination, then use its recording and insertion controls. Only text returns to the draft; the remote project still needs its server connection.
-
-In a remote Tauri window on Linux, **Test API input** checks the server’s speech API without changing the dictation engine. For each API recording, check the server address in the native microphone prompt before confirming. Capture uses PulseAudio or PipeWire’s PulseAudio service and always has the 24-second WAV limit described above.
-
-Gemini Live and OpenAI Realtime are unavailable in remote Tauri windows on Linux: these windows use the native recorder for dictation and input tests, and WebKit blocks direct microphone access.
+In a desktop project tab, use the composer's microphone for local or remote projects. **Hex (local)** transcribes offline on this device, including for a WSL project. **API provider** sends the recording through the selected project's backend. The transcript returns to the composer for review.
 
 ## Read messages aloud {#playback}
 
@@ -71,12 +67,12 @@ Playback uses CodeNomad's text projection, not a narrated screenshot: binary/ima
 
 ## Voice conversation {#conversation}
 
-Gemini Live and OpenAI Realtime are available only for sessions on the server that opened this window.
+In a saved server's session, Gemini Live and OpenAI Realtime run on that server with its provider settings and keys, using the engine selected on this device; each saved server asks for its own consent.
 
 In **Conversation**, choose a **Conversation engine**:
 
-- **Classic** needs only configured playback in a supported format. In **More actions**, check **Conversation mode**. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
-- **Gemini Live** and **OpenAI Realtime** each have their own **API key**, **Model** and optional **Voice**. Save the selected provider's settings. Open the target session, choose **Conversation mode** under **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access.
+- **Classic** needs only configured playback in a supported format. In **More actions**, check **Conversation mode**, then use the speaker button next to **More actions** to start or stop it. CodeNomad reads the completed `spoken` summary of each reply in the active main session. The mode applies to the project tab until you uncheck it or reload.
+- **Gemini Live** and **OpenAI Realtime** each have their own **API key**, **Model** and optional **Voice**. Save the selected provider's settings. Open the target session, check **Conversation mode** under **More actions**, activate the speaker button next to **More actions**, and choose **Agree and start** when the provider consent dialog appears. Allow microphone access.
 
 If the provider becomes unavailable while the consent dialog is open, choose **Voice settings** to open the **Conversation** card.
 

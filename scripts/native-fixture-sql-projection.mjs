@@ -28,7 +28,7 @@ export function projectFailureSQL(state) {
   return {
     stringPolicy: "bounded-sha256-or-omitted",
     document: { ...identifiers(doc, ["id"]), ...numbers(doc, ["revision", "launchedCount", "settledCount", "successfulCount"]),
-      state: member(doc.state, ["paused", "running", "stopped", "finished"]),
+      state: member(doc.state, ["paused", "running", "stopped", "finished", "blocked"]),
       scheduleActivation: { state: member(doc.scheduleActivation?.state, ["prepared", "partial", "ready", "failed"]) },
       calendarOwner: { auxiliaryReady: owner?.auxiliaryReady === true,
         slotCount: integer(owner?.slotCount ?? owner?.slots?.length), operation: { pending: !!owner?.operation?.pending } },

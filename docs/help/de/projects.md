@@ -4,9 +4,9 @@ Ein Projekt-Tab verbindet CodeNomad mit einem Ordner auf dem Backend-Rechner. Da
 
 ## Projekt öffnen {#open-project}
 
-Klicken Sie auf **Neue Instanz** (`+`) oder drücken Sie `Ctrl/Cmd+N`, um einen neuen leeren Tab zu öffnen. Wählen Sie ein Projekt unter **Zuletzt verwendete Tabs** oder **Durchsuchen**. Wenn keine Tabs wiederhergestellt werden oder der letzte Tab geschlossen wird, zeigt CodeNomad einen leeren Tab. Klonen und temporäre Tabs verwenden das lokale Backend.
+Wenn kein Tab wiederhergestellt oder der letzte geschlossen wird, zeigt CodeNomad einen leeren Tab. Öffnen Sie in einem Projekt-Tab über **Neuer Tab** (`+`) oder `Ctrl/Cmd+N` einen leeren Tab. Im verbundenen, bereiten leeren Tab startet die Tastenkombination **Ordner auswählen**, wenn der Fokus im Schnellstarter außerhalb eines Textfelds liegt. Wählen Sie ein Projekt unter **Durchsuchen** oder **Zuletzt verwendete Tabs**. **Temporärer Tab** und **Git-Repo klonen** verwenden den lokalen Server.
 
-Unter den zuletzt verwendeten Tabs wechselt **Offen** zu einem Tab in diesem Fenster. Der grüne Punkt **Anderswo geöffnet** zeigt eine Verbindung auf dem Projektserver außerhalb dieses Fensters an. Ein Klick auf die Zeile öffnet einen eigenen Tab.
+Unter den zuletzt verwendeten Tabs wechselt die Schaltfläche **Offen** in der Akzentfarbe des Designs zum vorhandenen Tab in diesem Fenster. Der grüne Punkt **Anderswo geöffnet** zeigt eine Verbindung auf dem Projektserver außerhalb dieses Fensters an. Ein Klick auf die Zeile öffnet einen eigenen Tab.
 
 [Ein Remote-Projekt in einem Tab öffnen](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 
@@ -16,14 +16,16 @@ Einen Remote-Server zu durchsuchen bedeutet, dessen Dateisystem zu durchsuchen, 
 
 Klonen schreibt ein Repository ins Zielverzeichnis. **Zielordner zuerst entfernen, falls er bereits existiert.** ist destruktiv: Aktivieren Sie dies nur, wenn alles dort Vorhandene gelöscht werden darf. Verwenden Sie im Zweifel ein neues Ziel. Ein fehlgeschlagener Klon ist kein Grund, ein vorhandenes Projekt zu löschen; prüfen Sie vor dem Wiederholen das gemeldete Ziel und den Fehler.
 
-Zuletzt verwendete Einträge sind Verknüpfungen. Das Aktionsmenü im leeren Tab bietet je nach Eintrag **Arbeitsbereich umbenennen** und **Aus Liste entfernen**; Dateien und Unterhaltungen bleiben erhalten. Im leeren Tab und im Schnellstarter erzeugt ein Klick auf lokale/entfernte Projekte oder SideCars ein neues Vorkommen, auch wenn sie geöffnet sind. Die separate Aktion **Offen** (**Zum offenen Projekt wechseln**) wählt das vorhandene Vorkommen.
+Zuletzt verwendete Einträge sind Verknüpfungen. Das Aktionsmenü im leeren Tab bietet je nach Eintrag **Arbeitsbereich umbenennen** und **Aus Liste entfernen**; Dateien und Unterhaltungen bleiben erhalten. Im leeren Tab und im Schnellstarter erzeugt ein Klick auf lokale/entfernte Projekte oder SideCars ein neues Vorkommen, auch wenn sie geöffnet sind. Die separate Aktion **Offen** (**Zum offenen Projekt wechseln**) wählt das vorhandene Vorkommen. Das Feld **Zuletzt verwendete Tabs durchsuchen** filtert **Zuletzt verwendete Tabs** nach Name oder Pfad. **Zuletzt verwendete Tabs** behält die letzten 200 geöffneten.
 
 Die Aktion zum Wechseln wählt auch einen Tab aus, der auf seinen Server wartet, und schließt den leeren Ausgangstab.
 
-## Schnellstarter für neue Instanzen verwenden {#new-instance-launcher}
+## Schnellstarter für neue Tabs verwenden {#new-instance-launcher}
 
-Halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf; bei Tastaturfokus dort verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
-Tab öffnet die Suche, Pfeiltasten und Enter wählen aus, Escape setzt den Fokus zurück auf `+`.
+Wählen Sie das kleine Dreieck in der Ecke von `+`, halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf. Bei Tastaturfokus auf `+` verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
+Mit Tab gelangen Sie zur Suche. Bewegen Sie den Mauszeiger über eine Zeile oder markieren Sie sie mit den Pfeiltasten. Enter öffnet das markierte Ergebnis oder das erste, wenn keines markiert ist. Escape setzt den Fokus zurück auf `+`.
+
+Wählen Sie im Schnellstarter einen laufenden SideCar anhand seines Namens aus, um ihn in einem neuen Tab zu öffnen.
 
 ## Projekt-Tab schließen {#close-stop}
 
@@ -36,7 +38,7 @@ Tab öffnet die Suche, Pfeiltasten und Enter wählen aus, Escape setzt den Fokus
 | Tab schließen | Entfernt die CodeNomad-Projektverbindung dieses Tabs; ein anderer, separat geöffneter Tab desselben Ordners bleibt unberührt | Löscht weder Projektdateien noch nativen Verlauf, stoppt keine Sitzungen und entlädt nicht die OpenCode-Location |
 | Sitzung stoppen | Ausführung der ausgewählten Unterhaltung | Schließt weder Projekt noch löscht es dessen Verlauf |
 
-Ungesendete Entwürfe und Anhänge des geschlossenen Tabs kehren zurück, wenn Sie denselben Ordner in diesem Fenster erneut öffnen; das Fenster behält sie für seine 16 zuletzt geschlossenen Projekte, bis es neu geladen oder geschlossen wird. Sie gehören nicht zur Startwiederherstellung.
+Ungesendete Entwürfe und Anhänge kehren zurück, wenn Sie denselben Ordner im Fenster erneut öffnen. Das Fenster hält reguläre Entwürfe für bis zu 16 kürzlich geschlossene Projekte, solange es geöffnet bleibt. CodeNomad speichert geeignete Entwürfe und Anhänge geschlossener Tabs über das Neuladen hinweg, wenn es den Eingang eines unbestätigten Prompts prüfen muss.
 
 Beim Schließen oder Neuladen eines Fensters oder Browser-Tabs und beim Beenden der App fordert CodeNomad die Server auf, die zugehörigen Projektverbindungen freizugeben. Auf einem nicht erreichbaren Server können die Einträge bestehen bleiben. Andere Fenster behalten ihre Tabs. Die Startwiederherstellung verbindet gespeicherte Tabs erneut und behält offene temporäre Ordner. Stoppen Sie Ausführungen ausdrücklich, wenn Sie sie beenden möchten. Hinweise zur Wartung des gemeinsamen Dienstes finden Sie unter [OpenCode-Einrichtung](opencode.md).
 
@@ -46,7 +48,7 @@ Ein duplizierter Browser-Tab öffnet eigene Projektverbindungen. Eine noch offen
 
 ## Remote-Tabs wiederherstellen {#restore-remote-tabs}
 
-Beim Neuladen bleiben bei aktivierter Wiederherstellung Reihenfolge, Auswahl und Entwürfe der Remote-Tabs erhalten. Ein unerreichbarer Server hinterlässt einen wartenden Tab: Wählen Sie **Wiederholen**, sobald er erreichbar ist, oder **Verbinden** mit Benutzername/Passwort oder einem Link im Feld **Neuer Kopplungslink**. Andere Server bleiben nutzbar. **Server nicht gefunden** bedeutet, dass der gespeicherte Server fehlt.
+Mit aktivierter Wiederherstellung behalten entfernte Tabs beim Neuladen Reihenfolge, Auswahl und Entwürfe. Wählen Sie **Erneut versuchen**, wenn der Server wieder erreichbar ist. Zur erneuten Kopplung über HTTPS oder den Tunnel fügen Sie einen Link unter **Neuer Kopplungslink** ein und wählen **Verbinden**. Benutzername und Kennwort gelten nur für Loopback-HTTP. Andere Server bleiben nutzbar. **Server nicht gefunden** bedeutet, dass der gespeicherte Server fehlt.
 
 **Wiederholen** verbindet das Projekt auf dem gespeicherten Server erneut und erstellt seine Verbindung bei Bedarf neu.
 
@@ -60,19 +62,21 @@ Beim Neuladen bleiben bei aktivierter Wiederherstellung Reihenfolge, Auswahl und
 
 | Auswahl | Wirkung | Wiederherstellung |
 | --- | --- | --- |
-| Behalten | Schließt das Projekt in CodeNomad, behält Ordner und Unterhaltungen, entfernt den temporären Status und fügt ein zuletzt verwendetes Projekt hinzu | Über zuletzt verwendete Einträge erneut öffnen; der Ordner wird nicht verschoben |
+| Behalten | Schließt das Projekt in CodeNomad, behält Ordner und Unterhaltungen, entfernt den temporären Status und fügt es zu **Zuletzt verwendete Tabs** hinzu | Über **Zuletzt verwendete Tabs** erneut öffnen; der Ordner wird nicht verschoben |
 | Verwerfen | Löscht Unterhaltungen, Dateien und ungesendete Entwürfe des temporären Arbeitsbereichs | Nicht rückgängig zu machen; benötigte Inhalte vorher anderswo sichern |
 | Abbrechen | Lässt den temporären Arbeitsbereich geöffnet | Weiterarbeiten oder später entscheiden |
 
 Ein unberührter temporärer Tab ohne Unterhaltung, Datei oder ungesendeten Entwurf wird beim Schließen stillschweigend verworfen. Geöffnete temporäre Tabs nehmen an der normalen Startwiederherstellung teil.
 
-Verwerfen wird verweigert, während eine Unterhaltung läuft oder der Ordner in einem anderen Tab/Fenster geöffnet ist. Stoppen Sie zuerst die Ausführung und schließen Sie die anderen Ansichten. Nach fehlgeschlagenem Verwerfen bleibt der Ordner temporär: Beheben Sie das gemeldete Problem und versuchen Sie es erneut, statt manuell ein übergeordnetes Verzeichnis zu löschen.
+Verwerfen wird verweigert, während eine Unterhaltung läuft oder der Ordner in einem anderen Tab/Fenster geöffnet ist. Stoppen Sie zuerst die Ausführung und schließen Sie die anderen Ansichten. Wenn der Ordner nicht entfernt werden konnte, beheben Sie das gemeldete Problem und versuchen Sie es erneut. Das Schreiben des Registers kann scheitern, nachdem Ordner und Arbeitsbereichseintrag entfernt wurden. Dann gibt es keinen Arbeitsbereich mehr, für den Sie den Vorgang wiederholen können.
 
 ## Worktree auswählen oder erstellen {#select-create-worktree}
 
 1. Öffnen Sie eine übergeordnete Unterhaltung und verwenden Sie deren Worktree-Auswahl im Eingabefeld. In schmalen Layouts besteht sie nur aus einem Pfeil.
 2. Wählen Sie einen vorhandenen gefundenen Worktree oder **+ Worktree erstellen**.
 3. Geben Sie zum Erstellen **Name** ein und wählen Sie **Worktree erstellen und verwenden**.
+
+Jede Worktree-Zeile bietet außerdem **Pfad kopieren** und bei lokalen Projekten in der Desktop-App **Im Dateimanager öffnen**.
 
 Ist das Projekt ein Ordner innerhalb eines Repositorys, werden nur Worktrees aufgeführt, die diesen Ordner enthalten. Um aus einem solchen Ordner einen Worktree zu erstellen, muss Git ihn verfolgen. Ein neuer Branch-Name beginnt am HEAD des ausgewählten Checkouts. Ein vorhandener Branch-Name verwendet dessen aktuelle Revision; Git kann einen bereits anderswo ausgecheckten Branch verweigern. Worktrees verwenden standardmäßig `.codenomad/worktrees`. Nicht committete Änderungen bleiben im ursprünglichen Checkout; die Erstellung kopiert sie nicht in den neuen Worktree.
 

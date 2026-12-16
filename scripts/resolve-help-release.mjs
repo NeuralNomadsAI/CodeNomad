@@ -3,16 +3,14 @@ import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { readDownloads, validateRelease } from "./build-help.mjs"
 
-// Resolves the newest complete stable vX.Y.Z release (Tauri/Electron) and the newest complete
-// stable rune-vX.Y.Z release (Rune, optional until published), for the help-pages workflow only.
+// Resolves the newest complete stable release (vX.Y.Z or rune-vX.Y.Z) carrying every Rune and
+// standalone server asset listed in docs/help/downloads.json, for the help-pages workflow only.
 // Local and pull-request builds never call it (see dev-docs/USER_HELP.md).
 const repo = "https://github.com/NeuralNomadsAI/CodeNomad"
 const FIRST_PAGE = "https://api.github.com/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100"
 // GitHub paginates this listing through the numeric path of NeuralNomadsAI/CodeNomad (id 1087925615).
 const PAGE_PATH = /^\/(?:repos\/NeuralNomadsAI\/CodeNomad|repositories\/1087925615)\/releases$/
-const CLASSIC_TAG = /^v(\d+\.\d+\.\d+)$/
-const RUNE_TAG = /^(?:rune-)?v(\d+\.\d+\.\d+)$/
-const STANDALONE_RUNE_TAG = /^rune-v(\d+\.\d+\.\d+)$/
+const STABLE_TAG = /^(?:rune-)?v(\d+\.\d+\.\d+)$/
 const UTC_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 
 const plainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
@@ -20,10 +18,7 @@ const validDate = (value) => typeof value === "string" && UTC_DATE.test(value) &
 // Workflow command data must not end the command or start a new line.
 const commandData = (value) => String(value).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")
 // Early non-prerelease builds such as v0.2.8-dev carry no stable version; only vMAJOR.MINOR.PATCH and rune-vMAJOR.MINOR.PATCH qualify.
-const isClassicCandidate = (release) => !release.draft && !release.prerelease && CLASSIC_TAG.test(release.tag_name)
-const hasRuneAsset = (release) => Array.isArray(release.assets) && release.assets.some((asset) => typeof asset?.name === "string" && asset.name.startsWith("CodeNomad-Rune-"))
-const isRuneCandidate = (release) => !release.draft && !release.prerelease && (STANDALONE_RUNE_TAG.test(release.tag_name) || (CLASSIC_TAG.test(release.tag_name) && hasRuneAsset(release)))
-const isCandidate = (release) => isClassicCandidate(release) || isRuneCandidate(release)
+const isCandidate = (release) => !release.draft && !release.prerelease && STABLE_TAG.test(release.tag_name)
 
 function checkRelease(release, index) {
   const fail = (message) => { throw new Error(`GitHub releases: entry ${index} ${message}`) }
@@ -41,13 +36,25 @@ function checkRelease(release, index) {
 
 const newestFirst = (left, right) => Date.parse(right.published_at) - Date.parse(left.published_at)
 
-function selectStream(candidates, tagPattern, streamDownloads) {
+/**
+ * Picks the newest complete published vMAJOR.MINOR.PATCH or rune-vMAJOR.MINOR.PATCH release.
+ * Drafts, prereleases and other tags are ignored. Newer stable releases still missing assets are
+ * returned in `skipped`; throws on malformed data or when no complete stable release exists.
+ */
+export function selectRelease(releases, downloads) {
+  if (!Array.isArray(releases)) throw new Error("GitHub releases: expected a list")
+  if (!Array.isArray(downloads) || !downloads.length) throw new Error("downloads.json: expected a non-empty list")
+  releases.forEach(checkRelease)
+  const candidates = releases.filter(isCandidate)
+  const tags = candidates.map((release) => release.tag_name)
+  const duplicate = tags.find((tag, index) => tags.indexOf(tag) !== index)
+  if (duplicate) throw new Error(`GitHub releases: ${duplicate} is listed twice`)
   const skipped = []
   for (const release of [...candidates].sort(newestFirst)) {
-    const version = tagPattern.exec(release.tag_name)[1]
+    const version = STABLE_TAG.exec(release.tag_name)[1]
     const assets = {}
     const missing = []
-    for (const entry of streamDownloads) {
+    for (const entry of downloads) {
       const name = entry.template.replace("{version}", version)
       const named = release.assets.filter((asset) => asset.name === name)
       if (named.length > 1) throw new Error(`GitHub releases: ${release.tag_name} lists ${name} ${named.length} times`)
@@ -64,41 +71,11 @@ function selectStream(candidates, tagPattern, streamDownloads) {
       skipped.push({ tag: release.tag_name, missing })
       continue
     }
-    return { release: { tag: release.tag_name, version, publishedAt: release.published_at, assets }, skipped }
+    const selected = { tag: release.tag_name, version, publishedAt: release.published_at, assets }
+    validateRelease(selected, downloads)
+    return { release: selected, skipped }
   }
-  return { release: null, skipped }
-}
-
-/**
- * Picks the newest complete published vMAJOR.MINOR.PATCH release (Tauri/Electron) and, when
- * available, the newest complete published rune-vMAJOR.MINOR.PATCH release (Rune). Drafts,
- * prereleases and other tags are ignored. Newer stable releases still missing assets are returned
- * in `skipped`; throws on malformed data or when no complete vMAJOR.MINOR.PATCH release exists.
- */
-export function selectRelease(releases, downloads) {
-  if (!Array.isArray(releases)) throw new Error("GitHub releases: expected a list")
-  if (!Array.isArray(downloads) || !downloads.length) throw new Error("downloads.json: expected a non-empty list")
-  releases.forEach(checkRelease)
-  const candidates = releases.filter(isCandidate)
-  const tags = candidates.map((release) => release.tag_name)
-  const duplicate = tags.find((tag, index) => tags.indexOf(tag) !== index)
-  if (duplicate) throw new Error(`GitHub releases: ${duplicate} is listed twice`)
-  const isRuneStream = (entry) => entry.host === "rune" || entry.host === "server"
-  const classicDownloads = downloads.filter((entry) => !isRuneStream(entry))
-  const runeDownloads = downloads.filter(isRuneStream)
-  const classic = selectStream(candidates.filter(isClassicCandidate), CLASSIC_TAG, classicDownloads)
-  if (!classic.release) {
-    throw new Error(`GitHub releases: no stable release has every downloads.json asset${classic.skipped.length ? ` (incomplete: ${classic.skipped.map((item) => item.tag).join(", ")})` : ""}`)
-  }
-  const selected = { ...classic.release }
-  const skipped = [...classic.skipped]
-  if (runeDownloads.length) {
-    const rune = selectStream(candidates.filter(isRuneCandidate), RUNE_TAG, runeDownloads)
-    skipped.push(...rune.skipped)
-    if (rune.release) selected.rune = rune.release
-  }
-  validateRelease(selected, downloads)
-  return { release: selected, skipped }
+  throw new Error(`GitHub releases: no stable release has every downloads.json asset${skipped.length ? ` (incomplete: ${skipped.map((item) => item.tag).join(", ")})` : ""}`)
 }
 
 /** Returns the `rel="next"` page of a GitHub Link header, accepted only for this repository's release listing. */
@@ -151,13 +128,11 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   const downloads = await readDownloads()
   const { release, skipped } = selectRelease(await fetchReleases({ fetch, token: env.GH_TOKEN }), downloads)
   for (const { tag, missing } of skipped) {
-    const isRuneSkip = STANDALONE_RUNE_TAG.test(tag) || missing.every((name) => name.startsWith("CodeNomad-Rune-") || name.startsWith("CodeNomad-Server-"))
-    const target = isRuneSkip ? (release.rune?.tag ?? "Tauri fallback") : release.tag
-    log(`::notice title=Help release::${commandData(`Download links use ${target}: newer stable release ${tag} is missing ${missing.join(", ")}`)}`)
+    log(`::notice title=Help release::${commandData(`Download links use ${release.tag}: newer stable release ${tag} is missing ${missing.join(", ")}`)}`)
   }
   await writeFile(output, `${JSON.stringify(release, null, 2)}\n`)
   validateRelease(JSON.parse(await readFile(output, "utf8")), downloads)
-  log(`Resolved help downloads from ${release.tag} (${release.publishedAt})${release.rune ? ` and ${release.rune.tag} (${release.rune.publishedAt})` : " (no complete rune-v* release yet)"}`)
+  log(`Resolved help downloads from ${release.tag} (${release.publishedAt})`)
   return release
 }
 

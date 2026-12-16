@@ -1,0 +1,446 @@
+use super::{GRIP_VERTICAL, SHIELD, ZAP, section_drag};
+use crate::{
+    Length, Space, TextRole, kit,
+    layout::{self, Layout},
+    tokens,
+};
+use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use std::rc::Rc;
+
+/// Full-width two-segment Permissions mode toggle matching Solid `ConversationPermissions`:
+/// square `.window-action.icon-toggle` buttons with `Zap`/`Shield` icons and active accent fill.
+pub fn permissions_toggle<S: 'static>(
+    label: &str,
+    options: [&str; 2],
+    selected: Option<usize>,
+    disabled: bool,
+    locale: &str,
+    choose: impl Fn(&mut S, usize) + Clone + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = &*kit(dark);
+    let (active_bg, active_hover) = t.icon_toggle_active_fills();
+    let control_bg = t.color("surface-control");
+    let inactive_hover = t.color("surface-hover");
+    let border = t.color("border-base");
+    let control_h = t
+        .length(if layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::Control
+        })
+        .px();
+    let icons = [&ZAP, &SHIELD];
+
+    let container = row().full_width().fill(control_bg);
+    let items = options.iter().enumerate().map(|(index, &option)| {
+        let active = selected == Some(index);
+        let fg = if active {
+            t.color("text-on-accent")
+        } else {
+            t.color("text-secondary")
+        };
+        let (fill, hover_fill) = if active {
+            (active_bg, active_hover)
+        } else {
+            (control_bg, inactive_hover)
+        };
+        let borders = if index == 0 {
+            [1.0, 1.0, 1.0, 1.0]
+        } else {
+            [1.0, 1.0, 1.0, 0.0]
+        };
+        let mut segment = row()
+            .grow(1.0)
+            .min_w(0.0)
+            .shrink()
+            .min_h(control_h)
+            .center()
+            .px(t.space(Space::Sm).px())
+            .py(t.space(Space::Xs).px())
+            .gap(t.space(Space::Xs).px())
+            .radius(0.0)
+            .fill(fill)
+            .border_sides(borders, border)
+            .border_layout()
+            .focus_ring(2.0, 2.0, k.c.border_focus)
+            .child(
+                icon(icons[index], 14.0)
+                    .key(format!("permission-mode-icon-{index}"))
+                    .color(fg)
+                    .a11y_hidden(),
+            )
+            .child(
+                text(option)
+                    .text_role(TextRole::Small)
+                    .color(fg)
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .a11y_hidden(),
+            );
+        if !disabled {
+            segment = segment.hover(hover_fill);
+        } else {
+            segment = segment.opacity(0.65);
+        }
+        crate::segmented::CustomSegment::new(format!("segment{index}"), option, segment)
+    });
+
+    crate::segmented::CustomSegmented::new("", label)
+        .selected(selected)
+        .activation(crate::segmented::SegmentedActivation::ExplicitCommit)
+        .availability(if disabled {
+            crate::segmented::SegmentedAvailability::AriaDisabledFocusable
+        } else {
+            crate::segmented::SegmentedAvailability::Enabled
+        })
+        .locale(locale)
+        .container(container)
+        .items(items)
+        .on_select(choose)
+        .build()
+}
+
+/// Semantic drag event reported by [`status_section_header`]'s reorder grip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SectionDrag {
+    Start,
+    Move {
+        preview: section_drag::Located,
+        pointer: [f32; 2],
+    },
+    Step(i8),
+    End,
+}
+
+/// Status section header with chevron, small muted regular title, optional
+/// inline content (e.g. Tokens chips directly on the title row), info icon, and reorder grip.
+#[allow(clippy::too_many_arguments)]
+pub fn status_section_header<S: 'static>(
+    section_id: &str,
+    title: &str,
+    expanded: bool,
+    inline_chips: Option<Vec<El>>,
+    summary: Option<&str>,
+    info: Option<El>,
+    grip_label: &str,
+    dragging: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    on_drag: impl Fn(&mut S, SectionDrag, &mut Tx) + 'static,
+    on_move_key: impl Fn(&mut S, i8, &mut Tx) + 'static,
+) -> El {
+    status_section_header_with_extra(
+        section_id,
+        title,
+        expanded,
+        inline_chips,
+        None,
+        summary,
+        info,
+        grip_label,
+        dragging,
+        toggle,
+        on_drag,
+        on_move_key,
+    )
+}
+
+/// Status section header supporting an optional custom trailing summary element when collapsed
+/// (such as a compact quota bar or status pill), well-spaced from the section title.
+#[allow(clippy::too_many_arguments)]
+pub fn status_section_header_with_extra<S: 'static>(
+    section_id: &str,
+    title: &str,
+    expanded: bool,
+    inline_chips: Option<Vec<El>>,
+    header_extra: Option<El>,
+    summary: Option<&str>,
+    info: Option<El>,
+    grip_label: &str,
+    dragging: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    on_drag: impl Fn(&mut S, SectionDrag, &mut Tx) + 'static,
+    on_move_key: impl Fn(&mut S, i8, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-secondary"));
+    let header_font = TextStyle::new(
+        t.number("font-size-sm").px(),
+        t.number("font-weight-regular").px(),
+    );
+    let has_inline_chips = inline_chips.is_some();
+    let section_left = row()
+        .shrink()
+        .min_w(0.0)
+        .min_h(22.0)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .child(chev)
+        .child(
+            text(title)
+                .font(header_font)
+                .color(t.color("text-secondary"))
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        );
+    let trigger_min_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        36.0
+    };
+    let (a11y_label, help) = match summary {
+        Some(summary_text) => (
+            format!("{title} · {summary_text}"),
+            Some(summary_text.to_owned()),
+        ),
+        None => (title.to_owned(), None),
+    };
+    let mut trigger_row = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(trigger_min_h)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .pl(t.space(Space::Md).px())
+        .pr(t.space(Space::Sm).px())
+        .py(t.space(Space::Sm).px())
+        .child(section_left);
+    if let Some(chips) = inline_chips {
+        if expanded {
+            // Solid `status-tokens.css`: expanded chips start right beside `Tokens` and wrap
+            // cleanly on the title row.
+            trigger_row = trigger_row.flex_wrap().children(chips);
+        } else {
+            // Solid `status-tokens.css`: collapsed chips stay inline on one clipped strip,
+            // spaced cleanly away from the title.
+            trigger_row = trigger_row.child(
+                row()
+                    .key("status-session-usage-strip")
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .pl(t.space(Space::Sm).px())
+                    .items_center()
+                    .justify_end()
+                    .gap(t.space(Space::Xs).px())
+                    .clip_rounded(0.0)
+                    .children(chips),
+            );
+        }
+    } else if let Some(extra) = header_extra {
+        trigger_row = trigger_row.child(
+            row()
+                .key(format!("status-section-extra-{section_id}"))
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .pl(t.space(Space::Md).px())
+                .items_center()
+                .justify_end()
+                .gap(t.space(Space::Xs).px())
+                .child(extra),
+        );
+    } else if let Some(summary) = summary {
+        trigger_row = trigger_row.child(
+            row()
+                .key(format!("status-section-summary-{section_id}"))
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .pl(t.space(Space::Md).px())
+                .items_center()
+                .justify_end()
+                .child(
+                    text(summary)
+                        .text_role(TextRole::Small)
+                        .color(t.color("text-muted"))
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0),
+                ),
+        );
+    } else {
+        trigger_row = trigger_row.child(el().grow(1.0).min_w(0.0));
+    }
+    let trigger = crate::disclosure::Disclosure::<S>::new(expanded)
+        .key("trigger")
+        .label(a11y_label)
+        .maybe_help(help)
+        .trigger(trigger_row)
+        .on_toggle_tx(toggle)
+        .build_trigger();
+
+    let grip_key = format!("status-grip-{section_id}");
+    let dragged_key = section_id.to_owned();
+    let on_drag = Rc::new(on_drag);
+    let (grip_w, grip_h) = if layout::touch_controls() {
+        let side = t.length(Length::TouchTarget).px();
+        (side, side)
+    } else {
+        (20.0, 24.0)
+    };
+    let grip_name = format!("{title} · {grip_label}");
+    let grip = crate::icon_button::IconButton::<S>::action(&GRIP_VERTICAL, grip_name)
+        .help(grip_label)
+        .key(grip_key)
+        .dimensions(grip_w, grip_h)
+        .icon_size(12.0)
+        .activate_on_space(false)
+        .build()
+        .cursor(if dragging {
+            Cursor::Grabbing
+        } else {
+            Cursor::Grab
+        })
+        .on_drag(
+            move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
+                rune::Phase::Down | rune::Phase::Move => {
+                    if drag.phase == rune::Phase::Down {
+                        on_drag(s, SectionDrag::Start, tx);
+                    }
+                    let point = drag.window_point();
+                    let key = dragged_key.clone();
+                    let on_drag = on_drag.clone();
+                    tx.read_elements(move |s, elements, tx| {
+                        if let Some(preview) = section_drag::locate(elements, &key, point) {
+                            on_drag(
+                                s,
+                                SectionDrag::Move {
+                                    preview,
+                                    pointer: point,
+                                },
+                                tx,
+                            );
+                        }
+                    });
+                }
+                rune::Phase::Up if drag.cancelled() => on_drag(s, SectionDrag::End, tx),
+                rune::Phase::Up => {
+                    let point = drag.window_point();
+                    let key = dragged_key.clone();
+                    let on_drag = on_drag.clone();
+                    tx.read_elements(move |s, elements, tx| {
+                        let distance = section_drag::drop_distance(elements, &key, point);
+                        for _ in 0..distance.unsigned_abs() {
+                            on_drag(s, SectionDrag::Step(distance.signum() as i8), tx);
+                        }
+                        on_drag(s, SectionDrag::End, tx);
+                    });
+                }
+            },
+        )
+        .on_key(move |s, event, tx| {
+            if event.mods != rune::Mods::default() {
+                return false;
+            }
+            match event.key {
+                rune::Key::Up => {
+                    on_move_key(s, -1, tx);
+                    true
+                }
+                rune::Key::Down => {
+                    on_move_key(s, 1, tx);
+                    true
+                }
+                _ => false,
+            }
+        });
+
+    let trailing = row()
+        .min_h(26.0)
+        .items_center()
+        .py(if has_inline_chips && expanded {
+            t.space(Space::Xs).px()
+        } else {
+            0.0
+        })
+        .children(info)
+        .child(grip);
+
+    let mut bar = row()
+        .key(format!("status-section-header-{section_id}"))
+        .role("group")
+        .w_full()
+        .pr(t.space(Space::Xs).px())
+        .child(trigger)
+        .child(trailing);
+    bar = if has_inline_chips && expanded {
+        bar.items_start()
+    } else {
+        bar.items_center()
+    };
+    bar
+}
+
+/// Accordion item container matching Solid `.right-panel-accordion-item` + `.right-panel-accordion-content`.
+pub fn status_section_item(section_key: &'static str, header: El, body: Option<El>) -> El {
+    let t = tokens(layout::dark());
+    let mut item = col()
+        .key(section_key)
+        .full_width()
+        .fill(t.color("surface-secondary"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_layout()
+        .child(header);
+    if let Some(body) = body {
+        item = item.child(
+            col()
+                .full_width()
+                .px(t.space(Space::Md).px())
+                .pb(t.space(Space::Md).px())
+                .child(body),
+        );
+    }
+    item
+}
+
+/// MCP server status card on `--surface-secondary` with a subtle border, matching Solid `InstanceServiceStatus`.
+pub fn mcp_server_card(help_text: &str, child: El) -> El {
+    crate::card::Card::secondary()
+        .frame_border(crate::card::CardBorder::Subtle)
+        .pad_style(crate::card::CardPadding::Compact)
+        .separate(Space::Xs)
+        .help(help_text)
+        .child(child)
+        .build()
+}
+
+/// Compact secondary state line inside an MCP server card (connecting, sign-in required, waiting).
+pub fn mcp_status_note(message: &str, warning: bool) -> El {
+    let t = tokens(layout::dark());
+    let color = if warning {
+        t.color("status-warning")
+    } else {
+        t.color("text-muted")
+    };
+    text(message)
+        .text_role(TextRole::Small)
+        .color(color)
+        .truncate()
+        .min_w(0.0)
+        .grow(1.0)
+        .shrink()
+}
+
+/// Compact small-caps token metric chip matching Solid `usage-metrics.css`
+/// (`ENTRÉE 669K`, `SORTIE 31K`, `RAISONNEMENT 32K`, `COÛT Inclus`).
+#[cfg(test)]
+pub(super) fn token_metric_chip(label: &str, value: &str, full: &str) -> El {
+    crate::chip::metric(label, value, full)
+}
+
+/// Wrapping row of compact small-caps token chips for the Status tab.
+#[cfg(test)]
+pub(super) fn token_metrics_row(key: &str, chips: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .key(key)
+        .full_width()
+        .wrap()
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .children(chips)
+}

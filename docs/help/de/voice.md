@@ -1,10 +1,12 @@
 # Diktat, Wiedergabe und Sprachgespräch
 
+Sprachfunktionen stehen auf dem Desktop und in unterstützten Browsern zur Verfügung. Die Android- und iPhone/iPad-Apps bieten sie nicht.
+
 ## Sprache einrichten {#configure}
 
-Öffnen Sie **Einstellungen → Sprache**. Die Karten **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
+Öffnen Sie **Einstellungen → Sprache**. Auf dem Desktop öffnet sich das native Einstellungsfenster auch für gespeicherte entfernte Projekte. Im Browser liegen die Einstellungen in der Hauptansicht; die Mikrofonaufnahme benötigt einen sicheren Kontext. **Diktat**, **Wiedergabe** und **Gespräch** zeigen jeweils ihren Status.
 
-1. Wählen Sie in der lokalen Desktop-App unter **Diktat** die [Diktier-Engine](#desktop-dictation). Browser und Mobilgeräte verwenden ausschließlich die API.
+1. Wählen Sie im Desktop-Fenster **Einstellungen** unter **Diktat** die [Geräte-Engine](#desktop-dictation). Browser verwenden die API.
 2. Öffnen Sie für API-Diktat und Wiedergabe **API-Zugangsdaten** auf einer der beiden Karten. Geben Sie den **API-Schlüssel** und optional **Basis-URL**, **Transkriptionsmodell** und **Sprachmodell (TTS)** ein. Für verschiedene Dienste aktivieren Sie **Getrennte Anbieter für Ein- und Ausgabe**, füllen deren Felder aus und wählen **Speichern**.
 3. **Wiedergabe** zeigt den **Anbieter**. Stellen Sie **Standardstimme**, **Wiedergabemodus** und **Ausgabeformat** ein und wählen Sie **Speichern**.
 
@@ -14,9 +16,9 @@ Das Backend kann außerdem `OPENAI_API_KEY` und `OPENAI_BASE_URL` als gemeinsame
 
 | Einstellung | Bedeutung / Standard |
 | --- | --- |
-| Basis-URL | OpenAI-kompatible API-Wurzel, Standard `https://api.openai.com/v1`. Eingabe verwendet `audio/transcriptions`, Ausgabe `audio/speech`. |
-| Transkriptionsmodell / Eingabemodell | Vom STT-Endpunkt akzeptiertes Modell; Standard `gpt-4o-mini-transcribe`. |
-| Sprachmodell (TTS) / Ausgabemodell | Vom TTS-Endpunkt akzeptiertes Modell; Standard `gpt-4o-mini-tts`. |
+| Basis-URL | OpenAI-kompatible API-Wurzel, Standard `https://api.openai.com/v1`. Eingabe verwendet `audio/transcriptions`, Ausgabe `realtime` (WebSocket, WAV) für `gpt-realtime-*`-Modelle und `audio/speech` für andere TTS-Modelle. |
+| Transkriptionsmodell / Eingabemodell | Vom STT-Endpunkt akzeptiertes Modell; Standard `gpt-transcribe`. |
+| Sprachmodell (TTS) / Ausgabemodell | Vom TTS-Endpunkt akzeptiertes Modell; Standard `gpt-realtime-2.1-mini`. |
 | Standardstimme | Anbieter-Stimmenkennung; Standard `alloy`. Keine OS-Stimmenauswahl. |
 | Streaming | Standard. Beginnt Wiedergabe beim Eintreffen von Audio, sofern Anbieter/Browser das gewählte Format unterstützen. |
 | Gepuffert | Wartet vor Wiedergabe auf die vollständige Audioantwort. |
@@ -35,17 +37,15 @@ Der Wiedergabetest verwendet den gewählten Modus und das Format sofort, aber En
 ## Prompt diktieren {#dictate}
 
 1. Lassen Sie **Prompt-Spracheingabe** unter **Sprache** aktiviert (standardmäßig eingeschaltet).
-2. Aktivieren Sie **Diktiermodus** unter **Weitere Aktionen**. Deaktivieren Sie den aktiven Modus, bevor Sie den anderen wählen.
-3. Halten Sie das Mikrofon neben **Weitere Aktionen** gedrückt, sprechen Sie und lassen Sie zum Transkribieren los. Erlauben Sie bei Bedarf den Mikrofonzugriff. In einem kompatiblen Remote-Fenster öffnet ein Klick die lokale Diktiersteuerung.
+2. Aktivieren Sie **Diktiermodus** unter **Weitere Aktionen** (das Aktivieren eines Sprachmodus wechselt direkt dorthin und zeigt seine Schaltfläche neben **Weitere Aktionen**).
+3. Verwenden Sie für lokale und gespeicherte Remote-Projekte dasselbe Mikrofon im Eingabefeld neben **Weitere Aktionen**. Halten Sie die Schaltfläche gedrückt (oder die Leertaste, wenn sie den Fokus hat), sprechen Sie und lassen Sie zum Transkribieren los. Erlauben Sie bei Aufforderung den Mikrofonzugriff. Wenn Sie die Unterhaltung wechseln oder das Eingabefeld schließen, wird das Diktat abgebrochen.
 4. Prüfen Sie den Text. Er ersetzt die ursprüngliche Auswahl nur, wenn Entwurf und Auswahl unverändert sind. Andernfalls wählen Sie vor dem nächsten Diktat **Transkription einfügen** im normalen Modus oder **Transkription verwerfen**. Beim Diktieren wird nichts gesendet.
 
-Wenn die API unter Linux mit Tauri auf WAV ausweicht, endet die Aufnahme beim Diktieren und beim Eingabetest nach 24 Sekunden. Der Ausschnitt bleibt auf diesem Gerät, bis Sie ihn mit **Transkribieren** an den Sprachanbieter senden oder mit **Abbrechen** verwerfen.
-
-Komprimierte API-Aufnahmen stoppen am Größenlimit und bieten ebenfalls **Transkribieren** oder **Abbrechen** an.
+Lokale Hex-Aufnahmen enden bei 120 Sekunden. API-Aufnahmen enden automatisch am Größenlimit der Anfrage (etwa 49 Sekunden bei der Desktop-WAV-Aufnahme oder bis zu 120 Sekunden im Rahmen des Browser-Größenlimits) und werden automatisch transkribiert.
 
 ### Desktop-Engine auswählen {#desktop-dictation}
 
-Wählen Sie in der lokalen Desktop-App unter **Einstellungen → Sprache → Diktat** die **Diktier-Engine auf diesem Gerät**. Die Wahl gilt für alle Projekte auf diesem Gerät. **API-Anbieter** nutzt die Einstellungen des verbundenen Servers und benötigt einen sicheren Kontext für das Mikrofon.
+Wählen Sie in der Desktop-App unter **Einstellungen → Sprache → Diktat** die Einstellung **Diktier-Engine auf diesem Gerät**. Die Auswahl gilt für alle Projekte auf diesem Gerät. **API-Anbieter** nutzt die Einstellungen des verbundenen Projektservers.
 
 - Ist die gespeicherte Engine nicht verfügbar, wählen Sie hier **Hex (lokal)**, sofern angeboten, oder **API-Anbieter**. Auf Intel-Macs und Macs mit macOS vor Version 15 verwenden Sie **API-Anbieter**.
 - Unter Sprache sehen Sie vorab, was Hex noch benötigt und wie groß der Download je Komponente und insgesamt ist. Ein Klick auf **Hex aktivieren** prüft kompatible Dateien, verwendet sie wieder, lädt Fehlendes und wählt das fertige Hex aus. Verfolgen Sie den Fortschritt dort; nutzen Sie **Hex-Aktivierung abbrechen** oder, wenn angeboten, **Hex-Aktivierung fortsetzen**. Bei Fehler oder Abbruch bleibt die bisherige Engine ausgewählt. Das Öffnen der Einstellungen, die Auswahl von bereits einsatzbereitem **Hex (lokal)** und das Diktieren lösen keinen Download aus.
@@ -55,11 +55,7 @@ Ubuntu 24.04 erfüllt die glibc-Anforderung, Ubuntu 22.04 hingegen nicht. Hex er
 
 Hex lädt sein Modell beim Start der Aufnahme im Hintergrund und hält es nach dem letzten Diktat drei Minuten bereit.
 
-Die lokale Erkennung funktioniert offline, auch für WSL-Projekte in der lokalen App. Klicken Sie in einem kompatiblen Remote-Fenster auf das Mikrofon, um **Auf diesem Gerät diktieren** zu öffnen. Prüfen Sie das Ziel und verwenden Sie die Aufnahme- und Einfügefunktionen des Fensters. Nur der Text kehrt in den Entwurf zurück. Das Remote-Projekt braucht weiterhin seine Serververbindung.
-
-In einem Tauri-Fenster für einen entfernten Server unter Linux prüft **API-Eingabe testen** die Sprach-API des Servers, ohne die Diktat-Engine zu ändern. Prüfen Sie vor jeder API-Aufnahme die Serveradresse im nativen Mikrofondialog und bestätigen Sie die Aufnahme. Die Aufnahme nutzt PulseAudio oder den PulseAudio-Dienst von PipeWire und hat immer das oben beschriebene WAV-Limit von 24 Sekunden.
-
-Gemini Live und OpenAI Realtime sind in entfernten Tauri-Fenstern unter Linux nicht verfügbar: Diese Fenster nutzen für Diktat und Eingabetests die native Aufnahme, und WebKit blockiert den direkten Mikrofonzugriff.
+Verwenden Sie im Desktop-Projekt-Tab das Mikrofon im Eingabefeld für lokale oder entfernte Projekte. **Hex (lokal)** transkribiert offline auf diesem Gerät, auch für WSL-Projekte. **API-Anbieter** sendet die Aufnahme über den Server des gewählten Projekts. Prüfen Sie den Text im Eingabefeld.
 
 ## Nachrichten vorlesen {#playback}
 
@@ -71,12 +67,12 @@ Wiedergabe verwendet CodeNomads Textprojektion, keinen vorgelesenen Screenshot: 
 
 ## Sprachgespräch {#conversation}
 
-Gemini Live und OpenAI Realtime sind nur für Sitzungen auf dem Server verfügbar, der dieses Fenster geöffnet hat.
+In einer Sitzung eines gespeicherten Servers laufen Gemini Live und OpenAI Realtime auf diesem Server mit dessen Anbietereinstellungen und Schlüsseln, mit der auf diesem Gerät gewählten Engine; jeder gespeicherte Server fragt nach einer eigenen Einwilligung.
 
 Wählen Sie in **Gespräch** eine **Gesprächs-Engine**:
 
-- **Klassisch** benötigt nur eine eingerichtete Wiedergabe in einem unterstützten Format. Aktivieren Sie **Gesprächsmodus** unter **Weitere Aktionen**. CodeNomad liest die fertige `spoken`-Zusammenfassung der Antwort in der aktiven Hauptsitzung vor. Der Modus gilt für den Projekt-Tab bis zur Deaktivierung oder zum Neuladen.
-- **Gemini Live** und **OpenAI Realtime** haben jeweils einen eigenen **API-Schlüssel**, ein **Modell** und eine optionale **Stimme**. Speichern Sie die Einstellungen für den ausgewählten Anbieter. Öffnen Sie die Zielsitzung, wählen Sie **Gesprächsmodus** unter **Weitere Aktionen** und bei der Einwilligung **Zustimmen und starten**. Erlauben Sie den Mikrofonzugriff.
+- **Klassisch** benötigt nur eine eingerichtete Wiedergabe in einem unterstützten Format. Aktivieren Sie **Gesprächsmodus** unter **Weitere Aktionen** und starten oder beenden Sie ihn mit der Lautsprecher-Schaltfläche neben **Weitere Aktionen**. CodeNomad liest die fertige `spoken`-Zusammenfassung der Antwort in der aktiven Hauptsitzung vor. Der Modus gilt für den Projekt-Tab bis zur Deaktivierung oder zum Neuladen.
+- **Gemini Live** und **OpenAI Realtime** haben jeweils einen eigenen **API-Schlüssel**, ein **Modell** und eine optionale **Stimme**. Speichern Sie die Einstellungen für den ausgewählten Anbieter. Öffnen Sie die Zielsitzung, aktivieren Sie **Gesprächsmodus** unter **Weitere Aktionen**, aktivieren Sie die Lautsprecher-Schaltfläche neben **Weitere Aktionen** und wählen Sie bei der Einwilligung **Zustimmen und starten**. Erlauben Sie den Mikrofonzugriff.
 
 Wird der Anbieter bei geöffnetem Einwilligungsdialog nicht mehr verfügbar, öffnen Sie über **Spracheinstellungen** die Karte für Gespräche.
 

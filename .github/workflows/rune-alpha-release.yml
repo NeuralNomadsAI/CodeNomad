@@ -1,13 +1,13 @@
 name: Rune Alpha Release
 
 on:
-  # Pre-releases now ship unified (Tauri + Electron + Rune + standalone Rust server)
-  # via dev-release.yml as vX.Y.Z-dev-*. Keep manual dispatch here as fallback only.
+  # Nightly and manual pre-releases run via dev-release.yml as vX.Y.Z-dev-*.
+  # Keep manual dispatch here as a direct fallback.
   workflow_dispatch:
     inputs:
       ref:
         description: "Git ref (branch, tag, or SHA) to build from"
-        default: "rust"
+        default: "dev"
         type: string
       windows_signing_policy:
         description: "SignPath signing policy for the Windows installer"
@@ -32,7 +32,7 @@ jobs:
     uses: ./.github/workflows/reusable-rune-release.yml
     with:
       channel: alpha
-      ref: ${{ inputs.ref || 'rust' }}
+      ref: ${{ inputs.ref || 'dev' }}
       windows_signing_policy: ${{ inputs.windows_signing_policy != 'unsigned' && inputs.windows_signing_policy || '' }}
       include_android: ${{ github.event_name == 'schedule' || inputs.include_android }}
     secrets: inherit

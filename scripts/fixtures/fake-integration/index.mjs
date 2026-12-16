@@ -6,6 +6,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
 import { capabilityHash, FAKE_INTEGRATION_PACKAGE, FAKE_INTEGRATION_VERSION, fakeIntegrationMarker } from "./core.mjs"
+import { fixtureToolEnvironment } from "../../native-product-fixture.mjs"
 
 export * from "./core.mjs"
 
@@ -93,7 +94,7 @@ const withoutPatterns = value => Array.isArray(value) ? value.map(withoutPattern
 
 // rpc.schema.json definitions for ctx.rpc.register; advertise and withdraw take an opaque object (RPC-8).
 async function rpcDefinition(marker) {
-  const schema = JSON.parse(await readFile(new URL("../../../packages/server/src/opencode/integrations/vendor/rpc.schema.json", import.meta.url), "utf8"))
+  const schema = JSON.parse(await readFile(new URL("./vendor/rpc.schema.json", import.meta.url), "utf8"))
   const definition = name => withoutPatterns(schema.$defs[name])
   const methods = Object.fromEntries(["status", "installHost", "hosts", "attachHost", "detachHost", "bindingRead", "advertise", "withdraw"].map(method =>
     [method, { input: ["advertise", "withdraw"].includes(method) ? { type: "object" } : definition(`${method}.input`), output: definition(`${method}.output`) }]))
@@ -133,7 +134,9 @@ export async function packFakeIntegration(root, options = {}) {
   const staging = path.join(root, `fake-integration-${options.id ?? "fixture"}-${options.version ?? FAKE_INTEGRATION_VERSION}`)
   const written = await writeFakeIntegrationPackage(path.join(staging, "package"), options)
   const tarball = `${staging}.tgz`
-  const tar = spawnSync("tar", ["-czf", tarball, "-C", staging, "package"], { encoding: "utf8", windowsHide: true })
+  const tar = spawnSync("tar", ["-czf", tarball, "package"], {
+    cwd: staging, encoding: "utf8", env: await fixtureToolEnvironment(root), windowsHide: true, timeout: 10_000,
+  })
   assert.equal(tar.status, 0, tar.stderr)
   return { ...written, tarball: await readFile(tarball) }
 }

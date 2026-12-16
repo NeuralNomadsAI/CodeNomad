@@ -4,24 +4,21 @@
 // 3. Pending `question` tool interaction: /goal stays quiet while waiting on a human
 // 4. Unattended restart recovery: a Code Mode automation surviving daemon restart calls
 //    a plugin RPC that reads `opencode.goal.get` and resumes the restart-paused `/goal`.
-// Usage: node --import tsx scripts/test-mission-goal-restart-native.mjs <absolute-opencode-cli>
+// Usage: bun scripts/test-mission-goal-restart-native.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
+import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { createServer } from "node:http"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
-import { OpenCode } from "@opencode/client"
-import { Service } from "@opencode/client/service"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
-import { stopFixtureChild } from "./native-fixture-guards.mjs"
+import { finishMissionProbe, readGoal, startMissionDaemon, waitForResume } from "./native-mission-probes.mjs"
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
 
-const root = await mkdtemp(path.join(await fixtureParent(), "mission-goal-probe-"))
+const root = temporaryFixtureRoot(path.join(await fixtureParent(), "mission-goal-probe-"))
 const password = randomUUID()
 const env = await fixtureEnvironment(root, {
   OPENCODE_CONFIG_DIR: path.join(root, "config"),
@@ -112,7 +109,10 @@ const provider = createServer(async (req, res) => {
     // Ignore auxiliary tool-less LLM calls (title generation) when counting root turns.
     if (tools.length === 0) {
       res.setHeader("Content-Type", "text/event-stream")
-      const auxReply = allText.includes("GOAL_REVIEW") || allText.toLowerCase().includes("goal") ? JSON.stringify({ done: false, reason: "Still waiting on child" }) : "Fixture Title"
+      const resumed = scenario === "resumed" || scenario === "watchdog-recovered"
+      const auxReply = allText.toLowerCase().includes("goal")
+        ? JSON.stringify({ done: resumed, reason: resumed ? "Restart recovered" : "Still waiting on child" })
+        : "Fixture Title"
       for (const [delta, finish_reason] of [[{ role: "assistant", content: auxReply }, null], [{}, "stop"]]) {
         res.write(`data: ${JSON.stringify({ id: "aux", object: "chat.completion.chunk", model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
       }
@@ -211,53 +211,13 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
 })
 
 async function startDaemon(label) {
-  let output = "", spawnError
-  const child = spawn(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, env, windowsHide: true })
-  const stopped = new Promise(resolve => child.once("close", resolve))
-  child.on("error", err => { spawnError = err })
-  child.stdout.on("data", d => { output += d })
-  child.stderr.on("data", d => { output += d })
-  const deadline = Date.now() + 30_000
-  while (!/http:\/\/127\.0\.0\.1:\d+/.test(output)) {
-    if (spawnError) throw spawnError
-    if (child.exitCode !== null || Date.now() > deadline) throw new Error(`${label} failed:\n${output.slice(-2000)}`)
-    await delay(25)
-  }
-  const file = path.join(env.XDG_STATE_HOME, "opencode/service.json")
-  let endpoint
-  while (!endpoint && Date.now() < deadline) {
-    if (spawnError) throw spawnError
-    if (child.exitCode !== null) throw new Error(`${label} exited before registration:\n${output.slice(-2000)}`)
-    try {
-      if (JSON.parse(await readFile(file, "utf8")).pid === child.pid) endpoint = await Service.discover({ file })
-    } catch {}
-    if (!endpoint) await delay(25)
-  }
-  assert(endpoint, `${label} did not register isolated service.json`)
-  const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-  const getGoal = async sessionID => {
-    const deadline = Date.now() + 15_000
-    while (true) {
-      try {
-        return (await client.rpc.call({
-          rpcID: "opencode.goal", method: "get", input: { sessionID }, location: { directory: root },
-        }, { headers: { "x-opencode-directory": root } })).output
-      } catch (error) {
-        if (error?._tag === "RpcError" && error?.type === "rpc.unavailable" && Date.now() < deadline) {
-          await delay(100)
-          continue
-        }
-        throw error
-      }
-    }
-  }
-  return {
-    child, stopped, client, getGoal,
-    stop: async () => { await stopFixtureChild(child, stopped); await writeFile(path.join(root, `daemon-${label}.log`), output) },
-  }
+  const { client, stop } = await startMissionDaemon({
+    cli, root, env, label, logFile: path.join(root, `daemon-${label}.log`),
+  })
+  return { client, getGoal: readGoal.bind(null, client, root), stop }
 }
 
-let d1, d2, d3
+let d1, d2, d3, failure
 try {
   // === PROBE 1: RESTART ===
   d1 = await startDaemon("1")
@@ -277,10 +237,7 @@ try {
 
   scenario = "resumed"; rootTurnCount = 0
   await d2.client.session.command({ sessionID: ses1.id, name: "goal", text: "resume", delivery: "steer" })
-  await delay(600)
-  const g2Resumed = await d2.getGoal(ses1.id)
-  assert.equal(g2Resumed?.id, g1.id)
-  assert.notEqual(g2Resumed?.boot, g1.boot, "resumed goal adopts the new daemon boot")
+  await waitForResume(d2, ses1.id, g1, 6_000)
   await d2.client.session.command({ sessionID: ses1.id, name: "goal", text: "clear", delivery: "steer" })
   console.log("PASS PROBE 1 (restart pause + dead boot preserved + resume updates boot)")
 
@@ -329,22 +286,19 @@ try {
   // Start daemon #3 WITHOUT calling any manual /goal resume — wait for the persistent Code Mode watchdog to resume it!
   scenario = "watchdog-recovered"; rootTurnCount = 0
   d3 = await startDaemon("3")
-  let g4After = null
   const watchStart = Date.now()
-  const watchDeadline = watchStart + 75_000
-  while (Date.now() < watchDeadline) {
-    g4After = await d3.getGoal(ses4.id)
-    if (g4After && g4After.boot !== g4Before.boot) break
-    await delay(500)
-  }
+  const g4After = await waitForResume(d3, ses4.id, g4Before, 75_000)
   console.log(`[PROBE 4] after unattended restart (${Date.now() - watchStart}ms):`, g4After)
-  assert.ok(g4After && g4After.boot !== g4Before.boot, "Code Mode watchdog automatically resumed /goal on daemon #3!")
   console.log("PASS PROBE 4 (unattended Code Mode automation resumed restart-paused /goal across OpenCode restart!)")
+} catch (error) {
+  failure = error
+  throw error
 } finally {
   if (childHoldRelease) childHoldRelease()
-  if (d1) await d1.stop().catch(() => {})
-  if (d2) await d2.stop().catch(() => {})
-  if (d3) await d3.stop().catch(() => {})
-  provider.closeAllConnections()
-  await new Promise(resolve => provider.close(resolve))
+  try {
+    await finishMissionProbe(d3 ?? d2 ?? d1, failure)
+  } finally {
+    provider.closeAllConnections()
+    await new Promise(resolve => provider.close(resolve))
+  }
 }

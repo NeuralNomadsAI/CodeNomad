@@ -3,57 +3,47 @@
 ## Choose the release feed {#feed}
 
 1. Open **Settings → Info → Updates**.
-2. Set **Update feed** to **Stable releases** or **Previews and stable releases**.
-3. Refresh/check for updates and review the offered release before accepting an installation.
+2. Set **Update feed** to **Stable releases**, **Previews and stable releases**, or **Alpha releases (Rune)**.
+3. Choose **Refresh** to check for updates and review the offered release before accepting an installation.
 
-The feed changes offered releases only. Desktop data profiles, drafts, windows, OpenCode sessions and service configuration stay unchanged. Without an explicit selection, preview-labelled builds default to previews, other builds to stable.
+The feed changes offered releases only. Desktop data profiles, drafts, windows, OpenCode sessions and service configuration stay unchanged. Without an explicit selection, `-alpha` builds default to alpha, `-dev` builds default to previews, and other builds default to stable.
 
-Stable selects the latest final release. Preview follows publication order because development builds can share a base version number; do not compare only their numeric versions. A preview release is offered only once all of its builds are published. Preview packages are for users willing to test prerelease behavior; inspect release notes and protect important drafts before restarting.
+Stable selects the latest final release carrying `latest-rune.json` and refuses a lower semantic version. Preview and alpha feeds use publication time when available, so a later publication can be offered even with a lower version number. Prerelease packages are for testing; inspect release notes and protect important drafts before restarting.
 
-## Update a desktop installation {#desktop-update}
+## Update a desktop or Android installation {#desktop-update}
 
-1. Use **Help → Get Updates...**, the update notification, or the button in **Settings → Info → Updates**.
-2. On Electron, follow the release page and obtain the archive/package for the host/platform you use.
-3. On eligible local Tauri installations, review the native offer and choose **Install and restart** explicitly.
-4. Save important work in every window before installation/restart, then verify **Info** after relaunch.
+1. On desktop, use **Help → Get Updates...**, the update notification, or **Settings → Info → Updates**. On Android, open **Settings → Info → Updates** or follow the in-app update notification.
+2. On an eligible desktop installation, review the verified offer and choose **Install and restart** explicitly.
+3. On Android, choose **Install and restart**. The first time, allow CodeNomad to install apps on the settings page Android opens. On Android 12 and later, updates then usually install without confirmation; the app closes, and you open it again.
+4. Save important work in every window before installation/restart, then verify **Settings → Info** after relaunch.
 
-| Tauri installation | In-app install eligibility |
+| Installation | In-app update behavior |
 | --- | --- |
-| Windows x64 NSIS installation | Supported with the embedded updater key and a signed release payload. |
-| macOS x64 / arm64 application | Supported with the embedded updater key and a signed `.app.tar.gz` payload. |
-| Linux x64 AppImage | Requires the AppImage bundle marker and a nonempty `APPIMAGE` path, plus signed update support. `APPRUN` alone is insufficient. |
-| Debian/RPM, loose Windows executable, unsigned/keyless build | Opens the release page rather than installing in-app. |
+| Windows x64 (`CodeNomad-windows-x64-<version>-setup.exe`) | Verifies the installer signature and checks SHA-256 when provided, then runs the staged setup to replace and relaunch the app. |
+| macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
+| Linux x64 / arm64 AppImage | Requires an embedded updater key and `$APPIMAGE` pointing to a regular file in a writable parent directory. Both the file and its parent must be non-symlinks. The updater downloads and verifies the signed `.AppImage`, replaces it atomically, and relaunches. |
+| Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
+| Manual download | On Android, the fallback is **Download APK** when offered. Desktop and browser use **Download update** to open the release page. |
 
-In Tauri application and native **Preferences** windows, the Updates card shows **Install update** when a release is offered. It checks the selected feed and offers **Install and restart** when an in-app update is available; otherwise it opens the release page shown on the card. Electron, web and remote windows instead show the **Download update** link, without a native updater check.
+In **Settings → Info → Updates**, eligible desktop installations and Android show **Install and restart** when a verified release is available. **Help → Get Updates...** runs the desktop update check and notifies you when an update is ready.
 
-The Tauri **Help → Get Updates...** menu runs the update flow in the focused application window. From Preferences or a remote window, it brings the most recently used application window forward to run the check; it does not install through the remote window.
+In-app installation verifies the payload signature and checks SHA-256 when present. Stable releases and Android also require verification of the detached signature on `latest-rune.json` and a payload SHA-256. A desktop build without an updater key can offer **Download update**, which opens the release page without verifying the manifest.
 
-Native signature verification is required before installation. Updater signatures are distinct from OS notarization/code-signing assurances.
-
-Installation flushes all application windows and stops the owned CodeNomad backend before replacing/restarting the app. The independently owned OpenCode daemon is not part of this shutdown. Closing CodeNomad still removes backend-dependent features until it returns; do not infer uninterrupted UI services from a continuing OpenCode session.
+Desktop installation saves window state, closes all windows of the profile, and stops the owned local `codenomad-rs` backend before replacing and restarting the app. The shared OpenCode daemon keeps running while CodeNomad's backend-dependent features wait for the app to return.
 
 ## Update a standalone server {#standalone-update}
 
-The 1.2 interface requires CodeNomad server **1.2.0 or later** for conversation permissions. Older servers keep their cached or bundled interface.
+1. Identify how you run `codenomad-rs` (release binary or source build) and save any work that depends on that backend.
+2. Stop the running `codenomad-rs` process using its normal process or service control.
+3. Replace the `codenomad-rs` binary and both sibling directories, `public/` and `plugins/`, from the same server archive. For a source build, see [Build from source](support.md#build-from-source).
+4. Restart `codenomad-rs` with the same `--config` path, authentication and TLS flags; see [Standalone server](server.md).
 
-1. Identify how you launched CodeNomad and save any work that depends on that backend.
-2. Stop that CodeNomad server process using its normal process/service control.
-3. Update the same package installation, then restart with the intended configuration and flags.
-
-| Launch/install method | Update command |
-| --- | --- |
-| One-off stable npm launch | `npx @neuralnomads/codenomad@latest` with your normal flags |
-| Global stable installation | `npm install -g @neuralnomads/codenomad@latest` |
-| Local stable installation | `npm install @neuralnomads/codenomad@latest` in that package directory |
-| One-off preview launch | `npx @neuralnomads/codenomad-dev@latest` with your normal flags |
-| Global/local preview installation | Install `@neuralnomads/codenomad-dev@latest` with the same global/local npm form |
-
-An already-running process does not acquire new code just because npm installed it. Keep the same configuration path intentionally; selecting a feed in Settings does not replace your npm package or automatically switch stable/preview package names. Preserve authentication/TLS flags when relaunching; see [Server](server.md).
+For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary, web bundle and bundled plugins in place. It uses a feed argument first, then `CODENOMAD_UPDATE_FEED`, then a default based on the installed version. **Update feed** in Settings controls the releases offered in the app. See [Standalone server](server.md) for upgrade options.
 
 ## Keep OpenCode maintenance separate {#opencode-separate}
 
-Updating CodeNomad is not updating the selected OpenCode CLI. Updating that CLI is not restarting the running shared daemon. Reloading native configuration is another explicit operation with its own effects on loaded Locations and requests.
+CodeNomad updates, OpenCode CLI updates, shared service restarts and native configuration reloads are separate operations. Configuration reloads affect loaded Locations and requests.
 
-Desktop runtimes update with the application: Electron uses its integrated Node, Tauri bundles Node, and both include npm. System Node/npm, the platform webview and the OpenCode service are managed independently.
+Desktop builds bundle `CodeNomad`, the native `codenomad-rs` backend, and the WebAssembly UI bundle; no bundled Node.js or npm runtime is shipped or required. System tools, the platform WebView (WebView2, WKWebView or WebKitGTK) and the OpenCode service are managed independently.
 
 Use **Settings → OpenCode** for runtime selection, installation/update and explicit service controls. Check [OpenCode setup](opencode.md) before restarting or reloading, especially when other windows/users or Missions share the daemon. Never repeat an uncertain prompt or mutation simply because an update/reconnect finished.

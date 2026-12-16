@@ -10,7 +10,7 @@ sessions), and a selected conversation with 244 native history records across
 61 exchanges. Transcript reads are paginated; the timeline uses the complete
 structural outline. The capture shows the latest exchange in that longer task.
 
-Regenerate from the repository root after installing workspace dependencies:
+The capture renders the Solid UI: regenerate from the root of a `legacy` checkout after installing workspace dependencies:
 
 ```sh
 npx playwright install chromium
@@ -40,7 +40,7 @@ components.
 `integration-plugins-{light,dark}.png` show the real Plugins rows of two integrations and a plain plugin with
 synthetic data: one integration's state line offers to install its application part, the other to attach a
 document. The same test writes `integration-state-<state>-{light,dark}.png`, one Blender row per state line.
-`packages/ui/tests/browser/integration-plugin-row.test.ts` generates them when `CODENOMAD_INTEGRATION_SCREENSHOTS`
+`packages/ui/tests/browser/integration-plugin-row.test.ts` (in a `legacy` checkout) generates them when `CODENOMAD_INTEGRATION_SCREENSHOTS`
 names an output directory.
 
 # Help home tour

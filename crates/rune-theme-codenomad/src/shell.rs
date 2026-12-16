@@ -1,0 +1,771 @@
+//! Geometry shared by the application bar and conversation panels.
+pub mod blank_cleanup;
+pub mod command_palette;
+pub mod dialogs;
+pub mod directory_browser;
+mod header_tabs;
+pub mod icons;
+mod menu_bar;
+pub mod new_instance_launcher;
+pub mod notices;
+pub(crate) mod popover;
+mod popup_fallback;
+pub(crate) mod splitter;
+pub mod tab_rename;
+pub mod temporary_close;
+mod titlebar_menu;
+pub use menu_bar::{MenuBar, MenuBarPick};
+pub use splitter::{Resize, SplitDragOutcome, SplitterDrag};
+pub mod transcript_filters;
+use crate::{
+    Length, Space, TextRole, kit,
+    layout::{self, Layout},
+    tokens,
+};
+pub use header_tabs::{
+    ContextMeterDensity, PanelTabsInteraction, RIGHT_PANEL_TABS_SCROLL_KEY, connection_indicator,
+    context_meter, panel_tabs, panel_tabs_in_direction, panel_tabs_interactive,
+    panel_tabs_interactive_with_badges, right_panel_header,
+};
+pub use popup_fallback::{PopupMenuRequest, popup_fallback};
+use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
+use rune_kit::{ControlSize, WindowTitlebar};
+
+pub use titlebar_menu::{
+    TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_compact_button,
+    titlebar_menu_popover, titlebar_menubar,
+};
+
+// Shell layout breakpoints; fixtures read these constants directly.
+pub const CENTER_MIN: f32 = 390.0;
+pub const PANEL_MIN: [f32; 2] = [220.0, 200.0];
+pub const PANEL_DEFAULT: [f32; 2] = [340.0, 260.0];
+pub fn default_right_panel(window_width: f32) -> f32 {
+    (window_width * 0.35).max(PANEL_MIN[1])
+}
+
+pub fn panel_grip<S: 'static>(
+    key: &str,
+    label: &str,
+    leading: bool,
+    rtl: bool,
+    held: bool,
+    desired: f32,
+    min: f32,
+    max: f32,
+    resize: impl Fn(&mut S, Resize, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let zero = Some(0.0);
+    let width = t.space(Space::Xs).px();
+    let accent = t.color("accent-primary");
+    let fine = t.space(Space::Sm).px();
+    let base = el()
+        .w(width)
+        .pin(
+            (!leading).then_some(0.0),
+            zero,
+            leading.then_some(0.0),
+            zero,
+        )
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            0.0,
+            t.color("focus-ring-color"),
+        )
+        .fill(if held {
+            accent
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover(accent);
+    splitter::attach_splitter(
+        base,
+        splitter::SplitterSpec {
+            key,
+            label,
+            help: None,
+            axis: splitter::SplitterAxis::Horizontal,
+            direction: splitter::panel_direction(leading, rtl),
+            value: desired,
+            min,
+            max,
+            fine_step: fine,
+            coarse_step: fine * splitter::COARSE_STEP_MULTIPLIER,
+            disabled: false,
+            touch_drags_at_once: true,
+        },
+        resize,
+    )
+}
+
+fn titlebar_height() -> f32 {
+    tokens(layout::dark()).length(Length::Chrome).px()
+}
+
+/// A desktop window application configured by the theme layer.
+pub type WindowApp<S> = rune::App<S>;
+/// A producer can update an owning window independently of its next paint.
+pub type WindowFeed<S> = rune::AppHandle<S>;
+pub use rune::CloseResponse;
+
+pub const MIN_UI_ZOOM: f32 = 0.5;
+pub const MAX_UI_ZOOM: f32 = 2.0;
+pub const UI_ZOOM_STEP: f32 = 0.1;
+
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        ((zoom * 10.0).round() / 10.0).clamp(MIN_UI_ZOOM, MAX_UI_ZOOM)
+    } else {
+        1.0
+    }
+}
+
+pub fn apply_zoom<S>(cx: &mut Cx<S>, zoom: f32) {
+    cx.zoom(clamp_zoom(zoom));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SavedWindowPlacement {
+    pub position: (i32, i32),
+    pub content_size: (u32, u32),
+    pub dpi_ratio: f64,
+    pub maximized: bool,
+    pub display: Option<((i32, i32), (u32, u32))>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CapturedWindowPlacement {
+    pub position: (i32, i32),
+    pub content_size: (u32, u32),
+    pub dpi_ratio: f64,
+    pub maximized: bool,
+    pub full_screen: bool,
+    pub minimized_without_restore: bool,
+    pub display: Option<((i32, i32), (u32, u32))>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn capture_window_placement(window: &rune::WindowHandle) -> Option<CapturedWindowPlacement> {
+    Some(captured_window_placement(window.placement()?))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn captured_window_placement(p: rune::WindowPlacement) -> CapturedWindowPlacement {
+    let (position, content_size) = p.restore.unwrap_or((p.position, p.content_size));
+    CapturedWindowPlacement {
+        position,
+        content_size,
+        dpi_ratio: p.scale,
+        maximized: p.maximized,
+        full_screen: p.full_screen,
+        minimized_without_restore: p.minimized && p.restore.is_none(),
+        display: p.display,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn placed_app<S: 'static>(app: App<S>, saved: SavedWindowPlacement) -> App<S> {
+    app.window_placement(rune::WindowPlacement {
+        position: saved.position,
+        content_size: saved.content_size,
+        scale: saved.dpi_ratio,
+        maximized: saved.maximized,
+        display: saved.display,
+        ..Default::default()
+    })
+}
+
+pub fn app<S: 'static>(
+    spec: AppSpec<S>,
+    close_request: fn(&mut S, &mut Tx) -> CloseResponse,
+    closing: fn(&mut S, &mut Tx),
+    native_chrome: bool,
+    locale: &'static str,
+) -> App<S> {
+    let mut app = App::new(spec)
+        .on_close_request(close_request)
+        .on_close(closing);
+    // Browser pagehide also fires for cached pages. The web store handles departure.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app = app.on_quit(closing);
+    }
+    if let Some(mode) = text_smoothing() {
+        app = app.font_smoothing(mode);
+    }
+    native_locale(locale);
+    if native_chrome {
+        app = app.titlebar(rune::Titlebar::new(titlebar_height()));
+    }
+    app
+}
+
+/// The glyph smoothing CodeNomad's windows draw with, where it differs from Rune's default. The
+/// web app draws its text with `-webkit-font-smoothing: antialiased`, which Rune's `Off`
+/// reproduces; Rune's macOS default (`On`) grows glyph outlines and reads bolder and brighter.
+fn text_smoothing() -> Option<rune::FontSmoothing> {
+    (rune::FontSmoothing::default() == rune::FontSmoothing::On).then_some(rune::FontSmoothing::Off)
+}
+
+/// Standard OS titlebar chrome for secondary windows that do not render their own titlebar,
+/// keeping macOS traffic lights above the content view instead of overlapping top-left controls.
+fn secondary_chrome() -> rune::Chrome {
+    rune::Chrome {
+        full_size_content: false,
+        ..rune::Chrome::DEFAULT
+    }
+}
+
+/// A separate window drawing its text as the app's main window does, with standard OS chrome.
+pub fn window<S: 'static>(spec: rune::WindowSpec<S>) -> rune::WindowSpec<S> {
+    let spec = spec.chrome(secondary_chrome());
+    match text_smoothing() {
+        Some(mode) => spec.font_smoothing(mode),
+        None => spec,
+    }
+}
+
+/// A shared secondary window drawing its text as the app's main window does, with standard OS chrome.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn shared_window<S: 'static>(
+    spec: rune::SharedWindowSpec<S>,
+) -> rune::SharedWindowSpec<S> {
+    let spec = spec.chrome(secondary_chrome());
+    match text_smoothing() {
+        Some(mode) => spec.font_smoothing(mode),
+        None => spec,
+    }
+}
+
+pub fn native_locale(locale: &'static str) {
+    rune::labels::set_locale(locale);
+    rune::labels::set_direction(if crate::catalogue::direction(locale) == "rtl" {
+        rune::Direction::Rtl
+    } else {
+        rune::Direction::Ltr
+    });
+    rune::labels::set_labels(move |label| native_label(locale, label).map(str::to_owned));
+}
+
+fn native_label(locale: &str, label: rune::labels::Label<'_>) -> Option<&'static str> {
+    use rune::labels::Label;
+    crate::catalogue::message(
+        locale,
+        match label {
+            Label::Cut => "window.menu.native.cut",
+            Label::Copy => "window.menu.native.copy",
+            Label::Paste => "window.menu.native.paste",
+            Label::SelectAll => "window.menu.native.selectAll",
+            Label::Undo => "window.menu.native.undo",
+            Label::Redo => "window.menu.native.redo",
+            Label::Minimize => "window.controls.minimize",
+            Label::Maximize | Label::Restore => "window.controls.maximize",
+            Label::Close => "window.controls.close",
+            // macOS menu bar titles, AppKit's own Edit and Window included.
+            Label::Menu("File") => "window.menu.file",
+            Label::Menu("Edit") => "window.menu.edit",
+            Label::Menu("View") => "window.menu.view",
+            Label::Menu("Window") => "window.menu.window",
+            Label::Menu("Help") => "window.menu.help",
+            _ => return None,
+        },
+    )
+}
+
+#[test]
+fn caption_labels_match_solid_in_every_locale() {
+    use rune::labels::Label;
+    let locales = crate::catalogue::SUPPORTED_LOCALES;
+    assert_eq!(locales.len(), 10);
+    for locale in locales {
+        for (label, suffix) in [
+            (Label::Minimize, "minimize"),
+            (Label::Maximize, "maximize"),
+            (Label::Restore, "maximize"),
+            (Label::Close, "close"),
+        ] {
+            let key = format!("window.controls.{suffix}");
+            let expected = crate::catalogue::message(locale, &key).unwrap();
+            assert_eq!(
+                native_label(locale, label),
+                Some(expected),
+                "{locale} {key}"
+            );
+            if *locale != "en" {
+                assert_ne!(Some(expected), crate::catalogue::message("en", &key));
+            }
+        }
+    }
+    assert_eq!(
+        native_label("fr", Label::Maximize),
+        Some("Agrandir ou restaurer la fenêtre")
+    );
+    for locale in locales {
+        for (name, key) in [
+            ("File", "window.menu.file"),
+            ("Edit", "window.menu.edit"),
+            ("View", "window.menu.view"),
+            ("Window", "window.menu.window"),
+            ("Help", "window.menu.help"),
+        ] {
+            assert_eq!(
+                native_label(locale, Label::Menu(name)),
+                crate::catalogue::message(locale, key),
+                "{locale} {key}"
+            );
+        }
+    }
+    struct RestoreEn;
+    impl Drop for RestoreEn {
+        fn drop(&mut self) {
+            native_locale("en");
+        }
+    }
+    let _restore = RestoreEn;
+    let _app = app(
+        AppSpec::new("test", (100.0, 100.0), || (), |_, _| rune::el()),
+        |_, _| CloseResponse::Close,
+        |_, _| {},
+        false,
+        "fr",
+    );
+    assert_eq!(
+        rune::labels::label(Label::Close),
+        crate::catalogue::message("fr", "window.controls.close").unwrap()
+    );
+}
+
+pub fn live_caption() -> bool {
+    cfg!(target_os = "windows") && !rune::is_headless()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_headless() -> bool {
+    rune::is_headless()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn application_quitting() -> bool {
+    rune::quitting()
+}
+
+/// Minimum logical menu-strip width required to display all five top-level desktop menus
+/// comfortably across supported locales without crowding the window caption buttons.
+const TITLEBAR_MENUS_MIN_WIDTH: f32 = 320.0;
+const TITLEBAR_LOGO_SIZE: f32 = 16.0;
+
+pub fn titlebar_compact_menus<S>(cx: &Cx<S>) -> bool {
+    if !cfg!(any(target_os = "windows", target_os = "linux")) {
+        return false;
+    }
+    let (window_w, _) = cx.window_size();
+    if !window_w.is_finite() || window_w <= 0.0 {
+        return false;
+    }
+    let t = tokens(layout::dark());
+    let gutter = t.space(Space::Md).px();
+    let gap = t.space(Space::Sm).px();
+    let insets = cx.chrome_insets();
+    let reserved = insets.leading + insets.trailing + 2.0 * gutter + TITLEBAR_LOGO_SIZE + gap;
+    (window_w - reserved) < TITLEBAR_MENUS_MIN_WIDTH
+}
+
+pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
+    let t = tokens(layout::dark());
+    let gutter = t.space(Space::Md).px();
+    let mut insets = cx.chrome_insets();
+    if cfg!(target_os = "windows") {
+        let buttons = insets.leading + insets.trailing;
+        // A locale switch can arrive after the host measured the previous direction.
+        (insets.leading, insets.trailing) = if rtl { (buttons, 0.0) } else { (0.0, buttons) };
+    }
+    cx.caption_color(t.color("text-primary"));
+    let mut bar = WindowTitlebar::from_insets(insets)
+        .key("native-titlebar")
+        .height(titlebar_height())
+        .leading_padding(gutter)
+        .trailing_padding(gutter)
+        .gap(t.space(Space::Sm).px())
+        .direction(if rtl {
+            rune::Direction::Rtl
+        } else {
+            rune::Direction::Ltr
+        })
+        .fill(t.color("surface-shade-strong"));
+    if cfg!(any(target_os = "windows", target_os = "linux")) {
+        let logo = crate::empty_state::brand_logo_icon(TITLEBAR_LOGO_SIZE).key("titlebar-app-logo");
+        bar = bar
+            .leading(logo)
+            .tabs(menus.shrink().min_w(0.0).clip_rounded(0.0));
+    } else {
+        bar = bar
+            .leading(
+                text(title)
+                    .key("app-title")
+                    .font(t.text(TextRole::Small))
+                    .color(t.color("text-secondary"))
+                    .truncate(),
+            )
+            .leading(menus);
+    }
+    bar.build(&kit(layout::dark()))
+}
+
+pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+    crate::button::Button::ghost(label)
+        .muted(true)
+        .control_size(ControlSize::Small)
+        .on_press_tx(activate)
+        .build()
+        .preserve_focus_on_press(true)
+}
+
+pub fn frame() -> El {
+    col().w_full().h_full().min_w(0.0).min_h(0.0)
+}
+
+pub fn columns() -> El {
+    row().w_full().h_full().min_w(0.0).min_h(0.0)
+}
+
+pub fn conversation_column() -> El {
+    col().grow(1.0).min_w(0.0).h_full().min_h(0.0)
+}
+
+/// Non-black progressive loading placeholder inside the conversation reading area:
+/// delegates to the shared `loading::conversation_skeleton` primitive.
+pub fn loading_conversation(loading_label: &'static str) -> El {
+    crate::loading::conversation_skeleton(loading_label)
+}
+
+/// Non-interactive composer chrome shown during pending session selection so the
+/// bottom input frame never vanishes into a black void while placement confirms.
+pub fn pending_composer_shell(layout: crate::interruption::SessionLayout) -> El {
+    let t = tokens(layout::dark());
+    let pad = t.space(Space::Md).px();
+    let border = t.color("border-base");
+    let min_h = layout.composer_min.max(44.0);
+    col()
+        .key("pending-composer-shell")
+        .w_full()
+        .padding(pad)
+        .border_sides([1.0, 0.0, 0.0, 0.0], border)
+        .inert()
+        .a11y_hidden()
+        .child(
+            el().w_full()
+                .h(min_h)
+                .fill(t.color("surface-field"))
+                .border(1.0, border),
+        )
+}
+
+pub fn panel(width: f32, floating: bool) -> El {
+    let base = col()
+        .h_full()
+        .min_h(0.0)
+        .fill(tokens(layout::dark()).color("surface-secondary"));
+    if floating { cover(base) } else { base.w(width) }
+}
+
+/// Applies the `surface-overlay` background role to a narrow floating drawer body.
+pub fn overlay_surface(element: El) -> El {
+    element.fill(tokens(layout::dark()).color("surface-overlay"))
+}
+
+pub fn cover(element: El) -> El {
+    element.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+}
+
+pub fn viewport_probe<S: 'static>(
+    touch: bool,
+    on_layout: impl Fn(&mut S, [f32; 4], &mut Tx) + 'static,
+) -> El {
+    rune::el()
+        .key(if touch {
+            "shell-viewport-touch"
+        } else {
+            "shell-viewport-pointer"
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert()
+        .a11y_hidden()
+        .on_layout_tx(on_layout)
+}
+
+pub fn floating_notice(notice: El) -> El {
+    let inset = tokens(layout::dark()).space(Space::Sm).px();
+    row()
+        .pin(None, Some(inset), Some(inset), None)
+        .raise()
+        .child(notice)
+}
+
+pub fn header(left: bool, right: bool, touch: bool, actions: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    let inset = |reserve| {
+        if reserve {
+            t.space(Space::Xs).px() + control_size(touch) + t.space(Space::Sm).px()
+        } else {
+            t.space(Space::Md).px()
+        }
+    };
+    let line = t.number("panel-header-action-center").px() * 2.0;
+    let border = t.metric("tabActive", "borderBottomWidth").px();
+    col()
+        .w_full()
+        .h(t.length(Length::PanelHeader).px())
+        .fill(t.color("surface-shade-light"))
+        .border_sides([0.0, 0.0, border, 0.0], t.color("tab-border"))
+        .child(
+            row()
+                .key("session-header-actions")
+                .w_full()
+                .min_w(0.0)
+                .h(line)
+                .pl(inset(left))
+                .pr(inset(right))
+                .items_center()
+                .gap(t.space(Space::Xs).px())
+                .children(actions),
+        )
+}
+
+/// Compact single-line session title rendered in the lower band of the fixed 60 px header
+/// when the left sidebar is collapsed or on narrow viewports, matching Solid
+/// `.session-header-active-title` (`13px`, weight `500`, `max-width: 32rem`).
+pub fn header_active_title(title: &str) -> El {
+    let t = tokens(layout::dark());
+    let font = rune::TextStyle::new(13.0, t.number("font-weight-medium").px()).lh(16.0);
+    text(title)
+        .role("heading")
+        .font(font)
+        .color(t.color("text-secondary"))
+        .max_w(512.0)
+        .truncate()
+        .shrink()
+        .min_w(0.0)
+}
+
+/// Fixed 60 px conversation header keeping its action row on the shared 54 px action line
+/// (`--panel-header-action-center: 27px`) and pinning an optional single-line session title
+/// in the lower 23 px band, matching Solid `.session-toolbar`.
+pub fn header_two_row(
+    left: bool,
+    right: bool,
+    touch: bool,
+    top_actions: impl IntoIterator<Item = El>,
+    title_row: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let inset = |reserve| {
+        if reserve {
+            t.space(Space::Xs).px() + control_size(touch) + t.space(Space::Sm).px()
+        } else {
+            t.space(Space::Sm).px()
+        }
+    };
+    let header_h = t.length(Length::PanelHeader).px();
+    let action_h = t.number("panel-header-action-center").px() * 2.0;
+    let title_h = (header_h - 37.0).max(0.0);
+    let border = t.metric("tabActive", "borderBottomWidth").px();
+    let pad_x = t.space(Space::Sm).px();
+    col()
+        .w_full()
+        .h(header_h)
+        .fill(t.color("surface-shade-light"))
+        .border_sides([0.0, 0.0, border, 0.0], t.color("tab-border"))
+        .children(title_row.map(|heading| {
+            row()
+                .key("session-header-title-row")
+                .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .h(title_h)
+                .px(pad_x)
+                .items_center()
+                .justify_center()
+                .child(heading)
+        }))
+        .child(
+            row()
+                .key("session-header-actions")
+                .w_full()
+                .min_w(0.0)
+                .h(action_h)
+                .pl(inset(left))
+                .pr(inset(right))
+                .items_center()
+                .gap(t.space(Space::Xs).px())
+                .children(top_actions),
+        )
+}
+
+fn control_size(touch: bool) -> f32 {
+    tokens(layout::dark())
+        .length(if touch {
+            Length::TouchCompact
+        } else {
+            Length::IconButton
+        })
+        .px()
+}
+
+pub fn toggle<S: 'static>(
+    icon: &'static Icon,
+    label: &'static str,
+    key: &'static str,
+    leading: bool,
+    touch: bool,
+    open: bool,
+    activate: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let side = t.space(Space::Xs).px();
+    let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
+    let button = crate::icon_button::IconButton::disclosure(icon, label, open)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
+        .no_help()
+        .activate_on_space(false)
+        .key(key)
+        .on_press_tx(activate)
+        .build();
+    let size = control_size(touch);
+    row()
+        .size(size, size)
+        .center()
+        .pin(
+            leading.then_some(side),
+            Some(top),
+            (!leading).then_some(side),
+            None,
+        )
+        .raise()
+        .child(button)
+}
+
+pub fn panel_title(title: &str) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    text(title)
+        .font(crate::section_header::heading_style(
+            crate::section_header::HeaderScale::Panel,
+            dark,
+        ))
+        .color(t.color("text-muted"))
+        .truncate()
+        .min_w(0.0)
+        .shrink()
+}
+
+pub fn spacer() -> El {
+    el().grow(1.0).min_w(0.0)
+}
+
+pub use crate::status_dot::ServiceDot;
+
+pub fn service_row(leading: Option<El>, title: &str, trailing: impl IntoIterator<Item = El>) -> El {
+    let mut line = row().full_width().center_y().separate(Space::Xs);
+    if let Some(lead) = leading {
+        line = line.child(lead);
+    }
+    line.child(text(title).truncate().min_w(0.0).grow(1.0).shrink())
+        .children(trailing)
+}
+
+pub fn service_heading_row(title: &str, trailing: impl IntoIterator<Item = El>) -> El {
+    crate::section_header::SectionHeader::new(title)
+        .scale(crate::section_header::HeaderScale::Service)
+        .truncate_title(true)
+        .wrap_row(false)
+        .separate(Space::Xs)
+        .trailing_items(trailing)
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secondary_windows_use_standard_chrome_without_full_size_traffic_light_overlap() {
+        let spec = AppSpec::new(
+            "Settings",
+            (640.0, 480.0),
+            || std::cell::Cell::new(None::<f32>),
+            |slot, cx| {
+                slot.set(Some(cx.titlebar_inset()));
+                rune::el()
+            },
+        );
+        let mut rt = window(rune::WindowSpec::new("settings", spec))
+            .app
+            .headless_runtime((640.0, 480.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert_eq!(rt.state.get(), Some(0.0));
+    }
+
+    #[test]
+    fn enter_activates_a_caption_menu() {
+        let mut rt = rune::Runtime::new(
+            0_usize,
+            |_, _| titlebar_menu("View", |count: &mut usize, _| *count += 1).key("view-menu"),
+            (180.0, 100.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("view-menu", true));
+        rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.01);
+        assert_eq!(rt.state, 1);
+    }
+
+    #[test]
+    fn panel_tabs_web_mirror_groups_tabs_under_tablist() {
+        let mut rt = rune::Runtime::new(
+            0_usize,
+            |chosen, _| {
+                panel_tabs("Right panel", &["Status", "Files"], *chosen, |s, i, _| {
+                    *s = i;
+                })
+            },
+            (280.0, 60.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let items: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+        let tablist_index = items
+            .iter()
+            .position(|e| e["o"] == "tablist" && e["t"] == "Right panel")
+            .unwrap_or_else(|| panic!("missing panel tablist in web mirror: {}", rt.a11y_json()));
+        let tabs: Vec<_> = items.iter().filter(|e| e["o"] == "tab").collect();
+        assert_eq!(tabs.len(), 2, "real web mirror: {}", rt.a11y_json());
+        assert!(
+            tabs.iter().all(|tab| {
+                let mut ancestor = tab["a"].as_u64().map(|index| index as usize);
+                while let Some(index) = ancestor {
+                    if index == tablist_index {
+                        return true;
+                    }
+                    ancestor = items[index]["a"].as_u64().map(|next| next as usize);
+                }
+                false
+            }),
+            "panel tabs must be grouped inside tablist: {}",
+            rt.a11y_json()
+        );
+        assert!(
+            tabs.iter()
+                .any(|tab| tab["t"] == "Status" && tab["se"] == true)
+        );
+        assert!(
+            tabs.iter()
+                .any(|tab| tab["t"] == "Files" && tab["se"] == false)
+        );
+    }
+}

@@ -6,83 +6,37 @@ description: |
 
 # CodeNomad Architecture Guide
 
-## Start Here
+Read the relevant area conventions in `AGENTS.md` before changing code. Start with `dev-docs/architecture.md` for ownership, `dev-docs/RUNE.md` for client conventions, and `packages/server-rs/README.md` for server entry points.
 
-- Area rules: before changing an area, read its document from the Area conventions index in `AGENTS.md`.
-- UI: read `references/ui-conventions.md`; use i18n for visible text.
-- Server: read `references/server-conventions.md` and `references/feature-traces.md`.
-- OpenCode: read the three `sdk-*.md` references before changing client calls or service lifecycle.
-- Desktop: read `references/desktop-conventions.md`.
-- Desktop automation and browser previews: read `dev-docs/BROWSER_AUTOMATION.md`.
-
-## Native OpenCode V2 Baseline
-
-- Runtime requirements live in `opencode/runtime-support.ts`; consumed contracts and qualification live in `dev-docs/OPENCODE_COMPATIBILITY.md`. Each blocking requirement needs demonstrated API/behavior evidence. Shared-daemon restart is explicit and uses the native-parent launch bridge; see `dev-docs/OPENCODE_RUNTIME_SETUP.md`.
-
-- Server and UI pin the official `@opencode/client` together; native plugins pin `@opencode/plugin` for authoring and use `packages/server/scripts/native-plugin-build.mjs` to keep Effect/public SDK modules external. The daemon supplies their runtime instances. The canonical server-info client is `server.info()`, adapted to the authenticated discovered route. Review official V2 docs, installed declarations, generated wire paths and native integration tests when upgrading. Never infer a minimum from a dependency pin. Keep qualification evidence in PR/CI logs.
-- Do not use `@opencode-ai/sdk`, `@opencode-ai/sdk/v2/client`, or `createOpencodeClient()`; follow installed `@opencode/client` declarations.
-- Never add general plugin extension points. The narrow native integrations are the bundled `codenomad.automation` plugin, project-local native session coordination (`codenomad.missions`) and the bundled session-pruning RPC; see `dev-docs/BROWSER_AUTOMATION.md`, `dev-docs/MISSIONS.md` and `dev-docs/SESSION_PRUNING_RPC.md`. All automation tools follow backend presence, sharing the authenticated native transport and execution-time session/window fences.
-- The server uses the selected host or WSL CLI's official `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global OpenCode daemon. It owns no private port/database/registration/PID and never stops the daemon on backend shutdown. WSL requires Windows localhost forwarding and uses no cross-namespace PID operations.
-- The UI uses generated Promise clients from `OpenCode.make()` through the CodeNomad proxy.
-- OpenCode owns session APIs, native Forms, session Shell (`client.session.shell`), session instructions (`client.session.instructions.entry`), location-scoped shells, and interactive PTYs. Forms list through `client.form.list({ location })` and settle through `client.session.form.reply/cancel`; global Forms use the encoded directory header. The Status panel joins native background-job shell IDs to the Location's `client.shell.list` records through the owned background-shells route, refreshing on Shell events, tool completion and reconnect while visible. Output/removal use the ownership-checking Shell proxy; a tool shell is authorized by its originating session. Interactive `client.pty.*` terminals remain separate.
-- CodeNomad owns logical project records, directory authorization, Git status/diff/stage/unstage/commit, session permission block ownership, and `/api/events`. Closing a project tab deletes that occurrence's backend record; native sessions continue. CodeNomad never evicts native Locations. Whole-window close, quit and reload preserve restoration behavior.
-- OpenCode owns the global daemon's standard state and database. Configured environment variables are passed to `service start` for a missing daemon; an existing daemon is unchanged. Before each session prompt/command/shell send, the authorized proxy also applies the profile's complete execution-host environment via `session.environment`. `OPENCODE_DB`/`XDG_STATE_HOME` ownership settings are ignored. See `dev-docs/SESSION_ENVIRONMENT.md` for scope and limitations.
-- Native desktop identity is data profile plus config identity (`dev-docs/DESKTOP_DATA_PROFILES.md`): one singleton process/backend per scope and multiple UUID windows. A second launch opens another window by default; Advanced settings can restore MRU focus, while `--new-window` always requests another window. Each scope isolates native state; OpenCode sessions/messages are shared while tabs/drafts/views are per-window.
-- Client-state V3 is a per-window envelope over the V2 content-addressed partition graph with atomic publication/migration, ownership-fenced writes, and conservative post-commit GC. Iframe preview fallbacks are sandboxed without same-origin access; native browser guests share one preview profile kept separate from the application renderer and get no application capabilities (frame policy in `dev-docs/architecture.md`).
+For server changes, read the server conventions and feature traces below. For native wire or service changes, read all three native API references. Keep qualification evidence in the PR or CI records.
 
 ## Package Map
 
-External right-panel UI addons use `packages/server/src/panel-extensions/` and
-`packages/ui/src/components/panel-extensions/`; see `dev-docs/PANEL_EXTENSIONS.md`.
-They are sandboxed UI packages with their own consent and loading path. Never import
-author code into the primary renderer, expose generic RPC or grant native commands.
-
-- `packages/server/`: Fastify control API, shared OpenCode service, locations, auth, filesystem, Git, permissions, speech.
-- `packages/ui/`: SolidJS application, generated client adapters, stores, components, i18n.
-- `packages/electron-app/`: Electron host.
-- `packages/tauri-app/`: Tauri host.
-- `packages/cloudflare/`: edge deployment.
-
-## Integration Paths
-
-- Shared service: `packages/server/src/workspaces/opencode-service.ts`
-- Location ownership: `packages/server/src/workspaces/manager.ts`
-- OpenCode proxy: `packages/server/src/server/http-server.ts`
-- CodeNomad API client/events: `packages/ui/src/lib/api-client.ts`
-- OpenCode client cache: `packages/ui/src/lib/sdk-manager.ts`
-- Root client authority: `packages/ui/src/stores/opencode-client.ts`
-- Native session calls: `packages/ui/src/stores/session-api.ts`, `session-actions.ts`
-- Git mutations: `packages/server/src/workspaces/git-mutations.ts`
-- Conversation permissions: `packages/server/src/permissions/`, `packages/server/src/server/routes/session-permission-mode.ts`
-- Desktop hosts: `packages/electron-app/electron/main/`, `packages/electron-app/electron/preload/index.cjs`, `packages/tauri-app/src-tauri/src/`
-- Desktop automation: `packages/server/src/opencode/automation-plugin.ts`, `packages/server/src/opencode/automation/desktop-plugin.ts`, `packages/server/src/server/routes/automation-plugin.ts`, `packages/server/src/developer-cdp.ts`, `packages/server/src/automation/page/`
-
-## Rules
-
-- Inspect installed declarations under `node_modules/@opencode/client/dist/promise/`; generated names are the source of truth.
-- Public locations are directory-only `LocationPublicRef`; `location.get().project` owns project metadata. Never send the internal/event `LocationRef.workspaceID` as a request selector. Validate directory ownership at the server boundary.
-- Send CodeNomad operations through `/api/*`; send OpenCode operations through `/workspaces/:id/instance/api/*`.
-- Consume the multiplexed CodeNomad SSE stream at `/api/events`; do not create one OpenCode process or event stream per workspace. Native events are volatile, so reconnect must reconcile authoritative state.
-- Treat the instance proxy allowlist as an integration boundary. Upstream routes are exposed only after review.
-- Keep Git mutations and permission mode ownership in CodeNomad; OpenCode owns permission evaluation and settlement.
-- Check `packages/server/src/api-types.ts` and UI consumers together when changing CodeNomad events or responses.
-- Desktop behavior must remain at strict Electron/Tauri parity in the same change; use the shared native abstraction and test both hosts.
-
-## Anti-Patterns
-
-| Avoid | Use |
+| Area | Source |
 |---|---|
-| Per-worktree clients/processes | Root proxy client plus native location/directory inputs |
-| General server plugin or background-process extension points | Native OpenCode APIs; narrow reviewed automation/browser-preview, Missions and session-pruning integrations |
-| Hardcoded UI strings | `t()` / `tGlobal()` and every locale |
+| Client, platform adapters, generated UI and shared controls | `packages/rune-app/src/`, `crates/rune-theme-codenomad/` |
+| Native and WebAssembly HTTP, SSE and WebSocket API client | `crates/codenomad-client/src/` |
+| Route assembly, auth and CodeNomad APIs | `packages/server-rs/src/main.rs`, `auth/` and each domain |
+| Native service acquisition and proxy | `packages/server-rs/src/opencode/`, including `allowlist.txt` |
+| Bundled OpenCode plugins and page automation | `packages/opencode-plugins/src/` |
+| Desktop automation and browser previews | `packages/server-rs/src/{automation/,native_browser/,previews/}`, `packages/rune-app/src/{platform/automation/,preview/}`; see `dev-docs/BROWSER_AUTOMATION.md` |
+| Panels | `/api/panel-scripts` in `packages/server-rs/src/extensions/scripts.rs`, `packages/rune-app/src/panel_scripts/` and `crates/codenomad-panel-script/`; sandboxed HTML packages are served by `packages/server-rs/src/extensions/mod.rs`. See `dev-docs/PANEL_EXTENSIONS.md`. |
+
+## Native OpenCode V2 Baseline
+
+- The Rust server uses the host CLI to discover or start one externally owned daemon, authenticates the loopback connection and qualifies its API (`packages/server-rs/src/opencode/{daemon,admission,update}.rs`). The CLI is managed independently of JavaScript plugin dependencies. Use demonstrated consumed API evidence for any new version restriction.
+- Desktop-managed `service start` goes through the native parent (`opencode.service.start`). The host runs it outside the backend’s Job Object or process group so the shared daemon survives backend shutdown (`packages/rune-app/src/platform/host/service_start.rs`).
+- The server provisions a closed list of four bundled integrations: session pruning, automation, Missions and memory (`packages/server-rs/src/extensions/provision.rs`). Never add general server plugin or background-process extension points. The build in `packages/opencode-plugins/scripts/native-plugin-build.mjs` leaves `effect` and `@opencode/plugin` external so native plugins share the daemon's runtime.
+- OpenCode owns native sessions, messages, Forms, Shell, instructions and PTYs. CodeNomad owns workspace occurrences, directory authorization, Git mutations, permission mode ownership and the multiplexed `/api/events`.
+- Send native calls through the reviewed `/workspaces/:id/instance/api/*` proxy. Public location selectors carry a directory only. Reconcile authoritative state after a stream gap, and retain the same checked owner and connection through write dispatch.
+- Use the project's scoped client with native directory inputs. Keep one upstream subscription and service connection per backend; never create a native client or process per checkout.
+- Keep extension code in its sandbox and scope actions to the package's consent and the verified project/session. Never grant generic server RPC, native commands or application authority to a panel package.
 
 ## References
 
-- `references/architecture-overview.md`
-- `references/server-conventions.md`
-- `references/sdk-api-reference.md`
-- `references/sdk-integration-patterns.md`
-- `references/sdk-critical-behaviors.md`
-- `references/feature-traces.md`
-- `references/ui-conventions.md`
-- `references/desktop-conventions.md`
+- [Architecture overview](references/architecture-overview.md)
+- [Server conventions](references/server-conventions.md)
+- [Native API reference](references/sdk-api-reference.md)
+- [Critical behaviors](references/sdk-critical-behaviors.md)
+- [Integration patterns](references/sdk-integration-patterns.md)
+- [Feature traces](references/feature-traces.md)

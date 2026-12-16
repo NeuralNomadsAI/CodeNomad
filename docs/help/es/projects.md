@@ -4,9 +4,9 @@ Una pestaña de proyecto conecta CodeNomad a una carpeta del equipo del backend.
 
 ## Abrir un proyecto {#open-project}
 
-Pulsa **Nueva instancia** (`+`) o `Ctrl/Cmd+N` para abrir una nueva pestaña vacía. Elige un proyecto en **Pestañas recientes** o **Explorar**. Si no hay pestañas que restaurar o cierras la última, CodeNomad muestra una pestaña vacía. La clonación y las pestañas temporales usan el servidor local.
+Si no se restaura ninguna pestaña o cierras la última, CodeNomad muestra una pestaña vacía. Desde una pestaña de proyecto, pulsa **Nueva pestaña** (`+`) o `Ctrl/Cmd+N` para abrir una vacía. En una vacía, conectada y lista, el atajo abre **Buscar una carpeta** si el foco está en el lanzador fuera de un campo de texto. Elige un proyecto en **Explorar** o **Pestañas recientes**. **Pestaña temporal** y **Clonar repo Git** usan el servidor local.
 
-En las pestañas recientes, **Abierta** cambia a una pestaña de esta ventana. El punto verde **Abierto en otra ventana** indica una conexión en el servidor del proyecto fuera de esta ventana. Seleccionar la fila abre una pestaña independiente.
+En las pestañas recientes, el botón **Abierta** usa el color de acento del tema. Púlsalo para volver a la pestaña en esta ventana. El punto verde **Abierto en otra ventana** indica una conexión en el servidor del proyecto fuera de esta ventana. Seleccionar la fila abre una pestaña independiente.
 
 [Abrir un proyecto remoto en una pestaña](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 
@@ -16,14 +16,16 @@ Explorar un servidor remoto significa explorar el sistema de archivos de ese ser
 
 La clonación escribe un repositorio en el destino. **Eliminar primero la carpeta de destino si ya existe.** es destructivo: actívalo solo si se puede borrar todo lo que ya haya allí. Usa un destino nuevo si tienes dudas. Una clonación fallida no es motivo para eliminar un proyecto existente; inspecciona el destino y el error indicados antes de reintentar.
 
-Los recientes son accesos directos. El menú de acciones de la pestaña vacía ofrece **Renombrar workspace** y **Eliminar de recientes** cuando corresponde; conserva archivos y conversaciones. En la pestaña vacía y el lanzador rápido, pulsar un proyecto local, remoto o SideCar crea una nueva instancia aunque ya esté abierto. La acción separada **Abierta** (**Cambiar al proyecto abierto**) selecciona la existente.
+Los recientes son accesos directos. El menú de acciones de la pestaña vacía ofrece **Renombrar workspace** y **Eliminar de recientes** cuando corresponde; conserva archivos y conversaciones. En la pestaña vacía y el lanzador rápido, pulsar un proyecto local, remoto o SideCar crea una nueva instancia aunque ya esté abierto. La acción separada **Abierta** (**Cambiar al proyecto abierto**) selecciona la existente. El campo **Buscar pestañas recientes** filtra **Pestañas recientes** por nombre o ruta. **Pestañas recientes** conserva las 200 últimas abiertas.
 
 La acción para cambiar de pestaña también selecciona una pestaña que espera a su servidor y cierra la pestaña vacía de origen.
 
-## Usar el lanzador de nuevas instancias {#new-instance-launcher}
+## Usar el menú Nueva pestaña {#new-instance-launcher}
 
-Mantén pulsado `+` o haz clic derecho; con el foco del teclado allí, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
-Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a `+`.
+Selecciona el pequeño triángulo en la esquina de `+`, mantén pulsado `+` o haz clic derecho sobre él. Con el foco en `+`, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
+Usa Tab para ir a la búsqueda. Pasa el puntero por una fila o usa las flechas para resaltarla. Enter abre el resultado resaltado o el primero si no hay ninguno resaltado. Escape devuelve el foco a `+`.
+
+Selecciona por su nombre un SideCar en ejecución en el lanzador para abrirlo en una pestaña nueva.
 
 ## Cerrar una pestaña de proyecto {#close-stop}
 
@@ -36,7 +38,7 @@ Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a 
 | Cerrar pestaña | Retira la conexión de proyecto de CodeNomad de esa pestaña; otra pestaña abierta por separado en la misma carpeta no se ve afectada | No elimina archivos del proyecto ni el historial nativo, no detiene sesiones ni descarga la Location de OpenCode |
 | Detener sesión | Ejecución de la conversación seleccionada | No cierra el proyecto ni elimina su historial |
 
-Los borradores y adjuntos sin enviar de la pestaña cerrada vuelven al reabrir la misma carpeta en esa ventana; la ventana los conserva para sus 16 últimos proyectos cerrados hasta que se recarga o se cierra. No forman parte de la restauración al iniciar.
+Los borradores y adjuntos sin enviar reaparecen al reabrir la misma carpeta en esa ventana. La ventana conserva borradores normales de hasta 16 proyectos cerrados recientemente mientras siga abierta. CodeNomad también conserva los borradores y adjuntos aptos de pestañas cerradas tras recargar, cuando necesita resolver un envío sin confirmar.
 
 Al cerrar o recargar una ventana o pestaña del navegador, o al salir de la aplicación, CodeNomad pide a los servidores que liberen las conexiones de proyecto correspondientes. Si no se puede acceder a un servidor, este puede conservar los registros. Las demás ventanas conservan sus pestañas. La restauración al iniciar vuelve a conectar las pestañas guardadas y conserva las carpetas temporales abiertas. Detén las ejecuciones explícitamente si quieres terminarlas; consulta la [configuración de OpenCode](opencode.md) para el mantenimiento del servicio compartido.
 
@@ -46,7 +48,7 @@ Al duplicar una pestaña del navegador, se abren conexiones de proyecto propias.
 
 ## Restaurar pestañas remotas {#restore-remote-tabs}
 
-Al recargar con la restauración activada, las pestañas remotas conservan su orden, selección y borradores. Un servidor no disponible deja una pestaña en espera: elige **Reintentar** cuando vuelva, o **Conectar** con su usuario/contraseña o un enlace en **Nuevo enlace de emparejamiento**. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que falta el servidor guardado.
+Con la restauración activada, se mantienen el orden, la selección y los borradores de las pestañas remotas al recargar. Pulsa **Reintentar** cuando vuelva el servidor. Para volver a emparejar por HTTPS o por el túnel, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Usa nombre de usuario y contraseña solo en HTTP de bucle local. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que falta el servidor guardado.
 
 **Reintentar** vuelve a conectar el proyecto en el servidor guardado y recrea su conexión si hace falta.
 
@@ -60,19 +62,21 @@ Al recargar con la restauración activada, las pestañas remotas conservan su or
 
 | Opción | Efecto | Recuperación |
 | --- | --- | --- |
-| Conservar | Cierra el proyecto en CodeNomad, conserva la carpeta y las conversaciones, retira su condición temporal y añade un proyecto reciente | Vuelve a abrirlo desde Carpetas recientes; la carpeta no se mueve |
+| Conservar | Cierra el proyecto en CodeNomad, conserva la carpeta y las conversaciones, retira su condición temporal y lo añade a **Pestañas recientes** | Vuelve a abrirlo desde **Pestañas recientes**; la carpeta no se mueve |
 | Descartar | Elimina las conversaciones, los archivos y los borradores sin enviar del espacio de trabajo temporal | No se puede deshacer; guarda primero en otro lugar lo que necesites |
 | Cancelar | Deja abierto el espacio de trabajo temporal | Continúa trabajando o decide más tarde |
 
 Una pestaña temporal sin usar, sin conversación, archivo ni borrador sin enviar, se descarta silenciosamente al cerrarla. Las pestañas temporales abiertas participan en la restauración normal al iniciar.
 
-Descartar se rechaza mientras haya una conversación en ejecución o la carpeta esté abierta en otra pestaña/ventana. Detén la ejecución y cierra antes las otras vistas. Si el descarte falla, permanece temporal: resuelve el problema indicado y reintenta en lugar de eliminar manualmente un directorio padre.
+Descartar se rechaza mientras haya una conversación en ejecución o la carpeta esté abierta en otra pestaña/ventana. Detén la ejecución y cierra antes las otras vistas. Si no se pudo eliminar la carpeta, resuelve el problema indicado y vuelve a intentarlo. La escritura del registro puede fallar después de eliminar la carpeta y la entrada del espacio de trabajo; en ese caso ya no hay un espacio de trabajo sobre el que reintentar.
 
 ## Seleccionar o crear un worktree {#select-create-worktree}
 
 1. Abre una conversación padre y usa su selector de worktree en el editor de mensajes. En disposiciones estrechas es un control que solo muestra una flecha.
 2. Selecciona un worktree descubierto existente o elige **+ Crear worktree**.
 3. Para crearlo, introduce el **Nombre** y elige **Crear y usar worktree**.
+
+Cada fila de worktree también ofrece **Copiar ruta** y, en proyectos locales de la aplicación de escritorio, **Abrir en el administrador de archivos**.
 
 Si el proyecto es una carpeta dentro de un repositorio, solo se muestran los worktrees que contienen esa carpeta. Para crear un worktree desde una carpeta así, Git debe seguirla. Un nombre de rama nuevo parte del HEAD de la copia de trabajo seleccionada. Un nombre de rama existente usa la revisión actual de esa rama; Git puede rechazar una rama que ya esté abierta en otro lugar. Los worktrees usan la ubicación predeterminada `.codenomad/worktrees`. Los cambios sin confirmar permanecen en la copia de trabajo original; la creación no los copia al worktree nuevo.
 

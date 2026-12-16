@@ -7,7 +7,7 @@ El historial almacenado, lo que muestra actualmente la transcripción y el conte
 1. Abre **Buscar en el historial del chat** en la cabecera de la conversación o usa su atajo configurado (por defecto **Ctrl/Cmd+F**).
 2. Selecciona **Toda la sesión** o **Todo el espacio de trabajo** e introduce un término de búsqueda.
 3. Activa **Incluir herramientas y razonamiento** si necesitas contenido técnico además del texto legible.
-4. Selecciona un fragmento. En **Toda la sesión**, usa **Siguientes resultados** para recorrer las páginas cronológicas.
+4. Selecciona un fragmento. En **Toda la sesión**, los resultados más recientes aparecen primero. Usa **Siguientes resultados** para ver coincidencias anteriores.
 
 **Toda la sesión** busca una frase literal sin distinguir mayúsculas en el historial guardado. **Todo el espacio de trabajo** clasifica los resultados del árbol y los worktrees autorizados del proyecto abierto con hasta seis términos y muestra los 40 mejores en una lista. Primero aparece el mejor resultado de cada conversación, con títulos y etiquetas del worktree actual en orden de relevancia. Los términos se resaltan en los fragmentos y en la transcripción de destino tras **Abrir en la sesión**. Se busca texto legible y, opcionalmente, herramientas y razonamiento.
 
@@ -29,14 +29,18 @@ Los marcadores de herramientas siguen **Contenido de los mensajes**: un tipo de 
 
 La línea de tiempo se oculta cuando la conversación es demasiado estrecha (menos de 420 píxeles CSS); usa allí la búsqueda y los controles de la transcripción. Ese cambio adaptable no borra su preferencia de visibilidad guardada.
 
+Un grupo de herramientas contraído tiene un solo marcador en la línea de tiempo con el icono de la primera herramienta. Expande el grupo para ver el icono de cada herramienta.
+
 ## Elegir la operación de historial adecuada {#operation-reference}
+
+La búsqueda despliega el resultado seleccionado. Si está oculto, muestra su tipo o las entradas de herramientas en **Contenido de los mensajes** y vuelve a seleccionarlo. Un resultado oculto de otra sesión te deja en la conversación actual.
 
 | Operación | Dónde | Ámbito y consecuencia |
 | --- | --- | --- |
 | Filtrado de visualización | **Contenido de los mensajes**, o **Configuración → Chat** | Preferencias compartidas de visualización de la transcripción; oculta/contrae contenido sin eliminarlo |
 | Compactación | **Compactar sesión** en la paleta | Resumen/compactación de contexto nativo para la sesión seleccionada, no eliminación de salida técnica |
 | Limpieza de una respuesta | **Más acciones → Eliminar herramientas y razonamientos de esta respuesta** en el mensaje | Elimina permanentemente las partes técnicas completadas aptas; conserva el texto final |
-| Limpieza técnica de la sesión | **Eliminar herramientas y razonamientos de la sesión** en la paleta | Planifica sobre todo el historial almacenado de la sesión, incluidos los mensajes anteriores a la compactación; conserva el texto final y los metadatos de mensajes/sesión |
+| Limpieza técnica de la sesión | **Eliminar herramientas y razonamientos de la sesión** en la paleta | Eliminar razonamientos, herramientas o mensajes antiguos |
 | Eliminar sesión | **Eliminar sesión** en la fila de la sesión, o eliminación de sesiones seleccionadas | Elimina recursivamente la conversación nativa y sus subsesiones/historial descendientes tras confirmar; no se puede deshacer |
 | Depurar sesiones | Paleta de comandos | Eliminación más amplia de sesiones, no un ajuste de visualización ni de tamaño del contexto |
 
@@ -50,17 +54,19 @@ En **Grupos de herramientas**, desactiva el ojo para mostrar cada llamada por se
 2. Ejecuta **Compactar sesión** desde la paleta de comandos.
 3. Espera el resultado nativo de compactación o inspecciona **La compactación falló** antes de decidir si reintentar.
 
-La compactación cambia el contexto que OpenCode usa para continuar la sesión. No promete borrar los mensajes anteriores almacenados: la búsqueda en todo el historial y la limpieza técnica siguen pudiendo alcanzar el contenido anterior a la compactación. No compactes como sustituto de eliminar historial sensible almacenado.
+La compactación cambia el contexto que usa OpenCode para continuar la sesión. Los mensajes anteriores guardados siguen accesibles mediante la búsqueda en todo el historial y la limpieza técnica.
 
 ## Eliminar herramientas y razonamiento {#technical-cleanup}
 
+Se conservan las actualizaciones de instrucciones activas y los intercambios que OpenCode necesita para reconstruir el contexto de un resumen conservado. Por eso el historial restante puede superar los 64 MB.
+
 1. Elige la acción de una respuesta o ejecuta **Eliminar herramientas y razonamientos de la sesión** para la sesión seleccionada.
-2. Revisa los recuentos previstos de herramientas/razonamientos y cualquier advertencia de contenido omitido.
-3. Confirma **Eliminar**. Para el trabajo sobre toda la sesión, sigue el progreso sobre la transcripción y usa su control de cancelación si es necesario.
+2. Para toda la sesión, **Razonamientos** y **Herramientas** están marcadas por defecto. Puedes desmarcar una o ambas.
+3. **Todos los mensajes anteriores a los 64 MB más recientes** está desmarcada por defecto. Si la marcas, primero se eliminan los intercambios antiguos, incluidas preguntas y respuestas. Los 64 MB se calculan sobre los mensajes y partes guardados antes de la limpieza. Se conserva entero el intercambio que cruza el límite. Revisa el número de mensajes y confirma con **Eliminar**.
 
-Solo se eliminan herramientas y razonamientos completados aptos. No se depura contenido activo/incompleto, ni un mensaje de más de 16 MB tal como lo lee OpenCode (archivos adjuntos incluidos), que cuenta como contenido omitido; el contenido cambiado se rechaza en lugar de ampliar silenciosamente lo que confirmaste. El texto final y los metadatos de mensajes/sesión permanecen, pero la salida técnica eliminada no se puede recuperar. Conserva lo que necesites antes de confirmar.
+En el historial restante, incluso antes de la compactación, solo se eliminan las partes completadas seleccionadas. Se conserva el texto final. Los mensajes incompletos, modificados o de más de 16 MB al leerlos OpenCode (adjuntos incluidos) se omiten o se rechazan.
 
-La limpieza de una sesión no es atómica para toda ella. Las eliminaciones anteriores correctas permanecen si un mensaje posterior entra en conflicto o falla. **La cancelación detiene los lotes futuros; no revierte un lote ya enviado**, que aún puede confirmarse.
+La eliminación es irreversible. Si falla un lote posterior, las eliminaciones anteriores se mantienen.
 
 ## Eliminar y depurar sesiones {#delete-scrub}
 

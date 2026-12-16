@@ -1,12 +1,12 @@
 name: Restore download cache
 description: >-
   Restore one download cache written only by trusted dev runs, then check the
-  files that Cargo and the Tauri bundler would use unverified. Never saves; a
+  crates that Cargo would use unverified. Never saves; a
   miss leaves every download to its tool.
 
 inputs:
   kind:
-    description: electron, cargo, tauri or appimage-runtime
+    description: cargo
     required: true
   exact:
     description: Restore only the exact key (seeding), without an older Cargo cache
@@ -34,7 +34,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-      run: node "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" spec "${{ inputs.kind }}" >> "$GITHUB_OUTPUT"
+      run: bun "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" spec "${{ inputs.kind }}" >> "$GITHUB_OUTPUT"
 
     - name: Restore ${{ inputs.kind }} cache
       id: restore
@@ -46,9 +46,9 @@ runs:
         restore-keys: ${{ inputs.exact != 'true' && steps.spec.outputs.restore-keys || '' }}
 
     - name: Check restored ${{ inputs.kind }} files
-      if: ${{ steps.restore.outputs.cache-matched-key != '' && inputs.kind != 'electron' }}
+      if: ${{ steps.restore.outputs.cache-matched-key != '' }}
       shell: bash
       env:
         CACHE_KEY: ${{ steps.spec.outputs.key }}
         CACHE_PATH: ${{ steps.spec.outputs.path }}
-      run: node "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" verify "${{ inputs.kind }}"
+      run: bun "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" verify "${{ inputs.kind }}"

@@ -18,10 +18,25 @@ function write(name, content = '') {
 }
 const posix = value => value.replaceAll('\\', '/')
 const sorted = values => values.map(posix).sort()
-const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')))
-const copies = name => Object.entries(lock.packages).filter(([p]) => p.endsWith('/' + name))
+const { parse: parseJsonc } = load('jsonc-parser')
+const lock = parseJsonc(fs.readFileSync(path.join(root, 'bun.lock'), 'utf8'))
+function lockPackagePath(key) {
+  const parts = key.split('/')
+  const segments = []
+  for (let i = 0; i < parts.length; i++) {
+    segments.push(parts[i].startsWith('@') ? `${parts[i]}/${parts[++i]}` : parts[i])
+  }
+  return path.join('node_modules', segments.join('/node_modules/'))
+}
+const copies = name => Object.entries(lock.packages ?? {})
+  .filter(([, entry]) => Array.isArray(entry) && String(entry[0] ?? '').startsWith(name + '@'))
+  .map(([key, entry]) => {
+    const id = String(entry[0])
+    const at = id.lastIndexOf('@')
+    return [lockPackagePath(key), { version: at > 0 ? id.slice(at + 1) : '' }]
+  })
 
-test('every locked glob/minimatch copy is outside the advisory ranges', () => {
+test('every locked glob/minimatch/cross-spawn copy is outside the advisory ranges', () => {
   for (const [p, entry] of copies('glob')) {
     const [major, minor, patch] = entry.version.split('.').map(Number)
     assert.ok(major < 9 || major > 14 || major === 14 && (minor > 0 || patch >= 6), p)
@@ -29,6 +44,10 @@ test('every locked glob/minimatch copy is outside the advisory ranges', () => {
   for (const [p, entry] of copies('minimatch')) {
     const [major, minor, patch] = entry.version.split('.').map(Number)
     assert.ok(major < 7 || major > 11 || major === 11 && (minor > 0 || patch >= 8), p)
+  }
+  for (const [p, entry] of copies('cross-spawn')) {
+    const [major, minor, patch] = entry.version.split('.').map(Number)
+    assert.ok(major !== 7 || minor > 0 || patch >= 5, p)
   }
 })
 
@@ -176,103 +195,34 @@ test('@npmcli/arborist :path query uses minimatch through the real selector', as
   assert.deepEqual((await tree.querySelectorAll(':path(node_modules/*)')).map(n => n.name), ['a'])
 })
 
-test('rimraf glob removes only matched fixture files (async and sync)', async () => {
-  const { rimraf, rimrafSync } = load('rimraf')
-  write('remove/a.txt'); write('remove/keep.js'); write('remove/.hidden.txt')
-  await rimraf(posix(path.join(fixture, 'remove/*.txt')), { glob: true })
-  assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')).sort(), ['.hidden.txt', 'keep.js'])
-  rimrafSync(posix(path.join(fixture, 'remove/*.txt')), { glob: { dot: true } })
-  assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')), ['keep.js'])
-})
+if (copies('rimraf').length > 0) {
+  test('rimraf glob removes only matched fixture files (async and sync)', async () => {
+    const { rimraf, rimrafSync } = load('rimraf')
+    write('remove/a.txt'); write('remove/keep.js'); write('remove/.hidden.txt')
+    await rimraf(posix(path.join(fixture, 'remove/*.txt')), { glob: true })
+    assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')).sort(), ['.hidden.txt', 'keep.js'])
+    rimrafSync(posix(path.join(fixture, 'remove/*.txt')), { glob: { dot: true } })
+    assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')), ['keep.js'])
+  })
 
-test('rimraf cancellation stops its glob walk before deleting any matches', async t => {
-  const controller = new AbortController()
-  let reads = 0
-  const sentinel = write('deep/sentinel.txt', 'keep')
-  const io = { readdir(...args) {
-    reads++
-    const cb = args.pop()
-    controller.abort(new Error('cancel-delete'))
-    fs.readdir(...args, (error, entries) => setTimeout(() => cb(error, entries), 20))
-  } }
-  await assert.rejects(load('rimraf').rimraf(posix(path.join(deep, '**/*')), {
-    glob: { signal: controller.signal, fs: io },
-  }), /cancel-delete/)
-  const atReject = reads
-  await delay(150)
-  t.diagnostic(JSON.stringify({ reads, atReject }))
-  assert.equal(reads, 1)
-  assert.equal(reads, atReject)
-  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep')
-})
-
-test('app-builder-lib reads TypeScript configuration through jiti', async () => {
-  const config = load('app-builder-lib/out/util/config/load.js')
-  const file = write('config/electron-builder.ts', 'const value: number = 42; export default { extraMetadata: { value } }')
-  const request = { projectDir: path.dirname(file), configFilename: 'electron-builder', packageKey: 'build' }
-  const result = await config.loadConfig(request)
-  assert.deepEqual(result.result, { extraMetadata: { value: 42 } })
-  assert.equal(result.configFile, file)
-  assert.deepEqual((await config.getConfig(request, file)).result, result.result)
-})
-
-test('workbox getManifest uses real globSync/hash/ignore behavior', async () => {
-  const { getManifest } = load('workbox-build')
-  const manifest = await getManifest({ globDirectory: cwd, globPatterns: ['**/*.txt'], globIgnores: ['skip/**'] })
-  assert.deepEqual(manifest.manifestEntries.map(e => e.url).sort(), ['dir/nested.txt', 'visible.txt'])
-  assert.ok(manifest.manifestEntries.every(e => /^[a-f0-9]{32}$/.test(e.revision)))
-  assert.equal(manifest.warnings.length, 0)
-})
-
-test('Tailwind loads TypeScript config through the updated sucrase consumer', async () => {
-  const file = write('tailwind.config.ts', 'const value: string = "block"; export default { content: [{ raw: value }], corePlugins: { preflight: false } }')
-  const tailwind = load('tailwindcss')
-  const css = await load('postcss')([tailwind(file)]).process('@tailwind utilities;', { from: undefined })
-  assert.match(css.css, /\.block\s*\{\s*display: block/)
-})
-
-test('@electron/asar retains glob 7 callbacks and callable minimatch 3', async () => {
-  const asar = load('@electron/asar')
-  write('asar-source/file with spaces.txt', 'fixture')
-  const archive = path.join(fixture, 'app.asar')
-  await asar.createPackageWithOptions(path.join(fixture, 'asar-source'), archive, { unpack: '*.txt' })
-  assert.deepEqual(asar.listPackage(archive), [path.sep + 'file with spaces.txt'])
-  assert.equal(asar.extractFile(archive, 'file with spaces.txt').toString(), 'fixture')
-})
-
-test('app-builder-lib FileMatcher filters and copies real files with its own minimatch', async () => {
-  const { FileMatcher, copyFiles } = load('app-builder-lib/out/fileMatcher.js')
-  const { hasMagic } = load('app-builder-lib/out/util/filter.js')
-  const src = path.dirname(write('builder-files/plain.txt', 'plain'))
-  for (const p of ['data/.hidden.json', 'data/nested/file.txt', 'data/nested/drop.map', 'data/nested/keep.map', 'node_modules/x/test.js']) write('builder-files/' + p, p)
-  const dest = path.join(fixture, 'builder-copy')
-  const matcher = new FileMatcher(src, dest, value => value, ['**/*', '!**/*.map', 'data/nested/keep.map'])
-  await copyFiles([matcher], null, false)
-  for (const p of ['plain.txt', 'data/.hidden.json', 'data/nested/file.txt', 'data/nested/keep.map']) assert.equal(fs.existsSync(path.join(dest, p)), true, p)
-  for (const p of ['data/nested/drop.map', 'node_modules']) assert.equal(fs.existsSync(path.join(dest, p)), false, p)
-  const literal = new FileMatcher(src, dest, value => value, ['data'])
-  const parsed = []
-  literal.computeParsedPatterns(parsed)
-  assert.equal(parsed.length, 2, 'literal directory gets the recursive descendant pattern')
-  assert.equal(hasMagic(parsed[0]), false)
-  assert.equal(hasMagic(parsed[1]), true)
-  const brace = new FileMatcher(src, dest, value => value, ['data/**/*.{txt,json}'])
-  const bracePatterns = []
-  brace.computeParsedPatterns(bracePatterns)
-  assert.equal(hasMagic(bracePatterns[0]), true)
-  for (const p of ['data', 'data/nested', 'data/.hidden.json', 'data/nested/file.txt']) assert.equal(brace.createFilter()(path.join(src, p), fs.statSync(path.join(src, p))), true, p)
-  assert.equal(brace.createFilter()(path.join(src, 'data/nested/drop.map'), fs.statSync(path.join(src, 'data/nested/drop.map'))), false)
-})
-
-test('temp retains rimraf 2 callback/sync cleanup and glob 7', async () => {
-  const temp = load('temp').track()
-  const first = temp.mkdirSync({ dir: fixture, prefix: 'legacy-sync-' })
-  fs.writeFileSync(path.join(first, 'file.txt'), 'remove')
-  temp.cleanupSync()
-  assert.equal(fs.existsSync(first), false)
-  const second = await new Promise((resolve, reject) => temp.mkdir({ dir: fixture, prefix: 'legacy-async-' }, (error, directory) => error ? reject(error) : resolve(directory)))
-  fs.writeFileSync(path.join(second, 'file.txt'), 'remove')
-  await new Promise((resolve, reject) => temp.cleanup(error => error ? reject(error) : resolve()))
-  assert.equal(fs.existsSync(second), false)
-  temp.track(false)
-})
+  test('rimraf cancellation stops its glob walk before deleting any matches', async t => {
+    const controller = new AbortController()
+    let reads = 0
+    const sentinel = write('deep/sentinel.txt', 'keep')
+    const io = { readdir(...args) {
+      reads++
+      const cb = args.pop()
+      controller.abort(new Error('cancel-delete'))
+      fs.readdir(...args, (error, entries) => setTimeout(() => cb(error, entries), 20))
+    } }
+    await assert.rejects(load('rimraf').rimraf(posix(path.join(deep, '**/*')), {
+      glob: { signal: controller.signal, fs: io },
+    }), /cancel-delete/)
+    const atReject = reads
+    await delay(150)
+    t.diagnostic(JSON.stringify({ reads, atReject }))
+    assert.equal(reads, 1)
+    assert.equal(reads, atReject)
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep')
+  })
+}

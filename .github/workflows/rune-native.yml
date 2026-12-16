@@ -1,0 +1,237 @@
+name: Rune native and web foundations
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - 'Cargo.*'
+      - 'packages/rune-app/**'
+      - 'packages/server-rs/**'
+      - 'packages/opencode-plugins/**'
+      - 'packages/desktop-speech/**'
+      - 'crates/**'
+      - 'docs/help/*.js'
+      - 'docs/panel-scripts/codenomad.d.ts'
+      - 'scripts/**'
+      - 'vendor/**'
+      - '.github/dependabot.yml'
+      - '.github/scripts/**'
+      - '.github/workflows/*.yml'
+      - '.signpath/artifact-configurations/*.xml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'bunfig.toml'
+      - '.opencode-bun'
+      - '.github/actions/setup-opencode-bun/**'
+  push:
+    branches: [dev, 'rune/*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
+
+jobs:
+  plugins:
+    name: Bundled plugins (${{ matrix.os }})
+    # Team pull requests are verified once after merge, by the push run on dev.
+    if: ${{ github.event_name != 'pull_request' || !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-opencode-bun
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Typecheck and build bundled OpenCode plugins
+        run: |
+          bun run typecheck
+          bun run --cwd packages/opencode-plugins build
+      - name: Run OpenCode plugin unit tests and runtime dependency checks
+        run: |
+          bun run check:structure
+          bun run test:plugins --path-ignore-patterns='**/automation/page/native-programs.test.ts'
+          bun test --timeout 60000 ./scripts/check-structure.test.mjs ./scripts/test-runtime-globs.cjs ./.github/scripts/
+
+  headless:
+    name: Headless Rune (${{ matrix.os }})
+    # Team pull requests are verified once after merge, by the push run on dev.
+    if: ${{ github.event_name != 'pull_request' || !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/rune-ci
+      CARGO_INCREMENTAL: '0'
+      CODENOMAD_PROFILE: trial-rune-ci
+      RUST_BACKTRACE: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-opencode-bun
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.1'
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - name: Linux offscreen graphics and WebView dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1 nasm
+      - name: Windows AVIF assembler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
+            Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Program Files\NASM'
+          }
+      - name: macOS x86 AVIF assembler
+        if: runner.os == 'macOS'
+        run: |
+          if [[ "$(uname -m)" == x86_64 ]] && ! command -v nasm >/dev/null; then brew install nasm; fi
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium for web checks
+        id: setup_env
+        run: bun ./node_modules/playwright/cli.js install --with-deps chromium
+      - name: Restore trusted Cargo downloads
+        id: cargo_cache
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+      - name: Run script tests
+        run: |
+          bun test --timeout 60000 ./scripts/rune/
+          bun test --timeout 60000 ./scripts/perf/
+          bun test --timeout 60000 ./scripts/fixtures/ ./scripts/winget/
+          for suite in ./scripts/*.test.*; do
+            if [[ "$suite" != ./scripts/native-* ]]; then bun test --timeout 60000 "$suite"; fi
+          done
+      - name: Run Chromium preview and automation tests
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' }}
+        run: |
+          for suite in ./packages/server-rs/src/previews/runtime.test.mjs ./packages/opencode-plugins/src/automation/page/native-programs.test.ts; do
+            if [[ -f "$suite" ]]; then bun test --timeout 60000 "$suite"; fi
+          done
+      - name: Check Rust formatting, lints and style policy
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path packages/server-rs/Cargo.toml -- --check
+          cargo clippy --locked --workspace --all-targets --features codenomad-panel-script/preview -- -D clippy::correctness -D clippy::suspicious
+          cargo clippy --locked --manifest-path packages/server-rs/Cargo.toml --bins -- -D clippy::correctness -D clippy::suspicious
+          cargo run --locked -p rune-style-policy
+      - name: Run Rust workspace tests
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
+        run: |
+          cargo test --locked --workspace --no-fail-fast
+      - name: Build native Rune and fixture binaries
+        id: build_native
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
+        run: |
+          cargo build --locked -p codenomad-rune-app --bin codenomad-rune
+          cargo build --locked -p codenomad-host-process --bin codenomad-fixture-job
+      - name: Run native fixture and probe tests
+        if: ${{ !cancelled() && steps.build_native.outcome == 'success' }}
+        run: |
+          for suite in ./scripts/native-*.test.*; do
+            bun test --timeout 60000 "$suite"
+          done
+          bun test --timeout 60000 ./packages/rune-app/fixtures/
+      - name: Build shared client, state and views for WebAssembly
+        id: build_wasm
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
+        run: |
+          cargo build --locked --target wasm32-unknown-unknown -p codenomad-client -p rune-theme-codenomad
+          cargo build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
+          cargo build --locked --target wasm32-unknown-unknown --release --no-default-features -p codenomad-rune-app
+      - name: Run Rust server unit tests
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Windows defaults TMP/TEMP under the user profile, which serve.rs rejects.
+            win_temp="$(cygpath -w "$RUNNER_TEMP")"
+            TMP="$win_temp" TEMP="$win_temp" cargo test --locked --manifest-path packages/server-rs/Cargo.toml
+          else
+            cargo test --locked --manifest-path packages/server-rs/Cargo.toml
+          fi
+      - name: Verify default product excludes qualification probes
+        if: ${{ !cancelled() && steps.build_native.outcome == 'success' && steps.build_wasm.outcome == 'success' }}
+        run: |
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
+          bun scripts/rune/check-production.mjs --binary "$CARGO_TARGET_DIR/debug/codenomad-rune$suffix" --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/codenomad-rune.wasm" --out "target/rune-evidence/$RUNNER_OS/production"
+      - name: Build explicit qualification support
+        if: ${{ !cancelled() && steps.build_native.outcome == 'success' }}
+        run: |
+          cargo build --locked -p codenomad-rune-app --bin codenomad-rune --features test-support
+          cargo test --locked -p codenomad-rune-app --features test-support only_character_ink
+          cargo test --locked -p codenomad-rune-app --features test-support probes::git_panel::tests::
+          cargo build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune --features test-support
+      - name: Inspect and interact through Rune offscreen tooling
+        if: ${{ !cancelled() && steps.build_native.outcome == 'success' }}
+        run: |
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
+          bun scripts/rune/headless.mjs --binary "$CARGO_TARGET_DIR/debug/codenomad-rune$suffix" --out "target/rune-evidence/$RUNNER_OS"
+      - name: Qualify restoration through the shared Rust server
+        if: ${{ !cancelled() && steps.build_native.outcome == 'success' }}
+        run: |
+          cargo build --locked --manifest-path packages/server-rs/Cargo.toml
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            suffix='.exe'
+          fi
+          export RUNE_CLIENT_EXE="$CARGO_TARGET_DIR/debug/codenomad-rune$suffix"
+          export RUNE_SERVER_EXE="$CARGO_TARGET_DIR/debug/codenomad-rs$suffix"
+          bun packages/rune-app/fixtures/launcher-fixture.mjs --workspace-claims
+          bun packages/rune-app/fixtures/launcher-fixture.mjs --restore-state
+          bun packages/rune-app/fixtures/launcher-fixture.mjs --files-state --document-state
+          if [[ "$RUNNER_OS" == Windows ]]; then bun packages/rune-app/fixtures/launcher-fixture.mjs --git-panel; fi
+          bun packages/rune-app/fixtures/files-fixture.mjs
+          bun packages/rune-app/fixtures/files-fixture.mjs --write
+          bun packages/rune-app/fixtures/recovery-fixture.mjs
+          bun packages/rune-app/fixtures/recovery-fixture.mjs --suspend
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bun packages/rune-app/fixtures/launcher-fixture.mjs --git-panel --place-worktree
+            bun packages/rune-app/fixtures/launcher-fixture.mjs --git-panel --place-worktree --placement-ambiguity
+            bun packages/rune-app/fixtures/launcher-fixture.mjs --git-panel --place-worktree --placement-busy
+          fi
+      - name: Record qualification scope
+        if: always()
+        run: |
+          echo '### Rune qualification' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Runtime tests, script tests and offscreen accessibility/interaction/capture checks run on this OS. Read individual step outcomes and uploaded evidence.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Rune/TUI latency collection remains to qualify. Headless virtual-clock frame timing is separate from measured interactive latency.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload native evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-native-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/rune-evidence/${{ runner.os }}/
+            packages/rune-app/fixture-profile/**/proof.json
+            target/rune-files-tests/**/proof.json
+          if-no-files-found: warn
+          retention-days: 7

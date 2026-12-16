@@ -1,0 +1,82 @@
+{
+  "en": {
+    "rune.servers.identityChanged": "Server identity could not be verified.",
+    "rune.servers.forgetConnection": "Forget saved sign-in",
+    "rune.servers.sshAliases": "SSH aliases",
+    "rune.servers.sshUnavailable": "OpenSSH client unavailable.",
+    "rune.servers.sshHostKey": "SSH host key verification failed. Check your known hosts.",
+    "rune.servers.sshAuth": "SSH key authentication failed."
+  },
+  "fr": {
+    "rune.servers.identityChanged": "L’identité du serveur n’a pas pu être vérifiée.",
+    "rune.servers.forgetConnection": "Oublier la connexion enregistrée",
+    "rune.servers.sshAliases": "Alias SSH",
+    "rune.servers.sshUnavailable": "Client OpenSSH indisponible.",
+    "rune.servers.sshHostKey": "Échec de la vérification de la clé de l’hôte SSH. Vérifiez vos hôtes connus.",
+    "rune.servers.sshAuth": "Échec de l’authentification par clé SSH."
+  },
+  "es": {
+    "rune.servers.identityChanged": "No se pudo verificar la identidad del servidor.",
+    "rune.servers.forgetConnection": "Olvidar el inicio de sesión guardado",
+    "rune.servers.sshAliases": "Alias SSH",
+    "rune.servers.sshUnavailable": "Cliente OpenSSH no disponible.",
+    "rune.servers.sshHostKey": "No se pudo verificar la clave del servidor SSH. Revisa los servidores conocidos.",
+    "rune.servers.sshAuth": "Error de autenticación con clave SSH."
+  },
+  "de": {
+    "rune.servers.identityChanged": "Die Serveridentität konnte nicht geprüft werden.",
+    "rune.servers.forgetConnection": "Gespeicherte Anmeldung vergessen",
+    "rune.servers.sshAliases": "SSH-Aliasse",
+    "rune.servers.sshUnavailable": "OpenSSH-Client nicht verfügbar.",
+    "rune.servers.sshHostKey": "SSH-Hostschlüssel konnte nicht geprüft werden. Prüfe deine bekannten Hosts.",
+    "rune.servers.sshAuth": "Authentifizierung mit SSH-Schlüssel fehlgeschlagen."
+  },
+  "ru": {
+    "rune.servers.identityChanged": "Не удалось проверить подлинность сервера.",
+    "rune.servers.forgetConnection": "Забыть сохранённый вход",
+    "rune.servers.sshAliases": "Псевдонимы SSH",
+    "rune.servers.sshUnavailable": "Клиент OpenSSH недоступен.",
+    "rune.servers.sshHostKey": "Не удалось проверить ключ SSH-хоста. Проверьте список известных хостов.",
+    "rune.servers.sshAuth": "Не удалось войти с ключом SSH."
+  },
+  "ja": {
+    "rune.servers.identityChanged": "サーバーの識別情報を検証できませんでした。",
+    "rune.servers.forgetConnection": "保存したサインイン情報を削除",
+    "rune.servers.sshAliases": "SSH エイリアス",
+    "rune.servers.sshUnavailable": "OpenSSH クライアントを利用できません。",
+    "rune.servers.sshHostKey": "SSH ホスト鍵を検証できませんでした。既知のホストを確認してください。",
+    "rune.servers.sshAuth": "SSH 鍵認証に失敗しました。"
+  },
+  "zh-Hans": {
+    "rune.servers.identityChanged": "无法验证服务器身份。",
+    "rune.servers.forgetConnection": "忘记已保存的登录信息",
+    "rune.servers.sshAliases": "SSH 别名",
+    "rune.servers.sshUnavailable": "OpenSSH 客户端不可用。",
+    "rune.servers.sshHostKey": "SSH 主机密钥验证失败。请检查已知主机列表。",
+    "rune.servers.sshAuth": "SSH 密钥身份验证失败。"
+  },
+  "he": {
+    "rune.servers.identityChanged": "לא ניתן היה לאמת את זהות השרת.",
+    "rune.servers.forgetConnection": "שכחת פרטי כניסה שמורים",
+    "rune.servers.sshAliases": "כינויי SSH",
+    "rune.servers.sshUnavailable": "לקוח OpenSSH אינו זמין.",
+    "rune.servers.sshHostKey": "אימות המפתח של מארח ה־SSH נכשל. בדקו את רשימת המארחים המוכרים.",
+    "rune.servers.sshAuth": "האימות באמצעות מפתח SSH נכשל."
+  },
+  "ne": {
+    "rune.servers.identityChanged": "सर्भरको पहिचान प्रमाणित हुन सकेन।",
+    "rune.servers.forgetConnection": "सुरक्षित साइन-इन बिर्सनुहोस्",
+    "rune.servers.sshAliases": "SSH उपनामहरू",
+    "rune.servers.sshUnavailable": "OpenSSH क्लाइन्ट उपलब्ध छैन।",
+    "rune.servers.sshHostKey": "SSH होस्टको कुञ्जी प्रमाणित भएन। ज्ञात होस्टहरूको सूची जाँच्नुहोस्।",
+    "rune.servers.sshAuth": "SSH कुञ्जी प्रमाणीकरण असफल भयो।"
+  },
+  "tr": {
+    "rune.servers.identityChanged": "Sunucunun kimliği doğrulanamadı.",
+    "rune.servers.forgetConnection": "Kayıtlı oturum bilgilerini unut",
+    "rune.servers.sshAliases": "SSH takma adları",
+    "rune.servers.sshUnavailable": "OpenSSH istemcisi kullanılamıyor.",
+    "rune.servers.sshHostKey": "SSH sunucu anahtarı doğrulanamadı. Bilinen sunucuları kontrol edin.",
+    "rune.servers.sshAuth": "SSH anahtarıyla kimlik doğrulama başarısız oldu."
+  }
+}

@@ -12,10 +12,7 @@ import { buildHelp, TRANSLATION_PROBLEMS } from "./build-help.mjs"
 const root = fileURLToPath(new URL("../", import.meta.url))
 const script = await readFile(resolve(root, "docs/help/help-download.js"), "utf8")
 const release = JSON.parse(await readFile(resolve(root, "scripts/fixtures/help-release.json"), "utf8"))
-const classicOnlyRelease = (({ rune, ...classic }) => classic)(release)
 const LATEST_RELEASE = "https://github.com/NeuralNomadsAI/CodeNomad/releases/latest"
-const RELEASES_PAGE = "https://github.com/NeuralNomadsAI/CodeNomad/releases"
-const assetOf = (data, id) => data.assets[id] ?? data.rune?.assets[id]
 const unescape = (value) => value.replace(/&(?:amp|quot|#39|lt|gt);/g, (entity) => ({ "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" })[entity])
 const escapeHtml = (value) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])
 const PRIMARY = /<div class="download-primary" hidden>([\s\S]*?<\/div>)<\/div>/
@@ -99,7 +96,7 @@ test("the download platform detector checks mobile first, then client hints, the
   assert.ok(!/\b(?:fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|import|innerHTML|outerHTML|insertAdjacentHTML|eval|Function|getHighEntropyValues)\b/.test(script), "no requests, HTML injection or architecture probing")
 })
 
-test("the download button reveals the Rune build when resolved (falling back to Tauri without rune-v*), the Mobile page on phones, and nothing elsewhere", async (ctx) => {
+test("the download button reveals the Rune build on supported desktops, the Mobile page on phones, and nothing elsewhere", async (ctx) => {
   const { output } = await buildSite(ctx, { release })
   const html = await readFile(join(output, "en/download.html"), "utf8")
   const t = JSON.parse(await readFile(resolve(root, "docs/help/i18n/en.json"), "utf8")).download
@@ -111,12 +108,12 @@ test("the download button reveals the Rune build when resolved (falling back to 
   ]) {
     const choice = reveal(html, NAVIGATORS[name])
     assert.equal(choice?.os, os, name)
-    assert.equal(main(choice).href, assetOf(release, asset).url, name)
+    assert.equal(main(choice).href, release.assets[asset].url, name)
     assert.equal(main(choice).textContent, label)
     assert.match(choice.text, /\d MB/, `${name}: the detail line shows the size`)
   }
   const mac = reveal(html, NAVIGATORS.macos)
-  assert.deepEqual(mac.links.filter((link) => !link.main).map((link) => [link.href, link.textContent]), [[assetOf(release, "rune-macos-x64").url, t.intel]], "Intel Macs get a secondary link")
+  assert.deepEqual(mac.links.filter((link) => !link.main).map((link) => [link.href, link.textContent]), [[release.assets["rune-macos-x64"].url, t.intel]], "Intel Macs get a secondary link")
   for (const name of ["iphone", "ipados", "android", "androidFirefox"]) {
     const choice = reveal(html, NAVIGATORS[name])
     assert.equal(choice?.os, "mobile", name)
@@ -126,16 +123,8 @@ test("the download button reveals the Rune build when resolved (falling back to 
   for (const name of ["linuxArmChrome", "linuxArmFirefox", "chromeos", "freebsd", "empty", "hintsUnknown"]) assert.equal(reveal(html, NAVIGATORS[name]), null, name)
   const throwing = { get userAgentData() { throw new Error("blocked") } }
   assert.equal(reveal(html, throwing), null, "a script failure leaves the button hidden")
-  assert.equal(reveal(html.replace(`href="${assetOf(release, "rune-windows-x64").url}"`, 'href=""'), NAVIGATORS.windows), null, "never reveal a button without a target")
+  assert.equal(reveal(html.replace(`href="${release.assets["rune-windows-x64"].url}"`, 'href=""'), NAVIGATORS.windows), null, "never reveal a button without a target")
   assert.equal(reveal(html.replace(`>${t.windows}</a>`, "> </a>"), NAVIGATORS.windows), null, "never reveal a button without a label")
-
-  const { output: fallbackOutput } = await buildSite(ctx, { release: classicOnlyRelease })
-  const fallbackHtml = await readFile(join(fallbackOutput, "en/download.html"), "utf8")
-  assert.equal(main(reveal(fallbackHtml, NAVIGATORS.windows)).href, classicOnlyRelease.assets["tauri-windows-x64"].url, "without rune-v*, Windows falls back to Tauri")
-  assert.equal(main(reveal(fallbackHtml, NAVIGATORS.macos)).href, classicOnlyRelease.assets["tauri-macos-arm64"].url, "without rune-v*, macOS falls back to Tauri")
-  assert.equal(main(reveal(fallbackHtml, NAVIGATORS.linux)).href, classicOnlyRelease.assets["tauri-linux-x64"].url, "without rune-v*, Linux falls back to Tauri")
-  assert.equal(reveal(fallbackHtml, NAVIGATORS.macos).links.find((link) => !link.main).href, classicOnlyRelease.assets["tauri-macos-x64"].url, "without rune-v*, Intel macOS falls back to Tauri")
-  assert.ok(fallbackHtml.includes(`href="${RELEASES_PAGE}"`), "without rune-v*, Rune table links open the releases page")
 })
 
 test("the download page shows the release line once and links every asset in the static table", async (ctx) => {
@@ -147,15 +136,12 @@ test("the download page shows the release line once and links every asset in the
     const lang = /<article lang="en"/.test(html) ? "en" : locale
     const strings = JSON.parse(await readFile(resolve(root, `docs/help/i18n/${lang}.json`), "utf8"))
     const date = escapeHtml(new Intl.DateTimeFormat(lang, { dateStyle: "long", timeZone: "UTC" }).format(new Date(release.publishedAt)))
-    const runeDate = escapeHtml(new Intl.DateTimeFormat(lang, { dateStyle: "long", timeZone: "UTC" }).format(new Date(release.rune.publishedAt)))
-    assert.equal(html.split(date).length, 2, `${locale}: the classic date appears once`)
-    assert.equal(html.split(runeDate).length, 2, `${locale}: the Rune date appears once`)
-    const classicLine = escapeHtml(strings.release.published).replace("{version}", release.version).replace("{date}", date)
-    const runeLine = escapeHtml(strings.release.publishedRune).replace("{version}", release.rune.version).replace("{date}", runeDate)
-    assert.equal(html.split(`<p class="release-line">${runeLine} · ${classicLine}</p>`).length, 2, `${locale}: one combined release line`)
+    assert.equal(html.split(date).length, 2, `${locale}: the release date appears once`)
+    const line = escapeHtml(strings.release.published).replace("{version}", release.version).replace("{date}", date)
+    assert.equal(html.split(`<p class="release-line">${line}</p>`).length, 2, `${locale}: one release line`)
     const table = html.replace(PRIMARY, "")
     assert.match(table, /<table>/)
-    for (const entry of downloads) assert.equal(table.split(`href="${assetOf(release, entry.id).url}"`).length, 2, `${locale}: the table links ${entry.id} once`)
+    for (const entry of downloads) assert.equal(table.split(`href="${release.assets[entry.id].url}"`).length, 2, `${locale}: the table links ${entry.id} once`)
     assert.equal((html.match(/<div data-download-os="[a-z]+" hidden>/g) ?? []).length, 4, "every platform block is hidden until the script selects one")
     const index = JSON.parse(await readFile(join(output, locale, "search-index.json"), "utf8"))
     const desktop = index.find((entry) => entry.href === "download.html#desktop")
