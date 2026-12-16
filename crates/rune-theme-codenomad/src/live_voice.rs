@@ -205,6 +205,7 @@ pub fn conversation_button<S: 'static>(
         .help(help)
         .size(size)
         .icon_size(16.0)
+        .flush_plate()
         .disabled(disabled)
         .focusable_when_disabled(true)
         .disabled_opacity(t.metric("actionMenuDisabled", "opacity").px())

@@ -29,7 +29,6 @@ pub struct MenuTrigger {
     icon_size: Option<f32>,
     surface: IconButtonSurface,
     flush_plate: bool,
-    radius: Option<f32>,
     disabled: bool,
     disabled_opacity: Option<f32>,
     focus_ring_role: Option<&'static str>,
@@ -51,7 +50,6 @@ impl MenuTrigger {
             icon_size: None,
             surface: IconButtonSurface::Ghost,
             flush_plate: false,
-            radius: None,
             disabled: false,
             disabled_opacity: None,
             focus_ring_role: None,
@@ -115,11 +113,6 @@ impl MenuTrigger {
         self
     }
 
-    pub(crate) fn radius(mut self, radius: f32) -> Self {
-        self.radius = Some(radius);
-        self
-    }
-
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -167,9 +160,6 @@ impl MenuTrigger {
         };
         if let Some(icon_size) = self.icon_size {
             button = button.icon_size(icon_size);
-        }
-        if let Some(radius) = self.radius {
-            button = button.radius(radius);
         }
         if !self.use_label_as_help {
             button = match self.help {

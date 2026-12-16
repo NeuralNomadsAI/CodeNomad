@@ -211,7 +211,6 @@ pub struct IconButton<S: 'static> {
     control_size: Option<ControlSize>,
     dimensions: Option<(f32, f32)>,
     icon_size: Option<f32>,
-    radius: Option<f32>,
     disabled: bool,
     disabled_opacity: f32,
     copied: bool,
@@ -273,7 +272,6 @@ impl<S: 'static> IconButton<S> {
             control_size: Some(ControlSize::Small),
             dimensions: None,
             icon_size: None,
-            radius: None,
             disabled: false,
             disabled_opacity: 0.5,
             copied: false,
@@ -387,11 +385,6 @@ impl<S: 'static> IconButton<S> {
 
     pub fn surface(mut self, surface: IconButtonSurface) -> Self {
         self.surface = surface;
-        self
-    }
-
-    pub(crate) fn radius(mut self, radius: f32) -> Self {
-        self.radius = Some(radius);
         self
     }
 
@@ -563,7 +556,6 @@ impl<S: 'static> IconButton<S> {
             }
         };
         let icon_size = self.icon_size.unwrap_or(default_icon);
-        let radius = self.radius.unwrap_or(default_radius);
         let active_toggle =
             matches!(self.template, IconButtonTemplate::Accent(true)) && !self.disabled;
         let inset_plate = !self.flush_plate && !self.disabled;
@@ -596,11 +588,14 @@ impl<S: 'static> IconButton<S> {
             let rest = self.rest_ink.filter(|_| {
                 !active_toggle && !self.disabled && self.template != IconButtonTemplate::Danger
             });
-            let glyph = self
+            let mut glyph = self
                 .custom_glyph
                 .unwrap_or_else(|| icon(rest_glyph, icon_size).key("icon"))
                 .color(self.fixed_ink.or(rest).unwrap_or(idle))
                 .a11y_hidden();
+            if mirror {
+                glyph = glyph.mirror_in_rtl();
+            }
             if self.disabled {
                 glyph
             } else {
@@ -638,7 +633,6 @@ impl<S: 'static> IconButton<S> {
             } else if inset_plate {
                 let plate_w = (width - ICON_PLATE_INSET).max(icon_size + 4.0).min(width);
                 let plate_h = (height - ICON_PLATE_INSET).max(icon_size + 4.0).min(height);
-                let plate_radius = self.radius.unwrap_or(ICON_PLATE_RADIUS);
                 let plate_fill = if active_toggle {
                     fill
                 } else {
@@ -648,7 +642,7 @@ impl<S: 'static> IconButton<S> {
                     row()
                         .size(plate_w, plate_h)
                         .center()
-                        .radius(plate_radius)
+                        .radius(ICON_PLATE_RADIUS)
                         .fill(plate_fill)
                         .group_fill(hover)
                         .child(glyph()),
@@ -660,7 +654,7 @@ impl<S: 'static> IconButton<S> {
             .label(self.label.clone())
             .control_size(size)
             .size_px(width, height)
-            .mirror_in_rtl(mirror)
+            .mirror_in_rtl(mirror && native_glyph)
             .disabled(self.disabled && !self.focusable_when_disabled)
             .aria_disabled(self.disabled && self.focusable_when_disabled)
             .press_on_return(true);
@@ -706,7 +700,7 @@ impl<S: 'static> IconButton<S> {
         if !native_toggle {
             btn = self.intent.apply(btn);
         }
-        btn = btn.radius(radius);
+        btn = btn.radius(default_radius);
 
         if let Some(key) = self.key {
             btn = btn.key(key);
