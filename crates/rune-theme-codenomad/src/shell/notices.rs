@@ -284,7 +284,9 @@ mod tests {
         assert_eq!(error["role"], "alert");
 
         let bar = rt
-            .find("notification-error-accent")
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("notification-error-accent"))
             .expect("toast accent bar");
         assert!((bar.rect[2] - 3.0).abs() < 0.5);
         assert!(bar.rect[3] >= 24.0, "accent bar collapsed: {:?}", bar.rect);
