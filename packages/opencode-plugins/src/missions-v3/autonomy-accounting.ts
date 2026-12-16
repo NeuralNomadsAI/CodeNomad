@@ -291,21 +291,24 @@ export class AutonomyAccounting {
         const stored = await this.host.store.get(id, true)
         if (stored?.autonomy && stored.status === "running") await this.host.repairDelivery(stored)
       }
-      const doc = await this.host.store.eventCoordinator({ id })
-      const state = doc?.autonomy
-      const run = doc && activeRun(doc)
-      if (!doc || !state || run?.shell || run?.id !== activeRun(observed)?.id ||
+      // Check identity against the resolved event owner, but keep the raw stored
+      // document for opening ownership and persistence (never leak a synthetic pin).
+      let stored: MissionDocV3 | undefined
+      const doc = await this.host.store.eventCoordinator({ id }, (owner, raw) => { stored = raw; return owner })
+      const state = stored?.autonomy
+      const run = stored && activeRun(stored)
+      if (!doc || !stored || !state || run?.shell || run?.id !== activeRun(observed)?.id ||
         !this.host.native.sameCoordinator(observed, doc) ||
-        state.phase === "budget" || doc.status !== "running" || doc.sessionID !== sid ||
+        state.phase === "budget" || stored.status !== "running" || stored.sessionID !== sid ||
         created < Math.max(state.since, run?.startedAt ?? 0) || this.host.signal?.aborted) return
       // An explicit interruption revokes the pass even during admission.
       if (event !== "interrupt") {
         // A queue acknowledgement can publish dispatch as `since` during
         // the delay. Compare the effective boundary on both sides of it.
-        const start = this.host.native.openingStart(doc)
+        const start = this.host.native.openingStart(stored)
         if (retry && (start !== retry.start || state.turns !== observed.autonomy?.turns
           || (state.phase !== "working" && state.phase !== "children"))) return
-        const accepted = await this.host.native.ownsExecution(doc, created, !!retry)
+        const accepted = await this.host.native.ownsExecution(stored, created, !!retry, undefined, doc.nativeParentSessionID)
         const remaining = retry?.remaining ?? 2
         if (accepted === "unavailable" && remaining > 0 && sid) {
           // Keep the terminal ahead of a generic idle without holding the
@@ -318,12 +321,12 @@ export class AutonomyAccounting {
         }
         if (accepted !== true) return
       }
-      const decision = this.host.terminalDecision(doc)
+      const decision = this.host.terminalDecision(stored)
       if (!decision) return
       const { since, turns, phase, attempts } = state
       const retryAt = event === "quota" && attempts < 3 ? this.host.now() + 60_000 * 4 ** attempts : undefined
       const terminal = { since, turns, phase, attempts, event, retryAt, message: message && trimText(message, MISSION_SUMMARY_MAX) }
-      const usage = unconfirmedUsage(this.host.store.projectToken, doc)
+      const usage = unconfirmedUsage(this.host.store.projectToken, stored)
       if (usage) usage.terminal = terminal
       await this.settleEvent(decision, terminal)
     }, "after-control")

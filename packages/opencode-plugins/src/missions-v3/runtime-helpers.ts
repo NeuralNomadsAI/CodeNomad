@@ -365,8 +365,8 @@ export class MissionNativeBridge {
     return this.openings.matchesOpeningCompletion(before, current, busyAt, options)
   }
 
-  ownsExecution(doc: MissionDocV3, created: number, deferred = false, observe?: (busyAt: number) => void) {
-    return this.openings.ownsExecution(doc, created, deferred, observe)
+  ownsExecution(doc: MissionDocV3, created: number, deferred = false, observe?: (busyAt: number) => void, resolvedParent?: string | null) {
+    return this.openings.ownsExecution(doc, created, deferred, observe, resolvedParent)
   }
 
   acceptsOpeningSignal(doc: MissionDocV3, created?: number, idle?: OpeningIdle, deferred = false, observe?: (busyAt: number) => void) {
