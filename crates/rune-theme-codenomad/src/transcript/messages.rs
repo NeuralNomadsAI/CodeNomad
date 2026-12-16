@@ -220,7 +220,7 @@ pub fn scroll_button<S: 'static>(
     let inner = crate::icon_button::IconButton::action(glyph, label)
         .key(key)
         .size(button_size)
-        .radius(button_size * 0.5)
+        .flush_plate()
         .custom_glyph(
             icon(glyph, t.length(Length::Icon).px())
                 .motion(rune::Spring::NONE)
@@ -230,6 +230,7 @@ pub fn scroll_button<S: 'static>(
         .activate_on_space(false)
         .on_press_tx(press)
         .build_for(dark)
+        .radius(button_size * 0.5)
         .border(1.0, t.color("border-base"))
         .wheel_passes_below()
         .motion(rune::Spring::NONE);

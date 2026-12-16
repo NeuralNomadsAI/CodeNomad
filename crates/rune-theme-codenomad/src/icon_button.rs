@@ -17,7 +17,10 @@ use rune_kit::{ControlSize, IconButton as KitIconButton, IconButtonVariant};
 use std::rc::Rc;
 
 const ICON_PLATE_INSET: f32 = 4.0;
+const ICON_PLATE_COMPACT_MAX: f32 = 26.0;
 const ICON_PLATE_RADIUS: f32 = 6.0;
+const ICON_PLATE_SMALL_RADIUS: f32 = 4.0;
+const ICON_PLATE_SMALL_THRESHOLD: f32 = 20.0;
 
 /// The role and state of an interactive control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -631,8 +634,22 @@ impl<S: 'static> IconButton<S> {
             let mut button = if native_glyph {
                 KitIconButton::new(rest_glyph)
             } else if inset_plate {
-                let plate_w = (width - ICON_PLATE_INSET).max(icon_size + 4.0).min(width);
-                let plate_h = (height - ICON_PLATE_INSET).max(icon_size + 4.0).min(height);
+                let plate_dim = |outer: f32| {
+                    if outer > ICON_PLATE_COMPACT_MAX {
+                        (outer - ICON_PLATE_INSET)
+                            .max(ICON_PLATE_COMPACT_MAX)
+                            .min(outer)
+                    } else {
+                        outer
+                    }
+                };
+                let plate_w = plate_dim(width);
+                let plate_h = plate_dim(height);
+                let plate_radius = if plate_w.min(plate_h) < ICON_PLATE_SMALL_THRESHOLD {
+                    ICON_PLATE_SMALL_RADIUS
+                } else {
+                    ICON_PLATE_RADIUS
+                };
                 let plate_fill = if active_toggle {
                     fill
                 } else {
@@ -642,7 +659,7 @@ impl<S: 'static> IconButton<S> {
                     row()
                         .size(plate_w, plate_h)
                         .center()
-                        .radius(ICON_PLATE_RADIUS)
+                        .radius(plate_radius)
                         .fill(plate_fill)
                         .group_fill(hover)
                         .child(glyph()),
