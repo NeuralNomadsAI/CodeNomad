@@ -76,7 +76,7 @@ pub(super) async fn enter_mutation_fence(ctx: FenceContext<'_, '_>) -> Result<Op
     if ctx.send_input {
         crate::worktrees::fence_test_trace::before_admission().await;
     }
-    if matches!(ctx.method, Method::GET | Method::HEAD) {
+    if matches!(*ctx.method, Method::GET | Method::HEAD) {
         return Ok(None);
     }
     let primary_checkout = resolve_primary_checkout(ctx.recheck, ctx.initial_checkout_root)?;
