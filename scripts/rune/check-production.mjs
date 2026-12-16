@@ -37,11 +37,12 @@ for(const [name,args]of [
 ]){
   // --tree guarantees an accidentally permissive CLI still avoids a native window.
   const result=await run([...args,'--tree',path.join(profile,`${name}.json`),'--at','0'])
-  assert.equal(result.code,2,`Default product must reject ${name} qualification arguments`)
+  assert.equal(result.code,2,`Default product must reject ${name} qualification arguments: ${result.output.slice(-4000)}`)
   records.push({name,exitCode:result.code,refused:true})
 }
 const tree=path.join(profile,'product-tree.json')
-assert.equal((await run(['--tree',tree,'--at','0'])).code,0,'Product must retain real Rune inspection tooling')
+const inspected=await run(['--tree',tree,'--at','0'])
+assert.equal(inspected.code,0,`Product must retain real Rune inspection tooling: ${inspected.output.slice(-4000)}`)
 const inspection=JSON.parse(await readFile(tree,'utf8'))
 assert(inspection.accessibility,'Product --tree must expose the actual accessibility tree')
 assert(!JSON.stringify(inspection).includes('Synthetic message '),'Default inspector must render the product launcher')

@@ -757,3 +757,45 @@ fn resident_first_hit_auto_selects_once_and_invalidate_does_not_rejump() {
     assert_eq!(state(&mut rt.state).selected, Some(0));
     assert!(rt.find("history-search-match").is_some());
 }
+
+#[test]
+fn freshly_spawned_fast_failing_flight_settles_on_subsequent_poll_after_wake() {
+    // Warm the background runtime so a synchronous client-side check_search failure completes
+    // immediately on a worker thread, exercising the same-tick spawn/drain window.
+    let (warm_tx, warm_rx) = std::sync::mpsc::channel();
+    crate::platform::spawn(async move {
+        let _ = warm_tx.send(());
+    });
+    warm_rx.recv().unwrap();
+
+    let mut s = crate::init();
+    let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+    s.wake = std::sync::Arc::new(move || {
+        let _ = wake_tx.send(());
+    });
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    crate::timeline::observe(&mut s, &crate::transport::Event::Connected(backend));
+    crate::timeline::owner(&mut s).online = true;
+    let m = state(&mut s);
+    m.open = true;
+    m.text = "needle".into();
+    m.query = TextEdit::new("needle");
+    m.due = Some(0.0);
+
+    let mut tx = rune::Tx::default();
+    assert!(poll(&mut s, 1.0, &mut tx));
+    assert!(
+        state(&mut s).flight.is_some(),
+        "spawning tick must leave the new flight in place instead of racing complete.try_recv()"
+    );
+    assert!(state(&mut s).due.is_none());
+    assert!(!state(&mut s).error);
+
+    wake_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("fast-failing search task must wake the UI after posting its error");
+    assert!(poll(&mut s, 1.1, &mut tx));
+    assert!(state(&mut s).flight.is_none());
+    assert!(state(&mut s).error);
+}

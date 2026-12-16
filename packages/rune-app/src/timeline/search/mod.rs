@@ -450,6 +450,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let wake = s.wake.clone();
     let model = state(s);
     let mut changed = false;
+    let mut spawned = false;
     if let Some(due) = model.due {
         if model.text.encode_utf16().count() < MIN_QUERY_UNITS {
             model.due = None;
@@ -471,6 +472,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 complete,
             });
             changed = true;
+            spawned = true;
             platform::spawn(async move {
                 let Some(_permit) = reads.background(&cancelled).await else {
                     return;
@@ -506,43 +508,45 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             });
         }
     }
-    if let Some(page) = model
-        .flight
-        .as_ref()
-        .and_then(|flight| flight.progress.lock().ok()?.take())
-    {
-        changed = true;
-        model.results = Some(Ranked::Ranked {
-            version: 1,
-            capped: false,
-            examined_before: 0,
-            exclusions: Vec::new(),
-            page,
-        });
-    }
     let mut settled = false;
-    match model
-        .flight
-        .as_ref()
-        .map(|flight| flight.complete.try_recv())
-    {
-        Some(Ok(result)) => {
+    if !spawned {
+        if let Some(page) = model
+            .flight
+            .as_ref()
+            .and_then(|flight| flight.progress.lock().ok()?.take())
+        {
             changed = true;
-            model.flight = None;
-            match result {
-                Ok(result) => {
-                    model.results = Some(result);
-                    settled = true;
+            model.results = Some(Ranked::Ranked {
+                version: 1,
+                capped: false,
+                examined_before: 0,
+                exclusions: Vec::new(),
+                page,
+            });
+        }
+        match model
+            .flight
+            .as_ref()
+            .map(|flight| flight.complete.try_recv())
+        {
+            Some(Ok(result)) => {
+                changed = true;
+                model.flight = None;
+                match result {
+                    Ok(result) => {
+                        model.results = Some(result);
+                        settled = true;
+                    }
+                    Err(_) => model.error = true,
                 }
-                Err(_) => model.error = true,
             }
+            Some(Err(codenomad_client::TryRecvError::Closed)) => {
+                changed = true;
+                model.flight = None;
+                model.error = true;
+            }
+            Some(Err(codenomad_client::TryRecvError::Empty)) | None => {}
         }
-        Some(Err(codenomad_client::TryRecvError::Closed)) => {
-            changed = true;
-            model.flight = None;
-            model.error = true;
-        }
-        Some(Err(codenomad_client::TryRecvError::Empty)) | None => {}
     }
     if settled && model.selected.is_none() {
         auto_select_resident_first(s, tx);
