@@ -344,7 +344,7 @@ fn caption_labels_match_solid_in_every_locale() {
     let _restore = RestoreEn;
     let _app = app(
         AppSpec::new("test", (100.0, 100.0), || (), |_, _| rune::el()),
-        |_, _| CloseResponse::Allow,
+        |_, _| CloseResponse::Close,
         |_, _| {},
         false,
         "fr",
