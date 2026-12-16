@@ -2,36 +2,28 @@
 //!
 //! Supports both `ViewKind::WebPreview` and `ViewKind::SideCar` with safe-area-aware physical
 //! bounds, occlusion hiding, cookie seeding for authenticated SideCars, and strict URL guards.
-use super::host_common::{error_to_i18n_key, sidecar_cookie_seeds};
+use super::host_common::{EmbeddedHost, EmbeddedHostOwner, PreviewHost, create_config};
 use crate::backend::Backend;
-use codenomad_desktop_webview::{
-    Bounds, CreateConfig, EmbeddedWebView, ParentWindow, ViewKind, WebViewEvent, android_density,
-};
+use codenomad_desktop_webview::{Bounds, ParentWindow, ViewKind, android_density};
 use rune::WindowHandle;
 use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct PlatformHost {
-    active_key: Option<(ViewKind, String)>,
-    active_restricted: bool,
-    failed_key: Option<(ViewKind, String)>,
-    view: Option<EmbeddedWebView>,
-    unavailable_key: Option<&'static str>,
+    embedded: EmbeddedHost,
+}
+
+impl EmbeddedHostOwner for PlatformHost {
+    fn embedded(&self) -> &EmbeddedHost {
+        &self.embedded
+    }
+
+    fn embedded_mut(&mut self) -> &mut EmbeddedHost {
+        &mut self.embedded
+    }
 }
 
 impl PlatformHost {
-    pub(super) fn is_native_active(&self) -> bool {
-        self.view.is_some() && self.unavailable_key.is_none()
-    }
-
-    pub(super) fn active_key(&self) -> Option<&(ViewKind, String)> {
-        self.active_key.as_ref()
-    }
-
-    pub(super) fn unavailable_key(&self) -> Option<&'static str> {
-        self.unavailable_key
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ensure(
         &mut self,
@@ -42,75 +34,21 @@ impl PlatformHost {
         sidecar_auth: Option<(&Backend, &str)>,
         wake: codenomad_client::Wake,
     ) {
-        if self.active_key.as_ref() == Some(&key)
-            && self.active_restricted == restricted
-            && self.view.is_some()
-        {
-            return;
-        }
-        if self.failed_key.as_ref() == Some(&key) && self.active_restricted == restricted {
+        if self.embedded.is_ready_or_failed(&key, restricted) {
             return;
         }
         self.close();
-        let (initial_cookies, allowed_path_prefix) = match sidecar_auth {
-            Some((backend, prefix)) => {
-                (sidecar_cookie_seeds(backend, url), Some(prefix.to_owned()))
-            }
-            None => (Vec::new(), None),
-        };
-        let config = CreateConfig {
-            parent: ParentWindow::Android,
-            kind: key.0,
-            storage_directory: PathBuf::new(),
-            data_store_identifier: [0u8; 16],
-            initial_url: url.to_owned(),
-            initial_mobile: None,
+        let config = create_config(
+            ParentWindow::Android,
+            key.0,
+            PathBuf::new(),
+            [0u8; 16],
+            url,
+            None,
             restricted,
-            initial_cookies,
-            allowed_path_prefix,
-        };
-        match EmbeddedWebView::create(config, wake) {
-            Ok(view) => {
-                self.active_key = Some(key);
-                self.active_restricted = restricted;
-                self.failed_key = None;
-                self.view = Some(view);
-                self.unavailable_key = None;
-            }
-            Err(err) => {
-                self.active_key = Some(key.clone());
-                self.active_restricted = restricted;
-                self.failed_key = Some(key);
-                self.view = None;
-                self.unavailable_key = Some(error_to_i18n_key(err));
-            }
-        }
-    }
-
-    pub(super) fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
-        if let Some(view) = &mut self.view {
-            view.navigate(url).map_err(error_to_i18n_key)
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(super) fn go_back(&mut self) {
-        if let Some(view) = &mut self.view {
-            view.go_back();
-        }
-    }
-
-    pub(super) fn go_forward(&mut self) {
-        if let Some(view) = &mut self.view {
-            view.go_forward();
-        }
-    }
-
-    pub(super) fn reload(&mut self) {
-        if let Some(view) = &mut self.view {
-            view.reload();
-        }
+            sidecar_auth,
+        );
+        self.embedded.create_view(config, key, restricted, wake);
     }
 
     pub(super) fn sync_geometry(
@@ -119,7 +57,7 @@ impl PlatformHost {
         logical_rect: Option<[f32; 4]>,
         visible: bool,
     ) {
-        let Some(view) = &mut self.view else {
+        let Some(view) = &mut self.embedded.view else {
             return;
         };
         if !visible {
@@ -139,35 +77,6 @@ impl PlatformHost {
         } else {
             view.set_visible(false);
         }
-    }
-
-    pub(super) fn poll_events(&mut self) -> Vec<WebViewEvent> {
-        let Some(view) = &mut self.view else {
-            return Vec::new();
-        };
-        let events = view.poll_events();
-        for event in &events {
-            if let WebViewEvent::InitFailed(err) = event {
-                self.unavailable_key = Some(error_to_i18n_key(*err));
-            }
-        }
-        events
-    }
-
-    pub(super) fn hide(&mut self) {
-        if let Some(view) = &mut self.view {
-            view.set_visible(false);
-        }
-    }
-
-    pub(super) fn close(&mut self) {
-        if let Some(mut view) = self.view.take() {
-            view.close();
-        }
-        self.active_key = None;
-        self.active_restricted = false;
-        self.failed_key = None;
-        self.unavailable_key = None;
     }
 }
 

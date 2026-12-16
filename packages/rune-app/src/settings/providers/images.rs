@@ -1,5 +1,8 @@
-use super::{Target, polled_section::PolledSection, write_barrier::Domain};
-use crate::platform;
+use super::{
+    Target,
+    polled_section::{self, PolledSection},
+    write_barrier::Domain,
+};
 use codenomad_client::settings::images::{self, Mutation, Snapshot};
 use rune::Waker;
 
@@ -66,7 +69,7 @@ impl Images {
     }
 
     pub fn poll(&mut self, target: Option<&Target>, wake: Option<&Waker>) -> bool {
-        let Some((target, wake)) = target.zip(wake).filter(|(target, _)| target.online()) else {
+        let Some((target, wake)) = polled_section::online_pair(target, wake) else {
             let changed = self
                 .poll
                 .go_offline(self.snapshot.is_some() || self.unsupported);
@@ -110,48 +113,19 @@ impl Images {
         step.changed
     }
 
-    fn busy(&self) -> bool {
-        self.poll.busy()
-    }
-
-    fn mutations_disabled(&self) -> bool {
-        self.poll.mutations_disabled()
-    }
-
-    fn request_refresh(&mut self) {
-        self.poll.request_refresh();
-    }
-
     fn spawn_read(&mut self, target: &Target, wake: &Waker) {
-        let (cancelled, out) = self.poll.start_read();
-        let (backend, workspace, session, wake) = (
-            target.backend.clone(),
-            target.workspace.clone(),
-            target.session.clone(),
-            wake.clone(),
-        );
-        platform::spawn(async move {
-            let Some(result) = platform::reads::cancellable(
-                &cancelled,
-                images::load(&backend, &workspace, session.as_deref()),
-            )
-            .await
-            else {
-                return;
-            };
-            let outcome = match result {
-                Ok(Some(snapshot)) => ReadOutcome::Snapshot(snapshot),
-                Ok(None) => ReadOutcome::Unsupported,
-                Err(_) => ReadOutcome::Failed,
-            };
-            if out.send(outcome).await.is_ok() {
-                wake();
-            }
-        });
+        self.poll
+            .spawn_read(target, wake, |backend, workspace, session| async move {
+                match images::load(&backend, &workspace, session.as_deref()).await {
+                    Ok(Some(snapshot)) => ReadOutcome::Snapshot(snapshot),
+                    Ok(None) => ReadOutcome::Unsupported,
+                    Err(_) => ReadOutcome::Failed,
+                }
+            });
     }
 
     fn save(&mut self, mutation: Mutation) {
-        if self.mutations_disabled() {
+        if self.poll.mutations_disabled() {
             return;
         }
         let Some(snapshot) = &self.snapshot else {
@@ -165,21 +139,10 @@ impl Images {
             return;
         };
         self.generation_picker_open = false;
-        #[cfg(mobile)]
-        let marker_gen = crate::platform::storage::android_startup_generation();
-        platform::spawn(async move {
-            #[cfg(mobile)]
-            if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+        polled_section::spawn_write(guard, async move {
+            images::save(&live.backend, &live.workspace, &directory, &mutation)
                 .await
-                .is_err()
-            {
-                guard.finish(false);
-                return;
-            }
-            let ok = images::save(&live.backend, &live.workspace, &directory, &mutation)
-                .await
-                .is_ok();
-            guard.finish(ok);
+                .is_ok()
         });
     }
 

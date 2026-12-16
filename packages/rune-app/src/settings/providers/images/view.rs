@@ -62,7 +62,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
 ) -> El {
     let state = state_rc.borrow();
     let expanded = state.poll.expanded;
-    let busy = state.busy();
+    let busy = state.poll.busy();
     let mut body = col().full_width().separate(Space::Sm);
 
     if expanded {
@@ -79,7 +79,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
                         t("settings.providers.refresh"),
                         busy,
                         move |_: &mut S| {
-                            refresh_rc.borrow_mut().request_refresh();
+                            refresh_rc.borrow_mut().poll.request_refresh();
                         },
                     )
                     .key("images-refresh"),
@@ -98,7 +98,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
             }
             if let Some(snapshot) = &state.snapshot {
                 let blocked = snapshot.blocked_by.is_some();
-                let disabled = state.mutations_disabled() || blocked;
+                let disabled = state.poll.mutations_disabled() || blocked;
                 if snapshot.generation.is_none() && snapshot.media_storage.is_none() {
                     body = body.child(rune_theme_codenomad::feedback::empty_box(t(
                         "settings.images.unsupported",

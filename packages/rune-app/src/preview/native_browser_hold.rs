@@ -540,7 +540,7 @@ mod tests {
         super::super::native_browser_views::prepare(&mut s, session);
         assert!(
             super::super::native_browser_views::platform(&s, session)
-                .and_then(super::super::PlatformHost::unavailable_key)
+                .and_then(super::super::PreviewHost::unavailable_key)
                 .is_some()
         );
         sync(&mut s);

@@ -25,7 +25,7 @@ use codenomad_desktop_webview::{PageOp, WebViewError};
 use serde_json::Value;
 
 use super::{
-    PlatformHost, ViewKind, native_browser_hold,
+    PlatformHost, PreviewHost, ViewKind, native_browser_hold,
     native_browser_page::{self, PageBegin, PageRunner},
     native_browser_upload,
 };
