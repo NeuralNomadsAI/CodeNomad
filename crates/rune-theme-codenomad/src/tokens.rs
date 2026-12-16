@@ -78,6 +78,21 @@ pub(crate) fn danger_icon_colors() -> [Color; 3] {
         })
     })
 }
+/// Scales an accent rest/hover pair to the shared active icon-toggle fills
+/// (80% opacity at rest, 90% opacity on hover).
+pub(crate) fn icon_toggle_active_fills_from(rest: Color, hover: Color) -> (Color, Color) {
+    (
+        Color {
+            a: rest.a * 0.80,
+            ..rest
+        },
+        Color {
+            a: hover.a * 0.90,
+            ..hover
+        },
+    )
+}
+
 impl Tokens {
     pub(crate) fn mode(&self) -> &'static str {
         if self.dark { "dark" } else { "light" }
@@ -85,9 +100,10 @@ impl Tokens {
     pub fn color(&self, name: &str) -> Color {
         theme(self.dark).color(name)
     }
-    /// Active toggle rest fill (`accent-primary`) and hover fill (`accent-hover`).
+    /// Active icon-toggle rest fill (`accent-primary` at 80% opacity) and hover fill
+    /// (`accent-hover` at 90% opacity).
     pub(crate) fn icon_toggle_active_fills(&self) -> (Color, Color) {
-        (self.color("accent-primary"), self.color("accent-hover"))
+        icon_toggle_active_fills_from(self.color("accent-primary"), self.color("accent-hover"))
     }
     /// Standard small separation for floating popovers, overflow menus and tooltips (`4px`).
     pub(crate) fn popover_gap(&self) -> f32 {

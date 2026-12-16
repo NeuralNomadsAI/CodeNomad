@@ -10,7 +10,6 @@ pub fn trigger(label: &str) -> MenuTrigger {
             t.metric("fileRowAction", "minHeight").px(),
         )
         .icon_size(t.metric("fileRowActionGlyph", "width").px())
-        .radius(t.metric("actionMenu", "borderRadius").px())
         .no_motion()
 }
 pub fn surface(trigger: El, layers: Vec<El>) -> El {

@@ -8,7 +8,7 @@ use crate::{
 use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
-/// Bordered action in the compact Plugins toolbar.
+/// Icon action in the compact Plugins toolbar.
 pub fn compact_icon_action<S: 'static>(
     glyph: &'static Icon,
     label: &str,
@@ -284,7 +284,6 @@ pub fn plugin_actions<S: 'static>(
     let trigger = action_menu::trigger_view(
         action_menu::MenuTrigger::compact(label)
             .glyph(glyph)
-            .bordered()
             .size(side)
             .icon_size(glyph_size)
             .disabled(disabled),

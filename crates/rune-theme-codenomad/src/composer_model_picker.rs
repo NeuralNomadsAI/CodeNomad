@@ -128,10 +128,6 @@ pub fn favorites_toggle_button<S: 'static>(
         .key("model-favorites-toggle")
         .size(h)
         .icon_size(14.0)
-        .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
         .disabled(disabled)
         .on_press_tx(on_press)
         .build_for(dark)

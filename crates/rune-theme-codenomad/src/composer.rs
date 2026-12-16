@@ -324,7 +324,6 @@ pub fn expand_icon_button<S: 'static>(
         .help(help)
         .dimensions(w, h)
         .icon_size(t.number("font-size-xs").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
         .on_press_tx(press)
         .build()
 }
@@ -562,6 +561,7 @@ pub fn more_trigger(label: &str) -> crate::action_menu::MenuTrigger {
     crate::action_menu::MenuTrigger::compact(label)
         .dimensions(h + t.space(Space::Xs).px(), h)
         .icon_size(15.0)
+        .flush_plate()
         .no_motion()
 }
 
@@ -643,7 +643,7 @@ pub fn voice_button<S: 'static>(
             (1.0, crate::kit(dark).c.border_focus),
         )
     } else {
-        builder.build().motion(rune::Spring::NONE)
+        builder.flush_plate().build().motion(rune::Spring::NONE)
     }
     .aria_disabled(disabled);
     match action {

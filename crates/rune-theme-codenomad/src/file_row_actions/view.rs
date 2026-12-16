@@ -41,7 +41,6 @@ fn button<S: 'static>(
             t.metric("fileRowAction", "minWidth").px(),
             t.metric("fileRowAction", "minHeight").px(),
         )
-        .radius(0.0)
         .disabled(disabled)
         .disabled_opacity(alpha)
         .no_focus_ring()
@@ -142,7 +141,6 @@ pub fn view<S: 'static>(
             t.metric("fileRowAction", "minHeight").px(),
         )
         .icon_size(t.metric("fileRowActionGlyph", "width").px())
-        .radius(0.0)
         .no_focus_ring()
         .no_motion()
         .build(open, Some(&menu_key))

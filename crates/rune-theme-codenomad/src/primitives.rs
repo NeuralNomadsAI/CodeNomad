@@ -98,6 +98,7 @@ pub(crate) fn scroll_corner<S: 'static>(
             .custom_glyph(icon(glyph, 9.0).motion(Spring::NONE).a11y_hidden())
             .disabled(disabled)
             .disabled_opacity(if reached { 0.25 } else { disabled_opacity })
+            .flush_plate()
             .on_press_rc(action)
             .build()
             .motion(Spring::NONE);

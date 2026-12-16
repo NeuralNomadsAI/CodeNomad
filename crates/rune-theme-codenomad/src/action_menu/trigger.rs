@@ -28,7 +28,7 @@ pub struct MenuTrigger {
     dimensions: Option<(f32, f32)>,
     icon_size: Option<f32>,
     surface: IconButtonSurface,
-    radius: Option<f32>,
+    flush_plate: bool,
     disabled: bool,
     disabled_opacity: Option<f32>,
     focus_ring_role: Option<&'static str>,
@@ -49,7 +49,7 @@ impl MenuTrigger {
             dimensions: None,
             icon_size: None,
             surface: IconButtonSurface::Ghost,
-            radius: None,
+            flush_plate: false,
             disabled: false,
             disabled_opacity: None,
             focus_ring_role: None,
@@ -108,17 +108,8 @@ impl MenuTrigger {
         self
     }
 
-    /// Bordered control chrome (`surface-control` fill with 1px `"border-base"` border).
-    pub fn bordered(mut self) -> Self {
-        self.surface = IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        };
-        self
-    }
-
-    pub(crate) fn radius(mut self, radius: f32) -> Self {
-        self.radius = Some(radius);
+    pub(crate) fn flush_plate(mut self) -> Self {
+        self.flush_plate = true;
         self
     }
 
@@ -157,6 +148,9 @@ impl MenuTrigger {
             IconButton::<()>::disclosure(self.glyph, self.label, open && !self.disabled)
                 .surface(self.surface)
                 .disabled(self.disabled);
+        if self.flush_plate {
+            button = button.flush_plate();
+        }
         button = match self.dimensions {
             Some((width, height)) => button.dimensions(width, height),
             None => match self.size {
@@ -166,9 +160,6 @@ impl MenuTrigger {
         };
         if let Some(icon_size) = self.icon_size {
             button = button.icon_size(icon_size);
-        }
-        if let Some(radius) = self.radius {
-            button = button.radius(radius);
         }
         if !self.use_label_as_help {
             button = match self.help {
