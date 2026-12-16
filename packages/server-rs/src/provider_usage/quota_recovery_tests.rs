@@ -73,9 +73,7 @@ fn google_entry(id: &str, method: &str, active: bool, project: Option<&str>, exp
 
 fn antigravity_quota(gemini_rem: f64, claude_rem: f64, reset_offset_ms: i64) -> Value {
     let reset =
-        chrono::DateTime::<chrono::Utc>::from_timestamp_millis(crate::shared::now_ms() as i64 + reset_offset_ms)
-            .unwrap()
-            .to_rfc3339();
+        jiff::Timestamp::from_millisecond(crate::shared::now_ms() as i64 + reset_offset_ms).unwrap().to_string();
     json!({
         "groups": [
             {
@@ -92,9 +90,7 @@ fn antigravity_quota(gemini_rem: f64, claude_rem: f64, reset_offset_ms: i64) -> 
 
 fn gemini_cli_quota(model_id: &str, rem: f64, reset_offset_ms: i64) -> Value {
     let reset =
-        chrono::DateTime::<chrono::Utc>::from_timestamp_millis(crate::shared::now_ms() as i64 + reset_offset_ms)
-            .unwrap()
-            .to_rfc3339();
+        jiff::Timestamp::from_millisecond(crate::shared::now_ms() as i64 + reset_offset_ms).unwrap().to_string();
     json!({
         "buckets": [
             { "modelId": model_id, "tokenType": "REQUESTS", "remainingFraction": rem, "resetTime": reset }
@@ -360,7 +356,7 @@ fn google_eligibility_snapshot_reset_extraction_and_error_reset_parsing() {
     assert_eq!(lagging.reset_at, Some(now + 3_600_000));
 
     // Error reset parser extracts RFC3339 timestamps and retryDelay durations safely.
-    let future_iso = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(now as i64 + 600_000).unwrap().to_rfc3339();
+    let future_iso = jiff::Timestamp::from_millisecond(now as i64 + 600_000).unwrap().to_string();
     let body = json!({ "error": { "details": [{ "retryDelay": "300s" }] } }).to_string();
     assert_eq!(parse_error_reset(Some(&body), None, now), Some(now + 300_000));
     let msg = format!("Quota exhausted, resets at {future_iso}.");

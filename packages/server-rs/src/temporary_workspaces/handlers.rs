@@ -13,7 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cap_std::fs::Dir;
-use chrono::Utc;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -118,7 +118,7 @@ pub(super) async fn create(State(app): State<Shared>) -> Result<Response, OpErro
 }
 
 pub(super) fn create_unique_folder(root_dir: &Dir) -> Result<OsString, String> {
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+    let stamp = Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
     for _ in 0..16 {
         let mut bytes = [0u8; 4];
         getrandom::fill(&mut bytes).map_err(|_| "Secure random source unavailable".to_owned())?;

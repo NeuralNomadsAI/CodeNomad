@@ -163,7 +163,7 @@ pub fn lock(prefix: &Prefix) -> Result<Lock, super::Error> {
         }
         Err(_) => return Err(super::Error::failed("Cannot create the OpenCode installation lock")),
     };
-    let started = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let started = crate::shared::time::now_rfc3339_millis();
     let _ = handle.write_all(serde_json::json!({"pid": std::process::id(), "started": started}).to_string().as_bytes());
     let held = Lock(file);
     for entry in fs::read_dir(&prefix.root).into_iter().flatten().flatten() {

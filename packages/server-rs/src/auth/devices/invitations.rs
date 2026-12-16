@@ -1,5 +1,4 @@
 use super::*;
-use chrono::{Days, SecondsFormat};
 
 const MAX_INVITATIONS: usize = 32;
 pub(crate) const DEFAULT_DAYS: u8 = 7;
@@ -18,10 +17,10 @@ pub(super) struct Invitation {
     id: Uuid,
     name: String,
     code_hash: String,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
     use_count: u8,
-    last_used_at: Option<DateTime<Utc>>,
+    last_used_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -40,12 +39,12 @@ impl Invitation {
         if self.use_count != 0 {
             return Some("invitation used");
         }
-        (self.expires_at <= Utc::now()).then_some("expired")
+        (self.expires_at <= Timestamp::now()).then_some("expired")
     }
 
     pub fn consume(&mut self) -> Attribution {
         self.use_count = 1;
-        self.last_used_at = Some(Utc::now());
+        self.last_used_at = Some(Timestamp::now());
         Attribution { id: self.id, name: self.name.clone() }
     }
 
@@ -84,8 +83,8 @@ pub(crate) async fn create(devices: &Arc<Lock<Devices>>, base: &str, name: Strin
         return Err("Invitation days must be between 1 and 30".into());
     }
     let code = URL_SAFE_NO_PAD.encode(entropy::<24>().map_err(|e| e.to_string())?);
-    let created_at = Utc::now();
-    let expires_at = created_at + Days::new(days.into());
+    let created_at = Timestamp::now();
+    let expires_at = created_at + SignedDuration::from_hours(i64::from(days) * 24);
     let invitation = Invitation {
         id: Uuid::new_v4(),
         name,
@@ -106,7 +105,7 @@ pub(crate) async fn create(devices: &Arc<Lock<Devices>>, base: &str, name: Strin
         Ok(())
     })
     .await??;
-    Ok(pairing_link(base, &code, expires_at.to_rfc3339_opts(SecondsFormat::Millis, true)))
+    Ok(pairing_link(base, &code, crate::shared::time::rfc3339_millis(expires_at)))
 }
 
 pub(crate) async fn list(devices: &Arc<Lock<Devices>>) -> Result<Value, String> {
@@ -184,7 +183,7 @@ mod tests {
         doc.devices.pop();
         let pending = prepare(&mut d);
         let until = doc.invitations[0].expires_at;
-        doc.invitations[0].expires_at = Utc::now() - chrono::Duration::seconds(1);
+        doc.invitations[0].expires_at = Timestamp::now() - SignedDuration::from_secs(1);
         assert_eq!(register_device(&mut doc, pending).unwrap_err(), "expired");
         assert_eq!(doc.invitations[0].use_count, 0);
         doc.invitations[0].expires_at = until;

@@ -302,7 +302,7 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
             continue;
         };
         let etag = format!("W/\"{variant}-{length:x}-{digest}\"");
-        let date = chrono::DateTime::<chrono::Utc>::from(meta.modified().ok()?);
+        let date = jiff::Timestamp::try_from(meta.modified().ok()?).ok()?;
         let no_cache = request_headers
             .get_all(header::CACHE_CONTROL)
             .iter()
@@ -350,7 +350,7 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
                 },
             ),
         );
-        let date = date.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+        let date = date.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string();
         headers.insert(header::LAST_MODIFIED, HeaderValue::from_str(&date).ok()?);
         headers.insert(header::ETAG, HeaderValue::from_str(&etag).ok()?);
         return Some(response);

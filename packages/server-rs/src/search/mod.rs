@@ -22,7 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cache::{BUSY_MESSAGE, Cache, Entry, Failure, LinkedRoots};
-use chrono::{DateTime, SecondsFormat};
+use jiff::Timestamp;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -346,7 +346,7 @@ fn iso(time: SystemTime) -> String {
     };
     let up = ms.ceil();
     let rounded = if up - 0.5 > ms { up - 1.0 } else { up };
-    DateTime::from_timestamp_millis(rounded as i64).unwrap_or_default().to_rfc3339_opts(SecondsFormat::Millis, true)
+    crate::shared::time::rfc3339_millis(Timestamp::from_millisecond(rounded as i64).unwrap_or_default())
 }
 
 #[cfg(test)]

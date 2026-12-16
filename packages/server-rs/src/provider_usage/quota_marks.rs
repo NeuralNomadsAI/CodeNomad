@@ -186,8 +186,8 @@ fn parse_timestamp_value(value: &Value, now: u64) -> Option<u64> {
     if text.is_empty() || text.len() > 128 {
         return None;
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
-        return future_epoch_ms(dt.timestamp_millis() as f64, now);
+    if let Ok(dt) = text.parse::<jiff::Timestamp>() {
+        return future_epoch_ms(dt.as_millisecond() as f64, now);
     }
     if let Ok(n) = text.parse::<f64>() {
         return future_epoch_ms(n, now);
@@ -289,8 +289,8 @@ pub(super) fn parse_error_reset(body: Option<&str>, message: Option<&str>, now: 
         let trimmed = token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | '.' | ';' | '"' | '\''));
         if trimmed.len() >= 20
             && trimmed.contains('T')
-            && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed)
-            && let Some(ts) = future_epoch_ms(dt.timestamp_millis() as f64, now)
+            && let Ok(dt) = trimmed.parse::<jiff::Timestamp>()
+            && let Some(ts) = future_epoch_ms(dt.as_millisecond() as f64, now)
         {
             return Some(ts);
         }

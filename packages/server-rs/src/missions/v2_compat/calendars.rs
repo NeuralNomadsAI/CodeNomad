@@ -90,7 +90,7 @@ async fn calendar_window(
 ) -> Result<Json<Value>, Error> {
     // A readable partial calendar cannot acknowledge creation, edits or Resume.
     // Check the mutation itself even when its row is outside the first page.
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     if confirm.is_some_and(|target| incomplete_registration(target, now)) {
         return Err(calendar_unavailable());
     }

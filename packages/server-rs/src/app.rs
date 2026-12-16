@@ -13,7 +13,6 @@ use axum::{
     http::{HeaderMap, StatusCode as Status},
     response::{IntoResponse, Response},
 };
-use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
@@ -418,7 +417,7 @@ pub fn not_found() -> Error {
     error(Status::NOT_FOUND, "Workspace not found")
 }
 pub fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+    crate::shared::time::now_rfc3339_millis()
 }
 
 #[cfg(test)]

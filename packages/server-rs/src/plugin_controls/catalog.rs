@@ -172,12 +172,8 @@ impl CatalogSource {
 
     #[cfg(test)]
     pub(crate) async fn seed_for_test(&self, catalog: IntegrationCatalog) {
-        self.seed_view_for_test(
-            CatalogAvailability::Fresh,
-            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
-            catalog,
-        )
-        .await;
+        self.seed_view_for_test(CatalogAvailability::Fresh, Some(crate::shared::time::now_rfc3339_millis()), catalog)
+            .await;
     }
 
     #[cfg(test)]
@@ -199,8 +195,7 @@ impl CatalogSource {
                 st.known = Some(KnownCatalog {
                     catalog,
                     raw_document: json!({ "schemaVersion": 1, "integrations": [] }),
-                    fetched_at: fetched_at
-                        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                    fetched_at: fetched_at.unwrap_or_else(crate::shared::time::now_rfc3339_millis),
                     revision: "catalog-v1#1@2026-01-01T00:00:00Z".to_owned(),
                 });
                 st.attempt = Some(Attempt { at_ms: now_ms(), ok: state == CatalogAvailability::Fresh, until_ms: None });
@@ -332,7 +327,7 @@ async fn run_refresh(
                     Some(RefreshMatch::Updated(KnownCatalog {
                         catalog,
                         raw_document,
-                        fetched_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        fetched_at: crate::shared::time::now_rfc3339_millis(),
                         revision: release.revision,
                     })),
                     new_tag,
@@ -704,7 +699,7 @@ fn load_persisted(path: &Path) -> Option<KnownCatalog> {
     let val: Value = parse_utf8_json_strip_bom(&raw_bytes)?;
     let revision = val.get("revision")?.as_str()?;
     let fetched_at = val.get("fetchedAt")?.as_str()?;
-    if !valid_revision(revision) || chrono::DateTime::parse_from_rfc3339(fetched_at).is_err() {
+    if !valid_revision(revision) || fetched_at.parse::<jiff::Timestamp>().is_err() {
         return None;
     }
     let catalog_val = val.get("catalog")?;
