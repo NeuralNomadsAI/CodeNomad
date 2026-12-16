@@ -239,6 +239,7 @@ impl Policy {
                 "Runtime",
                 "Image",
                 "ImageCache",
+                "ImageLimits",
                 "Live",
                 "TextEdit",
                 "Key",

@@ -658,6 +658,7 @@ impl Cache {
         super::hooks::prepare_take_shell_panels(s);
         s.panel_scripts.forget_pending();
         s.panel_scripts.close_detached();
+        s.transcript_display.pictures.release_decoded();
         Self::park(s)
     }
     pub(super) fn park(s: &mut State) -> Self {
