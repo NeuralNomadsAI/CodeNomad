@@ -1,7 +1,8 @@
-use super::{
-    snapshot::{child_tool_settled, same_synthetic_report, snapshot_with_frozen},
-    *,
-};
+mod reconcile;
+mod state;
+
+use self::state::{PendingEvent, WatcherState};
+use super::*;
 
 impl Children {
     pub(super) fn start_entry(s: &mut State, ck: ChildKey, key: &str, lease: &Rc<()>) -> bool {
@@ -30,462 +31,186 @@ impl Children {
             retry,
             result,
         };
-        if let Some(entry) = children.entries.get_mut(&ck) {
+        children.register_watcher_entry(ck, key, lease, generation, watcher);
+        let ctx = WatcherContext {
+            backend,
+            expected_parent,
+            child,
+            generation,
+            settlement,
+            dirty,
+            retry_rx,
+            out,
+            wake: s.wake.clone(),
+            reads: s.reads.clone(),
+        };
+        crate::platform::spawn(async move {
+            run_watcher(cancelled, ctx).await;
+        });
+        true
+    }
+
+    fn register_watcher_entry(
+        &mut self,
+        ck: ChildKey,
+        key: &str,
+        lease: &Rc<()>,
+        generation: u64,
+        watcher: Watcher,
+    ) {
+        if let Some(entry) = self.entries.get_mut(&ck) {
             entry.cards.insert(key.into(), Rc::downgrade(lease));
             entry.watch = WatchState::Active(watcher);
             entry.generation = generation;
             entry.load_error = false;
             entry.settled = false;
-        } else {
-            while children.entries.len() >= RETAINED_LIMIT {
-                let evict = children
-                    .entries
-                    .iter()
-                    .find(|(_, e)| !matches!(e.watch, WatchState::Active(_)))
-                    .map(|(k, _)| k.clone());
-                let Some(evict) = evict else {
-                    break;
-                };
-                children.entries.remove(&evict);
-                children.evict_unwatched_cache(std::slice::from_ref(&evict.1));
-            }
-            children.entries.insert(
-                ck,
-                Entry {
-                    cards: HashMap::from([(key.into(), Rc::downgrade(lease))]),
-                    watch: WatchState::Active(watcher),
-                    snapshot: Snapshot::default(),
-                    generation,
-                    load_error: false,
-                    settled: false,
-                },
-            );
+            return;
         }
-        let wake = s.wake.clone();
-        let reads = s.reads.clone();
-        crate::platform::spawn(async move {
-            crate::platform::reads::cancellable(&cancelled, async {
-                let mut owed_calls: HashMap<(Option<String>, String), (u8, Option<u64>)> =
-                    HashMap::new();
-                let mut frozen_ends: HashMap<(Option<String>, String), u64> = HashMap::new();
-                let mut pending_events = Vec::new();
-                let mut pending_bytes = 0usize;
-                let mut owed_synthetics: Vec<(u8, usize, crate::history::Row)> = Vec::new();
-                let mut synthetic_owed = 0u8;
-                let mut execution_owed = 0u8;
-                let mut last_exec_end: Option<u64> = None;
-                let mut live_page: Option<crate::history::Page> = None;
-                loop {
-                    let rev_before = settlement.revocation_gen();
-                    let drain = settlement.take();
-                    if drain.revoked {
-                        owed_calls.clear();
-                        frozen_ends.clear();
-                        pending_events.clear();
-                        pending_bytes = 0;
-                        owed_synthetics.clear();
-                        synthetic_owed = 0;
-                        execution_owed = 0;
-                        last_exec_end = None;
-                        live_page = None;
-                        if out.send(ChildUpdate::Unverified).await.is_err() {
-                            break;
-                        }
-                        wake();
-                    } else {
-                        for end in drain.calls {
-                            let key = (end.message, end.call);
-                            if let Some(ts) = end.ended
-                                && (frozen_ends.contains_key(&key) || frozen_ends.len() < 128)
-                            {
-                                frozen_ends.entry(key.clone()).or_insert(ts);
-                            }
-                            if owed_calls.contains_key(&key) || owed_calls.len() < 64 {
-                                let entry = owed_calls.entry(key).or_insert((0, end.ended));
-                                if entry.1.is_none() {
-                                    entry.1 = end.ended;
-                                }
-                            }
-                        }
-                        if drain.execution_ended {
-                            execution_owed = 3;
-                            last_exec_end = drain
-                                .execution_ended_at
-                                .or(Some(crate::platform::storage::unix_millis()));
-                        }
-                        let mut live_changed = false;
-                        if drain.synthetic_dirty {
-                            if drain.synthetics.is_empty() {
-                                synthetic_owed = 3;
-                            }
-                            for row in drain.synthetics {
-                                let prior_matches = live_page.as_ref().map_or(0, |page| {
-                                    page.rows
-                                        .iter()
-                                        .filter(|p| same_synthetic_report(p, &row))
-                                        .count()
-                                });
-                                if owed_synthetics.len() < 16
-                                    && !owed_synthetics.iter().any(|(_, _, r)| r.id == row.id)
-                                {
-                                    owed_synthetics.push((0, prior_matches, row.clone()));
-                                }
-                                if let Some(page) = live_page.as_mut()
-                                    && page.rows.len() < codenomad_client::history::MAX_ROWS
-                                    && !page.rows.iter().any(|p| p.id == row.id)
-                                {
-                                    page.rows.push(row);
-                                    if codenomad_client::history::check(&page.rows).is_err() {
-                                        page.rows.pop();
-                                    } else {
-                                        live_changed = true;
-                                    }
-                                }
-                            }
-                        }
-                        if !drain.events.is_empty() {
-                            let mut overflowed = false;
-                            for ev in drain.events {
-                                let outcome = live_page.as_mut().map_or(
-                                    codenomad_client::content::ToolEventOutcome::Pending,
-                                    |page| {
-                                        codenomad_client::content::apply_tool_event(
-                                            &mut page.rows,
-                                            ev.message.as_deref(),
-                                            &ev.kind,
-                                            &ev.data,
-                                            ev.at,
-                                        )
-                                    },
-                                );
-                                match outcome {
-                                    codenomad_client::content::ToolEventOutcome::Applied => {
-                                        if live_page.as_ref().is_some_and(|page| {
-                                            codenomad_client::history::check(&page.rows).is_err()
-                                        }) {
-                                            live_page = None;
-                                            overflowed = true;
-                                            break;
-                                        }
-                                        live_changed = true;
-                                    }
-                                    codenomad_client::content::ToolEventOutcome::Drop => {}
-                                    codenomad_client::content::ToolEventOutcome::Pending => {
-                                        if pending_events.len() < MAX_PENDING_EVENTS
-                                            && pending_bytes.saturating_add(ev.bytes)
-                                                <= MAX_PENDING_BYTES
-                                        {
-                                            pending_bytes = pending_bytes.saturating_add(ev.bytes);
-                                            pending_events.push((0, ev));
-                                        }
-                                    }
-                                }
-                            }
-                            if overflowed {
-                                live_changed = false;
-                            }
-                        }
-                        if live_changed && let Some(page) = live_page.as_ref() {
-                            let mut snap = snapshot_with_frozen(page.clone(), &frozen_ends);
-                            snap.file_epoch = (generation, rev_before);
-                            if out
-                                .try_send(ChildUpdate::Loaded {
-                                    snapshot: snap,
-                                    settled: false,
-                                    unavailable: false,
-                                })
-                                .is_ok()
-                            {
-                                wake();
-                            }
-                        }
-                    }
-                    let fetched = {
-                        let Some(_slot) = reads.background(&cancelled).await else {
-                            break;
-                        };
-                        let parent_id = expected_parent.as_deref().unwrap_or(&backend.session);
-                        backend.child_page_under(&child, parent_id).await
-                    };
-                    if settlement.revocation_gen() != rev_before {
-                        owed_calls.clear();
-                        frozen_ends.clear();
-                        pending_events.clear();
-                        pending_bytes = 0;
-                        owed_synthetics.clear();
-                        synthetic_owed = 0;
-                        execution_owed = 0;
-                        last_exec_end = None;
-                        live_page = None;
-                        if out.send(ChildUpdate::Unverified).await.is_err() {
-                            break;
-                        }
-                        wake();
-                        let _ = dirty.try_recv();
-                        continue;
-                    }
-                    let (update, last_settled, last_running, last_failed) = match fetched {
-                        Ok(Some(mut page)) => {
-                            owed_calls.retain(|(msg, call), _| {
-                                !child_tool_settled(&page.rows, msg.as_deref(), call)
-                            });
-                            frozen_ends.retain(|(msg, call), _| {
-                                !child_tool_settled(&page.rows, msg.as_deref(), call)
-                            });
-                            if execution_owed > 0 {
-                                let turn_start = page
-                                    .rows
-                                    .iter()
-                                    .rposition(|r| r.role == "user")
-                                    .map_or(0, |idx| idx + 1);
-                                if !page.running {
-                                    for row in &page.rows[turn_start..] {
-                                        for part in &row.parts {
-                                            if let Part::Tool(tool) = part
-                                                && matches!(
-                                                    tool.status.as_str(),
-                                                    "pending" | "streaming" | "running"
-                                                )
-                                            {
-                                                let k = (Some(row.id.clone()), tool.id.clone());
-                                                if let Some(ts) = last_exec_end
-                                                    && tool.started.is_none_or(|start| start <= ts)
-                                                    && (frozen_ends.contains_key(&k)
-                                                        || frozen_ends.len() < 128)
-                                                {
-                                                    frozen_ends.entry(k.clone()).or_insert(ts);
-                                                }
-                                                if owed_calls.len() < 64 {
-                                                    owed_calls
-                                                        .entry(k)
-                                                        .or_insert((0, last_exec_end));
-                                                }
-                                            }
-                                        }
-                                    }
-                                    execution_owed = 0;
-                                    last_exec_end = None;
-                                } else {
-                                    if let Some(ts) = last_exec_end {
-                                        for row in &page.rows[turn_start..] {
-                                            for part in &row.parts {
-                                                if let Part::Tool(tool) = part
-                                                    && matches!(
-                                                        tool.status.as_str(),
-                                                        "streaming" | "running"
-                                                    )
-                                                    && tool.started.is_some_and(|start| start <= ts)
-                                                {
-                                                    let k = (Some(row.id.clone()), tool.id.clone());
-                                                    if frozen_ends.contains_key(&k)
-                                                        || frozen_ends.len() < 128
-                                                    {
-                                                        frozen_ends.entry(k).or_insert(ts);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    execution_owed -= 1;
-                                    if execution_owed == 0 {
-                                        last_exec_end = None;
-                                    }
-                                }
-                            }
-                            if let Some(prior) = live_page.as_ref() {
-                                let mut merged = page.rows.clone();
-                                if codenomad_client::content::merge_page(&prior.rows, &mut merged)
-                                    .is_ok()
-                                {
-                                    page.rows = merged;
-                                }
-                            }
-                            if !pending_events.is_empty() {
-                                let mut kept = Vec::new();
-                                pending_bytes = 0;
-                                for (age, ev) in pending_events.drain(..) {
-                                    let outcome = codenomad_client::content::apply_tool_event(
-                                        &mut page.rows,
-                                        ev.message.as_deref(),
-                                        &ev.kind,
-                                        &ev.data,
-                                        ev.at,
-                                    );
-                                    if matches!(
-                                        outcome,
-                                        codenomad_client::content::ToolEventOutcome::Pending
-                                    ) && age < 2
-                                    {
-                                        pending_bytes = pending_bytes.saturating_add(ev.bytes);
-                                        kept.push((age + 1, ev));
-                                    }
-                                }
-                                pending_events = kept;
-                                if codenomad_client::history::check(&page.rows).is_err() {
-                                    live_page = None;
-                                    pending_events.clear();
-                                    pending_bytes = 0;
-                                    continue;
-                                }
-                            }
-                            if !owed_synthetics.is_empty() && page.newer.is_none() {
-                                owed_synthetics.retain(|(_, prior_matches, r)| {
-                                    if page.rows.iter().any(|p| p.id == r.id) {
-                                        return false;
-                                    }
-                                    if r.id.starts_with("msg_") {
-                                        return true;
-                                    }
-                                    let page_matches = page
-                                        .rows
-                                        .iter()
-                                        .filter(|p| same_synthetic_report(p, r))
-                                        .count();
-                                    page_matches <= *prior_matches
-                                });
-                                for (_, _, row) in &owed_synthetics {
-                                    if page.rows.len() < codenomad_client::history::MAX_ROWS
-                                        && !page.rows.iter().any(|p| p.id == row.id)
-                                    {
-                                        page.rows.push(row.clone());
-                                        if codenomad_client::history::check(&page.rows).is_err() {
-                                            page.rows.pop();
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            if synthetic_owed > 0 {
-                                synthetic_owed -= 1;
-                            }
-                            let settled = !page.running
-                                && owed_calls.is_empty()
-                                && owed_synthetics.is_empty()
-                                && synthetic_owed == 0
-                                && execution_owed == 0
-                                && pending_events.is_empty();
-                            let running = page.running;
-                            live_page = Some(page.clone());
-                            let mut snapshot = snapshot_with_frozen(page, &frozen_ends);
-                            snapshot.file_epoch = (generation, rev_before);
-                            (
-                                ChildUpdate::Loaded {
-                                    snapshot,
-                                    settled,
-                                    unavailable: false,
-                                },
-                                settled,
-                                running,
-                                false,
-                            )
-                        }
-                        Ok(None) => {
-                            owed_calls.clear();
-                            frozen_ends.clear();
-                            pending_events.clear();
-                            pending_bytes = 0;
-                            owed_synthetics.clear();
-                            synthetic_owed = 0;
-                            execution_owed = 0;
-                            last_exec_end = None;
-                            live_page = None;
-                            (
-                                ChildUpdate::Loaded {
-                                    snapshot: Snapshot::default(),
-                                    settled: true,
-                                    unavailable: true,
-                                },
-                                true,
-                                false,
-                                false,
-                            )
-                        }
-                        Err(_) => {
-                            if execution_owed > 0 {
-                                execution_owed -= 1;
-                                if execution_owed == 0 {
-                                    last_exec_end = None;
-                                }
-                            }
-                            if synthetic_owed > 0 {
-                                synthetic_owed -= 1;
-                            }
-                            if !pending_events.is_empty() {
-                                let mut kept = Vec::new();
-                                pending_bytes = 0;
-                                for (age, ev) in pending_events.drain(..) {
-                                    if age < 2 {
-                                        pending_bytes = pending_bytes.saturating_add(ev.bytes);
-                                        kept.push((age + 1, ev));
-                                    }
-                                }
-                                pending_events = kept;
-                            }
-                            (ChildUpdate::Failed, false, false, true)
-                        }
-                    };
-                    if out.send(update).await.is_err() {
-                        break;
-                    }
-                    wake();
-                    let mut max_attempt = 0u8;
-                    owed_calls.retain(|_, (attempts, _)| {
-                        *attempts = attempts.saturating_add(1);
-                        if *attempts <= 3 {
-                            max_attempt = max_attempt.max(*attempts);
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    owed_synthetics.retain_mut(|(attempts, _, _)| {
-                        *attempts = attempts.saturating_add(1);
-                        if *attempts <= 3 {
-                            max_attempt = max_attempt.max(*attempts);
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    if !owed_calls.is_empty()
-                        || !owed_synthetics.is_empty()
-                        || synthetic_owed > 0
-                        || execution_owed > 0
-                        || !pending_events.is_empty()
-                    {
-                        let step = max_attempt.max(1);
-                        let delay = Duration::from_millis(100 * u64::from(step));
-                        runtime::sleep(delay).await;
-                        let _ = dirty.try_recv();
-                        let _ = retry_rx.try_recv();
-                        continue;
-                    }
-                    if !last_settled
-                        && !last_running
-                        && pending_events.is_empty()
-                        && (live_page.is_some() || last_failed)
-                    {
-                        if out.send(ChildUpdate::Settled).await.is_err() {
-                            break;
-                        }
-                        wake();
-                    }
-                    if !last_running && !last_failed && pending_events.is_empty() {
-                        // Release full HTTP page buffer while idle; next wake re-fetches fresh.
-                        live_page = None;
-                    }
-                    if !wait_wake(&dirty, &retry_rx).await {
-                        break;
-                    }
-                    runtime::sleep(Duration::from_millis(100)).await;
-                    let _ = dirty.try_recv();
-                    let _ = retry_rx.try_recv();
-                }
-            })
-            .await;
-        });
-        true
+        self.evict_retained_entries();
+        self.entries.insert(
+            ck,
+            Entry {
+                cards: HashMap::from([(key.into(), Rc::downgrade(lease))]),
+                watch: WatchState::Active(watcher),
+                snapshot: Snapshot::default(),
+                generation,
+                load_error: false,
+                settled: false,
+            },
+        );
     }
+
+    fn evict_retained_entries(&mut self) {
+        while self.entries.len() >= RETAINED_LIMIT {
+            let evict = self
+                .entries
+                .iter()
+                .find(|(_, e)| !matches!(e.watch, WatchState::Active(_)))
+                .map(|(k, _)| k.clone());
+            let Some(evict) = evict else {
+                break;
+            };
+            self.entries.remove(&evict);
+            self.evict_unwatched_cache(std::slice::from_ref(&evict.1));
+        }
+    }
+}
+
+struct WatcherContext {
+    backend: Backend,
+    expected_parent: Option<String>,
+    child: String,
+    generation: u64,
+    settlement: Arc<codenomad_client::stream::ChildSettlement>,
+    dirty: Receiver<()>,
+    retry_rx: Receiver<()>,
+    out: codenomad_client::Sender<ChildUpdate>,
+    wake: codenomad_client::Wake,
+    reads: crate::platform::reads::Reads,
+}
+
+async fn run_watcher(cancelled: Receiver<()>, ctx: WatcherContext) {
+    crate::platform::reads::cancellable(&cancelled, run_watcher_loop(&cancelled, ctx)).await;
+}
+
+async fn run_watcher_loop(cancelled: &Receiver<()>, ctx: WatcherContext) {
+    let mut state = WatcherState::default();
+    loop {
+        let rev_before = ctx.settlement.revocation_gen();
+        if apply_pre_fetch_drain(&mut state, &ctx, rev_before)
+            && !send_update(&ctx, ChildUpdate::Unverified).await
+        {
+            break;
+        }
+        let Some(fetched) = fetch_child_page(&ctx, cancelled).await else {
+            break;
+        };
+        if ctx.settlement.revocation_gen() != rev_before {
+            state.reset();
+            if !send_update(&ctx, ChildUpdate::Unverified).await {
+                break;
+            }
+            let _ = ctx.dirty.try_recv();
+            continue;
+        }
+        let Some((update, flags)) = state.reconcile_fetch(fetched, ctx.generation, rev_before)
+        else {
+            continue;
+        };
+        if !send_update(&ctx, update).await {
+            break;
+        }
+        if let Some(delay) = state.next_retry_delay() {
+            sleep_and_clear_wakes(&ctx, delay).await;
+            continue;
+        }
+        if state.should_emit_settled(flags) && !send_update(&ctx, ChildUpdate::Settled).await {
+            break;
+        }
+        state.release_idle_page(flags);
+        if !wait_wake(&ctx.dirty, &ctx.retry_rx).await {
+            break;
+        }
+        sleep_and_clear_wakes(&ctx, Duration::from_millis(100)).await;
+    }
+}
+
+fn apply_pre_fetch_drain(state: &mut WatcherState, ctx: &WatcherContext, rev_before: u64) -> bool {
+    let drain = ctx.settlement.take();
+    if drain.revoked {
+        state.reset();
+        return true;
+    }
+    for end in drain.calls {
+        state.record_call_end(end.message, end.call, end.ended);
+    }
+    if drain.execution_ended {
+        state.record_execution_ended(drain.execution_ended_at);
+    }
+    let mut live_changed = false;
+    if drain.synthetic_dirty {
+        live_changed = state.apply_drain_synthetics(drain.synthetics);
+    }
+    if !drain.events.is_empty() {
+        let events = drain
+            .events
+            .into_iter()
+            .map(|ev| PendingEvent::new(ev.message, ev.kind, ev.data, ev.at, ev.bytes));
+        state.apply_drain_events(events, &mut live_changed);
+    }
+    if live_changed
+        && let Some(update) = state.live_update(ctx.generation, rev_before)
+        && ctx.out.try_send(update).is_ok()
+    {
+        (ctx.wake)();
+    }
+    false
+}
+
+async fn fetch_child_page(
+    ctx: &WatcherContext,
+    cancelled: &Receiver<()>,
+) -> Option<codenomad_client::history::Result<Option<crate::history::Page>>> {
+    let _slot = ctx.reads.background(cancelled).await?;
+    let parent_id = ctx
+        .expected_parent
+        .as_deref()
+        .unwrap_or(&ctx.backend.session);
+    Some(ctx.backend.child_page_under(&ctx.child, parent_id).await)
+}
+
+async fn send_update(ctx: &WatcherContext, update: ChildUpdate) -> bool {
+    if ctx.out.send(update).await.is_err() {
+        return false;
+    }
+    (ctx.wake)();
+    true
+}
+
+async fn sleep_and_clear_wakes(ctx: &WatcherContext, delay: Duration) {
+    runtime::sleep(delay).await;
+    let _ = ctx.dirty.try_recv();
+    let _ = ctx.retry_rx.try_recv();
 }
 
 async fn wait_wake(dirty: &Receiver<()>, retry: &Receiver<()>) -> bool {
