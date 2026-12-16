@@ -649,6 +649,14 @@ pub(crate) fn forget_device_tabs(app: &App, id: Uuid) {
     }
 }
 
+pub(crate) fn notify_device_tabs_changed(app: &App, id: Uuid) {
+    let id = id.to_string();
+    let (doc, order) = app.settings.state_owner_with_order("ui");
+    if doc.get("deviceTabs").and_then(|tabs| tabs.get(&id)).is_some() {
+        publish_with_order(app, Kind::State, "ui", Value::Object(doc), &order);
+    }
+}
+
 fn visible_tabs(app: &App, doc: &mut Doc, caller: Option<Uuid>) {
     let Some(tabs) = doc.get_mut("deviceTabs").and_then(Value::as_object_mut) else { return };
     let registry = app.devices.as_ref().map(|d| d.lock().unwrap());

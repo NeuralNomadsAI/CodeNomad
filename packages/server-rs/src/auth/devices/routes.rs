@@ -222,13 +222,17 @@ pub async fn rename(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
         if was_server {
             device.server = true;
         }
+        let changed = device.name != name;
         device.name = name;
-        Ok(device.public())
+        Ok((device.public(), changed))
     })
     .await
     {
-        Ok(Ok(device)) => {
+        Ok(Ok((device, changed))) => {
             approval::changed(&app);
+            if changed {
+                crate::settings::notify_device_tabs_changed(&app, id);
+            }
             Json(json!({ "device": device })).into_response()
         }
         Ok(Err("not_found")) => reply(Status::NOT_FOUND, "Remote device not found"),

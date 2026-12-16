@@ -233,3 +233,82 @@ async fn regression_devices_block_server_prefix_spoofing_and_preserve_legacy_ser
     drop((app, fresh));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn regression_device_rename_emits_ui_state_changed_only_when_device_tabs_exist_and_name_changes() {
+    let dir = crate::shared::test_dir("devices-rename-tabs-sse");
+    let app = host(&dir);
+    let sub = app.events.subscribe();
+
+    let (with_tabs, _) = make_device("Pixel 9".into(), Some(ORIGIN), false, None).unwrap();
+    let (without_tabs, _) = make_device("iPad".into(), Some(ORIGIN), false, None).unwrap();
+    let with_tabs_id = with_tabs.id;
+    let without_tabs_id = without_tabs.id;
+    app.devices
+        .as_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .mutate_persisted(|doc| {
+            doc.devices.push(with_tabs.clone());
+            doc.devices.push(without_tabs.clone());
+        })
+        .unwrap();
+    assert!(
+        app.settings
+            .patch(
+                crate::settings::Kind::State,
+                "ui",
+                &json!({"deviceTabs": { (with_tabs_id.to_string()): {"os": "android", "rows": {}} }}),
+            )
+            .is_ok()
+    );
+
+    let drain_ui_state_events = |sub: &Arc<crate::events::Sub>| -> usize {
+        let mut count = 0;
+        while let crate::events::Next::Frame(frame) = app.events.pop(sub) {
+            if let Ok(event) = serde_json::from_str::<Value>(&frame)
+                && event["type"] == "storage.stateChanged"
+                && event["owner"] == "ui"
+            {
+                count += 1;
+            }
+        }
+        count
+    };
+    let _ = drain_ui_state_events(&sub);
+
+    // 1) Renaming a device that has deviceTabs emits storage.stateChanged for owner "ui".
+    let res = rename(
+        State(app.clone()),
+        RoutePath(with_tabs_id.to_string()),
+        axum::body::Bytes::from_static(br#"{"name":"Pixel Pro"}"#),
+    )
+    .await;
+    assert_eq!(res.status(), Status::OK);
+    assert_eq!(drain_ui_state_events(&sub), 1);
+
+    // 2) No-op rename (same name) emits no storage.stateChanged.
+    let noop = rename(
+        State(app.clone()),
+        RoutePath(with_tabs_id.to_string()),
+        axum::body::Bytes::from_static(br#"{"name":"Pixel Pro"}"#),
+    )
+    .await;
+    assert_eq!(noop.status(), Status::OK);
+    assert_eq!(drain_ui_state_events(&sub), 0);
+
+    // 3) Renaming a device without deviceTabs emits no storage.stateChanged.
+    let other = rename(
+        State(app.clone()),
+        RoutePath(without_tabs_id.to_string()),
+        axum::body::Bytes::from_static(br#"{"name":"iPad Pro"}"#),
+    )
+    .await;
+    assert_eq!(other.status(), Status::OK);
+    assert_eq!(drain_ui_state_events(&sub), 0);
+
+    app.events.unsubscribe(&sub);
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
