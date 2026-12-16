@@ -98,18 +98,19 @@ jobs:
               -f tag_name="$TAG"
               -f target_commitish="$TARGET"
               -f name="$TAG"
-              -F generate_release_notes=true
               -F draft=true
             )
 
             if [ "${IS_PRERELEASE}" = "true" ]; then
-              payload_args+=(-F prerelease=true)
+              payload_args+=(-F prerelease=true -F generate_release_notes=true)
             else
               payload_args+=(-F prerelease=false)
               pr_body="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
                 | bun .github/scripts/release-pr-notes.cjs "${TARGET}")"
               if [ -n "$pr_body" ]; then
-                payload_args+=(-f body="$pr_body")
+                payload_args+=(-f body="$pr_body" -F generate_release_notes=false)
+              else
+                payload_args+=(-F generate_release_notes=true)
               fi
             fi
 

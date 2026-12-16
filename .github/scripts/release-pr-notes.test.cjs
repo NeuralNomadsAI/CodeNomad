@@ -34,4 +34,5 @@ test("the release workflow uses this lookup, not the default-branch-only commit 
   const workflow = fs.readFileSync(path.join(__dirname, "../workflows/reusable-release.yml"), "utf8")
   assert.match(workflow, /pulls\?state=closed&base=main[^\n]*\n[^\n]*bun \.github\/scripts\/release-pr-notes\.cjs "\$\{TARGET\}"/)
   assert.doesNotMatch(workflow, /commits\/\$\{GITHUB_SHA\}\/pulls/)
+  assert.match(workflow, /payload_args\+=\(-f body="\$pr_body" -F generate_release_notes=false\)/)
 })
