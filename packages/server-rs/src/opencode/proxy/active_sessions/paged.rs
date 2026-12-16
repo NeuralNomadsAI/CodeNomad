@@ -1,6 +1,6 @@
 //! Batch placement for active-session reads (paginated and non-paginated) via one scoped
 //! catalogue traversal with request-local deduplicated checkout proofs. Any active ID not
-//! placed here falls back to the per-ID lookup path in `active_sessions.rs`.
+//! placed here falls back to the per-ID lookup path in `scan.rs`.
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -11,6 +11,10 @@ use futures_util::{FutureExt, StreamExt, stream};
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
+use super::{
+    budgets::POINT_READ_CONCURRENCY,
+    catalogue::{ScopeQuery, scoped_catalogue},
+};
 use crate::{
     Shared, Workspace,
     opencode::{Endpoint, proof_read::ProofReadBudget, read_json, session_location_at, session_location_before},
@@ -30,13 +34,13 @@ pub(super) enum BatchOutcome {
 pub(super) struct BatchPlacement {
     placements: HashMap<String, Option<String>>,
     checkouts: HashMap<String, Result<Option<OwnedProof>, ()>>,
-    scope: Option<super::ScopeQuery>,
+    scope: Option<ScopeQuery>,
     root_local: Option<Arc<worktrees::Physical>>,
     armed_deadline: Option<Instant>,
 }
 
 impl BatchPlacement {
-    pub(super) fn scope(&self) -> Option<&super::ScopeQuery> {
+    pub(super) fn scope(&self) -> Option<&ScopeQuery> {
         self.scope.as_ref()
     }
 
@@ -99,7 +103,7 @@ pub(super) async fn batch_place(
     let mut deadline = filter_deadline;
     let mut budget_armed = false;
     let scope_started = Instant::now();
-    let Ok((scope, root_local)) = super::scoped_catalogue(app, workspace, endpoint, deadline).await else {
+    let Ok((scope, root_local)) = scoped_catalogue(app, workspace, endpoint, deadline).await else {
         trace("scope", scope_started);
         return batch;
     };
@@ -222,7 +226,7 @@ pub(super) async fn batch_place(
 pub(super) async fn lookup_locations(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    scope: &super::ScopeQuery,
+    scope: &ScopeQuery,
     targets: &HashSet<&str>,
     deadline: Instant,
     stage: &str,
@@ -325,7 +329,7 @@ async fn confirm_per_id(
         };
         matches!(res, Ok(Some(ref dir)) if dir == &expected_dir)
     }))
-    .buffered(super::POINT_READ_CONCURRENCY);
+    .buffered(POINT_READ_CONCURRENCY);
     while let Some(ok) = checks.next().await {
         if !ok {
             return false;
@@ -343,7 +347,7 @@ async fn confirm_per_id(
 pub(super) async fn confirm_placements_batched(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    scope: Option<&super::ScopeQuery>,
+    scope: Option<&ScopeQuery>,
     catalogue_placed: &HashSet<String>,
     targets: &[(String, String)],
     reverse_order: bool,
