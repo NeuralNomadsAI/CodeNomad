@@ -24,7 +24,7 @@ serde_json = { workspace = true }
 rune = { workspace = true, features = ["bmp", "gif", "icc", "ico", "jpeg", "png", "webp"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-rune = { workspace = true, features = ["metal-backend"] }
+rune = { workspace = true, features = ["wgpu-metal-fallback"] }
 
 [build-dependencies]
 miniz_oxide = "0.9"
