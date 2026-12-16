@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 /// The text fields (`ui.field`) of a window's panels, held in the application's state: rune
 /// binds a field to a `TextEdit` there. Keyed by panel and field key.
 #[derive(Default)]
-pub struct Fields(HashMap<(String, String), Field>);
+pub struct Fields(pub(crate) HashMap<(String, String), Field>);
 
 impl Fields {
     pub(crate) fn field(&mut self, panel: &str, key: &str, given: &str) -> &mut Field {

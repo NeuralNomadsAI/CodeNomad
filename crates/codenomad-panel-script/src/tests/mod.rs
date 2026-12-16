@@ -327,7 +327,7 @@ fn badge_section_tab_badge_clipboard_and_links_work_end_to_end() {
 
 #[test]
 fn session_docs_starter_example_compiles_and_renders_cleanly() {
-    let src = include_str!("../examples/session-docs/init.tsx");
+    let src = include_str!("../../examples/session-docs/init.tsx");
     let p = Panel::new::<Panel>(
         "example.session-docs",
         Sources::new().with("init.tsx", src),
