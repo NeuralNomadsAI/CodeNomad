@@ -461,9 +461,11 @@ export class MissionOpeningTracker {
     return releaseOpeningRead(key, read, this.signal?.aborted, retain)
   }
 
-  async ownsExecution(doc: MissionDocV3, created: number, deferred = false, observe?: (busyAt: number) => void) {
+  async ownsExecution(
+    doc: MissionDocV3, created: number, deferred = false, observe?: (busyAt: number) => void, resolvedParent?: string | null,
+  ) {
     const saved = doc.pendingInstruction
-    if (!saved) return this.acceptsOpeningSignal(doc, created, undefined, deferred, observe)
+    if (!saved) return this.acceptsOpeningSignal(doc, created, undefined, deferred, observe, resolvedParent)
     // Both session.get and Goal.get can await an idle hook while the step
     // or terminal event holds the lifecycle lock. Join through both checks.
     const key = openingReadKey(this.store.projectToken, doc.id, saved)
@@ -472,7 +474,7 @@ export class MissionOpeningTracker {
     read.checks = (read.checks ?? 0) + 1
     openingReads.set(key, read)
     try {
-      const accepted = await this.acceptsOpeningSignal(doc, created, undefined, deferred, observe)
+      const accepted = await this.acceptsOpeningSignal(doc, created, undefined, deferred, observe, resolvedParent)
       const goal = accepted === true ? await this.readGoal(saved.sessionID) : "unavailable"
       // The Goal gates accounting, not an independently verified idle.
       if (read.idle && !this.signal?.aborted) await this.recordOpeningIdles(doc, read)
@@ -608,7 +610,9 @@ export class MissionOpeningTracker {
 
   /** Synthetic continuations can share the opening's native execution.
    * Check the busy timestamp against dispatch on the opening turn only. */
-  async acceptsOpeningSignal(doc: MissionDocV3, created?: number, idle?: OpeningIdle, deferred = false, observe?: (busyAt: number) => void) {
+  async acceptsOpeningSignal(
+    doc: MissionDocV3, created?: number, idle?: OpeningIdle, deferred = false, observe?: (busyAt: number) => void, resolvedParent?: string | null,
+  ) {
     if (!doc.sessionID || !doc.autonomy || (created !== undefined && doc.autonomy.turns !== 0 && doc.autonomy.sharedBusyAt === undefined)
       || (doc.autonomy.phase !== "working" && doc.autonomy.phase !== "children")) return true
     if (pendingText(doc) !== undefined) return created === undefined
@@ -655,7 +659,9 @@ export class MissionOpeningTracker {
             }
             return false
           }
-          const ackOwner = ack ? { ...deliveryOwner(doc), inherited: ack.inherited } : idle?.owner
+          const inheritedParent = doc.nativeParentSessionID === undefined ? resolvedParent : undefined
+          const ackOwner = ack ? { ...deliveryOwner(doc), inherited: ack.inherited ?? inheritedParent }
+            : idle?.owner ?? (inheritedParent !== undefined ? { ...deliveryOwner(doc), inherited: inheritedParent } : undefined)
           if (this.sameOpeningTurn(doc, owner.current, undefined, ackOwner)) {
             doc = owner.current
             attested = deliveryOwner(owner.current)
@@ -687,7 +693,7 @@ export class MissionOpeningTracker {
       }
     }
     if (start === Infinity) return false
-    const boundary = await this.verifiedOpeningStart(doc, start, deferred, created === undefined, created, undefined, observe, provedCreated, attested)
+    const boundary = await this.verifiedOpeningStart(doc, start, deferred, created === undefined, created, undefined, observe, provedCreated, attested, resolvedParent)
     if (typeof boundary !== "number") return boundary
     if (created !== undefined && created < boundary) return false
     return true
@@ -707,14 +713,16 @@ export class MissionOpeningTracker {
 
   private async verifiedOpeningStart(
     doc: MissionDocV3, start: number, deferred = false, idle = false, created?: number,
-    read?: OpeningRead, observe?: (busyAt: number) => void, proved?: number, attested?: DeliveryOwner,
+    read?: OpeningRead, observe?: (busyAt: number) => void, proved?: number, attested?: DeliveryOwner, resolvedParent?: string | null,
   ) {
     if (!doc.sessionID || start === Infinity) return false
     const verifying = read?.verifying
     const info = await this.sessions.sessionInfo(Session.ID.make(doc.sessionID), deferred ? false : "signal")
     if (this.signal?.aborted || read?.idle !== verifying) return false
     if (!info) return "unavailable" as const
-    if (await this.sessions.verifySessionInfo(info, doc.sessionID, doc) === "unavailable") return false
+    const verifyParent = doc.nativeParentSessionID === undefined ? (attested?.inherited ?? resolvedParent) : undefined
+    const verifyDoc = verifyParent !== undefined ? { ...doc, nativeParentSessionID: verifyParent } : doc
+    if (await this.sessions.verifySessionInfo(info, doc.sessionID, verifyDoc) === "unavailable") return false
     if (this.signal?.aborted || read?.idle !== verifying) return false
     const busyAt = info.time.busy === undefined ? undefined : DateTime.toEpochMillis(info.time.busy)
     if (busyAt !== undefined && created !== undefined && busyAt > created) return false
@@ -759,7 +767,7 @@ export class MissionOpeningTracker {
         const expectedOwner = { ...(existingAck ?? idleOwner ?? deliveryOwner(doc)) }
         preserveInherited(
           expectedOwner,
-          dispatch?.inherited ?? openingDispatches.get(saved.messageID)?.inherited ?? existingAck?.inherited ?? idleOwner?.inherited,
+          dispatch?.inherited ?? openingDispatches.get(saved.messageID)?.inherited ?? existingAck?.inherited ?? idleOwner?.inherited ?? resolvedParent,
         )
         if (owner && !this.signal?.aborted && this.sameOpeningTurn(doc, owner.current, undefined, expectedOwner)) {
           const verified = deliveryOwner(owner.current)
