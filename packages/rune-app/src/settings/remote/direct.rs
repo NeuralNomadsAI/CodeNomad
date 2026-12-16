@@ -1,3 +1,9 @@
+#[path = "direct_port.rs"]
+mod direct_port;
+#[cfg(test)]
+#[path = "direct_port_tests.rs"]
+mod direct_port_tests;
+
 use super::{ErrorText, Preferences, Remote, pairing_view, qr};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
@@ -7,6 +13,7 @@ use codenomad_client::{
         split_remote_addresses,
     },
 };
+use direct_port::{DirectFlightGuard, DirectPort};
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, form_controls, info_trigger,
@@ -40,6 +47,7 @@ pub(super) struct DirectAccess {
     confirmed_mode: Option<(FlightStamp, ListeningMode)>,
     confirm_mode: Option<ListeningMode>,
     mode_error: Option<ErrorText>,
+    pub(super) port: DirectPort,
     password_form_open: bool,
     password: TextEdit,
     confirm: TextEdit,
@@ -51,7 +59,7 @@ pub(super) struct DirectAccess {
     open_seq: u64,
 }
 
-type FlightStamp = (String, Option<String>, u64, u64, u64);
+pub(super) type FlightStamp = (String, Option<String>, u64, u64, u64);
 type ModeReply = remote::Result<(ListeningMode, Option<String>)>;
 
 enum PasswordReply {
@@ -66,63 +74,8 @@ struct MetaReply {
     verified: bool,
 }
 
-struct DirectFlightGuard {
-    backend: Backend,
-    expected_server: Option<String>,
-    prepared_gen: u64,
-    prepared_stream_epoch: u64,
-    prefs_auth: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    prefs_gen: u64,
-    #[cfg(mobile)]
-    marker_gen: u64,
-}
-
-impl DirectFlightGuard {
-    fn new(prefs: &Preferences, backend: &Backend, flight_stamp: &FlightStamp) -> Self {
-        Self {
-            backend: backend.clone(),
-            expected_server: flight_stamp.1.clone(),
-            prepared_gen: flight_stamp.2,
-            prepared_stream_epoch: flight_stamp.3,
-            prefs_auth: prefs.authority_handle(),
-            prefs_gen: flight_stamp.4,
-            #[cfg(mobile)]
-            marker_gen: crate::platform::storage::android_startup_generation(),
-        }
-    }
-
-    fn still_ok(&self) -> bool {
-        self.prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == self.prefs_gen
-            && self.backend.client.drop_generation() == self.prepared_gen
-            && self.backend.client.stream_drop_epoch() == self.prepared_stream_epoch
-            && super::super::ServerOwner::backend_verified(&self.backend)
-            && self
-                .expected_server
-                .as_deref()
-                .is_none_or(|id| self.backend.client.server_identity() == Some(id))
-    }
-
-    async fn attest(&self) -> bool {
-        self.still_ok()
-            && (!self.backend.client.tracks_server_attestation()
-                || self.backend.attest_server().await.is_ok())
-            && self.still_ok()
-    }
-
-    async fn prepare(&self) -> bool {
-        #[cfg(mobile)]
-        let marker_ok =
-            crate::platform::storage::persist_unconfirmed_preference_writes(self.marker_gen)
-                .await
-                .is_ok();
-        #[cfg(not(mobile))]
-        let marker_ok = true;
-        marker_ok && self.attest().await
-    }
-}
-
 impl DirectAccess {
-    fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
+    pub(super) fn current_stamp(prefs: &Preferences, backend: &Backend) -> FlightStamp {
         (
             backend.client_id.clone(),
             backend.client.server_identity().map(str::to_owned),
@@ -134,7 +87,11 @@ impl DirectAccess {
         )
     }
 
-    fn stamp_matches(prefs: &Preferences, backend: &Backend, stamp: &FlightStamp) -> bool {
+    pub(super) fn stamp_matches(
+        prefs: &Preferences,
+        backend: &Backend,
+        stamp: &FlightStamp,
+    ) -> bool {
         !prefs.transport_lost()
             && super::super::ServerOwner::backend_verified(backend)
             && stamp.0 == backend.client_id
@@ -149,18 +106,26 @@ impl DirectAccess {
 
     #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
-        self.mode_flight.is_some() || self.password_flight.is_some() || self.unconfirmed
+        self.mode_flight.is_some()
+            || self.password_flight.is_some()
+            || self.port.in_flight()
+            || self.unconfirmed
     }
 
     pub fn close(&mut self) {
         #[cfg(mobile)]
-        let unconfirmed =
-            self.unconfirmed || self.mode_flight.is_some() || self.password_flight.is_some();
+        let unconfirmed = self.unconfirmed
+            || self.mode_flight.is_some()
+            || self.password_flight.is_some()
+            || self.port.in_flight();
         let open_seq = self.open_seq.wrapping_add(1);
         self.wipe_password_fields();
+        let mut port = std::mem::take(&mut self.port);
+        port.close();
         *self = Self {
             open_seq,
             confirmed_mode: self.confirmed_mode.take(),
+            port,
             #[cfg(mobile)]
             unconfirmed,
             ..Self::default()
@@ -173,10 +138,11 @@ impl DirectAccess {
         self.meta_drop_gen = None;
         self.meta_stream_drop_epoch = None;
         self.confirm_mode = None;
+        self.port.clear_pending_confirm();
         self.auth = None;
     }
 
-    fn form_matches_backend(&self, prefs: &Preferences, backend: &Backend) -> bool {
+    pub(super) fn form_matches_backend(&self, prefs: &Preferences, backend: &Backend) -> bool {
         self.meta_verified
             && !prefs.transport_lost()
             && super::super::ServerOwner::backend_verified(backend)
@@ -195,9 +161,10 @@ impl DirectAccess {
         self.confirm = TextEdit::new("");
     }
 
-    fn mutating(&self, prefs: &Preferences) -> bool {
+    pub(super) fn mutating(&self, prefs: &Preferences) -> bool {
         self.mode_flight.is_some()
             || self.password_flight.is_some()
+            || self.port.in_flight()
             || prefs.direct_access_locked(self.owner.as_deref())
     }
 
@@ -208,6 +175,7 @@ impl DirectAccess {
         }
         self.pending_refresh = false;
         self.confirm_mode = None;
+        self.port.clear_pending_confirm();
         self.owner = Some(backend.client_id.clone());
         self.meta_error = None;
         let auth_gen = self.auth_gen;
@@ -292,6 +260,7 @@ impl DirectAccess {
         }
         if self.mode_flight.is_none()
             && self.password_flight.is_none()
+            && !self.port.in_flight()
             && prefs.take_finished_direct_access_lock(owner)
         {
             self.pending_refresh = true;
@@ -308,13 +277,14 @@ impl DirectAccess {
                     match reply.meta {
                         Ok(meta) if verified => {
                             if let Some(mode) = meta.saved_listening_mode {
-                                self.confirmed_mode = Some((flight_stamp, mode));
+                                self.confirmed_mode = Some((flight_stamp.clone(), mode));
                             } else {
                                 let previous = self.confirmed_mode.take();
                                 self.confirmed_mode = previous.filter(|(stamp, _)| {
                                     meta.listening_config_unavailable() && *stamp == flight_stamp
                                 });
                             }
+                            self.port.sync_from_meta(&flight_stamp, &meta);
                             self.address_qrs.retain(|url, _| {
                                 meta.addresses.iter().any(|address| {
                                     address.scope != "loopback" && address.remote_url == *url
@@ -324,6 +294,7 @@ impl DirectAccess {
                             #[cfg(mobile)]
                             if flight_auth_gen == self.auth_gen
                                 && !meta.listening_config_unavailable()
+                                && !meta.port_config_unavailable()
                                 && reply.auth.is_ok()
                                 && !self.mutating(prefs)
                             {
@@ -527,6 +498,17 @@ impl DirectAccess {
                 Err(_) => {}
             }
         }
+        let (port_changed, port_unverified) = self.port.poll(
+            prefs,
+            backend,
+            &mut self.meta,
+            #[cfg(mobile)]
+            &mut self.unconfirmed,
+        );
+        if port_unverified {
+            self.on_unverified();
+        }
+        changed |= port_changed;
         if self.pending_refresh
             && self.meta_flight.is_none()
             && !self.mutating(prefs)
@@ -558,10 +540,13 @@ impl DirectAccess {
     }
 
     fn restart_needed(&self) -> bool {
-        self.meta_verified
+        (self.meta_verified
             && self
                 .displayed_mode()
-                .is_some_and(|mode| mode != self.current_mode())
+                .is_some_and(|mode| mode != self.current_mode()))
+            || self
+                .port
+                .restart_needed(self.meta.as_ref(), self.meta_verified)
     }
 
     fn remote_addresses(&self) -> (Option<&NetworkAddress>, Vec<&NetworkAddress>) {
@@ -702,7 +687,7 @@ impl DirectAccess {
         let body = col()
             .full_width()
             .separate(Space::Md)
-            .child(self.listening_card(shared, available, access))
+            .child(self.listening_card(shared, available, access, edit))
             .child(self.password_card(shared, available, access, edit))
             .child(self.addresses_card(shared, available, access));
         chrome::disclosure(
@@ -726,6 +711,7 @@ impl DirectAccess {
         shared: &Rc<RefCell<Preferences>>,
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
+        edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let loading = self.meta_flight.is_some();
         let applying = self.mutating(&shared.borrow());
@@ -737,7 +723,7 @@ impl DirectAccess {
             && self
                 .meta
                 .as_ref()
-                .is_some_and(DirectAccessMeta::listening_config_unavailable);
+                .is_some_and(|m| m.listening_config_unavailable() || m.port_config_unavailable());
         let refresh_shared = shared.clone();
         let refresh = chrome::secondary_action_icon(
             t(if read_failed {
@@ -867,6 +853,12 @@ impl DirectAccess {
                     .build(),
             );
         }
+        if let Some(err) = &self.mode_error {
+            card = card.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
+        }
+        if let Some(port_section) = DirectPort::view(self, shared, available, access, edit) {
+            card = card.child(port_section);
+        }
         if self.restart_needed() {
             card = card.child(
                 text(t("remoteAccess.restart.errorManual"))
@@ -874,9 +866,6 @@ impl DirectAccess {
                     .role("status")
                     .wrap(),
             );
-        }
-        if let Some(err) = &self.mode_error {
-            card = card.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
         }
         chrome::card(card)
     }

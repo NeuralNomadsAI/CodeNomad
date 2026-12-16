@@ -1,7 +1,16 @@
+mod direct_config;
+
 use crate::{
-    backend::{Backend, read_json, read_json_limited},
+    backend::{Backend, read_json_limited},
     settings::info::listener_origin,
 };
+pub use direct_config::{
+    DEFAULT_DIRECT_HTTPS_PORT, MAX_DIRECT_HTTPS_PORT, MIN_DIRECT_HTTPS_PORT,
+    parse_direct_https_port, set_https_port, set_listening_mode,
+};
+#[cfg(test)]
+use direct_config::{matches_https_port, matches_listening_mode};
+use direct_config::{parse_port_u16, valid_direct_https_port};
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -173,6 +182,10 @@ pub struct DirectAccessMeta {
     pub listening_mode: ListeningMode,
     pub saved_listening_mode: Option<ListeningMode>,
     pub listening_locked: bool,
+    pub remote_port: Option<u16>,
+    pub remote_port_locked: bool,
+    pub remote_port_fallback_from: Option<u16>,
+    pub saved_https_port: Option<Option<u16>>,
     pub local_request: bool,
     pub host: Option<String>,
     pub local_url: Option<String>,
@@ -182,6 +195,13 @@ pub struct DirectAccessMeta {
 impl DirectAccessMeta {
     pub fn listening_config_unavailable(&self) -> bool {
         self.local_request && !self.listening_locked && self.saved_listening_mode.is_none()
+    }
+
+    pub fn port_config_unavailable(&self) -> bool {
+        self.local_request
+            && self.remote_port.is_some()
+            && !self.remote_port_locked
+            && self.saved_https_port.is_none()
     }
 }
 
@@ -200,6 +220,9 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
         .map(ListeningMode::from_str)
         .unwrap_or(ListeningMode::Local);
     let listening_locked = value["listeningLocked"].as_bool().unwrap_or(false);
+    let remote_port = parse_port_u16(&value["remotePort"]);
+    let remote_port_locked = value["remotePortLocked"].as_bool().unwrap_or(false);
+    let remote_port_fallback_from = parse_port_u16(&value["remotePortFallbackFrom"]);
     let local_request = value["localRequest"].as_bool().unwrap_or(true);
     let host = clean_text(value["host"].as_str(), 256);
     let local_url = value["localUrl"].as_str().and_then(listener_origin);
@@ -230,6 +253,10 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
         listening_mode,
         saved_listening_mode: None,
         listening_locked,
+        remote_port,
+        remote_port_locked,
+        remote_port_fallback_from,
+        saved_https_port: None,
         local_request,
         host,
         local_url,
@@ -254,17 +281,23 @@ pub async fn direct_access_meta(backend: &Backend) -> Result<DirectAccessMeta> {
         return Err(Error::InvalidResponse);
     }
     let mut meta = parse_direct_access_meta(&value);
-    // The listener stays on its current interface until the next launch.
-    if meta.local_request
-        && !meta.listening_locked
+    // The listener stays on its current interface and port until the next launch.
+    let needs_listening = meta.local_request && !meta.listening_locked;
+    let needs_port = meta.local_request && meta.remote_port.is_some() && !meta.remote_port_locked;
+    if (needs_listening || needs_port)
         && let Ok(config) = super::Owner::Server.read(backend).await
     {
-        meta.saved_listening_mode = match config.get("listeningMode") {
-            None | Some(Value::Null) => Some(meta.listening_mode),
-            Some(Value::String(mode)) if mode == "all" => Some(ListeningMode::All),
-            Some(Value::String(mode)) if mode == "local" => Some(ListeningMode::Local),
-            _ => None,
-        };
+        if needs_listening {
+            meta.saved_listening_mode = match config.get("listeningMode") {
+                None | Some(Value::Null) => Some(meta.listening_mode),
+                Some(Value::String(mode)) if mode == "all" => Some(ListeningMode::All),
+                Some(Value::String(mode)) if mode == "local" => Some(ListeningMode::Local),
+                _ => None,
+            };
+        }
+        if needs_port {
+            meta.saved_https_port = Some(config.get("httpsPort").and_then(valid_direct_https_port));
+        }
     }
     Ok(meta)
 }
@@ -506,92 +539,6 @@ pub async fn set_password(backend: &Backend, password: &str) -> Result<PasswordS
     Ok(PasswordSaved {
         auth: auth_status(backend).await,
     })
-}
-
-/// Persists `server.listeningMode` through the Server config owner.
-/// On an uncertain write, re-reads the authoritative server config instead of replaying.
-/// Returns `Ok(Some(message))` when the server replied with an explicit 5xx message even though
-/// the authoritative readback confirmed the target mode.
-pub async fn set_listening_mode(backend: &Backend, mode: ListeningMode) -> Result<Option<String>> {
-    let target = mode.as_str();
-    let url = format!("{}api/storage/config/server", backend.base);
-    let response = backend
-        .client
-        .patch(&url)
-        .json(&json!({"listeningMode": target}))
-        .send()
-        .await;
-    match response {
-        Ok(resp) if resp.status().is_success() => {
-            if let Ok(doc) = read_json(resp).await
-                && doc.is_object()
-            {
-                return if matches_listening_mode(&doc, target) {
-                    Ok(None)
-                } else {
-                    Err(Error::SaveFailed)
-                };
-            }
-            confirm_listening_mode(backend, &url, target, Error::SaveFailed).await
-        }
-        Ok(resp) if resp.status().is_server_error() => {
-            let err = match read_error_message(resp).await {
-                Some(message) => Error::Server(message),
-                None => Error::SaveFailed,
-            };
-            confirm_listening_mode(backend, &url, target, err).await
-        }
-        Ok(resp) => match read_error_message(resp).await {
-            Some(message) => Err(Error::Server(message)),
-            None => Err(Error::SaveFailed),
-        },
-        Err(_) => confirm_listening_mode(backend, &url, target, Error::Transport).await,
-    }
-}
-
-async fn confirm_listening_mode(
-    backend: &Backend,
-    url: &str,
-    target: &str,
-    fallback: Error,
-) -> Result<Option<String>> {
-    let request = backend
-        .client
-        .get(url)
-        .query(&[("authoritative", "1")])
-        .header(reqwest::header::CACHE_CONTROL, "no-store");
-    #[cfg(target_arch = "wasm32")]
-    let request = request.fetch_cache_no_store();
-    let Ok(resp) = request.send().await else {
-        return Err(fallback);
-    };
-    let resp = match check_response(resp).await {
-        Ok(resp) => resp,
-        Err(Error::Server(message)) if !matches!(fallback, Error::Server(_)) => {
-            return Err(Error::Server(message));
-        }
-        Err(_) => return Err(fallback),
-    };
-    let Ok(doc) = read_json(resp).await else {
-        return Err(fallback);
-    };
-    if doc.is_object() && matches_listening_mode(&doc, target) {
-        let warning = match fallback {
-            Error::Server(message) => Some(message),
-            _ => None,
-        };
-        Ok(warning)
-    } else {
-        Err(fallback)
-    }
-}
-
-fn matches_listening_mode(doc: &Value, target: &str) -> bool {
-    match doc.get("listeningMode") {
-        None | Some(Value::Null) => target == ListeningMode::Local.as_str(),
-        Some(Value::String(value)) => value == target,
-        Some(_) => false,
-    }
 }
 
 async fn read_status(backend: &Backend, response: reqwest::Response) -> Result<Status> {

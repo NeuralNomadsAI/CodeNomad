@@ -32,8 +32,7 @@ pub(crate) use normalize::check_memory_patch;
 use normalize::sanitize_server;
 pub(crate) use normalize::server_log_level;
 use normalize::{
-    assert_voice_conversation_patch, check_conversation_default, host_only, normalize_config, normalize_server,
-    speech_pairing,
+    assert_server_patch, check_conversation_default, host_only, normalize_config, normalize_server, speech_pairing,
 };
 use patches::{apply_secure_env_vars_mask, preserve_legacy_transcript_defaults, strip_new_object_nulls};
 pub(crate) use publish::publish_with_order;
@@ -593,7 +592,7 @@ async fn patch_config(
         None | Some(_) => {
             let patch = if patch.is_null() { json!({}) } else { patch };
             if name == "server" {
-                assert_voice_conversation_patch(&patch).map_err(Failure::response)?;
+                assert_server_patch(&patch).map_err(Failure::response)?;
             }
             app.settings
                 .patch_checked_committed(

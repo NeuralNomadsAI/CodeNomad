@@ -96,6 +96,29 @@ fn listening_mode_and_error_body_parsing_reject_malformed_payloads() {
         "local"
     ));
 
+    assert_eq!(parse_direct_https_port(""), Ok(None));
+    assert_eq!(parse_direct_https_port("   "), Ok(None));
+    assert_eq!(parse_direct_https_port("1024"), Ok(Some(1024)));
+    assert_eq!(parse_direct_https_port(" 8443 "), Ok(Some(8443)));
+    assert_eq!(parse_direct_https_port("65535"), Ok(Some(65535)));
+    for bad in ["0", "443", "1023", "65536", "-1", "+8443", "8443.0", "abc"] {
+        assert_eq!(parse_direct_https_port(bad), Err(()), "bad port: {bad}");
+    }
+    assert!(matches_https_port(&json!({}), None));
+    assert!(matches_https_port(&json!({"httpsPort": null}), None));
+    assert!(matches_https_port(&json!({"httpsPort": 8443}), Some(8443)));
+    assert!(!matches_https_port(&json!({"httpsPort": 9443}), Some(8443)));
+    assert!(!matches_https_port(&json!({"httpsPort": 8443}), None));
+
+    let fallback_meta = parse_direct_access_meta(&json!({
+        "remotePort": 54321,
+        "remotePortLocked": true,
+        "remotePortFallbackFrom": 8443,
+    }));
+    assert_eq!(fallback_meta.remote_port, Some(54321));
+    assert!(fallback_meta.remote_port_locked);
+    assert_eq!(fallback_meta.remote_port_fallback_from, Some(8443));
+
     assert_eq!(
         parse_error_message(Some("application/json"), r#"{"error":"Locked by CLI"}"#),
         Some("Locked by CLI".into())

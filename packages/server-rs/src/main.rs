@@ -165,11 +165,17 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
             false
         }
     };
-    let settings = host::cli::open_settings(launch.settings, &mut launch.https, from_config)?;
+    let (settings, https_port_from_config) =
+        host::cli::open_settings(launch.settings, &mut launch.https, &mut launch.http, from_config)?;
+    launch.https_port_from_config = https_port_from_config;
+    let requested_https_port =
+        launch.https.as_ref().filter(|tls| tls.bind.fallback && tls.bind.port != 0).map(|tls| tls.bind.port);
     let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
     host::log_file::info("app", &format!("Binding server host={host}"));
-    // Reserve fixed ports before an ephemeral bind (including fallback from a busy default).
-    let https_first = launch.https.as_ref().is_some_and(|tls| !tls.bind.fallback && tls.bind.port != 0);
+    // Reserve fixed ports (and configured HTTPS ports when HTTP is automatic) before an ephemeral bind.
+    let https_first = launch.https.as_ref().is_some_and(|tls| {
+        (!tls.bind.fallback || (launch.https_port_from_config && launch.http.fallback)) && tls.bind.port != 0
+    });
     let http = if https_first { None } else { Some(launch.http.listen().await?) };
     let tls = match launch.https {
         Some(settings) => Some(auth::tls::Listener::open(settings, &allowed_origins).await?),
@@ -192,7 +198,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     } else {
         None
     };
-    let meta = meta::document(server_id, port, &root, tls.as_ref(), launch.ui.meta(), launch.host_locked)?;
+    let mut meta = meta::document(server_id, port, &root, tls.as_ref(), launch.ui.meta(), launch.host_locked)?;
+    meta::attach_remote_port_policy(&mut meta, tls.is_some(), launch.https_port_locked, requested_https_port);
     let positional = launch.binary.to_string_lossy();
     let binary = if !positional.is_empty() {
         opencode::launch::resolve(&positional).await

@@ -159,6 +159,25 @@ fn multi_backend_flag(doc: &Doc) -> Option<&Value> {
     doc.get("ui")?.get("settings")?.get("multiBackend")
 }
 
+/// Validates server config owner patches before writing (`voiceConversation` + `httpsPort`).
+pub(super) fn assert_server_patch(patch: &Value) -> Result<(), Failure> {
+    assert_voice_conversation_patch(patch)?;
+    assert_https_port_patch(patch)
+}
+
+/// Validates `server.httpsPort` on `PATCH /api/storage/config/server`: `null` resets to default,
+/// otherwise an integer in `1024..=65535` is required.
+pub(super) fn assert_https_port_patch(patch: &Value) -> Result<(), Failure> {
+    let Some(port) = patch.as_object().and_then(|o| o.get("httpsPort")) else {
+        return Ok(());
+    };
+    if port.is_null() || port.as_u64().is_some_and(|p| (1024..=65535).contains(&p)) {
+        Ok(())
+    } else {
+        Err(Failure::Invalid("Port must be an integer between 1024 and 65535".into()))
+    }
+}
+
 /// Check host-owned config fields against the complete document under the write lock.
 pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
     if multi_backend_flag(before) != multi_backend_flag(after) {
@@ -169,6 +188,7 @@ pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
         server.and_then(|s| s.get("sidecarsOverDirectHttps")).and_then(Value::as_bool) == Some(true)
     };
     match before.and_then(|s| s.get("listeningMode")) == after.and_then(|s| s.get("listeningMode"))
+        && before.and_then(|s| s.get("httpsPort")) == after.and_then(|s| s.get("httpsPort"))
         && before.and_then(|s| s.get("serverId")) == after.and_then(|s| s.get("serverId"))
         && sidecars(before) == sidecars(after)
     {
@@ -209,4 +229,43 @@ pub(super) fn speech_pairing(patch: &Value, current: &Doc) -> Value {
         }
     }
     patch
+}
+
+#[cfg(test)]
+mod https_port_tests {
+    use super::*;
+
+    fn doc(value: Value) -> Doc {
+        value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn https_port_patch_validation_and_host_only_guard() {
+        assert!(assert_https_port_patch(&json!({})).is_ok());
+        assert!(assert_https_port_patch(&json!({"httpsPort": null})).is_ok());
+        assert!(assert_https_port_patch(&json!({"httpsPort": 1024})).is_ok());
+        assert!(assert_https_port_patch(&json!({"httpsPort": 8443})).is_ok());
+        assert!(assert_https_port_patch(&json!({"httpsPort": 65535})).is_ok());
+
+        for bad in [
+            json!({"httpsPort": 0}),
+            json!({"httpsPort": 443}),
+            json!({"httpsPort": 1023}),
+            json!({"httpsPort": 65536}),
+            json!({"httpsPort": -1}),
+            json!({"httpsPort": 8443.5}),
+            json!({"httpsPort": "8443"}),
+            json!({"httpsPort": true}),
+        ] {
+            assert!(matches!(assert_https_port_patch(&bad), Err(Failure::Invalid(_))), "bad patch: {bad}");
+        }
+
+        let default = doc(json!({"server": {}}));
+        let custom = doc(json!({"server": {"httpsPort": 8443}}));
+        let other = doc(json!({"server": {"httpsPort": 9443}}));
+        assert!(matches!(host_only(&default, &custom), Err(Failure::HostOnly)));
+        assert!(matches!(host_only(&custom, &default), Err(Failure::HostOnly)));
+        assert!(matches!(host_only(&custom, &other), Err(Failure::HostOnly)));
+        assert!(host_only(&custom, &doc(json!({"server": {"httpsPort": 8443, "logLevel": "INFO"}}))).is_ok());
+    }
 }

@@ -154,6 +154,21 @@ pub fn document(
     Ok(meta)
 }
 
+/// Attaches HTTPS port lock and fallback telemetry to the `/api/meta` document.
+pub fn attach_remote_port_policy(meta: &mut Value, has_tls: bool, locked: bool, requested_port: Option<u16>) {
+    if !has_tls {
+        return;
+    }
+    if locked {
+        meta["remotePortLocked"] = json!(true);
+    }
+    if let (Some(requested), Some(actual)) = (requested_port, meta["remotePort"].as_u64())
+        && actual != u64::from(requested)
+    {
+        meta["remotePortFallbackFrom"] = json!(requested);
+    }
+}
+
 /// `resolveUpdateFeed`: the saved feed, else the installed build's label.
 pub(crate) fn update_feed(server: &crate::settings::document::Doc) -> &'static str {
     resolve_update_feed(server.get("updateFeed").and_then(Value::as_str), config::VERSION)
@@ -679,5 +694,28 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn attach_remote_port_policy_records_lock_and_fallback_only_when_applicable() {
+        let mut no_tls = json!({});
+        attach_remote_port_policy(&mut no_tls, false, true, Some(8443));
+        assert!(no_tls.get("remotePortLocked").is_none());
+        assert!(no_tls.get("remotePortFallbackFrom").is_none());
+
+        let mut matched = json!({ "remotePort": 8443 });
+        attach_remote_port_policy(&mut matched, true, false, Some(8443));
+        assert!(matched.get("remotePortLocked").is_none());
+        assert!(matched.get("remotePortFallbackFrom").is_none());
+
+        let mut fallback = json!({ "remotePort": 54321 });
+        attach_remote_port_policy(&mut fallback, true, false, Some(8443));
+        assert!(fallback.get("remotePortLocked").is_none());
+        assert_eq!(fallback["remotePortFallbackFrom"], json!(8443));
+
+        let mut locked = json!({ "remotePort": 9443 });
+        attach_remote_port_policy(&mut locked, true, true, None);
+        assert_eq!(locked["remotePortLocked"], json!(true));
+        assert!(locked.get("remotePortFallbackFrom").is_none());
     }
 }

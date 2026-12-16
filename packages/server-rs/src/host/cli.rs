@@ -16,7 +16,7 @@ use crate::{
     auth,
     auth::devices::invitations,
     remote_control::cli_pair::Operation,
-    settings::document::{self, Location, destination},
+    settings::document::{Location, destination},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -84,7 +84,11 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 }
 
 #[cfg(test)]
-fn parse_with_policy(args: &[String], native_parent: bool, locked: Option<&OsStr>) -> Result<Command, String> {
+pub(super) fn parse_with_policy(
+    args: &[String],
+    native_parent: bool,
+    locked: Option<&OsStr>,
+) -> Result<Command, String> {
     parse_with_env(
         args,
         native_parent,
@@ -273,6 +277,7 @@ fn parse_with_env(
     {
         http.port = 0;
     }
+    let https_port_locked = https.is_some() && explicit("https-port");
     let launch = Box::new(Launch {
         root,
         identity: destination(&yaml).ok().map(|path| PathBuf::from(format!("{}.server-id", path.display()))),
@@ -284,6 +289,8 @@ fn parse_with_env(
         // No saved selection is read yet: the default OpenCode installation.
         binary: PathBuf::new(),
         host_locked,
+        https_port_locked,
+        https_port_from_config: false,
         http,
         https,
         auth,
@@ -353,6 +360,8 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
         data,
         binary: binary.into(),
         host_locked: false,
+        https_port_locked: https.is_some(),
+        https_port_from_config: false,
         http: Bind { ip: [127, 0, 0, 1].into(), port: port.parse()?, fallback: false },
         https,
         auth,
@@ -396,25 +405,7 @@ fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, St
     }
 }
 
-/// Resolve the native listener only after the selected profile has been migrated.
-pub fn open_settings(
-    location: Location,
-    https: &mut Option<auth::tls::Settings>,
-    from_config: bool,
-) -> std::io::Result<crate::settings::Settings> {
-    let settings = crate::settings::Settings::open(location)?;
-    let config = &settings.location.config;
-    if from_config
-        && let Some(tls) = https
-        && config.is_file()
-        && document::read(config).is_ok_and(|doc| {
-            doc.get("server").and_then(|s| s.get("listeningMode")).and_then(serde_json::Value::as_str) == Some("all")
-        })
-    {
-        tls.bind.ip = [0, 0, 0, 0].into();
-    }
-    Ok(settings)
-}
+pub use super::config_overrides::open_settings;
 
 /// `network-policy.ts`: empty disables the policy, blank fails, otherwise resolves the locked host.
 fn parse_locked_host(locked: &str) -> Result<Option<String>, String> {
@@ -499,7 +490,9 @@ mod tests {
             Command::ServeFromConfig(launch) => *launch,
             _ => panic!("expected serve"),
         };
-        launch.settings = open_settings(launch.settings, &mut launch.https, true).unwrap().location;
+        let (settings, from_port) = open_settings(launch.settings, &mut launch.https, &mut launch.http, true).unwrap();
+        launch.settings = settings.location;
+        launch.https_port_from_config = from_port;
         launch
     }
 

@@ -2,8 +2,11 @@
 //! hosts read on stdout and the commands they write on stdin.
 pub mod addresses;
 pub mod cli;
+mod config_overrides;
 pub mod log_file;
 pub mod native_parent;
+#[cfg(test)]
+mod port_config_tests;
 pub mod ui;
 pub mod upgrade;
 
@@ -53,6 +56,10 @@ pub struct Launch {
     pub binary: PathBuf,
     /// `CODENOMAD_LOCKED_HOST`: administrator-locked listening address (`listeningLocked`).
     pub host_locked: bool,
+    /// Explicit `--https-port` / `CLI_HTTPS_PORT` override (`remotePortLocked`).
+    pub https_port_locked: bool,
+    /// Configured `server.httpsPort` applied from `config.yaml` (always with fallback enabled).
+    pub https_port_from_config: bool,
     pub http: Bind,
     pub https: Option<crate::auth::tls::Settings>,
     pub auth: crate::auth::Settings,
@@ -104,8 +111,7 @@ impl Bind {
         match attempt(self.port).await {
             Err(e)
                 if self.fallback
-                    && (e.kind() == io::ErrorKind::AddrInUse
-                        || cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied) =>
+                    && (e.kind() == io::ErrorKind::AddrInUse || e.kind() == io::ErrorKind::PermissionDenied) =>
             {
                 attempt(0).await
             }
