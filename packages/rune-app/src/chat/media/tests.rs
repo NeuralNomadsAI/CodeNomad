@@ -769,7 +769,9 @@ fn non_image_tool_files_render_filename_and_mime_without_image_error() {
 fn scaled_chip_decodes_thumbnail_and_upgrades_to_full_res_only_during_preview() {
     use base64::{Engine, engine::general_purpose::STANDARD};
 
-    let png = rune::encode_png_rgba8(128, 64, &vec![255u8; 128 * 64 * 4]).unwrap();
+    let png =
+        rune_theme_codenomad::automation::encode_png_bytes(128, 64, &vec![255u8; 128 * 64 * 4])
+            .unwrap();
     let source = PictureSource::Inline(STANDARD.encode(&png).into());
     let mut pictures = Pictures::default();
     let chip_lease = Rc::new(());
@@ -846,7 +848,9 @@ fn scaled_chip_decodes_thumbnail_and_upgrades_to_full_res_only_during_preview() 
 fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
     use base64::{Engine, engine::general_purpose::STANDARD};
 
-    let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC").unwrap();
+    let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC";
+    let png = STANDARD.decode(png_b64).unwrap();
+    let source = PictureSource::Inline(png_b64.into());
     let mut s = crate::init();
     let wake: rune::Waker = Arc::new(|| {});
     let cache = picture_cache(&wake);
@@ -857,19 +861,21 @@ fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
-    let lease = Rc::new(());
+    let old_lease = Rc::new(());
+    let (cancel_tx, cancel_rx) = bounded(1);
+    let (_out_tx, res_rx) = bounded(1);
     s.transcript_display.pictures.cache = Some(cache);
     s.transcript_display.pictures.images.insert(
         "pic".into(),
         Entry {
-            lease: Rc::downgrade(&lease),
+            lease: Rc::downgrade(&old_lease),
             child: None,
-            media: PictureSource::Inline("inline".into()),
+            media: source.clone(),
             mime: "image/png".into(),
             max_edge: None,
             visible: true,
             clip_gate: None,
-            request: None,
+            request: Some((cancel_tx, res_rx)),
             image: Some(image.clone()),
             frames: 1,
             last_size: None,
@@ -877,7 +883,23 @@ fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
             last_seen: 1,
         },
     );
-    s.transcript_display.pictures.preview = Some(("pic-enlarge".into(), "pic.png".into(), image));
+    s.transcript_display.pictures.preview =
+        Some(("pic-enlarge".into(), "pic.png".into(), image.clone()));
+    s.transcript_display.pictures.hover = Some(("pic".into(), "pic.png".into()));
+    s.transcript_display.pictures.full_res = Some(FullResLoad {
+        key: "pic".into(),
+        media: source.clone(),
+        child: None,
+        mime: "image/png".into(),
+        request: None,
+        image: Some(image),
+        frames: 1,
+        settled: true,
+    });
+    s.transcript_display
+        .pictures
+        .waiting
+        .push_back("pic".into());
     let before_bytes = s.transcript_display.pictures.retained_bytes();
     assert!(before_bytes > 0);
 
@@ -885,12 +907,16 @@ fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
     parked.apply(&mut s);
     assert!(s.transcript_display.pictures.images["pic"].image.is_some());
     assert!(s.transcript_display.pictures.preview.is_some());
+    assert!(s.transcript_display.pictures.hover.is_some());
+    assert!(s.transcript_display.pictures.full_res.is_some());
     assert_eq!(s.transcript_display.pictures.retained_bytes(), before_bytes);
 
     let stashed = crate::workspace::Cache::take(&mut s);
     stashed.apply(&mut s);
     let entry = &s.transcript_display.pictures.images["pic"];
     assert!(entry.image.is_none());
+    assert!(entry.request.is_none());
+    assert!(cancel_rx.is_closed());
     assert!(!entry.settled);
     assert!(!entry.visible);
     assert_eq!(entry.last_size, Some([8, 4]));
@@ -898,5 +924,45 @@ fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
     assert!(s.transcript_display.pictures.preview.is_none());
     assert!(s.transcript_display.pictures.hover.is_none());
     assert!(s.transcript_display.pictures.full_res.is_none());
+    assert!(s.transcript_display.pictures.waiting.is_empty());
     assert!(s.transcript_display.pictures.retained_bytes() < before_bytes);
+
+    // Simulate the previous tab's UI tree dropping its lease while stashed, then re-mounting
+    // with a fresh lease on tab return: `visibility` must refresh `entry.lease` so `poll`
+    // retains the entry and reloads the image instead of pruning it.
+    drop(old_lease);
+    assert_eq!(
+        s.transcript_display.pictures.images["pic"]
+            .lease
+            .strong_count(),
+        0
+    );
+    let new_lease = Rc::new(());
+    assert!(s.transcript_display.pictures.visibility(
+        "pic",
+        &source,
+        "image/png",
+        None,
+        &new_lease,
+        true,
+    ));
+    let reads = crate::platform::reads::Reads::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while !s
+        .transcript_display
+        .pictures
+        .images
+        .get("pic")
+        .is_some_and(|entry| entry.settled)
+    {
+        assert!(std::time::Instant::now() < deadline);
+        s.transcript_display.pictures.poll(&reads, &wake);
+        std::thread::yield_now();
+    }
+    let reloaded = &s.transcript_display.pictures.images["pic"];
+    assert!(reloaded.lease.strong_count() > 0);
+    assert_eq!(
+        reloaded.image.as_ref().and_then(attachment::decoded_size),
+        Some([8, 4])
+    );
 }

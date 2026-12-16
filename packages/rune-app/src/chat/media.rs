@@ -348,17 +348,20 @@ impl Pictures {
     /// Releases decoded image handles, caches, overlays and in-flight reads while keeping
     /// acquired `last_size` dimensions so returning to a stashed tab avoids layout jumps.
     pub(crate) fn release_decoded(&mut self) {
-        let mut changed = self.cache.take().is_some()
-            || self.preview.take().is_some()
-            || self.hover.take().is_some()
-            || self.full_res.take().is_some()
-            || !self.waiting.is_empty();
+        let mut changed = false;
+        changed |= self.cache.take().is_some();
+        changed |= self.preview.take().is_some();
+        changed |= self.hover.take().is_some();
+        changed |= self.full_res.take().is_some();
+        changed |= !self.waiting.is_empty();
         self.waiting.clear();
         for entry in self.images.values_mut() {
             if let Some(size) = entry.image.as_ref().and_then(attachment::decoded_size) {
                 entry.last_size = Some(size);
             }
-            if entry.image.take().is_some() || entry.request.take().is_some() {
+            let cleared_image = entry.image.take().is_some();
+            let cleared_request = entry.request.take().is_some();
+            if cleared_image || cleared_request {
                 entry.settled = false;
                 changed = true;
             }
@@ -574,6 +577,7 @@ impl Pictures {
                 settled: false,
                 last_seen: tick,
             });
+            entry.lease = Rc::downgrade(lease);
             entry.visible = true;
             entry.clip_gate = Some((drawn.clone(), clip.clone()));
             let in_view = entry_in_view(entry, Some((clock, bounds)));
@@ -644,6 +648,7 @@ impl Pictures {
             settled: false,
             last_seen: tick,
         });
+        entry.lease = Rc::downgrade(lease);
         entry.clip_gate = Some((drawn.clone(), clip.clone()));
         let in_view = entry_in_view(entry, Some((clock, bounds)));
         if in_view {
@@ -728,6 +733,7 @@ impl Pictures {
                 settled: false,
                 last_seen: tick,
             });
+            entry.lease = Rc::downgrade(lease);
             entry.last_seen = tick;
             if !entry.visible && entry.request.is_none() && entry.image.is_none() && !entry.settled
             {
