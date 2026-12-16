@@ -3306,6 +3306,8 @@
   "window.controls.close": "Pencereyi kapat",
   "window.controls.maximize": "Pencereyi büyüt veya geri yükle",
   "window.controls.minimize": "Pencereyi küçült",
+  "window.input.password": "Parola girişi",
+  "window.input.text": "Metin girişi",
   "window.menu.ariaLabel": "Uygulama menüsü",
   "window.menu.edit": "Düzenle",
   "window.menu.file": "Dosya",

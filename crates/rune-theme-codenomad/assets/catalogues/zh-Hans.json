@@ -3304,6 +3304,8 @@
   "window.controls.close": "关闭窗口",
   "window.controls.maximize": "最大化或还原窗口",
   "window.controls.minimize": "最小化窗口",
+  "window.input.password": "密码输入",
+  "window.input.text": "文本输入",
   "window.menu.ariaLabel": "应用程序菜单",
   "window.menu.edit": "编辑",
   "window.menu.file": "文件",

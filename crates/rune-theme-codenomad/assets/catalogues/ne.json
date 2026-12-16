@@ -3306,6 +3306,8 @@
   "window.controls.close": "सञ्झ्याल बन्द गर्नुहोस्",
   "window.controls.maximize": "सञ्झ्याल ठूलो पार्नुहोस् वा पुनर्स्थापना गर्नुहोस्",
   "window.controls.minimize": "सञ्झ्याल सानो पार्नुहोस्",
+  "window.input.password": "पासवर्ड इनपुट",
+  "window.input.text": "पाठ इनपुट",
   "window.menu.ariaLabel": "अनुप्रयोग मेनु",
   "window.menu.edit": "सम्पादन",
   "window.menu.file": "फाइल",

@@ -115,3 +115,21 @@ pub(crate) fn app_locale(s: &State) -> &'static str {
 pub(crate) fn app_dark(s: &State) -> bool {
     s.settings.shared.borrow().resolved_dark()
 }
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub(super) fn sync_non_desktop_locale(s: &State, locale: &'static str) {
+    if s.settings
+        .last_display
+        .as_ref()
+        .is_none_or(|(last, ..)| last[0] != locale)
+    {
+        rune_theme_codenomad::shell::native_locale(locale);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(root) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.document_element())
+        {
+            let _ = root.set_attribute("lang", locale);
+        }
+    }
+}

@@ -3310,6 +3310,8 @@
   "window.controls.close": "Закрыть окно",
   "window.controls.maximize": "Развернуть или восстановить окно",
   "window.controls.minimize": "Свернуть окно",
+  "window.input.password": "Поле пароля",
+  "window.input.text": "Текстовое поле",
   "window.menu.ariaLabel": "Меню приложения",
   "window.menu.edit": "Правка",
   "window.menu.file": "Файл",

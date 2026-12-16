@@ -3304,6 +3304,8 @@
   "window.controls.close": "ウィンドウを閉じる",
   "window.controls.maximize": "ウィンドウを最大化または元に戻す",
   "window.controls.minimize": "ウィンドウを最小化",
+  "window.input.password": "パスワード入力",
+  "window.input.text": "テキスト入力",
   "window.menu.ariaLabel": "アプリケーションメニュー",
   "window.menu.edit": "編集",
   "window.menu.file": "ファイル",
