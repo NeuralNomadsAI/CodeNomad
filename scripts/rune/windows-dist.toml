@@ -24,10 +24,6 @@ rune-highlights.opt-level = 3
 pulldown-cmark.opt-level = 3
 # GPU submission, native images and media.
 rune-gpu.opt-level = 3
-wgpu.opt-level = 3
-wgpu-core.opt-level = 3
-wgpu-hal.opt-level = 3
-naga.opt-level = 3
 rune-image.opt-level = 3
 rune-media.opt-level = 3
 gif.opt-level = 3
