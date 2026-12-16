@@ -25,7 +25,6 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Shared,
     auth::{self, devices::invitations},
-    host,
     settings::document::Location,
 };
 
@@ -224,12 +223,12 @@ pub async fn command(location: &Location, operation: Operation) -> Result<(), St
     match operation {
         Operation::Pair | Operation::Invite { .. } => print_pairing(&result),
         Operation::Invites => {
-            host::line(&serde_json::to_string_pretty(&result).expect("invitation list serializes"));
+            crate::shared::stdout_line(&serde_json::to_string_pretty(&result).expect("invitation list serializes"));
             Ok(())
         }
         Operation::RevokeInvite { .. } => {
             let count = result["revokedDevices"].as_u64().ok_or("Missing revoked device count")?;
-            host::line(&format!("Invitation revoked. Devices revoked: {count}."));
+            crate::shared::stdout_line(&format!("Invitation revoked. Devices revoked: {count}."));
             Ok(())
         }
     }
@@ -314,7 +313,7 @@ fn show_startup_pairing(app: &Shared, terminal: bool) -> Result<(), String> {
         let pairing = Manager::issue_cli_pairing(app, &app.remote_control.state.lock().unwrap())?;
         print_pairing(&pairing)
     } else {
-        host::line(&terminal_hint(&app.settings.location));
+        crate::shared::stdout_line(&terminal_hint(&app.settings.location));
         Ok(())
     }
 }
@@ -343,7 +342,7 @@ fn print_pairing(pairing: &Value) -> Result<(), String> {
         output.push_str(&qr.render::<unicode::Dense1x2>().build());
         output.push_str("\x1b[0m");
     }
-    host::line(&output);
+    crate::shared::stdout_line(&output);
     qr.map(|_| ()).map_err(str::to_owned)
 }
 

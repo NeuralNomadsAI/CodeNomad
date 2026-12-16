@@ -532,9 +532,9 @@ pub(crate) async fn sync_with_enabled<F, Check>(
 }
 
 /// The memory request carried in this backend's memory leases.
-pub fn lease_requested(app: &crate::App) -> bool {
+pub fn lease_requested(app: &crate::App, bridge_published: bool) -> bool {
     static SEEN: Mutex<Option<(Option<(std::time::SystemTime, u64)>, bool)>> = Mutex::new(None);
-    if !crate::automation::published() {
+    if !bridge_published {
         return false;
     }
     let stamp = std::fs::metadata(&app.settings.location.config).ok().and_then(|m| Some((m.modified().ok()?, m.len())));

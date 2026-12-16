@@ -9,7 +9,7 @@ pub mod upgrade;
 
 use std::{
     ffi::OsStr,
-    io::{self, BufRead, Write},
+    io::{self, BufRead},
     net::IpAddr,
     path::{Path, PathBuf},
 };
@@ -153,10 +153,7 @@ fn disable_v6only(socket: &tokio::net::TcpSocket) -> bool {
 }
 
 /// A whole stdout line, never interleaved with a native request.
-pub fn line(text: &str) {
-    let mut out = io::stdout().lock();
-    let _ = writeln!(out, "{text}").and_then(|_| out.flush());
-}
+pub use crate::shared::stdout_line as line;
 
 /// `Local Connection URL : …`, then the remote listener's URL when there is one.
 pub fn announce(local: &str, remote: Option<&str>) {

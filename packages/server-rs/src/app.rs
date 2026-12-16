@@ -1,9 +1,10 @@
 //! State shared by every route: the open workspaces, the native client, the event
 //! fan-out and the per-domain slots, plus the JSON error shape of the reference.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{Arc, atomic::AtomicU64},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -143,6 +144,25 @@ impl PlacementMutationGuard<'_> {
 }
 
 #[derive(Default)]
+pub struct EarlyCancellations(VecDeque<(String, Instant)>);
+impl EarlyCancellations {
+    pub(crate) fn cancel(&mut self, key: String, now: Instant) {
+        self.0.retain(|(id, _)| id != &key);
+        self.0.push_back((key, now + Duration::from_secs(30)));
+        if self.0.len() > 1024 {
+            self.0.pop_front();
+        }
+    }
+    pub(crate) fn admits(&mut self, key: &str, now: Instant) -> bool {
+        if self.0.iter().any(|(id, until)| id == key && *until > now) {
+            return false;
+        }
+        self.0.retain(|(id, _)| id != key);
+        true
+    }
+}
+
+#[derive(Default)]
 pub struct Inventory {
     pub workspaces: Vec<Workspace>,
     pub connections: HashMap<(String, String), events::Client>,
@@ -150,7 +170,7 @@ pub struct Inventory {
     pub status: &'static str,
     pub pending: HashMap<String, CancellationToken>,
     pub released: HashMap<Uuid, String>,
-    pub early_cancellations: crate::workspaces::EarlyCancellations,
+    pub early_cancellations: EarlyCancellations,
 }
 
 #[derive(Serialize, Clone)]
@@ -382,4 +402,39 @@ pub fn not_found() -> Error {
 }
 pub fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_cancellation_keeps_exact_identity_until_its_deadline() {
+        let now = Instant::now();
+        let mut cancelled = EarlyCancellations::default();
+        cancelled.cancel("departing".into(), now);
+        assert!(!cancelled.admits("departing", now));
+        assert!(!cancelled.admits("departing", now + Duration::from_millis(29_999)));
+        assert!(cancelled.admits("other", now));
+        assert_eq!(cancelled.0.len(), 1);
+        assert!(cancelled.admits("departing", now + Duration::from_secs(30)));
+        assert!(cancelled.0.is_empty());
+    }
+
+    #[test]
+    fn repeated_cancellation_refreshes_ttl_and_eviction_order_with_a_fixed_bound() {
+        let now = Instant::now();
+        let mut cancelled = EarlyCancellations::default();
+        for i in 0..1024 {
+            cancelled.cancel(i.to_string(), now);
+        }
+        cancelled.cancel("0".into(), now + Duration::from_secs(5));
+        cancelled.cancel("new".into(), now + Duration::from_secs(5));
+        assert_eq!(cancelled.0.len(), 1024);
+        assert!(cancelled.admits("1", now + Duration::from_secs(5)));
+        assert!(!cancelled.admits("0", now + Duration::from_secs(30)));
+        assert!(!cancelled.admits("new", now + Duration::from_secs(30)));
+        assert!(cancelled.admits("0", now + Duration::from_secs(35)));
+        assert!(cancelled.admits("new", now + Duration::from_secs(35)));
+    }
 }

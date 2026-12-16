@@ -10,6 +10,7 @@ mod patches;
 pub mod profile;
 mod publish;
 mod remote_project_history;
+pub(crate) mod remote_servers;
 
 use std::sync::Mutex;
 
@@ -544,7 +545,8 @@ async fn read_config(
             } else {
                 app.settings.owner(Kind::Config, "server")
             };
-            let include_memory = memory_opt_in.is_none() || crate::previews::backend::explicitly_enabled(&app);
+            let include_memory =
+                memory_opt_in.is_none() || remote_servers::multi_backend_explicitly_enabled(&app.settings);
             Json(sanitized(&name, Value::Object(server), include_memory)).into_response()
         }
         _ => unavailable(),
@@ -569,7 +571,7 @@ async fn patch_config(
     if name == "server"
         && memory_opt_in.is_some()
         && patch.get("memoryEnabled").is_some()
-        && !crate::previews::backend::explicitly_enabled(&app)
+        && !remote_servers::multi_backend_explicitly_enabled(&app.settings)
     {
         return Err(Failure::HostOnly.response());
     }
@@ -629,7 +631,7 @@ async fn patch_config(
         .await;
     }
     let include_memory =
-        name != "server" || memory_opt_in.is_none() || crate::previews::backend::explicitly_enabled(&app);
+        name != "server" || memory_opt_in.is_none() || remote_servers::multi_backend_explicitly_enabled(&app.settings);
     Ok(Json(sanitized(&name, saved, include_memory)).into_response())
 }
 
@@ -725,7 +727,7 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
     let profiles = patch.get("remoteServers").is_some();
     let allow_profiles = || {
         principal.as_ref().is_some_and(|p| !p.is_cancelled())
-            && (local || browser && crate::previews::backend::enabled(&app))
+            && (local || browser && remote_servers::multi_backend_enabled(&app.settings))
     };
     if patch.as_object().is_some_and(|ui| SERVER_PROFILES.iter().any(|key| ui.contains_key(*key))) && !allow_profiles()
     {
@@ -760,9 +762,7 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
                 if current != updated && !allow_profiles() {
                     return Err(Failure::HostOnly);
                 }
-                if current != updated
-                    && !crate::previews::backend::profile_pins_preserved(current.as_ref(), updated.as_ref())
-                {
+                if current != updated && !remote_servers::profile_pins_preserved(current.as_ref(), updated.as_ref()) {
                     return Err(Failure::ServerProfilesConflict);
                 }
                 if let Some(expected) = expected

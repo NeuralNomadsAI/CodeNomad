@@ -1,5 +1,3 @@
-use std::sync::LazyLock;
-
 use codenomad_tls_pin::TlsPin;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -113,15 +111,7 @@ impl Credential {
     }
 }
 
-pub(super) fn normalize(raw: &str) -> Option<Url> {
-    static ORIGIN: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)^https?://[^/?#\\\s]+/?$").unwrap());
-    if !ORIGIN.is_match(raw) || raw.contains('@') {
-        return None;
-    }
-    let u = Url::parse(raw).ok()?;
-    u.host_str().is_some_and(|s| !s.contains('*')).then_some(u)
-}
+pub(super) use crate::settings::remote_servers::normalize_origin as normalize;
 
 pub(super) fn saved_origin(app: &crate::App, id: &str) -> Option<Destination> {
     if !id_ok(id) {
