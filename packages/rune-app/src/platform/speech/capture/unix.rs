@@ -2,7 +2,7 @@
 mod native;
 
 use super::{
-    CaptureError, CaptureHandle, RecordedAudio,
+    CaptureError, CaptureHandle,
     pcm::{self, Mode, Pcm},
 };
 use codenomad_client::Wake;

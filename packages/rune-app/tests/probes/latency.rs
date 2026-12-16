@@ -4,7 +4,7 @@ use rune::render::{
 };
 use rune::{
     Env, Key, KeyEvent, Mods, Runtime,
-    accesskit::{Node, NodeId, Role},
+    rune_a11y::{Node, NodeId, Role, TextDirection},
 };
 use serde_json::{Value, json};
 use std::{
@@ -233,9 +233,7 @@ fn texts<S: 'static>(rt: &Runtime<S>) -> Result<BTreeMap<String, Text>, String> 
                     if next > value.len() || !value.is_char_boundary(next) {
                         return Err("InvalidCharacterBytes".into());
                     }
-                    let x = if node.text_direction()
-                        == Some(rune::accesskit::TextDirection::RightToLeft)
-                    {
+                    let x = if node.text_direction() == Some(TextDirection::RightToLeft) {
                         rect[2] - f64::from(*position) - f64::from(*width)
                     } else {
                         rect[0] + f64::from(*position)
