@@ -11,7 +11,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, KeyEvent, TextStyle, Tx, col, el, row, text};
+use rune::{Color, El, KeyEvent, TextStyle, Tx, col, el, row, text};
 use std::rc::Rc;
 
 type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -795,6 +795,7 @@ pub fn stop_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let ink = if dark { Color::BLACK } else { Color::WHITE };
     IconButton::action(&icons::STOP_SQUARE, label)
         .key("composer-stop")
         .description(description)
@@ -807,7 +808,7 @@ pub fn stop_button<S: 'static>(
         .build_filled(
             t.color("button-danger-bg"),
             t.color("button-danger-hover-bg"),
-            t.color("button-danger-text"),
+            ink,
             (1.0, crate::kit(dark).c.border_focus),
         )
 }
@@ -832,7 +833,7 @@ pub fn send_button<S: 'static>(
             t.color("accent-hover"),
             &icons::SEND_PLAY,
             13.0,
-            t.color("text-on-accent"),
+            if dark { Color::BLACK } else { Color::WHITE },
         )
     };
     let mut button = IconButton::action(icon, label)
