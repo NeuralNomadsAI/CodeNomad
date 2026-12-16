@@ -1272,17 +1272,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         wake();
     }
     let locale = shared.locale().unwrap_or_else(strings::locale);
-    #[cfg(target_arch = "wasm32")]
-    if s.settings
-        .last_display
-        .as_ref()
-        .is_none_or(|(last, ..)| last[0] != locale)
-        && let Some(root) = web_sys::window()
-            .and_then(|window| window.document())
-            .and_then(|document| document.document_element())
-    {
-        let _ = root.set_attribute("lang", locale);
-    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    appearance::sync_non_desktop_locale(s, locale);
     let display = Some((
         [locale, shared.mode(), shared.contrast()],
         shared.palette_display_signature(false),

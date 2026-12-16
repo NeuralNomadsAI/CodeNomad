@@ -196,8 +196,8 @@ pub fn app<S: 'static>(
     if let Some(mode) = text_smoothing() {
         app = app.font_smoothing(mode);
     }
+    native_locale(locale);
     if native_chrome {
-        native_locale(locale);
         app = app.titlebar(rune::Titlebar::new(titlebar_height()));
     }
     app
@@ -324,6 +324,7 @@ fn caption_labels_match_solid_in_every_locale() {
             (Label::PasswordInput, "window.input.password"),
         ] {
             let expected = crate::catalogue::message(locale, key).unwrap();
+            assert!(!expected.trim().is_empty(), "{locale} {key} empty");
             assert_eq!(
                 native_label(locale, label),
                 Some(expected),
@@ -334,6 +335,28 @@ fn caption_labels_match_solid_in_every_locale() {
             }
         }
     }
+    struct RestoreEn;
+    impl Drop for RestoreEn {
+        fn drop(&mut self) {
+            native_locale("en");
+        }
+    }
+    let _restore = RestoreEn;
+    let _app = app(
+        AppSpec::new("test", (100.0, 100.0), || (), |_, _| rune::el()),
+        |_, _| CloseResponse::Allow,
+        |_, _| {},
+        false,
+        "fr",
+    );
+    assert_eq!(
+        rune::labels::label(Label::TextInput),
+        crate::catalogue::message("fr", "window.input.text").unwrap()
+    );
+    assert_eq!(
+        rune::labels::label(Label::PasswordInput),
+        crate::catalogue::message("fr", "window.input.password").unwrap()
+    );
 }
 
 pub fn live_caption() -> bool {
