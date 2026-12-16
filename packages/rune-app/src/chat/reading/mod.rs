@@ -311,6 +311,11 @@ impl Reading {
         self.deferred_passage_manual_seq = None;
     }
 
+    pub(crate) fn clear_deferred_passage(&mut self) {
+        self.deferred_passage = None;
+        self.deferred_passage_manual_seq = None;
+    }
+
     pub(crate) fn arm_deferred_passage(&mut self, target: (String, f32)) {
         self.deferred_passage = Some(target);
         self.deferred_passage_manual_seq = Some(self.scroll_state.get().manual_seq);
@@ -536,6 +541,30 @@ impl Reading {
     pub(crate) fn live_bookmark(&self, history_bounds: [f32; 4], gap: bool) -> Bookmark {
         self.live_bookmark_fresh(history_bounds, gap)
             .unwrap_or_else(|| self.bookmark(gap))
+    }
+
+    /// Freezes the live drawn bookmark into `self.top` before the active conversation view
+    /// unmounts (e.g. while `pending_selection_view` takes over the reading surface) so
+    /// `restore_position` retains the current passage after `live_rows` weak handles drop.
+    pub(crate) fn snapshot_for_unmount(&mut self, history_bounds: [f32; 4], gap: bool) {
+        match self.live_bookmark_fresh(history_bounds, gap) {
+            Some(Bookmark::Message { id, offset }) => {
+                let height = self
+                    .top
+                    .as_ref()
+                    .filter(|(top_id, _, _)| top_id == &id)
+                    .map_or(0.0, |(_, _, height)| *height);
+                self.following = false;
+                self.top = Some((id, offset, height));
+                self.top_manual_seq = self.scroll_state.get().manual_seq;
+            }
+            Some(Bookmark::Latest) if !gap => {
+                self.following = true;
+                self.top = None;
+                self.top_manual_seq = self.scroll_state.get().manual_seq;
+            }
+            Some(Bookmark::Latest) | None => {}
+        }
     }
 
     pub(crate) fn note_programmatic_scroll(&self) {
