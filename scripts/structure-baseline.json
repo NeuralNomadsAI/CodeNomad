@@ -162,7 +162,6 @@
     "packages/server-rs/src/speech/tests.rs": 1065,
     "packages/server-rs/src/temporary_workspaces/fs_ops.rs": 966,
     "packages/server-rs/src/temporary_workspaces/tests.rs": 1011,
-    "packages/server-rs/src/worktrees/inventory.rs": 983,
     "packages/server-rs/src/worktrees/inventory/cache_tests.rs": 1631,
     "packages/server-rs/src/worktrees/linked/rollback_and_race_tests.rs": 1012,
     "packages/server-rs/tests/serve.rs": 1164,
