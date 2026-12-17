@@ -134,7 +134,6 @@
     "packages/rune-app/src/timeline/mod.rs": 936,
     "packages/rune-app/src/timeline/navigation.rs": 889,
     "packages/rune-app/src/workspace/save_snapshot.rs": 864,
-    "packages/rune-app/src/workspace/state/idle_markers/reconcile.rs": 1083,
     "packages/rune-app/src/workspace/state/tests/drafts/delivery.rs": 1075,
     "packages/rune-app/src/workspace/state/tests/tabs.rs": 1285,
     "packages/rune-app/src/workspace/tests.rs": 1433,
