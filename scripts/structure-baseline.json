@@ -4,7 +4,6 @@
     "testLines": 1000
   },
   "oversizedFiles": {
-    "crates/codenomad-client/src/agent_permissions.rs": 1266,
     "crates/codenomad-client/src/backend.rs": 1537,
     "crates/codenomad-client/src/catalog.rs": 1238,
     "crates/codenomad-client/src/catalog_tests.rs": 2097,
