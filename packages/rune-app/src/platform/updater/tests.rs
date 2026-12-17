@@ -1,4 +1,8 @@
+use super::check::{CheckSubscriber, Checks, checks};
+#[cfg(not(mobile))]
+use super::install::install_launch_options_for;
 use super::*;
+use codenomad_client::bounded;
 
 #[test]
 fn same_feed_subscribers_share_one_check_and_transient_errors_keep_its_offer() {
@@ -323,7 +327,7 @@ fn install_launch_options_preserve_config_and_pinned_profile_while_clearing_hand
 fn graceful_shutdown_handoff_flags_and_cleanup_are_idempotent() {
     assert!(!super::has_pending_install());
     assert!(!super::take_shutdown_request());
-    super::SHUTDOWN_REQUESTED.store(true, super::Ordering::Release);
+    super::handoff::SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
     assert!(super::take_shutdown_request());
     assert!(!super::take_shutdown_request());
     super::cancel_pending_install();
