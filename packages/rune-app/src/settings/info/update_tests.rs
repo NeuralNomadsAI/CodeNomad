@@ -1,7 +1,8 @@
 use super::*;
+use crate::platform::updater::VerifiedOffer;
 use rune::{Env, Runtime};
 use serde_json::json;
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 const ALPHA: &str = "1.2.0-alpha-20261130-b8fd2aa1";
 
