@@ -42,6 +42,7 @@ fn admit_config_patch(path: &str, patch: &Value, missions_patch: bool, memory_op
     }
     if path == SERVER_CONFIG
         && (patch.get("listeningMode").is_some()
+            || patch.get("httpsPort").is_some()
             || patch.get("sidecarsOverDirectHttps").is_some()
             || patch.get("serverId").is_some())
     {
@@ -75,6 +76,8 @@ fn remote_memory_relay_reserves_host_settings_and_requires_opt_in_for_memory_wri
     for patch in [
         json!({"listeningMode": "all"}),
         json!({"listeningMode": Value::Null}),
+        json!({"httpsPort": 10443}),
+        json!({"httpsPort": Value::Null}),
         json!({"sidecarsOverDirectHttps": true}),
         json!({"sidecarsOverDirectHttps": false}),
         json!({"sidecarsOverDirectHttps": Value::Null}),

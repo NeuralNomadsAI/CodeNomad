@@ -24,6 +24,8 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 
 The disclosure opens automatically while the server listens beyond localhost. To stop listening on network interfaces, turn the switch off and restart, or relaunch the CLI with loopback binding. If you also use a reverse proxy, remove its route to stop access through it.
 
+To use another HTTPS port, enter it in **Port** under **Listening mode** (1024 to 65535; leave empty for 9898), choose **Save**, then restart CodeNomad. If the port is busy at launch, CodeNomad uses a free one and shows it in **Reachable addresses**. Devices paired over direct HTTPS must be paired again after a port change.
+
 ### Listener binding matrix {#binding-matrix}
 
 `--host` defaults to `127.0.0.1`; `localhost` normalizes to that address. The following rules apply to the enabled listeners:
