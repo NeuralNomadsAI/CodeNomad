@@ -11,7 +11,9 @@ pub(super) fn port_text(port: Option<u16>) -> String {
 
 impl DirectAccess {
     fn submit_port(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
+        let saved = self.meta.as_ref().and_then(|m| m.saved_https_port);
         match parse_https_port(&self.port.text) {
+            Some(port) if port == saved => {}
             Some(port) => self.start_setting(prefs, backend, wake, DirectSetting::HttpsPort(port)),
             None => self.mode_error = Some(ErrorText::Key("remoteAccess.port.invalid")),
         }

@@ -6,8 +6,8 @@ use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
     settings::remote::{
-        self, AuthStatus, DEFAULT_HTTPS_PORT, DirectAccessMeta, DirectSetting, ListeningMode,
-        NetworkAddress, PasswordSaved, split_remote_addresses,
+        self, AuthStatus, DirectAccessMeta, DirectSetting, ListeningMode, NetworkAddress,
+        PasswordSaved, split_remote_addresses,
     },
 };
 use guard::DirectFlightGuard;
@@ -46,8 +46,6 @@ pub(super) struct DirectAccess {
     confirm_mode: Option<ListeningMode>,
     mode_error: Option<ErrorText>,
     port: TextEdit,
-    /// A saved Direct HTTPS port differs from the running one until the next launch.
-    port_restart: bool,
     password_form_open: bool,
     password: TextEdit,
     confirm: TextEdit,
@@ -114,7 +112,6 @@ impl DirectAccess {
         *self = Self {
             open_seq,
             confirmed_mode: self.confirmed_mode.take(),
-            port_restart: self.port_restart,
             #[cfg(mobile)]
             unconfirmed,
             ..Self::default()
@@ -284,7 +281,8 @@ impl DirectAccess {
                                 self.unconfirmed = false;
                             }
                             let shown = self.meta.as_ref().and_then(|m| m.saved_https_port);
-                            if self.port.text == port_text(shown) {
+                            if shown != meta.saved_https_port && self.port.text == port_text(shown)
+                            {
                                 self.port = TextEdit::new(port_text(meta.saved_https_port));
                             }
                             self.meta = Some(meta);
@@ -361,8 +359,6 @@ impl DirectAccess {
                                     self.port = TextEdit::new(port_text(port));
                                     if let Some(meta) = &mut self.meta {
                                         meta.saved_https_port = port;
-                                        self.port_restart = meta.https_port
-                                            != Some(port.unwrap_or(DEFAULT_HTTPS_PORT));
                                     }
                                 }
                             }
@@ -528,8 +524,14 @@ impl DirectAccess {
     }
 
     fn restart_needed(&self) -> bool {
+        // A saved port that is not the running one: a busy default stays silent; going back to
+        // 9898 shows no notice until a saved port exists again.
+        let port = self.meta.as_ref().is_some_and(|meta| {
+            meta.saved_https_port
+                .is_some_and(|port| meta.https_port != Some(port))
+        });
         self.meta_verified
-            && (self.port_restart
+            && (port
                 || self
                     .displayed_mode()
                     .is_some_and(|mode| mode != self.current_mode()))
@@ -784,7 +786,10 @@ impl DirectAccess {
             .children(mode.map(|_| {
                 chrome::setting_row_with_info(t("remoteAccess.toggle.title"), info, switch)
             }))
-            .children(mode.map(|_| self.port_field(shared, disabled, access, edit)));
+            .children(
+                mode.filter(|_| local_request && !locked)
+                    .map(|_| self.port_field(shared, disabled, access, edit)),
+            );
 
         if read_failed {
             card = card.child(rune_theme_codenomad::feedback::inline_error(t(

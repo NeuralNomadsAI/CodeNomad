@@ -37,9 +37,10 @@ impl DirectSetting {
     pub(super) fn saved_in(self, doc: &Value) -> bool {
         match self {
             Self::ListeningMode(mode) => matches_listening_mode(doc, mode.as_str()),
-            Self::HttpsPort(port) => {
-                doc.get("httpsPort").and_then(Value::as_u64) == port.map(u64::from)
-            }
+            Self::HttpsPort(port) => match doc.get("httpsPort") {
+                None | Some(Value::Null) => port.is_none(),
+                Some(value) => port.is_some() && value.as_u64() == port.map(u64::from),
+            },
         }
     }
 }

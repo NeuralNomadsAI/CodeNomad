@@ -110,6 +110,7 @@ fn listening_mode_and_error_body_parsing_reject_malformed_payloads() {
         json!({"httpsPort": null})
     );
     assert!(DirectSetting::HttpsPort(None).saved_in(&json!({"httpsPort": null})));
+    assert!(!DirectSetting::HttpsPort(None).saved_in(&json!({"httpsPort": "10443"})));
 
     assert_eq!(
         parse_error_message(Some("application/json"), r#"{"error":"Locked by CLI"}"#),
