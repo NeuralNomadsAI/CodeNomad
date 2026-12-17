@@ -148,7 +148,6 @@
     "packages/rune-app/src/shell/directory_browser/mod.rs": 804,
     "packages/rune-app/src/shell/directory_browser/tests.rs": 1021,
     "packages/rune-app/src/shell/new_instance_launcher/tests.rs": 1049,
-    "packages/rune-app/src/shell/right_panel.rs": 1176,
     "packages/rune-app/src/shell/session_actions/tests.rs": 1561,
     "packages/rune-app/src/shell/shortcuts_tests.rs": 1257,
     "packages/rune-app/src/shell/shortcuts_tests/detached.rs": 1033,
