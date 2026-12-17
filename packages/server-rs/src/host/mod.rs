@@ -2,11 +2,8 @@
 //! hosts read on stdout and the commands they write on stdin.
 pub mod addresses;
 pub mod cli;
-mod config_overrides;
 pub mod log_file;
 pub mod native_parent;
-#[cfg(test)]
-mod port_config_tests;
 pub mod ui;
 pub mod upgrade;
 
@@ -76,21 +73,17 @@ pub(crate) fn ci_enabled() -> bool {
 pub struct Bind {
     pub ip: IpAddr,
     pub port: u16,
-    /// A preferred port can yield to an OS-assigned port.
+    /// A default port only: any free port when taken (`shouldRetryPreferredPort`).
     pub fallback: bool,
 }
 impl Bind {
     pub async fn listen(&self) -> io::Result<TcpListener> {
-        Ok(self.bind(false).await?.0)
+        Ok(self.listen_with_dual_stack().await?.0)
     }
 
     /// Binds this address; on an IPv6 wildcard (`::`), enables dual-stack (`IPV6_V6ONLY = 0`)
     /// matching `http-server.ts` (`ipv6Only: false`) and returns whether dual-stack is active.
     pub async fn listen_with_dual_stack(&self) -> io::Result<(TcpListener, bool)> {
-        self.bind(native_parent::available()).await
-    }
-
-    async fn bind(&self, desktop_https: bool) -> io::Result<(TcpListener, bool)> {
         #[cfg(test)]
         assert!(
             self.ip.is_loopback() || ci_enabled(),
@@ -112,7 +105,7 @@ impl Bind {
             Err(e)
                 if self.fallback
                     && (e.kind() == io::ErrorKind::AddrInUse
-                        || (cfg!(windows) || desktop_https) && e.kind() == io::ErrorKind::PermissionDenied) =>
+                        || cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied) =>
             {
                 attempt(0).await
             }

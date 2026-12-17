@@ -16,7 +16,7 @@ use crate::{
     auth,
     auth::devices::invitations,
     remote_control::cli_pair::Operation,
-    settings::document::{Location, destination},
+    settings::document::{self, Location, destination},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -84,11 +84,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 }
 
 #[cfg(test)]
-pub(super) fn parse_with_policy(
-    args: &[String],
-    native_parent: bool,
-    locked: Option<&OsStr>,
-) -> Result<Command, String> {
+fn parse_with_policy(args: &[String], native_parent: bool, locked: Option<&OsStr>) -> Result<Command, String> {
     parse_with_env(
         args,
         native_parent,
@@ -268,7 +264,15 @@ fn parse_with_env(
         None if explicit("ui-dir") => ui::Source::Dir(path("ui-dir").unwrap_or_default().into(), "override"),
         None => ui::Source::bundled(),
     };
-    let http = Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) };
+    let mut http =
+        Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) };
+    if http.fallback
+        && https.as_ref().is_some_and(|tls| {
+            !tls.bind.fallback && tls.bind.port == http.port && (ip == http.ip || ip.is_unspecified())
+        })
+    {
+        http.port = 0;
+    }
     let launch = Box::new(Launch {
         root,
         identity: destination(&yaml).ok().map(|path| PathBuf::from(format!("{}.server-id", path.display()))),
@@ -392,7 +396,25 @@ fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, St
     }
 }
 
-pub use super::config_overrides::{https_first, open_settings};
+/// Resolve the native listener only after the selected profile has been migrated.
+pub fn open_settings(
+    location: Location,
+    https: &mut Option<auth::tls::Settings>,
+    from_config: bool,
+) -> std::io::Result<crate::settings::Settings> {
+    let settings = crate::settings::Settings::open(location)?;
+    let config = &settings.location.config;
+    if from_config
+        && let Some(tls) = https
+        && config.is_file()
+        && document::read(config).is_ok_and(|doc| {
+            doc.get("server").and_then(|s| s.get("listeningMode")).and_then(serde_json::Value::as_str) == Some("all")
+        })
+    {
+        tls.bind.ip = [0, 0, 0, 0].into();
+    }
+    Ok(settings)
+}
 
 /// `network-policy.ts`: empty disables the policy, blank fails, otherwise resolves the locked host.
 fn parse_locked_host(locked: &str) -> Result<Option<String>, String> {
@@ -477,7 +499,7 @@ mod tests {
             Command::ServeFromConfig(launch) => *launch,
             _ => panic!("expected serve"),
         };
-        launch.settings = open_settings(launch.settings, &mut launch.https, true, true).unwrap().location;
+        launch.settings = open_settings(launch.settings, &mut launch.https, true).unwrap().location;
         launch
     }
 
@@ -519,9 +541,13 @@ mod tests {
         let chosen = boot_launch(&root, false, &["--host=127.0.0.1", "--https-port=9899"]);
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!((ordinary.http.port, ordinary.http.fallback), (9899, true));
-        let https = &chosen.https.as_ref().unwrap().bind;
+        let https = chosen.https.unwrap().bind;
         assert_eq!((https.port, https.fallback), (9899, false));
-        assert!(https_first(&chosen.http, chosen.https.as_ref(), false));
+        assert_ne!(
+            (chosen.http.ip, chosen.http.port),
+            (https.ip, https.port),
+            "HTTP must yield the explicitly requested HTTPS address"
+        );
     }
 
     #[test]

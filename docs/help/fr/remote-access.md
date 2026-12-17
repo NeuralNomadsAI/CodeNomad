@@ -24,8 +24,6 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `localhost`. Pour cesser d’écouter sur les interfaces réseau, désactivez l’option et redémarrez, ou relancez le serveur en boucle locale. Si vous utilisez aussi un proxy inverse, supprimez sa route pour couper l’accès par ce proxy.
 
-Dans l’application de bureau, sous **Mode d’écoute**, saisissez un **Port** entre 1024 et 65535 (vide pour 9898). Choisissez **Enregistrer**, confirmez et redémarrez CodeNomad. Si le port est indisponible, le même panneau indique le port de secours utilisé. Jumelez à nouveau les appareils dont l’adresse HTTPS directe change.
-
 ### Matrice des adresses d’écoute {#binding-matrix}
 
 `--host` vaut `127.0.0.1` par défaut ; `localhost` est normalisé vers cette adresse. Les règles suivantes s’appliquent aux écoutes activées :

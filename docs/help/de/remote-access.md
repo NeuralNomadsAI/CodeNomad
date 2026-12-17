@@ -24,8 +24,6 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhost` lauscht. Damit der Server nicht mehr auf Netzwerkschnittstellen lauscht, schalten Sie die Option aus und starten Sie neu, oder starten Sie den Server mit Loopback-Bindung. Wenn Sie auch einen Reverse-Proxy verwenden, entfernen Sie dessen Route, um den Zugriff darüber zu beenden.
 
-Geben Sie in der Desktop-App unter **Abhörmodus (Listening mode)** einen **Port** von 1024 bis 65535 ein (leer für 9898). Wählen Sie **Speichern**, bestätigen Sie und starten Sie CodeNomad neu. Ist der Port nicht verfügbar, zeigt derselbe Bereich den verwendeten Ersatzport an. Koppeln Sie Geräte erneut, wenn sich ihre direkte HTTPS-Adresse ändert.
-
 ### Listener-Bindungsmatrix {#binding-matrix}
 
 `--host` ist standardmäßig `127.0.0.1`; `localhost` wird auf diese Adresse normalisiert. Für aktivierte Listener gelten folgende Regeln:
