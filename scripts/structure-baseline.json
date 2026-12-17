@@ -112,7 +112,6 @@
     "packages/rune-app/src/missions/lifecycle.rs": 818,
     "packages/rune-app/src/missions/one_time/tests.rs": 1550,
     "packages/rune-app/src/missions/reader/tests.rs": 1442,
-    "packages/rune-app/src/panel_scripts/detached.rs": 1594,
     "packages/rune-app/src/platform/automation/actions.rs": 1011,
     "packages/rune-app/src/platform/automation/snapshot.rs": 1108,
     "packages/rune-app/src/platform/automation/tests.rs": 1922,
