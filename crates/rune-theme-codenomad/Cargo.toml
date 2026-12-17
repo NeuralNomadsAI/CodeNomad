@@ -21,10 +21,10 @@ serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native previews decode locally; the web host uses its browser decoders.
-rune = { workspace = true, features = ["bmp", "gif", "icc", "ico", "jpeg", "png", "webp"] }
+rune = { workspace = true, features = ["animated", "bmp", "gif", "icc", "ico", "jpeg", "png", "webp"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-rune = { workspace = true, features = ["wgpu-metal-fallback"] }
+rune = { workspace = true, features = ["metal-backend"] }
 
 [build-dependencies]
 miniz_oxide = "0.9"
