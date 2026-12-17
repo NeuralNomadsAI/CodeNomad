@@ -1,6 +1,6 @@
 # CodeNomad
 
-由 `codenomad-rs` 支持的 OpenCode 桌面、浏览器和移动工作区，适用于管理多个代理、项目、长对话和 Git 工作树。
+面向开发者的原生 Rust OpenCode 客户端：由 `codenomad-rs` 支持的桌面、浏览器和移动工作区，适用于管理多个代理、项目、长对话和 Git 工作树。
 
 [下载 CodeNomad](download.md)
 

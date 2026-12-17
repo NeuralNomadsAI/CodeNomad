@@ -1,6 +1,6 @@
 # CodeNomad
 
-Birçok ajan, proje, uzun konuşma ve Git çalışma ağacını yöneten geliştiriciler için `codenomad-rs` destekli masaüstü, tarayıcı ve mobil OpenCode çalışma alanı.
+Geliştiriciler için yerel Rust OpenCode istemcisi: birçok ajan, proje, uzun konuşma ve Git çalışma ağacını yönetmek için `codenomad-rs` destekli masaüstü, tarayıcı ve mobil çalışma alanı.
 
 [CodeNomad'i indirin](download.md)
 

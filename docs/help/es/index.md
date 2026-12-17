@@ -1,6 +1,6 @@
 # CodeNomad
 
-Un espacio de trabajo OpenCode para escritorio, navegador y móvil, con `codenomad-rs`, pensado para gestionar muchos agentes, proyectos, conversaciones largas y worktrees de Git.
+El cliente nativo en Rust de OpenCode para desarrolladores: un espacio de trabajo para escritorio, navegador y móvil, con `codenomad-rs`, pensado para gestionar muchos agentes, proyectos, conversaciones largas y worktrees de Git.
 
 [Descargar CodeNomad](download.md)
 
