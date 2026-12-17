@@ -20,7 +20,6 @@
     "crates/codenomad-client/src/missions/one_time.rs": 840,
     "crates/codenomad-client/src/recovery/wake_tests.rs": 1083,
     "crates/codenomad-client/src/settings.rs": 825,
-    "crates/codenomad-client/src/settings/integrations.rs": 1355,
     "crates/codenomad-client/src/settings/servers.rs": 847,
     "crates/codenomad-client/src/stream/hub_tests.rs": 2713,
     "crates/codenomad-client/src/stream/sessions.rs": 887,
