@@ -84,7 +84,6 @@
     "packages/rune-app/src/chat/usage/tests.rs": 1074,
     "packages/rune-app/src/composer/aside_and_focus_tests.rs": 1067,
     "packages/rune-app/src/composer/chrome_tests.rs": 1270,
-    "packages/rune-app/src/composer/live_voice.rs": 1654,
     "packages/rune-app/src/composer/live_voice_tests.rs": 1440,
     "packages/rune-app/src/composer/p95_composer_tests.rs": 1447,
     "packages/rune-app/src/composer/picker/tests.rs": 1637,

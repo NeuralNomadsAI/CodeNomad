@@ -1,0 +1,178 @@
+use codenomad_client::{
+    live_voice::{LiveVoiceContext, LiveVoiceEngine},
+    settings::speech::{SpeechPlaybackSupport, speech_playback_support},
+};
+
+use crate::{
+    State,
+    platform::{self, speech::live_audio::live_audio_available},
+    strings::t,
+};
+
+pub(super) fn backend_origin(s: &State) -> Option<String> {
+    let backend = s.composer.picker.backend()?;
+    let trimmed = backend.base.trim().trim_end_matches('/');
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// A saved server's session: its socket and providers are that server's, while the conversation
+/// engine is this app's own choice and consent is remembered here for that server.
+pub(super) fn relayed(s: &State) -> bool {
+    s.composer
+        .picker
+        .backend()
+        .is_some_and(|backend| backend.client.relayed())
+}
+
+/// The origin this app's conversation engine choice is kept under.
+pub(super) fn engine_origin(s: &State) -> Option<String> {
+    let backend = s.composer.picker.backend()?;
+    let trimmed = backend.host_base().trim().trim_end_matches('/');
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+pub(super) fn has_live_consent(s: &State, engine: LiveVoiceEngine) -> bool {
+    let conv_engine = engine.as_conversation();
+    let origin = backend_origin(s).unwrap_or_default();
+    if s.composer
+        .live_voice
+        .consent_acknowledged_origins
+        .contains(&(origin.clone(), conv_engine))
+    {
+        return true;
+    }
+    if let Some(caps) = super::super::speech::loaded_capabilities(s)
+        && !cfg!(target_arch = "wasm32")
+        && caps.desktop_voice_conversation_engine
+        && !relayed(s)
+    {
+        return caps.has_desktop_live_voice_consent(conv_engine);
+    }
+    !origin.is_empty() && crate::settings::has_local_live_voice_consent(&origin, conv_engine)
+}
+
+fn classic_unavailable_key(s: &State) -> Option<(&'static str, bool)> {
+    if s.composer.live_voice.engine_read_failed || super::super::speech::capabilities_failed(s) {
+        return Some(("voice.command.capabilitiesError", true));
+    }
+    if !s.composer.live_voice.engine_loaded {
+        return Some(("voice.command.loading", true));
+    }
+    let Some(caps) = super::super::speech::loaded_capabilities(s) else {
+        return Some(("voice.command.loading", true));
+    };
+    if !caps.available
+        || !caps.tts_configured
+        || !caps.supports_tts
+        || !platform::speech::playback_available()
+    {
+        return Some(("voice.command.setupPlayback", true));
+    }
+    let mode = crate::settings::speech_playback_mode(s);
+    let format = crate::settings::speech_tts_format(s);
+    if speech_playback_support(mode, format, caps) != SpeechPlaybackSupport::Available {
+        return Some(("voice.command.unsupportedFormat", true));
+    }
+    None
+}
+
+pub(super) fn live_unavailable_key(
+    s: &State,
+    engine: LiveVoiceEngine,
+) -> Option<(&'static str, bool)> {
+    if s.composer.shell_mode || s.composer_editing_locked() {
+        return Some(("voice.command.composerUnavailable", false));
+    }
+    if s.no_session_composer_active() || s.composer.picker.backend().is_none() {
+        return Some(("voice.command.noSession", false));
+    }
+    if s.composer.live_voice.engine_read_failed || super::super::speech::capabilities_failed(s) {
+        return Some(("voice.command.capabilitiesError", true));
+    }
+    if !s.composer.live_voice.engine_loaded {
+        return Some(("voice.command.loading", true));
+    }
+    let Some(caps) = super::super::speech::loaded_capabilities(s) else {
+        return Some(("voice.command.loading", true));
+    };
+    let configured = caps
+        .voice_conversation
+        .is_some_and(|vc| vc.provider(engine.provider()).configured);
+    if !configured {
+        let key = match engine {
+            LiveVoiceEngine::GeminiLive => "voice.command.setupGemini",
+            LiveVoiceEngine::OpenAiRealtime => "voice.command.setupOpenAI",
+        };
+        return Some((key, true));
+    }
+    if !live_audio_available() {
+        return Some(("voice.command.device", false));
+    }
+    if s.composer.voice.is_recording() {
+        return Some(("voice.microphone.dictation", false));
+    }
+    None
+}
+
+pub(crate) fn conversation_unavailable_reason(s: &State) -> Option<(&'static str, bool)> {
+    if cfg!(mobile) {
+        return Some((crate::platform::VOICE_UNAVAILABLE, false));
+    }
+    match LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) {
+        Some(engine) => live_unavailable_key(s, engine),
+        None => classic_unavailable_key(s),
+    }
+}
+
+pub(crate) fn is_conversation_running(s: &State) -> bool {
+    match LiveVoiceEngine::from_conversation(s.composer.live_voice.engine) {
+        Some(_) => s.composer.live_voice.is_running(),
+        None => crate::chat::speech::is_conversation_mode(s),
+    }
+}
+
+pub(super) fn current_session_status(s: &State) -> &'static str {
+    if s.agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::has_own_permissions)
+    {
+        "waiting_permission"
+    } else if s
+        .agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::has_own_forms)
+    {
+        "waiting_question"
+    } else if s.phase.running() {
+        "running"
+    } else {
+        "idle"
+    }
+}
+
+pub(super) fn current_session_title(s: &State) -> String {
+    let title = s.chat_title.trim();
+    if title.is_empty() {
+        t("voice.command.activeSession").to_owned()
+    } else {
+        title.to_owned()
+    }
+}
+
+pub(super) fn build_context(s: &State) -> LiveVoiceContext {
+    let project = s
+        .composer
+        .picker
+        .backend()
+        .map(|b| b.workspace.clone())
+        .unwrap_or_default();
+    let branch = crate::git::current_branch(s).unwrap_or_default();
+    let worktree = crate::git::placement(s).unwrap_or_default().to_owned();
+    LiveVoiceContext {
+        project,
+        branch,
+        worktree,
+        title: current_session_title(s),
+        status: current_session_status(s),
+    }
+}
