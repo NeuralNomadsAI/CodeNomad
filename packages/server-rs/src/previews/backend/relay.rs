@@ -77,6 +77,7 @@ fn remote_memory_relay_reserves_host_settings_and_requires_opt_in_for_memory_wri
         json!({"listeningMode": "all"}),
         json!({"listeningMode": Value::Null}),
         json!({"httpsPort": 10443}),
+        json!({"httpsPort": Value::Null}),
         json!({"sidecarsOverDirectHttps": true}),
         json!({"sidecarsOverDirectHttps": false}),
         json!({"sidecarsOverDirectHttps": Value::Null}),

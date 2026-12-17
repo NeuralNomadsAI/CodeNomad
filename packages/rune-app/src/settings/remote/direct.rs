@@ -257,7 +257,7 @@ impl DirectAccess {
                     let verified = reply.verified
                         && backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match reply.meta {
-                        Ok(meta) if verified => {
+                        Ok(mut meta) if verified => {
                             if let Some(mode) = meta.saved_listening_mode {
                                 self.confirmed_mode = Some((flight_stamp, mode));
                             } else {
@@ -281,7 +281,11 @@ impl DirectAccess {
                                 self.unconfirmed = false;
                             }
                             let shown = self.meta.as_ref().and_then(|m| m.saved_https_port);
-                            if shown != meta.saved_https_port && self.port.text == port_text(shown)
+                            if meta.listening_config_unavailable() {
+                                // An unreadable config keeps the last saved port and the draft.
+                                meta.saved_https_port = shown;
+                            } else if shown != meta.saved_https_port
+                                && self.port.text == port_text(shown)
                             {
                                 self.port = TextEdit::new(port_text(meta.saved_https_port));
                             }
