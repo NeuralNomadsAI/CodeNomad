@@ -350,6 +350,10 @@ fn caption_labels_match_solid_in_every_locale() {
         "fr",
     );
     assert_eq!(
+        rune::labels::label(Label::Close),
+        crate::catalogue::message("fr", "window.controls.close").unwrap()
+    );
+    assert_eq!(
         rune::labels::label(Label::TextInput),
         crate::catalogue::message("fr", "window.input.text").unwrap()
     );

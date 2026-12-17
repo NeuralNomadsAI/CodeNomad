@@ -152,7 +152,7 @@ async fn owning_workspaces(app: &App, location: &Value, strict: bool, all: bool)
 pub(super) async fn handle(app: &App, mode: &str, id: &str, body: &Value) -> Response {
     let discovery = mode != "browser-execute";
     let opening = !discovery && body["command"]["action"] == "open";
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let Some(deadline) = deadline(body, discovery, now) else {
         let error = if discovery { "Invalid browser discovery deadline" } else { "Invalid browser command deadline" };
         return refusal(Status::BAD_REQUEST, "invalid-deadline", error);

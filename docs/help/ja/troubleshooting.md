@@ -25,7 +25,7 @@ FUSE が利用できず AppImage をマウントできない場合は、展開�
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Linux でウィンドウが開かないか空白になる場合は、グラフィックスドライバーを確認します。Debian や Ubuntu では、必要に応じて Vulkan ローダーと Mesa ドライバー（`libvulkan1`、`mesa-vulkan-drivers`）を入れます。GPU の起動を調べるには、Rune の CPU 優先設定を指定して起動します。
+Linux でウィンドウが開かないか空白になる場合は、グラフィックスドライバーを確認します。Debian や Ubuntu では、必要に応じて Vulkan ローダーと Mesa ドライバー（`libvulkan1`、`mesa-vulkan-drivers`）を入れます。GPU の起動を調べるには、CPU 優先設定を指定して起動します。
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
@@ -61,7 +61,7 @@ WSL 実行ファイルでは、目的のディストリビューションと Win
 | --- | --- |
 | **CodeNomad に再ログイン** | ループバック HTTP では資格情報を入力し **ログイン** を選びます。ペアリング済みの接続は[再ペアリング](remote-control.md#re-pair)します。下書きを保つためページは開いたままにします。 |
 | サーバーに到達できない | バックエンドの稼働を確認し、表示されたアドレス／実際のポートを使用します。 |
-| 証明書の名前／信頼エラー | ブラウザーでは IP アドレスまたはホスト名が証明書の SAN と一致することを確認し、発行元の CA を信頼するよう設定します。Rune でピン留めした生成証明書が変わったら、新しいリンクで再ペアリングします。[生成されたローカル CA](remote-access.md#generated-certificates)を参照してください。 |
+| 証明書の名前／信頼エラー | ブラウザーでは IP アドレスまたはホスト名が証明書の SAN と一致することを確認し、発行元の CA を信頼するよう設定します。CodeNomad でピン留めした生成証明書が変わったら、新しいリンクで再ペアリングします。[生成されたローカル CA](remote-access.md#generated-certificates)を参照してください。 |
 | 直接接続が拒否される | 実効の HTTP/HTTPS バインド、ファイアウォール、経路を確認します。 |
 
 実行時パスワードは毎回のバックエンド起動で指定が必要ですが、設定画面で保存したパスワードは永続化されます。[セキュリティ](security.md)、[TLS／バインド規則](remote-access.md)、[サーバーリファレンス](server.md)を参照してください。

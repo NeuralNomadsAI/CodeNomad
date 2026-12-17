@@ -149,16 +149,16 @@ rustup run 1.99.1 bun scripts/rune/package-windows-installer.mjs `
   --build-setup `
   --profile dist `
   --version $version `
-  --setup-out "target/rune-release/CodeNomad-Rune-windows-x64-$version-setup.exe"
+  --setup-out "target/rune-release/CodeNomad-windows-x64-$version-setup.exe"
 ```
 
 Release builds sign the installer through SignPath when signing is enabled (see [CODE_SIGNING.md](CODE_SIGNING.md)).
 
 ### macOS app bundle (`arm64` and `x64`)
 
-[The release workflow](.github/workflows/reusable-rune-release.yml) builds on `macos-15` for Apple Silicon and `macos-15-intel` for Intel. Both signing jobs run on `macos-15-intel`. The pipeline assembles `CodeNomad Rune.app`, signs it with Developer ID when configured (ad hoc otherwise), optionally notarizes it, and packages `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` with:
+[The release workflow](.github/workflows/reusable-rune-release.yml) builds on `macos-15` for Apple Silicon and `macos-15-intel` for Intel. Both signing jobs run on `macos-15-intel`. The pipeline assembles `CodeNomad.app`, signs it with Developer ID when configured (ad hoc otherwise), optionally notarizes it, and packages `CodeNomad-macos-<arch>-<version>.app.tar.gz` with:
 
-- `Contents/MacOS/codenomad-rune` and `Contents/MacOS/codenomad-rs`
+- `Contents/MacOS/codenomad` and `Contents/MacOS/codenomad-rs`
 - `Contents/Resources/plugins/` (bundled OpenCode plugins)
 - `Contents/Resources/public/` (WebAssembly UI bundle)
 
@@ -171,7 +171,7 @@ Verify glibc symbol bounds before packaging with `appimagetool` (implemented in 
 bash scripts/rune/check-glibc.sh 2.35 target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
 ```
 
-The AppDir places `codenomad-rune.desktop`, `codenomad-rune.png`, and `AppRun` at its root, with `codenomad-rune`, `codenomad-rs`, `plugins/`, and `public/` under `usr/bin/`. The package is `CodeNomad-Rune-linux-<arch>-<version>.AppImage`.
+The AppDir places `codenomad.desktop`, `codenomad.png`, and `AppRun` at its root, with `codenomad`, `codenomad-rs`, `plugins/`, and `public/` under `usr/bin/`. The package is `CodeNomad-linux-<arch>-<version>.AppImage`.
 
 ### Android APK (`arm64`)
 
@@ -189,7 +189,7 @@ rustup run 1.99.1 bun scripts/rune/bundle-android.mjs \
   --release
 ```
 
-`scripts/rune/bundle-android.mjs` stages `libmain.so` (and `libc++_shared.so` from the NDK when linked by `codenomad-panel-script`), resolves Rune's Kotlin host from the locked Cargo checkout, and invokes Gradle on `packages/rune-app/android` (`applicationId = "ai.neuralnomads.codenomad.rune"`, `minSdk = 26`, `targetSdk = 36`). Passing `--release` outputs an unsigned APK at `target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk` (omitting `--release` builds a debug-signed APK); the release workflow aligns and signs release APKs separately in `reusable-rune-release.yml`.
+`scripts/rune/bundle-android.mjs` stages `libmain.so` (and `libc++_shared.so` from the NDK when linked by `codenomad-panel-script`), resolves Rune's Kotlin host from the locked Cargo checkout, and invokes Gradle on `packages/rune-app/android` (`applicationId = "ai.neuralnomads.codenomad"`, `minSdk = 26`, `targetSdk = 36`). Passing `--release` outputs an unsigned APK at `target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk` (omitting `--release` builds a debug-signed APK); the release workflow aligns and signs release APKs separately in `reusable-rune-release.yml`.
 
 ### iOS app (`arm64`)
 
@@ -202,7 +202,7 @@ On macOS, build the executable and package it from a fresh staging directory:
   CODENOMAD_RUNE_VERSION="$version" cargo +1.99.1 build --locked --profile dist --target aarch64-apple-ios --target-dir target -p codenomad-rune-app --bin codenomad-rune
   staging=$(mktemp -d "${TMPDIR:-/tmp}/codenomad-ios.XXXXXXXX")
   trap 'rm -rf -- "$staging"' EXIT
-  archive="CodeNomad-Rune-ios-$version-unsigned.ipa"
+  archive="CodeNomad-ios-$version-unsigned.ipa"
   bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/dist/codenomad-rune iPhoneOS "$staging/Payload/CodeNomad.app" "$version" 1
   (cd "$staging" && zip -qry "$archive" Payload)
   mv -f "$staging/$archive" "$PWD/$archive"
@@ -227,13 +227,13 @@ For signed unattended `codenomad-rs` deployments on Ubuntu (`systemd --user`) an
 
 Release asset naming convention and signing conditions:
 
-- `CodeNomad-Rune-windows-x64-<version>-setup.exe`
-- `CodeNomad-Rune-macos-arm64-<version>.app.tar.gz`
-- `CodeNomad-Rune-macos-x64-<version>.app.tar.gz`
-- `CodeNomad-Rune-linux-x64-<version>.AppImage`
-- `CodeNomad-Rune-linux-arm64-<version>.AppImage`
-- `CodeNomad-Rune-android-arm64-<version>.apk` (release-signed; required when `include_android` is enabled on stable) or `CodeNomad-Rune-android-arm64-<version>-debug.apk` (debug-signed when all Android signing secrets are unset on Alpha or `vX.Y.Z-dev-*` Preview builds; both use the alpha packaging channel).
-- `CodeNomad-Rune-ios-<version>-unsigned.ipa` (unsigned iPhone build for sideloading)
+- `CodeNomad-windows-x64-<version>-setup.exe`
+- `CodeNomad-macos-arm64-<version>.app.tar.gz`
+- `CodeNomad-macos-x64-<version>.app.tar.gz`
+- `CodeNomad-linux-x64-<version>.AppImage`
+- `CodeNomad-linux-arm64-<version>.AppImage`
+- `CodeNomad-android-arm64-<version>.apk` (release-signed; required when `include_android` is enabled on stable) or `CodeNomad-android-arm64-<version>-debug.apk` (debug-signed when all Android signing secrets are unset on Alpha or `vX.Y.Z-dev-*` Preview builds; both use the alpha packaging channel).
+- `CodeNomad-ios-<version>-unsigned.ipa` (unsigned iPhone build for sideloading)
 - `CodeNomad-Server-windows-x64-<version>.zip` and `CodeNomad-Server-{macos,linux}-{arm64,x64}-<version>.tar.gz` (standalone `codenomad-rs` server archives with bundled plugins and WebAssembly UI)
 - `latest-rune.json` and `latest-rune.json.sig` (published when updater signing keys are configured — mandatory for stable, optional for alpha — listing desktop keys `windows-x86_64-rune`, `darwin-aarch64-rune`, `darwin-x86_64-rune`, `linux-x86_64-rune`, `linux-aarch64-rune`, standalone server keys `*-server`, and `android-arm64` only for release-signed APKs; see [Desktop updates](dev-docs/TAURI_UPDATER.md#rune))
 

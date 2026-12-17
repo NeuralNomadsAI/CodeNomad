@@ -18,7 +18,7 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
 2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
-3. Usa una dirección LAN o Tailscale de **Direcciones accesibles**, o [configura un alias DNS](#upgrading). Para una dirección directa con un certificado generado, Rune lo verifica mediante el enlace o el código QR de emparejamiento. Los navegadores y los alias configurados usan [TLS de confianza](#tls).
+3. Usa una dirección LAN o Tailscale de **Direcciones accesibles**, o [configura un alias DNS](#upgrading). Para una dirección directa con un certificado generado, CodeNomad lo verifica mediante el enlace o el código QR de emparejamiento. Los navegadores y los alias configurados usan [TLS de confianza](#tls).
 4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
 5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
@@ -98,7 +98,7 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 2. Reinicia el backend para generar/volver a comprobar el certificado.
 3. Verifica el anfitrión/la CA por un canal de confianza y luego importa **solo el certificado de la CA** al almacén de confianza de cada cliente/navegador previsto. También puedes usar un certificado de confianza pública.
 
-Para emparejar un navegador, usa la IP anunciada o el alias HTTPS configurado y asegúrate de que confíe en el certificado que recibe. Para un certificado generado en una dirección directa de LAN o Tailscale, [empareja Rune con el enlace o el código QR](remote-control.md#direct-https); Rune verifica el certificado con la huella incluida en el enlace. Los alias configurados y los certificados proporcionados usan la verificación TLS estándar.
+Para emparejar un navegador, usa la IP anunciada o el alias HTTPS configurado y asegúrate de que confíe en el certificado que recibe. Para un certificado generado en una dirección directa de LAN o Tailscale, [empareja CodeNomad con el enlace o el código QR](remote-control.md#direct-https); CodeNomad verifica el certificado con la huella incluida en el enlace. Los alias configurados y los certificados proporcionados usan la verificación TLS estándar.
 
 El certificado generado dura 30 días. Se renueva al arrancar en los tres días anteriores al vencimiento, si faltan SAN, si falla la comprobación o si no está la clave. La CA dura 365 días. Se sustituye al arrancar si caduca, no pasa las comprobaciones o falta su clave; se emite otro certificado de servidor. Los navegadores deben confiar en la nueva CA. Programa un reinicio antes de que caduque.
 
@@ -108,7 +108,7 @@ Si hay una advertencia de certificado, comprueba el nombre del host, los SAN, el
 
 Los clientes vinculados pueden usar y gestionar los mismos servidores guardados que los locales. Para una conexión directa por red, usa el enlace de vinculación HTTPS del servidor de destino. Para acceder a su escucha HTTP en bucle local, usa un servidor SSH guardado.
 
-Si Rune muestra **No es un enlace de emparejamiento para este servidor.**, copia el enlace completo del servidor que seleccionaste.
+Si CodeNomad muestra **No es un enlace de emparejamiento para este servidor.**, copia el enlace completo del servidor que seleccionaste.
 
 En **Configuración → Servidores**, pega una dirección o enlace de emparejamiento en **Dirección o enlace del servidor**, o escríbelo y pulsa Intro. Esto guarda el servidor sin abrir un proyecto. **Editar servidor** cambia la **URL** o el **Nombre** opcional; renombrar con la misma URL y política TLS funciona sin conexión. Tras confirmar, **Eliminar** cierra las pestañas de ese servidor en esta ventana y quita sus accesos recientes. Para los proyectos temporales, elige **Conservar** o **Descartar**; **Descartar** borra sus archivos y conversaciones. Los demás proyectos y conversaciones siguen en el servidor.
 

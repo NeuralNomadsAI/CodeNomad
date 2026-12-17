@@ -3,7 +3,7 @@
 use crate::{Shared, auth::tls, shared::panic_guard::Lock};
 use axum::http::StatusCode as Status;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -85,11 +85,11 @@ impl Device {
         r
     }
     fn live(&self) -> bool {
-        self.last_seen().is_some_and(|t| t.timestamp_millis() + 30 * 86400000 > Utc::now().timestamp_millis())
+        self.last_seen().is_some_and(|t| t.as_millisecond() + 30 * 86400000 > Timestamp::now().as_millisecond())
     }
 
-    fn last_seen(&self) -> Option<DateTime<chrono::FixedOffset>> {
-        DateTime::parse_from_rfc3339(&self.last_seen_at).ok()
+    fn last_seen(&self) -> Option<Timestamp> {
+        self.last_seen_at.parse().ok()
     }
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -418,8 +418,8 @@ impl Devices {
             && doc.devices.iter().all(|d| {
                 d.token_hash.len() == 64
                     && d.token_hash.bytes().all(|b| b.is_ascii_hexdigit())
-                    && DateTime::parse_from_rfc3339(&d.last_seen_at).is_ok()
-                    && DateTime::parse_from_rfc3339(&d.created_at).is_ok()
+                    && d.last_seen_at.parse::<Timestamp>().is_ok()
+                    && d.created_at.parse::<Timestamp>().is_ok()
                     && !d.name.is_empty()
                     && d.name.encode_utf16().count() <= 80
                     && d.invitation.as_ref().is_none_or(|i| invitations::valid_name(&i.name))
@@ -635,8 +635,7 @@ impl Devices {
             }
             _ => code.clone(),
         };
-        let expires_at =
-            (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let expires_at = crate::shared::time::rfc3339_millis(Timestamp::now() + SignedDuration::from_mins(5));
         let id = Uuid::new_v4();
         self.pairing =
             Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id: Some(id) });

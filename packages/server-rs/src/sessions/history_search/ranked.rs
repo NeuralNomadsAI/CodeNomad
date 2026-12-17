@@ -39,10 +39,10 @@ struct Page {
 }
 
 pub(super) fn valid_dates(since: Option<&Value>, until: Option<&Value>) -> bool {
-    fn date(input: &Value) -> Option<chrono::NaiveDate> {
+    fn date(input: &Value) -> Option<jiff::civil::Date> {
         let input = input.as_str()?;
-        let date = chrono::NaiveDate::parse_from_str(input, "%Y-%m-%d").ok()?;
-        (input.len() == 10 && date.format("%Y-%m-%d").to_string() == input).then_some(date)
+        let date = jiff::civil::Date::strptime("%Y-%m-%d", input).ok()?;
+        (input.len() == 10 && date.strftime("%Y-%m-%d").to_string() == input).then_some(date)
     }
     match (since.map(date), until.map(date)) {
         (Some(None), _) | (_, Some(None)) => false,

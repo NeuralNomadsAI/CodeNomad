@@ -59,8 +59,8 @@ fn epoch_millis(value: Option<&Value>) -> Option<f64> {
         return n.is_finite().then_some(n);
     }
     let s = value.as_str().filter(|s| !s.is_empty())?;
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
-        return Some(dt.timestamp_millis() as f64);
+    if let Ok(dt) = s.parse::<jiff::Timestamp>() {
+        return Some(dt.as_millisecond() as f64);
     }
     None
 }

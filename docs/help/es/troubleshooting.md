@@ -25,7 +25,7 @@ Si la AppImage no puede montarse porque FUSE no está disponible, usa el modo de
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Si la ventana de Linux no se abre o queda en blanco, comprueba los controladores gráficos. En Debian o Ubuntu, instala el cargador Vulkan y los controladores Mesa adecuados (`libvulkan1`, `mesa-vulkan-drivers`). Para diagnosticar el arranque de la GPU, inicia Rune con prioridad a la CPU:
+Si la ventana de Linux no se abre o queda en blanco, comprueba los controladores gráficos. En Debian o Ubuntu, instala el cargador Vulkan y los controladores Mesa adecuados (`libvulkan1`, `mesa-vulkan-drivers`). Para diagnosticar el arranque de la GPU, inicia CodeNomad con prioridad a la CPU:
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
@@ -61,7 +61,7 @@ Para un ejecutable WSL, confirma la distribución prevista y el reenvío de loca
 | --- | --- |
 | **Volver a iniciar sesión en CodeNomad** | En HTTP de bucle local, introduce tus credenciales y elige **Iniciar sesión**. En una conexión emparejada, [empareja de nuevo](remote-control.md#re-pair). Deja abierta la página para conservar borradores. |
 | Servidor inaccesible | Verifica que el backend esté en ejecución y usa su dirección indicada/puerto real. |
-| Error de nombre/confianza del certificado | En un navegador, comprueba la IP o el nombre del host contra los SAN del certificado y confía en la CA emisora. En Rune, si cambia el certificado generado fijado, empareja de nuevo con un enlace nuevo. Consulta [CA local generada](remote-access.md#generated-certificates). |
+| Error de nombre/confianza del certificado | En un navegador, comprueba la IP o el nombre del host contra los SAN del certificado y confía en la CA emisora. En CodeNomad, si cambia el certificado generado fijado, empareja de nuevo con un enlace nuevo. Consulta [CA local generada](remote-access.md#generated-certificates). |
 | Conexión directa rechazada | Comprueba las direcciones efectivas de escucha HTTP/HTTPS, el cortafuegos y el enrutamiento. |
 
 Las contraseñas de ejecución deben proporcionarse en cada inicio del backend; una contraseña guardada en configuración persiste. Consulta [seguridad](security.md), [reglas TLS/de escucha](remote-access.md) y [referencia del servidor](server.md).

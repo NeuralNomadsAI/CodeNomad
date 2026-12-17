@@ -15,13 +15,13 @@ Explorar metadatos del catálogo no descarga ni ejecuta el código del panel del
 3. Verifica al editor y, cuando sea posible, compara el resumen por un canal de confianza.
 4. Solo si confías en el código, selecciona **Confío en este paquete y en su autor** y después **Instalar**.
 
-La inspección descarga/revalida el paquete seleccionado; no ejecuta el código del autor. Un resumen identifica bytes exactos, no la identidad del autor. Los paquetes del catálogo proceden del recurso exacto declarado de una versión de GitHub, no de una URL arbitraria. Los paquetes manuales son ZIP de Rune con `manifest.json`, un módulo de entrada (`init.js`, `init.ts`, `init.jsx` o `init.tsx`) y los módulos `.js`/`.ts`/`.jsx`/`.tsx`/`.json` complementarios; los paquetes inválidos o no compatibles se rechazan.
+La inspección descarga/revalida el paquete seleccionado; no ejecuta el código del autor. Un resumen identifica bytes exactos, no la identidad del autor. Los paquetes del catálogo proceden del recurso exacto declarado de una versión de GitHub, no de una URL arbitraria. Los paquetes manuales son archivos ZIP con `manifest.json`, un módulo de entrada (`init.js`, `init.ts`, `init.jsx` o `init.tsx`) y los módulos `.js`/`.ts`/`.jsx`/`.tsx`/`.json` complementarios; los paquetes inválidos o no compatibles se rechazan.
 
 La instalación activa la pestaña sin reiniciar OpenCode.
 
-## Paquetes Rune {#rune}
+## Paquetes de extensiones {#rune}
 
-Instala y ejecuta paquetes Rune, incluida **Design**, desde el catálogo en línea o un ZIP de confianza en **Personalizar panel derecho**, tanto en el navegador como en una aplicación nativa.
+Instala y ejecuta paquetes de extensiones, incluida **Design**, desde el catálogo en línea o un ZIP de confianza en **Personalizar panel derecho**, tanto en el navegador como en una aplicación nativa.
 
 ## Activar y comprender el ámbito {#activate-scope}
 
@@ -45,7 +45,7 @@ Reinstalar bytes idénticos deja intacto el registro, incluida la activación. U
 
 ## Contexto, consentimiento de recursos y límites del aislamiento {#permissions-sandbox}
 
-Los paquetes Rune usan `apiVersion: 1` y declaran `session.context`. La revisión enumera cada permiso adicional solicitado. Al activar se conceden juntos los permisos declarados; un reemplazo manual exige otra revisión. **Design** usa la API 1 con permisos adicionales de imágenes, editor, agente y ajustes del panel.
+Los paquetes de extensiones usan `apiVersion: 1` y declaran `session.context`. La revisión enumera cada permiso adicional solicitado. Al activar se conceden juntos los permisos declarados; un reemplazo manual exige otra revisión. **Design** usa la API 1 con permisos adicionales de imágenes, editor, agente y ajustes del panel.
 
 | Contrato | Qué permite la activación |
 | --- | --- |

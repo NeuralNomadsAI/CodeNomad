@@ -25,7 +25,7 @@ xattr -dr com.apple.quarantine "/Applications/CodeNomad.app"
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-אם חלון Linux לא נפתח או נשאר ריק, בדקו את מנהלי ההתקן הגרפיים. ב־Debian או Ubuntu התקינו את טוען Vulkan ואת מנהלי Mesa המתאימים (`libvulkan1`, ‏`mesa-vulkan-drivers`). לאבחון הפעלת ה־GPU, הפעילו את Rune במצב שמעדיף להתחיל ב־CPU:
+אם חלון Linux לא נפתח או נשאר ריק, בדקו את מנהלי ההתקן הגרפיים. ב־Debian או Ubuntu התקינו את טוען Vulkan ואת מנהלי Mesa המתאימים (`libvulkan1`, ‏`mesa-vulkan-drivers`). לאבחון הפעלת ה־GPU, הפעילו את CodeNomad במצב שמעדיף להתחיל ב־CPU:
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
@@ -61,7 +61,7 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 | --- | --- |
 | **התחברות מחדש ל-CodeNomad** | דרך HTTP מקומי הזינו פרטי כניסה ובחרו **התחברות**. בחיבור מצומד [צמדו מחדש](remote-control.md#re-pair). השאירו את הדף פתוח כדי לשמור טיוטות. |
 | השרת אינו נגיש | ודאו ששרת הקצה פועל והשתמשו בכתובת המודפסת/ביציאה בפועל. |
-| שגיאת שם/אמון בתעודה | בדפדפן, בדקו שכתובת ה־IP או שם המארח תואמים לשמות ה־SAN בתעודה, ותנו אמון ברשות שהנפיקה אותה. ב־Rune, אם תעודה שנוצרה והוצמדה השתנתה, צמדו מחדש עם קישור חדש. ראו [רשות אישורים מקומית שנוצרה](remote-access.md#generated-certificates). |
+| שגיאת שם/אמון בתעודה | בדפדפן, בדקו שכתובת ה־IP או שם המארח תואמים לשמות ה־SAN בתעודה, ותנו אמון ברשות שהנפיקה אותה. ב־CodeNomad, אם תעודה שנוצרה והוצמדה השתנתה, צמדו מחדש עם קישור חדש. ראו [רשות אישורים מקומית שנוצרה](remote-access.md#generated-certificates). |
 | חיבור ישיר נדחה | בדקו האזנת HTTP/HTTPS בפועל, חומת אש וניתוב. |
 
 יש לספק סיסמאות זמן ריצה בכל הפעלת שרת קצה; סיסמה שנשמרה בהגדרות נשארת קבועה. ראו [אבטחה](security.md), [כללי TLS/האזנה](remote-access.md) ו־[מדריך השרת](server.md).

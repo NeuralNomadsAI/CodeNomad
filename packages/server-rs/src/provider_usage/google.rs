@@ -239,8 +239,8 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
                 let reset = field("resetTime")
                     .map(|v| {
                         v.as_str()
-                            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                            .map(|t| t.timestamp_millis() as f64)
+                            .and_then(|s| s.parse::<jiff::Timestamp>().ok())
+                            .map(|t| t.as_millisecond() as f64)
                             .ok_or(INVALID)
                     })
                     .transpose()?;

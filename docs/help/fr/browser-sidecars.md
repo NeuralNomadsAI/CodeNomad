@@ -42,7 +42,7 @@ Tant que le projet est connecté dans l’application de bureau, ses agents peuv
 
 L’agent prend un instantané avant d’agir sur l’aperçu ou de le capturer. Si l’aperçu change, la commande s’arrête au lieu de viser un autre aperçu.
 
-Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aperçu Rune avec `browser.files.upload`, sans ouvrir le sélecteur de fichiers. L’outil accepte jusqu’à huit fichiers de la machine où tourne OpenCode (5 Mio au total) et nécessite l’autorisation de les lire.
+Sous Windows, un agent peut joindre des fichiers à un formulaire dans l’aperçu intégré avec `browser.files.upload`, sans ouvrir le sélecteur de fichiers. L’outil accepte jusqu’à huit fichiers de la machine où tourne OpenCode (5 Mio au total) et nécessite l’autorisation de les lire.
 
 | Client | Implémentation de l’aperçu | Automatisation navigateur par agent | Préréglages mobiles |
 | --- | --- | --- | --- |

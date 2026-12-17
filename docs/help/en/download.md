@@ -4,40 +4,40 @@ Free and open-source (MIT). Desktop builds bundle the `codenomad-rs` backend and
 
 ## Desktop and mobile apps {#desktop}
 
-This guide covers CodeNomad 2.0. Find the newest 2.0 preview on the [releases page](https://github.com/NeuralNomadsAI/CodeNomad/releases) and choose the asset shown in the preview column. In the filenames below, `<version>` is the selected release tag without its leading `v`. On desktop, the automatic button and the stable column point to the latest stable release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md).
+On desktop, the automatic button and the table below download the latest stable CodeNomad release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md). Preview and alpha builds are published on the [releases page](https://github.com/NeuralNomadsAI/CodeNomad/releases).
 
 {{release}}
 
 {{download-button}}
 
-| Platform | 2.0 preview asset | Stable | Notes |
-| --- | --- | --- | --- |
-| Windows 10 or later | `CodeNomad-windows-x64-<version>-setup.exe` | [Installer, x64](release:rune-windows-x64) | Per-user installer (`setup.exe`); embedded previews use WebView2. |
-| macOS 14 or later (per-profile previews) | `CodeNomad-macos-<arch>-<version>.app.tar.gz` (`arm64` or `x64`) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extracts `CodeNomad.app`; embedded previews use WKWebView. |
-| Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-linux-<arch>-<version>.AppImage` (`x64` or `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requires Vulkan/OpenGL drivers and WebKitGTK 4.1 for embedded previews. |
-| Android 8.0 (API 26) or later | `CodeNomad-android-arm64-<version>.apk` or `CodeNomad-android-arm64-<version>-debug.apk` | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Android app](mobile.md#android-app). |
-| iPhone and iPad | `CodeNomad-ios-<version>-unsigned.ipa` | [Stable release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | See [iPhone and iPad installation](mobile.md#ios-app). |
+| Platform | Download | Notes |
+| --- | --- | --- |
+| Windows 10 or later | [Installer, x64](release:rune-windows-x64) | Per-user installer (`setup.exe`); embedded previews use WebView2. |
+| macOS 14 or later (per-profile previews) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extracts `CodeNomad.app`; embedded previews use WKWebView. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requires Vulkan/OpenGL drivers and WebKitGTK 4.1 for embedded previews. |
+| Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Android app](mobile.md#android-app). |
+| iPhone and iPad | [Latest release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Unsigned `CodeNomad-ios-<version>-unsigned.ipa`; see [iPhone and iPad installation](mobile.md#ios-app). |
 
 Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAssembly browser bundle, with in-app updates and no Node.js or npm requirement. Native agent browser automation is supported on Windows, macOS and Linux; macOS and Linux use WebKit previews with engine-specific density and input limits. On Linux, embedded previews require an X11 window; native Wayland windows are unsupported. [Platform details](install.md#desktop-downloads).
 
 ## Standalone Rust server {#standalone-server}
 
-For a headless CodeNomad 2.0 installation, find the newest 2.0 preview on the [releases page](https://github.com/NeuralNomadsAI/CodeNomad/releases) and select the matching archive. Each archive contains `codenomad-rs`, its web interface and plugins.
+For a headless CodeNomad installation, download the archive for your platform. Each archive contains `codenomad-rs`, its web interface and plugins.
 
-| Platform | 2.0 preview asset | Stable |
-| --- | --- | --- |
-| Windows 10 or later | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
-| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` or `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
-| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` or `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
+| Platform | Download |
+| --- | --- |
+| Windows 10 or later | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
+| Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-For a one-command install, select the preview channel explicitly. It tracks the newest eligible release; for a specific version, use its release archive instead. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
+For a one-command install of the latest stable server (for previews, set `CODENOMAD_UPDATE_FEED=preview`, or pipe to `sh -s -- --channel preview` on macOS and Linux), use the script below. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
 
 # Windows (PowerShell)
-& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
+irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
 ```
 
 ## Package managers and standalone server {#package-managers}

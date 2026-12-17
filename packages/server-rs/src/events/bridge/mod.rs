@@ -298,7 +298,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                 };
                 let mut raw = (!was_integration).then_some(raw);
                 let Some(kind) = event["type"].as_str().map(str::to_owned) else { break };
-                let received = (Instant::now(), chrono::Utc::now().timestamp_millis());
+                let received = (Instant::now(), jiff::Timestamp::now().as_millisecond());
                 if !connected {
                     if kind != "server.connected" {
                         keep_connection = true;

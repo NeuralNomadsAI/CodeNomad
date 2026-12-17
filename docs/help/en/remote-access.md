@@ -18,7 +18,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-3. Use a LAN or Tailscale address from **Reachable addresses**, or [configure a DNS alias](#upgrading). For a generated certificate on a direct address, Rune verifies it using the pairing link or QR code. Browsers and configured aliases use [trusted TLS](#tls).
+3. Use a LAN or Tailscale address from **Reachable addresses**, or [configure a DNS alias](#upgrading). For a generated certificate on a direct address, CodeNomad verifies it using the pairing link or QR code. Browsers and configured aliases use [trusted TLS](#tls).
 4. In **Remote Control → Direct HTTPS pairing**, select that address in **HTTPS address**, then choose **Create HTTPS pairing link**. Under **Connect another device**, scan the pairing QR or open the one-use link on the other device. The tunnel can stay stopped.
 5. To reconnect from the same paired browser, open its HTTPS address. Under **Reachable addresses**, **Show QR** displays the address for scanning; it carries no pairing code.
 
@@ -98,7 +98,7 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 2. Restart the backend to generate/recheck the certificate.
 3. Verify the host/CA through a trusted channel, then import **only the CA certificate** into each intended client/browser trust store. Alternatively, supply a publicly trusted certificate.
 
-For browser pairing, use the advertised IP or configured HTTPS alias and make sure the browser trusts the certificate it receives. For a generated certificate on a direct LAN or Tailscale address, [pair Rune using the link or QR code](remote-control.md#direct-https); Rune verifies the certificate using the fingerprint in the link. Configured aliases and supplied certificates use standard TLS trust.
+For browser pairing, use the advertised IP or configured HTTPS alias and make sure the browser trusts the certificate it receives. For a generated certificate on a direct LAN or Tailscale address, [pair CodeNomad using the link or QR code](remote-control.md#direct-https); CodeNomad verifies the certificate using the fingerprint in the link. Configured aliases and supplied certificates use standard TLS trust.
 
 The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Browsers must trust the replacement CA. Schedule a restart before expiry on long-running deployments.
 
@@ -108,7 +108,7 @@ If a client reports a certificate warning, check the hostname, SANs, trust store
 
 Paired clients can use and manage the same saved servers as local clients. Use the destination server's HTTPS pairing link for a direct network connection, or forward to its loopback HTTP listener with a saved SSH server.
 
-If Rune says **Not a pairing link for this server.**, copy the complete pairing link for the server you selected.
+If CodeNomad says **Not a pairing link for this server.**, copy the complete pairing link for the server you selected.
 
 In **Settings → Servers**, paste an address or pairing link into **Server address or link**, or type it and press Enter. This saves the server without opening a project. **Edit server** changes its **URL** or optional **Name**; renaming with the same URL and TLS policy works offline. After confirmation, **Remove** closes that server's tabs in this window and removes its recent shortcuts. For temporary projects, choose **Keep** or **Discard**; discarding deletes their files and conversations. Other projects and conversations remain on the server.
 

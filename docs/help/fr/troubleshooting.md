@@ -25,7 +25,7 @@ Si l’AppImage ne peut pas être montée faute de FUSE, utilisez le mode extrac
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Si la fenêtre Linux ne s’ouvre pas ou reste vide, vérifiez les pilotes graphiques. Sous Debian ou Ubuntu, installez le chargeur Vulkan et les pilotes Mesa adaptés (`libvulkan1`, `mesa-vulkan-drivers`). Pour diagnostiquer le démarrage du GPU, lancez Rune en mode CPU prioritaire :
+Si la fenêtre Linux ne s’ouvre pas ou reste vide, vérifiez les pilotes graphiques. Sous Debian ou Ubuntu, installez le chargeur Vulkan et les pilotes Mesa adaptés (`libvulkan1`, `mesa-vulkan-drivers`). Pour diagnostiquer le démarrage du GPU, lancez CodeNomad en mode CPU prioritaire :
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
@@ -61,7 +61,7 @@ Pour un exécutable WSL, confirmez la distribution voulue et le transfert localh
 | --- | --- |
 | **Se reconnecter à CodeNomad** | Sur HTTP de bouclage, entrez vos identifiants et choisissez **Se connecter**. Sur une connexion appairée, [appairez de nouveau](remote-control.md#re-pair). Gardez la page ouverte pour conserver les brouillons. |
 | Serveur inaccessible | Vérifiez que le backend tourne et utilisez l’adresse affichée/le port réel. |
-| Erreur de nom/confiance du certificat | Dans un navigateur, vérifiez que les SAN du certificat correspondent à l’IP ou au nom d’hôte, et faites confiance à l’autorité émettrice. Dans Rune, si un certificat généré épinglé change, appairez de nouveau avec un lien neuf. Voir [Autorité locale générée](remote-access.md#generated-certificates). |
+| Erreur de nom/confiance du certificat | Dans un navigateur, vérifiez que les SAN du certificat correspondent à l’IP ou au nom d’hôte, et faites confiance à l’autorité émettrice. Dans CodeNomad, si un certificat généré épinglé change, appairez de nouveau avec un lien neuf. Voir [Autorité locale générée](remote-access.md#generated-certificates). |
 | Connexion directe refusée | Vérifiez les écoutes HTTP/HTTPS effectives, le pare-feu et le routage. |
 
 Les mots de passe d’exécution doivent être fournis à chaque démarrage backend ; un mot de passe enregistré par les paramètres persiste. Voir [Sécurité](security.md), [Règles TLS/d’écoute](remote-access.md) et [Référence serveur](server.md).

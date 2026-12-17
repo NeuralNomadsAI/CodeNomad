@@ -29,8 +29,7 @@ The attribution for releases signed through the program will be:
 
 ## What is signed
 
-Only files built from this repository are signed; bundled third-party files
-keep their own signatures (the OpenJS Foundation's `node.exe`).
+Only files built from this repository are signed.
 
 | Release asset | Signed files |
 | --- | --- |

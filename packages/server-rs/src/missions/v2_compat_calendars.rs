@@ -55,8 +55,8 @@ fn epoch_ms_u64(value: Option<&Value>) -> Option<u64> {
         return (f.is_finite() && f >= 0.0).then(|| (f as u64).min(JS_MAX));
     }
     let text = value.as_str().filter(|s| !s.is_empty())?;
-    let dt = chrono::DateTime::parse_from_rfc3339(text).ok()?;
-    let ms = dt.timestamp_millis();
+    let dt: jiff::Timestamp = text.parse().ok()?;
+    let ms = dt.as_millisecond();
     (ms >= 0).then(|| (ms as u64).min(JS_MAX))
 }
 
@@ -551,44 +551,39 @@ fn spent_one_shot(schedule: &Value, now: i64) -> bool {
     }
     // Relative deadlines belong to the plugin's private registration record.
     let Some(at) = trigger["at"].as_str() else { return false };
-    if let Ok(instant) =
-        chrono::DateTime::parse_from_rfc3339(at).or_else(|_| chrono::DateTime::parse_from_str(at, "%Y-%m-%dT%H:%M%#z"))
-    {
-        return instant.timestamp_millis() <= now;
+    if let Ok(instant) = at.parse::<jiff::Timestamp>() {
+        return instant.as_millisecond() <= now;
     }
-    let Ok(local) = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f"))
+    let Ok(local) = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", at)
+        .or_else(|_| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", at))
     else {
         return false;
     };
     let zone = trigger["tz"].as_str().unwrap_or("UTC");
     if zone.starts_with(['+', '-']) && super::time_zone::valid(zone) {
-        return chrono::DateTime::parse_from_str(&format!("{local}{zone}"), "%Y-%m-%d %H:%M:%S%.f%#z")
-            .is_ok_and(|instant| instant.timestamp_millis() <= now);
+        return format!("{local}{zone}")
+            .parse::<jiff::Timestamp>()
+            .is_ok_and(|instant| instant.as_millisecond() <= now);
     }
     super::time_zone::parse(zone)
         .and_then(|tz| {
-            local.and_local_timezone(tz).latest().or_else(|| {
-                // Match the engine's forward shift, preserving the minute within the skipped interval.
-                let gap = chrono_tz::GapInfo::new(&local, &tz)?;
-                let (begin, _) = gap.begin?;
-                gap.end?.checked_add_signed(local - begin)
-            })
+            // Match the engine's forward shift across DST gaps and later occurrence across folds.
+            tz.to_ambiguous_timestamp(local).later().ok()
         })
-        .is_some_and(|instant| instant.timestamp_millis() <= now)
+        .is_some_and(|instant| instant.as_millisecond() <= now)
 }
 
 #[test]
 fn one_shot_in_the_spring_gap_expires_at_the_shifted_local_minute() {
     let schedule = json!({"trigger":{"type":"at","at":"2026-03-29T02:30","tz":"Europe/Paris"}});
-    let due = chrono::DateTime::parse_from_rfc3339("2026-03-29T01:30:00Z").unwrap().timestamp_millis();
+    let due = "2026-03-29T01:30:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
     assert!(!spent_one_shot(&schedule, due - 1));
     assert!(spent_one_shot(&schedule, due));
 }
 
 #[test]
 fn one_shot_expiration_respects_the_calendar_time_zone() {
-    let now = chrono::DateTime::parse_from_rfc3339("2026-12-24T09:00:00Z").unwrap().timestamp_millis();
+    let now = "2026-12-24T09:00:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
     for (tz, spent) in [("Asia/Tokyo", true), ("America/New_York", false), ("+01:00", true), ("-01:00", false)] {
         let schedule = json!({"trigger":{"type":"at","at":"2026-12-24T09:30","tz":tz}});
         assert_eq!(spent_one_shot(&schedule, now), spent, "{tz}");
@@ -636,7 +631,7 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
     let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let launch_when = project_launch_when(schedules, default_dir);
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let partial = partial_calendar(doc, now);
     // launch.when can stand in for failed triggers only if the client still receives a nonempty rule list.
     let omit_failed = partial && launch_when.is_some() && schedules.iter().any(|s| !failed_registration(s, now));

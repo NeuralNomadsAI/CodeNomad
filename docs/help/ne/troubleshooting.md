@@ -25,7 +25,7 @@ FUSE उपलब्ध नभएकाले AppImage mount हुन नसक
 ./CodeNomad-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Linux विन्डो नखुले वा खाली देखिए ग्राफिक्स ड्राइभर जाँच्नुहोस्। Debian वा Ubuntu मा उपयुक्त Vulkan लोडर र Mesa ड्राइभर (`libvulkan1`, `mesa-vulkan-drivers`) राख्नुहोस्। GPU सुरुवात जाँच्न Rune को CPU-प्राथमिक सेटिङबाट चलाउनुहोस्:
+Linux विन्डो नखुले वा खाली देखिए ग्राफिक्स ड्राइभर जाँच्नुहोस्। Debian वा Ubuntu मा उपयुक्त Vulkan लोडर र Mesa ड्राइभर (`libvulkan1`, `mesa-vulkan-drivers`) राख्नुहोस्। GPU सुरुवात जाँच्न CPU-प्राथमिक सेटिङबाट चलाउनुहोस्:
 
 ```sh
 RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
@@ -61,7 +61,7 @@ WSL executable मा अभिप्रेत वितरण र Windows local
 | --- | --- |
 | **CodeNomad मा फेरि साइन इन गर्नुहोस्** | लुपब्याक HTTP मा प्रमाण राख्नुहोस् र **साइन इन गर्नुहोस्** छान्नुहोस्। जोडीको जडानमा [फेरि जोडी बनाउनुहोस्](remote-control.md#re-pair)। ड्राफ्ट राख्न पृष्ठ खुलै राख्नुहोस्। |
 | server पुगिँदैन | backend चलिरहेको र छापिएको address/actual port प्रयोग भएको जाँच्नुहोस्। |
-| certificate name/trust त्रुटि | ब्राउजरमा IP वा होस्टनाम प्रमाणपत्रका SAN सँग मिल्छ कि जाँच्नुहोस् र जारी गर्ने CA विश्वास गर्नुहोस्। Rune मा पिन गरिएको बनाइएको प्रमाणपत्र बदलिए नयाँ लिङ्कबाट फेरि जोडी बनाउनुहोस्। [बनाइएको स्थानीय CA](remote-access.md#generated-certificates) हेर्नुहोस्। |
+| certificate name/trust त्रुटि | ब्राउजरमा IP वा होस्टनाम प्रमाणपत्रका SAN सँग मिल्छ कि जाँच्नुहोस् र जारी गर्ने CA विश्वास गर्नुहोस्। CodeNomad मा पिन गरिएको बनाइएको प्रमाणपत्र बदलिए नयाँ लिङ्कबाट फेरि जोडी बनाउनुहोस्। [बनाइएको स्थानीय CA](remote-access.md#generated-certificates) हेर्नुहोस्। |
 | direct connection refused | प्रभावकारी HTTP/HTTPS binding, firewall र routing जाँच्नुहोस्। |
 
 runtime password हरेक backend start मा दिनुपर्छ; settings बाट सुरक्षित password रहिरहन्छ। [सुरक्षा](security.md), [TLS/binding नियम](remote-access.md) र [server सन्दर्भ](server.md) हेर्नुहोस्।

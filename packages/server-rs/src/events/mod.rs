@@ -155,7 +155,7 @@ pub async fn connect(
                     if app.inner.lock().unwrap().connections.get(&_guard.1)
                         .is_none_or(|client| client.pong.elapsed() >= Duration::from_secs(45)) { break; }
                     yield Ok(Event::default().event("codenomad.client.ping")
-                        .data(json!({"ts": chrono::Utc::now().timestamp_millis()}).to_string()));
+                        .data(json!({"ts": jiff::Timestamp::now().as_millisecond()}).to_string()));
                     continue;
                 },
                 _ = std::future::ready(()), if more => {},
