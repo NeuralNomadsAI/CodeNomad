@@ -186,7 +186,6 @@
     "packages/server-rs/src/plugin_controls/spec.rs": 822,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
     "packages/server-rs/src/provider_usage/mod.rs": 964,
-    "packages/server-rs/src/provider_usage/quota_join.rs": 1136,
     "packages/server-rs/src/provider_usage/selection_tests.rs": 1234,
     "packages/server-rs/src/remote_control/mod.rs": 1137,
     "packages/server-rs/src/remote_control/tests.rs": 2038,
