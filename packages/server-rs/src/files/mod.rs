@@ -11,10 +11,12 @@ pub mod watch;
 
 pub use list::list;
 pub use preview::preview;
-pub use put::{Save, put};
+#[cfg(test)]
+pub use put::Save;
+pub use put::put;
 pub use resolve::Input;
 
-pub use crate::fs_util::{MAX, directory, host_identity, links, paths, relative, root};
+pub use crate::fs_util::{MAX, host_identity, links, paths, relative, root};
 pub(crate) use crate::fs_util::{directory_identity, is_missing_or_not_dir};
 
 use crate::Shared;
