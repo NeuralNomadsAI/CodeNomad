@@ -6,9 +6,9 @@
 
 > OpenCode gives you the engine. CodeNomad gives you the cockpit.
 
-![CodeNomad 1.x workspace with project tabs, nested sessions, a conversation timeline, and the Status panel](docs/screenshots/workspace-0.20.png)
+![CodeNomad 2.0 workspace with project tabs, nested sessions, a conversation timeline, and the Missions panel](docs/screenshots/workspace-2.0.png)
 
-*CodeNomad 1.x interface with demo data.*
+*CodeNomad 2.0 interface (Classic dark palette) with demo data.*
 
 ▶️ [Watch the 90-second CodeNomad 1.x tour](https://youtu.be/IGuOApJ6-Kc)
 
