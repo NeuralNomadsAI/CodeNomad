@@ -265,4 +265,4 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 ./CodeNomad-linux-x64-2.0.0.AppImage
 
 ---
 
-**Built with ♥ by [Neural Nomads](https://github.com/NeuralNomadsAI)** · [MIT License](LICENSE) · [Privacy policy](PRIVACY.md) · [Code signing policy](CODE_SIGNING.md)
+**Built with ♥ by [Neural Nomads](https://neuralnomadsai.org)** · [MIT License](LICENSE) · [Privacy policy](PRIVACY.md) · [Code signing policy](CODE_SIGNING.md)
