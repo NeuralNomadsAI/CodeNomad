@@ -6,6 +6,13 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+/// Budget for one fixture HTTP stage. This is a hang guard, not a latency
+/// assertion: stages poll until progress is made and normally finish in
+/// milliseconds, but on a loaded shared builder a single stage can
+/// legitimately take far longer in elapsed time. A tight budget flakes
+/// there; a genuinely stuck fixture still panics, just later.
+const FIXTURE_DEADLINE: Duration = Duration::from_secs(60);
+
 pub struct Http {
     listener: TcpListener,
     pub backend: Backend,
@@ -16,7 +23,7 @@ pub struct Request {
     pub body: serde_json::Value,
 }
 pub async fn wait<T>(task: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(15), task)
+    tokio::time::timeout(FIXTURE_DEADLINE, task)
         .await
         .expect("fixture deadline")
 }
@@ -32,7 +39,7 @@ pub async fn settle_until(
     label: &str,
     mut poll_done: impl FnMut() -> bool,
 ) {
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(FIXTURE_DEADLINE, async {
         while !poll_done() {
             notify.notified().await;
         }
