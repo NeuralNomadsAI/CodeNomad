@@ -56,6 +56,8 @@ chmod +x "$appimage"
 
 Without FUSE (for example in a container), start the AppImage with `--appimage-extract-and-run`.
 
+On Arch Linux, you can also install the community-maintained [`codenomad-bin`](https://aur.archlinux.org/packages/codenomad-bin) package from the AUR (x86_64).
+
 Desktop packages bundle `CodeNomad`, `codenomad-rs`, the bundled OpenCode plugins, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad looks for OpenCode automatically and offers setup when needed.
 
 **Upgrading from CodeNomad 1.x:** CodeNomad 2.0 imports your existing desktop tabs and configuration without deleting user data, migrates Missions automatically to v3, and updates the bundled OpenCode plugins on connect. On Windows, the 2.0 installer cleanly replaces an existing 1.x Tauri or CodeNomad Rune installation and its shortcuts; delete any standalone portable 1.x archive manually once 2.0 is running.
