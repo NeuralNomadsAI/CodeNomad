@@ -68,7 +68,6 @@
     "packages/rune-app/src/chat/tools/children/copy.rs": 824,
     "packages/rune-app/src/chat/tools/render/tests.rs": 1018,
     "packages/rune-app/src/chat/tools/task/anchor_tests.rs": 1268,
-    "packages/rune-app/src/chat/transcript.rs": 1297,
     "packages/rune-app/src/chat/transcript/first_frame_tests.rs": 1214,
     "packages/rune-app/src/chat/transcript/tests.rs": 1095,
     "packages/rune-app/src/chat/usage/tests.rs": 1074,
