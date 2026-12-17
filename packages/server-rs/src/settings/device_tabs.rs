@@ -25,7 +25,7 @@ pub(super) fn admit_window(snapshot: &mut Value) -> bool {
         {
             return false;
         }
-        window["time"] = json!(chrono::Utc::now().timestamp_millis());
+        window["time"] = json!(jiff::Timestamp::now().as_millisecond());
     }
     true
 }

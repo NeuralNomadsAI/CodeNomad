@@ -324,8 +324,8 @@ fn timestamp(release: &Value) -> i64 {
     release["published_at"]
         .as_str()
         .or(release["created_at"].as_str())
-        .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
-        .map_or(0, |value| value.timestamp_millis())
+        .and_then(|date| date.parse::<jiff::Timestamp>().ok())
+        .map_or(0, jiff::Timestamp::as_millisecond)
 }
 fn listed(release: &Value) -> bool {
     release["draft"] != true && !version(tag(release)).is_empty()

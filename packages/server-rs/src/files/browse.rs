@@ -7,7 +7,6 @@ use axum::{
     http::{HeaderMap, StatusCode as Status},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -46,8 +45,7 @@ pub(super) fn node_error(e: &io::Error, call: &str, path: &str) -> String {
     }
 }
 fn modified(info: &std::fs::Metadata) -> String {
-    DateTime::<Utc>::from(info.modified().unwrap_or(SystemTime::UNIX_EPOCH))
-        .to_rfc3339_opts(SecondsFormat::Millis, true)
+    crate::shared::time::system_time_rfc3339_millis(info.modified().unwrap_or(SystemTime::UNIX_EPOCH))
 }
 
 /// `path.win32.normalize` / `path.posix.normalize` of an absolute or home-relative input.

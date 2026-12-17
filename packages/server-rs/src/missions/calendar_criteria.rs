@@ -1,7 +1,7 @@
 //! Client bounds for the criteria produced by `project_launch_when`.
 //! Keep in sync with `codenomad-client/src/missions/launch.rs`. Mapping already
 //! checks required fields, enum values, paths, duplicates and criterion counts.
-use chrono::{Datelike, NaiveDateTime};
+use jiff::civil::DateTime;
 use serde_json::Value;
 
 pub(super) fn decodable(item: &Value) -> bool {
@@ -17,8 +17,8 @@ pub(super) fn decodable(item: &Value) -> bool {
             let at = text("at");
             valid_zone()
                 && at.len() == 16
-                && NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M")
-                    .is_ok_and(|t| t.year() >= 2000 && t.format("%Y-%m-%dT%H:%M").to_string() == at)
+                && DateTime::strptime("%Y-%m-%dT%H:%M", at)
+                    .is_ok_and(|t| t.year() >= 2000 && t.strftime("%Y-%m-%dT%H:%M").to_string() == at)
         }
         "files-changed" => true,
         "branch-commits" => {

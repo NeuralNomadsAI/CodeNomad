@@ -229,12 +229,12 @@ impl ReleaseRecord {
         self.assets.iter().any(|a| a == name)
     }
 
-    fn published_utc(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+    fn published_utc(&self) -> Option<jiff::Timestamp> {
         let raw = self.published_at.as_deref()?.trim();
         if raw.is_empty() {
             return None;
         }
-        chrono::DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.to_utc())
+        raw.parse().ok()
     }
 
     fn is_listed(&self) -> bool {

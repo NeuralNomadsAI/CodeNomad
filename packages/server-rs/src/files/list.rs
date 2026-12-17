@@ -1,7 +1,6 @@
 //! `GET /api/workspaces/:id/files`: directory listing with link guards and optional `.gitignore` filtering.
 use super::*;
 use crate::fs_util::ignore::{Decision, DirectoryMatcher, IgnoreLayer};
-use chrono::{DateTime, SecondsFormat, Utc};
 use std::time::SystemTime;
 
 pub async fn list(
@@ -89,7 +88,7 @@ pub async fn list(
             let modified = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             let mut row = json!({"name":name,"path":p,"absolutePath":workspace_path.join(&p),
                 "type":if m.is_dir(){"directory"}else{"file"},
-                "modifiedAt":DateTime::<Utc>::from(modified).to_rfc3339_opts(SecondsFormat::Millis,true)});
+                "modifiedAt": crate::shared::time::system_time_rfc3339_millis(modified)});
             if m.is_dir() {
                 let identity =
                     if direct_dot_git { directory_identity(&entry_path) } else { host_identity(&entry_path) };
