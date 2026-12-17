@@ -1,7 +1,47 @@
 //! `GET /api/workspaces/:id/files`: directory listing with link guards and optional `.gitignore` filtering.
-use super::*;
-use crate::fs_util::ignore::{Decision, DirectoryMatcher, IgnoreLayer};
+use super::{
+    Input, directory_identity, host_identity, io_error, links, relative, root, select, unavailable, watch,
+    workspace_path,
+};
+use crate::{
+    Error, Shared,
+    fs_util::ignore::{Decision, DirectoryMatcher, IgnoreLayer},
+};
+use axum::{
+    Json,
+    extract::{Path as Route, Query, State},
+};
+use serde_json::{Value, json};
 use std::time::SystemTime;
+
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+fn has_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// Link check used only for admitting a root `.git` entry: rejects symlinks and junctions
+/// while keeping non-link Windows reparse points (OneDrive, WOF/CompactOS, dedup, ProjFS)
+/// where `read_link` fails.
+pub(super) fn is_dot_git_link(is_symlink: bool, reparse_point: bool, read_link_ok: impl FnOnce() -> bool) -> bool {
+    is_symlink || (reparse_point && read_link_ok())
+}
+
+/// Every non-`.git` symlink or Windows reparse point (including reparse points `read_link` cannot
+/// decode such as bind links, WCI, NFS, or SMB/DFS) must run `links::guard_path` before following.
+pub(super) fn needs_link_guard(is_symlink: bool, reparse_point: bool) -> bool {
+    is_symlink || reparse_point
+}
 
 pub async fn list(
     State(app): State<Shared>,
