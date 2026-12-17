@@ -168,7 +168,6 @@
     "packages/server-rs/src/extensions/scripts_integration.rs": 1171,
     "packages/server-rs/src/git/p95_tests.rs": 1768,
     "packages/server-rs/src/memory/tests.rs": 1022,
-    "packages/server-rs/src/meta/releases.rs": 1152,
     "packages/server-rs/src/missions/v2_compat_tests.rs": 1764,
     "packages/server-rs/src/native_browser/tests.rs": 1079,
     "packages/server-rs/src/opencode/mod.rs": 1235,
