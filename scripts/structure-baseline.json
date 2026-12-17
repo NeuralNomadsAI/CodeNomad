@@ -134,7 +134,6 @@
     "packages/rune-app/src/settings/opencode/login_start.rs": 814,
     "packages/rune-app/src/settings/opencode/remote_recovery_tests.rs": 1179,
     "packages/rune-app/src/settings/opencode/remote_tests.rs": 1100,
-    "packages/rune-app/src/settings/palettes.rs": 1447,
     "packages/rune-app/src/settings/preferences/document/mod.rs": 1020,
     "packages/rune-app/src/settings/preferences/document/runtime.rs": 917,
     "packages/rune-app/src/settings/preferences/tests.rs": 1014,
