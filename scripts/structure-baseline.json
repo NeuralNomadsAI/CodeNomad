@@ -35,7 +35,6 @@
     "packages/opencode-plugins/src/opencode/automation-plugin.ts": 930,
     "packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts": 840,
     "packages/rune-app/fixtures/providers-web-fixture.mjs": 1621,
-    "packages/rune-app/src/agent/form_view.rs": 954,
     "packages/rune-app/src/agent/form_view_tests.rs": 9347,
     "packages/rune-app/src/agent/forms_sync.rs": 907,
     "packages/rune-app/src/agent/shortcut_tests.rs": 1158,
