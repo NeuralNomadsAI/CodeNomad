@@ -1,0 +1,160 @@
+//! macOS `WKWebView` page automation operations, snapshots, scripts, title, and diagnostics.
+use super::PlatformWebView;
+use crate::{ViewKind, WebViewError};
+use block2::RcBlock;
+use objc2::{rc::Retained, runtime::AnyObject};
+use objc2_foundation::{MainThreadMarker, NSError, NSString, ns_string};
+use objc2_web_kit::WKContentWorld;
+use std::cell::RefCell;
+
+impl PlatformWebView {
+    pub(crate) fn page_op(
+        &self,
+        op: crate::PageOp,
+        expected_document: Option<&str>,
+        callback: crate::SnapshotCallback,
+    ) -> Result<(), WebViewError> {
+        let mtm = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
+        let state = self
+            .inner
+            .try_borrow()
+            .map_err(|_| WebViewError::RuntimeInitFailed)?;
+        if state.disposed || state.kind != ViewKind::WebPreview {
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+        drop(state);
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        let (script, callback) = if let crate::PageOp::History { capture } = op {
+            // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.
+            let items = unsafe {
+                let list = view.backForwardList();
+                [-1, 0, 1].map(|offset| list.itemAtIndex(offset))
+            };
+            let snapshot = self.history.borrow_mut().snapshot(
+                capture,
+                items,
+                |a, b| Retained::as_ptr(a) == Retained::as_ptr(b),
+                // SAFETY: this item belongs to the main-thread WebKit list.
+                |item| {
+                    unsafe { item.URL() }
+                        .absoluteString()
+                        .map(|url| url.to_string())
+                },
+            );
+            crate::webkit_history::with_witness(snapshot, callback)
+        } else {
+            (
+                crate::page::webkit_script(&op, expected_document)?,
+                callback,
+            )
+        };
+        let world = unsafe {
+            objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm)
+        };
+        let callback = RefCell::new(Some(callback));
+        let capture = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            let Some(callback) = callback.borrow_mut().take() else {
+                return;
+            };
+            // SAFETY: WebKit's callback keeps the borrowed result alive for this call.
+            let text = unsafe { value.as_ref() }
+                .filter(|_| error.is_null())
+                .and_then(|value| value.downcast_ref::<NSString>())
+                .map(ToString::to_string);
+            callback(text.ok_or(WebViewError::RuntimeInitFailed));
+        });
+        // SAFETY: validated fixed program in the preview's isolated content world on main thread.
+        unsafe {
+            view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(&script),
+                None,
+                &world,
+                Some(&capture),
+            )
+        };
+        Ok(())
+    }
+
+    pub(crate) fn read_diagnostics(&self, _after: u64) -> Result<String, WebViewError> {
+        Err(WebViewError::UnsupportedPlatform)
+    }
+
+    pub(crate) fn restart_diagnostics(&self) {}
+
+    pub(crate) fn title(&self) -> Option<String> {
+        let view = self.webview.as_ref()?;
+        // SAFETY: `view` is a live main-thread `WKWebView`.
+        unsafe { view.title() }.map(|s| s.to_string())
+    }
+
+    pub(crate) fn snapshot(&self, callback: crate::SnapshotCallback) -> Result<(), WebViewError> {
+        let mtm = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
+        let state = self
+            .inner
+            .try_borrow()
+            .map_err(|_| WebViewError::RuntimeInitFailed)?;
+        if state.disposed || state.kind != ViewKind::WebPreview {
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+        drop(state);
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        let world = unsafe {
+            objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm)
+        };
+        let callback = RefCell::new(Some(callback));
+        let capture = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            let Some(callback) = callback.borrow_mut().take() else {
+                return;
+            };
+            // SAFETY: WebKit's callback keeps the borrowed result alive for this call.
+            let text = unsafe { value.as_ref() }
+                .filter(|_| error.is_null())
+                .and_then(|value| value.downcast_ref::<NSString>())
+                .map(ToString::to_string);
+            callback(text.ok_or(WebViewError::RuntimeInitFailed));
+        });
+        // SAFETY: fixed read-only program in the preview's isolated content world, on its main thread.
+        unsafe {
+            view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(crate::SNAPSHOT_PROGRAM),
+                None,
+                &world,
+                Some(&capture),
+            )
+        };
+        Ok(())
+    }
+
+    pub(crate) fn preview_script(&self, script: &str, done: impl FnOnce(String) + 'static) -> bool {
+        let (Some(view), Some(main)) = (&self.webview, MainThreadMarker::new()) else {
+            return false;
+        };
+        let done = RefCell::new(Some(done));
+        let callback = block2::RcBlock::new(
+            move |value: *mut objc2::runtime::AnyObject, _: *mut NSError| {
+                if let Some(done) = done.borrow_mut().take() {
+                    // WKWebView holds a returned object for the duration of this callback.
+                    let result = unsafe { value.as_ref() }
+                        .and_then(|value| value.downcast_ref::<NSString>());
+                    done(result.map(ToString::to_string).unwrap_or_default());
+                }
+            },
+        );
+        // Evaluation is limited to this preview's main frame on the owning thread.
+        unsafe {
+            view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(script),
+                None,
+                &WKContentWorld::defaultClientWorld(main),
+                Some(&callback),
+            )
+        };
+        true
+    }
+}
