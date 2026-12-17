@@ -118,7 +118,6 @@
     "packages/rune-app/src/settings/general.rs": 1247,
     "packages/rune-app/src/settings/info.rs": 1014,
     "packages/rune-app/src/settings/integrations/state.rs": 1184,
-    "packages/rune-app/src/settings/missions/depth.rs": 1257,
     "packages/rune-app/src/settings/mod.rs": 1701,
     "packages/rune-app/src/settings/opencode.rs": 1905,
     "packages/rune-app/src/settings/opencode/login_start.rs": 814,
