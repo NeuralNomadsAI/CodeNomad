@@ -1,4 +1,4 @@
-use super::{drawing_width, metrics};
+use super::{drawing_width, metrics_for};
 use rune::TextStyle;
 use rune::text::RichLayoutOptions;
 #[cfg(test)]

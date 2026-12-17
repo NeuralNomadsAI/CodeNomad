@@ -15,7 +15,7 @@ pub fn metrics() -> rune_kit::TextAreaMetrics {
     metrics_for(crate::layout::dark())
 }
 
-pub(super) fn metrics_for(dark: bool) -> rune_kit::TextAreaMetrics {
+fn metrics_for(dark: bool) -> rune_kit::TextAreaMetrics {
     code_kit(dark)
         .metrics
         .text_area
