@@ -14,14 +14,14 @@ required-features = ["test-support"]
 
 [dependencies]
 miniz_oxide = "0.9"
-rune = { workspace = true }
+rune = { workspace = true, features = ["json"] }
 rune-kit = { workspace = true, features = ["ansi-log", "code-editor", "markdown", "sortable"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native previews decode locally; the web host uses its browser decoders.
-rune = { workspace = true, features = ["animated", "bmp", "gif", "icc", "ico", "jpeg", "png", "webp"] }
+rune = { workspace = true, features = ["bmp", "gif", "icc", "ico", "jpeg", "png", "webp"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 rune = { workspace = true, features = ["metal-backend"] }
