@@ -176,7 +176,6 @@
     "packages/server-rs/src/memory/tests.rs": 1022,
     "packages/server-rs/src/meta/releases.rs": 1152,
     "packages/server-rs/src/missions/v2_compat_tests.rs": 1764,
-    "packages/server-rs/src/native_browser/tab.rs": 1142,
     "packages/server-rs/src/native_browser/tests.rs": 1079,
     "packages/server-rs/src/opencode/mod.rs": 1235,
     "packages/server-rs/src/opencode/proxy/active_sessions/watcher.rs": 1135,
