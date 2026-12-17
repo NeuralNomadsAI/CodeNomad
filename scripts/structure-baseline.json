@@ -157,7 +157,6 @@
     "packages/rune-app/src/settings/remote/direct.rs": 1281,
     "packages/rune-app/src/settings/remote/qr.rs": 820,
     "packages/rune-app/src/settings/remote/tests.rs": 2291,
-    "packages/rune-app/src/settings/servers.rs": 1753,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
     "packages/rune-app/src/settings/speech/conversation.rs": 1004,
     "packages/rune-app/src/settings/speech/device.rs": 1187,
