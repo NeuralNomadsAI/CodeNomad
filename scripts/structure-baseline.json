@@ -13,7 +13,6 @@
     "crates/codenomad-client/src/history.rs": 977,
     "crates/codenomad-client/src/http/session_cache.rs": 1078,
     "crates/codenomad-client/src/inbox_tests.rs": 1774,
-    "crates/codenomad-client/src/live_voice.rs": 1264,
     "crates/codenomad-client/src/message_actions.rs": 1108,
     "crates/codenomad-client/src/missions/calendars/tests.rs": 1369,
     "crates/codenomad-client/src/missions/detail.rs": 829,
