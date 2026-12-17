@@ -1,4 +1,6 @@
 use super::*;
+use crate::files::document::store::Store as Documents;
+use codenomad_client::bounded;
 use std::{
     fs,
     sync::{
