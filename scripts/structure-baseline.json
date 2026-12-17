@@ -144,7 +144,6 @@
     "packages/server-rs/src/opencode/proxy/session_list_tests.rs": 1080,
     "packages/server-rs/src/opencode_settings/tests.rs": 1528,
     "packages/server-rs/src/plugin_controls/catalog.rs": 925,
-    "packages/server-rs/src/plugin_controls/snapshot.rs": 968,
     "packages/server-rs/src/plugin_controls/spec.rs": 822,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
     "packages/server-rs/src/provider_usage/mod.rs": 964,
