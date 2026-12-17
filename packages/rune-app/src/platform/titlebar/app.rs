@@ -1,0 +1,122 @@
+use super::available;
+use crate::{State, strings::locale};
+use rune::{AppSpec, Tx};
+use rune_theme_codenomad::shell;
+
+fn native_close_request(s: &mut State, tx: &mut Tx) -> shell::CloseResponse {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::platform::close_reason::arm(crate::platform::close_reason::CloseCause::CloseRequested {
+        focused: crate::platform::close_reason::is_focused(),
+    });
+    (s.titlebar_menu.hooks.close_request)(s, tx)
+}
+
+pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
+    #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
+    let init = spec.init;
+    let app = shell::app(spec, native_close_request, closing, available(), locale());
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = if let Some(placement) = crate::platform::window_placement::saved_placement() {
+        shell::placed_app(app, placement)
+    } else {
+        app
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = crate::platform::automation::attach(app)
+        .on_open_url(crate::launcher::open_url)
+        .on_popup_menu(crate::shell::render::open_popup_fallback);
+    #[cfg(windows)]
+    let app = app.on_window_event(super::hooks::handle_dead_key);
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    let app = if crate::platform::window_restore::open_inactive() {
+        app.open_inactive()
+    } else {
+        app
+    };
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    let app = if crate::platform::window_restore::profile_directory().is_some() {
+        app.on_placement(|_, placement, _| {
+            crate::platform::window_placement::observe(shell::captured_window_placement(placement));
+            false
+        })
+    } else {
+        app
+    };
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    {
+        let handle = app.handle();
+        let updates = handle.clone();
+        crate::platform::window_restore::watch(
+            move || {
+                crate::platform::close_reason::arm(
+                    crate::platform::close_reason::CloseCause::ProfileQuit,
+                );
+                handle.quit();
+            },
+            move |policy| {
+                updates.update(move |s, _| {
+                    crate::platform::window_placement::profile_policy_changed(&policy.generation);
+                    crate::workspace::profile_policy_changed(s, policy);
+                });
+            },
+        );
+    }
+    #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
+    let app = app.app_id(crate::platform::notifications_desktop::desktop_id());
+    #[cfg(target_os = "windows")]
+    let app = {
+        let delivery = crate::shell::notifications::native_delivery();
+        let handle = app.handle();
+        app.init(move || {
+            let mut s = init();
+            s.notifications.native = delivery;
+            s
+        })
+        .on_ready(move |window| {
+            crate::platform::automation::on_ready();
+            crate::platform::window_placement::attach(window.clone());
+            crate::platform::window_restore::ready(window);
+            let window = window.clone();
+            handle.update(move |s, _| {
+                (s.titlebar_menu.hooks.on_main_window_ready)(s, window.clone());
+                s.notifications.attach_window(window.clone());
+                crate::preview::attach_window(s, window);
+            });
+        })
+    };
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
+    let app = {
+        let handle = app.handle();
+        #[cfg(target_os = "macos")]
+        let menus = app.handle();
+        app.on_ready(move |window| {
+            #[cfg(target_os = "macos")]
+            let bar = shell::MenuBar::new(menus.clone());
+            crate::platform::automation::on_ready();
+            #[cfg(not(mobile))]
+            {
+                crate::platform::window_placement::attach(window.clone());
+                crate::platform::window_restore::ready(window);
+            }
+            let window = window.clone();
+            handle.update(move |s, _| {
+                #[cfg(target_os = "macos")]
+                super::native_macos::attach(s, bar);
+                #[cfg(not(mobile))]
+                (s.titlebar_menu.hooks.on_main_window_ready)(s, window.clone());
+                s.notifications.attach_window(window.clone());
+                crate::preview::attach_window(s, window);
+            });
+        })
+    };
+    #[cfg(target_arch = "wasm32")]
+    let app = {
+        let handle = app.handle();
+        app.init(move || {
+            let mut s = init();
+            s.notifications.background = Some(handle);
+            s
+        })
+    };
+    app.run();
+}

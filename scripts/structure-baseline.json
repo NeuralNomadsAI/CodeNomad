@@ -108,7 +108,6 @@
     "packages/rune-app/src/platform/launch.rs": 1066,
     "packages/rune-app/src/platform/speech/hex/prepare.rs": 1216,
     "packages/rune-app/src/platform/speech/live_audio.rs": 1351,
-    "packages/rune-app/src/platform/titlebar.rs": 1315,
     "packages/rune-app/src/platform/updater.rs": 871,
     "packages/rune-app/src/preview/detached.rs": 862,
     "packages/rune-app/src/preview/native_browser_hold.rs": 840,
