@@ -85,8 +85,8 @@ fn build_text_system(style: TextStyle) -> TextSystem {
 }
 
 impl SourceLayout {
-    pub fn new(dark: bool, text: &str, wrap: bool, width: Option<f32>) -> Self {
-        let m = metrics(dark);
+    pub(super) fn new(dark: bool, text: &str, wrap: bool, width: Option<f32>) -> Self {
+        let m = metrics_for(dark);
         Self {
             wrap_width: width
                 .filter(|w| wrap && w.is_finite())
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn segment_anchor_matches_parley_row_starts_across_widths_and_punctuation() {
-        let m = metrics(false);
+        let m = metrics_for(false);
         let style = m.style;
         let inset = m.padding;
         // Initialize measure state before checking font_epoch invariance.
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn segment_anchor_handles_crlf_leading_line_separators_unwrapped_and_non_finite() {
-        let m = metrics(false);
+        let m = metrics_for(false);
         let style = m.style;
         let inset = m.padding;
         let line_height = style.line_px();
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn offset_position_accounts_for_wrapped_rows_padding_and_horizontal_scroll() {
-        let m = metrics(true);
+        let m = metrics_for(true);
         let long_line = format!("{}needle", "word ".repeat(40));
         let text = format!("{long_line}\nsecond line target");
         let needle_offset = long_line.find("needle").unwrap();

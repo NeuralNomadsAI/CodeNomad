@@ -9,6 +9,8 @@ pub mod editor;
 #[cfg(test)]
 mod image_tests;
 pub(crate) mod mermaid_limit;
+#[cfg(test)]
+mod mermaid_tests;
 mod toolbar;
 pub use details::DetailsState;
 pub use toolbar::{PAPERCLIP, attach_button, copy_button, search_bar, search_button, wrap_button};
@@ -47,7 +49,8 @@ pub fn hold_source(
     )
 }
 
-pub fn surface(dark: bool) -> El {
+pub fn surface() -> El {
+    let dark = crate::layout::dark();
     rune::col()
         .w_full()
         .h_full()
@@ -215,11 +218,11 @@ pub fn viewport(content: El, wrap: bool) -> El {
     }
     .child(content)
 }
-pub fn rendered_viewport(dark: bool, content: El) -> El {
-    focus_scroll(dark, viewport(content, true))
+pub fn rendered_viewport(content: El) -> El {
+    focus_scroll(crate::layout::dark(), viewport(content, true))
 }
-pub fn html_preview_viewport(dark: bool, key: &'static str, label: &str) -> El {
-    let t = tokens(dark);
+pub fn html_preview_viewport(key: &'static str, label: &str) -> El {
+    let t = tokens(crate::layout::dark());
     rune::col()
         .key(key)
         .role("document")
@@ -327,8 +330,8 @@ fn layer_search_spans(
     out
 }
 
-pub fn source(dark: bool, path: &str, text: &str, wrap: bool, view_width: Option<f32>) -> El {
-    source_with_highlights(dark, path, text, wrap, view_width, None)
+pub fn source(path: &str, text: &str, wrap: bool, view_width: Option<f32>) -> El {
+    source_with_highlights(path, text, wrap, view_width, None)
 }
 
 const MIN_GUTTER_DIGITS: usize = 5;
@@ -342,14 +345,14 @@ fn digit_count(n: usize) -> usize {
 }
 
 pub fn source_with_highlights(
-    dark: bool,
     path: &str,
     text: &str,
     wrap: bool,
     view_width: Option<f32>,
     highlights: Option<SearchHighlights<'_>>,
 ) -> El {
-    let style = source_font(dark);
+    let dark = crate::layout::dark();
+    let style = source_font_for(dark);
     let gap = tokens(dark).space(Space::Sm).px();
     let gutter_w = code_editor::gutter_width_for_digits(
         digit_count(line_count(text)).max(MIN_GUTTER_DIGITS),
@@ -383,14 +386,20 @@ pub fn source_with_highlights(
         .child(gutter)
         .child(source)
 }
-pub fn source_view(dark: bool, content: El, wrap: bool) -> El {
+pub fn source_view(content: El, wrap: bool) -> El {
+    source_view_for(crate::layout::dark(), content, wrap)
+}
+fn source_view_for(dark: bool, content: El, wrap: bool) -> El {
     let t = tokens(dark);
     focus_scroll(dark, viewport(content, wrap))
         .key("file-source-scroll")
         .fill(t.color("surface-inset"))
         .px(t.space(Space::Sm).px())
 }
-pub fn source_font(dark: bool) -> TextStyle {
+pub fn source_font() -> TextStyle {
+    source_font_for(crate::layout::dark())
+}
+fn source_font_for(dark: bool) -> TextStyle {
     let t = tokens(dark);
     // Monaco uses 13px and the default 1.5 line height, rounded down.
     let mut style = t.text(TextRole::Mono);
@@ -467,7 +476,10 @@ fn gutter_style(
         },
     )
 }
-pub fn source_width(dark: bool, view: f32) -> f32 {
+pub fn source_width(view: f32) -> f32 {
+    source_width_for(crate::layout::dark(), view)
+}
+fn source_width_for(dark: bool, view: f32) -> f32 {
     view - 2.0 * tokens(dark).space(Space::Sm).px()
 }
 pub fn mermaid_frame(content: El) -> El {
@@ -517,7 +529,6 @@ fn markdown_style(dark: bool) -> Box<MarkdownStyle> {
 }
 #[allow(clippy::too_many_arguments)]
 pub fn markdown<S: 'static>(
-    dark: bool,
     text: &str,
     viewport_width: Option<f32>,
     diagram_label: &'static str,
@@ -528,6 +539,7 @@ pub fn markdown<S: 'static>(
     code_header: impl Fn(usize, &CodeFrame<'_>) -> El + 'static,
     image: impl Fn(&str) -> Option<rune::Image> + 'static,
 ) -> El {
+    let dark = crate::layout::dark();
     let open = std::rc::Rc::new(open);
     let wrap = std::rc::Rc::new(wrap);
     let code_header = std::rc::Rc::new(code_header);
@@ -587,8 +599,8 @@ pub fn markdown_image_sources(text: &str) -> Vec<String> {
     found.retain(|source| seen.insert(source.clone()));
     found
 }
-pub fn code_header(dark: bool, language: &str, wrap: El, copy: El) -> El {
-    let t = tokens(dark);
+pub fn code_header(language: &str, wrap: El, copy: El) -> El {
+    let t = tokens(crate::layout::dark());
     let size = t.number("font-size-xs").px();
     let line = t.number("line-height-tight").px();
     let label_font = TextStyle::new(size, t.number("font-weight-semibold").px()).lh(size * line);
@@ -606,11 +618,8 @@ pub fn code_header(dark: bool, language: &str, wrap: El, copy: El) -> El {
         .child(wrap)
         .child(copy)
 }
-pub fn code_copy<S: 'static>(
-    dark: bool,
-    label: &str,
-    copy: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
+pub fn code_copy<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
+    let dark = crate::layout::dark();
     crate::icon_button::IconButton::action(&workspace_icons::COPY, label)
         .control_size(rune_kit::ControlSize::Regular)
         .activate_on_space(false)
@@ -681,161 +690,4 @@ pub fn mermaid(text: &str, key: &str) -> Result<El, MermaidFallback> {
         rune_kit::mermaid::MermaidError::ModuleUnavailable => MermaidFallback::Loading,
         _ => MermaidFallback::Failed,
     })
-}
-
-#[cfg(test)]
-mod mermaid_tests {
-    use super::*;
-
-    fn chain_flowchart(edges: usize) -> String {
-        let mut source = String::from("flowchart LR\n");
-        for i in 0..edges {
-            source.push_str(&format!("  N{i} --> N{}\n", i + 1));
-        }
-        source
-    }
-
-    #[test]
-    fn mermaid_renders_500_edges_and_keeps_501_as_source() {
-        assert!(mermaid(&chain_flowchart(500), "chart").is_ok());
-        assert!(matches!(
-            mermaid(&chain_flowchart(501), "chart"),
-            Err(MermaidFallback::Failed)
-        ));
-
-        for (edges, preview) in [(500, true), (501, false)] {
-            let md = format!("```mermaid\n{}```", chain_flowchart(edges));
-            let mut rt = rune::Runtime::new(
-                md,
-                |md, _| {
-                    markdown(
-                        false,
-                        md,
-                        None,
-                        "Mermaid diagram",
-                        "Details",
-                        DetailsState::default(),
-                        |_: &mut String, _, _| {},
-                        |_, _| false,
-                        |_, _| rune::el(),
-                        |_| None,
-                    )
-                },
-                (880.0, 520.0),
-                rune::Env::new(false, 1.0),
-            );
-            rt.frame(0.02);
-            assert_eq!(
-                rt.elements()
-                    .iter()
-                    .any(|el| el.label.as_deref() == Some("Mermaid diagram")),
-                preview
-            );
-            if !preview {
-                assert!(rt.accessibility_json().to_string().contains("flowchart LR"));
-            }
-        }
-    }
-
-    #[test]
-    fn gutter_memo_key_invalidates_when_palette_changes_at_same_luminance() {
-        use crate::palettes::{
-            ColorField, built_in, custom, increased_contrast, with_palette, with_resolved,
-        };
-
-        let first = built_in().iter().find(|p| p.dark).expect("dark palette");
-        let second = built_in()
-            .iter()
-            .find(|p| p.dark && p.id != first.id)
-            .expect("second dark palette");
-        let contrast = increased_contrast(Some(first), true).expect("high-contrast variant");
-
-        let key_first = with_palette(Some(first), || gutter_palette_key(true));
-        let key_second = with_palette(Some(second), || gutter_palette_key(true));
-        let key_contrast = with_palette(Some(contrast), || gutter_palette_key(true));
-        assert_ne!(key_first, key_second);
-        assert_ne!(key_first, key_contrast);
-
-        let base_colors = first.colors();
-        let muted_colors = base_colors
-            .with(ColorField::TextMuted, "#C8A0FF")
-            .expect("valid muted color");
-        let custom_a = custom(Some("custom-gutter"), true, false, base_colors);
-        let custom_b = custom(Some("custom-gutter"), true, false, muted_colors);
-        let key_a = with_resolved(Some(custom_a), || gutter_palette_key(true));
-        let key_b = with_resolved(Some(custom_b), || gutter_palette_key(true));
-        assert_ne!(key_a, key_b);
-    }
-
-    #[test]
-    fn search_spans_split_at_syntax_boundaries_and_skip_unmatched_gaps() {
-        let fg = tokens(true).color("accent-primary");
-        let syntax = vec![(0..6, fg)];
-        // Adjacent matches must retain the boundary of the active occurrence.
-        let ranges = vec![3..9, 12..17, 17..22];
-        let spans = layer_search_spans(
-            true,
-            22,
-            &syntax,
-            Some(SearchHighlights {
-                ranges: &ranges,
-                active: Some(1),
-            }),
-        );
-        let ranges: Vec<_> = spans.iter().map(|span| span.start..span.end).collect();
-        assert_eq!(ranges, [0..3, 3..6, 6..9, 12..17, 17..22]);
-    }
-
-    #[test]
-    fn readonly_source_uses_code_editor_gutter_and_preserves_text_key() {
-        struct Scene {
-            text: String,
-            wrap: bool,
-        }
-        fn view(s: &Scene, _: &mut rune::Cx<Scene>) -> El {
-            surface(true).child(source(true, "main.rs", &s.text, s.wrap, Some(220.0)))
-        }
-        let mut rt = rune::Runtime::new(
-            Scene {
-                text: "fn main() {}\n".into(),
-                wrap: false,
-            },
-            view,
-            (220.0, 200.0),
-            rune::Env::new(true, 1.0),
-        );
-        rt.frame(0.02);
-        let nodes = rt.elements();
-        let numbers = nodes
-            .iter()
-            .find(|el| el.key.as_deref() == Some("gutter-numbers"))
-            .expect("code_editor gutter numbers");
-        let body = nodes
-            .iter()
-            .find(|el| el.key.as_deref() == Some("file-source-text"))
-            .expect("selectable source text");
-        assert_eq!(numbers.text.as_deref(), Some("1\n2"));
-        assert_eq!(body.text.as_deref(), Some("fn main() {}\n"));
-        assert!(
-            !rt.accessibility_json()
-                .to_string()
-                .contains("gutter-numbers")
-        );
-
-        rt.update(|s, _| {
-            s.text = format!("{}\ntail", "a".repeat(200));
-            s.wrap = true;
-        });
-        rt.frame(0.02);
-        let numbers = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("gutter-numbers"))
-            .expect("wrapped gutter numbers");
-        let gutter_text = numbers.text.as_deref().expect("gutter text");
-        assert!(
-            gutter_text.starts_with("1\n\n") && gutter_text.ends_with("\n2"),
-            "wrapped read-only gutter must leave continuation rows blank: {gutter_text:?}"
-        );
-    }
 }

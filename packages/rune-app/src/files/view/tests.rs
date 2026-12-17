@@ -202,13 +202,7 @@ fn source_selection_copies_through_memory_clipboard() {
     struct Scene;
     fn view(_: &Scene, cx: &mut rune::Cx<Scene>) -> El {
         layout::render(cx, |_| {
-            theme::surface(layout::dark()).child(theme::source(
-                layout::dark(),
-                "main.rs",
-                "fn main() {}",
-                false,
-                None,
-            ))
+            theme::surface().child(theme::source("main.rs", "fn main() {}", false, None))
         })
     }
     let mut rt = Runtime::new(Scene, view, (600.0, 320.0), Env::new(false, 1.0));
@@ -247,12 +241,9 @@ fn source_beyond_the_highlight_limit_remains_visible_selectable_and_copyable() {
     }
     fn view(state: &Scene, cx: &mut rune::Cx<Scene>) -> El {
         layout::render(cx, |_| {
-            theme::surface(layout::dark()).child(
-                theme::viewport(
-                    theme::source(layout::dark(), "long.rs", &state.text, false, None),
-                    false,
-                )
-                .key("long-source-scroll"),
+            theme::surface().child(
+                theme::viewport(theme::source("long.rs", &state.text, false, None), false)
+                    .key("long-source-scroll"),
             )
         })
     }
@@ -282,7 +273,7 @@ fn source_beyond_the_highlight_limit_remains_visible_selectable_and_copyable() {
         .find(|node| node.key.as_deref() == Some("file-source-text"))
         .unwrap();
     assert!(source.text.as_ref().unwrap().ends_with(tail));
-    let line = theme::source_font(false).line_px();
+    let line = theme::source_font().line_px();
     let y = source.rect[1] + source.rect[3] - line / 2.0;
     for _ in 0..2 {
         rt.pointer_down(source.rect[0] + 6.0, y);
