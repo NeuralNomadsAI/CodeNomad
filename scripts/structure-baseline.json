@@ -87,7 +87,6 @@
     "packages/rune-app/src/launcher/connection.rs": 1108,
     "packages/rune-app/src/launcher/desktop_updates.rs": 814,
     "packages/rune-app/src/launcher/linked.rs": 846,
-    "packages/rune-app/src/launcher/menus.rs": 1227,
     "packages/rune-app/src/launcher/pairing_tests.rs": 1725,
     "packages/rune-app/src/launcher/parity_tests.rs": 1057,
     "packages/rune-app/src/launcher/remote_sidecars.rs": 938,
