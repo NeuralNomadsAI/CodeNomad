@@ -92,7 +92,6 @@
     "packages/rune-app/src/launcher/saved_server.rs": 810,
     "packages/rune-app/src/launcher/session_switch_ux_tests.rs": 1652,
     "packages/rune-app/src/launcher/tests.rs": 2274,
-    "packages/rune-app/src/launcher/view.rs": 1156,
     "packages/rune-app/src/launcher/view/tests.rs": 3315,
     "packages/rune-app/src/missions/calendars/editor.rs": 919,
     "packages/rune-app/src/missions/directory/tests_panel.rs": 1202,
