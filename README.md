@@ -1,5 +1,7 @@
 # CodeNomad
 
+**English** · [简体中文](docs/README.zh-CN.md)
+
 ## The Native Rust OpenCode Client for Developers
 
 **CodeNomad 2.0** is a native **Rust** desktop, web, and mobile workspace for OpenCode, combining a GPU-accelerated interface built on the [Rune](https://github.com/anomalyco/rune) UI framework with the standalone `codenomad-rs` server. One Rust codebase targets **Windows, macOS, Linux, WebAssembly browsers, Android, and iOS**, with no Electron, Chromium shell, or Node.js runtime overhead: fast startup, low memory footprint, and fluid rendering across large transcripts and multi-project workspaces.
