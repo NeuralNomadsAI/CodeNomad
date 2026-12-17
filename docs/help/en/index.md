@@ -1,6 +1,6 @@
 # CodeNomad
 
-The AI coding cockpit for OpenCode: a desktop, browser and mobile workspace backed by `codenomad-rs` for developers who run many agents across projects, long conversations and Git worktrees.
+The native Rust OpenCode client for developers: a desktop, browser and mobile workspace backed by `codenomad-rs` for running many agents across projects, long conversations and Git worktrees.
 
 [Download CodeNomad](download.md)
 

@@ -1,10 +1,10 @@
 # CodeNomad
 
-## The AI Coding Cockpit for OpenCode
+## The Native Rust OpenCode Client for Developers
 
 **CodeNomad 2.0** is a native **Rust** desktop, web, and mobile workspace for OpenCode, combining a GPU-accelerated interface built on the [Rune](https://github.com/anomalyco/rune) UI framework with the standalone `codenomad-rs` server. One Rust codebase targets **Windows, macOS, Linux, WebAssembly browsers, Android, and iOS**, with no Electron, Chromium shell, or Node.js runtime overhead: fast startup, low memory footprint, and fluid rendering across large transcripts and multi-project workspaces.
 
-> OpenCode gives you the engine. CodeNomad gives you the cockpit.
+> OpenCode gives you the engine. CodeNomad gives you the workspace.
 
 ![CodeNomad 2.0 quick tour showing live recursive Missions, real-time message content filters, split Git diffs, built-in Web Preview, and native Desktop Settings](docs/screenshots/codenomad-2.0-tour.gif)
 
