@@ -6,11 +6,9 @@
 
 > OpenCode gives you the engine. CodeNomad gives you the cockpit.
 
-![CodeNomad 2.0 workspace with project tabs, nested sessions, a conversation timeline, and the Missions panel](docs/screenshots/workspace-2.0.png)
+![CodeNomad 2.0 quick tour showing live recursive Missions, real-time message content filters, split Git diffs, built-in Web Preview, and native Desktop Settings](docs/screenshots/codenomad-2.0-tour.gif)
 
 *CodeNomad 2.0 interface (Classic dark palette) with demo data.*
-
-![CodeNomad 2.0 quick tour showing live recursive Missions, real-time message content filters, split Git diffs, built-in Web Preview, and native Desktop Settings](docs/screenshots/codenomad-2.0-tour.gif)
 
 [Download CodeNomad](https://codenomad.neuralnomadsai.org/en/download.html) · [User help (10 languages)](https://codenomad.neuralnomadsai.org/) · [Read the English guide on GitHub](docs/help/en/index.md)
 
