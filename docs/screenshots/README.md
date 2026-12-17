@@ -1,7 +1,3 @@
-# README workspace capture
-
-`workspace-2.0.png` is a 1600×900 Chromium capture of the CodeNomad 2.0 WebAssembly interface served by `codenomad-rs` in the Classic dark palette with English labels and shortcut hints hidden. It shows six demo project tabs, expanded nested session families, a conversation with timeline navigation, and the Missions 3.0 task tree using demo data with no personal sessions or provider credentials.
-
 # Integration Plugins captures
 
 `integration-plugins-{light,dark}.png` show the real Plugins rows of two integrations and a plain plugin with
