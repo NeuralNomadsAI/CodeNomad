@@ -123,7 +123,6 @@
     "packages/rune-app/src/platform/updater.rs": 871,
     "packages/rune-app/src/preview/detached.rs": 862,
     "packages/rune-app/src/preview/native_browser_hold.rs": 840,
-    "packages/rune-app/src/preview/native_browser_page.rs": 1530,
     "packages/rune-app/src/preview/tests.rs": 1038,
     "packages/rune-app/src/settings/general.rs": 1247,
     "packages/rune-app/src/settings/info.rs": 1014,
