@@ -17,18 +17,18 @@ use crate::{
 use std::sync::Arc;
 
 pub(in crate::chat) use cache::Cache;
-pub(super) use cache::{FrameStamp, frame_stamp};
+pub(super) use cache::frame_stamp;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use candidates::candidate_origin;
-#[cfg(test)]
-pub(super) use candidates::match_local_image;
 pub(in crate::chat) use candidates::tool_image_paths;
-pub(super) use candidates::{Candidate, session_candidates};
-pub(super) use paths::KnownPath;
 #[cfg(test)]
-use paths::filename_label_for;
-pub(crate) use paths::{is_file_url, local_image_path};
-pub(super) use plan::{Plan, SlotStamp};
+use candidates::{Candidate, match_local_image, session_candidates};
+#[cfg(test)]
+use paths::{KnownPath, filename_label_for, is_file_url, local_image_path};
+#[cfg(test)]
+use plan::Plan;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use plan::SlotStamp;
 pub(super) use prepare::prepare;
 
 pub(in crate::chat) type ToolImageShadows = Box<[Box<[Box<str>]>]>;
