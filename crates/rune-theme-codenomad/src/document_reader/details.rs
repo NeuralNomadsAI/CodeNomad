@@ -504,7 +504,6 @@ mod tests {
             |state: &DetailsState, cx| {
                 crate::layout::render(cx, |_| {
                     super::super::markdown::<DetailsState>(
-                        false,
                         SOURCE,
                         None,
                         "Diagram",
