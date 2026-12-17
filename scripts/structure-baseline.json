@@ -217,7 +217,6 @@
     "packages/server-rs/src/remote_control/tests.rs": 2038,
     "packages/server-rs/src/sessions/automations.rs": 1489,
     "packages/server-rs/src/sessions/favorites.rs": 890,
-    "packages/server-rs/src/sessions/pending.rs": 1464,
     "packages/server-rs/src/sessions/pruning_tests.rs": 1807,
     "packages/server-rs/src/settings/document.rs": 1090,
     "packages/server-rs/src/settings/mod.rs": 804,
