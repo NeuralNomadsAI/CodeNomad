@@ -105,9 +105,8 @@ pub(crate) fn theme(dark: bool) -> ThemeRef {
     }
     static THEMES: [OnceLock<Theme>; 2] = [const { OnceLock::new() }; 2];
     ThemeRef::Static(
-        THEMES[usize::from(dark)].get_or_init(|| {
-            Theme::from_value(document(), dark).expect("generated CodeNomad colors")
-        }),
+        THEMES[usize::from(dark)]
+            .get_or_init(|| Theme::from_json(THEME, dark).expect("generated CodeNomad colors")),
     )
 }
 
