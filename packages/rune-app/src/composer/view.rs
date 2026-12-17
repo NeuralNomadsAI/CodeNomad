@@ -8,7 +8,7 @@ pub(super) use super::selectors::agent_menu_eligible;
 pub(crate) use super::selectors::{
     open_agent_selector, open_model_selector, open_thinking_selector,
 };
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 pub(crate) use input::enter_shell_from_edit;
 pub(crate) use input::{changed, enter_shell_mode};
 pub use overlays::overlays;
