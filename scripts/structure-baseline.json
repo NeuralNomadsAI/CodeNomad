@@ -121,7 +121,6 @@
     "packages/rune-app/src/platform/automation/snapshot.rs": 1108,
     "packages/rune-app/src/platform/automation/tests.rs": 1922,
     "packages/rune-app/src/platform/boot.rs": 1384,
-    "packages/rune-app/src/platform/data_profiles.rs": 1725,
     "packages/rune-app/src/platform/host/mod.rs": 838,
     "packages/rune-app/src/platform/host/tests.rs": 1754,
     "packages/rune-app/src/platform/launch.rs": 1066,
