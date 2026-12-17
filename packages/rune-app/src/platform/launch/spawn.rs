@@ -2,7 +2,7 @@
 
 use std::process::{Command, Stdio};
 
-pub(super) fn spawn_window(
+pub(in crate::platform) fn spawn_window(
     arg: &str,
     activate: bool,
     tokens: Option<&[Option<std::ffi::OsString>; 2]>,
