@@ -82,7 +82,6 @@
     "packages/rune-app/src/composer/p95_composer_tests.rs": 1447,
     "packages/rune-app/src/composer/picker/tests.rs": 1637,
     "packages/rune-app/src/composer/speech.rs": 995,
-    "packages/rune-app/src/composer/view.rs": 1430,
     "packages/rune-app/src/files/document/editor.rs": 870,
     "packages/rune-app/src/files/document/editor/tests.rs": 1087,
     "packages/rune-app/src/files/view.rs": 824,
