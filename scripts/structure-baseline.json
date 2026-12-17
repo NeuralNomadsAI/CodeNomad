@@ -59,7 +59,6 @@
     "packages/rune-app/src/composer/live_voice_tests.rs": 1440,
     "packages/rune-app/src/composer/p95_composer_tests.rs": 1447,
     "packages/rune-app/src/composer/picker/tests.rs": 1637,
-    "packages/rune-app/src/files/document/editor.rs": 870,
     "packages/rune-app/src/files/document/editor/tests.rs": 1087,
     "packages/rune-app/src/files/view.rs": 824,
     "packages/rune-app/src/git/discard_amend_tests.rs": 1056,
