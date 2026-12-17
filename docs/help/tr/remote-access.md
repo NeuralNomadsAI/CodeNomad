@@ -24,6 +24,8 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 
 Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. Ağ arabirimlerinde dinlemeyi durdurmak için ayarı kapatıp yeniden başlatın veya sunucuyu geri döngüde dinleyecek şekilde başlatın. Ters proxy de kullanıyorsanız, proxy üzerinden erişimi durdurmak için yönlendirme kuralını kaldırın.
 
+Başka bir HTTPS bağlantı noktası kullanmak için **Dinleme modu** altındaki **Bağlantı noktası** alanına girin (1024 ile 65535 arası; 9898 için boş bırakın), **Kaydet** seçeneğini seçin ve CodeNomad'ı yeniden başlatın. Bağlantı noktası başlangıçta kullanımdaysa CodeNomad boş bir bağlantı noktası kullanır ve bunu **Erişilebilir adresler** bölümünde gösterir. Bağlantı noktası değiştikten sonra doğrudan HTTPS ile eşleştirilmiş cihazların yeniden eşleştirilmesi gerekir.
+
 ### Dinleyici bağlama matrisi {#binding-matrix}
 
 `--host` varsayılan olarak `127.0.0.1`'ye ayarlanır; `localhost` bu adrese normalleşir. Etkin dinleyiciler için aşağıdaki kurallar geçerlidir:

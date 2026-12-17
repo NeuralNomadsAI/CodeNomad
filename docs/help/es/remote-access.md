@@ -24,6 +24,8 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para dejar de escuchar en interfaces de red, desactiva la opción y reinicia, o inicia el servidor con escucha en bucle local. Si también usas un proxy inverso, elimina su ruta para cerrar el acceso por el proxy.
 
+Para usar otro puerto HTTPS, escríbelo en **Puerto** dentro de **Modo de escucha** (de 1024 a 65535; vacío para 9898), elige **Guardar** y reinicia CodeNomad. Si el puerto está ocupado al iniciar, CodeNomad usa uno libre y lo muestra en **Direcciones accesibles**. Los dispositivos emparejados por HTTPS directo deben emparejarse de nuevo tras cambiar el puerto.
+
 ### Matriz de direcciones de escucha {#binding-matrix}
 
 `--host` usa por defecto `127.0.0.1`; `localhost` se normaliza a esa dirección. Se aplican las siguientes reglas a los listeners activados:

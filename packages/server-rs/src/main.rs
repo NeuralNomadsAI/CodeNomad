@@ -165,7 +165,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
             false
         }
     };
-    let settings = host::cli::open_settings(launch.settings, &mut launch.https, from_config)?;
+    let settings =
+        host::listen_config::open_settings(launch.settings, &mut launch.https, &mut launch.http, from_config)?;
     let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
     host::log_file::info("app", &format!("Binding server host={host}"));
     // Reserve fixed ports before an ephemeral bind (including fallback from a busy default).

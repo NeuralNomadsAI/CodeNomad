@@ -1,12 +1,17 @@
+mod guard;
+mod port;
+
 use super::{ErrorText, Preferences, Remote, pairing_view, qr};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
     settings::remote::{
-        self, AuthStatus, DirectAccessMeta, ListeningMode, NetworkAddress, PasswordSaved,
-        split_remote_addresses,
+        self, AuthStatus, DEFAULT_HTTPS_PORT, DirectAccessMeta, DirectSetting, ListeningMode,
+        NetworkAddress, PasswordSaved, split_remote_addresses,
     },
 };
+use guard::DirectFlightGuard;
+use port::port_text;
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, form_controls, info_trigger,
@@ -40,6 +45,9 @@ pub(super) struct DirectAccess {
     confirmed_mode: Option<(FlightStamp, ListeningMode)>,
     confirm_mode: Option<ListeningMode>,
     mode_error: Option<ErrorText>,
+    port: TextEdit,
+    /// A saved Direct HTTPS port differs from the running one until the next launch.
+    port_restart: bool,
     password_form_open: bool,
     password: TextEdit,
     confirm: TextEdit,
@@ -52,7 +60,7 @@ pub(super) struct DirectAccess {
 }
 
 type FlightStamp = (String, Option<String>, u64, u64, u64);
-type ModeReply = remote::Result<(ListeningMode, Option<String>)>;
+type ModeReply = remote::Result<(DirectSetting, Option<String>)>;
 
 enum PasswordReply {
     Verified(PasswordSaved),
@@ -64,61 +72,6 @@ struct MetaReply {
     meta: Result<DirectAccessMeta, remote::Error>,
     auth: Result<AuthStatus, remote::Error>,
     verified: bool,
-}
-
-struct DirectFlightGuard {
-    backend: Backend,
-    expected_server: Option<String>,
-    prepared_gen: u64,
-    prepared_stream_epoch: u64,
-    prefs_auth: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    prefs_gen: u64,
-    #[cfg(mobile)]
-    marker_gen: u64,
-}
-
-impl DirectFlightGuard {
-    fn new(prefs: &Preferences, backend: &Backend, flight_stamp: &FlightStamp) -> Self {
-        Self {
-            backend: backend.clone(),
-            expected_server: flight_stamp.1.clone(),
-            prepared_gen: flight_stamp.2,
-            prepared_stream_epoch: flight_stamp.3,
-            prefs_auth: prefs.authority_handle(),
-            prefs_gen: flight_stamp.4,
-            #[cfg(mobile)]
-            marker_gen: crate::platform::storage::android_startup_generation(),
-        }
-    }
-
-    fn still_ok(&self) -> bool {
-        self.prefs_auth.load(std::sync::atomic::Ordering::SeqCst) == self.prefs_gen
-            && self.backend.client.drop_generation() == self.prepared_gen
-            && self.backend.client.stream_drop_epoch() == self.prepared_stream_epoch
-            && super::super::ServerOwner::backend_verified(&self.backend)
-            && self
-                .expected_server
-                .as_deref()
-                .is_none_or(|id| self.backend.client.server_identity() == Some(id))
-    }
-
-    async fn attest(&self) -> bool {
-        self.still_ok()
-            && (!self.backend.client.tracks_server_attestation()
-                || self.backend.attest_server().await.is_ok())
-            && self.still_ok()
-    }
-
-    async fn prepare(&self) -> bool {
-        #[cfg(mobile)]
-        let marker_ok =
-            crate::platform::storage::persist_unconfirmed_preference_writes(self.marker_gen)
-                .await
-                .is_ok();
-        #[cfg(not(mobile))]
-        let marker_ok = true;
-        marker_ok && self.attest().await
-    }
 }
 
 impl DirectAccess {
@@ -161,6 +114,7 @@ impl DirectAccess {
         *self = Self {
             open_seq,
             confirmed_mode: self.confirmed_mode.take(),
+            port_restart: self.port_restart,
             #[cfg(mobile)]
             unconfirmed,
             ..Self::default()
@@ -329,6 +283,10 @@ impl DirectAccess {
                             {
                                 self.unconfirmed = false;
                             }
+                            let shown = self.meta.as_ref().and_then(|m| m.saved_https_port);
+                            if self.port.text == port_text(shown) {
+                                self.port = TextEdit::new(port_text(meta.saved_https_port));
+                            }
                             self.meta = Some(meta);
                             self.meta_server =
                                 backend.and_then(|b| b.client.server_identity().map(str::to_owned));
@@ -392,10 +350,22 @@ impl DirectAccess {
                             {
                                 self.unconfirmed = false;
                             }
-                            if let Some(meta) = &mut self.meta {
-                                meta.saved_listening_mode = Some(target);
+                            match target {
+                                DirectSetting::ListeningMode(mode) => {
+                                    if let Some(meta) = &mut self.meta {
+                                        meta.saved_listening_mode = Some(mode);
+                                    }
+                                    self.confirmed_mode = Some((flight_stamp, mode));
+                                }
+                                DirectSetting::HttpsPort(port) => {
+                                    self.port = TextEdit::new(port_text(port));
+                                    if let Some(meta) = &mut self.meta {
+                                        meta.saved_https_port = port;
+                                        self.port_restart = meta.https_port
+                                            != Some(port.unwrap_or(DEFAULT_HTTPS_PORT));
+                                    }
+                                }
                             }
-                            self.confirmed_mode = Some((flight_stamp, target));
                             self.mode_error = warning.map(ErrorText::Raw);
                         }
                         Ok(_) => {
@@ -559,9 +529,10 @@ impl DirectAccess {
 
     fn restart_needed(&self) -> bool {
         self.meta_verified
-            && self
-                .displayed_mode()
-                .is_some_and(|mode| mode != self.current_mode())
+            && (self.port_restart
+                || self
+                    .displayed_mode()
+                    .is_some_and(|mode| mode != self.current_mode()))
     }
 
     fn remote_addresses(&self) -> (Option<&NetworkAddress>, Vec<&NetworkAddress>) {
@@ -578,12 +549,12 @@ impl DirectAccess {
             .map(|address| address.remote_url.as_str())
     }
 
-    fn start_listening_mode(
+    fn start_setting(
         &mut self,
         prefs: &Preferences,
         backend: &Backend,
         wake: &Waker,
-        target: ListeningMode,
+        target: DirectSetting,
     ) {
         if self.mutating(prefs)
             || self.meta_flight.is_some()
@@ -605,7 +576,7 @@ impl DirectAccess {
         let wake = wake.clone();
         platform::spawn(async move {
             let result = if guard.prepare().await {
-                match remote::set_listening_mode(&guard.backend, target).await {
+                match remote::set_direct_setting(&guard.backend, target).await {
                     Ok(warning) if guard.attest().await => Ok((target, warning)),
                     Ok(_) => Err(remote::Error::Transport),
                     Err(remote::Error::Server(msg)) if guard.attest().await => {
@@ -702,7 +673,7 @@ impl DirectAccess {
         let body = col()
             .full_width()
             .separate(Space::Md)
-            .child(self.listening_card(shared, available, access))
+            .child(self.listening_card(shared, available, access, edit))
             .child(self.password_card(shared, available, access, edit))
             .child(self.addresses_card(shared, available, access));
         chrome::disclosure(
@@ -726,6 +697,7 @@ impl DirectAccess {
         shared: &Rc<RefCell<Preferences>>,
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
+        edit: fn(&mut S) -> &mut Remote,
     ) -> El {
         let loading = self.meta_flight.is_some();
         let applying = self.mutating(&shared.borrow());
@@ -778,20 +750,19 @@ impl DirectAccess {
         } else {
             ListeningMode::All
         };
+        let disabled = !available
+            || loading
+            || applying
+            || locked
+            || !local_request
+            || read_failed
+            || !self.meta_verified
+            || self.meta.is_none();
         let switch = rune_theme_codenomad::selection_controls::Switch::new(
             t("remoteAccess.toggle.title"),
             allow_external,
         )
-        .disabled(
-            !available
-                || loading
-                || applying
-                || locked
-                || !local_request
-                || read_failed
-                || !self.meta_verified
-                || self.meta.is_none(),
-        )
+        .disabled(disabled)
         .on_toggle(move |s: &mut S| {
             if let Some(state) = access(s) {
                 state.direct.disclosure_override = Some(true);
@@ -812,7 +783,8 @@ impl DirectAccess {
             ))
             .children(mode.map(|_| {
                 chrome::setting_row_with_info(t("remoteAccess.toggle.title"), info, switch)
-            }));
+            }))
+            .children(mode.map(|_| self.port_field(shared, disabled, access, edit)));
 
         if read_failed {
             card = card.child(rune_theme_codenomad::feedback::inline_error(t(
@@ -857,9 +829,12 @@ impl DirectAccess {
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
-                            state
-                                .direct
-                                .start_listening_mode(&prefs, backend, wake, target);
+                            state.direct.start_setting(
+                                &prefs,
+                                backend,
+                                wake,
+                                DirectSetting::ListeningMode(target),
+                            );
                         }
                     })
                     .confirm_key("remote-listening-confirm-apply")
