@@ -2,7 +2,7 @@
 
 ## The AI Coding Cockpit for OpenCode
 
-**CodeNomad 2.0** is rewritten from scratch in **Rust**, combining a GPU-accelerated native interface built on the [Rune](https://github.com/anomalyco/rune) UI framework with the standalone `codenomad-rs` server. One Rust codebase targets **Windows, macOS, Linux, WebAssembly browsers, Android, and iOS**, with no Electron, Chromium shell, or Node.js runtime overhead: blazing fast startup, tiny memory footprint, and fluid rendering across large transcripts and multi-project workspaces.
+**CodeNomad 2.0** is a native **Rust** desktop, web, and mobile workspace for OpenCode, combining a GPU-accelerated interface built on the [Rune](https://github.com/anomalyco/rune) UI framework with the standalone `codenomad-rs` server. One Rust codebase targets **Windows, macOS, Linux, WebAssembly browsers, Android, and iOS**, with no Electron, Chromium shell, or Node.js runtime overhead: fast startup, low memory footprint, and fluid rendering across large transcripts and multi-project workspaces.
 
 > OpenCode gives you the engine. CodeNomad gives you the cockpit.
 
@@ -10,7 +10,7 @@
 
 *CodeNomad 2.0 interface (Classic dark palette) with demo data.*
 
-▶️ [Watch the 90-second CodeNomad 1.x tour](https://youtu.be/IGuOApJ6-Kc)
+![CodeNomad 2.0 quick tour showing live recursive Missions, real-time message content filters, split Git diffs, built-in Web Preview, and native Desktop Settings](docs/screenshots/codenomad-2.0-tour.gif)
 
 [Download CodeNomad](https://codenomad.neuralnomadsai.org/en/download.html) · [User help (10 languages)](https://codenomad.neuralnomadsai.org/) · [Read the English guide on GitHub](docs/help/en/index.md)
 
@@ -18,7 +18,7 @@
 
 ## What Makes CodeNomad 2.0 Different
 
-- **⚡ Rewritten from scratch in Rust with Rune**: GPU-accelerated native UI and Rust backend (`codenomad-rs`) compiled for desktop, WebAssembly, Android, and iOS. Blazing fast, low RAM usage, and zero Node.js or npm requirement at runtime.
+- **⚡ Native Rust architecture with Rune**: GPU-accelerated native UI and Rust backend (`codenomad-rs`) compiled for desktop, WebAssembly, Android, and iOS. Fast startup, low RAM usage, and zero Node.js or npm requirement at runtime.
 - **🌐 True multi-backend workspaces in one window**: open local projects alongside repositories hosted on any number of paired remote servers directly in the same window's tabs. Pair over direct HTTPS or turn on **Remote Control** through an [OpenTunnel](https://github.com/anomalyco/opentunnel) relay without opening inbound ports or SSH tunnels; administer paired standalone servers straight from **Settings**, and use embedded previews, SideCars, panel extensions, and live voice across local and remote backends.
 - **🧭 Recursive Missions (v3)**: delegate long-running work to a headless, dependency-aware task tree where coordinators and sub-missions delegate bounded tasks to native OpenCode sessions, driven by playbooks (`custom`, `debug`, `wayfinder`, `delivery`, `compare`), recurring schedules, event-driven runs, session attachment, reparenting, and structured evidence readouts.
 - **🧠 Sessions, full-history search, and Git worktrees**: browse nested session families, fork conversations, search full stored history across projects and worktrees, jump through long transcripts with a timeline and previews, create/select Git worktrees, move session families across checkouts, and review diffs without leaving the workspace.
