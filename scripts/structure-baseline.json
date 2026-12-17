@@ -7,7 +7,6 @@
     "crates/codenomad-client/src/backend.rs": 1537,
     "crates/codenomad-client/src/catalog_tests.rs": 2097,
     "crates/codenomad-client/src/git.rs": 850,
-    "crates/codenomad-client/src/history.rs": 977,
     "crates/codenomad-client/src/inbox_tests.rs": 1774,
     "crates/codenomad-client/src/missions/calendars/tests.rs": 1369,
     "crates/codenomad-client/src/missions/detail.rs": 829,
