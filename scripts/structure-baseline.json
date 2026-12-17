@@ -24,7 +24,6 @@
     "crates/codenomad-client/src/settings/integrations.rs": 1355,
     "crates/codenomad-client/src/settings/servers.rs": 847,
     "crates/codenomad-client/src/settings/speech.rs": 1388,
-    "crates/codenomad-client/src/stream/catalogue.rs": 1827,
     "crates/codenomad-client/src/stream/hub.rs": 1714,
     "crates/codenomad-client/src/stream/hub_tests.rs": 2713,
     "crates/codenomad-client/src/stream/sessions.rs": 887,
