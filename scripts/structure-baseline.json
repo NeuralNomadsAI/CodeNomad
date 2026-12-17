@@ -132,7 +132,6 @@
     "packages/rune-app/src/settings/providers/tests/manager.rs": 1406,
     "packages/rune-app/src/settings/providers/tests/websearch_images.rs": 1952,
     "packages/rune-app/src/settings/providers/visibility.rs": 1072,
-    "packages/rune-app/src/settings/remote.rs": 1231,
     "packages/rune-app/src/settings/remote/qr.rs": 820,
     "packages/rune-app/src/settings/remote/tests.rs": 2291,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
