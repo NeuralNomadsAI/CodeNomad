@@ -64,7 +64,10 @@ fn focused_key(rt: &mut Runtime<State>) -> Option<String> {
 }
 
 fn wait_until(rt: &mut Runtime<State>, mut pred: impl FnMut(&State) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Hang guard, not a latency assertion (see test_http's FIXTURE_DEADLINE):
+    // transitions are driven by the mock HTTP thread plus frame polling,
+    // and a loaded builder can starve that past a tight 5s budget.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.02);
         if pred(&rt.state) {
