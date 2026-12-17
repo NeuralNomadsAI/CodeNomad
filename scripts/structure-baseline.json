@@ -146,7 +146,6 @@
     "packages/server-rs/src/plugin_controls/catalog.rs": 925,
     "packages/server-rs/src/plugin_controls/spec.rs": 822,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
-    "packages/server-rs/src/provider_usage/mod.rs": 964,
     "packages/server-rs/src/provider_usage/selection_tests.rs": 1234,
     "packages/server-rs/src/remote_control/tests.rs": 2038,
     "packages/server-rs/src/sessions/automations.rs": 1489,
