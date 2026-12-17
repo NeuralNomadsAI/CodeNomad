@@ -78,7 +78,6 @@
     "packages/rune-app/src/git/mod.rs": 821,
     "packages/rune-app/src/git/tests.rs": 2381,
     "packages/rune-app/src/launcher/cold_switch_tests.rs": 1228,
-    "packages/rune-app/src/launcher/connection.rs": 1108,
     "packages/rune-app/src/launcher/desktop_updates.rs": 814,
     "packages/rune-app/src/launcher/linked.rs": 846,
     "packages/rune-app/src/launcher/pairing_tests.rs": 1725,
