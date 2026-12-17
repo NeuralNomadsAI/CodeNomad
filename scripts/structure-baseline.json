@@ -34,7 +34,6 @@
     "crates/codenomad-desktop-webview/src/lib.rs": 903,
     "crates/codenomad-desktop-webview/src/linux_impl.rs": 1101,
     "crates/codenomad-desktop-webview/src/macos_impl.rs": 1406,
-    "crates/codenomad-desktop-webview/src/windows_impl.rs": 1535,
     "crates/codenomad-host-process/src/audio.rs": 836,
     "crates/rune-theme-codenomad/src/composer.rs": 956,
     "crates/rune-theme-codenomad/src/document_reader.rs": 841,
