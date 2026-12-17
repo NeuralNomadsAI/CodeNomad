@@ -23,7 +23,6 @@
     "crates/codenomad-desktop-webview/src/lib.rs": 903,
     "crates/codenomad-host-process/src/audio.rs": 836,
     "crates/rune-theme-codenomad/src/document_reader.rs": 841,
-    "crates/rune-theme-codenomad/src/git_diff.rs": 911,
     "packages/opencode-plugins/src/missions-v3/autonomy.test.ts": 6272,
     "packages/opencode-plugins/src/missions-v3/continuity.test.ts": 2435,
     "packages/opencode-plugins/src/missions-v3/coordination.test.ts": 2017,
