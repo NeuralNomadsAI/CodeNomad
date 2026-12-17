@@ -399,7 +399,7 @@ fn review_window_invalid_inventory_preserves_previous_pairing() {
 #[test]
 fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
     let meta = serde_json::json!({
-        "serverId":"srv-direct","apiContract":1,"capabilities":["sidecars"],
+        "serverId":"srv-direct","apiContract":1,"capabilities":["sidecars","device-tabs"],
         "localRequest":false,"sidecarsAllowed":false
     });
     let allowed = Arc::new(AtomicBool::new(false));
@@ -431,7 +431,16 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
     s.screen = crate::Screen::Launcher(Box::new(l));
     crate::settings::fixture_backend(&mut s, backend);
     crate::settings::fixture_settings(&s, serde_json::json!({}));
-    crate::settings::fixture_state(&mut s, serde_json::json!({"sidecarRecents":{"docs":4001}}));
+    let row_id = super::device_tabs::key("", "srv-direct", "docs", true);
+    let row_key = format!("device-recent-{row_id}");
+    let open_key = format!("device-open-{row_id}");
+    crate::settings::fixture_state(
+        &mut s,
+        serde_json::from_str(&format!(
+            r#"{{"deviceTabs":{{"mobile":{{"rows":{{"{row_id}":{{"key":"{row_id}","profile":"","server":"srv-direct","path":"docs","sidecar":true,"name":"Docs","time":4001}}}}}}}}}}"#
+        ))
+        .unwrap(),
+    );
     let docs = codenomad_client::sidecars::parse_sidecar(&serde_json::json!({
         "id":"docs","kind":"port","name":"Docs","port":4100,
         "insecure":true,"prefixMode":"strip","status":"running"
@@ -441,9 +450,15 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
     let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
     rt.frame(0.0);
     rt.frame(0.02);
-    assert!(rt.find("recent-sidecar-docs").is_some());
-    click_key(&mut rt, "recent-sidecar-docs");
-    assert!(crate::workspace::active_sidecar_tab_key(&rt.state).is_none());
+    let assert_refused = |rt: &mut Runtime<State>, key: &str| {
+        click_key(rt, key);
+        assert!(
+            crate::workspace::active_sidecar_tab_key(&rt.state).is_none(),
+            "{key}"
+        );
+    };
+    assert!(rt.find(&row_key).is_some());
+    assert_refused(&mut rt, &row_key);
 
     // Content access can be revoked while the SideCar remains open in another tab.
     rt.poll = Some(|s, _, _| meta::poll(s));
@@ -451,59 +466,43 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
         allowed.store(grant, Ordering::SeqCst);
         meta::invalidate_sidecar_access(&mut rt.state);
         pump_until(rt, |s| {
-            s.screen
-                .launcher()
-                .unwrap()
-                .version_meta
-                .as_ref()
-                .is_some_and(|meta| meta.sidecars_allowed == grant)
+            let meta = s.screen.launcher().unwrap().version_meta.as_ref();
+            meta.is_some_and(|meta| meta.sidecars_allowed == grant)
         });
     };
     refresh(&mut rt, true);
-    click_key(&mut rt, "recent-sidecar-docs");
+    click_key(&mut rt, &row_key);
     assert!(crate::workspace::active_sidecar_tab_key(&rt.state).is_some());
     rt.update(crate::workspace::new_tab);
     // Both controls were rendered while allowed. Re-check the grant on dispatch,
     // even before the next metadata poll can replace those controls.
     rt.poll = None;
     rt.frame(0.02);
+    fn disabled(node: &serde_json::Value, key: &str) -> bool {
+        (node["key"] == key
+            && node["states"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|st| st == "disabled")))
+            || node["children"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|child| disabled(child, key)))
+    }
     meta::invalidate_sidecar_access(&mut rt.state);
-    for key in ["recent-sidecar-open-docs", "recent-sidecar-docs"] {
-        click_key(&mut rt, key);
-        assert!(
-            crate::workspace::active_sidecar_tab_key(&rt.state).is_none(),
-            "{key}"
-        );
+    for key in [open_key.as_str(), row_key.as_str()] {
+        assert_refused(&mut rt, key);
     }
     rt.poll = Some(|s, _, _| meta::poll(s));
     refresh(&mut rt, false);
-
-    fn disabled(node: &serde_json::Value, key: &str) -> bool {
-        if node["key"] == key {
-            return node["states"]
-                .as_array()
-                .is_some_and(|states| states.iter().any(|state| state == "disabled"));
-        }
-        node["children"]
-            .as_array()
-            .is_some_and(|children| children.iter().any(|child| disabled(child, key)))
-    }
     let tree = rt.accessibility_json();
-    for key in ["recent-sidecar-docs", "recent-sidecar-open-docs"] {
-        click_key(&mut rt, key);
-        assert!(
-            crate::workspace::active_sidecar_tab_key(&rt.state).is_none(),
-            "{key}"
-        );
+    for key in [row_key.as_str(), open_key.as_str()] {
+        assert_refused(&mut rt, key);
         assert!(disabled(&tree, key), "{key} must report disabled");
     }
-    click_key(&mut rt, "recent-sidecar-actions-docs:trigger");
-    click_key(&mut rt, "recent-sidecar-actions-docs:item:remove");
-    rt.update(|s, tx| {
-        rune_theme_codenomad::action_menu::poll(s, recent_menu_state, tx);
-    });
+    click_key(&mut rt, &format!("device-actions-{row_id}:trigger"));
+    click_key(&mut rt, &format!("device-actions-{row_id}:item:remove"));
+    rt.update(|s, tx| _ = rune_theme_codenomad::action_menu::poll(s, recent_menu_state, tx));
     rt.frame(0.02);
-    assert!(rt.find("recent-sidecar-docs").is_none());
+    assert!(rt.find(&row_key).is_none());
     assert!(crate::workspace::open_tab_for_host_sidecar(&rt.state, "docs").is_some());
     assert!(
         crate::settings::sidecars_snapshot(&rt.state)
