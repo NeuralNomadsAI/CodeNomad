@@ -1,4 +1,12 @@
+use super::budget::{animated_within_budget, encoded_frame_count, encoded_frame_count_native};
+#[cfg(not(target_arch = "wasm32"))]
+use super::budget::{picture_cache, picture_limits};
+use super::view::external_url;
+#[cfg(not(target_arch = "wasm32"))]
+use super::view::view_on_platform;
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use codenomad_client::bounded;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]

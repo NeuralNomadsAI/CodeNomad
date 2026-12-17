@@ -1,0 +1,346 @@
+use super::{
+    CONCURRENT, Pictures,
+    budget::{
+        DECODED_BUDGET, animated_within_budget, decoded_bytes, decoded_bytes_for,
+        encoded_frame_count, picture_cache, picture_limits,
+    },
+    entry_in_view,
+};
+use crate::{backend::Backend, chat::tools::duration::Clock, content::PictureSource};
+use codenomad_client::{Receiver, Sender, bounded};
+use rune::{Image, ImageCache};
+use rune_theme_codenomad::attachment;
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
+
+pub(super) fn decode_full_res(
+    cache: &mut Option<ImageCache>,
+    wake: &rune::Waker,
+    bytes: Option<Arc<Vec<u8>>>,
+) -> (Option<Image>, usize, bool) {
+    let frames = bytes
+        .as_deref()
+        .map_or(1, |raw| encoded_frame_count(raw.as_slice()));
+    let admitted = bytes.filter(|raw| animated_within_budget(raw.as_slice(), frames));
+    let settled = admitted.is_none();
+    let image = admitted.map(|bytes| {
+        cache
+            .get_or_insert_with(|| picture_cache(wake))
+            .load_with_limits(bytes.as_slice(), picture_limits())
+    });
+    (image, frames, settled)
+}
+
+fn decode_scaled(
+    cache: &mut Option<ImageCache>,
+    wake: &rune::Waker,
+    bytes: Option<Arc<Vec<u8>>>,
+    max_edge: f32,
+) -> (Option<Image>, usize, bool) {
+    let settled = bytes.is_none();
+    let image = bytes.map(|bytes| {
+        cache
+            .get_or_insert_with(|| picture_cache(wake))
+            .load_scaled_with_limits(bytes.as_slice(), max_edge, 1.0, picture_limits())
+    });
+    (image, 1, settled)
+}
+
+pub(super) fn spawn_picture_fetch(
+    media: PictureSource,
+    mime: String,
+    child: Option<&Rc<str>>,
+    mut backend: Option<Backend>,
+    reads: crate::platform::reads::Reads,
+    wake: rune::Waker,
+) -> (Sender<()>, Receiver<Option<Arc<Vec<u8>>>>) {
+    let (cancel, cancelled) = bounded(1);
+    let (out, result) = bounded(1);
+    if let (PictureSource::Deferred(_), Some(child), Some(backend)) = (&media, child, &mut backend)
+    {
+        backend.session = child.to_string();
+    }
+    crate::platform::spawn(async move {
+        use crate::platform::reads::cancellable;
+        let Some(_slot) = reads.background(&cancelled).await else {
+            return;
+        };
+        let Some(bytes) = cancellable(&cancelled, media.bytes(backend.as_ref(), &mime)).await
+        else {
+            return;
+        };
+        if out.send(bytes.ok()).await.is_ok() {
+            wake();
+        }
+    });
+    (cancel, result)
+}
+
+impl Pictures {
+    #[cfg(test)]
+    pub(crate) fn retry_interrupted(&mut self) {
+        self.retry_interrupted_with(None);
+    }
+
+    pub(crate) fn retry_interrupted_in_view(&mut self, clock: &Clock, bounds: [f32; 4]) {
+        self.retry_interrupted_with(Some((clock, bounds)));
+    }
+
+    fn retry_interrupted_with(&mut self, view: Option<(&Clock, [f32; 4])>) {
+        let mut changed = false;
+        for (key, entry) in &mut self.images {
+            if entry.image.is_none()
+                && (entry.settled || entry.request.is_some())
+                && matches!(
+                    entry.media,
+                    PictureSource::Attachment(_)
+                        | PictureSource::Deferred(_)
+                        | PictureSource::Http(_)
+                )
+            {
+                entry.request = None;
+                entry.settled = false;
+                changed = true;
+                if entry_in_view(entry, view) && !self.waiting.iter().any(|queued| queued == key) {
+                    self.waiting.push_back(key.clone());
+                }
+            }
+        }
+        if changed {
+            self.state_revision = self.state_revision.wrapping_add(1);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poll(
+        &mut self,
+        reads: &crate::platform::reads::Reads,
+        wake: &rune::Waker,
+    ) -> bool {
+        self.poll_with(reads, wake, None)
+    }
+
+    pub(crate) fn poll_in_view(
+        &mut self,
+        reads: &crate::platform::reads::Reads,
+        wake: &rune::Waker,
+        clock: &Clock,
+        bounds: [f32; 4],
+    ) -> bool {
+        self.poll_with(reads, wake, Some((clock, bounds)))
+    }
+
+    fn poll_with(
+        &mut self,
+        reads: &crate::platform::reads::Reads,
+        wake: &rune::Waker,
+        view: Option<(&Clock, [f32; 4])>,
+    ) -> bool {
+        self.images
+            .retain(|_, entry| entry.lease.strong_count() > 0);
+        if self
+            .hover
+            .as_ref()
+            .is_some_and(|(anchor, _)| !self.images.contains_key(anchor))
+        {
+            self.hover = None;
+        }
+        self.waiting.retain(|key| {
+            self.images
+                .get(key)
+                .is_some_and(|entry| entry_in_view(entry, view))
+        });
+        for (key, entry) in &self.images {
+            if entry.clip_gate.is_some()
+                && !entry.settled
+                && entry.request.is_none()
+                && entry.image.is_none()
+                && entry_in_view(entry, view)
+                && !self.waiting.iter().any(|queued| queued == key)
+            {
+                self.waiting.push_back(key.clone());
+            }
+        }
+        let mut changed = false;
+        self.access_tick = self.access_tick.wrapping_add(1);
+        let tick = self.access_tick;
+        for entry in self.images.values_mut() {
+            if entry_in_view(entry, view) {
+                entry.last_seen = tick;
+            } else if entry.request.is_some() {
+                entry.request = None;
+            }
+            if let Some(bytes) = entry
+                .request
+                .as_ref()
+                .and_then(|(_, result)| result.try_recv().ok())
+            {
+                entry.request = None;
+                let (image, frames, settled) = match entry.max_edge {
+                    Some(max_edge) => decode_scaled(&mut self.cache, wake, bytes, max_edge),
+                    None => decode_full_res(&mut self.cache, wake, bytes),
+                };
+                entry.frames = frames;
+                entry.settled = settled;
+                entry.image = image;
+                changed = true;
+            }
+            if !entry.settled && entry.image.as_ref().is_some_and(Image::is_ready) {
+                let decoded = entry.image.as_ref().and_then(attachment::decoded_size);
+                if decoded.is_some_and(|[width, height]| {
+                    !codenomad_client::files::images::transcript_dimensions(
+                        width as usize,
+                        height as usize,
+                    ) || (entry.frames > 1
+                        && decoded_bytes_for(width, height, entry.frames) > DECODED_BUDGET)
+                }) {
+                    entry.image = None;
+                    entry.last_size = None;
+                } else if let Some(size) = decoded {
+                    entry.last_size = Some(size);
+                }
+                entry.settled = true;
+                changed = true;
+            }
+        }
+        if self.poll_full_res(reads, wake) {
+            changed = true;
+        }
+        if self.evict_offscreen_decoded(view, DECODED_BUDGET) {
+            changed = true;
+        }
+        let running = self
+            .images
+            .values()
+            .filter(|entry| {
+                entry.request.is_some()
+                    || entry.image.as_ref().is_some_and(|image| !image.is_ready())
+            })
+            .count();
+        let mut remaining = CONCURRENT.saturating_sub(running);
+        while remaining > 0
+            && let Some(key) = self.waiting.pop_front()
+        {
+            let Some(entry) = self.images.get_mut(&key).filter(|entry| {
+                entry_in_view(entry, view)
+                    && !entry.settled
+                    && entry.request.is_none()
+                    && entry.image.is_none()
+            }) else {
+                continue;
+            };
+            remaining -= 1;
+            entry.request = Some(spawn_picture_fetch(
+                entry.media.clone(),
+                entry.mime.clone(),
+                entry.child.as_ref(),
+                self.backend.clone(),
+                reads.clone(),
+                wake.clone(),
+            ));
+        }
+        if changed {
+            self.state_revision = self.state_revision.wrapping_add(1);
+        }
+        changed
+    }
+
+    pub(super) fn evict_offscreen_decoded(
+        &mut self,
+        view: Option<(&Clock, [f32; 4])>,
+        budget: usize,
+    ) -> bool {
+        let preview_key = self
+            .preview
+            .as_ref()
+            .and_then(|(anchor, _, _)| anchor.strip_suffix("-enlarge"));
+        let hover_key = self.hover.as_ref().map(|(anchor, _)| anchor.as_str());
+        let mut bytes_by_id = HashMap::new();
+        let mut protected_ids = HashSet::new();
+        let mut offscreen_by_id: HashMap<_, (u64, Vec<String>)> = HashMap::new();
+        for (key, entry) in &self.images {
+            let Some(image) = entry.image.as_ref() else {
+                continue;
+            };
+            let id = image.id();
+            let bytes = decoded_bytes(image, entry.frames);
+            if bytes > 0 {
+                let slot = bytes_by_id.entry(id).or_insert(0usize);
+                *slot = (*slot).max(bytes);
+            }
+            if entry_in_view(entry, view)
+                || preview_key == Some(key.as_str())
+                || hover_key == Some(key.as_str())
+            {
+                protected_ids.insert(id);
+            } else {
+                offscreen_by_id
+                    .entry(id)
+                    .and_modify(|(last_seen, keys)| {
+                        *last_seen = (*last_seen).max(entry.last_seen);
+                        keys.push(key.clone());
+                    })
+                    .or_insert_with(|| (entry.last_seen, vec![key.clone()]));
+            }
+        }
+        if let Some((_, _, image)) = &self.preview {
+            let id = image.id();
+            protected_ids.insert(id);
+            let bytes = decoded_bytes(image, 1);
+            if bytes > 0 {
+                let slot = bytes_by_id.entry(id).or_insert(0usize);
+                *slot = (*slot).max(bytes);
+            }
+        }
+        if let Some(slot) = &self.full_res
+            && let Some(image) = slot.image.as_ref()
+        {
+            let id = image.id();
+            protected_ids.insert(id);
+            let bytes = decoded_bytes(image, slot.frames);
+            if bytes > 0 {
+                let entry_bytes = bytes_by_id.entry(id).or_insert(0usize);
+                *entry_bytes = (*entry_bytes).max(bytes);
+            }
+        }
+        let mut total = bytes_by_id
+            .values()
+            .copied()
+            .fold(0usize, usize::saturating_add);
+        if total <= budget {
+            return false;
+        }
+        let mut candidates: Vec<(u64, _, usize, Vec<String>)> = offscreen_by_id
+            .into_iter()
+            .filter_map(|(id, (last_seen, keys))| {
+                if protected_ids.contains(&id) {
+                    return None;
+                }
+                let bytes = bytes_by_id.get(&id).copied().filter(|&bytes| bytes > 0)?;
+                Some((last_seen, id, bytes, keys))
+            })
+            .collect();
+        candidates.sort_by_key(|(last_seen, id, _, _)| (*last_seen, *id));
+        let mut evicted = false;
+        for (_, _, bytes, keys) in candidates {
+            if total <= budget {
+                break;
+            }
+            for key in keys {
+                if let Some(entry) = self.images.get_mut(&key) {
+                    if let Some(size) = entry.image.as_ref().and_then(attachment::decoded_size) {
+                        entry.last_size = Some(size);
+                    }
+                    entry.image = None;
+                    entry.settled = false;
+                    evicted = true;
+                }
+            }
+            total = total.saturating_sub(bytes);
+        }
+        evicted
+    }
+}
