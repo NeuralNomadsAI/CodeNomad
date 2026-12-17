@@ -17,7 +17,7 @@ mod usage;
 mod user;
 
 pub use apply::{ToolEventOutcome, apply_tool_event};
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use apply::{apply_reasoning_checked, apply_text_checked};
 pub(crate) use apply::{
     apply_reasoning_checked_with_totals, apply_text_checked_with_totals,
@@ -29,12 +29,11 @@ pub use media::{Picture, PictureSource};
 pub use merge::{merge_page, merge_page_if_needed, merge_page_needed};
 pub use reasoning::{Reasoning, ReasoningEvent, apply_window as apply_reasoning};
 use size::resident_json;
-pub(crate) use size::{
-    PartBytes, json_bytes, media_bytes, part_bytes, reasoning_bytes, tool_text_bytes,
-};
 pub use size::{attachment_bytes, bytes};
+pub(crate) use size::{json_bytes, media_bytes, part_bytes, reasoning_bytes, tool_text_bytes};
 pub use subagent::SubagentReport;
 pub(crate) use subagent::decode as decode_subagent_report;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use text::LIVE_TEXT_BUDGET;
 pub use text::{Text, TextEvent, TextFit, TextProvenance, apply_text, text_body};
 pub use tool::{Shell, Tool};

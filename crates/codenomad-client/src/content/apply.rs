@@ -77,7 +77,7 @@ pub(crate) fn apply_tool_checked_with_totals(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn apply_text_checked(
     resident: &mut [crate::history::Row],
     row_idx: usize,
@@ -213,7 +213,7 @@ pub(crate) fn apply_text_checked_with_totals(
     Ok((fit, true))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn apply_reasoning_checked(
     resident: &mut [crate::history::Row],
     id: &str,
