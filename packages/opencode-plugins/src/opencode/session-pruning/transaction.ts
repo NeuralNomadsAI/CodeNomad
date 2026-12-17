@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { pruneAllRequestSchema, pruneRequestSchema, pruneResultSchema, type PruneRequest, type PruneResult } from "./contract"
 import { planPrune, previewContent, revision } from "./planner"
 import { canonicalContent } from "./revision"
-import { canReleaseMedia, projectStoredMedia, releaseDroppedMedia } from "./media-blob"
+import { canReleaseMedia, projectStoredMedia, reclaimReleasedMedia, releaseDroppedMedia } from "./media-blob"
 import { messageStorage, pruneSplitParts } from "./message-storage"
 
 const MESSAGE_LIMIT = 16 * 1024 * 1024
@@ -23,7 +23,7 @@ function applyPruneInTransaction(
   selected: PruneRequest | undefined,
   receiptPrefix?: string,
   candidate?: PruneBatchCandidate,
-): { result: PruneResult; bytes: number } {
+): { result: PruneResult; bytes: number; released?: string[] } {
   const only = candidate?.only
   const key = receiptPrefix && receiptPrefix + createHash("sha256")
     .update(canonicalContent(selected
@@ -72,7 +72,7 @@ function applyPruneInTransaction(
   const update = db.prepare("UPDATE session_message SET data=json_set(data,'$.content',json(?)) WHERE session_id=? AND id=? AND data=?")
     .run(JSON.stringify(inlineContent), request.sessionID, request.messageID, inline)
   if (update.changes !== 1) return { result: { status: "blocked", reason: "conflict" }, bytes }
-  releaseDroppedMedia(db, request.sessionID, request.messageID, data, { ...data, content: plan.content })
+  const released = releaseDroppedMedia(db, request.sessionID, request.messageID, data, { ...data, content: plan.content })
   const result: PruneResult = { status: "pruned", messageID: request.messageID, revision: revision(plan.projected), removedCount: indexes.length }
   if (key) {
     const now = Date.now()
@@ -82,7 +82,7 @@ function applyPruneInTransaction(
     // A trigger's RAISE(IGNORE) would drop the receipt silently; never commit without it.
     if (stored.changes !== 1) return { result: { status: "blocked", reason: "unsupported_storage" }, bytes }
   }
-  return { result, bytes }
+  return { result, bytes, released }
 }
 
 // Internal kernel. No async callback or network work is allowed while the
@@ -94,18 +94,21 @@ export function pruneTransaction(
   const selected = allTechnical ? undefined : pruneRequestSchema.parse(input)
   const request = selected ?? pruneAllRequestSchema.parse(input)
   if (db.isTransaction) return { status: "blocked", reason: "maintenance_required" }
+  let committed: { result: PruneResult; released: string[] } | undefined
   db.exec("BEGIN IMMEDIATE")
   try {
     const blocked = authorize()
     if (blocked) return { status: "blocked", reason: blocked }
     const storage = messageStorage(db)
-    const { result } = applyPruneInTransaction(db, storage, request, selected, receiptPrefix)
+    const { result, released } = applyPruneInTransaction(db, storage, request, selected, receiptPrefix)
     if (result.status !== "pruned") return result
     db.exec("COMMIT")
-    return result
+    committed = { result, released: released ?? [] }
   } finally {
     if (db.isTransaction) db.exec("ROLLBACK")
   }
+  reclaimReleasedMedia(db, committed.released)
+  return committed.result
 }
 
 export interface PruneBatchCandidate {
@@ -136,19 +139,21 @@ export function pruneBatchSlice(
   if (db.isTransaction) return { entries: [], blocked: "maintenance_required" }
   const maxBytes = budget?.maxBytes ?? PRUNE_BATCH_SLICE_BYTES
   const maxMs = budget?.maxMs ?? PRUNE_BATCH_SLICE_MS
+  const released = new Set<string>()
+  let entries: Array<{ messageID: string; result: PruneResult }> | undefined
   db.exec("BEGIN IMMEDIATE")
   try {
     const blocked = authorize()
     if (blocked) return { entries: [], blocked }
     const storage = messageStorage(db)
-    const entries: Array<{ messageID: string; result: PruneResult }> = []
+    const sliceEntries: Array<{ messageID: string; result: PruneResult }> = []
     let bytesProcessed = 0
     const started = performance.now()
     for (let i = startIndex; i < candidates.length; i++) {
       const candidate = candidates[i]!
       const request = pruneAllRequestSchema.parse({ sessionID, messageID: candidate.messageID, revision: candidate.revision })
       db.exec("SAVEPOINT prune_item")
-      let applied: { result: PruneResult; bytes: number } | undefined
+      let applied: { result: PruneResult; bytes: number; released?: string[] } | undefined
       try {
         applied = applyPruneInTransaction(db, storage, request, undefined, receiptPrefix, candidate)
       } catch (error) {
@@ -158,7 +163,7 @@ export function pruneBatchSlice(
         db.exec("ROLLBACK TO SAVEPOINT prune_item")
         db.exec("RELEASE SAVEPOINT prune_item")
         if (!db.isTransaction) throw error
-        entries.push({ messageID: candidate.messageID, result: { status: "blocked", reason: "unsupported_storage" } })
+        sliceEntries.push({ messageID: candidate.messageID, result: { status: "blocked", reason: "unsupported_storage" } })
         if (i + 1 < candidates.length && (bytesProcessed >= maxBytes || performance.now() - started >= maxMs)) {
           break
         }
@@ -166,19 +171,22 @@ export function pruneBatchSlice(
       }
       if (applied.result.status === "pruned") {
         db.exec("RELEASE SAVEPOINT prune_item")
+        for (const hash of applied.released ?? []) released.add(hash)
       } else {
         db.exec("ROLLBACK TO SAVEPOINT prune_item")
         db.exec("RELEASE SAVEPOINT prune_item")
       }
-      entries.push({ messageID: candidate.messageID, result: applied.result })
+      sliceEntries.push({ messageID: candidate.messageID, result: applied.result })
       bytesProcessed += applied.bytes
       if (i + 1 < candidates.length && (bytesProcessed >= maxBytes || performance.now() - started >= maxMs)) {
         break
       }
     }
     db.exec("COMMIT")
-    return { entries }
+    entries = sliceEntries
   } finally {
     if (db.isTransaction) db.exec("ROLLBACK")
   }
+  reclaimReleasedMedia(db, released)
+  return { entries }
 }

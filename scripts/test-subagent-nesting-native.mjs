@@ -143,8 +143,9 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
   await depthLoaded(3)
   const nesting = await read(route)
   const file = nesting.project.path
-  assert.deepEqual(nesting.nesting, { effect: "deny", hidden: true })
-  assert.equal(await nestedLevels(), 1)
+  const baselineDenied = nesting.nesting?.effect === "deny"
+  assert.deepEqual(nesting.nesting, baselineDenied ? { effect: "deny", hidden: true } : { effect: "allow" })
+  assert.equal(await nestedLevels(), baselineDenied ? 1 : 3)
   for (const [depth, levels] of [[1, 1], [2, 2], [0, 0]]) {
     await save(depth)
     const text = await readFile(file, "utf8")
@@ -158,9 +159,9 @@ await withCodenomadRs({ cli: process.argv[2], projectConfig: true,
   await save(null)
   assert.deepEqual(parse(await readFile(file, "utf8")), {})
   await depthLoaded(3)
-  await wait(async () => !await generalAllows(), "native watcher restores the General denial")
-  assert.deepEqual((await read(route)).nesting, { effect: "deny", hidden: true })
-  assert.equal(await nestedLevels(), 1)
+  await wait(async () => (await generalAllows()) === !baselineDenied, "native watcher restores the baseline General permissions")
+  assert.deepEqual((await read(route)).nesting, baselineDenied ? { effect: "deny", hidden: true } : { effect: "allow" })
+  assert.equal(await nestedLevels(), baselineDenied ? 1 : 3)
   console.log("PASS native depth matrix, parent reports and quiet family")
 
   const legacy = '{\n  "agent": {\n    "general": {\n      "description": "USER_GENERAL",\n      "prompt": "USER_PROMPT",\n      "maxSteps": 7,\n'

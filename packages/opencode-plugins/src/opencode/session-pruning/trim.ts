@@ -5,6 +5,7 @@ import { Schema } from "effect"
 import { contractSchema, hex64, nonNegativeInt, positiveInt, strRange, type ContractOutput } from "../../schema-contract"
 import { pruningBlockedSchema, type PruneResult } from "./contract"
 import { HISTORY_SLICE_MS } from "./history-content"
+import { reclaimReleasedMedia, releaseTrimmedMedia } from "./media-blob"
 import { messageStorage } from "./message-storage"
 import { ownedSession } from "./navigation-scope"
 import type { HistoryScope } from "./history-store"
@@ -120,34 +121,39 @@ export async function previewTrim(db: DatabaseSync, scope: HistoryScope, signal:
   } finally { db.exec("ROLLBACK") }
 }
 
-// Only the audited split-part cascade may follow a message deletion.
+// Only audited cascades may follow message, media or asset deletions.
 function checkCascades(db: DatabaseSync) {
   const incoming = db.prepare(`SELECT s.name, f."table" AS target, f."from" AS source, f."to" AS dest, f.on_delete
     FROM sqlite_schema s, pragma_foreign_key_list(s.name) f WHERE s.type='table'
-    AND lower(f."table") IN ('session_message','blob_ref','blob')`).all()
+    AND lower(f."table") IN ('session_message','blob_ref','blob','blob_ref_v2','blob_v2','session_asset')`).all()
   let cascade = false
   for (const fk of incoming) {
     if (fk.target === "session_message" && fk.name === "session_part" && fk.source === "message_id"
       && fk.dest === "id" && fk.on_delete === "CASCADE") cascade = true
-    else if (!(fk.target === "blob" && fk.name === "blob_ref" && fk.source === "hash" && fk.dest === "hash"))
-      throw new Error("Unsupported history cascade")
+    else if (fk.target === "blob" && fk.name === "blob_ref" && fk.source === "hash" && fk.dest === "hash") continue
+    else if (fk.target === "blob_v2" && fk.name === "blob_ref_v2" && fk.source === "blob_id" && fk.dest === "id") continue
+    else if (fk.target === "blob_v2" && fk.name === "session_asset" && fk.source === "blob_id" && fk.dest === "id"
+      && fk.on_delete === "SET NULL") continue
+    else throw new Error("Unsupported history cascade")
   }
   if (messageStorage(db).split && (!cascade || db.prepare("PRAGMA foreign_keys").get()?.foreign_keys !== 1))
     throw new Error("Missing part cascade")
 }
 
-function releaseMedia(db: DatabaseSync, sessionID: string, before: number, predicate: string) {
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='blob_ref' AND type='table'").get()) return
-  const refs = db.prepare(`DELETE FROM blob_ref WHERE session_id=? AND message_id IN
-    (SELECT id FROM session_message WHERE ${predicate}) RETURNING hash`).iterate(sessionID, sessionID, before)
-  const collect = db.prepare("DELETE FROM blob WHERE hash=? AND NOT EXISTS (SELECT 1 FROM blob_ref WHERE hash=?)")
-  for (const { hash } of refs) collect.run(hash, hash)
+function releaseSessionAssets(db: DatabaseSync, sessionID: string, before: number, predicate: string) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='session_asset' AND type='table'").get()) return
+  const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('session_asset')").all().map(row => String(row.name)))
+  if (!columns.has("session_id") || !columns.has("message_id")) throw new Error("Unsupported session_asset storage")
+  db.prepare(`DELETE FROM session_asset WHERE session_id=? AND message_id IN
+    (SELECT id FROM session_message WHERE ${predicate})`).run(sessionID, sessionID, before)
 }
 
 export function trimTransaction(db: DatabaseSync, request: TrimRequest,
   authorize: () => Extract<PruneResult, { status: "blocked" }>["reason"] | undefined, receiptPrefix: string): PruneResult {
   const { sessionID, keepID, count, revision } = trimInput.parse(request)
   const key = receiptPrefix + createHash("sha256").update(JSON.stringify(["trim", sessionID, keepID, count, revision])).digest("hex")
+  let released: string[] = []
+  let pruned: PruneResult | undefined
   db.exec("BEGIN IMMEDIATE")
   try {
     const reason = authorize()
@@ -170,7 +176,8 @@ export function trimTransaction(db: DatabaseSync, request: TrimRequest,
     if (!boundary || boundary.keepID !== keepID || step.value.revision !== revision || step.value.count !== count)
       return { status: "blocked", reason: "conflict" }
     const predicate = `session_id=? AND seq<? AND NOT (${step.value.protect})`
-    releaseMedia(db, sessionID, boundary.seq, predicate)
+    releaseSessionAssets(db, sessionID, boundary.seq, predicate)
+    released = releaseTrimmedMedia(db, sessionID, boundary.seq, predicate)
     const deleted = db.prepare(`DELETE FROM session_message WHERE ${predicate}`).run(sessionID, boundary.seq)
     if (deleted.changes !== count + step.value.markers) return { status: "blocked", reason: "conflict" }
     const retained = boundary.retained.digest("hex")
@@ -179,8 +186,10 @@ export function trimTransaction(db: DatabaseSync, request: TrimRequest,
       .run(key, JSON.stringify(retained), now, now).changes !== 1)
       return { status: "blocked", reason: "unsupported_storage" }
     db.exec("COMMIT")
-    return { status: "pruned", messageID: keepID, removedCount: count, revision: retained }
+    pruned = { status: "pruned", messageID: keepID, removedCount: count, revision: retained }
   } finally { if (db.isTransaction) db.exec("ROLLBACK") }
+  reclaimReleasedMedia(db, released)
+  return pruned
 }
 
 const hex64Digest = Schema.decodeUnknownSync(hex64)
