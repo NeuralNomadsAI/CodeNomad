@@ -29,8 +29,8 @@ use super::spec::registry_package_name;
 
 pub(crate) const INTEGRATION_CATALOG_RELEASES_URL: &str =
     "https://api.github.com/repos/NeuralNomadsAI/opencode-integrations/releases?per_page=100";
-pub(super) const INTEGRATION_CATALOG_CACHE_MS: u64 = 30_000;
-pub(super) const INTEGRATION_CATALOG_MAX_BYTES: usize = 256 * 1024;
+const INTEGRATION_CATALOG_CACHE_MS: u64 = 30_000;
+const INTEGRATION_CATALOG_MAX_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,31 +91,31 @@ pub(crate) struct IntegrationCatalogSources {
 }
 
 #[derive(Clone)]
-pub(super) struct KnownCatalog {
-    pub(super) catalog: IntegrationCatalog,
+struct KnownCatalog {
+    catalog: IntegrationCatalog,
     /// Full validated `catalog.json` document persisted verbatim so both Rust and TS reload it identically.
-    pub(super) raw_document: Value,
-    pub(super) fetched_at: String,
-    pub(super) revision: String,
+    raw_document: Value,
+    fetched_at: String,
+    revision: String,
 }
 
 #[derive(Clone)]
-pub(super) struct Attempt {
-    pub(super) at_ms: u64,
-    pub(super) ok: bool,
-    pub(super) until_ms: Option<u64>,
+struct Attempt {
+    at_ms: u64,
+    ok: bool,
+    until_ms: Option<u64>,
 }
 
 #[derive(Default)]
-pub(super) struct CatalogState {
+struct CatalogState {
     loaded: bool,
-    pub(super) known: Option<KnownCatalog>,
-    pub(super) attempt: Option<Attempt>,
-    pub(super) list_tag: Option<ListTag>,
+    known: Option<KnownCatalog>,
+    attempt: Option<Attempt>,
+    list_tag: Option<ListTag>,
     releases_url: Option<String>,
     /// Detached in-flight refresh task; held until download + persistence finish so dropping a caller
     /// never lets a second refresh race an older disk write.
-    pub(super) refreshing: Option<Arc<Notify>>,
+    refreshing: Option<Arc<Notify>>,
 }
 
 impl CatalogState {
@@ -305,6 +305,6 @@ pub(crate) fn integrations_for_spec<'a>(
         .collect()
 }
 
-pub(super) fn now_ms() -> u64 {
+fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
