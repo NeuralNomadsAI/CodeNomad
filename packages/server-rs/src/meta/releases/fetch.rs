@@ -1,0 +1,277 @@
+use reqwest::{Client, Url};
+use serde_json::{Value, json};
+
+use super::version::{is_rune_stable_tag, listed, tag, timestamp, version};
+use super::{OfferResult, compare_versions, is_alpha};
+
+const MAX_RELEASE_PAGES: usize = 20;
+const PAGE_SIZE: usize = 30;
+
+async fn get(client: &Client, url: Url, bytes: usize) -> Result<Value, ()> {
+    let response = client
+        .get(url)
+        .header("accept", "application/vnd.github+json")
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| ())?;
+    crate::opencode::read_json(response, bytes).await
+}
+
+async fn get_optional(client: &Client, url: Url, bytes: usize) -> Result<Option<Value>, ()> {
+    let response = client.get(url).header("accept", "application/vnd.github+json").send().await.map_err(|_| ())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let response = response.error_for_status().map_err(|_| ())?;
+    crate::opencode::read_json(response, bytes).await.map(Some)
+}
+
+fn release_url(repo: &str, release: &Value, release_tag: &str) -> String {
+    if let Some(url) = release.get("html_url").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        return url.to_owned();
+    }
+    let mut url = Url::parse("https://github.com/").unwrap();
+    url.path_segments_mut().unwrap().clear().extend(repo.split('/')).extend(["releases", "tag", release_tag]);
+    url.to_string()
+}
+
+fn stable_release(release: &Value, repo: &str) -> Option<(String, String)> {
+    if !listed(release) || release["prerelease"] == true {
+        return None;
+    }
+    let release_tag = tag(release);
+    let ver = version(release_tag);
+    if ver.is_empty() {
+        return None;
+    }
+    Some((ver.to_owned(), release_url(repo, release, release_tag)))
+}
+
+fn stable_from_list(list: &[Value], repo: &str) -> Option<(String, String)> {
+    let best = list.iter().filter(|r| listed(r) && r["prerelease"] != true).reduce(|best, r| {
+        let ordering =
+            timestamp(r).cmp(&timestamp(best)).then_with(|| compare_versions(version(tag(r)), version(tag(best))));
+        if ordering.is_gt() { r } else { best }
+    })?;
+    stable_release(best, repo)
+}
+
+async fn latest_stable_endpoint_release(client: &Client, mut base: Url, repo: &str) -> Result<Option<Value>, ()> {
+    base.path_segments_mut()
+        .map_err(|_| ())?
+        .clear()
+        .push("repos")
+        .extend(repo.split('/'))
+        .extend(["releases", "latest"]);
+    get_optional(client, base, 2 << 20).await
+}
+
+pub(super) async fn latest_stable_only(
+    client: &Client,
+    base: Url,
+    repo: &str,
+    installed: &str,
+) -> Result<(Option<Value>, Option<(String, String)>), ()> {
+    let mut stable = None;
+    if let Ok(Some(release)) = latest_stable_endpoint_release(client, base.clone(), repo).await {
+        stable = stable_release(&release, repo);
+        if is_rune_stable_tag(tag(&release)) && has_asset(&release, "latest-rune.json") {
+            return Ok((stable_rune_offer(&release, repo, installed), stable));
+        }
+    }
+    let mut list_url = base;
+    list_url.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
+    list_url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
+    match get(client, list_url, 16 << 20).await {
+        Ok(page) => {
+            let list = page.as_array().map(Vec::as_slice).unwrap_or_default();
+            let offer = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
+            Ok((offer, stable.or_else(|| stable_from_list(list, repo))))
+        }
+        Err(()) if stable.is_some() => Ok((None, stable)),
+        Err(()) => Err(()),
+    }
+}
+
+fn has_asset(release: &Value, name: &str) -> bool {
+    release["assets"].as_array().is_some_and(|assets| assets.iter().any(|asset| asset["name"] == name))
+}
+
+fn build_offer(release: &Value, repo: &str, newest: &str, newest_tag: &str) -> Value {
+    let channel = if is_alpha(newest_tag) {
+        "alpha"
+    } else if release["prerelease"] == true {
+        "preview"
+    } else {
+        "stable"
+    };
+    let mut offer = json!({
+        "version": newest,
+        "tag": newest_tag,
+        "url": release_url(repo, release, newest_tag),
+        "channel": channel,
+    });
+    if has_asset(release, "latest-rune.json") {
+        offer["rune"] = json!(true);
+    }
+    if let Some(date) = release.get("published_at").filter(|v| !v.is_null()).or_else(|| release.get("created_at")) {
+        offer["publishedAt"] = date.clone();
+    }
+    if let Some(notes) = release.get("body") {
+        offer["notes"] = notes.clone();
+    }
+    offer
+}
+
+fn stable_rune_offer(release: &Value, repo: &str, installed: &str) -> Option<Value> {
+    let newest_tag = tag(release);
+    if !listed(release)
+        || release["prerelease"] == true
+        || !is_rune_stable_tag(newest_tag)
+        || !has_asset(release, "latest-rune.json")
+    {
+        return None;
+    }
+    let current = version(installed);
+    let newest = version(newest_tag);
+    if current.is_empty() || newest == current || !compare_versions(newest, installed).is_gt() {
+        return None;
+    }
+    Some(build_offer(release, repo, newest, newest_tag))
+}
+
+fn newest_matching(list: &[Value], predicate: impl Fn(&Value) -> bool) -> Option<&Value> {
+    list.iter()
+        .filter(|r| listed(r) && predicate(r))
+        .reduce(|best, r| if timestamp(r) > timestamp(best) { r } else { best })
+}
+
+pub(super) fn select_latest<'a>(list: &'a [Value], feed: &str) -> Option<&'a Value> {
+    match feed {
+        "alpha" => newest_matching(list, |r| has_asset(r, "latest-rune.json")),
+        "preview" => newest_matching(list, |r| {
+            !is_alpha(tag(r)) && (has_asset(r, "latest.json") || has_asset(r, "latest-rune.json"))
+        }),
+        "stable" => list
+            .iter()
+            .filter(|r| {
+                listed(r) && r["prerelease"] != true && is_rune_stable_tag(tag(r)) && has_asset(r, "latest-rune.json")
+            })
+            .reduce(|best, r| {
+                let ordering = compare_versions(version(tag(r)), version(tag(best)))
+                    .then_with(|| timestamp(r).cmp(&timestamp(best)));
+                if ordering.is_gt() { r } else { best }
+            }),
+        _ => None,
+    }
+}
+
+pub(super) struct Offers {
+    pub(super) update: OfferResult,
+    pub(super) rune_update: OfferResult,
+    pub(super) stable: Option<(String, String)>,
+    pub(super) stable_rune: Option<Value>,
+}
+
+pub(super) async fn latest(
+    client: &Client,
+    mut base: Url,
+    repo: &str,
+    installed: &str,
+    feed: &str,
+) -> Result<Offers, ()> {
+    let origin = base.clone();
+    base.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
+    let current = version(installed);
+    let mut primary = None;
+    let mut compatible = None;
+    let mut known = None;
+    let mut known_rune = None;
+    let mut stable = None;
+    let mut stable_rune = None;
+    let mut rune_update = Ok(None);
+    for page in 1..=MAX_RELEASE_PAGES {
+        let mut url = base.clone();
+        url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
+        if page > 1 {
+            url.query_pairs_mut().append_pair("page", &page.to_string());
+        }
+        let Ok(Value::Array(list)) = get(client, url, 16 << 20).await else {
+            if primary.is_none() {
+                return Err(());
+            }
+            rune_update = Err(());
+            break;
+        };
+        stable = stable.or_else(|| stable_from_list(&list, repo));
+        stable_rune =
+            stable_rune.or_else(|| select_latest(&list, "stable").and_then(|r| stable_rune_offer(r, repo, installed)));
+        for release in list.iter().filter(|r| listed(r) && version(tag(r)) == current) {
+            known.get_or_insert_with(|| timestamp(release));
+            if has_asset(release, "latest-rune.json") {
+                known_rune.get_or_insert_with(|| timestamp(release));
+            }
+        }
+        // A legacy-only Preview ends just the legacy scan. Keep only the first candidate per client.
+        primary = primary.or_else(|| select_latest(&list, feed).cloned());
+        if primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
+            break;
+        }
+        if feed == "preview" {
+            compatible = newest_matching(&list, |r| !is_alpha(tag(r)) && has_asset(r, "latest-rune.json")).cloned();
+        }
+        if compatible.is_some() || list.len() < PAGE_SIZE {
+            break;
+        }
+    }
+    if stable.is_none()
+        && crate::bench::releases_fixture().is_none()
+        && let Ok(Some(release)) = latest_stable_endpoint_release(client, origin, repo).await
+    {
+        stable = stable_release(&release, repo);
+        if stable_rune.is_none() {
+            stable_rune = stable_rune_offer(&release, repo, installed);
+        }
+    }
+    let mut offers = Offers { update: Ok(None), rune_update, stable, stable_rune };
+    let Some(latest) = primary else { return Ok(offers) };
+    let probe = async |prefix: &str| -> Result<Option<i64>, ()> {
+        let mut url = base.clone();
+        url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
+        Ok(get_optional(client, url, 2 << 20)
+            .await?
+            .filter(|r| {
+                listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json"))
+            })
+            .map(|r| timestamp(&r))
+            .filter(|&ts| ts != 0))
+    };
+    // Both clients can need the same exact tag when the installed release is off the page.
+    let v_tag = tokio::sync::OnceCell::new();
+    let offer = async |release: &Value| -> OfferResult {
+        let newest_tag = tag(release);
+        let newest = version(newest_tag);
+        if current.is_empty() || newest == current {
+            return Ok(None);
+        }
+        let rune = has_asset(release, "latest-rune.json");
+        let mut baseline = if rune { known_rune } else { known };
+        if baseline.is_none() && rune && !current.contains('-') {
+            baseline = probe("rune-v").await?;
+        }
+        if baseline.is_none() {
+            baseline = (*v_tag.get_or_init(|| probe("v")).await)?;
+        }
+        let newer = baseline.map_or_else(|| compare_versions(newest, installed).is_gt(), |ts| timestamp(release) > ts);
+        Ok(newer.then(|| build_offer(release, repo, newest, newest_tag)))
+    };
+    if let Some(rune) = compatible {
+        (offers.update, offers.rune_update) = tokio::join!(offer(&latest), offer(&rune));
+    } else if has_asset(&latest, "latest-rune.json") {
+        offers.update = Ok(offer(&latest).await?);
+    } else {
+        offers.update = offer(&latest).await;
+    }
+    Ok(offers)
+}
