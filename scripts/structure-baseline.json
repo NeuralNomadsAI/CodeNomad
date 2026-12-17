@@ -135,7 +135,6 @@
     "packages/rune-app/src/preview/native_browser_hold.rs": 840,
     "packages/rune-app/src/preview/native_browser_page.rs": 1530,
     "packages/rune-app/src/preview/tests.rs": 1038,
-    "packages/rune-app/src/settings/config_files.rs": 1838,
     "packages/rune-app/src/settings/general.rs": 1247,
     "packages/rune-app/src/settings/info.rs": 1014,
     "packages/rune-app/src/settings/integrations/state.rs": 1184,
