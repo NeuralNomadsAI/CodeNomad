@@ -50,7 +50,6 @@
     "packages/rune-app/src/agent/tests.rs": 4940,
     "packages/rune-app/src/agent/viewport_tests.rs": 3512,
     "packages/rune-app/src/chat/actions.rs": 1066,
-    "packages/rune-app/src/chat/document.rs": 1093,
     "packages/rune-app/src/chat/document/local_images/tests.rs": 2398,
     "packages/rune-app/src/chat/events/mod.rs": 1025,
     "packages/rune-app/src/chat/media.rs": 1002,
