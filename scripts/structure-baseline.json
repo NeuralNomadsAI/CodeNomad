@@ -181,7 +181,6 @@
     "packages/rune-app/src/workspace/state/blank_cleanup.rs": 1289,
     "packages/rune-app/src/workspace/state/idle_markers/reconcile.rs": 1083,
     "packages/rune-app/src/workspace/state/idle_markers/tracker.rs": 1307,
-    "packages/rune-app/src/workspace/state/panel_state.rs": 1376,
     "packages/rune-app/src/workspace/state/temporary.rs": 1337,
     "packages/rune-app/src/workspace/state/tests/drafts/delivery.rs": 1075,
     "packages/rune-app/src/workspace/state/tests/tabs.rs": 1285,
