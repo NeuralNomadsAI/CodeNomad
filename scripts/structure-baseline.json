@@ -105,7 +105,6 @@
     "packages/rune-app/src/launcher/view.rs": 1156,
     "packages/rune-app/src/launcher/view/tests.rs": 3315,
     "packages/rune-app/src/missions/calendars/editor.rs": 919,
-    "packages/rune-app/src/missions/child_activity/native.rs": 1534,
     "packages/rune-app/src/missions/directory/tests_panel.rs": 1202,
     "packages/rune-app/src/missions/lifecycle.rs": 818,
     "packages/rune-app/src/missions/one_time/tests.rs": 1550,
