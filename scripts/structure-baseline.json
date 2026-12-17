@@ -104,7 +104,6 @@
     "packages/rune-app/src/platform/host/mod.rs": 838,
     "packages/rune-app/src/platform/host/tests.rs": 1754,
     "packages/rune-app/src/platform/launch.rs": 1066,
-    "packages/rune-app/src/platform/speech/hex/prepare.rs": 1216,
     "packages/rune-app/src/platform/updater.rs": 871,
     "packages/rune-app/src/preview/detached.rs": 862,
     "packages/rune-app/src/preview/native_browser_hold.rs": 840,
