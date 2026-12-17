@@ -1,0 +1,285 @@
+use super::{
+    Step, connection,
+    dispatch::{self, DispatchContext},
+    sync,
+};
+use crate::{Phase, State, chat, composer, settings, transport::Event, workspace as app_workspace};
+
+fn sync_agent_descendants(s: &mut State) -> bool {
+    let mut changed = false;
+    if let Some(active) = crate::workspace::active_session(s)
+        && s.agent.is_some()
+    {
+        let (project_id, children_ver) = s
+            .screen
+            .launcher()
+            .and_then(|l| {
+                let conn = l.connection.as_ref()?;
+                let project = l.project.as_ref()?;
+                Some((project.id.as_str(), conn.session_children_version()))
+            })
+            .map_or((None, 0), |(pid, ver)| (Some(pid), ver));
+        let idle_parent_ver = crate::workspace::session_parent_version(s);
+        let up_to_date = s.agent.as_ref().is_some_and(|agent| {
+            agent.descendants_stamp_matches(active, project_id, children_ver, idle_parent_ver)
+        });
+        if !up_to_date {
+            let active_owned = active.to_owned();
+            let project_owned = project_id.map(str::to_owned);
+            let mut descendants = std::collections::HashSet::new();
+            let mut queue = std::collections::VecDeque::from([active_owned.clone()]);
+            while let Some(cursor) = queue.pop_front() {
+                if descendants.len() >= 256 {
+                    break;
+                }
+                if let Some(l) = s.screen.launcher()
+                    && let (Some(conn), Some(project)) = (&l.connection, &l.project)
+                {
+                    for child in conn.session_children(project, &cursor) {
+                        if descendants.insert(child.id.clone()) {
+                            queue.push_back(child.id);
+                        }
+                    }
+                }
+                for child_id in crate::workspace::session_children_ids(s, &cursor) {
+                    if descendants.insert(child_id.clone()) {
+                        queue.push_back(child_id);
+                    }
+                }
+            }
+            if let Some(agent) = s.agent.as_mut() {
+                changed |= agent.sync_descendants(descendants);
+                agent.record_descendants_stamp(
+                    active_owned,
+                    project_owned,
+                    children_ver,
+                    idle_parent_ver,
+                );
+            }
+        }
+    }
+    changed
+}
+
+fn poll_previews(s: &mut State, visible: bool) -> bool {
+    let mut changed = false;
+    if let Some(reader) = &mut s.reader
+        && reader.provisional_expired()
+    {
+        (s.messages, s.can_older) = reader.expire_preview();
+        s.transcript_display.note_session_candidates_changed();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
+    }
+    let upgrading_unhydrated = s
+        .reader
+        .as_ref()
+        .is_some_and(chat::reader::Reader::has_unhydrated_preview);
+    if visible
+        && (s.messages.is_empty() || upgrading_unhydrated)
+        && let Some(backend) = s.transcript_display.messages.backend().cloned()
+        && let Some((mut rows, has_older)) = {
+            let mut reader = s.reader.take();
+            let taken = reader.as_mut().and_then(|reader| {
+                reader.take_fast_tail(&backend, |rows| {
+                    rows.iter()
+                        .any(|row| crate::chat::transcript::row_has_visible_content(s, row))
+                })
+            });
+            s.reader = reader;
+            taken
+        }
+    {
+        // Stage-1 fast tail preview paints the visible bottom of a cold session immediately while
+        // Stage-2 (`session-history/window`) loads the full authoritative window in parallel.
+        if upgrading_unhydrated && !s.messages.is_empty() {
+            let previous_rows = std::mem::take(&mut s.messages);
+            let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
+            if !unchanged {
+                chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+            }
+        }
+        s.can_older = has_older;
+        s.messages = rows;
+        s.transcript_display.note_session_candidates_changed();
+        if s.conversation_stream_connected {
+            crate::timeline::first_window_visible(s);
+        }
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
+    }
+    let upgrading_preview = s
+        .reader
+        .as_ref()
+        .is_some_and(|r| r.has_fast_tail_preview() || r.has_unhydrated_preview());
+    if visible
+        && (s.messages.is_empty() || upgrading_preview)
+        && s.transcript_display.messages.backend().is_some()
+        && let Some(page) = s
+            .reader
+            .as_mut()
+            .and_then(chat::reader::Reader::take_prefetched)
+    {
+        // The broker and point read agree on placement. The live reader still owns activity,
+        // attachments and settlement until its fenced sync completes.
+        let (mut rows, can_older) = if upgrading_preview {
+            (page.rows, page.older.is_some())
+        } else {
+            sync::initial_viewport(s, page.rows, page.older.is_some())
+        };
+        if upgrading_preview && !s.messages.is_empty() {
+            let previous_rows = std::mem::take(&mut s.messages);
+            let unchanged = sync::reuse_unchanged_rows(&previous_rows, &mut rows);
+            if !unchanged {
+                chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &rows);
+            }
+        }
+        s.can_older = can_older;
+        s.messages = rows;
+        s.transcript_display.note_session_candidates_changed();
+        if s.conversation_stream_connected {
+            crate::timeline::first_window_visible(s);
+        }
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
+    }
+    changed
+}
+
+pub(super) fn drain_chat(
+    s: &mut State,
+    limit: usize,
+    visible: bool,
+    affects_preferences: bool,
+    defer_reader_sync: bool,
+    clock: Option<f64>,
+) -> (bool, bool, bool) {
+    let visible = visible && crate::launcher::pending_selection(s).is_none();
+    let mut changed = false;
+    if !crate::launcher::selection_pending(s) {
+        if let Some(reader) = &mut s.reader {
+            reader.resume_after_selection();
+        }
+        crate::timeline::resume_after_selection(s);
+    }
+    changed |= sync_agent_descendants(s);
+    let agent_changed = s.agent.as_mut().is_some_and(|a| a.poll());
+    changed |= agent_changed;
+    let mut session_deleted = false;
+    if agent_changed
+        && s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::independent_status)
+        && let Some(agent) = &s.agent
+        && agent.online
+        && agent.known
+        && s.phase != Phase::Failed
+    {
+        let running = s.reader.as_ref().and_then(chat::reader::Reader::running);
+        s.phase = if running.unwrap_or(agent.running) {
+            Phase::Streaming
+        } else {
+            Phase::Ready
+        };
+        s.revision += 1;
+    }
+    let mut drained = false;
+    for _ in 0..limit {
+        let observation = s.incoming.as_ref().and_then(|r| r.try_recv().ok());
+        let content_lane = observation.is_none();
+        let event = observation.or_else(|| {
+            let history_bounds = s.tool_diff_preferences.history_bounds.get();
+            let reading = s.transcript_display.reading();
+            let cached_gap =
+                s.history_detached || s.reader.as_ref().is_some_and(chat::reader::Reader::has_gap);
+            s.reader.as_mut().and_then(|reader| {
+                reader.take_next(
+                    defer_reader_sync,
+                    reading,
+                    history_bounds,
+                    cached_gap,
+                    clock,
+                )
+            })
+        });
+        let Some(event) = event else {
+            drained = !s
+                .reader
+                .as_ref()
+                .is_some_and(chat::reader::Reader::has_deferred_sync);
+            break;
+        };
+        let Some(event) = dispatch::normalize_navigation(s, event, &mut changed) else {
+            continue;
+        };
+        if !matches!(&event, Event::AuthenticationRequired(..)) {
+            crate::timeline::observe(s, &event);
+        }
+        let stale_activity = matches!(&event, Event::ReaderSync { version, .. } | Event::GuardedReaderSync { version, .. }
+            if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
+        settings::connection_event(s, &event, affects_preferences);
+        let step = dispatch::dispatch_event(
+            s,
+            event,
+            DispatchContext {
+                visible,
+                affects_preferences,
+                content_lane,
+                stale_activity,
+                clock,
+            },
+            &mut session_deleted,
+        );
+        match step {
+            Step::Applied => {
+                s.revision += 1;
+                changed = true;
+            }
+            Step::SkipChanged => {
+                changed = true;
+            }
+            Step::Skip => {}
+        }
+    }
+    if drained && let Some((attempted, outcome)) = s.composer.deferred_prompt_receipt.take() {
+        composer::acknowledge(s, &attempted, outcome);
+        std::mem::take(&mut s.composer.restored);
+        app_workspace::capture(s);
+        s.revision += 1;
+        changed = true;
+    }
+    if connection::handle_incoming_closed(s) {
+        changed = true;
+    }
+    changed |= poll_previews(s, visible);
+    if chat::tools::children::Children::poll_and_promote(s)
+        | s.transcript_display.pictures.poll_in_view(
+            &s.reads,
+            &s.wake,
+            &s.transcript_display.tool_clock,
+            s.tool_diff_preferences.history_bounds.get(),
+        )
+        | super::super::receipts::Receipts::poll(s, visible)
+    {
+        s.revision += 1;
+        changed = true;
+    }
+    changed |= chat::reader::settle_discarded_inbox(s);
+    (
+        changed | chat::usage::family::Totals::poll(s),
+        session_deleted,
+        !drained,
+    )
+}
