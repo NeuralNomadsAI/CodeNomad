@@ -16,7 +16,7 @@ pub fn fold_gutter<S: 'static>(
     press: impl Fn(&mut S, usize, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark);
-    let m = metrics(dark);
+    let m = metrics_for(dark);
     let width = gutter_width(m.style, folds.ends.len());
     let gap = t.space(Space::Lg).px() - m.padding;
     let side = m.style.line_px();
@@ -72,7 +72,7 @@ pub fn projected_source(
     wrap: bool,
     highlights: Option<SearchHighlights<'_>>,
 ) -> El {
-    let m = metrics(dark);
+    let m = metrics_for(dark);
     let field = rune::rich(text, source_spans(dark, path, text, highlights))
         .key("file-source-text")
         .literal_direction()

@@ -150,11 +150,6 @@ impl SearchField {
         self
     }
 
-    pub fn dark(mut self, dark: bool) -> Self {
-        self.dark = dark;
-        self
-    }
-
     pub fn row_key(mut self, key: impl Into<String>) -> Self {
         self.row_key = Some(key.into());
         self

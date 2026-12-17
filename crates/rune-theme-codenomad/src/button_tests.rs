@@ -502,7 +502,6 @@ fn copy_buttons_and_migrated_text_buttons_preserve_role_and_keyboard_activation(
                 )
                 .child(
                     crate::document_reader::copy_button(
-                        true,
                         "Copy file",
                         false,
                         |s: &mut ActionHits, _| {
@@ -512,14 +511,9 @@ fn copy_buttons_and_migrated_text_buttons_preserve_role_and_keyboard_activation(
                     .key("doc-copy-idle"),
                 )
                 .child(
-                    crate::document_reader::copy_button(
-                        true,
-                        "Copied",
-                        true,
-                        |s: &mut ActionHits, _| {
-                            s.doc_copied += 1;
-                        },
-                    )
+                    crate::document_reader::copy_button("Copied", true, |s: &mut ActionHits, _| {
+                        s.doc_copied += 1;
+                    })
                     .key("doc-copy-done"),
                 )
                 .child(

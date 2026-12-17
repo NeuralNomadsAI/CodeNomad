@@ -132,10 +132,10 @@ fn reader_view_width(ui: &super::Ui) -> Option<f32> {
     })
 }
 
-fn scroll_to_match(ui: &super::Ui, offset: usize, dark: bool, wrap: bool, tx: &mut rune::Tx) {
+fn scroll_to_match(ui: &super::Ui, offset: usize, wrap: bool, tx: &mut rune::Tx) {
     let text = &ui.document.edit().text;
-    let source_layout = theme::editor::SourceLayout::new(dark, text, wrap, reader_view_width(ui));
-    let line_px = theme::source_font(dark).line_px();
+    let source_layout = theme::editor::source_layout(text, wrap, reader_view_width(ui));
+    let line_px = theme::source_font().line_px();
     let (x, y) = source_layout
         .offset_position(text, offset)
         .unwrap_or((0.0, 0.0));
@@ -178,7 +178,7 @@ pub(super) fn open_search(ui: &mut super::Ui, wrap: bool, tx: &mut rune::Tx) {
         ui.presentation.search.active_offset()
     };
     if let Some(offset) = offset {
-        scroll_to_match(ui, offset, layout::dark(), wrap, tx);
+        scroll_to_match(ui, offset, wrap, tx);
     }
 }
 
@@ -308,7 +308,6 @@ fn reader_content(s: &State) -> El {
     let Some(target) = ui.reader.target() else {
         return rune::el();
     };
-    let dark = layout::dark();
     let wrap = crate::workspace::file_wrap(s);
     let scope = ui.document.scope();
     let view_width = reader_view_width(ui);
@@ -410,7 +409,6 @@ fn reader_content(s: &State) -> El {
                 };
                 actions.push(
                     theme::search_button(
-                        dark,
                         t("messageSection.search.count.empty"),
                         ui.presentation.search.open,
                         document_action_tx(s, move |ui, tx| {
@@ -425,7 +423,6 @@ fn reader_content(s: &State) -> El {
                 );
                 actions.push(
                     theme::copy_button(
-                        dark,
                         t(if copied {
                             "markdown.codeBlock.copy.copied"
                         } else {
@@ -447,7 +444,6 @@ fn reader_content(s: &State) -> El {
                     let attach_path = target.path.clone();
                     actions.push(
                         theme::attach_button(
-                            dark,
                             t("instanceShell.gitChanges.actions.insertContext"),
                             document_state_action_tx(s, move |s, tx| {
                                 attach_path_to_composer(s, &attach_dir, &attach_path, false, tx);
@@ -460,7 +456,6 @@ fn reader_content(s: &State) -> El {
                     let wrap = crate::workspace::file_wrap(s);
                     actions.push(
                         theme::wrap_button(
-                            dark,
                             t(if wrap {
                                 "instanceShell.filesShell.disableWordWrap"
                             } else {
@@ -486,13 +481,11 @@ fn reader_content(s: &State) -> El {
                             ),
                             || {
                                 theme::source_view(
-                                    dark,
                                     theme::source_with_highlights(
-                                        dark,
                                         &target.path,
                                         text,
                                         wrap,
-                                        view_width.map(|width| theme::source_width(dark, width)),
+                                        view_width.map(theme::source_width),
                                         highlights,
                                     ),
                                     wrap,
@@ -501,61 +494,45 @@ fn reader_content(s: &State) -> El {
                         )
                     })
                 } else if format == Format::Html {
-                    theme::html_preview_viewport(
-                        dark,
-                        super::html_preview::VIEWPORT_KEY,
-                        &target.path,
-                    )
-                    .on_layout_tx(|s: &mut State, rect, tx| {
-                        super::html_preview::measure(s, rect, tx);
-                    })
+                    theme::html_preview_viewport(super::html_preview::VIEWPORT_KEY, &target.path)
+                        .on_layout_tx(|s: &mut State, rect, tx| {
+                            super::html_preview::measure(s, rect, tx);
+                        })
                 } else {
-                    theme::rendered_viewport(
-                        dark,
-                        if format == Format::Mermaid {
-                            const BODY: &str = "file-mermaid-preview";
-                            theme::mermaid_frame(
-                                theme::mermaid(text, BODY)
-                                    .map(|diagram| diagram.label(t("markdown.mermaid.diagram")))
-                                    .unwrap_or_else(|reason| {
-                                        let message =
-                                            matches!(reason, theme::MermaidFallback::Failed)
-                                                .then(|| t("markdown.mermaid.failed"));
-                                        theme::mermaid_fallback(message, text)
-                                    }),
-                            )
-                            .key(BODY)
-                        } else {
-                            let unwrapped = ui.presentation.unwrapped_blocks.clone();
-                            let input_scope = s.input_scope.clone();
-                            let revision = ui.document.revision();
-                            let pictures = ui.pictures.shown.clone();
-                            rune::col()
-                                .full_width()
-                                .pad(Space::Lg)
-                                .child(theme::markdown(
-                                    dark,
-                                    text,
-                                    view_width,
-                                    t("markdown.mermaid.diagram"),
-                                    t("rune.details"),
-                                    ui.presentation.details.clone(),
-                                    document_link(s),
-                                    move |index, _| !unwrapped.contains(&index),
-                                    move |section, code| {
-                                        code_controls(
-                                            dark,
-                                            &input_scope,
-                                            scope,
-                                            revision,
-                                            section,
-                                            code,
-                                        )
-                                    },
-                                    move |source| pictures.get(source).cloned(),
-                                ))
-                        },
-                    )
+                    theme::rendered_viewport(if format == Format::Mermaid {
+                        const BODY: &str = "file-mermaid-preview";
+                        theme::mermaid_frame(
+                            theme::mermaid(text, BODY)
+                                .map(|diagram| diagram.label(t("markdown.mermaid.diagram")))
+                                .unwrap_or_else(|reason| {
+                                    let message = matches!(reason, theme::MermaidFallback::Failed)
+                                        .then(|| t("markdown.mermaid.failed"));
+                                    theme::mermaid_fallback(message, text)
+                                }),
+                        )
+                        .key(BODY)
+                    } else {
+                        let unwrapped = ui.presentation.unwrapped_blocks.clone();
+                        let input_scope = s.input_scope.clone();
+                        let revision = ui.document.revision();
+                        let pictures = ui.pictures.shown.clone();
+                        rune::col()
+                            .full_width()
+                            .pad(Space::Lg)
+                            .child(theme::markdown(
+                                text,
+                                view_width,
+                                t("markdown.mermaid.diagram"),
+                                t("rune.details"),
+                                ui.presentation.details.clone(),
+                                document_link(s),
+                                move |index, _| !unwrapped.contains(&index),
+                                move |section, code| {
+                                    code_controls(&input_scope, scope, revision, section, code)
+                                },
+                                move |source| pictures.get(source).cloned(),
+                            ))
+                    })
                     .key("file-rendered-scroll")
                     .on_layout_tx({
                         let arm = document_action_tx(s, |ui, tx| {
@@ -660,12 +637,11 @@ fn reader_content(s: &State) -> El {
                             .step(&ui.document.edit().text, revision, delta)
                     };
                     if let Some(offset) = offset {
-                        scroll_to_match(ui, offset, dark, wrap, tx);
+                        scroll_to_match(ui, offset, wrap, tx);
                     }
                 })
             };
             theme::search_bar(
-                dark,
                 &ui.presentation.search.query,
                 t("messageSection.search.count.empty"),
                 &count_label,
@@ -693,7 +669,7 @@ fn reader_content(s: &State) -> El {
                             .on_query_changed(&ui.document.edit().text, revision)
                     };
                     if let Some(offset) = offset {
-                        scroll_to_match(ui, offset, dark, wrap, tx);
+                        scroll_to_match(ui, offset, wrap, tx);
                     }
                 }),
                 search_step(-1),
@@ -703,7 +679,7 @@ fn reader_content(s: &State) -> El {
         });
     let key_open_search = document_action_tx(s, move |ui, tx| open_search(ui, wrap, tx));
     let key_close_search = document_action_tx(s, |ui, tx| ui.presentation.search.close(tx));
-    theme::surface(dark)
+    theme::surface()
         .key(format!("file-reader-{scope}"))
         .role("region")
         .label(t("filesPanel.viewer"))
@@ -765,7 +741,6 @@ fn reader_content(s: &State) -> El {
 }
 
 fn code_controls(
-    dark: bool,
     input_scope: &std::rc::Rc<()>,
     scope: u64,
     revision: u64,
@@ -779,7 +754,6 @@ fn code_controls(
         format!("{section}-{index}")
     };
     let wrap = theme::wrap_button(
-        dark,
         t(if code.wrapped {
             "markdown.codeBlock.wrap.disable"
         } else {
@@ -798,7 +772,6 @@ fn code_controls(
     .key(format!("file-code-wrap-{node_key}"));
     let text = code.source.to_owned();
     let copy = theme::code_copy(
-        dark,
         t("markdown.codeBlock.copy.label"),
         screen::action_tx(input_scope, move |s, tx| {
             if current_markdown(s, scope, revision).is_some() {
@@ -808,7 +781,7 @@ fn code_controls(
         }),
     )
     .key(format!("file-code-copy-{node_key}"));
-    theme::code_header(dark, code.language.unwrap_or_default(), wrap, copy)
+    theme::code_header(code.language.unwrap_or_default(), wrap, copy)
 }
 fn current_markdown(s: &mut State, scope: u64, revision: u64) -> Option<&mut super::Ui> {
     s.files.as_mut().filter(|ui| {

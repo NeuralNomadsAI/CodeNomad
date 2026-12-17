@@ -33,31 +33,28 @@ fn header_icon_button<S: 'static>(dark: bool, button: IconButton<S>) -> IconButt
 }
 
 pub fn copy_button<S: 'static>(
-    dark: bool,
     label: &str,
     copied: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let dark = crate::layout::dark();
     header_icon_button(dark, IconButton::action(&COPY, label).copied(copied))
         .build_copy(dark, press)
 }
 
 pub fn search_button<S: 'static>(
-    dark: bool,
     label: &str,
     active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let dark = crate::layout::dark();
     header_icon_button(dark, IconButton::disclosure(&SEARCH, label, active))
         .on_press_tx(press)
         .build_for(dark)
 }
 
-pub fn attach_button<S: 'static>(
-    dark: bool,
-    label: &str,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
+pub fn attach_button<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+    let dark = crate::layout::dark();
     header_icon_button(dark, IconButton::action(&PAPERCLIP, label))
         .on_press_tx(press)
         .build_for(dark)
@@ -77,7 +74,6 @@ fn is_plain_escape(key: &rune::KeyEvent) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 pub fn search_bar<S: 'static>(
-    dark: bool,
     query: &TextEdit,
     placeholder: &str,
     count_label: &str,
@@ -92,6 +88,7 @@ pub fn search_bar<S: 'static>(
     on_next: impl Fn(&mut S, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let dark = crate::layout::dark();
     let t = tokens(dark);
     let border = t.metric("readerHeader", "borderBottomWidth").px();
     let edit = Rc::new(edit);
@@ -158,7 +155,6 @@ pub fn search_bar<S: 'static>(
     .key("file-search-close");
 
     let search = SearchField::boxed(input, "file-search-input")
-        .dark(dark)
         .field_size(FieldSize::Compact)
         .clear_button(!query.text.is_empty(), clear_label, move |s: &mut S, tx| {
             *clear_edit(s) = TextEdit::new("");
@@ -204,11 +200,11 @@ pub fn search_bar<S: 'static>(
         .child(search)
 }
 pub fn wrap_button<S: 'static>(
-    dark: bool,
     label: &str,
     active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let dark = crate::layout::dark();
     header_icon_button(dark, IconButton::toggle(&WRAP, label, active))
         .on_press_tx(press)
         .build_for(dark)
