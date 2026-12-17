@@ -144,7 +144,6 @@
     "packages/rune-app/src/workspace/tests.rs": 1433,
     "packages/server-rs/src/auth/remote.rs": 973,
     "packages/server-rs/src/auth/remote_tests.rs": 1761,
-    "packages/server-rs/src/events/hub.rs": 1014,
     "packages/server-rs/src/extensions/lifecycle.rs": 838,
     "packages/server-rs/src/extensions/script_plugin_data.rs": 851,
     "packages/server-rs/src/git/p95_tests.rs": 1768,
