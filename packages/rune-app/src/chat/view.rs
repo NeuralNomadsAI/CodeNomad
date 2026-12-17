@@ -351,7 +351,10 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                                 .then(shell::history_loading),
                         )
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
-                        .child(transcript::rows(s, touch)),
+                        .child(
+                            transcript::rows(s, touch)
+                                .drawn_rect_into(s.transcript_display.reading().rows_bounds()),
+                        ),
                 );
                 let history = super::selection::attach(s, cx, history, &mut overlays);
                 crate::timeline::transcript_area(

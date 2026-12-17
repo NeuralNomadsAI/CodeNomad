@@ -215,6 +215,7 @@ impl Reading {
                     epoch: self.frame_restore_epoch,
                     obs_offset: cur.offset,
                     obs_max: cur.max,
+                    obs_rows_height: self.rows_bounds.get()[3],
                     obs_seq: cur.seq,
                     direct_seq: cur.last_direct_seq,
                     queue_layout_seq: self.queue_layout_seq,
@@ -258,6 +259,7 @@ impl Reading {
                 epoch: self.frame_restore_epoch,
                 obs_offset: cur.offset,
                 obs_max: cur.max,
+                obs_rows_height: self.rows_bounds.get()[3],
                 obs_seq: cur.seq,
                 direct_seq: cur.last_direct_seq,
                 queue_layout_seq: self.queue_layout_seq,
@@ -309,7 +311,16 @@ pub(super) fn replay_anchor_present(s: &State, anchor: &Bookmark) -> bool {
     }
 }
 
-pub(super) fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32, f32, f32)> {
+#[derive(Clone, Copy)]
+pub(super) struct LiveHistoryMetrics {
+    pub(super) offset: f32,
+    pub(super) max: f32,
+    pub(super) rows_height: f32,
+    pub(super) width: f32,
+    pub(super) height: f32,
+}
+
+pub(super) fn live_history_metrics(cx: &rune::Cx<State>) -> Option<LiveHistoryMetrics> {
     // Query all four layout subscriptions unconditionally so Rune registers them in one frame.
     let rows_unscrolled = rune_theme_codenomad::layout::layout_rect(cx, "rows");
     let rows_scrolled = rune_theme_codenomad::layout::window_layout(cx, "rows");
@@ -323,19 +334,32 @@ pub(super) fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32, f3
     ) else {
         return None;
     };
-    let live_offset =
-        (rows_unscrolled[1] - rows_scrolled[1]) - (hist_unscrolled[1] - hist_scrolled[1]);
-    let live_max = ((rows_unscrolled[1] + rows_unscrolled[3])
+    let offset = (rows_unscrolled[1] - rows_scrolled[1]) - (hist_unscrolled[1] - hist_scrolled[1]);
+    let max = ((rows_unscrolled[1] + rows_unscrolled[3])
         - (hist_unscrolled[1] + hist_unscrolled[3]))
         .max(0.0);
-    let (live_w, live_h) = (hist_unscrolled[2], hist_unscrolled[3]);
-    (live_offset.is_finite() && live_max.is_finite() && live_w.is_finite() && live_h.is_finite())
-        .then_some((live_offset, live_max, live_w, live_h))
+    let rows_height = rows_unscrolled[3];
+    let (width, height) = (hist_unscrolled[2], hist_unscrolled[3]);
+    (offset.is_finite()
+        && max.is_finite()
+        && rows_height.is_finite()
+        && width.is_finite()
+        && height.is_finite())
+    .then_some(LiveHistoryMetrics {
+        offset,
+        max,
+        rows_height,
+        width,
+        height,
+    })
 }
 
-// Prepending virtual rows shifts the offset and scroll extent by the same amount.
-pub(super) fn layout_compensated(delta: f32, growth: f32) -> bool {
-    growth.abs() > 0.5 && (delta - growth).abs() <= 0.5
+// Prepending or measuring virtual rows shifts the offset by the height change of `rows`, which
+// equals total scrollport growth unless a sibling above `rows` (such as a session banner) also
+// changed height during the same commit pass.
+pub(super) fn layout_compensated(delta: f32, growth: f32, rows_growth: Option<f32>) -> bool {
+    (growth.abs() > 0.5 && (delta - growth).abs() <= 0.5)
+        || rows_growth.is_some_and(|rg| rg.abs() > 0.5 && (delta - rg).abs() <= 0.5)
 }
 
 pub(crate) fn probe_resuming_scroll(s: &State, cx: &rune::Cx<State>) {
@@ -356,20 +380,22 @@ pub(crate) fn probe_resuming_scroll(s: &State, cx: &rune::Cx<State>) {
     {
         return;
     }
-    let Some((live_offset, live_max, live_w, live_h)) = live_history_metrics(cx) else {
+    let Some(live) = live_history_metrics(cx) else {
         return;
     };
-    if (live_w - cur.viewport_w).abs() > 0.5
-        || live_h > cur.viewport_h + 0.5
-        || layout_compensated(live_offset - cur.offset, live_max - cur.max)
+    let obs_rows_height = reading.rows_bounds.get()[3];
+    let rows_growth = (obs_rows_height > 0.5).then_some(live.rows_height - obs_rows_height);
+    if (live.width - cur.viewport_w).abs() > 0.5
+        || live.height > cur.viewport_h + 0.5
+        || layout_compensated(live.offset - cur.offset, live.max - cur.max, rows_growth)
     {
         return;
     }
-    let live_at_bottom = live_max <= 0.5 || live_offset >= live_max - 0.5;
-    if live_at_bottom && (cur.at_bottom() || cur.offset > live_max + 0.5) {
+    let live_at_bottom = live.max <= 0.5 || live.offset >= live.max - 0.5;
+    if live_at_bottom && (cur.at_bottom() || cur.offset > live.max + 0.5) {
         return;
     }
-    if (live_offset - cur.offset).abs() > 0.5 {
+    if (live.offset - cur.offset).abs() > 0.5 {
         reading.last_touch_probe_seq.set(cur.seq);
         reading.note_pending_manual_scroll();
     }

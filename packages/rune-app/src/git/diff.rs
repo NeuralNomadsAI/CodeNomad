@@ -320,6 +320,10 @@ mod tests {
             for side in &reader.images {
                 let side = side.as_ref().expect(path);
                 assert!(side.is_ready(), "{path}: {:?}", side.error());
+                if crate::files::document::is_unavailable_avif_codec(path, side.error()) {
+                    continue;
+                }
+                assert!(side.error().is_none(), "{path}: {:?}", side.error());
                 let mut rt = rune::Runtime::new(
                     side.clone(),
                     |image: &Image, _cx: &mut rune::Cx<Image>| {
