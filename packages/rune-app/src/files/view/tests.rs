@@ -319,7 +319,7 @@ fn private_image_bytes_decode_and_mount_without_url_requests() {
         let cases: serde_json::Value =
             serde_json::from_str(include_str!("../../../tests/fixtures/reader-content.json"))
                 .unwrap();
-        for case in cases["images"].as_array().unwrap() {
+        'cases: for case in cases["images"].as_array().unwrap() {
             let http = http::Http::new().await;
             let name = case["name"].as_str().unwrap();
             let mut rt = runtime(http.ui(Store::default(), "images"));
@@ -336,6 +336,11 @@ fn private_image_bytes_decode_and_mount_without_url_requests() {
                         image.is_ready(),
                         "{name}: presentation.ready without ready image"
                     );
+                    if crate::files::document::is_unavailable_avif_codec(name, image.error()) {
+                        assert!(rt.take_url_requests().is_empty());
+                        http.quiet().await;
+                        continue 'cases;
+                    }
                     assert!(image.error().is_none(), "{name}: {:?}", image.error());
                     break;
                 }

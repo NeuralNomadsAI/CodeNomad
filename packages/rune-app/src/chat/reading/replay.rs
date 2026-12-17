@@ -23,20 +23,22 @@ pub(crate) fn wheel_restore_probe(s: &State, cx: &rune::Cx<State>) -> Option<El>
                 fr.checked.set(Some(None));
                 return None;
             }
-            let (live_offset, live_max, _, _) = live_history_metrics(cx)?;
+            let live = live_history_metrics(cx)?;
             // A jump to Latest can shift the virtual rows during layout. A pan away
             // from an already reached bottom still counts when new rows arrive.
-            let delta = live_offset - fr.obs_offset;
-            let growth = live_max - fr.obs_max;
+            let delta = live.offset - fr.obs_offset;
+            let growth = live.max - fr.obs_max;
+            let rows_growth =
+                (fr.obs_rows_height > 0.5).then_some(live.rows_height - fr.obs_rows_height);
             let comparable = match fr.target {
                 FrameRestoreTarget::FromBottom => {
                     growth.abs() <= 0.5 || (observed.at_bottom() && growth > 0.0 && delta < 0.0)
                 }
-                FrameRestoreTarget::Anchor(..) => !layout_compensated(delta, growth),
+                FrameRestoreTarget::Anchor(..) => !layout_compensated(delta, growth, rows_growth),
                 _ => true,
             };
             let detected =
-                (comparable && delta.abs() > 0.5).then(|| live_offset.clamp(0.0, fr.obs_max));
+                (comparable && delta.abs() > 0.5).then(|| live.offset.clamp(0.0, fr.obs_max));
             fr.checked.set(Some(detected));
             detected?
         }
@@ -282,6 +284,7 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
                         epoch: reading.frame_restore_epoch,
                         obs_offset: 0.0,
                         obs_max: 0.0,
+                        obs_rows_height: reading.rows_bounds.get()[3],
                         obs_seq: cur.seq,
                         direct_seq: cur.last_direct_seq,
                         queue_layout_seq,
@@ -341,6 +344,7 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
                     epoch: reading.frame_restore_epoch,
                     obs_offset: dest,
                     obs_max: cur.max,
+                    obs_rows_height: reading.rows_bounds.get()[3],
                     obs_seq: cur.seq,
                     direct_seq: cur.last_direct_seq,
                     queue_layout_seq,

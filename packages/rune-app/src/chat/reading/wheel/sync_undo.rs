@@ -195,6 +195,7 @@ fn install_frame_restore(
         epoch: reading.frame_restore_epoch,
         obs_offset,
         obs_max,
+        obs_rows_height: reading.rows_bounds.get()[3],
         obs_seq: cur.seq,
         direct_seq: cur.last_direct_seq,
         queue_layout_seq: reading.queue_layout_seq,

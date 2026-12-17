@@ -157,6 +157,7 @@ struct FrameRestore {
     epoch: u64,
     obs_offset: f32,
     obs_max: f32,
+    obs_rows_height: f32,
     obs_seq: u64,
     direct_seq: u64,
     queue_layout_seq: u64,
@@ -203,6 +204,7 @@ pub(crate) struct Reading {
     sync_undo_gesture_moved: bool,
     last_touch_probe_seq: Cell<u64>,
     scroll_state: Rc<Cell<ScrollObserved>>,
+    rows_bounds: DrawnRect,
     live_rows: Rc<RefCell<HashMap<String, (Weak<()>, DrawnRect)>>>,
     passage: Option<Passage>,
     pub(crate) deferred_passage: Option<(String, f32)>,
@@ -265,6 +267,7 @@ impl Default for Reading {
             sync_undo_gesture_moved: false,
             last_touch_probe_seq: Cell::new(0),
             scroll_state: Rc::new(Cell::new(ScrollObserved::default())),
+            rows_bounds: DrawnRect::new([0.0; 4]),
             live_rows: Rc::new(RefCell::new(HashMap::new())),
             passage: None,
             deferred_passage: None,
@@ -289,6 +292,10 @@ impl Reading {
 
     fn scroll_state(&self) -> Rc<Cell<ScrollObserved>> {
         self.scroll_state.clone()
+    }
+
+    pub(crate) fn rows_bounds(&self) -> &DrawnRect {
+        &self.rows_bounds
     }
 
     pub(crate) fn manual_scroll_seq(&self) -> u64 {
