@@ -1,6 +1,6 @@
 # CodeNomad
 
-[English](../README.md) · **简体中文**
+[English](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · **简体中文** · [עברית](README.he.md) · [Türkçe](README.tr.md) · [नेपाली](README.ne.md)
 
 ## 面向开发者的纯 Rust OpenCode 原生客户端
 
