@@ -171,7 +171,6 @@
     "packages/server-rs/src/sessions/automations.rs": 1489,
     "packages/server-rs/src/sessions/favorites.rs": 890,
     "packages/server-rs/src/sessions/pruning_tests.rs": 1807,
-    "packages/server-rs/src/settings/document.rs": 1090,
     "packages/server-rs/src/settings/mod.rs": 804,
     "packages/server-rs/src/settings/tests.rs": 1600,
     "packages/server-rs/src/speech/tests.rs": 1065,
