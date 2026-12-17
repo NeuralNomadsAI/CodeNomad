@@ -6,7 +6,6 @@
   "oversizedFiles": {
     "crates/codenomad-client/src/backend.rs": 1537,
     "crates/codenomad-client/src/catalog_tests.rs": 2097,
-    "crates/codenomad-client/src/content/tool_live.rs": 1550,
     "crates/codenomad-client/src/git.rs": 850,
     "crates/codenomad-client/src/history.rs": 977,
     "crates/codenomad-client/src/http/session_cache.rs": 1078,
