@@ -84,7 +84,9 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             move |policy| {
                 updates.update(move |s, _| {
                     crate::platform::window_placement::profile_policy_changed(&policy.generation);
-                    crate::workspace::profile_policy_changed(s, policy);
+                    if let Some(ui) = s.workspace.as_mut() {
+                        ui.profile_policy_changed(policy);
+                    }
                 });
             },
         );

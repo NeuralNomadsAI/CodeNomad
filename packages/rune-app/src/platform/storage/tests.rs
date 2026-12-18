@@ -23,7 +23,7 @@ fn diagnostic_storage_blob_repair_depends_on_length() {
     let store = crate::platform::block_on(super::Store::open(dir.0.clone())).unwrap();
     let save = || {
         store
-            .save_draft_snapshot_exit(
+            .save_draft_snapshot_exit::<crate::workspace::Snapshot>(
                 snapshot.clone(),
                 [(digest.clone(), std::sync::Arc::from(original.as_slice()))].into(),
             )
@@ -711,7 +711,7 @@ fn pre_rename_snapshot_and_blob_supersession_skips_publish_and_keeps_previous_bl
     let payloads1 = [(digest1.clone(), std::sync::Arc::from(blob1.as_slice()))].into();
     assert!(
         files
-            .save_snapshot_with(&snap1, &payloads1, || true)
+            .save_snapshot_with::<crate::workspace::Snapshot>(&snap1, &payloads1, || true)
             .unwrap()
     );
 
@@ -723,7 +723,7 @@ fn pre_rename_snapshot_and_blob_supersession_skips_publish_and_keeps_previous_bl
     // (3) save_file_inner entry for state.json, and (4) pre-rename inside publish.
     let checks = std::sync::atomic::AtomicUsize::new(0);
     let published = files
-        .save_snapshot_with(&snap2, &payloads2, || {
+        .save_snapshot_with::<crate::workspace::Snapshot>(&snap2, &payloads2, || {
             checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3
         })
         .unwrap();

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 async fn load_snapshot(store: &Store) -> Result<Option<Snapshot>> {
     #[cfg(not(target_arch = "wasm32"))]
-    return store.load_draft_snapshot().await;
+    return store.load_draft_snapshot::<Snapshot>().await;
     #[cfg(target_arch = "wasm32")]
     store.load().await.and_then(|bytes| {
         bytes
@@ -73,9 +73,10 @@ impl Persistence {
                         let snapshot = {
                             let sources = crate::host::tauri_client_state_sources(&layout_dir);
                             match super::load_desktop_snapshot(&store, &layout_dir, sources).await {
-                                Ok(Some(bytes)) => {
-                                    store.hydrate_draft_snapshot(bytes).await.map(Some)
-                                }
+                                Ok(Some(bytes)) => store
+                                    .hydrate_draft_snapshot::<Snapshot>(bytes)
+                                    .await
+                                    .map(Some),
                                 Ok(None) => Ok(None),
                                 Err(err) => Err(err),
                             }

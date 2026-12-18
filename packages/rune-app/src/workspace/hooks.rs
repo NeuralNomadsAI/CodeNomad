@@ -64,6 +64,16 @@ fn enforce_recall_budget(s: &mut State, protected_recall_id: i64) {
 }
 
 impl ShellHooks {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) fn can_new_tab(&self, s: &State) -> bool {
+        super::state::can_new(s)
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) fn new_tab(&self, s: &mut State, tx: &mut Tx) {
+        super::state::new_tab(s, tx);
+    }
+
     pub(crate) fn composer(&self) -> ComposerHooks {
         ComposerHooks {
             default_budget_bytes: super::memory_budget::Limits::DEFAULT.global_bytes,

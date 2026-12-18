@@ -32,7 +32,9 @@ impl Profile {
 
     fn restore(&self) -> State {
         let store = self.open();
-        let saved = block_on(store.load_draft_snapshot()).unwrap().unwrap();
+        let saved = block_on(store.load_draft_snapshot::<Snapshot>())
+            .unwrap()
+            .unwrap();
         let mut ui = Ui::new();
         ui.hydrate(saved);
         ui.ready = true;
@@ -126,7 +128,11 @@ fn native_device_draft_drops_only_removed_and_expired_payloads() {
     let store = profile.open();
     assert!(block_on(store.clear_startup_state()).unwrap().all_ok());
     assert_eq!(fs::read_dir(profile.blobs()).unwrap().count(), 0);
-    assert!(block_on(store.load_draft_snapshot()).unwrap().is_none());
+    assert!(
+        block_on(store.load_draft_snapshot::<Snapshot>())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

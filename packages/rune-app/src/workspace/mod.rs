@@ -5,7 +5,7 @@ pub(crate) use hooks::{ShellHooks, ShellTabState};
 pub(crate) mod memory_budget;
 #[cfg(test)]
 mod memory_budget_tests;
-pub(crate) mod opening;
+pub(crate) use crate::platform::opening;
 pub(crate) mod outlines;
 pub(crate) use crate::panel_layout::{self, MAX_PANEL_WIDTH, PANEL_WIDTH_KEYS};
 mod persistence;
@@ -40,14 +40,10 @@ pub(crate) use state::evict_for_probe;
 pub(crate) use state::file_wrap;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(crate) use state::native_window_store;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::poll_cached_notifications;
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use state::profile_policy_changed;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use state::revoke_cached_sessions;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use state::set_files_tab;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -159,7 +155,8 @@ use snapshot_validation::{
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use snapshot_validation::{id_character, safe_key};
 
-pub(crate) use crate::composer::draft_storage::{MAX_DRAFTS, MAX_SNAPSHOT_BYTES as MAX_BYTES};
+pub(crate) use crate::composer::draft_storage::MAX_DRAFTS;
+pub(crate) use crate::platform::storage::{FILE_WRAP_KEY, MAX_BYTES};
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
 const MAX_TABS: usize = 32;
 pub(crate) const MAX_TABS_LIMIT: usize = MAX_TABS;
@@ -186,8 +183,6 @@ pub(crate) fn trim_seen_interruptions(map: &mut BTreeMap<String, u64>) {
     }
 }
 
-pub(crate) const FILE_WRAP_KEY: &str = "opencode-session-right-panel-files-word-wrap-v1";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub revision: u64,
@@ -196,14 +191,6 @@ pub struct Snapshot {
     pub file_wrap: Option<bool>,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const MAX_DRAFT_BLOB_FILE: usize = crate::composer::draft::MAX_FILE;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn valid_draft_blob_digest(digest: &str) -> bool {
-    crate::composer::draft_storage::valid_digest(digest)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -219,21 +206,29 @@ impl Snapshot {
             })
             .flatten()
     }
+}
 
-    pub(crate) fn draft_blob_payloads(&self) -> BTreeMap<String, std::sync::Arc<[u8]>> {
+#[cfg(not(target_arch = "wasm32"))]
+impl crate::platform::storage::DraftSnapshot for Snapshot {
+    fn decode_saved(bytes: &[u8]) -> crate::history::Result<Self> {
+        decode(bytes).map_err(|_| "invalid saved workspace".into())
+    }
+
+    fn draft_blob_payloads(&self) -> BTreeMap<String, std::sync::Arc<[u8]>> {
         self.draft_attachment_parts()
             .flat_map(SavedParts::blobs)
             .filter_map(|blob| Some((blob.digest.clone(), blob.bytes.as_ref()?.clone())))
             .collect()
     }
 
-    pub(crate) fn draft_blob_digests(&self) -> impl Iterator<Item = &str> {
+    fn draft_blob_digests(&self) -> BTreeSet<String> {
         self.draft_attachment_parts()
             .flat_map(SavedParts::blobs)
-            .map(|blob| blob.digest.as_str())
+            .map(|blob| blob.digest.clone())
+            .collect()
     }
 
-    pub(crate) fn admitted_draft_blobs(
+    fn admitted_draft_blobs(
         &self,
         mut read: impl FnMut(&str, usize) -> Option<std::sync::Arc<[u8]>>,
     ) -> BTreeMap<String, std::sync::Arc<[u8]>> {
@@ -245,7 +240,10 @@ impl Snapshot {
                 break;
             }
             if seen.insert(blob.digest.as_str())
-                && let Some(bytes) = read(&blob.digest, remaining.min(MAX_DRAFT_BLOB_FILE))
+                && let Some(bytes) = read(
+                    &blob.digest,
+                    remaining.min(crate::platform::storage::MAX_DRAFT_BLOB_FILE),
+                )
             {
                 remaining -= bytes.len();
                 payloads.insert(blob.digest.clone(), bytes);
@@ -254,10 +252,7 @@ impl Snapshot {
         payloads
     }
 
-    pub(crate) fn attach_draft_blob_bytes(
-        &mut self,
-        payloads: &BTreeMap<String, std::sync::Arc<[u8]>>,
-    ) {
+    fn attach_draft_blob_bytes(&mut self, payloads: &BTreeMap<String, std::sync::Arc<[u8]>>) {
         for workspace in self.tabs.iter_mut().filter_map(|tab| match tab {
             Tab::Workspace(workspace) => Some(workspace),
             Tab::Blank | Tab::SideCar(_) => None,
