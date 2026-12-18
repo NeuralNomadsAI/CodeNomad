@@ -17,7 +17,8 @@ use tokio_util::sync::CancellationToken;
 use super::{Harness, enc};
 use crate::{
     auth::{Principal, devices, remote, tls},
-    opencode::{SESSION_LOCATED_ELSEWHERE, proxy},
+    opencode::SESSION_LOCATED_ELSEWHERE,
+    opencode_proxy as proxy,
     worktrees::fence,
 };
 

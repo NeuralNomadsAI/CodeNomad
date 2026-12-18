@@ -21,7 +21,8 @@ use uuid::Uuid;
 use crate::{
     App, Shared, Workspace,
     auth::{Principal, devices},
-    opencode::{Native, proxy},
+    opencode::Native,
+    opencode_proxy as proxy,
 };
 
 struct FakeNative {

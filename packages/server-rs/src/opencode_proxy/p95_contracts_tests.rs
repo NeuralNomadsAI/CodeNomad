@@ -23,12 +23,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{
-    App, Shared, Workspace,
-    auth::Principal,
-    opencode::{Native, proxy},
-    worktrees::fence,
-};
+use crate::{App, Shared, Workspace, auth::Principal, opencode::Native, opencode_proxy as proxy, worktrees::fence};
 
 mod background_shells;
 #[path = "regression_proxy.rs"]

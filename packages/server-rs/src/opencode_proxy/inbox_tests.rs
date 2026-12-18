@@ -25,7 +25,8 @@ use uuid::Uuid;
 use crate::{
     App, Shared, Workspace,
     auth::{Principal, devices, remote, tls},
-    opencode::{Native, SESSION_LOCATED_ELSEWHERE, proxy},
+    opencode::{Native, SESSION_LOCATED_ELSEWHERE},
+    opencode_proxy as proxy,
     worktrees::fence,
 };
 
