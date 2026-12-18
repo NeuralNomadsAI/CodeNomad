@@ -49,6 +49,7 @@ pub(crate) fn submit_address(s: &mut State, tx: &mut Tx) {
             return;
         }
     };
+    s.preview.viewport_picker_scope = None;
     let tab_key = active_tab_key(s);
     open_session_preview(s, &session_id, &tab_key, Some(&normalized), None, tx);
 }
@@ -81,12 +82,14 @@ pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
             && let Some(key) = entry.history.frame_step(false)
             && s.preview.platform.step(key, false)
         {
+            s.preview.viewport_picker_scope = None;
             return;
         }
         if native && entry.native_history_known {
             if entry.native_can_back {
                 entry.error = None;
                 entry.history.back();
+                s.preview.viewport_picker_scope = None;
                 s.preview.platform.go_back();
                 tx.instant();
                 return;
@@ -132,12 +135,14 @@ pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
             && let Some(key) = entry.history.frame_step(true)
             && s.preview.platform.step(key, true)
         {
+            s.preview.viewport_picker_scope = None;
             return;
         }
         if native && entry.native_history_known {
             if entry.native_can_forward {
                 entry.error = None;
                 entry.history.forward();
+                s.preview.viewport_picker_scope = None;
                 s.preview.platform.go_forward();
                 tx.instant();
                 return;
@@ -156,6 +161,7 @@ pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
 }
 
 fn navigate_session_history_url(s: &mut State, session_id: &str, url: &str, tx: &mut Tx) {
+    s.preview.viewport_picker_scope = None;
     navigate_session(s, session_id, Some(url), active_backend(s));
     sync(s);
     tx.instant();
@@ -175,6 +181,7 @@ pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
         && let Some(entry) = s.preview.sessions.get_mut(&session_id)
         && !entry.loading
     {
+        s.preview.viewport_picker_scope = None;
         if entry.restricted && !entry.can_navigate_resolved() {
             let target = entry.target_url.clone();
             entry.error = None;

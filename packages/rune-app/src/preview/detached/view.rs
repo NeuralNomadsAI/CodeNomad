@@ -170,12 +170,9 @@ fn body(s: &State) -> El {
         .preview
         .detached_bounds
         .is_some_and(|[_, _, width, _]| theme::compact_toolbar(width));
-    let mut overlays = Vec::new();
-    let picker = super::super::viewport_picker::view_detached(
-        entry,
-        detached.viewport_picker_open,
-        Some(&mut overlays),
-    );
+    let picker =
+        super::super::viewport_picker::trigger_detached(entry, detached.viewport_picker_open);
+    let strip = super::super::viewport_picker::strip_detached(entry, detached.viewport_picker_open);
     let controls = [
         picker,
         Some(theme::detach_button(
@@ -193,6 +190,7 @@ fn body(s: &State) -> El {
     let toolbar = theme::toolbar(
         t("sessionPreview.title"),
         compact,
+        true,
         None,
         &entry.address,
         t("sessionPreview.open.label"),
@@ -242,6 +240,5 @@ fn body(s: &State) -> El {
     } else {
         rune::el()
     };
-    let shell = theme::viewport_shell(toolbar, None, content, measure);
-    rune_theme_codenomad::layout::with_overlays(shell, overlays)
+    theme::viewport_shell(toolbar, strip, None, content, measure)
 }

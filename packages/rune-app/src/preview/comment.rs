@@ -74,8 +74,12 @@ pub(super) fn navigated(s: &mut App, session: &str) {
 }
 
 pub(super) fn toggle(s: &mut App, tx: &mut Tx) {
+    let enable = !enabled(s);
+    if enable {
+        s.preview.viewport_picker_scope = None;
+    }
     s.preview.comment = State {
-        scope: (!enabled(s)).then(|| s.input_scope.clone()),
+        scope: enable.then(|| s.input_scope.clone()),
         ..Default::default()
     };
     super::sync(s);

@@ -9,7 +9,7 @@ pub use surfaces::{
     comment_dialog, comment_target_summary, sidecar_caption, sidecar_list_row,
     sidecar_status_badge, status_card,
 };
-pub use viewport::{ViewportIcon, viewport_picker, viewport_shell};
+pub use viewport::{ViewportIcon, viewport_shell, viewport_strip, viewport_trigger};
 pub use window::display_scale;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub use window::floating_window_spec;
@@ -104,6 +104,7 @@ pub fn header_toggle<S: 'static>(
 pub fn toolbar<S: 'static>(
     title: &str,
     compact: bool,
+    detached: bool,
     locked_base: Option<&str>,
     address: &TextEdit,
     address_label: &str,
@@ -126,6 +127,13 @@ pub fn toolbar<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    // Keep toolbar tooltips out of the native child WebView below: above the toolbar when
+    // docked inside the main window, and horizontally along the toolbar when detached at y=0.
+    let (leading_help_side, trailing_help_side) = if detached {
+        (rune::Side::Right, rune::Side::Left)
+    } else {
+        (rune::Side::Top, rune::Side::Top)
+    };
     let edit = Rc::new(on_edit);
     let edit_for_input = Rc::clone(&edit);
     let edit_for_clear = edit;
@@ -152,6 +160,7 @@ pub fn toolbar<S: 'static>(
         "web-preview-address",
     )
     .without_leading_icon()
+    .clear_help_side(trailing_help_side)
     .clear_button(
         !navigating && !address.text.is_empty(),
         clear_label,
@@ -191,21 +200,24 @@ pub fn toolbar<S: 'static>(
     address_row = address_row.child(address_input.grow(1.0).shrink().min_w(0.0));
 
     let navigation = [
-        toolbar_icon_button_mirrored("web-preview-back", &BACK, back_label, !can_back, on_back),
+        toolbar_icon_button_mirrored("web-preview-back", &BACK, back_label, !can_back, on_back)
+            .help_side(leading_help_side),
         toolbar_icon_button_mirrored(
             "web-preview-forward",
             &FORWARD,
             forward_label,
             !can_forward,
             on_forward,
-        ),
+        )
+        .help_side(leading_help_side),
         toolbar_icon_button(
             "web-preview-refresh",
             &REFRESH_CW,
             refresh_label,
             navigating,
             on_refresh,
-        ),
+        )
+        .help_side(leading_help_side),
     ];
     let go = toolbar_icon_button_mirrored(
         "web-preview-go",
@@ -213,7 +225,12 @@ pub fn toolbar<S: 'static>(
         go_label,
         navigating,
         submit_for_btn,
-    );
+    )
+    .help_side(trailing_help_side);
+    let extra_controls = extra_controls
+        .into_iter()
+        .map(|control| control.help_side(trailing_help_side));
+    let close_button = close_button.help_side(trailing_help_side);
     if compact {
         // Wrap at the actual width. When the guest needs the remaining height,
         // only navigation scrolls; the address and close button stay in place.
@@ -321,7 +338,9 @@ fn toolbar_surface(surface: El, title: &str) -> El {
 }
 
 pub fn dismiss_toolbar(title: &str, close_button: El) -> El {
-    toolbar_row(title).child(el().grow(1.0)).child(close_button)
+    toolbar_row(title)
+        .child(el().grow(1.0))
+        .child(close_button.help_above())
 }
 
 fn toolbar_height() -> f32 {

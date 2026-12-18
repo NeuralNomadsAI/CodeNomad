@@ -3,39 +3,56 @@ use super::*;
 use rune::{Env, Key, KeyEvent, Runtime};
 
 #[test]
-fn viewport_picker_can_be_opened_and_changed_by_keyboard() {
-    const OPTIONS: [&str; 2] = ["Viewport responsive", "Viewport bureau (1440 x 900)"];
+fn viewport_strip_shifts_viewport_down_and_supports_keyboard_and_rtl() {
+    const OPTIONS: [(&str, ViewportIcon); 2] = [
+        ("Viewport responsive", ViewportIcon::Responsive),
+        ("Viewport bureau (1440 x 900)", ViewportIcon::Desktop),
+    ];
     let mut rt = Runtime::new(
-        (false, OPTIONS[0]),
-        |&(open, selected), cx| {
+        (false, 0usize, false),
+        |&(open, selected, rtl), cx| {
             layout::render(cx, |_| {
-                let mut layers = Vec::new();
-                let device = if selected == OPTIONS[0] {
-                    ViewportIcon::Responsive
-                } else {
-                    ViewportIcon::Desktop
-                };
-                let trigger = viewport_picker(
+                let (label, device) = OPTIONS[selected];
+                let trigger = viewport_trigger(
                     "Taille du viewport",
                     "Dimensions only",
-                    &OPTIONS,
-                    (selected, device),
+                    (selected, label, device),
                     open,
-                    |s: &mut (bool, &str), _| s.0 = true,
-                    |s, _| s.0 = false,
-                    |s, label, _| {
-                        let selected = OPTIONS.into_iter().find(|&option| option == label);
-                        *s = (false, selected.unwrap_or(s.1));
-                    },
-                    Some(&mut layers),
+                    |s: &mut (bool, usize, bool), _| s.0 = !s.0,
                 );
-                layout::with_overlays(col().child(trigger), layers)
+                let strip = open.then(|| {
+                    viewport_strip(
+                        "Taille du viewport",
+                        &OPTIONS,
+                        label,
+                        |s: &mut (bool, usize, bool), _| s.0 = false,
+                        |s, chosen, _| {
+                            if let Some(idx) = OPTIONS.iter().position(|(l, _)| *l == chosen) {
+                                s.1 = idx;
+                            }
+                            s.0 = false;
+                        },
+                    )
+                });
+                let shell = viewport_shell(
+                    row().h(40.0).child(trigger),
+                    strip,
+                    None,
+                    el(),
+                    |_: &mut (bool, usize, bool), _, tx| tx.live_only(),
+                );
+                if rtl {
+                    shell.dir(rune::Direction::Rtl)
+                } else {
+                    shell
+                }
             })
         },
-        (320.0, 420.0),
+        (520.0, 420.0),
         Env::new(true, 1.0),
     );
     rt.frame(0.0);
+    let closed_viewport = rt.presented("web-preview-viewport").unwrap().0;
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains(r#""name":"Taille du viewport""#), "{tree}");
     assert!(tree.contains(r#""value":"Viewport responsive""#), "{tree}");
@@ -51,9 +68,32 @@ fn viewport_picker_can_be_opened_and_changed_by_keyboard() {
     });
     rt.frame(0.02);
     assert!(rt.state.0);
+    let open_viewport = rt.presented("web-preview-viewport").unwrap().0;
+    let strip_rect = rt
+        .presented("web-preview-viewport-picker-content")
+        .expect("inline strip presented")
+        .0;
+    assert!(
+        strip_rect[3] >= 28.0 && open_viewport[1] >= strip_rect[1] + strip_rect[3] - 0.5,
+        "inline strip must sit above the shifted viewport: strip={strip_rect:?} viewport={open_viewport:?}"
+    );
+    assert!(
+        open_viewport[1] > closed_viewport[1] && open_viewport[3] > 100.0,
+        "viewport must shift down and remain live: closed={closed_viewport:?} open={open_viewport:?}"
+    );
+    for (idx, (expected_label, _)) in OPTIONS.iter().enumerate() {
+        let opt_rect = rt
+            .presented(&format!("web-preview-viewport-option-{idx}"))
+            .expect("option presented")
+            .0;
+        assert!(
+            opt_rect[2] >= 120.0,
+            "preset option {expected_label} must display its full readable label: {opt_rect:?}"
+        );
+    }
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains(r#""role":"list-box""#), "{tree}");
-    assert!(tree.contains(OPTIONS[1]), "{tree}");
+    assert!(tree.contains(OPTIONS[1].0), "{tree}");
 
     let key = |rt: &mut Runtime<_>, key| {
         rt.key(KeyEvent {
@@ -62,6 +102,17 @@ fn viewport_picker_can_be_opened_and_changed_by_keyboard() {
         });
         rt.frame(0.01);
     };
+    // Horizontal arrow navigation in LTR moves from option 0 to option 1 and back.
+    key(&mut rt, Key::Right);
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("web-preview-viewport-option-1")
+    );
+    key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("web-preview-viewport-option-0")
+    );
     key(&mut rt, Key::End);
     let focused: Vec<_> = rt
         .elements()
@@ -71,39 +122,54 @@ fn viewport_picker_can_be_opened_and_changed_by_keyboard() {
         .collect();
     assert!(
         rt.elements().iter().any(|el| {
-            el.focused && el.role == "option" && el.label.as_deref() == Some(OPTIONS[1])
+            el.focused && el.role == "option" && el.label.as_deref() == Some(OPTIONS[1].0)
         }),
         "focused={focused:?} presented_focus={:?}",
         rt.presented_focus_key()
     );
     key(&mut rt, Key::Enter);
-    assert_eq!(rt.state, (false, OPTIONS[1]));
+    assert_eq!(rt.state, (false, 1, false));
     assert_eq!(rt.presented_focus_key(), Some(VIEWPORT_TRIGGER));
+
+    // RTL open + mirrored Right/Left arrow navigation + Escape preserves selection and returns focus.
+    rt.update(|s, _| s.2 = true);
+    rt.frame(0.01);
     key(&mut rt, Key::Down);
     assert!(rt.state.0);
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("web-preview-viewport-option-1")
+    );
+    key(&mut rt, Key::Right);
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("web-preview-viewport-option-0")
+    );
+    key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("web-preview-viewport-option-1")
+    );
     key(&mut rt, Key::Escape);
-    assert_eq!(rt.state, (false, OPTIONS[1]));
+    assert_eq!(rt.state, (false, 1, true));
     assert_eq!(rt.presented_focus_key(), Some(VIEWPORT_TRIGGER));
 }
 
 type PreviewState = (TextEdit, bool);
 
-fn preview_toolbar((edit, compact): &PreviewState, base: Option<&str>) -> El {
+fn preview_toolbar((edit, compact): &PreviewState, detached: bool, base: Option<&str>) -> El {
     fn noop(_: &mut PreviewState, _: &mut Tx) {}
-    let picker = viewport_picker(
+    let picker = viewport_trigger(
         "Viewport size",
         "Emulation hint",
-        &["Responsive", "Desktop", "Mobile"],
-        ("Responsive", ViewportIcon::Responsive),
+        (0, "Responsive", ViewportIcon::Responsive),
         false,
         noop,
-        noop,
-        |_, _, _| {},
-        None,
     );
     toolbar(
         "Web preview",
         *compact,
+        detached,
         base,
         edit,
         "Preview URL",
@@ -124,7 +190,7 @@ fn preview_toolbar((edit, compact): &PreviewState, base: Option<&str>) -> El {
         [
             picker,
             comment_button("Comment", false, false, noop),
-            detach_button("Floating window", false, noop),
+            detach_button("Floating window", detached, noop),
         ],
         crate::window_control::close_button(
             crate::window_control::CloseKind::Window,
@@ -145,9 +211,9 @@ fn preview_reserves_the_guest_above_the_composer_with_mouse_or_touch() {
                 (TextEdit::new("https://example.test/"), compact),
                 |state, cx| {
                     layout::render(cx, |_| {
-                        let bar = preview_toolbar(state, None);
+                        let bar = preview_toolbar(state, false, None);
                         let preview =
-                            viewport_shell(bar, None, el(), |_: &mut PreviewState, _, tx| {
+                            viewport_shell(bar, None, None, el(), |_: &mut PreviewState, _, tx| {
                                 tx.live_only()
                             });
                         let session = crate::interruption::SessionLayout::default();
@@ -198,8 +264,8 @@ fn dragging_compact_navigation_scrollbar_reveals_detach() {
         (TextEdit::new("https://example.test/"), true),
         |state, cx| {
             layout::render(cx, |_| {
-                let bar = preview_toolbar(state, None);
-                viewport_shell(bar, None, el(), |_: &mut PreviewState, _, tx| {
+                let bar = preview_toolbar(state, false, None);
+                viewport_shell(bar, None, None, el(), |_: &mut PreviewState, _, tx| {
                     tx.live_only()
                 })
             })
@@ -237,6 +303,7 @@ fn preview_still_has_a_viewport_in_a_short_scrolling_session() {
                 let preview = viewport_shell(
                     dismiss_toolbar("Web preview", el()),
                     None,
+                    None,
                     el(),
                     |_: &mut (), _, tx| tx.live_only(),
                 );
@@ -262,20 +329,17 @@ fn web_preview_address_remains_editable_next_to_the_picker_on_a_narrow_canvas() 
         TextEdit::new("http://localhost:3000/"),
         |edit, cx| {
             layout::render(cx, |_| {
-                let picker = viewport_picker(
+                let picker = viewport_trigger(
                     "Viewport size",
                     "Dimensions only",
-                    &["Responsive", "Desktop", "Tablet", "Mobile"],
-                    ("Responsive", ViewportIcon::Responsive),
+                    (0, "Responsive", ViewportIcon::Responsive),
                     false,
                     |_: &mut TextEdit, _| {},
-                    |_, _| {},
-                    |_, _, _| {},
-                    None,
                 );
                 let bar = toolbar(
                     "Web preview",
                     true,
+                    false,
                     None,
                     edit,
                     "Preview URL",
@@ -303,6 +367,7 @@ fn web_preview_address_remains_editable_next_to_the_picker_on_a_narrow_canvas() 
                 );
                 viewport_shell(
                     bar,
+                    None,
                     None,
                     status_card("Preview open in another tab", None, Vec::new()),
                     |_: &mut TextEdit, _, _| {},
@@ -359,4 +424,98 @@ fn floating_preview_window_uses_standard_chrome_without_traffic_light_overlap() 
             .is_some()
     );
     assert_eq!(rt.state.get(), Some(0.0));
+}
+
+#[test]
+fn toolbar_tooltips_stay_outside_the_web_viewport() {
+    // Docked toolbar sits below header chrome: tooltips open above the toolbar.
+    let mut docked = Runtime::new(
+        (TextEdit::new("https://example.test/"), false),
+        |state, cx| {
+            layout::render(cx, |_| {
+                let bar = preview_toolbar(state, false, None);
+                col()
+                    .full_width()
+                    .full_height()
+                    .child(el().h(72.0))
+                    .child(viewport_shell(
+                        bar,
+                        None,
+                        None,
+                        el(),
+                        |_: &mut PreviewState, _, tx| tx.live_only(),
+                    ))
+            })
+        },
+        (720.0, 420.0),
+        Env::new(true, 1.0),
+    );
+    docked.frame(0.0);
+    let docked_vp = docked.presented("web-preview-viewport").unwrap().0;
+    for key in [
+        "web-preview-back",
+        "web-preview-go",
+        VIEWPORT_TRIGGER,
+        "web-preview-detach",
+        "preview-test-close",
+    ] {
+        let (x, y) = docked.find(key).unwrap();
+        docked.pointer_move(x, y);
+        docked.frame(0.01);
+        docked.frame(1.0);
+        let (_, tip) = docked
+            .help_tooltip()
+            .unwrap_or_else(|| panic!("expected tooltip for docked {key}"));
+        assert!(
+            tip[1] + tip[3] <= docked_vp[1] + 0.5,
+            "docked tooltip for {key} overlapped viewport: tip={tip:?} vp={docked_vp:?}"
+        );
+    }
+
+    // Detached toolbar sits at y=0: leading nav opens right, trailing controls open left.
+    let mut detached = Runtime::new(
+        (TextEdit::new("https://example.test/"), false),
+        |state, cx| {
+            layout::render(cx, |_| {
+                let bar = preview_toolbar(state, true, None);
+                viewport_shell(bar, None, None, el(), |_: &mut PreviewState, _, tx| {
+                    tx.live_only()
+                })
+            })
+        },
+        (720.0, 420.0),
+        Env::new(true, 1.0),
+    );
+    detached.frame(0.0);
+    let detached_vp = detached.presented("web-preview-viewport").unwrap().0;
+    let back_rect = detached.presented("web-preview-back").unwrap().0;
+    detached.pointer_move(
+        back_rect[0] + back_rect[2] / 2.0,
+        back_rect[1] + back_rect[3] / 2.0,
+    );
+    detached.frame(0.01);
+    detached.frame(1.0);
+    let (_, back_tip) = detached
+        .help_tooltip()
+        .expect("expected tooltip for detached back");
+    assert!(
+        back_tip[0] >= back_rect[0] + back_rect[2] - 0.5
+            && back_tip[1] + back_tip[3] <= detached_vp[1] + 0.5,
+        "detached back tooltip must stay to the right inside toolbar: tip={back_tip:?} back={back_rect:?} vp={detached_vp:?}"
+    );
+    let detach_rect = detached.presented("web-preview-detach").unwrap().0;
+    detached.pointer_move(
+        detach_rect[0] + detach_rect[2] / 2.0,
+        detach_rect[1] + detach_rect[3] / 2.0,
+    );
+    detached.frame(0.01);
+    detached.frame(1.0);
+    let (_, detach_tip) = detached
+        .help_tooltip()
+        .expect("expected tooltip for detached detach");
+    assert!(
+        detach_tip[0] + detach_tip[2] <= detach_rect[0] + 0.5
+            && detach_tip[1] + detach_tip[3] <= detached_vp[1] + 0.5,
+        "detached trailing tooltip must stay to the left inside toolbar: tip={detach_tip:?} btn={detach_rect:?} vp={detached_vp:?}"
+    );
 }

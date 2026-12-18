@@ -51,6 +51,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         let toolbar = theme::toolbar(
             &sidecar.sidecar.name,
             compact,
+            false,
             Some(&locked_base),
             &sidecar.path_edit,
             t("sidecars.path"),
@@ -115,11 +116,17 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
             rune::el()
         };
         let measure_scope = scope;
-        return theme::viewport_shell(toolbar, error, content, move |s: &mut State, rect, tx| {
-            if s.current_scope(&measure_scope) {
-                measure_viewport(s, rect, tx);
-            }
-        });
+        return theme::viewport_shell(
+            toolbar,
+            None,
+            error,
+            content,
+            move |s: &mut State, rect, tx| {
+                if s.current_scope(&measure_scope) {
+                    measure_viewport(s, rect, tx);
+                }
+            },
+        );
     }
 
     // Session Web Preview
@@ -156,6 +163,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         return theme::viewport_shell(
             theme::dismiss_toolbar(t("sessionPreview.title"), close),
             None,
+            None,
             theme::status_card(t("sessionPreview.owner.otherTab"), None, actions),
             measure,
         );
@@ -189,6 +197,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         return theme::viewport_shell(
             theme::dismiss_toolbar(title, close),
             None,
+            None,
             theme::status_card(title, Some(t(reason)), open.into_iter().collect()),
             |_: &mut State, _, tx| tx.live_only(),
         );
@@ -202,7 +211,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         target_os = "linux"
     ))]
     let controls = [
-        super::viewport_picker::view(s, entry, None),
+        super::viewport_picker::trigger(s, entry),
         Some(theme::comment_button(
             t("sessionPreview.comment.mode"),
             super::comment::enabled(s),
@@ -233,6 +242,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     let toolbar = theme::toolbar(
         t("sessionPreview.title"),
         compact,
+        false,
         None,
         &entry.address,
         t("sessionPreview.open.label"),
@@ -261,6 +271,20 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         controls,
         close,
     );
+    #[cfg(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    let strip = super::viewport_picker::strip(s, entry);
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    )))]
+    let strip = None;
     let content = if let Some(error) = entry.error.as_deref() {
         rune_theme_codenomad::feedback::error_banner("web-preview-error", error)
     } else if entry.loading {
@@ -280,5 +304,5 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     } else {
         rune::el()
     };
-    theme::viewport_shell(toolbar, None, content, measure)
+    theme::viewport_shell(toolbar, strip, None, content, measure)
 }
