@@ -4,7 +4,6 @@
     "testLines": 1000
   },
   "oversizedFiles": {
-    "crates/codenomad-client/src/streaming_perf_tests.rs": 1049,
     "packages/rune-app/src/chat/tools/render/tests.rs": 1018,
     "packages/rune-app/src/git/discard_amend_tests.rs": 1056,
     "packages/rune-app/src/preview/tests.rs": 1038,
