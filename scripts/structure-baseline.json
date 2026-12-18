@@ -13,7 +13,6 @@
     "packages/server-rs/src/memory/tests.rs": 1022,
     "packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs": 1002,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
-    "packages/server-rs/src/temporary_workspaces/tests.rs": 1011,
     "packages/server-rs/src/worktrees/linked/rollback_and_race_tests.rs": 1012
   },
   "cycles": {
