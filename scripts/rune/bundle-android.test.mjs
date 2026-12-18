@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {realpathSync} from 'node:fs'
 import {copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -45,7 +44,11 @@ const stagePackage = async iconBuffer => {
   await writeFile(path.join(root, 'gradle.mjs'), `
     import {mkdirSync, writeFileSync} from 'node:fs'
     import path from 'node:path'
+    import {fileURLToPath} from 'node:url'
     const args = process.argv.slice(2)
+    // The packaging script and this fixture resolve import.meta.url identically, so relative to
+    // the fixture's own root the recorded path is spelling-independent (Windows 8.3 short names).
+    const fixtureRoot = path.dirname(fileURLToPath(import.meta.url))
     const output = args.find(arg => arg.startsWith('-Poutput=')).slice('-Poutput='.length)
     const task = args.at(-1)
     const relativeApk = task === 'assembleRelease'
@@ -54,8 +57,10 @@ const stagePackage = async iconBuffer => {
     const apkPath = path.join(output, relativeApk)
     mkdirSync(path.dirname(apkPath), {recursive: true})
     writeFileSync(apkPath, 'fixture APK')
+    const appResources = args.find(arg => arg.startsWith('-PappResources='))
     console.log(JSON.stringify({task, versionArgs: args.filter(arg => arg.startsWith('-PappVersion')),
-      appResources: args.find(arg => arg.startsWith('-PappResources='))?.slice('-PappResources='.length)}))
+      appResources: appResources === undefined ? undefined
+        : path.relative(fixtureRoot, appResources.slice('-PappResources='.length)).replaceAll(path.sep, '/')}))
   `)
   const windows = process.platform === 'win32'
   const launcher = windows ? 'fixture-gradle.cmd' : 'fixture-gradle'
@@ -83,11 +88,7 @@ const stagePackage = async iconBuffer => {
       ? 'codenomad-rune-android-release-unsigned.apk'
       : 'codenomad-rune-android-debug.apk'
     assert.ok(apk.endsWith(expectedApk), `unexpected APK path: ${apk}`)
-    const recorded = JSON.parse(gradle)
-    // The script resolves its root through import.meta.url, which Windows reports as the long path,
-    // while os.tmpdir() can hand out 8.3 short names; compare them through realpath.
-    if (recorded.appResources !== undefined) recorded.appResources = realpathSync(recorded.appResources)
-    return recorded
+    return JSON.parse(gradle)
   }
   return {root, resources: path.join(root, 'target', 'rune-android', 'res'), packageWith}
 }
@@ -95,7 +96,7 @@ const stagePackage = async iconBuffer => {
 test('Android packaging forwards release metadata, stages the launcher icon and lets Gradle default local builds', async () => {
   const {root, resources, packageWith} = await stagePackage(await readFile(icon))
   try {
-    assert.deepEqual(packageWith(), {task: 'assembleDebug', versionArgs: [], appResources: realpathSync(resources)})
+    assert.deepEqual(packageWith(), {task: 'assembleDebug', versionArgs: [], appResources: 'target/rune-android/res'})
     const adaptive = await readFile(path.join(resources, 'mipmap-anydpi-v26', 'ic_launcher.xml'), 'utf8')
     assert.ok(adaptive.includes('<background android:drawable="@color/ic_launcher_background" />'))
     assert.ok(adaptive.includes('<foreground android:drawable="@mipmap/ic_launcher_foreground" />'))
@@ -115,7 +116,7 @@ test('Android packaging forwards release metadata, stages the launcher icon and 
         '-PappVersionName=1.2.3-alpha-20261202-aabbccdd',
         '-PappVersionCode=2100000000',
       ],
-      appResources: realpathSync(resources),
+      appResources: 'target/rune-android/res',
     })
     assert.deepEqual(packageWith('--release', '--version', '1.2.3', '--version-code', '42'), {
       task: 'assembleRelease',
@@ -123,7 +124,7 @@ test('Android packaging forwards release metadata, stages the launcher icon and 
         '-PappVersionName=1.2.3',
         '-PappVersionCode=42',
       ],
-      appResources: realpathSync(resources),
+      appResources: 'target/rune-android/res',
     })
   } finally {
     await rm(root, {recursive: true, force: true})
@@ -153,7 +154,7 @@ test('Android packaging stages an opaque icon source without flattening it onto 
   const artwork = await sharp({create: {width: 256, height: 256, channels: 3, background: {r: 51, g: 102, b: 153}}}).png().toBuffer()
   const {root, resources, packageWith} = await stagePackage(artwork)
   try {
-    assert.deepEqual(packageWith(), {task: 'assembleDebug', versionArgs: [], appResources: realpathSync(resources)})
+    assert.deepEqual(packageWith(), {task: 'assembleDebug', versionArgs: [], appResources: 'target/rune-android/res'})
     for (const [density, [canvas, content]] of Object.entries(densities)) {
       const inset = (canvas - content) / 2
       const {data, info} = await sharp(path.join(resources, `mipmap-${density}`, 'ic_launcher_foreground.png')).raw().toBuffer({resolveWithObject: true})
@@ -188,7 +189,7 @@ test('Android packaging refuses a non-square launcher icon source', async () => 
 test('the staged monochrome layer is the line-art silhouette', async () => {
   const {root, resources, packageWith} = await stagePackage(await readFile(icon))
   try {
-    assert.deepEqual(packageWith(), {task: 'assembleDebug', versionArgs: [], appResources: realpathSync(resources)})
+    assert.deepEqual(packageWith(), {task: 'assembleDebug', versionArgs: [], appResources: 'target/rune-android/res'})
     for (const [density, [canvas, content]] of Object.entries(densities)) {
       const inset = (canvas - content) / 2
       const {data, info} = await sharp(path.join(resources, `mipmap-${density}`, 'ic_launcher_monochrome.png')).raw().toBuffer({resolveWithObject: true})
