@@ -49,7 +49,7 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, tx: &mut Tx) -> bool {
         let still_applicable = index != ui.active
             && entry.project.is_none()
             && entry.cache.is_none()
-            && matches!(&entry.saved, Tab::Workspace(saved) if crate::launcher::matches_saved_backend(l, saved))
+            && matches!(&entry.saved, Tab::Workspace(saved) if l.matches_saved_backend(saved))
             && !auth_required
             && in_flight.connection_generation == connection_generation;
         if !still_applicable {
@@ -71,7 +71,7 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, tx: &mut Tx) -> bool {
                     }
                     entry.project = Some(project);
                     entry.binding = Some(binding);
-                    entry.selected_server = crate::launcher::saved_server::capture(l);
+                    entry.selected_server = l.capture_saved_server();
                     entry.background_only = true;
                     adopted_any = true;
                     changed = true;
@@ -87,7 +87,7 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, tx: &mut Tx) -> bool {
 
     if adopted_any {
         if let Some(l) = s.screen.launcher_mut() {
-            crate::launcher::watch_catalogue(l);
+            l.watch_catalogue();
         }
         ui.changed();
         tx.instant();
@@ -119,7 +119,7 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, tx: &mut Tx) -> bool {
         let Tab::Workspace(saved) = &entry.saved else {
             continue;
         };
-        if saved.folder.is_empty() || !crate::launcher::matches_saved_backend(l, saved) {
+        if saved.folder.is_empty() || !l.matches_saved_backend(saved) {
             continue;
         }
         let intent = format!("bg-restore:{}", entry.key);

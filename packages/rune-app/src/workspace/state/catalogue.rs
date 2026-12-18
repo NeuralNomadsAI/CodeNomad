@@ -211,7 +211,12 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         .and_then(|ui| ui.entries.get(ui.active))
         .is_some_and(|entry| entry.catalogue.request.is_some());
     let protected_ids = if has_ready_reply {
-        crate::launcher::protected_session_ids(s)
+        let active = super::active_session(s);
+        let favorites = s.session_actions.favorite_ids();
+        s.screen
+            .launcher()
+            .map(|l| l.protected_session_ids_for(active, favorites))
+            .unwrap_or_default()
     } else {
         HashSet::new()
     };

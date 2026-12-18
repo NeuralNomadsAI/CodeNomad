@@ -288,18 +288,7 @@ pub(crate) fn matches_query(query: &str, fields: &[&str]) -> bool {
             .any(|field| field.to_lowercase().contains(&needle))
 }
 
-pub(crate) fn now_epoch_ms() -> u64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        js_sys::Date::now().max(0.0) as u64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64)
-    }
-}
+pub(crate) use crate::workspace::now_epoch_ms;
 
 fn path_index_key(path: &str) -> Option<(bool, String)> {
     codenomad_client::server_path_comparison_key(path)

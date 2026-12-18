@@ -1,14 +1,20 @@
 use super::super::{Launcher, State, TextEdit, Tx, connection, meta, remote_sidecars};
-use super::{Connection, Selection, connect::connect_with, host::has_restorable_home};
+use super::{Selection, capture_connection, connect::connect_with, host::has_restorable_home};
 use codenomad_client::settings::servers::{RemoteServerProfile, same_destination};
 
-pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
-    let mut selected = l.saved_server.clone()?;
-    selected.connection = Connection::capture(l);
-    selected.username = TextEdit::default();
-    selected.pairing = TextEdit::default();
-    selected.info_open = false;
-    Some(selected)
+impl Launcher {
+    pub(crate) fn capture_saved_server(&self) -> Option<Selection> {
+        let mut selected = self.saved_server.clone()?;
+        selected.connection = capture_connection(self);
+        selected.username = TextEdit::default();
+        selected.pairing = TextEdit::default();
+        selected.info_open = false;
+        Some(selected)
+    }
+
+    pub(crate) fn activate_saved_server(&mut self, selected: Option<Selection>) -> bool {
+        activate(self, selected)
+    }
 }
 
 pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
@@ -47,7 +53,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
                 next.recent_folders = current.recent_folders.clone();
             }
             connection::watch_catalogue(l);
-            next.connection = Connection::capture(l);
+            next.connection = capture_connection(l);
             l.saved_server = Some(next);
         }
         return false;
@@ -56,7 +62,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
         pending.clear_warm(None);
     }
     if l.saved_server.is_none() {
-        l.home_server = Connection::capture(l);
+        l.home_server = capture_connection(l);
     }
     let display = selected
         .as_ref()

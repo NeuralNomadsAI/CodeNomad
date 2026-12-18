@@ -154,7 +154,7 @@ impl Ui {
         let (entry, saved) = self.entries.iter().find_map(|entry| match &entry.saved {
             Tab::Workspace(saved)
                 if saved.workspace_id.as_deref() == Some(workspace)
-                    && crate::launcher::matches_saved_backend(launcher, saved) =>
+                    && launcher.matches_saved_backend(saved) =>
             {
                 Some((entry, saved))
             }
@@ -353,7 +353,7 @@ pub(crate) fn switch_tab_for_child(
         return false;
     }
     if s.screen.is_launcher() || super::active_session(s) != Some(child_id.as_str()) {
-        crate::launcher::choose_child_ticket(s, child_id, Some(ticket), tx);
+        crate::workspace::hooks::launcher_choose_child_ticket(s, child_id, Some(ticket), tx);
     }
     true
 }
@@ -387,7 +387,7 @@ pub(crate) fn open_notification(
         let Some(launcher) = s.screen.launcher() else {
             return Activation::Gone;
         };
-        if launcher.pending || !crate::launcher::can_change_session(s) {
+        if launcher.pending || !crate::workspace::can_change_session(s) {
             return Activation::Wait;
         }
         if launcher.connection.is_none() || launcher.project.is_none() {
@@ -396,7 +396,12 @@ pub(crate) fn open_notification(
         if launcher.error.is_some() && (*started || s.screen.is_launcher()) {
             return Activation::Gone;
         }
-        crate::launcher::choose_destination(s, target.session.clone(), Some(ticket), tx);
+        crate::workspace::hooks::launcher_choose_destination(
+            s,
+            target.session.clone(),
+            Some(ticket),
+            tx,
+        );
         *started = true;
         return Activation::Wait;
     }
@@ -414,7 +419,12 @@ pub(crate) fn open_notification(
     crate::preview::show_chat(s, tx);
     crate::chat::reading::restore_position(s, tx);
     if target.tab.is_some() {
-        crate::launcher::choose_destination(s, target.session.clone(), Some(ticket), tx);
+        crate::workspace::hooks::launcher_choose_destination(
+            s,
+            target.session.clone(),
+            Some(ticket),
+            tx,
+        );
     }
     tx.instant();
     Activation::Opened

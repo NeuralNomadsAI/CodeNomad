@@ -92,6 +92,13 @@ static HOOKS: ShellHooks = ShellHooks {
     temporary_queue_close_after_restore: super::temporary::queue_close_after_restore,
     temporary_dismiss_for_tab: super::temporary::dismiss_for_tab,
     temporary_bump_reconcile_epoch: super::temporary::bump_reconcile_epoch,
+    launcher_restore: crate::launcher::restore,
+    launcher_restore_opened: crate::launcher::restore_opened,
+    launcher_choose_child_ticket: crate::launcher::choose_child_ticket,
+    launcher_choose_destination: crate::launcher::choose_destination,
+    launcher_choose_mission_conversation: crate::launcher::choose_mission_conversation,
+    launcher_remember_sidecar_recent: crate::launcher::remember_sidecar_recent,
+    launcher_remember_remote_sidecar: crate::launcher::remote_sidecars::remember,
 };
 
 pub(crate) fn workspace_hooks() -> &'static ShellHooks {

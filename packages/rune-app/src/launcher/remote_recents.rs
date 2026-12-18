@@ -9,12 +9,7 @@ use codenomad_client::{
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Default, PartialEq)]
-pub(super) struct Snapshot {
-    pub(super) folders: Vec<Value>,
-    pub(super) sidecars: HashMap<String, u64>,
-    pub(super) devices: Value,
-}
+pub(super) use crate::workspace::saved_server::RemoteRecentsSnapshot as Snapshot;
 
 pub(super) fn snapshot(mut state: Value) -> Option<Snapshot> {
     let folders = match state.get_mut("recentFolders") {

@@ -35,7 +35,7 @@ pub(in crate::workspace::state) fn stash(s: &mut State) {
         entry.cache = Some(cache);
         entry.wanted_panels = s.shell.wanted;
         if let Some(l) = s.screen.launcher_mut() {
-            entry.selected_server = crate::launcher::saved_server::capture(l);
+            entry.selected_server = l.capture_saved_server();
             entry.project = l.project.clone();
             let had_rows = !l.sessions.is_empty() || !l.linked.rows.is_empty();
             entry.sessions = std::mem::take(&mut l.sessions);
@@ -93,11 +93,11 @@ pub(in crate::workspace::state) fn activate(s: &mut State, tx: &mut Tx) {
     s.shell.wanted = item.wanted_panels;
     let mut server_switched = false;
     if let Some(l) = s.screen.launcher_mut() {
-        server_switched = crate::launcher::saved_server::activate(l, item.selected_server.clone());
+        server_switched = l.activate_saved_server(item.selected_server.clone());
         let restored_project = (!item.background_only)
             .then(|| item.project.clone())
             .flatten();
-        crate::launcher::set_project(l, restored_project);
+        l.set_project(restored_project);
         l.sessions = std::mem::take(&mut item.sessions);
         l.listed_sessions = std::mem::take(&mut item.listed_sessions);
         l.next = item.next.take();
@@ -159,7 +159,7 @@ pub(in crate::workspace::state) fn activate(s: &mut State, tx: &mut Tx) {
             .screen
             .launcher()
             .is_some_and(|l| l.rebind_after_send.is_some())
-            && crate::launcher::session_loaded(s)
+            && crate::workspace::session_loaded(s)
         {
             s.show_chat();
         }
@@ -202,9 +202,9 @@ pub(in crate::workspace::state) fn activate(s: &mut State, tx: &mut Tx) {
         s.show_launcher();
         if let Some(saved) = restore {
             if let Some(project) = reuse_project {
-                crate::launcher::restore_opened(s, project, saved);
+                hooks::launcher_restore_opened(s, project, saved);
             } else {
-                crate::launcher::restore(s, saved);
+                hooks::launcher_restore(s, saved);
             }
         }
     }

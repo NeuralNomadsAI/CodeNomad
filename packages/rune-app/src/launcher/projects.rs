@@ -1,14 +1,52 @@
 use super::{Launcher, Reply, Restored, State, TextEdit, Tx};
 use crate::catalog::{Project, SessionMissing};
 
-pub(crate) fn set_project(l: &mut Launcher, project: Option<Project>) {
-    if l.project.as_ref().map(|p| &p.id) != project.as_ref().map(|p| &p.id) {
-        l.search_results = Default::default();
-        l.linked = Default::default();
-        l.bump_sessions_revision();
-        l.adopt_recovered_for = None;
+impl Launcher {
+    pub(crate) fn set_project(&mut self, project: Option<Project>) {
+        if self.project.as_ref().map(|p| &p.id) != project.as_ref().map(|p| &p.id) {
+            self.search_results = Default::default();
+            self.linked = Default::default();
+            self.bump_sessions_revision();
+            self.adopt_recovered_for = None;
+        }
+        self.project = project;
     }
-    l.project = project;
+
+    pub(crate) fn matches_saved_backend(&self, saved: &crate::workspace::Workspace) -> bool {
+        let local = self.local_connection();
+        if let Some(selected) = &self.saved_server {
+            saved.backend_id.as_deref() == Some(&selected.profile.id)
+                && saved.server_id.is_some()
+                && saved.server_id == self.server_id
+        } else if local {
+            saved.backend_id.is_none()
+        } else {
+            saved.backend_id.as_deref()
+                == Some(if cfg!(target_arch = "wasm32") {
+                    "web"
+                } else {
+                    "external"
+                })
+                && saved.server_id.is_some()
+                && saved.server_id == self.server_id
+        }
+    }
+
+    pub(crate) fn cancel_pending_restore(&mut self, intent: &str) -> bool {
+        if !self.pending || self.pending_restore_intent.as_deref() != Some(intent) {
+            return false;
+        }
+        self.openings.revoke_intent(intent);
+        self.result = None;
+        self.pending = false;
+        self.listing = false;
+        self.pending_restore_intent = None;
+        self.pending_selection = None;
+        self.resume_after_job = false;
+        self.stopped_during_pending.clear();
+        self.stopped_during_pending_overflow = false;
+        true
+    }
 }
 
 pub fn choose_project(s: &mut State, path: &str, tx: &mut Tx) {
@@ -146,26 +184,6 @@ pub fn open_temporary_folder(
     true
 }
 
-pub(crate) fn matches_saved_backend(l: &Launcher, saved: &crate::workspace::Workspace) -> bool {
-    let local = l.local_connection();
-    if let Some(selected) = &l.saved_server {
-        saved.backend_id.as_deref() == Some(&selected.profile.id)
-            && saved.server_id.is_some()
-            && saved.server_id == l.server_id
-    } else if local {
-        saved.backend_id.is_none()
-    } else {
-        saved.backend_id.as_deref()
-            == Some(if cfg!(target_arch = "wasm32") {
-                "web"
-            } else {
-                "external"
-            })
-            && saved.server_id.is_some()
-            && saved.server_id == l.server_id
-    }
-}
-
 async fn bind_saved_session(
     backend: &crate::backend::Backend,
     project: &Project,
@@ -221,7 +239,7 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
     if l.server_id.is_none() && backend.client.needs_capability_recheck() {
         return;
     }
-    if !matches_saved_backend(l, &saved) {
+    if !l.matches_saved_backend(&saved) {
         l.error = Some("rune.restore_error");
         return;
     }
@@ -262,7 +280,7 @@ pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::work
     if l.server_id.is_none() && backend.client.needs_capability_recheck() {
         return;
     }
-    if !matches_saved_backend(l, &saved) {
+    if !l.matches_saved_backend(&saved) {
         l.error = Some("rune.restore_error");
         return;
     }

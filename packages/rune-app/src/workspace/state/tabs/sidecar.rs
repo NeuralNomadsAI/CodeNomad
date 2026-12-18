@@ -1,8 +1,8 @@
+use super::super::super::{hooks, now_epoch_ms, same_remote_server};
 use super::super::{State, Tab, Tx, Ui, busy, capture, history_budget};
 use super::activation::{activate, stash};
 use super::close::close_ordinary;
 use super::navigation::{append_tab, can_new, select};
-use crate::launcher::remote_sidecars::same_remote_server;
 
 impl Ui {
     pub(crate) fn sidecar_tab_active(&self) -> bool {
@@ -125,7 +125,7 @@ pub(crate) fn open_sidecar_tab(s: &mut State, id: &str, tx: &mut Tx) {
         return;
     }
     append_tab(s, Tab::SideCar(id.to_owned()), tx);
-    crate::launcher::remember_sidecar_recent(s, id, crate::launcher::recent::now_epoch_ms());
+    hooks::launcher_remember_sidecar_recent(s, id, now_epoch_ms());
     poll_sidecar_activation(s, tx);
 }
 
@@ -149,7 +149,7 @@ pub(crate) fn open_remote_sidecar_in_tab(
     if !open_sidecar_tab_entry(s, sidecar, Some(backend), Some(&set), tx) {
         return false;
     }
-    crate::launcher::remote_sidecars::remember(s, bound.1, &bound.0.id);
+    hooks::launcher_remember_remote_sidecar(s, bound.1, &bound.0.id);
     true
 }
 
@@ -164,11 +164,7 @@ pub(crate) fn open_sidecar_in_tab(
         if active_sidecar_tab_key(s).as_ref() != Some(&key) {
             return false;
         }
-        crate::launcher::remember_sidecar_recent(
-            s,
-            &sidecar.id,
-            crate::launcher::recent::now_epoch_ms(),
-        );
+        hooks::launcher_remember_sidecar_recent(s, &sidecar.id, now_epoch_ms());
         return true;
     }
     open_sidecar_tab_entry(s, sidecar, backend, None, tx)
@@ -192,11 +188,7 @@ fn open_sidecar_tab_entry(
             None => crate::preview::open_sidecar(s, sidecar, tx),
         };
         if opened && is_host_sidecar {
-            crate::launcher::remember_sidecar_recent(
-                s,
-                &sidecar_id,
-                crate::launcher::recent::now_epoch_ms(),
-            );
+            hooks::launcher_remember_sidecar_recent(s, &sidecar_id, now_epoch_ms());
         }
         return opened;
     }
@@ -261,11 +253,7 @@ fn open_sidecar_tab_entry(
         *flag = false;
     }
     if is_host_sidecar {
-        crate::launcher::remember_sidecar_recent(
-            s,
-            &sidecar_id,
-            crate::launcher::recent::now_epoch_ms(),
-        );
+        hooks::launcher_remember_sidecar_recent(s, &sidecar_id, now_epoch_ms());
     }
     true
 }

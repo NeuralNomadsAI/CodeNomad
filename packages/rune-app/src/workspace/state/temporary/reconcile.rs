@@ -1,10 +1,8 @@
-use super::super::{
-    Cache, State, Tab, Tx, backend_scope, busy, capture, close_blocked, same_folder, tabs,
-};
+use super::super::{Cache, State, Tab, Tx, busy, capture, close_blocked, same_folder, tabs};
 use super::{finish_discarded, restore_stashed, stashed_has_in_memory_state};
 
 fn current_backend_identity(s: &State) -> Option<(Option<String>, Option<String>)> {
-    s.screen.launcher().map(backend_scope)
+    s.screen.launcher().map(|l| l.backend_scope())
 }
 
 fn matches_backend(

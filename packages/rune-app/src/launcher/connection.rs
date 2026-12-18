@@ -44,7 +44,7 @@ impl Launcher {
     }
 }
 
-pub(crate) fn watch_catalogue(l: &mut Launcher) {
+pub(super) fn watch_catalogue(l: &mut Launcher) {
     l.watch_catalogue();
 }
 

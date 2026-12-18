@@ -1,6 +1,6 @@
-use super::{NotificationTarget, RightPanelTab};
-use crate::{State, backend::Backend, settings::notification_routing::Category};
-use codenomad_client::transport::WorkspaceEvent;
+use super::{NotificationTarget, RightPanelTab, Workspace};
+use crate::{State, backend::Backend, catalog::Project, settings::notification_routing::Category};
+use codenomad_client::{missions::RequestIdentity, transport::WorkspaceEvent};
 use rune::Tx;
 
 pub(crate) trait ShellTabState {
@@ -36,6 +36,14 @@ pub(crate) struct ShellHooks {
     pub(crate) temporary_queue_close_after_restore: fn(&mut State, &str),
     pub(crate) temporary_dismiss_for_tab: fn(&mut State, &str),
     pub(crate) temporary_bump_reconcile_epoch: fn(&mut State),
+    pub(crate) launcher_restore: fn(&mut State, Workspace),
+    pub(crate) launcher_restore_opened: fn(&mut State, Project, Workspace),
+    pub(crate) launcher_choose_child_ticket: fn(&mut State, String, Option<u64>, &mut Tx),
+    pub(crate) launcher_choose_destination: fn(&mut State, String, Option<u64>, &mut Tx),
+    pub(crate) launcher_choose_mission_conversation:
+        fn(&mut State, String, Option<(u64, u64)>, Option<RequestIdentity>, &mut Tx),
+    pub(crate) launcher_remember_sidecar_recent: fn(&mut State, &str, u64),
+    pub(crate) launcher_remember_remote_sidecar: fn(&mut State, Backend, &str),
 }
 
 #[derive(Clone, Copy)]
@@ -225,4 +233,55 @@ pub(super) fn temporary_dismiss_for_tab(s: &mut State, tab_key: &str) {
 pub(super) fn temporary_bump_reconcile_epoch(s: &mut State) {
     let f = s.workspace_hooks.temporary_bump_reconcile_epoch;
     f(s);
+}
+
+pub(super) fn launcher_restore(s: &mut State, saved: Workspace) {
+    let f = s.workspace_hooks.launcher_restore;
+    f(s, saved);
+}
+
+pub(super) fn launcher_restore_opened(s: &mut State, project: Project, saved: Workspace) {
+    let f = s.workspace_hooks.launcher_restore_opened;
+    f(s, project, saved);
+}
+
+pub(super) fn launcher_choose_child_ticket(
+    s: &mut State,
+    id: String,
+    ticket: Option<u64>,
+    tx: &mut Tx,
+) {
+    let f = s.workspace_hooks.launcher_choose_child_ticket;
+    f(s, id, ticket, tx);
+}
+
+pub(super) fn launcher_choose_destination(
+    s: &mut State,
+    id: String,
+    ticket: Option<u64>,
+    tx: &mut Tx,
+) {
+    let f = s.workspace_hooks.launcher_choose_destination;
+    f(s, id, ticket, tx);
+}
+
+pub(super) fn launcher_choose_mission_conversation(
+    s: &mut State,
+    id: String,
+    mission_epoch: Option<(u64, u64)>,
+    question: Option<RequestIdentity>,
+    tx: &mut Tx,
+) {
+    let f = s.workspace_hooks.launcher_choose_mission_conversation;
+    f(s, id, mission_epoch, question, tx);
+}
+
+pub(super) fn launcher_remember_sidecar_recent(s: &mut State, sidecar_id: &str, now_ms: u64) {
+    let f = s.workspace_hooks.launcher_remember_sidecar_recent;
+    f(s, sidecar_id, now_ms);
+}
+
+pub(super) fn launcher_remember_remote_sidecar(s: &mut State, backend: Backend, id: &str) {
+    let f = s.workspace_hooks.launcher_remember_remote_sidecar;
+    f(s, backend, id);
 }

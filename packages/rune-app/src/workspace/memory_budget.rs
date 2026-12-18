@@ -436,7 +436,7 @@ pub(crate) fn enforce_with_recall(
         remaining = sync_and_total(s, measure(s));
     }
     if remaining > limits.global_bytes {
-        let protected_session = crate::launcher::pending_selection(s).map(|(id, _)| id.to_owned());
+        let protected_session = s.pending_selection().map(|(id, _)| id.to_owned());
         let freed = s.session_snapshots.evict_warm_under_pressure_except(
             remaining.saturating_sub(limits.global_bytes),
             protected_session.as_deref(),

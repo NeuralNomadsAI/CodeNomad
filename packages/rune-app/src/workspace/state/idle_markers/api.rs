@@ -206,7 +206,7 @@ pub(super) fn viewed_in<'a>(s: &State, entry: &'a Entry) -> Option<&'a str> {
     });
     (s.notifications.main_window_focused()
         && !s.screen.is_launcher()
-        && crate::launcher::pending_selection(s).is_none()
+        && s.pending_selection().is_none()
         && !has_pending_interruption
         && !crate::git::has_preview(s)
         && !crate::files::has_preview(s)
