@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     Shared,
-    auth::{Principal, tls},
+    auth_types::{self as tls, Principal},
     shared::js_trim,
 };
 
@@ -164,7 +164,7 @@ async fn create(State(app): State<Shared>, Path(id): Path<String>, request: Requ
         .then(|| request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_owned))
         .flatten();
     let remote = &app.previews.remote;
-    let admission_epoch = request.extensions().get::<crate::auth::remote::DeviceAdmission>().copied();
+    let admission_epoch = request.extensions().get::<crate::auth_types::DeviceAdmission>().copied();
     let logout_epoch = device.as_ref().map(|d| {
         admission_epoch
             .filter(|a| a.id == d.id)

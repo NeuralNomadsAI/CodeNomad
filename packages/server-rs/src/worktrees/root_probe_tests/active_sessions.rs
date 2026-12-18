@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn active_sessions_reserves_time_to_classify_a_stalled_foreign_lookup() {
-    use crate::opencode::proxy::active_sessions::{ActiveBudgets, set_test_budgets};
+    use crate::opencode_proxy::active_sessions::{ActiveBudgets, set_test_budgets};
     use std::sync::atomic::Ordering::Relaxed;
 
     let h = Harness::new("active-scoped-fallback", true, true).await;
@@ -59,7 +59,7 @@ async fn active_sessions_reserves_time_to_classify_a_stalled_foreign_lookup() {
     );
     let mut request = Request::get(format!("{}/api/session/active", h.ws.proxy_path)).body(Body::empty()).unwrap();
     request.extensions_mut().insert(Principal(CancellationToken::new()));
-    let response = crate::opencode::proxy::relay(State(h.app.clone()), request).await;
+    let response = crate::opencode_proxy::relay(State(h.app.clone()), request).await;
     assert!(fallback.load(Relaxed), "point read expiry must leave time for the scoped list");
     let body = axum::body::to_bytes(response.unwrap().into_body(), 4096).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
@@ -72,7 +72,7 @@ async fn active_sessions_reserves_time_to_classify_a_stalled_foreign_lookup() {
     let mut paged_request =
         Request::get(format!("{}/api/session/active?paginated=1", h.ws.proxy_path)).body(Body::empty()).unwrap();
     paged_request.extensions_mut().insert(Principal(CancellationToken::new()));
-    let paged_response = crate::opencode::proxy::relay(State(h.app.clone()), paged_request).await;
+    let paged_response = crate::opencode_proxy::relay(State(h.app.clone()), paged_request).await;
     set_test_budgets(h.ws.id, None);
     assert!(fallback.load(Relaxed), "paginated point read expiry must leave time for the scoped list");
     let paged_body = axum::body::to_bytes(paged_response.unwrap().into_body(), 4096).await.unwrap();
@@ -114,7 +114,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
         .body(Body::empty())
         .unwrap();
     req.extensions_mut().insert(principal);
-    let response = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+    let response = crate::opencode_proxy::relay(State(h.app.clone()), req).await.unwrap();
     assert_eq!(response.status(), Status::OK);
     let cancel_abort = response
         .extensions()
@@ -161,7 +161,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
         .body(Body::empty())
         .unwrap();
     non_paginated.extensions_mut().insert(Principal(CancellationToken::new()));
-    let non_paginated_err = crate::opencode::proxy::relay(State(h.app.clone()), non_paginated).await.unwrap_err();
+    let non_paginated_err = crate::opencode_proxy::relay(State(h.app.clone()), non_paginated).await.unwrap_err();
     assert_eq!(non_paginated_err.0, Status::BAD_GATEWAY);
 
     let mut paginated = Request::builder()
@@ -170,7 +170,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
         .body(Body::empty())
         .unwrap();
     paginated.extensions_mut().insert(Principal(CancellationToken::new()));
-    let paginated_resp = crate::opencode::proxy::relay(State(h.app.clone()), paginated).await.unwrap();
+    let paginated_resp = crate::opencode_proxy::relay(State(h.app.clone()), paginated).await.unwrap();
     assert_eq!(paginated_resp.status(), Status::OK);
     let paginated_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(paginated_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
@@ -190,7 +190,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
         .body(Body::empty())
         .unwrap();
     moved_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let moved_resp = crate::opencode::proxy::relay(State(h.app.clone()), moved_req).await.unwrap();
+    let moved_resp = crate::opencode_proxy::relay(State(h.app.clone()), moved_req).await.unwrap();
     assert_eq!(moved_resp.status(), Status::OK);
     let moved_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(moved_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
@@ -217,7 +217,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
         .body(Body::empty())
         .unwrap();
     cross_ws_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let cross_ws_err = crate::opencode::proxy::relay(State(h.app.clone()), cross_ws_req).await.unwrap_err();
+    let cross_ws_err = crate::opencode_proxy::relay(State(h.app.clone()), cross_ws_req).await.unwrap_err();
     assert_eq!(cross_ws_err.0, Status::BAD_REQUEST);
 
     // 4. OwnedProof invalidates on registration invalidation even while the checkout still exists,
@@ -262,7 +262,7 @@ async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_a
             let app = app_srv.clone();
             async move {
                 req.extensions_mut().insert(Principal(CancellationToken::new()));
-                crate::opencode::proxy::relay(State(app), req).await
+                crate::opencode_proxy::relay(State(app), req).await
             }
         }));
         let (mut client, server_io) = tokio::io::duplex(32);
@@ -412,7 +412,7 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
         .body(Body::empty())
         .unwrap();
     cold_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let cold_res = crate::opencode::proxy::relay(State(h.app.clone()), cold_req).await.unwrap();
+    let cold_res = crate::opencode_proxy::relay(State(h.app.clone()), cold_req).await.unwrap();
     assert_eq!(cold_res.status(), Status::OK);
     let cold_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(cold_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -431,7 +431,7 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
         .body(Body::empty())
         .unwrap();
     move_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let move_res = crate::opencode::proxy::relay(State(h.app.clone()), move_req).await.unwrap();
+    let move_res = crate::opencode_proxy::relay(State(h.app.clone()), move_req).await.unwrap();
     assert_eq!(move_res.status(), Status::OK);
     let move_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(move_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -452,7 +452,7 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
     let remove_git_hook = remove_git_on_recheck.clone();
     let linked_for_hook = linked.clone();
     let linked_match = linked.to_string_lossy().into_owned();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.ws.id,
         Some(Arc::new(move |dir: &str| {
             if dir == linked_match && remove_git_hook.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -514,8 +514,8 @@ async fn active_sessions_rechecks_after_mid_publication_move_and_warms_cold_inve
         .body(Body::empty())
         .unwrap();
     rm_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let rm_res = crate::opencode::proxy::relay(State(h.app.clone()), rm_req).await.unwrap();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    let rm_res = crate::opencode_proxy::relay(State(h.app.clone()), rm_req).await.unwrap();
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
     assert_eq!(rm_res.status(), Status::OK);
     let rm_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(rm_res.into_body(), usize::MAX).await.unwrap()).unwrap();

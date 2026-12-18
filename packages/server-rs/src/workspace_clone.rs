@@ -691,7 +691,7 @@ async fn run_git_clone(repository_url: &str, destination: &Path, shutdown: &Canc
 
     let mut child = crate::bench::spawn(&mut cmd).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
-            crate::opencode::proxy::invalidate_host_git_cache();
+            crate::opencode_proxy::invalidate_host_git_cache();
         }
         internal(format!("Failed to start git clone: {e}"))
     })?;

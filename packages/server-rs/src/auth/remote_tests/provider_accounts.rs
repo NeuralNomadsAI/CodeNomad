@@ -62,7 +62,7 @@ async fn paired_browser_and_server_device_admit_provider_accounts_and_connect_ro
         });
         let router = auth::remote_routes()
             .merge(crate::provider_usage::routes())
-            .route("/workspaces/{id}/instance/{*route}", any(opencode::proxy::relay))
+            .route("/workspaces/{id}/instance/{*route}", any(crate::opencode_proxy::relay))
             .layer(from_fn_with_state((app.clone(), None), admit))
             .layer(from_fn(per_request_channel(origin.clone(), Arc::from(origins), ingress)))
             .with_state(app.clone());
@@ -204,7 +204,7 @@ async fn paired_browser_and_server_device_admit_provider_accounts_and_connect_ro
     ));
     let local_ws = Uuid::new_v4();
     let local_router = crate::provider_usage::routes()
-        .route("/workspaces/{id}/instance/{*route}", any(opencode::proxy::relay))
+        .route("/workspaces/{id}/instance/{*route}", any(crate::opencode_proxy::relay))
         .layer(from_fn_with_state(local_app.clone(), auth::admit))
         .with_state(local_app);
     let local_base = format!("http://{local_addr}");

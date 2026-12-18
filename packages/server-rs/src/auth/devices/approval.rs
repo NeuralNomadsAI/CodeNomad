@@ -24,10 +24,10 @@ mod decision;
 mod redemption;
 pub(super) use redemption::exchange_saved_grant;
 
-const ROOT: &str = "/api/remote-control/device-requests";
+const ROOT: &str = crate::auth_types::APPROVAL_ROOT;
 const CLAIM: &str = "/api/remote-control/device-requests/claim";
 const CANCEL: &str = "/api/remote-control/device-requests/cancel";
-const DECISION: &str = "/api/remote-control/device-requests/decision";
+const DECISION: &str = crate::auth_types::APPROVAL_DECISION;
 const LIFETIME: Duration = Duration::from_secs(180);
 const COOLDOWN: Duration = Duration::from_secs(60);
 const ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -45,9 +45,7 @@ pub(in crate::auth) fn public(path: &str, method: &Method) -> bool {
     *method == Method::POST && matches!(path, ROOT | CLAIM | CANCEL)
 }
 
-pub(crate) fn paired(path: &str, method: &Method) -> bool {
-    (path == ROOT && matches!(*method, Method::GET | Method::HEAD)) || (path == DECISION && *method == Method::POST)
-}
+pub(crate) use crate::auth_types::paired_approval_route as paired;
 
 pub(in crate::auth) fn route_path(path: &str) -> bool {
     matches!(path, ROOT | CLAIM | CANCEL | DECISION)

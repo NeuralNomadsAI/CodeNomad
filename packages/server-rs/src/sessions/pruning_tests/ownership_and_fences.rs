@@ -109,14 +109,14 @@ async fn ownership_carrier_guard_fences_plugin_readiness_and_session_move() {
 
     // Lease bound to a different endpoint must fail closed.
     let other_ep = Native::test_connection(h.server_addr).endpoint().unwrap();
-    let wrong_ep_guard = extensions::lifecycle::install_test_readiness_lease(other_ep, h.lease_path.clone());
+    let wrong_ep_guard = bundled_plugins::lifecycle::install_test_readiness_lease(other_ep, h.lease_path.clone());
     let wrong_ep = h.client.post(h.url("/session-pruning/prune")).json(&prune_payload).send().await.unwrap();
     assert_eq!(wrong_ep.json::<Value>().await.unwrap(), json!({ "status": "blocked", "reason": "unavailable" }));
     assert!(h.mock.lock().unwrap().calls.is_empty());
     drop(wrong_ep_guard);
 
     // Restore valid lease bound to this endpoint; silence follower -> challenge times out (0 RPCs).
-    h._readiness = Some(extensions::lifecycle::install_test_readiness_lease(
+    h._readiness = Some(bundled_plugins::lifecycle::install_test_readiness_lease(
         h.app.native.endpoint().unwrap(),
         h.lease_path.clone(),
     ));

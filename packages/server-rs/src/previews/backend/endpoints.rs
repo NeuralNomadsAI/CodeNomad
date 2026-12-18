@@ -28,7 +28,7 @@ use super::{
         transport_failure, verified_destination, verify_forward,
     },
 };
-use crate::{Shared, auth::Principal};
+use crate::{Shared, auth_types::Principal};
 
 pub(super) fn ssh_failure(error: ssh::Error) -> Response {
     let status = match error {
@@ -48,7 +48,7 @@ pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, 
         return deny();
     }
     let Some(p) = proof(request.headers()) else { return refused() };
-    let remote = crate::auth::tls::https_only(&request).is_some();
+    let remote = crate::auth_types::https_only(&request).is_some();
     let principal = request.extensions().get::<Principal>().unwrap();
     let observe = async {
         if !id_ok(&id) {
@@ -131,7 +131,7 @@ pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, 
             }
             let owner = publish_generation(&app, &id, dest.clone(), &credential, &meta, cookie, forward)?;
             if remote {
-                crate::auth::remote::strip_server_admin_meta(&mut meta);
+                crate::auth_types::strip_server_admin_meta(&mut meta);
             }
             Ok(([(PROOF, owner.proof.clone()), ("cache-control", "no-store".into())], Json(meta)).into_response())
         };
@@ -684,7 +684,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             };
             let previous = stored["servers"][&id].take();
             stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
-            crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).ok()?;
+            crate::fs_util::private_io::write_private(&file, stored.to_string().as_bytes()).ok()?;
             if (destination_changed || staged.is_some())
                 && !commit_pairing_profile(
                     &app,
@@ -701,7 +701,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                 } else {
                     stored["servers"][&id] = previous;
                 }
-                let _ = crate::auth::tls::write_private(&file, stored.to_string().as_bytes());
+                let _ = crate::fs_util::private_io::write_private(&file, stored.to_string().as_bytes());
                 return Some(endpoint_error(Status::CONFLICT, "save"));
             }
         }

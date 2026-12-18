@@ -60,7 +60,7 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
     let router = auth::remote_routes()
         .merge(crate::sessions::routes(CancellationToken::new()))
         .merge(crate::git::routes())
-        .route("/workspaces/{id}/instance/{*route}", any(opencode::proxy::relay))
+        .route("/workspaces/{id}/instance/{*route}", any(crate::opencode_proxy::relay))
         .layer(from_fn_with_state((app.clone(), None), admit))
         .layer(from_fn(per_request_channel(origin.clone(), Arc::from(origins), false)))
         .with_state(app.clone());

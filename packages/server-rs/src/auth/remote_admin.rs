@@ -39,38 +39,11 @@ pub(super) fn is_host_only_path(path: &str, method: &Method) -> bool {
     LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
 }
 
-/// Strips server-administration capability metadata before sending `/api/meta` to non-`ServerAdmin`
-/// remote callers (paired browsers, mobile clients, or remote browsers relayed through a paired host).
-pub(crate) fn strip_server_admin_meta(meta: &mut serde_json::Value) {
-    if let Some(obj) = meta.as_object_mut() {
-        obj.remove("serverSelfUpdate");
-    }
-    if let Some(caps) = meta.get_mut("capabilities").and_then(serde_json::Value::as_array_mut) {
-        caps.retain(|c| c != "server-self-update" && c != "server-restart");
-    }
-}
+pub(crate) use crate::auth_types::{is_server_admin_route, strip_server_admin_meta};
 
 /// Marker inserted on requests authenticated as a paired CodeNomad server (`server: true`).
 #[derive(Clone, Copy)]
 pub(crate) struct ServerAdmin;
-
-/// Host administration routes admitted for a paired CodeNomad server (`server: true`) while
-/// remaining host-only for paired browsers.
-pub(crate) fn is_server_admin_route(method: &Method, path: &str) -> bool {
-    let effective = if *method == Method::HEAD { "GET" } else { method.as_str() };
-    match (effective, path) {
-        ("GET", "/api/opencode/logs")
-        | ("GET", "/api/remote-control/devices")
-        | ("POST", "/api/remote-control/pairings")
-        | ("PUT", "/api/remote-control/previews")
-        | ("GET" | "POST", "/api/server/update")
-        | ("POST", "/api/server/restart") => true,
-        ("DELETE" | "PATCH", p) => p
-            .strip_prefix("/api/remote-control/devices/")
-            .is_some_and(|id| !id.is_empty() && !id.contains('/') && uuid::Uuid::parse_str(id).is_ok()),
-        _ => false,
-    }
-}
 
 #[cfg(test)]
 mod tests {

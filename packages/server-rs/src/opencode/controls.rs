@@ -199,7 +199,7 @@ async fn read_denial(response: reqwest::Response, request: &str, session: &str) 
     Ok(row)
 }
 
-pub(super) async fn permission_source(
+pub(crate) async fn permission_source(
     response: reqwest::Response,
     session: &str,
     request: &str,
@@ -261,7 +261,7 @@ struct PatchSummary {
     deferred: bool,
 }
 
-pub(super) async fn summarize_pending_permissions(response: reqwest::Response, session: &str) -> Result<Value, Error> {
+pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, session: &str) -> Result<Value, Error> {
     #[derive(Deserialize)]
     #[serde(transparent)]
     struct SummaryRow(#[serde(deserialize_with = "optional_object")] Option<PermissionSummary>);
@@ -322,14 +322,14 @@ impl PatchProof {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Control<'a> {
+pub(crate) enum Control<'a> {
     Interrupt,
     Permission(&'a str),
     FormReply(&'a str),
     FormCancel(&'a str),
 }
 
-pub(super) fn is_global_form(route: &str, method: &Method) -> bool {
+pub(crate) fn is_global_form(route: &str, method: &Method) -> bool {
     let Some(rest) = route.strip_prefix("/api/session/global/form/") else {
         return false;
     };
@@ -340,7 +340,7 @@ pub(super) fn is_global_form(route: &str, method: &Method) -> bool {
     }
 }
 
-pub(super) fn classify<'a>(route: &'a str, method: &Method) -> Option<Control<'a>> {
+pub(crate) fn classify<'a>(route: &'a str, method: &Method) -> Option<Control<'a>> {
     let mut parts = route.strip_prefix("/api/session/")?.split('/');
     let session = parts.next()?;
     if matches!(session, "" | "active") {
@@ -366,12 +366,12 @@ pub(super) fn classify<'a>(route: &'a str, method: &Method) -> Option<Control<'a
     }
 }
 
-pub(super) fn invalid(message: &str) -> Error {
+pub(crate) fn invalid(message: &str) -> Error {
     (Status::BAD_REQUEST, Json(json!({ "error": message, "message": message })))
 }
 
 impl Control<'_> {
-    pub(super) fn validate(self, input: &Value, target: &reqwest::Url) -> Result<(), Error> {
+    pub(crate) fn validate(self, input: &Value, target: &reqwest::Url) -> Result<(), Error> {
         let data = input.as_object().ok_or_else(|| invalid("Invalid session control"))?;
         let fields = |allowed: &[&str]| data.keys().all(|key| allowed.contains(&key.as_str()));
         match self {
@@ -400,7 +400,7 @@ impl Control<'_> {
         Ok(())
     }
 
-    pub(super) async fn pending(
+    pub(crate) async fn pending(
         self,
         app: &App,
         endpoint: &Endpoint,

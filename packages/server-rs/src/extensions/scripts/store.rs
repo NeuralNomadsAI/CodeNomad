@@ -165,7 +165,7 @@ fn lock_store(app: &App) -> Result<File, Failure> {
 pub(in crate::extensions) fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     persist(app, records)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
-    super::super::lifecycle::refresh_agents(agents_lease_for(records));
+    crate::bundled_plugins::lifecycle::refresh_agents(agents_lease_for(records));
     Ok(())
 }
 
@@ -297,7 +297,7 @@ pub(in crate::extensions) fn granted_permission(
     })
 }
 
-pub(in crate::extensions) fn agents_lease(app: &App) -> String {
+pub(crate) fn agents_lease(app: &App) -> String {
     read_cached(app).map(|rows| agents_lease_for(&rows)).unwrap_or_default()
 }
 

@@ -361,6 +361,7 @@ mod tests {
             .merge(crate::usage::routes())
             .merge(crate::provider_usage::routes())
             .merge(crate::opencode::routes())
+            .merge(crate::opencode_proxy::routes())
             .merge(crate::opencode::install::routes())
             .merge(crate::auth::routes())
             .merge(crate::auth::local_routes())

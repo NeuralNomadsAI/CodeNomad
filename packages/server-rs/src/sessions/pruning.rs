@@ -102,7 +102,7 @@ async fn handle(app: Shared, principal: Principal, id: String, action: Action, r
         let Ok(endpoint) = app.native.acquire(deadline).await else {
             return parsed.blocked_response();
         };
-        let _ = tokio::time::timeout_at(deadline, crate::extensions::lifecycle::prepare(&app, &endpoint)).await;
+        let _ = tokio::time::timeout_at(deadline, crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)).await;
         let work = execute(&app, &principal, &workspace, &endpoint, &parsed, action, initial_displays, deadline);
         let result = tokio::select! {
             biased;
@@ -380,8 +380,8 @@ async fn prepare_pruning(
     still_valid: impl Fn() -> bool,
 ) -> Result<(), ()> {
     if !still_valid()
-        || !crate::extensions::readiness::readiness_directory(directory)
-        || !crate::extensions::lifecycle::has_strict_ready_lease(app, endpoint)
+        || !crate::bundled_plugins::readiness::readiness_directory(directory)
+        || !crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint)
     {
         return Err(());
     }
@@ -426,7 +426,9 @@ async fn prepare_pruning(
             }
         }
     }
-    crate::extensions::lifecycle::ready_strict_at(app, endpoint, directory, deadline, still_valid).await.map_err(|_| ())
+    crate::bundled_plugins::lifecycle::ready_strict_at(app, endpoint, directory, deadline, still_valid)
+        .await
+        .map_err(|_| ())
 }
 
 /// Validates `session.location` with exact per-route TS order:

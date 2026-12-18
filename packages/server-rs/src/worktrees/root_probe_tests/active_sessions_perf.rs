@@ -1,5 +1,5 @@
 use super::Harness;
-use crate::{auth::Principal, opencode::proxy::active_sessions::shared_watcher};
+use crate::{auth::Principal, opencode_proxy::active_sessions::shared_watcher};
 use axum::{
     Json, Router,
     body::Body,
@@ -39,7 +39,7 @@ async fn active_sessions_shared_watcher_multiplexes_16_concurrent_requests_clean
         async move {
             let mut req = Request::builder().method(Method::GET).uri(uri).body(Body::empty()).unwrap();
             req.extensions_mut().insert(Principal(CancellationToken::new()));
-            crate::opencode::proxy::relay(State(app), req).await.unwrap()
+            crate::opencode_proxy::relay(State(app), req).await.unwrap()
         }
     }))
     .await;
@@ -242,7 +242,7 @@ async fn active_sessions_non_paginated_batches_owned_sessions_with_zero_point_re
             .body(Body::empty())
             .unwrap();
         req.extensions_mut().insert(Principal(CancellationToken::new()));
-        crate::opencode::proxy::relay(State(app), req).await
+        crate::opencode_proxy::relay(State(app), req).await
     };
 
     // 1. Steady state: 25 owned sessions + 3 foreign sessions. Non-paginated must resolve ALL 25
@@ -293,7 +293,7 @@ async fn active_sessions_non_paginated_batches_owned_sessions_with_zero_point_re
     let oob_hook_7 = oob_move_ses7.clone();
     let hook_hits = Arc::new(AtomicUsize::new(0));
     let linked_match = linked.to_string_lossy().into_owned();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.ws.id,
         Some(Arc::new(move |dir: &str| {
             if dir == linked_match {
@@ -306,7 +306,7 @@ async fn active_sessions_non_paginated_batches_owned_sessions_with_zero_point_re
         })),
     );
     let err = send_non_paged(h.app.clone(), h.ws.proxy_path.clone()).await.unwrap_err();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
     assert_eq!(err.0, StatusCode::BAD_GATEWAY, "OOB move during Step 5b must fail closed on non-paginated path");
 
     // 4. In-flight brokered placement mutation guard (withheld SSE): fails closed with 502.
@@ -489,7 +489,7 @@ async fn active_sessions_non_paginated_below_threshold_uses_point_reads_without_
             .body(Body::empty())
             .unwrap();
         req.extensions_mut().insert(Principal(CancellationToken::new()));
-        crate::opencode::proxy::relay(State(app), req).await
+        crate::opencode_proxy::relay(State(app), req).await
     };
 
     // 1. Non-paginated with 5 total sessions (4 owned + 1 foreign, below threshold 24):

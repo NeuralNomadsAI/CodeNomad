@@ -222,7 +222,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
             biased;
             _ = shutdown.cancelled() => return,
             _ = app.native.wait_retired(&endpoint) => continue,
-            _ = tokio::time::timeout(Duration::from_secs(20), crate::extensions::lifecycle::prepare(&app, &endpoint)) => {}
+            _ = tokio::time::timeout(Duration::from_secs(20), crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)) => {}
         }
         let mut keep_connection = false;
         let mut disconnect_reason = String::from("Shared OpenCode event stream ended");
@@ -311,7 +311,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                     browser_source = Some(app.native_browser.event_source(endpoint.clone()));
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
-                    crate::extensions::lifecycle::connected();
+                    crate::bundled_plugins::lifecycle::connected();
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
                 if kind == crate::native_browser::CONTROL_EVENT {

@@ -394,7 +394,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
     let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
     let endpoint =
         app.native.acquire(deadline).await.map_err(|r| error(Status::SERVICE_UNAVAILABLE, &r.to_string()))?;
-    crate::extensions::lifecycle::prepare(&app, &endpoint).await;
+    crate::bundled_plugins::lifecycle::prepare(&app, &endpoint).await;
 
     let inventory = list_sessions(&app, &endpoint, &service_directory).await?;
     if only_if_empty && !inventory.in_folder.is_empty() {
@@ -421,8 +421,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
         let sid = session["id"].as_str().ok_or_else(|| opencode::upstream_error())?;
         let session_dir = session["location"]["directory"].as_str().ok_or_else(|| opencode::upstream_error())?;
         let session_ws_id = session["location"].get("workspaceID").and_then(Value::as_str);
-        crate::opencode::proxy::verify_ordinary_session_at(&app, &endpoint, sid, session_dir, session_ws_id, session)
-            .await?;
+        crate::opencode::verify_ordinary_session_at(&app, &endpoint, sid, session_dir, session_ws_id, session).await?;
     }
 
     if !inventory.external_descendants.is_empty() {

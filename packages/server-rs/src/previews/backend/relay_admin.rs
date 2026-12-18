@@ -13,7 +13,7 @@ use super::{Generation, deny, endpoints::endpoint_error, refused};
 use crate::Shared;
 
 pub(super) fn is_local_server_admin_relay(method: &Method, path: &str, remote: bool) -> bool {
-    !remote && !path.contains('\\') && !path.contains('%') && crate::auth::remote::is_server_admin_route(method, path)
+    !remote && !path.contains('\\') && !path.contains('%') && crate::auth_types::is_server_admin_route(method, path)
 }
 
 pub(super) fn project_remote_control_status(value: &mut Value) {
@@ -50,7 +50,7 @@ pub(super) async fn project_remote_admin_response(
                 if is_status_route {
                     project_remote_control_status(&mut value);
                 } else {
-                    crate::auth::remote::strip_server_admin_meta(&mut value);
+                    crate::auth_types::strip_server_admin_meta(&mut value);
                 }
                 value
             }

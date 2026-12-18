@@ -1,15 +1,7 @@
 use super::*;
 
 const MAX_INVITATIONS: usize = 32;
-pub(crate) const DEFAULT_DAYS: u8 = 7;
-
-pub(crate) fn valid_days(days: u8) -> bool {
-    (1..=30).contains(&days)
-}
-
-pub(crate) fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name == name.trim() && name.encode_utf16().count() <= 80 && !name.chars().any(char::is_control)
-}
+pub(crate) use crate::auth_types::{valid_invitation_days as valid_days, valid_invitation_name as valid_name};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

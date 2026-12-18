@@ -180,7 +180,7 @@ pub(super) fn erase_credential(app: &crate::App, id: &str, identity: Option<&[u8
         })
     });
     if matching && servers.remove(id).is_some() {
-        crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).map_err(|_| ())?;
+        crate::fs_util::private_io::write_private(&file, stored.to_string().as_bytes()).map_err(|_| ())?;
     }
     Ok(())
 }
@@ -196,6 +196,6 @@ pub(super) fn prune_credentials(app: &crate::App) {
         destination(&ui, id).is_some_and(|dest| value.matches(&dest))
     });
     if servers.len() != before {
-        let _ = crate::auth::tls::write_private(&credentials_path(app), stored.to_string().as_bytes());
+        let _ = crate::fs_util::private_io::write_private(&credentials_path(app), stored.to_string().as_bytes());
     }
 }

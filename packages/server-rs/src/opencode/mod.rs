@@ -6,19 +6,17 @@ pub mod admission;
 mod connection;
 #[cfg(test)]
 mod connection_tests;
-mod controls;
+pub(crate) mod controls;
 pub mod daemon;
 pub mod install;
 pub mod launch;
 pub(crate) mod login_start;
 mod logs;
-mod prompt;
-pub mod proxy;
+pub(crate) mod prompt;
 pub(crate) mod proxy_body;
-mod proxy_write;
 pub mod scope;
 pub mod service_action;
-mod session_environment;
+pub(crate) mod session_environment;
 mod session_records;
 pub mod update;
 
@@ -27,7 +25,7 @@ use std::time::Duration;
 use axum::{
     Router,
     http::StatusCode as Status,
-    routing::{any, get, post},
+    routing::{get, post},
 };
 use serde_json::Value;
 use tokio::time::Instant;
@@ -40,11 +38,12 @@ pub(crate) use connection::{is_connect_transport_error, send_idempotent_with_ret
 pub use daemon::Endpoint;
 pub(crate) use session_records::{
     SessionLocationError, probe_session_record, session_location_before, session_location_checked,
-    session_record_before,
+    session_record_before, verify_mutation_at, verify_ordinary_session_at, verify_ordinary_session_before,
 };
 pub use session_records::{
     session_location_at, session_record, session_record_at, session_record_list_at, session_record_media_at,
     session_record_media_raw_at, session_record_opaque_at, session_record_with_timeout, session_record_with_timeout_at,
+    verify_mutation,
 };
 
 pub(crate) use crate::opencode_wire::{GlobalConfigError, proof_read, read_bytes};
@@ -59,7 +58,7 @@ pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Idle pool timeout for OpenCode `>= 2.6.4` endpoints, whose HTTP keep-alive window is 60 s.
 pub(crate) const POOL_IDLE_TIMEOUT_KEEPALIVE_60S: Duration = Duration::from_secs(30);
 // Default headers/body inactivity limit of the reference's Undici transport.
-const PROXY_IDLE: Duration = Duration::from_secs(300);
+pub(crate) const PROXY_IDLE: Duration = Duration::from_secs(300);
 
 pub(crate) fn supports_long_keepalive(version: &str) -> bool {
     let trimmed = version.trim();
@@ -138,9 +137,6 @@ pub(crate) async fn read_fastify_body(
 
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/workspaces/{id}/background-shells", get(proxy::shells::workspace_inventory))
-        .route("/workspaces/{id}/instance", any(proxy::relay))
-        .route("/workspaces/{id}/instance/{*route}", any(proxy::relay))
         .route("/api/opencode/service", post(service_action::handle))
         .route("/api/opencode/update", get(update::status))
         .route("/api/opencode/login-start", get(login_start::read).post(login_start::set))

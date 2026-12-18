@@ -106,7 +106,8 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
         .filter_map(|v| v.split(';').next())
         .filter(|pair| {
             pair.split_once('=').is_some_and(|(name, value)| {
-                (name == crate::auth::DEFAULT_COOKIE || name.starts_with("codenomad_session_")) && !value.is_empty()
+                (name == crate::auth_types::DEFAULT_COOKIE || name.starts_with("codenomad_session_"))
+                    && !value.is_empty()
             })
         })
         .collect::<Vec<_>>();

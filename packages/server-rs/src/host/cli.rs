@@ -11,10 +11,9 @@ use std::{
     time::Duration,
 };
 
-use super::{Bind, Launch, listen_config::yield_http_port, log_file, ui};
+use super::{Bind, Launch, TlsSettings, listen_config::yield_http_port, log_file, ui};
 use crate::{
-    auth,
-    auth::devices::invitations,
+    auth_types,
     remote_control::cli_pair::Operation,
     settings::document::{Location, destination},
 };
@@ -234,7 +233,7 @@ fn parse_with_env(
     if tls[0].is_some() != tls[1].is_some() {
         return Err("--tls-key and --tls-cert must be provided together".into());
     }
-    let https = https.then(|| auth::tls::Settings {
+    let https = https.then(|| TlsSettings {
         bind: Bind { ip, port: https_port, fallback: !explicit("https-port") },
         name: if ip == loopback || ip.is_unspecified() {
             "localhost".into()
@@ -248,11 +247,11 @@ fn parse_with_env(
         sans: value("tlsSANs").unwrap_or_default(),
     });
     let skip = flag("dangerously-skip-auth")?;
-    let auth = auth::Settings {
-        username: value("username").unwrap_or(auth::DEFAULT_USERNAME.into()),
+    let auth = auth_types::Settings {
+        username: value("username").unwrap_or(auth_types::DEFAULT_USERNAME.into()),
         password: value("password"),
         file: Some(yaml.parent().unwrap_or(&base).join("auth.json")),
-        cookie: auth::cookie_name(value("auth-cookie-name").as_deref()),
+        cookie: auth_types::cookie_name(value("auth-cookie-name").as_deref()),
         token: flag("generate-token")?,
         managed_local: native_parent,
         skip,
@@ -312,7 +311,7 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
     let https = match env::var("CNRS_HTTPS_BIND").ok() {
         Some(bind) => {
             let bind: std::net::SocketAddr = bind.parse()?;
-            Some(auth::tls::Settings {
+            Some(TlsSettings {
                 bind: Bind { ip: bind.ip(), port: bind.port(), fallback: false },
                 name: env::var("CNRS_HTTPS_NAME")?,
                 dir: data.join("tls"),
@@ -322,11 +321,11 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
         }
         None => None,
     };
-    let auth = auth::Settings {
-        username: auth::DEFAULT_USERNAME.into(),
+    let auth = auth_types::Settings {
+        username: auth_types::DEFAULT_USERNAME.into(),
         password: Some(env::var("CNRS_SERVER_PASSWORD")?),
         file: None,
-        cookie: auth::DEFAULT_COOKIE.into(),
+        cookie: auth_types::DEFAULT_COOKIE.into(),
         token: false,
         managed_local: false,
         skip: false,
@@ -364,17 +363,17 @@ fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, St
     let value = |name| given.get(name).and_then(Option::as_deref);
     let label = |raw: &str| {
         let name = raw.trim();
-        invitations::valid_name(name)
+        auth_types::valid_invitation_name(name)
             .then(|| name.to_owned())
             .ok_or("Use an invitation name of 1–80 characters without control characters")
     };
     match (has("invite"), has("invites"), value("revoke-invite")) {
         (true, false, None) if !has("with-devices") => {
             let name = label(value("name").ok_or("--invite requires --name <label>")?)?;
-            let days = value("days").map_or(Ok(invitations::DEFAULT_DAYS), |raw| {
+            let days = value("days").map_or(Ok(auth_types::INVITATION_DEFAULT_DAYS), |raw| {
                 raw.parse::<u8>()
                     .ok()
-                    .filter(|&days| invitations::valid_days(days))
+                    .filter(|&days| auth_types::valid_invitation_days(days))
                     .ok_or("--days must be an integer between 1 and 30")
             })?;
             Ok(Operation::Invite { name, days })

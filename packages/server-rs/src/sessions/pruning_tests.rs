@@ -23,7 +23,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{App, Shared, Workspace, auth, extensions, files, opencode::Native, sessions, settings};
+use crate::{App, Shared, Workspace, auth, bundled_plugins, extensions, files, opencode::Native, sessions, settings};
 
 #[path = "pruning_tests/batch_and_history.rs"]
 mod batch_and_history;
@@ -397,7 +397,7 @@ struct Harness {
     lease_path: PathBuf,
     follower_enabled: Arc<AtomicBool>,
     readiness_acks: Arc<AtomicUsize>,
-    _readiness: Option<extensions::lifecycle::TestReadinessGuard>,
+    _readiness: Option<bundled_plugins::lifecycle::TestReadinessGuard>,
     follower_task: tokio::task::JoinHandle<()>,
     native_task: tokio::task::JoinHandle<()>,
     server_task: tokio::task::JoinHandle<()>,
@@ -478,8 +478,10 @@ impl Harness {
         });
         let workspace_id = ws_id.to_string();
 
-        let readiness =
-            extensions::lifecycle::install_test_readiness_lease(app.native.endpoint().unwrap(), lease_path.clone());
+        let readiness = bundled_plugins::lifecycle::install_test_readiness_lease(
+            app.native.endpoint().unwrap(),
+            lease_path.clone(),
+        );
         let follower_enabled = Arc::new(AtomicBool::new(true));
         let readiness_acks = Arc::new(AtomicUsize::new(0));
         let follower_task =

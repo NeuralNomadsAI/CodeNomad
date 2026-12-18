@@ -216,7 +216,7 @@ async fn read(
     };
     let plugin_url = endpoint.url.join("/api/plugin").map_err(|_| Err(Refusal::Unavailable))?;
     let activate_bootstrap = || async {
-        let mode = if crate::extensions::lifecycle::provisioning_active(&endpoint) {
+        let mode = if crate::bundled_plugins::lifecycle::provisioning_active(&endpoint) {
             PluginPollMode::Provisioned
         } else {
             PluginPollMode::Builtin
