@@ -7,7 +7,6 @@
     "crates/codenomad-client/src/recovery/wake_tests.rs": 1083,
     "crates/codenomad-client/src/streaming_perf_tests.rs": 1049,
     "packages/rune-app/src/chat/tools/render/tests.rs": 1018,
-    "packages/rune-app/src/chat/transcript/tests.rs": 1095,
     "packages/rune-app/src/chat/usage/tests.rs": 1074,
     "packages/rune-app/src/composer/aside_and_focus_tests.rs": 1067,
     "packages/rune-app/src/files/document/editor/tests.rs": 1087,
