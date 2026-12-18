@@ -44,7 +44,6 @@
     "packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs": 1002,
     "packages/server-rs/src/opencode/proxy/session_list_tests.rs": 1080,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
-    "packages/server-rs/src/provider_usage/selection_tests.rs": 1234,
     "packages/server-rs/src/speech/tests.rs": 1065,
     "packages/server-rs/src/temporary_workspaces/tests.rs": 1011,
     "packages/server-rs/src/worktrees/linked/rollback_and_race_tests.rs": 1012,
