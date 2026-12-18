@@ -1,0 +1,93 @@
+use super::super::{Backend, Launcher, Project, VersionMeta};
+
+pub(crate) fn has_restorable_home(l: &Launcher) -> bool {
+    if l.saved_server.is_some() {
+        l.home_server.is_some()
+    } else {
+        l.connection.is_some() && l.server_id.is_some()
+    }
+}
+
+pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
+    if l.saved_server.is_some() {
+        l.home_server.as_ref().map(|connection| &connection.backend)
+    } else {
+        l.connection.as_ref()
+    }
+}
+
+pub(crate) fn host_version_meta(l: &Launcher) -> Option<&VersionMeta> {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .and_then(|connection| connection.version_meta.as_ref())
+    } else {
+        l.version_meta.as_ref()
+    }
+}
+
+pub(in crate::launcher) fn home_connection(
+    l: &Launcher,
+) -> Option<(&Backend, Option<&VersionMeta>)> {
+    if l.saved_server.is_none() {
+        return None;
+    }
+    l.home_server
+        .as_ref()
+        .map(|connection| (&connection.backend, connection.version_meta.as_ref()))
+}
+
+pub(in crate::launcher) fn set_home_version_meta(
+    l: &mut Launcher,
+    client_id: &str,
+    meta: VersionMeta,
+) -> bool {
+    let Some(home) = l
+        .home_server
+        .as_mut()
+        .filter(|connection| connection.backend.client_id == client_id)
+    else {
+        return false;
+    };
+    if home.version_meta.as_ref() == Some(&meta) {
+        return false;
+    }
+    home.version_meta = Some(meta);
+    true
+}
+
+pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .map_or(&[], |connection| connection.projects.as_slice())
+    } else {
+        l.projects.as_slice()
+    }
+}
+
+pub(crate) fn host_server_id(l: &Launcher) -> Option<&str> {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .map(|connection| connection.server.as_str())
+    } else {
+        l.server_id.as_deref()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn rebind_home_server(
+    l: &mut Launcher,
+    verified: Backend,
+    expected_server: Option<&str>,
+) -> bool {
+    let Some(home) = l.home_server.as_mut() else {
+        return false;
+    };
+    if expected_server.is_some_and(|expected| expected != home.server) {
+        return false;
+    }
+    home.backend = verified;
+    true
+}
