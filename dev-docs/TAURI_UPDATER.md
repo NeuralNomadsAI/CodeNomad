@@ -37,7 +37,9 @@ free sources first; `github.rs` and `manifest.rs` own the API page scans that
 every free-path miss falls back to. Stable follows the `releases/latest`
 redirect on `https://github.com` and offers the target tag only when it names
 a stable release strictly newer than the installed version and a status-only
-probe of `latest-rune.json` answers; the happy path spends zero
+probe of `latest-rune.json` answers; a redirect tag proven not newer (equal
+to or older than the installed version) is a decided no-offer with zero API
+requests, not a fallback. The happy path spends zero
 `api.github.com` requests and the offer omits `publishedAt` and notes.
 Preview and Alpha walk `releases.atom` newest-first with status-only asset
 probes, taking publication timestamps from the entries when present (the
