@@ -57,9 +57,9 @@ pub(super) fn page(
 }
 
 pub(super) fn find_key<'a>(
-    tree: &'a serde_json::Value,
+    tree: &'a rune::rune_json::Value,
     key: &str,
-) -> Option<&'a serde_json::Value> {
+) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         Some(tree)
     } else {

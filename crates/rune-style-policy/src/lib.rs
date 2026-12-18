@@ -273,6 +273,7 @@ impl Policy {
                 "KeepAwakeGuard",
                 "KeepAwakeScope",
                 "keep_awake_supported",
+                "rune_json",
             ];
             if names.len() < 2 || !allowed.contains(&names[1].as_str()) {
                 self.reject(span, "unreviewed Rune API or module alias");

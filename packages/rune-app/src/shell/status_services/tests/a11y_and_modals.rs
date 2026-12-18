@@ -139,7 +139,7 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
             rt.frame(10.0);
             rt.frame(10.0);
             assert!(is_focused(&rt, "plugins-remove-cancel"));
-            let is_disabled = |el: &Value| {
+            let is_disabled = |el: &rune::rune_json::Value| {
                 el["states"]
                     .as_array()
                     .is_some_and(|states| states.iter().any(|s| s == "disabled"))

@@ -364,7 +364,7 @@ fn audit_prefs_image_picker_distinguishes_same_named_models() {
         GenerationSelection, GenerationSettings, ModelOption, Snapshot,
     };
 
-    fn name<'a>(tree: &'a Value, key: &str) -> Option<&'a str> {
+    fn name<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a str> {
         if tree["key"] == key {
             return tree["name"].as_str();
         }

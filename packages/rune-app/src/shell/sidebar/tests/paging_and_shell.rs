@@ -1,7 +1,7 @@
 use super::{click, find_node, ready_project_state, settle};
 use crate::{Phase, State, strings, workspace};
+use rune::rune_json::Value;
 use rune::{Cx, Env, Runtime};
-use serde_json::Value;
 #[test]
 fn header_favorites_and_clearable_badges() {
     let mut s = ready_project_state();

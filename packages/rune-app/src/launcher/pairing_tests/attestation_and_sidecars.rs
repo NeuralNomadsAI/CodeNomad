@@ -269,7 +269,7 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
     // even before the next metadata poll can replace those controls.
     rt.poll = None;
     rt.frame(0.02);
-    fn disabled(node: &serde_json::Value, key: &str) -> bool {
+    fn disabled(node: &rune::rune_json::Value, key: &str) -> bool {
         (node["key"] == key
             && node["states"]
                 .as_array()

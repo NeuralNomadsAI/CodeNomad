@@ -6,7 +6,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     status_panel,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::{Duration, Instant};
 
 fn render(s: &State, cx: &mut Cx<State>) -> El {
@@ -18,7 +18,7 @@ fn render(s: &State, cx: &mut Cx<State>) -> El {
     })
 }
 
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if tree["key"].as_str() == Some(key) {
         return Some(tree);
     }

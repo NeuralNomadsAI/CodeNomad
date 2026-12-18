@@ -218,7 +218,10 @@ mod tests {
 
             // AccessKit must not emit unnamed group nodes or duplicate labels inside listbox.
             let tree = rt.accessibility_json();
-            fn collect<'a>(node: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+            fn collect<'a>(
+                node: &'a rune::rune_json::Value,
+                out: &mut Vec<&'a rune::rune_json::Value>,
+            ) {
                 out.push(node);
                 if let Some(children) = node["children"].as_array() {
                     for child in children {

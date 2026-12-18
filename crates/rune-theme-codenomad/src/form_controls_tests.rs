@@ -1,6 +1,6 @@
 use super::*;
+use rune::rune_json::Value;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
-use serde_json::Value;
 
 fn full_editor(start: usize, end: usize) -> Runtime<rune::TextEdit> {
     let mut edit = rune::TextEdit::default();

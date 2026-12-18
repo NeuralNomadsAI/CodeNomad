@@ -260,6 +260,6 @@ fn open_and_step_down(rt: &mut Runtime<Harness>, trigger: &str, first: &str, sec
     rt.update(|_, tx| assert_eq!(tx.focused(), Some(second)));
 }
 
-fn find_text(node: &Value, needle: &str) -> bool {
+fn find_text(node: &rune::rune_json::Value, needle: &str) -> bool {
     node.to_string().contains(needle)
 }

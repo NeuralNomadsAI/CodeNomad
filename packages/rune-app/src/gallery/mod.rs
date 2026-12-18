@@ -44,7 +44,7 @@ pub fn run() {
 mod tests {
     use super::*;
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
-    fn button(node: &serde_json::Value) -> Option<&serde_json::Value> {
+    fn button(node: &rune::rune_json::Value) -> Option<&rune::rune_json::Value> {
         if node["key"] == "window-close" {
             return Some(node);
         }

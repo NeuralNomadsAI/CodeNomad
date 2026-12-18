@@ -7,7 +7,10 @@ use crate::{
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, text};
 
-fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn find_a11y<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if node["key"].as_str() == Some(key) {
         return Some(node);
     }
@@ -17,7 +20,7 @@ fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_jso
         .find_map(|child| find_a11y(child, key))
 }
 
-fn has_role_and_name(node: &serde_json::Value, role: &str, name: &str) -> bool {
+fn has_role_and_name(node: &rune::rune_json::Value, role: &str, name: &str) -> bool {
     if node["role"].as_str() == Some(role) && node["name"].as_str() == Some(name) {
         return true;
     }
@@ -26,7 +29,7 @@ fn has_role_and_name(node: &serde_json::Value, role: &str, name: &str) -> bool {
         .is_some_and(|children| children.iter().any(|c| has_role_and_name(c, role, name)))
 }
 
-fn has_state(node: &serde_json::Value, state: &str) -> bool {
+fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|s| s.as_str() == Some(state)))

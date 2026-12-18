@@ -22,9 +22,15 @@ async fn environment_after_failed_delete(select_b: bool) {
         rt.key(rune::Key::Enter.into());
         rt.frame(0.02);
     }
-    fn button(node: &Value, name: &str) -> Option<[f32; 4]> {
+    fn button(node: &rune::rune_json::Value, name: &str) -> Option<[f32; 4]> {
         if node["role"] == "button" && node["name"] == name {
-            return serde_json::from_value(node["bounds"].clone()).ok();
+            let b = node["bounds"].as_array()?;
+            return Some([
+                b.first()?.as_f64()? as f32,
+                b.get(1)?.as_f64()? as f32,
+                b.get(2)?.as_f64()? as f32,
+                b.get(3)?.as_f64()? as f32,
+            ]);
         }
         node["children"]
             .as_array()?

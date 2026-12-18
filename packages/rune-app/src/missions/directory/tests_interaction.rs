@@ -347,12 +347,12 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     );
     rt.frame(0.0);
 
-    fn has_state(node: &serde_json::Value, state: &str) -> bool {
+    fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
         node["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|s| s == state))
     }
-    fn is_disabled(node: &serde_json::Value) -> bool {
+    fn is_disabled(node: &rune::rune_json::Value) -> bool {
         has_state(node, "disabled")
     }
 

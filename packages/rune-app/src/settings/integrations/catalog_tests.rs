@@ -12,12 +12,13 @@ use codenomad_client::settings::integrations::{
     CatalogState, CatalogStatus, IntegrationApp, IntegrationFamily, IntegrationPlugin,
     IntegrationScope, IntegrationView, IntegrationsSnapshot, RuntimeState,
 };
+use rune::rune_json::Value;
 use rune::{Env, Runtime};
 use rune_theme_codenomad::{
     layout::{self, Layout},
     status_panel,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::BTreeMap;
 
 mod status;

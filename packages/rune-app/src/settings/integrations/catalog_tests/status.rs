@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 const ROW: &str = "plugin-row-neuralnomads.blender";
 
-fn activate(rt: &mut Runtime<State>, row: &Value, label: &str) {
+fn activate(rt: &mut Runtime<State>, row: &rune::rune_json::Value, label: &str) {
     let node = find_by_name(row, label).unwrap_or_else(|| panic!("Missing action {label}: {row}"));
     let key = node["key"].as_str().expect("focusable action");
     rt.update(|_, tx| tx.focus(key.to_owned(), true));
@@ -33,7 +33,7 @@ async fn next_request(http: &Http, rt: &mut Runtime<State>) -> Request {
     .expect("Status did not send the expected integration request")
 }
 
-async fn wait_for_row(rt: &mut Runtime<State>, label: &str) -> Value {
+async fn wait_for_row(rt: &mut Runtime<State>, label: &str) -> rune::rune_json::Value {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         rt.frame(1.0 / 60.0);
@@ -309,7 +309,7 @@ fn audit_prefs_status_catalog_failure_preserves_ordinary_project_activation_only
             loop {
                 rt.frame(1.0 / 60.0);
                 let tree = rt.accessibility_json();
-                let disabled = |node: &Value| {
+                let disabled = |node: &rune::rune_json::Value| {
                     node["states"]
                         .as_array()
                         .is_some_and(|states| states.iter().any(|state| state == "disabled"))

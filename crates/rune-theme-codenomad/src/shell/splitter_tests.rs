@@ -1,7 +1,7 @@
 use super::*;
 use crate::{composer, layout, shell};
+use rune::rune_json::Value;
 use rune::{Env, Runtime, col, el, row};
-use serde_json::Value;
 
 fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
     if node.get("key").and_then(Value::as_str) == Some(key) {
@@ -55,7 +55,10 @@ fn panel_grip_and_composer_handle_expose_separator_aria_orientation_and_range() 
     let left = find_a11y(&tree, "left-grip").expect("panel grip node");
     assert_eq!(left["role"], "splitter");
     assert_eq!(left["orientation"], "vertical");
-    assert_eq!(left["range"], serde_json::json!([280.0, 220.0, 460.0, 8.0]));
+    assert_eq!(
+        left["range"],
+        rune::rune_json::json!([280.0, 220.0, 460.0, 8.0])
+    );
     let left_actions = left["actions"].as_array().expect("panel grip actions");
     for action in ["focus", "increment", "decrement", "set-value"] {
         assert!(
@@ -67,7 +70,10 @@ fn panel_grip_and_composer_handle_expose_separator_aria_orientation_and_range() 
     let comp = find_a11y(&tree, "composer-resize-handle").expect("composer handle node");
     assert_eq!(comp["role"], "splitter");
     assert_eq!(comp["orientation"], "horizontal");
-    assert_eq!(comp["range"], serde_json::json!([120.0, 44.0, 320.0, 24.0]));
+    assert_eq!(
+        comp["range"],
+        rune::rune_json::json!([120.0, 44.0, 320.0, 24.0])
+    );
     let comp_actions = comp["actions"].as_array().expect("composer handle actions");
     for action in ["focus", "increment", "decrement", "set-value"] {
         assert!(

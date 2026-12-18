@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }
@@ -19,7 +19,7 @@ fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
         .find_map(|child| node(child, key))
 }
 
-fn has_state(node: &Value, expected: &str) -> bool {
+fn has_state(node: &rune::rune_json::Value, expected: &str) -> bool {
     node["states"]
         .as_array()
         .into_iter()

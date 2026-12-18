@@ -159,7 +159,7 @@ fn safe_area_keeps_compact_section_picker_above_landscape_system_bars_and_last_o
             safe_area(cx, web_root(rune::el().w_full().h_full(), Some(modal), 0.0))
         })
     }
-    fn find_bounds(node: &serde_json::Value, key: &str) -> Option<[f64; 4]> {
+    fn find_bounds(node: &rune::rune_json::Value, key: &str) -> Option<[f64; 4]> {
         if node.get("key").and_then(|v| v.as_str()) == Some(key) {
             let rect = node.get("bounds")?.as_array()?;
             return Some([
@@ -263,7 +263,7 @@ fn safe_area_keeps_language_picker_above_landscape_system_bars_and_last_option_t
             safe_area(cx, web_root(rune::el().w_full().h_full(), Some(modal), 0.0))
         })
     }
-    fn find_bounds(node: &serde_json::Value, key: &str) -> Option<[f64; 4]> {
+    fn find_bounds(node: &rune::rune_json::Value, key: &str) -> Option<[f64; 4]> {
         if node.get("key").and_then(|v| v.as_str()) == Some(key) {
             let rect = node.get("bounds")?.as_array()?;
             return Some([
@@ -375,7 +375,7 @@ fn safe_area_keeps_palette_picker_above_landscape_system_bars_and_last_option_ta
             safe_area(cx, web_root(rune::el().w_full().h_full(), Some(modal), 0.0))
         })
     }
-    fn find_bounds(node: &serde_json::Value, key: &str) -> Option<[f64; 4]> {
+    fn find_bounds(node: &rune::rune_json::Value, key: &str) -> Option<[f64; 4]> {
         if node.get("key").and_then(|v| v.as_str()) == Some(key) {
             let rect = node.get("bounds")?.as_array()?;
             return Some([
@@ -484,7 +484,7 @@ fn render_appearance_is_scoped_and_tracks_rune() {
 
 #[test]
 fn localized_dialog_and_combobox_forward_accessible_labels() {
-    fn has_node(node: &serde_json::Value, role: &str, name: &str) -> bool {
+    fn has_node(node: &rune::rune_json::Value, role: &str, name: &str) -> bool {
         if node["role"].as_str() == Some(role) && node["name"].as_str() == Some(name) {
             return true;
         }

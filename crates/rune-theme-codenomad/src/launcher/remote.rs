@@ -174,8 +174,8 @@ pub fn browse_folders_button<S: 'static>(
 mod tests {
     use super::*;
     use crate::launcher::SERVER;
+    use rune::rune_json::Value;
     use rune::{Env, Runtime};
-    use serde_json::Value;
 
     fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
         if tree["key"] == key {
@@ -261,7 +261,7 @@ mod tests {
         );
         rt.frame(0.0);
         let tree = rt.accessibility_json();
-        let mirror: Vec<Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+        let mirror: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
         for (target, name, expected) in [
             ("open", "Ouvrir Alpha", [1, 0]),
             ("switch", "Activer Alpha", [1, 1]),

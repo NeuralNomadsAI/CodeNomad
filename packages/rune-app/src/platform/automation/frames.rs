@@ -67,13 +67,13 @@ impl AutomationBridge {
     }
 
     #[cfg(test)]
-    pub(crate) fn publish_accessibility_json(&self, a11y_json: &Value) {
+    pub(crate) fn publish_accessibility_json(&self, a11y_json: &rune::rune_json::Value) {
         self.publish_accessibility_frame(a11y_json, None);
     }
 
     pub(crate) fn publish_accessibility_frame(
         &self,
-        a11y_json: &Value,
+        a11y_json: &rune::rune_json::Value,
         focused_key: Option<String>,
     ) {
         let Some(tree) = CapturedTree::from_accessibility_json(a11y_json) else {

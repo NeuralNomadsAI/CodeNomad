@@ -186,7 +186,7 @@ pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
 #[cfg(test)]
 #[test]
 fn quota_bars_announce_percentage() {
-    use serde_json::{Value, json};
+    use rune::rune_json::{Value, json};
 
     fn meters<'a>(tree: &'a Value, found: &mut Vec<(&'a str, &'a Value, &'a str)>) {
         if tree["role"] == "progress-indicator" {

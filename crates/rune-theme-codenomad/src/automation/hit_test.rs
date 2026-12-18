@@ -1,6 +1,6 @@
 use super::{DropTarget, LiveTarget, STATUS_TRIGGER_ID_PREFIX};
+use rune::rune_json::Value;
 use rune::{ElementInfo, Pick, Picked, Runtime};
-use serde_json::Value;
 
 const RECT_TOLERANCE: f32 = 2.0;
 
@@ -177,7 +177,7 @@ fn check_hit<S: 'static>(
 fn tree_has_modal(node: &Value) -> bool {
     node["states"]
         .as_array()
-        .is_some_and(|states| states.iter().any(|s| s == "modal"))
+        .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("modal")))
         || node["children"]
             .as_array()
             .is_some_and(|children| children.iter().any(tree_has_modal))

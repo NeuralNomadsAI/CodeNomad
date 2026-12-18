@@ -1,7 +1,7 @@
 use super::*;
 use crate::layout;
+use rune::rune_json::Value;
 use rune::{Cx, El, col, el};
-use serde_json::Value;
 
 fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
     if tree["key"] == key {

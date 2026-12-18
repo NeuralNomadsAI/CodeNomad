@@ -20,7 +20,7 @@ use std::{
 fn focus_waits_across_animating_frames_and_concurrent_waits_never_deadlock() {
     let bridge = Arc::new(AutomationBridge::default());
     let identity = test_identity();
-    let initial_a11y = json!({
+    let initial_a11y = rune::rune_json::json!({
         "role": "window",
         "children": [
             { "role": "text-input", "name": "Search", "key": "search-input", "actions": ["focus", "set-value"] }
@@ -51,7 +51,7 @@ fn focus_waits_across_animating_frames_and_concurrent_waits_never_deadlock() {
     // on `search-input`, plus a concurrent `wait` thread so any lock-order inversion would hang.
     let anim_bridge = bridge.clone();
     let anim_thread = thread::spawn(move || {
-        let a11y = json!({
+        let a11y = rune::rune_json::json!({
             "role": "window",
             "children": [
                 { "role": "text-input", "name": "Search", "key": "search-input", "actions": ["focus", "set-value"] }

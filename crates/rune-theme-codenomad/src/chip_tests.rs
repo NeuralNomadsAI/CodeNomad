@@ -11,8 +11,8 @@ use crate::shell::{
     },
 };
 use crate::status_panel::{AutomationBadgeTone, goal_collapsed_summary, status_badge_pill};
+use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col, el};
-use serde_json::Value;
 use std::borrow::Cow;
 
 fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {

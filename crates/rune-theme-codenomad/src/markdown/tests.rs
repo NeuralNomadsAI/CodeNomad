@@ -45,7 +45,10 @@ fn prose_renders_task_checkboxes_aligned_tables_and_currency_safe_math() {
 
     let a11y_json = rt.accessibility_json();
     let a11y = a11y_json.to_string();
-    fn collect_checkboxes<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+    fn collect_checkboxes<'a>(
+        v: &'a rune::rune_json::Value,
+        out: &mut Vec<&'a rune::rune_json::Value>,
+    ) {
         if v.get("role").and_then(|r| r.as_str()) == Some("check-box") {
             out.push(v);
         }
@@ -62,7 +65,7 @@ fn prose_renders_task_checkboxes_aligned_tables_and_currency_safe_math() {
         2,
         "must expose two checkbox a11y nodes: {a11y}"
     );
-    let is_checked = |node: &serde_json::Value| {
+    let is_checked = |node: &rune::rune_json::Value| {
         node.get("toggled")
             .and_then(|v| v.as_str())
             .is_some_and(|s| s.eq_ignore_ascii_case("true"))
@@ -139,7 +142,7 @@ fn prose_exposes_h1_through_h6_a11y_levels() {
     );
     rt.frame(0.02);
 
-    fn collect_headings<'a>(node: &'a serde_json::Value, out: &mut Vec<(&'a str, u64)>) {
+    fn collect_headings<'a>(node: &'a rune::rune_json::Value, out: &mut Vec<(&'a str, u64)>) {
         if node.get("role").and_then(|r| r.as_str()) == Some("heading")
             && let (Some(name), Some(level)) = (
                 node.get("name").and_then(|n| n.as_str()),

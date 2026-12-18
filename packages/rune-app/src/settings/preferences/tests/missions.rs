@@ -69,7 +69,7 @@ pub(super) fn click_option(rt: &mut rune::Runtime<view::Window>, prefix: &str, t
     });
     let _ = key;
     let a11y = rt.accessibility_json();
-    fn find_by_name(node: &serde_json::Value, name: &str) -> Option<String> {
+    fn find_by_name(node: &rune::rune_json::Value, name: &str) -> Option<String> {
         if node["role"] == "list-box-option" && node["name"] == name {
             return node["key"].as_str().map(str::to_owned);
         }

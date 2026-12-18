@@ -88,9 +88,9 @@ fn row_retains_names_levels_selection_and_lazy_branch_semantics() {
                 let rt = runtime(dark, rtl, expanded);
                 let tree = rt.accessibility_json();
                 fn find<'a>(
-                    tree: &'a serde_json::Value,
+                    tree: &'a rune::rune_json::Value,
                     role: &str,
-                ) -> Option<&'a serde_json::Value> {
+                ) -> Option<&'a rune::rune_json::Value> {
                     if tree["role"] == role {
                         return Some(tree);
                     }
@@ -307,7 +307,7 @@ fn zero_depth_clamps_accessibility_level_to_one() {
     );
     rt.frame(0.0);
     let tree = rt.accessibility_json();
-    fn find_treeitem(node: &serde_json::Value) -> Option<&serde_json::Value> {
+    fn find_treeitem(node: &rune::rune_json::Value) -> Option<&rune::rune_json::Value> {
         if node["role"] == "tree-item" {
             return Some(node);
         }

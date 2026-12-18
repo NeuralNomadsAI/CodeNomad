@@ -288,7 +288,10 @@ fn status_section_header_toggles_on_enter_and_space_and_isolates_trailing_contro
         moves: i8,
     }
 
-    fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find_a11y<'a>(
+        node: &'a rune::rune_json::Value,
+        key: &str,
+    ) -> Option<&'a rune::rune_json::Value> {
         if node["key"].as_str() == Some(key) {
             return Some(node);
         }

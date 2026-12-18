@@ -36,6 +36,7 @@ fn allowed(path: &[String]) -> bool {
         }
         _ => {
             path == ["serde_json", "json"]
+                || path == ["rune", "rune_json", "json"]
                 || path == ["std", "pin", "pin"]
                 || path == ["core", "pin", "pin"]
                 || path == ["rune", "android_main"]

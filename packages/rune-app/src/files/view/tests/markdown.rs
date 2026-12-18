@@ -341,7 +341,7 @@ fn space_follows_the_reader_scroll_instead_of_activating_a_focused_link() {
     });
 }
 
-fn roles(node: &serde_json::Value, role: &str, name: &str) -> bool {
+fn roles(node: &rune::rune_json::Value, role: &str, name: &str) -> bool {
     (node["role"] == role && node["name"] == name)
         || node["children"]
             .as_array()
