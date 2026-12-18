@@ -2,14 +2,18 @@ use super::super::{State, Tx};
 use super::pairing::start_pairing_job;
 use codenomad_client::bounded;
 
+#[cfg(not(all(target_os = "ios", not(test))))]
 pub(crate) const ANDROID_QR_SCAN_MIME: &str = "application/vnd.codenomad.qr-pairing";
+#[cfg(not(all(target_os = "ios", not(test))))]
 const QR_ERROR_CAMERA_PERMISSION_DENIED: &str = "camera_permission_denied";
+#[cfg(not(all(target_os = "ios", not(test))))]
 const MAX_QR_PAYLOAD_BYTES: usize = 4096;
 
 pub(crate) fn qr_scan_available(address_disabled: bool, mobile_scanner: bool) -> bool {
     mobile_scanner && !address_disabled
 }
 
+#[cfg(not(all(target_os = "ios", not(test))))]
 pub(crate) fn qr_scan_error_key(message: &str) -> &'static str {
     if message.trim() == QR_ERROR_CAMERA_PERMISSION_DENIED {
         "interruption.permission"
@@ -56,6 +60,7 @@ pub(crate) fn apply_qr_scan_payload(s: &mut State, raw: &str) {
     }
 }
 
+#[cfg(not(all(target_os = "ios", not(test))))]
 pub(crate) fn finish_qr_scan_pick(
     s: &mut State,
     generation: u64,

@@ -5,7 +5,7 @@ use rune::{Env, Runtime};
 use std::sync::{Arc, Mutex};
 
 #[test]
-fn qr_scan_button_is_android_only_and_hidden_for_password_reauth() {
+fn qr_scan_button_is_mobile_only_and_hidden_for_password_reauth() {
     assert!(!qr_scan_available(false, false));
     assert!(!qr_scan_available(true, false));
     assert!(qr_scan_available(false, true));
@@ -20,7 +20,7 @@ fn qr_scan_button_is_android_only_and_hidden_for_password_reauth() {
     rt_desktop.frame(0.0);
     assert_eq!(rt_desktop.find("scan-qr-code").is_some(), cfg!(mobile));
 
-    // Android disconnected connect screen renders compact QR button beside server-address.
+    // Mobile disconnected connect screen renders compact QR button beside server-address.
     with_locale("fr", || {
         let mut s = crate::init();
         let mut launcher = Launcher::fixture();

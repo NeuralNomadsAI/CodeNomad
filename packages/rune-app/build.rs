@@ -35,8 +35,10 @@ fn main() {
         } else {
             "-miphoneos-version-min"
         };
-        let min_ver =
-            std::env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "16.0".to_owned());
+        let min_ver = std::env::var("IPHONEOS_DEPLOYMENT_TARGET")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "16.0".to_owned());
         let clang_arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
             Ok("aarch64") => "arm64",
             Ok("x86_64") => "x86_64",
@@ -48,7 +50,8 @@ fn main() {
             .expect("failed to query iOS SDK path via xcrun");
         assert!(
             sdk_out.status.success(),
-            "xcrun --sdk {sdk} --show-sdk-path failed"
+            "xcrun --sdk {sdk} --show-sdk-path failed: {}",
+            String::from_utf8_lossy(&sdk_out.stderr)
         );
         let sdk_path = String::from_utf8(sdk_out.stdout)
             .expect("non-UTF-8 iOS SDK path")
@@ -93,6 +96,7 @@ fn main() {
         );
         println!("cargo::rustc-link-search=native={}", out_dir.display());
         println!("cargo::rustc-link-lib=static=codenomad_ios_qr");
+        println!("cargo::rustc-link-lib=dylib=objc");
         for framework in ["AVFoundation", "UIKit", "Foundation", "QuartzCore"] {
             println!("cargo::rustc-link-lib=framework={framework}");
         }
