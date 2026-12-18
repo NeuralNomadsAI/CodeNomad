@@ -88,7 +88,6 @@
     "packages/rune-app/src/settings/view/tests.rs": 1602,
     "packages/rune-app/src/settings/web_tests.rs": 1373,
     "packages/rune-app/src/shell/blank_cleanup/tests.rs": 1259,
-    "packages/rune-app/src/shell/directory_browser/mod.rs": 804,
     "packages/rune-app/src/shell/directory_browser/tests.rs": 1021,
     "packages/rune-app/src/shell/new_instance_launcher/tests.rs": 1049,
     "packages/rune-app/src/shell/session_actions/tests.rs": 1561,
