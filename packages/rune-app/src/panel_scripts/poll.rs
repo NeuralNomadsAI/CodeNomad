@@ -17,7 +17,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // A floating panel needs the list too (e.g. its integration updated it) even with the right pane hidden.
     let ready_to_list = !pairing_required
         && (s.shell.visible(1) || s.panel_scripts.has_floating())
-        && !crate::shell::launcher_replaces_project(s)
+        && !s.launcher_replaces_project()
         && (s.conversation_stream_connected
             || (s.loading_from_connected_workspace && !s.stream_offline)
             || s.screen

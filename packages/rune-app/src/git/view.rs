@@ -17,7 +17,7 @@ use codenomad_client::git::{Repository, Section};
 use rune::{El, Tx, col, el, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue, git_panel as theme,
-    git_panel::ButtonLook::{Neutral, WithIcon},
+    git_panel::ButtonLook::{Neutral, SubmitWithIcon},
     layout::{self, Layout},
 };
 
@@ -137,7 +137,7 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             } else {
                 "filesPanel.gitInit.action"
             }),
-            WithIcon(&theme::BRANCH),
+            SubmitWithIcon(&theme::BRANCH),
             !ui.can_mutate(),
             |ui, _| ui.initialize(),
         )
@@ -308,7 +308,7 @@ pub(super) fn icon(
 pub(super) fn reveal_row_actions_at_rest(s: &State) -> bool {
     cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
-        || crate::shell::breakpoints::is_narrow_viewport(s.shell.width())
+        || crate::breakpoints::is_narrow_viewport(s.shell.width())
 }
 
 pub(super) fn section_label(section: Section) -> &'static str {

@@ -524,7 +524,7 @@ mod navigation {
             poll(&mut s, &mut tx);
             poll_app_notices(&mut s, 0.0, &mut tx);
             assert_eq!(s.notifications.badge.get(), 2);
-            assert!(has_visible_bubbles(&s));
+            assert!(s.notifications.has_visible_bubbles());
             assert_eq!(s.notifications.routes[0].1, remote);
 
             workspace::close(&mut s, remote.tab.as_deref().unwrap(), &mut tx);
@@ -533,7 +533,7 @@ mod navigation {
             poll_app_notices(&mut s, 0.1, &mut tx);
             assert_eq!(s.notifications.in_app.unread(), 1);
             assert_eq!(s.notifications.badge.get(), 1);
-            assert!(!has_visible_bubbles(&s));
+            assert!(!s.notifications.has_visible_bubbles());
             assert!(s.notifications.routes.is_empty());
             set_focus_for_test(&mut s, true);
             poll(&mut s, &mut tx);

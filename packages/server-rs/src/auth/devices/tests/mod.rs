@@ -36,7 +36,7 @@ async fn diagnostic_read_after_external_write() {
     let rows = test_app(&dir, open());
     let writer = open();
     let file = writer.lock().unwrap().file.clone();
-    let now = Utc::now().to_rfc3339();
+    let now = Timestamp::now().to_string();
     writer
         .lock()
         .unwrap()
@@ -89,7 +89,7 @@ async fn diagnostic_read_after_external_write() {
 #[test]
 fn pairing_evicts_the_oldest_existing_device_even_when_all_are_recent() {
     let make_device = |seconds_ago| {
-        let timestamp = (Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339();
+        let timestamp = (Timestamp::now() - SignedDuration::from_secs(seconds_ago)).to_string();
         Device {
             id: Uuid::new_v4(),
             name: "Fixture".into(),
@@ -335,12 +335,11 @@ async fn revoking_and_evicting_devices_revokes_previews() {
     let recently_seen_token = "a".repeat(43);
     {
         let mut d = app.devices.as_ref().unwrap().lock().unwrap();
-        let base = Utc::now() - chrono::Duration::seconds(60);
+        let base = Timestamp::now() - SignedDuration::from_secs(60);
         d.mutate_persisted(|doc| {
             doc.devices.clear();
             for i in 0..32usize {
-                let ts =
-                    (base + chrono::Duration::seconds(i as i64)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let ts = crate::shared::time::rfc3339_millis(base + SignedDuration::from_secs(i as i64));
                 doc.devices.push(Device {
                     id: match i {
                         0 => recently_seen_id,

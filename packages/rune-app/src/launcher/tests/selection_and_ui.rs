@@ -1,0 +1,407 @@
+use super::super::{
+    sessions::{bind, can_rebind},
+    *,
+};
+use crate::Phase;
+
+#[test]
+fn pending_selection_cannot_consume_the_departing_draft() {
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let (out, commands) = bounded(1);
+    state.commands = Some(out);
+    state.draft = TextEdit::new("keep this draft");
+    state.screen.launcher_mut().unwrap().pending = true;
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (1000.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(crate::send);
+    assert!(commands.try_recv().is_err());
+    assert_eq!(rt.state.draft.text, "keep this draft");
+    rt.update(|s, tx| {
+        s.screen.launcher_mut().unwrap().listing = true;
+        crate::send(s, tx);
+    });
+    let prompt_id = match commands.try_recv() {
+        Ok(crate::transport::Command::Prompt(prompt)) if prompt.text == "keep this draft" => {
+            prompt.id
+        }
+        other => panic!("expected prompt, got {other:?}"),
+    };
+    rt.update(|s, _| s.phase = Phase::Streaming);
+    assert!(
+        can_change_session(&rt.state),
+        "unacknowledged in-flight prompt POST must not block session switching"
+    );
+    if let Some(id) = prompt_id {
+        rt.update(|s, _| {
+            crate::composer::acknowledge(
+                s,
+                &id,
+                crate::transport::PromptOutcome::Confirmed(id.clone()),
+            );
+        });
+    }
+    assert!(
+        can_change_session(&rt.state),
+        "once the prompt is acknowledged, Phase::Streaming must keep session switching enabled"
+    );
+}
+
+#[test]
+fn a_new_navigation_intent_invalidates_an_admitted_notification_selection() {
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    s.phase = Phase::Ready;
+    let (out, input) = bounded(1);
+    let ticket = s.notifications.navigation_ticket();
+    let launcher = s.screen.launcher_mut().unwrap();
+    launcher.result = Some(input);
+    let occurrence = launcher.fixture_selection_occurrence(ticket);
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    assert!(
+        out.try_send(Ok(Reply::Selected(
+            occurrence,
+            vec![],
+            Some((backend, "Stale".into(), None, Instant::now(), "root".into())),
+            None,
+        )))
+        .is_ok()
+    );
+    s.notifications.supersede_navigation();
+    let mut runtime =
+        rune::Runtime::new(s, crate::view, (1000.0, 800.0), rune::Env::new(false, 1.0));
+    runtime.update(|s, tx| {
+        assert!(poll(s, tx));
+        assert_eq!(s.chat_title, "Fixture conversation");
+        assert!(!s.screen.launcher().unwrap().pending);
+    });
+}
+
+#[test]
+fn a_selection_reply_replaces_a_session_that_resumed_streaming() {
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let project = state.screen.launcher().unwrap().project.clone().unwrap();
+    let current = Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: "http://127.0.0.1:9/".into(),
+        workspace: project.id.clone(),
+        session: "current".into(),
+        client_id: "fixture".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    state.workspace = Some(crate::workspace::Ui::new());
+    crate::workspace::connected(&mut state);
+    crate::workspace::opened(&mut state, &project);
+    crate::workspace::bound(&mut state, &current);
+    state.draft = TextEdit::new("unsent streaming draft");
+    let (out, input) = bounded(1);
+    let ticket = state.notifications.navigation_ticket();
+    let launcher = state.screen.launcher_mut().unwrap();
+    launcher.result = Some(input);
+    let occurrence = launcher.fixture_selection_occurrence(ticket);
+    let (events, incoming) = bounded(1);
+    state.incoming = Some(incoming);
+    assert!(
+        events
+            .try_send(crate::transport::Event::Sync(crate::history::Page {
+                rows: vec![],
+                older: None,
+                newer: None,
+                running: true,
+                user_file_references: false,
+            }))
+            .is_ok()
+    );
+    let backend = Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: "http://127.0.0.1:9/".into(),
+        workspace: project.id.clone(),
+        session: "another".into(),
+        client_id: "fixture".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    assert!(
+        out.try_send(Ok(Reply::Selected(
+            occurrence,
+            vec![],
+            Some((
+                backend,
+                "Another".into(),
+                None,
+                Instant::now(),
+                "root".into()
+            )),
+            None,
+        )))
+        .is_ok()
+    );
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (1000.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|s, tx| {
+        crate::poll(s, 0.0, tx);
+    });
+    assert!(
+        rt.state.phase == Phase::Loading,
+        "switching away from a streaming session must reset phase to Loading instead of leaking Streaming"
+    );
+    assert_eq!(rt.state.chat_title, "Another");
+    assert_eq!(crate::workspace::active_session(&rt.state), Some("another"));
+    assert!(!rt.state.screen.launcher().unwrap().pending);
+    assert!(rt.state.draft.text.is_empty());
+    // Binding back to the streaming session must restore its preserved draft.
+    let restored = crate::workspace::bound(&mut rt.state, &current);
+    assert_eq!(restored, "unsent streaming draft");
+}
+
+#[test]
+fn a_rebind_of_the_current_session_keeps_the_last_history_until_sync() {
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let backend = Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: "http://127.0.0.1:9/".into(),
+        workspace: "header-windows".into(),
+        session: "session".into(),
+        client_id: "fixture".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    let launcher = state.screen.launcher_mut().unwrap();
+    let project = launcher.project.clone().unwrap();
+    launcher.connection = Some(backend.clone());
+    state.workspace = Some(crate::workspace::Ui::new());
+    crate::workspace::opened(&mut state, &project);
+    crate::workspace::bound(&mut state, &backend);
+    state.draft = TextEdit::new("held draft");
+    let mut agent = crate::agent::Ui::new(crate::agent::start(backend.clone(), state.wake.clone()));
+    agent
+        .reasons
+        .insert("pending".into(), TextEdit::new("unsent answer"));
+    agent.busy = true;
+    state.agent = Some(agent);
+    state.phase = Phase::Failed;
+    assert!(can_rebind(&state, "session") && crate::agent::navigation_blocked(&state));
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (1100.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(move |s, tx| bind(s, backend, "Fixture conversation".into(), None, "root", tx));
+    assert_eq!(rt.state.draft.text, "held draft");
+    assert_eq!(rt.state.messages.len(), 1);
+    assert_eq!(rt.state.messages[0].body, "Fixture message");
+    assert!(rt.state.phase == Phase::Loading);
+    assert_eq!(
+        rt.state.agent.as_ref().unwrap().reasons["pending"].text,
+        "unsent answer"
+    );
+    assert!(rt.state.agent.as_ref().unwrap().busy);
+}
+
+#[test]
+fn session_choices_remain_visible_in_the_scrolling_launcher() {
+    for viewport in [(320.0, 640.0), (1400.0, 1600.0)] {
+        let mut state = crate::init();
+        let mut launcher = Launcher::with_boot(std::sync::Arc::new(|| {}), None);
+        launcher.connection = Some(Backend {
+            client: codenomad_client::http::Http::new().unwrap(),
+            base: "http://127.0.0.1:9/".into(),
+            workspace: String::new(),
+            session: String::new(),
+            client_id: "fixture".into(),
+            session_directory: None,
+            fresh_mode: false,
+        });
+        launcher.project = Some(Project {
+            id: "project".into(),
+            path: "/fixture".into(),
+            temporary: false,
+        });
+        launcher.sessions = vec![Session {
+            id: "existing".into(),
+            title: "Existing history".into(),
+        }];
+        state.screen = crate::Screen::Launcher(Box::new(launcher));
+        let mut runtime =
+            rune::Runtime::new(state, crate::view, viewport, rune::Env::new(false, 1.0));
+        for _ in 0..8 {
+            runtime.frame(1.0 / 60.0);
+        }
+        if viewport.0 < 610.0 {
+            let (x, y) = runtime.find("sessions-panel-toggle").unwrap();
+            runtime.pointer_down(x, y);
+            runtime.pointer_up(x, y);
+        }
+        runtime.update(|_, tx| {
+            tx.scroll_into_view("session-existing");
+            tx.instant();
+        });
+        for _ in 0..12 {
+            runtime.frame(1.0 / 60.0);
+        }
+        let choice = runtime
+            .elements()
+            .into_iter()
+            .find(|e| e.path.ends_with("/session-existing"))
+            .unwrap();
+        let [_, y, _, height] = choice.rect;
+        assert!(
+            height > 0.0 && y < viewport.1 && y + height > 0.0,
+            "session choice must have visible geometry: {:?}",
+            choice.rect
+        );
+        let (x, y) = runtime.find("session-existing").unwrap();
+        assert!(x >= 0.0 && x < viewport.0 && y >= 0.0 && y < viewport.1);
+    }
+}
+
+#[test]
+fn bootstrap_failure_reaches_the_rendered_launcher() {
+    let (out, input) = bounded(1);
+    let mut state = crate::init();
+    state.screen = crate::Screen::Launcher(Box::new(Launcher::with_boot(
+        std::sync::Arc::new(|| {}),
+        Some(input),
+    )));
+    out.try_send(Err("private backend startup detail".into()))
+        .unwrap();
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::view,
+        (640.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    runtime.poll = Some(crate::poll);
+    runtime.frame(0.0);
+    assert_eq!(
+        runtime.state.screen.launcher().unwrap().error,
+        Some("rune.connect_error")
+    );
+    let tree = runtime.accessibility_json().to_string();
+    assert!(tree.contains(crate::strings::t("rune.connect_error")));
+    assert!(!tree.contains("private backend startup detail"));
+}
+
+#[test]
+fn shared_fields_edit_their_inner_models_and_stale_launcher_input_is_discarded() {
+    let mut state = crate::init();
+    let mut launcher = Launcher::fixture();
+    launcher.address = TextEdit::new("");
+    launcher.password = TextEdit::new("");
+    state.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (640.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    for (key, value) in [
+        ("server-address", "synthetic-server"),
+        ("server-password", "synthetic-password"),
+    ] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.paste(value);
+        rt.frame(0.02);
+    }
+    assert_eq!(
+        rt.state.screen.launcher().unwrap().address.text,
+        "synthetic-server"
+    );
+    assert_eq!(
+        rt.state.screen.launcher().unwrap().password.text,
+        "synthetic-password"
+    );
+    rt.state.show_chat();
+    rt.state.draft = TextEdit::new("current composer");
+    rt.paste("late password edit");
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.screen.launcher().unwrap().password.text,
+        "synthetic-password"
+    );
+    assert_eq!(rt.state.draft.text, "current composer");
+}
+
+#[test]
+fn failed_session_retry_stays_reconnecting_until_sync_and_reverts_on_error() {
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let backend = Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: "http://127.0.0.1:9/".into(),
+        workspace: "header-windows".into(),
+        session: "session".into(),
+        client_id: "fixture".into(),
+        session_directory: Some("/project".into()),
+        fresh_mode: false,
+    };
+    let project = {
+        let launcher = state.screen.launcher_mut().unwrap();
+        launcher.connection = Some(backend.clone());
+        launcher.project.clone().unwrap()
+    };
+    state.workspace = Some(crate::workspace::Ui::new());
+    crate::workspace::connected(&mut state);
+    crate::workspace::opened(&mut state, &project);
+    crate::workspace::bound(&mut state, &backend);
+    state.draft = TextEdit::new("Draft across device revocation");
+    state.phase = Phase::Failed;
+    state.commands = None;
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::view,
+        (1100.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+
+    // Retrying a failed session with no live transport enters Phase::Reconnecting immediately.
+    rt.update(crate::retry_connection);
+    assert!(rt.state.screen.launcher().unwrap().pending);
+    assert!(rt.state.phase == Phase::Reconnecting);
+    assert!(rt.state.incoming.is_none());
+
+    // If the rebind lookup fails, phase reverts to Phase::Failed so Retry stays actionable.
+    let (err_out, err_in) = bounded(1);
+    rt.state.screen.launcher_mut().unwrap().result = Some(err_in);
+    assert!(
+        err_out
+            .try_send(Err("sessionList.reload.error".into()))
+            .is_ok()
+    );
+    rt.update(|s, tx| {
+        assert!(poll(s, tx));
+    });
+    assert!(!rt.state.screen.launcher().unwrap().pending);
+    assert!(rt.state.phase == Phase::Failed);
+
+    // A succeeding retry keeps Phase::Reconnecting through Reply::Selected -> bind_at until sync.
+    rt.update(crate::retry_connection);
+    assert!(rt.state.phase == Phase::Reconnecting);
+    rt.state
+        .screen
+        .launcher_mut()
+        .unwrap()
+        .send_selected_for_test(backend, "Fixture conversation");
+    rt.update(|s, tx| {
+        assert!(poll(s, tx));
+    });
+    assert!(rt.state.phase == Phase::Reconnecting);
+    assert!(rt.state.commands.is_some());
+    assert!(rt.state.incoming.is_some());
+    assert_eq!(rt.state.draft.text, "Draft across device revocation");
+}

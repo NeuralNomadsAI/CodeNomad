@@ -177,7 +177,7 @@ fn focus_group_exposes_sidebar_rows_and_activates_them_with_enter() {
 
 #[test]
 fn favorites_filter_toggle_exposes_pressed_state_and_activates() {
-    fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
         if node["key"] == key {
             return Some(node);
         }
@@ -242,7 +242,7 @@ fn favorites_filter_toggle_exposes_pressed_state_and_activates() {
 
 #[test]
 fn session_row_exposes_treeitem_aria_level_expanded_and_position_while_isolating_expander() {
-    fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
         if node["key"] == key {
             return Some(node);
         }

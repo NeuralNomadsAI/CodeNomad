@@ -122,7 +122,7 @@ impl Preferences {
     }
 
     pub(crate) fn layout(s: &mut State, width: f32) -> bool {
-        let compact = crate::shell::breakpoints::is_compact_diff_width(width);
+        let compact = crate::breakpoints::is_compact_diff_width(width);
         if compact == s.tool_diff_preferences.compact {
             return false;
         }
@@ -214,7 +214,6 @@ impl Preferences {
         self.history_bounds.set([0.0; 4]);
     }
 
-    #[cfg(test)]
     pub(crate) fn focused_agent_control_key(&self) -> Option<&str> {
         self.focused_agent_control.as_deref()
     }

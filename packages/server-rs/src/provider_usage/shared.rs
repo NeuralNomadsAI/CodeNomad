@@ -61,20 +61,22 @@ pub fn timestamp(value: &Value) -> Option<f64> {
         return Some(if n < 1e12 { n * 1000.0 } else { n });
     }
     let s = text(value)?;
-    use chrono::{DateTime, NaiveDate, NaiveDateTime};
-    DateTime::parse_from_rfc3339(s)
-        .or_else(|_| DateTime::parse_from_rfc2822(s))
-        .map(|d| d.timestamp_millis() as f64)
+    use jiff::{
+        Timestamp,
+        civil::{Date, DateTime},
+        fmt::rfc2822,
+        tz::Offset,
+    };
+    s.parse::<Timestamp>()
+        .or_else(|_| rfc2822::DateTimeParser::new().parse_timestamp(s))
+        .map(|d| d.as_millisecond() as f64)
         .ok()
         .or_else(|| {
             let date = s.split_once('T').map(|(date, _)| date).unwrap_or(s);
-            let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-            let datetime = if s.contains('T') {
-                NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").ok()?
-            } else {
-                date.and_hms_opt(0, 0, 0)?
-            };
-            Some(datetime.and_utc().timestamp_millis() as f64)
+            let date = Date::strptime("%Y-%m-%d", date).ok()?;
+            let datetime =
+                if s.contains('T') { DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", s).ok()? } else { date.at(0, 0, 0, 0) };
+            Some(Offset::UTC.to_timestamp(datetime).ok()?.as_millisecond() as f64)
         })
 }
 pub fn truthy(v: &Value) -> bool {

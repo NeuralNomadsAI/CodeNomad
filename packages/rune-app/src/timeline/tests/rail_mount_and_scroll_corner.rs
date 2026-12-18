@@ -158,7 +158,7 @@ fn first_outline_scan_waits_for_the_store_but_resident_markers_do_not() {
         );
         rt.update(|s, tx| {
             poll(s, tx);
-            crate::workspace::outlines::poll(s);
+            crate::workspace::outlines::poll(s, super::conversation_shown(s));
         });
         std::thread::yield_now();
     }

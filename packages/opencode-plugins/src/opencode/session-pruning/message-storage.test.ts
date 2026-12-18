@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
-import { mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { createHash } from "node:crypto"
@@ -12,7 +12,7 @@ import { readNavigationWindow } from "./navigation-store"
 import { readSessionOutline } from "./outline-index"
 import { readOutlinePreviews } from "./outline-preview"
 import { listSessionAssets } from "./assets-store"
-import { pruneTransaction } from "./transaction"
+import { pruneBatchSlice, pruneTransaction } from "./transaction"
 import { previewContent } from "./planner"
 import { projectStoredMedia } from "./media-blob"
 import { openFixture } from "./assets-gallery-fixture"
@@ -192,6 +192,74 @@ test("split pruning releases only dropped message media refs and preserves blobs
     assert.equal(f.db.prepare("SELECT count(*) AS n FROM blob").get()!.n, shared ? 1 : 0)
     assert.deepEqual(f.read().content, [content[0], content[2], content[3]])
   }
+})
+
+test("pruneBatchSlice reclaims committed blob_v2 disk files post-COMMIT while savepoint rollback preserves rolled-back files", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "codenomad-batch-v2-"))
+  const blobsDir = path.join(dir, "blobs")
+  mkdirSync(blobsDir, { recursive: true })
+  const db = new DatabaseSync(path.join(dir, "opencode.db"))
+  t.after(() => {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  db.exec(`PRAGMA foreign_keys = ON;
+    CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,project_id TEXT,workspace_id TEXT,parent_id TEXT,title TEXT,metadata TEXT,revert TEXT);
+    INSERT INTO session_v2 VALUES('s','/repo','p',NULL,NULL,'T',NULL,NULL);
+    CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created INTEGER,time_updated INTEGER);
+    CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,data TEXT);
+    CREATE TABLE blob_v2(id TEXT PRIMARY KEY,session_id TEXT,hash TEXT NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL);
+    CREATE TABLE blob_ref_v2(session_id TEXT NOT NULL,message_id TEXT NOT NULL,blob_id TEXT NOT NULL REFERENCES blob_v2(id) ON DELETE CASCADE,seq INTEGER NOT NULL,
+      PRIMARY KEY(session_id,message_id,blob_id));`)
+  const writeBlob = (label: string) => {
+    const bytes = Buffer.from(label)
+    const hash = createHash("sha256").update(bytes).digest("hex")
+    const file = path.join(blobsDir, hash)
+    writeFileSync(file, bytes)
+    chmodSync(file, 0o400)
+    return { hash, file, bytes: bytes.byteLength }
+  }
+  const okBlob = writeBlob("committed-item")
+  const rolledBlob = writeBlob("rolled-back-item")
+  const makeMsg = (hash: string) => ({
+    time: { created: 1, completed: 9 },
+    content: [
+      { type: "text", text: "Answer", time: { created: 1, completed: 2 } },
+      { type: "tool", id: "call_1", name: "read", state: { status: "completed", input: {}, content: [{ type: "file", mime: "image/png", name: "a.png", uri: `media:${hash}` }], metadata: {} }, time: { created: 3, completed: 4 } },
+    ],
+  })
+  const okMsg = makeMsg(okBlob.hash), rolledMsg = makeMsg(rolledBlob.hash)
+  db.prepare("INSERT INTO session_message VALUES ('m_ok','s','assistant',1,1,1,?)").run(JSON.stringify(okMsg))
+  db.prepare("INSERT INTO session_message VALUES ('m_fail','s','assistant',2,1,1,?)").run(JSON.stringify(rolledMsg))
+  db.prepare("INSERT INTO blob_v2 VALUES ('b_ok','s',?,'image/png',?),('b_fail','s',?,'image/png',?)")
+    .run(okBlob.hash, okBlob.bytes, rolledBlob.hash, rolledBlob.bytes)
+  db.prepare("INSERT INTO blob_ref_v2 VALUES ('s','m_ok','b_ok',1),('s','m_fail','b_fail',2)").run()
+
+  // Trigger drops the receipt for m_fail after releaseDroppedMedia ran inside SAVEPOINT prune_item, forcing savepoint rollback.
+  db.exec(`CREATE TRIGGER block_second_receipt BEFORE INSERT ON kv WHEN instr(NEW.value, '"m_fail"') > 0
+    BEGIN SELECT RAISE(IGNORE); END;`)
+
+  const rev = (msg: any) => {
+    const p = projectStoredMedia(db, msg, Buffer.byteLength(JSON.stringify(msg)), 16 * 1024 * 1024)
+    assert.equal(p.status, "ok")
+    const prev = previewContent(p.status === "ok" ? p.data : msg)
+    assert.equal(prev.status, "preview")
+    return prev.status === "preview" ? prev.revision : ""
+  }
+
+  const slice = pruneBatchSlice(db, "s", [
+    { messageID: "m_ok", revision: rev(okMsg) },
+    { messageID: "m_fail", revision: rev(rolledMsg) },
+  ], 0, () => undefined, "receipt/")
+
+  assert.equal(slice.blocked, undefined)
+  assert.equal(slice.entries[0]?.result.status, "pruned")
+  assert.deepEqual(slice.entries[1]?.result, { status: "blocked", reason: "unsupported_storage" })
+  assert.equal(db.prepare("SELECT count(*) AS n FROM blob_v2 WHERE id='b_ok'").get()!.n, 0)
+  assert.equal(existsSync(okBlob.file), false, "committed savepoint's blob_v2 file is reclaimed post-COMMIT")
+  assert.equal(db.prepare("SELECT count(*) AS n FROM blob_v2 WHERE id='b_fail'").get()!.n, 1)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM blob_ref_v2 WHERE message_id='m_fail'").get()!.n, 1)
+  assert.equal(existsSync(rolledBlob.file), true, "rolled-back savepoint's blob_v2 disk file is preserved")
 })
 
 test("plain and blob-backed image galleries retain targets, pixels and provenance with mixed storage", async t => {

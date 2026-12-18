@@ -381,8 +381,7 @@ mod tests {
         let auth = json!({
             "github-copilot": { "type": "oauth", "access": "synthetic-copilot-token" }
         });
-        let account_reset =
-            chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z").unwrap().timestamp_millis() as f64;
+        let account_reset = "2026-06-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond() as f64;
 
         // Round 1: UTC RFC 3339, non-UTC offset RFC 3339, and fractional seconds RFC 3339.
         *payload.lock().unwrap() = json!({
@@ -409,8 +408,7 @@ mod tests {
             }
         });
         let usage = copilot(provider, &auth, &http).await.unwrap();
-        let expected_utc =
-            chrono::DateTime::parse_from_rfc3339("2026-05-15T12:30:00Z").unwrap().timestamp_millis() as f64;
+        let expected_utc = "2026-05-15T12:30:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond() as f64;
         assert_eq!(usage.windows["premium"]["resetAt"].as_f64(), Some(expected_utc));
         assert_eq!(usage.windows["chat"]["resetAt"].as_f64(), Some(expected_utc));
         assert_eq!(usage.windows["completions"]["resetAt"].as_f64(), Some(expected_utc + 250.0));

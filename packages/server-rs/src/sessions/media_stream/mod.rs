@@ -24,17 +24,19 @@ const INLINE_THRESHOLD: usize = 32 * 1024;
 const RESERVE_STEP: usize = crate::shared::RESPONSE_CHUNK;
 
 mod scan;
-mod syntax;
 #[cfg(test)]
 mod tests;
 mod validate;
 
+#[cfg(test)]
+use crate::opencode_wire::extract_session_record;
+pub(super) use crate::shared::json_scan::{for_each_json_object_field_while, try_each_json_array_item};
+use crate::shared::json_syntax::JsonSyntax;
+pub(super) use crate::shared::json_syntax::validate_json_syntax_while;
+pub(super) use scan::collect_item_patches;
 pub(crate) use scan::{ExtractedToolMedia, extract_tool_media, may_contain_image_uri, project_item};
-pub(super) use scan::{collect_item_patches, for_each_json_object_field_while, try_each_json_array_item};
-use syntax::JsonSyntax;
-pub(super) use syntax::validate_json_syntax_while;
 pub(super) use validate::json_bounds_within_while;
-pub(crate) use validate::{extract_session_record, json_node_count_within, valid_reference_files};
+pub(crate) use validate::{json_node_count_within, valid_reference_files};
 
 #[derive(Debug)]
 enum State {

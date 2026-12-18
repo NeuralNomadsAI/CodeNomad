@@ -2,9 +2,12 @@
 pub mod data_owner;
 pub mod fastify;
 pub(crate) mod json_bounds;
+pub(crate) mod json_scan;
+pub(crate) mod json_syntax;
 pub(crate) mod os_name;
 pub mod panic_guard;
 pub mod process_group;
+pub mod time;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 

@@ -5,8 +5,9 @@ use codenomad_client::{
     backend::Backend,
     missions::{ControlRow, MapHeader, ReceiptContent, Window},
 };
+use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::rc::Rc;
 
 fn header(revision: u64) -> MapHeader {
@@ -93,7 +94,7 @@ fn find_a11y<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
 fn has_state(tree: &Value, key: &str, state: &str) -> bool {
     find_a11y(tree, key)
         .and_then(|node| node["states"].as_array())
-        .is_some_and(|states| states.contains(&Value::from(state)))
+        .is_some_and(|states| states.iter().any(|s| s == state))
 }
 
 #[test]

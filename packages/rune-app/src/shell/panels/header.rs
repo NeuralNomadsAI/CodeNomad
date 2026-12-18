@@ -331,14 +331,12 @@ pub(crate) fn context_avail_tokens(s: &State) -> Option<u64> {
                 .and_then(|model| model.limit.and_then(|limit| limit.available()))
         });
         from_catalog.or_else(|| {
-            current["limit"]["input"]
-                .as_u64()
-                .filter(|limit| *limit > 0)
-                .or_else(|| {
-                    current["limit"]["context"]
-                        .as_u64()
-                        .filter(|limit| *limit > 0)
-                })
+            crate::agent_api::ModelLimit {
+                input: current["limit"]["input"].as_u64(),
+                context: current["limit"]["context"].as_u64(),
+                output: None,
+            }
+            .available()
         })
     })
 }

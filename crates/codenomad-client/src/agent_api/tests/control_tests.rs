@@ -768,6 +768,39 @@ fn models_decode_limits_and_available_budget() {
 }
 
 #[test]
+fn model_limit_available_caps_input_at_context() {
+    let capped = ModelLimit {
+        input: Some(1_000_000),
+        context: Some(432_000),
+        output: Some(64_000),
+    };
+    assert_eq!(capped.available(), Some(432_000));
+
+    let input_smaller = ModelLimit {
+        input: Some(168_000),
+        context: Some(200_000),
+        output: Some(32_000),
+    };
+    assert_eq!(input_smaller.available(), Some(168_000));
+
+    let input_only = ModelLimit {
+        input: Some(200_000),
+        context: Some(0),
+        output: None,
+    };
+    assert_eq!(input_only.available(), Some(200_000));
+
+    let context_only = ModelLimit {
+        input: Some(0),
+        context: Some(128_000),
+        output: None,
+    };
+    assert_eq!(context_only.available(), Some(128_000));
+
+    assert_eq!(ModelLimit::default().available(), None);
+}
+
+#[test]
 fn parse_external_keeps_multi_session_permissions_and_rejects_global_or_empty() {
     let mut raw = json!([
         {"id": "p-a", "sessionID": "ses-a", "action": "bash", "resources": ["echo hi"]},

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     App, Shared, Workspace,
     auth::Principal,
-    opencode::{Endpoint, proxy::guards, read_json, session_record_at},
+    opencode::{Endpoint, read_json, session_record_at, verify_mutation_at},
     shared::panic_guard::Lock,
 };
 
@@ -250,7 +250,7 @@ pub async fn route(
             crate::worktrees::fence::identity(&owned.checkout),
             crate::worktrees::fence::session(&session_id),
         ])?;
-        guards::verify_mutation_at(&app, &endpoint, &session_id, &session_dir, &session).await.ok()?;
+        verify_mutation_at(&app, &endpoint, &session_id, &session_dir, &session).await.ok()?;
         // Omit `project` so children moved to another project are still detected before recursive DELETE.
         let children = native_get(
             &app,
@@ -276,7 +276,7 @@ pub async fn route(
             || latest["time"].get("archived").is_some_and(|v| !v.is_null())
             || latest.get("revert").is_some_and(|v| !v.is_null())
             || latest.get("fork").is_some_and(|v| !v.is_null())
-            || latest.as_object().is_some_and(guards::schedule_input)
+            || latest.as_object().is_some_and(crate::opencode_wire::schedule_input)
         {
             return None;
         }
@@ -356,7 +356,7 @@ pub async fn route(
     let ep_check = endpoint.clone();
     let principal_check = Principal(principal.0.clone());
     settle_delete(
-        app.native.client.clone(),
+        app.native.client_for(&endpoint).clone(),
         app.session_cleanup.clone(),
         endpoint.password.clone(),
         session_id,

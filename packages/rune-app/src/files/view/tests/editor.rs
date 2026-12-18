@@ -83,7 +83,7 @@ fn bulk_folding_preserves_the_logical_scroll_anchor() {
             "after\n".repeat(120)
         );
         open(&mut rt, &http, "main.rs", &STANDARD.encode(text)).await;
-        let m = editor::metrics(false);
+        let m = editor::metrics();
         let y = m.padding + 45.0 * m.style.line_px() + 2.0;
         rt.update(|s, tx| {
             let scope = s.files.as_ref().unwrap().document.scope();
@@ -242,13 +242,13 @@ fn wrapped_reader_keeps_its_logical_top_line_across_resize_and_reopen() {
                 .split('\n')
                 .position(|line| line == "2")
                 .unwrap();
-            let metrics = rune_theme_codenomad::document_reader::editor::metrics(false);
+            let metrics = rune_theme_codenomad::document_reader::editor::metrics();
             (
                 row,
                 gutter.rect[1] + metrics.style.line_px() * row as f32 - viewport.rect[1],
             )
         };
-        let metrics = rune_theme_codenomad::document_reader::editor::metrics(false);
+        let metrics = rune_theme_codenomad::document_reader::editor::metrics();
         let (wide, _) = top_line(&rt);
         assert!(wide > 1);
         rt.update(|s, tx| {
@@ -354,7 +354,7 @@ fn wrapped_reader_keeps_exact_segment_inside_long_line_across_resize_reopen_and_
             (left, right)
         };
         // Scroll well inside the wrapped second line (row 5 inside line 2, plus 1 row for "header").
-        let editor_metrics = rune_theme_codenomad::document_reader::editor::metrics(false);
+        let editor_metrics = rune_theme_codenomad::document_reader::editor::metrics();
         let line_height = editor_metrics.style.line_px();
         let inset = editor_metrics.padding;
         rt.update(|s, tx| {

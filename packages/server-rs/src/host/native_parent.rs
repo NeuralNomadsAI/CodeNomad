@@ -45,7 +45,7 @@ pub async fn request(method: &str, params: Value, deadline: Duration) -> Result<
 }
 
 async fn exchange(method: &str, params: Value, deadline: Duration) -> Result<Value, String> {
-    exchange_until(method, params, chrono::Utc::now().timestamp_millis() + deadline.as_millis() as i64).await
+    exchange_until(method, params, jiff::Timestamp::now().as_millisecond() + deadline.as_millis() as i64).await
 }
 
 pub async fn request_until(method: &str, params: Value, deadline: i64) -> Result<Value, String> {
@@ -66,7 +66,7 @@ async fn exchange_until(method: &str, params: Value, deadline: i64) -> Result<Va
         if pending.len() >= MAX_PENDING {
             return Err("Too many pending native requests".into());
         }
-        let remaining = deadline - chrono::Utc::now().timestamp_millis();
+        let remaining = deadline - jiff::Timestamp::now().as_millisecond();
         if remaining <= 0 {
             return Err(timeout());
         }
@@ -144,7 +144,7 @@ pub mod tests {
             (sent["v"].clone(), sent["method"].clone(), sent["params"].clone()),
             (json!(1), json!("browser.probe"), json!({"sessionID": "s"}))
         );
-        let skew = sent["deadline"].as_i64().unwrap() - chrono::Utc::now().timestamp_millis();
+        let skew = sent["deadline"].as_i64().unwrap() - jiff::Timestamp::now().as_millisecond();
         assert!((3000..=5000).contains(&skew));
         let id = sent["id"].as_str().unwrap();
         assert!(!handle_line("codenomad:other"));
@@ -171,7 +171,7 @@ pub mod tests {
         assert_eq!(late, Err("Native request timed out: developer.restartScope".into()));
         assert_eq!(next().await["method"], "developer.restartScope");
         assert!(PENDING.lock().unwrap().as_ref().unwrap().is_empty());
-        let deadline = chrono::Utc::now().timestamp_millis() + 5000;
+        let deadline = jiff::Timestamp::now().as_millisecond() + 5000;
         let pinned = tokio::spawn(exchange_until("browser.execute", json!({"target":"preview:1"}), deadline));
         let sent = next().await;
         assert_eq!(sent["deadline"], deadline);

@@ -298,7 +298,10 @@ try {
       await client.session.wait({ sessionID }, { signal: AbortSignal.timeout(20_000) })
     } finally { probeName = "prune_probe" }
   }
-  await testSessionMediaBlobNative({ client, location, locationOptions, db, revision, generate: generateMedia, ready })
+  await testSessionMediaBlobNative({
+    client, location, locationOptions, db, revision, generate: generateMedia, ready,
+    blobsDir: path.join(env.XDG_DATA_HOME, "opencode", "blobs"),
+  })
   const { testSessionImagesNative } = await import("./test-session-images-native.mjs")
   const imagesConversation = await testSessionImagesNative({ client, second: makeClient(), location, locationOptions, generate: generateMedia, ready,
     other: { location: historyLocation, locationOptions: locationRequestOptions(historyLocation) } })

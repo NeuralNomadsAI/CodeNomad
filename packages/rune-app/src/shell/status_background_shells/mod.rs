@@ -234,9 +234,34 @@ impl BackgroundShellsPanel {
 
     /// Wake-lock work: a running shell, or the pending check after a conversation went idle,
     /// so the lock passes from the conversation to its shell without a gap.
+    /// Only local (non-relayed loopback) backends keep the local computer awake.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn keeps_awake(&self) -> bool {
-        self.has_running() || (self.online && self.watch_idle && self.can_watch())
+        self.backend
+            .as_ref()
+            .is_some_and(platform::wake_lock::is_local_backend)
+            && (self.has_running() || (self.online && self.watch_idle && self.can_watch()))
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn fixture_running_for_wake_lock(&mut self, backend: Backend) {
+        self.backend = Some(backend);
+        self.online = true;
+        self.failures = 0;
+        self.workspace_items = vec![ShellInfo {
+            id: "sh_1".into(),
+            command: "npm run dev".into(),
+            cwd: "/repo".into(),
+            shell: "/bin/bash".into(),
+            file: "/tmp/sh_1.log".into(),
+            status: "running".into(),
+            pid: Some(1234),
+            exit_code: None,
+            signal: None,
+            metadata: Default::default(),
+            started_at: None,
+            completed_at: None,
+        }];
     }
 
     pub(crate) fn show(&mut self, visible: bool) {

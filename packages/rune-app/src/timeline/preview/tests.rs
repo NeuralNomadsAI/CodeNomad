@@ -182,7 +182,10 @@ fn short_window_scrolls_and_exposes_the_complete_rendered_description() {
     let key = rune_theme_codenomad::timeline::preview::KEY;
     let [x, y, w, h] = rt.presented(key).unwrap().0;
     assert!(y >= 0. && y + h <= 290. && h <= 258.);
-    fn named<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn named<'a>(
+        node: &'a rune::rune_json::Value,
+        key: &str,
+    ) -> Option<&'a rune::rune_json::Value> {
         if node["key"] == key {
             Some(node)
         } else {

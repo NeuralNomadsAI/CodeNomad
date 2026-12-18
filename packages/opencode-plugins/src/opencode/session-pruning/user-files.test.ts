@@ -1,4 +1,7 @@
 import assert from "node:assert/strict"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import test from "node:test"
 import { readNavigationWindow } from "./navigation-store"
@@ -111,4 +114,63 @@ test("a 255 KiB inbox file projects below the SSE client limit and leaves other 
     { name: "sample.bin", mime: "application/octet-stream", source: { type: "deferred", sha256: userFileDigest(bytes) } },
   ])
   assert.equal(JSON.stringify(event), before)
+})
+
+test("blob_v2 ownership, disk size bounds, missing file and oversized ceiling", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "codenomad-user-files-v2-"))
+  const blobsDir = path.join(dir, "blobs")
+  mkdirSync(blobsDir, { recursive: true })
+  const db = new DatabaseSync(path.join(dir, "opencode.db"))
+  try {
+    db.exec(`CREATE TABLE session_v2(id TEXT,directory TEXT,project_id TEXT,workspace_id TEXT,revert TEXT);
+      INSERT INTO session_v2 VALUES ('ses_one','/repo','project',NULL,NULL);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,data TEXT,time_updated INTEGER DEFAULT 0);
+      CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id,seq);
+      CREATE TABLE blob_v2(id TEXT PRIMARY KEY,session_id TEXT,hash TEXT NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL);
+      CREATE TABLE blob_ref_v2(session_id TEXT NOT NULL,message_id TEXT NOT NULL,blob_id TEXT NOT NULL,seq INTEGER NOT NULL DEFAULT 0);`)
+    const bytes = Buffer.alloc(USER_FILE_BYTES, 42)
+    const hash = userFileDigest(bytes)
+    const missingHash = userFileDigest(Buffer.from("missing-v2"))
+    const filePath = path.join(blobsDir, hash)
+    writeFileSync(filePath, bytes)
+    chmodSync(filePath, 0o400)
+
+    db.prepare("INSERT INTO session_message(id,session_id,type,seq,data) VALUES ('msg_0','ses_one','user',0,?)")
+      .run(JSON.stringify({
+        text: "v2 files",
+        time: { created: 0 },
+        files: [
+          { name: "v2.bin", mime: "application/octet-stream", uri: `media:${hash}` },
+          { name: "missing.bin", mime: "application/octet-stream", uri: `media:${missingHash}` },
+        ],
+      }))
+    db.prepare("INSERT INTO blob_v2 VALUES ('b_foreign','ses_foreign',?,'application/octet-stream',?)").run(hash, USER_FILE_BYTES)
+    db.prepare("INSERT INTO blob_ref_v2 VALUES ('ses_foreign','msg_0','b_foreign',0)").run()
+    const target = { messageID: "msg_0", fileIndex: 0, sha256: hash }
+    assert.equal(readStoredUserFile(db, scope, target, signal).status, "missing")
+
+    db.prepare("INSERT INTO blob_v2 VALUES ('b_own','ses_one',?,'application/octet-stream',?)").run(hash, USER_FILE_BYTES)
+    db.prepare("INSERT INTO blob_ref_v2 VALUES ('ses_one','msg_0','b_own',0)").run()
+    db.prepare("INSERT INTO blob_v2 VALUES ('b_missing','ses_one',?,'application/octet-stream',16)").run(missingHash)
+    db.prepare("INSERT INTO blob_ref_v2 VALUES ('ses_one','msg_0','b_missing',0)").run()
+
+    const page = await readNavigationWindow(db, scope, { kind: "latest" }, signal, true)
+    assert.equal(page.status, "window")
+    assert.deepEqual(page.messages[0]?.files, [
+      { name: "v2.bin", mime: "application/octet-stream", source: { type: "deferred", sha256: hash } },
+      { name: "missing.bin", mime: "application/octet-stream", source: { type: "unavailable" } },
+    ])
+    const read = readStoredUserFile(db, scope, target, signal)
+    assert.equal(read.status, "file")
+    if (read.status === "file") assert.equal(Buffer.from(read.data, "base64").length, USER_FILE_BYTES)
+    assert.equal(readStoredUserFile(db, scope, { ...target, confirm: true }, signal).status, "current")
+    assert.equal(readStoredUserFile(db, scope, { messageID: "msg_0", fileIndex: 1, sha256: missingHash }, signal).status, "missing")
+
+    chmodSync(filePath, 0o600)
+    writeFileSync(filePath, Buffer.alloc(USER_FILE_BYTES + 1, 7))
+    assert.equal(readStoredUserFile(db, scope, target, signal).status, "too_large")
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

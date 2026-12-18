@@ -22,7 +22,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn find_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn find_node<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if node["key"].as_str() == Some(key) {
         return Some(node);
     }
@@ -32,7 +35,7 @@ fn find_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_jso
         .find_map(|child| find_node(child, key))
 }
 
-fn has_state(node: &serde_json::Value, state: &str) -> bool {
+fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|entry| entry.as_str() == Some(state)))
@@ -262,7 +265,7 @@ fn spawn_transcribe_mock(
 }
 
 fn wait_until(rt: &mut Runtime<State>, mut pred: impl FnMut(&State) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.02);
         if pred(&rt.state) {

@@ -264,6 +264,8 @@ fn native_label(locale: &str, label: rune::labels::Label<'_>) -> Option<&'static
             Label::Minimize => "window.controls.minimize",
             Label::Maximize | Label::Restore => "window.controls.maximize",
             Label::Close => "window.controls.close",
+            Label::TextInput => "window.input.text",
+            Label::PasswordInput => "window.input.password",
             // macOS menu bar titles, AppKit's own Edit and Window included.
             Label::Menu("File") => "window.menu.file",
             Label::Menu("Edit") => "window.menu.edit",
@@ -317,6 +319,21 @@ fn caption_labels_match_solid_in_every_locale() {
                 "{locale} {key}"
             );
         }
+        for (label, key) in [
+            (Label::TextInput, "window.input.text"),
+            (Label::PasswordInput, "window.input.password"),
+        ] {
+            let expected = crate::catalogue::message(locale, key).unwrap();
+            assert!(!expected.trim().is_empty(), "{locale} {key} empty");
+            assert_eq!(
+                native_label(locale, label),
+                Some(expected),
+                "{locale} {key}"
+            );
+            if *locale != "en" {
+                assert_ne!(Some(expected), crate::catalogue::message("en", key));
+            }
+        }
     }
     struct RestoreEn;
     impl Drop for RestoreEn {
@@ -335,6 +352,14 @@ fn caption_labels_match_solid_in_every_locale() {
     assert_eq!(
         rune::labels::label(Label::Close),
         crate::catalogue::message("fr", "window.controls.close").unwrap()
+    );
+    assert_eq!(
+        rune::labels::label(Label::TextInput),
+        crate::catalogue::message("fr", "window.input.text").unwrap()
+    );
+    assert_eq!(
+        rune::labels::label(Label::PasswordInput),
+        crate::catalogue::message("fr", "window.input.password").unwrap()
     );
 }
 

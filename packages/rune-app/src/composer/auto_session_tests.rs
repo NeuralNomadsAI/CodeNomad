@@ -314,7 +314,10 @@ fn no_session_project_runtime(base: Option<&str>) -> Runtime<State> {
     rt
 }
 
-fn find_node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn find_node<'a>(
+    tree: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }

@@ -1,6 +1,6 @@
 {
   "name": "@codenomad/opencode-plugins",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "CodeNomad's bundled OpenCode plugins and Rune's page automation scripts",
   "license": "MIT",
@@ -10,12 +10,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@opencode/client": "2.5.1",
-    "@opencode/schema": "2.5.1",
+    "@opencode/client": "2.6.4",
+    "@opencode/schema": "2.6.4",
     "effect": "4.1.0"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.1",
+    "@opencode/plugin": "2.6.4",
     "ajv": "^6.12.6",
     "dom-accessibility-api": "0.7.1",
     "jsonc-parser": "^3.3.1",

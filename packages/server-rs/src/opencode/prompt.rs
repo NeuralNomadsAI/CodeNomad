@@ -13,7 +13,7 @@ pub const BODY_LIMIT: usize = 32 * 1024 * 1024;
 const FILE_LIMIT: usize = TOTAL_LIMIT;
 const TOTAL_LIMIT: usize = 20 * 1024 * 1024;
 
-pub(super) fn parse(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, Error> {
+pub(crate) fn parse(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, Error> {
     let invalid = || error(Status::BAD_REQUEST, "Session input requires a JSON object");
     if bytes.is_empty() {
         return Ok(serde_json::json!({}));
@@ -77,7 +77,7 @@ fn inline_budget(files: &[Value]) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn budget(body: &Value) -> Result<(), Error> {
+pub(crate) fn budget(body: &Value) -> Result<(), Error> {
     match body.get("files").and_then(Value::as_array) {
         Some(files) => inline_budget(files),
         None => Ok(()),
@@ -86,7 +86,7 @@ pub(super) fn budget(body: &Value) -> Result<(), Error> {
 
 /// Known public authority selectors retain the reference's validation even though
 /// native prompt fields are forwarded transparently.
-pub(super) fn locations(body: &Value, default: &str) -> Result<Vec<String>, Error> {
+pub(crate) fn locations(body: &Value, default: &str) -> Result<Vec<String>, Error> {
     let invalid = || error(Status::BAD_REQUEST, "Location does not belong to workspace");
     let mut directories = Vec::new();
     let mut add = |directory: Option<&Value>| -> Result<(), Error> {
@@ -116,7 +116,7 @@ pub(super) fn locations(body: &Value, default: &str) -> Result<Vec<String>, Erro
     Ok(directories)
 }
 
-pub(super) fn context(value: &Value) -> Result<&str, Error> {
+pub(crate) fn context(value: &Value) -> Result<&str, Error> {
     let invalid = || error(Status::BAD_REQUEST, "Invalid location context");
     let object = value.as_object().filter(|object| object.len() == 1).ok_or_else(invalid)?;
     object
@@ -258,7 +258,7 @@ async fn owns_physical_inner(app: &App, workspace: &Workspace, target: &Path) ->
     Ok(false)
 }
 
-pub(super) struct Location {
+pub(crate) struct Location {
     pub directory: String,
     pub checkout: PathBuf,
     pub authority: Option<crate::worktrees::ownership::DirectoryAuthority>,
@@ -276,7 +276,7 @@ impl Location {
     /// TS's non-strict request inventory keeps a resolved prospective path
     /// for up to 10 s. Only an absent checkout can reuse that request proof;
     /// an existing or redirected checkout must pass live resolution again.
-    pub(super) fn removed_prospectively(&self, raw: &str, observed: tokio::time::Instant) -> bool {
+    pub(crate) fn removed_prospectively(&self, raw: &str, observed: tokio::time::Instant) -> bool {
         let absent =
             |path: &Path| std::fs::symlink_metadata(path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
         let directory = Path::new(&self.directory);
@@ -288,14 +288,14 @@ impl Location {
     }
 }
 
-pub(super) async fn directory(app: &App, workspace: &Workspace, candidate: &str) -> Result<Location, Error> {
+pub(crate) async fn directory(app: &App, workspace: &Workspace, candidate: &str) -> Result<Location, Error> {
     observe_directory(app, workspace, candidate).await.map(|(location, _, _)| location)
 }
 
 /// Resolve a prompt directory selector while capturing its deletion display
 /// token before the async ownership lookup, closing the TOCTOU window where a
 /// CodeNomad deletion finishes during resolution.
-pub(super) async fn observe_directory(
+pub(crate) async fn observe_directory(
     app: &App,
     workspace: &Workspace,
     candidate: &str,
@@ -326,7 +326,7 @@ pub(super) async fn observe_directory(
     Ok((Location { directory, checkout: owner.checkout, authority }, live, observed))
 }
 
-pub(super) fn translate(body: &mut Value, directories: &BTreeMap<String, String>) {
+pub(crate) fn translate(body: &mut Value, directories: &BTreeMap<String, String>) {
     let replace = |value: &mut Value| {
         if let Some(directory) = value.as_str().and_then(|directory| directories.get(directory)) {
             *value = Value::String(directory.clone());

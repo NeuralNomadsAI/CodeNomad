@@ -21,11 +21,17 @@ fn sample_shell(id: &str, command: &str, status: &str) -> ShellInfo {
     }
 }
 
-fn find_a11y_node<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if node.get("key").and_then(Value::as_str) == Some(key) {
+fn find_a11y_node<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
+    if node.get("key").and_then(rune::rune_json::Value::as_str) == Some(key) {
         return Some(node);
     }
-    if let Some(children) = node.get("children").and_then(Value::as_array) {
+    if let Some(children) = node
+        .get("children")
+        .and_then(rune::rune_json::Value::as_array)
+    {
         for child in children {
             if let Some(found) = find_a11y_node(child, key) {
                 return Some(found);
@@ -39,7 +45,7 @@ fn is_focused(rt: &Runtime<State>, key: &str) -> bool {
     let tree = rt.accessibility_json();
     find_a11y_node(&tree, key)
         .and_then(|n| n.get("states"))
-        .and_then(Value::as_array)
+        .and_then(rune::rune_json::Value::as_array)
         .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("focused")))
 }
 

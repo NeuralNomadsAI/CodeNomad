@@ -1,6 +1,15 @@
-use super::*;
-use crate::button::{Button, ButtonVariant, confirm_footer};
-use rune::{TextEdit, Tx};
+use super::source_code::{
+    SearchHighlights, gutter_style, gutter_width, line_count, source_font_for, source_spans,
+    source_view_for, source_width_for,
+};
+use crate::{
+    Length, Space,
+    button::{Button, ButtonVariant, confirm_footer},
+    kit,
+    layout::Layout,
+    tokens,
+};
+use rune::{El, TextEdit, Tx};
 use rune_kit::CodeEditor;
 pub use rune_kit::code_editor::{FoldByteMap, FoldMap, FoldRange};
 use std::sync::OnceLock;
@@ -11,16 +20,20 @@ mod folding;
 pub use folding::FoldGutter;
 
 // The outer reader owns both scroll axes and the projected line-number gutter.
-pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
+pub fn metrics() -> rune_kit::TextAreaMetrics {
+    metrics_for(crate::layout::dark())
+}
+
+fn metrics_for(dark: bool) -> rune_kit::TextAreaMetrics {
     code_kit(dark)
         .metrics
         .text_area
         .expect("code_kit defines text_area metrics")
 }
 fn drawing_width(dark: bool, text: &str, viewport_width: f32) -> f32 {
-    let m = metrics(dark);
+    let m = metrics_for(dark);
     let lines = line_count(text);
-    (source_width(dark, viewport_width)
+    (source_width_for(dark, viewport_width)
         - gutter_width(m.style, lines)
         - tokens(dark).space(Space::Lg).px()
         + m.padding)
@@ -66,7 +79,7 @@ fn field_with_highlights(
     viewport_width: Option<f32>,
     highlights: Option<SearchHighlights<'_>>,
 ) -> CodeEditor {
-    let m = metrics(dark);
+    let m = metrics_for(dark);
     let viewport_width = viewport_width.map(|width| drawing_width(dark, &edit.text, width));
     let available = if wrap {
         viewport_width
@@ -132,11 +145,11 @@ pub fn editor_view(
     // The gutter's wrap width excludes the editor's inner padding; its logical lines
     // use the same line spacing as the editor.
     let width = if wrap {
-        viewport_width.map(|width| source_width(dark, width))
+        viewport_width.map(|width| source_width_for(dark, width))
     } else {
         None
     };
-    let m = metrics(dark);
+    let m = metrics_for(dark);
     let gutter = gutter_style(dark, text, width, m.style, m.padding).pt(m.padding);
     source_frame_for(dark, field, gutter, wrap, anchor_watch)
 }
@@ -146,7 +159,7 @@ pub fn source_frame(body: El, gutter: El, wrap: bool, anchor_watch: El) -> El {
 }
 
 fn source_frame_for(dark: bool, body: El, gutter: El, wrap: bool, anchor_watch: El) -> El {
-    source_view(
+    source_view_for(
         dark,
         rune::row()
             .w_full()
@@ -165,7 +178,7 @@ pub(crate) fn build_code_kit(
     inset_bg: rune::Color,
 ) -> Box<rune_kit::Kit> {
     let mut kit = Box::new(base.clone());
-    let style = source_font(dark);
+    let style = source_font_for(dark);
     kit.ty.ui = style;
     kit.ty.mono = style;
     kit.c.bg_base = inset_bg;
@@ -346,8 +359,8 @@ fn confirmation_with_variant<S: 'static>(
 #[cfg(test)]
 mod editor_behavior_tests {
     use super::*;
+    use rune::rune_json::Value;
     use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
-    use serde_json::Value;
 
     fn find_a11y<'a>(node: &'a Value, pred: &impl Fn(&Value) -> bool) -> Option<&'a Value> {
         if pred(node) {

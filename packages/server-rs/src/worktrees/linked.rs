@@ -60,7 +60,8 @@ pub async fn native(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
     let url = endpoint.url.join(path).map_err(|_| native_error())?;
-    let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+    let request =
+        app.native.client_for(&endpoint).request(method, url).basic_auth("opencode", Some(&endpoint.password));
     send(request, query, body, max).await
 }
 
@@ -193,7 +194,7 @@ async fn native_at_deadline(
         return Err(native_error());
     }
     let url = endpoint.url.join(path).map_err(|_| native_error())?;
-    let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+    let request = app.native.client_for(endpoint).request(method, url).basic_auth("opencode", Some(&endpoint.password));
     send_with_timeout(request, query, body, max, remaining).await
 }
 fn row_id(row: &Value) -> Result<&str, Error> {

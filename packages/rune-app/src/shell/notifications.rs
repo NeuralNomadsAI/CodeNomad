@@ -18,7 +18,7 @@ mod messages;
 pub(crate) use in_app::test_update_bubbles;
 pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
-    measure as measure_notices, open_history, tick as poll_app_notices,
+    measure as measure_notices, open_history, sync_touch, tick as poll_app_notices, unread_badge,
 };
 #[cfg(mobile)]
 pub(crate) use messages::deliver_error_now;
@@ -27,10 +27,6 @@ pub(crate) use messages::{DesktopNotice, desktop_notice};
 pub(crate) use messages::{emit, emit_from, emit_outcome, local_error};
 pub(crate) fn history_open(s: &State) -> bool {
     s.notifications.in_app.is_open()
-}
-
-pub(crate) fn has_visible_bubbles(s: &State) -> bool {
-    s.notifications.in_app.has_visible_bubbles()
 }
 
 pub(crate) fn relay_notice(s: &mut State, event: codenomad_client::transport::WorkspaceEvent) {
@@ -194,6 +190,31 @@ pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delive
 }
 
 impl Host {
+    pub(crate) fn has_visible_bubbles(&self) -> bool {
+        self.in_app.has_visible_bubbles()
+    }
+
+    pub(crate) fn enqueue_outcome(
+        &mut self,
+        source: crate::backend::Backend,
+        category: Category,
+        title: Option<String>,
+        body: impl Into<String>,
+        error: bool,
+    ) {
+        messages::enqueue_into(
+            self,
+            source,
+            category,
+            title,
+            body.into(),
+            None,
+            None,
+            error,
+            in_app::BubbleOptions::Default,
+        );
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_apk_notice(&mut self) -> bool {
         self.in_app.clear_apk_notice()

@@ -388,9 +388,9 @@ async fn incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_
             "buckets": [{
                 "window": "5h",
                 "remainingFraction": 0.8,
-                "resetTime": chrono::DateTime::<chrono::Utc>::from_timestamp_millis((now_ms() + HOUR) as i64)
+                "resetTime": jiff::Timestamp::from_millisecond((now_ms() + HOUR) as i64)
                     .unwrap()
-                    .to_rfc3339()
+                    .to_string()
             }]
         }]
     });

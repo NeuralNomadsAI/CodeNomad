@@ -1,8 +1,18 @@
-use super::*;
-use std::time::{Duration, Instant};
+use super::{
+    Inner,
+    signals::{connect_signals, load_tab_in_place},
+};
+use crate::{ViewKind, extract_origin};
+use gtk::prelude::*;
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use webkit2gtk::{
-    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
-    UserScriptInjectionTime, WindowPropertiesExt,
+    LoadEvent, UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
+    UserScriptInjectionTime, WebView, WebViewExt, WindowPropertiesExt,
 };
 
 #[derive(Default)]

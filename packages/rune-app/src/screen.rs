@@ -136,6 +136,17 @@ impl State {
     pub(crate) fn composer_editing_locked(&self) -> bool {
         self.composer.editing_locked() || self.pending_auto_session.is_some()
     }
+    pub(crate) fn launcher_replaces_project(&self) -> bool {
+        self.screen
+            .launcher()
+            .is_some_and(|l| l.authentication_required && !l.renewing_managed_session())
+            || matches!(&self.screen, Screen::Launcher(l) if l.project.is_none())
+    }
+    pub(crate) fn pending_selection(&self) -> Option<(&str, &str)> {
+        self.screen
+            .launcher()?
+            .visible_pending_selection(self.notifications.navigation_ticket())
+    }
     pub fn show_launcher(&mut self) {
         self.screen.show_launcher();
         self.tool_diff_preferences.reset_history_size();

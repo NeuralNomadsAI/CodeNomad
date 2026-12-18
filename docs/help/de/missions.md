@@ -74,7 +74,7 @@ Neue Missionen mit neuer Unterhaltung laufen ohne Rundenlimit, solange Aufgaben 
 
 ## Zeitplanung {#daily-schedules}
 
-Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeile der Liste: Jeder Start ersetzt den vorherigen in derselben Koordinator-Unterhaltung und wartet, solange der vorherige noch aktiv ist. Ihr Detail zeigt **Starten, wenn**, **Gewünschter Zustand**, die nächste Aktivierung oder Prüfung, **Gestartete Durchläufe** und **Frühere Läufe** (Datum und Ausgang von bis zu 20 früheren Starts). Ist **Automatisch starten** aus, wird sie pausiert erstellt. **Ausgewählte Mission bearbeiten** öffnet einen Editor direkt im Panel; beim nächsten Start gelten die gespeicherten Änderungen. **Ausgewählte Mission löschen…** entfernt zuerst ihre Zeitplanung. Über die [Symbolleiste](#controls-recovery) können Sie die Mission pausieren, fortsetzen oder stoppen.
+Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeile der Liste: Jeder Start ersetzt den vorherigen in derselben Koordinator-Unterhaltung und wartet, solange der vorherige noch aktiv ist. Ihr Detail zeigt **Starten, wenn**, **Gewünschter Zustand**, die nächste Aktivierung oder Prüfung, **Gestartete Durchläufe** und **Frühere Läufe** (Datum und Ausgang von bis zu 20 früheren Starts, mit dem Grund unter fehlgeschlagenen Läufen, sofern aufgezeichnet). Ist **Automatisch starten** aus, wird sie pausiert erstellt. **Ausgewählte Mission bearbeiten** öffnet einen Editor direkt im Panel; beim nächsten Start gelten die gespeicherten Änderungen. **Ausgewählte Mission löschen…** entfernt zuerst ihre Zeitplanung. Über die [Symbolleiste](#controls-recovery) können Sie die Mission pausieren, fortsetzen oder stoppen.
 
 ### Kriterien {#native-scheduling}
 

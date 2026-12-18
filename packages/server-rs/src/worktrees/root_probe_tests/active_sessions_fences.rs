@@ -131,7 +131,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     //     Calm-path `confirm-fwd` catches the mismatch, falls back to Step 4 reconciliation, and
     //     omits `ses_a` instead of publishing it.
     let ses_a_moved_hook = ses_a_moved.clone();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.ws.id,
         Some(Arc::new(move |_| {
             ses_a_moved_hook.store(true, Ordering::SeqCst);
@@ -143,7 +143,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
         .body(Body::empty())
         .unwrap();
     calm_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let calm_res = crate::opencode::proxy::relay(State(h.app.clone()), calm_req).await.unwrap();
+    let calm_res = crate::opencode_proxy::relay(State(h.app.clone()), calm_req).await.unwrap();
     assert_eq!(calm_res.status(), Status::OK);
     let calm_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(calm_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -165,8 +165,8 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
         .body(Body::empty())
         .unwrap();
     withheld_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let withheld_err = crate::opencode::proxy::relay(State(h.app.clone()), withheld_req).await.unwrap_err();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    let withheld_err = crate::opencode_proxy::relay(State(h.app.clone()), withheld_req).await.unwrap_err();
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
     force_step4.store(false, Ordering::SeqCst);
     assert_eq!(
         withheld_err.0,
@@ -193,7 +193,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
             .body(Body::empty())
             .unwrap();
         req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let res = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+        let res = crate::opencode_proxy::relay(State(h.app.clone()), req).await.unwrap();
         assert_eq!(res.status(), Status::OK);
         let body: Value =
             serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -220,7 +220,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
         .body(Body::empty())
         .unwrap();
     legacy_fail_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let legacy_fail_err = crate::opencode::proxy::relay(State(h.app.clone()), legacy_fail_req).await.unwrap_err();
+    let legacy_fail_err = crate::opencode_proxy::relay(State(h.app.clone()), legacy_fail_req).await.unwrap_err();
     assert_eq!(legacy_fail_err.0, Status::BAD_GATEWAY);
 
     ses_a_in_moved.store(false, Ordering::SeqCst);
@@ -231,7 +231,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
         .body(Body::empty())
         .unwrap();
     paged_fail_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let paged_fail_res = crate::opencode::proxy::relay(State(h.app.clone()), paged_fail_req).await.unwrap();
+    let paged_fail_res = crate::opencode_proxy::relay(State(h.app.clone()), paged_fail_req).await.unwrap();
     assert_eq!(paged_fail_res.status(), Status::OK);
     let paged_fail_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(paged_fail_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -242,9 +242,9 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     // 3. Budgeted validation completes BEFORE selecting HTTP 200: reading the body AFTER
     //    `total_deadline` has elapsed must NOT abort or truncate the already-validated 200 body.
     mode.store(4, Ordering::SeqCst);
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.ws.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_millis(800),
             publication_reserve: Duration::from_millis(300),
             final_proof_reserve: Duration::from_millis(150),
@@ -257,8 +257,8 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
         .body(Body::empty())
         .unwrap();
     body_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let body_res = crate::opencode::proxy::relay(State(h.app.clone()), body_req).await.unwrap();
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
+    let body_res = crate::opencode_proxy::relay(State(h.app.clone()), body_req).await.unwrap();
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.ws.id, None);
     assert_eq!(body_res.status(), Status::OK);
     tokio::time::sleep(Duration::from_millis(900)).await;
     let body_bytes = axum::body::to_bytes(body_res.into_body(), usize::MAX)
@@ -457,7 +457,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         let del_task = tokio::spawn(async move {
             let mut del_req = Request::builder().method(Method::DELETE).uri(del_path).body(Body::empty()).unwrap();
             del_req.extensions_mut().insert(Principal(CancellationToken::new()));
-            crate::opencode::proxy::relay(State(del_app), del_req).await
+            crate::opencode_proxy::relay(State(del_app), del_req).await
         });
         tokio::time::timeout(Duration::from_secs(3), move_entered.notified()).await.unwrap();
 
@@ -467,7 +467,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
             .body(Body::empty())
             .unwrap();
         active_req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let active_err = crate::opencode::proxy::relay(State(h.app.clone()), active_req).await.unwrap_err();
+        let active_err = crate::opencode_proxy::relay(State(h.app.clone()), active_req).await.unwrap_err();
         assert_eq!(
             active_err.0,
             Status::BAD_GATEWAY,
@@ -490,7 +490,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
             .body(Body::empty())
             .unwrap();
         active_req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let active_err = crate::opencode::proxy::relay(State(h.app.clone()), active_req).await.unwrap_err();
+        let active_err = crate::opencode_proxy::relay(State(h.app.clone()), active_req).await.unwrap_err();
         assert_eq!(
             active_err.0,
             Status::BAD_GATEWAY,
@@ -510,7 +510,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         .body(Body::empty())
         .unwrap();
     rev_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let rev_err = crate::opencode::proxy::relay(State(h.app.clone()), rev_req).await.unwrap_err();
+    let rev_err = crate::opencode_proxy::relay(State(h.app.clone()), rev_req).await.unwrap_err();
     assert_eq!(
         rev_err.0,
         Status::BAD_GATEWAY,
@@ -532,7 +532,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         .body(Body::empty())
         .unwrap();
     legacy_ret_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let legacy_ret_err = crate::opencode::proxy::relay(State(h.app.clone()), legacy_ret_req).await.unwrap_err();
+    let legacy_ret_err = crate::opencode_proxy::relay(State(h.app.clone()), legacy_ret_req).await.unwrap_err();
     assert_eq!(
         legacy_ret_err.0,
         Status::BAD_GATEWAY,
@@ -546,7 +546,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         .body(Body::empty())
         .unwrap();
     paged_ret_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let paged_ret_res = crate::opencode::proxy::relay(State(h.app.clone()), paged_ret_req).await.unwrap();
+    let paged_ret_res = crate::opencode_proxy::relay(State(h.app.clone()), paged_ret_req).await.unwrap();
     assert_eq!(paged_ret_res.status(), Status::OK);
     let paged_ret_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(paged_ret_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -561,9 +561,9 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
     //    at or before the cursor moves in between Page 1 and Page 2, Page 2 marks `incomplete: true`.
     mode.store(4, Ordering::SeqCst);
     slow_page1_tail.store(true, Ordering::SeqCst);
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.ws.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_millis(2000),
             publication_reserve: Duration::from_millis(300),
             final_proof_reserve: Duration::from_millis(100),
@@ -576,7 +576,7 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         .body(Body::empty())
         .unwrap();
     page1_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let page1_res = crate::opencode::proxy::relay(State(h.app.clone()), page1_req).await.unwrap();
+    let page1_res = crate::opencode_proxy::relay(State(h.app.clone()), page1_req).await.unwrap();
     assert_eq!(page1_res.status(), Status::OK);
     let page1_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(page1_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -593,8 +593,8 @@ async fn active_sessions_fences_brokered_moves_reverse_confirm_omitted_returns_a
         .body(Body::empty())
         .unwrap();
     page2_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let page2_res = crate::opencode::proxy::relay(State(h.app.clone()), page2_req).await.unwrap();
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
+    let page2_res = crate::opencode_proxy::relay(State(h.app.clone()), page2_req).await.unwrap();
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.ws.id, None);
     assert_eq!(page2_res.status(), Status::OK);
     let page2_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(page2_res.into_body(), usize::MAX).await.unwrap()).unwrap();

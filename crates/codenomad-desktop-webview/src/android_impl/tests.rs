@@ -1,9 +1,23 @@
 use super::{
-    Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAttach as attach,
-    Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeDetach as detach, *,
+    ACTIVE, ActiveView,
+    callbacks::{
+        Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAttach as attach,
+        Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeDetach as detach,
+    },
 };
-use jni_sys::{JNIInvokeInterface_, JNINativeInterface_};
-use std::{ffi::c_char, sync::Arc};
+use jni_sys::{
+    JNI_OK, JNIEnv, JNIInvokeInterface_, JNINativeInterface_, JavaVM, jboolean, jclass, jint,
+    jmethodID, jobject,
+};
+use std::{
+    collections::VecDeque,
+    ffi::c_char,
+    ptr,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 #[test]
 fn host_replacement_preserves_active_view_until_current_detach() {

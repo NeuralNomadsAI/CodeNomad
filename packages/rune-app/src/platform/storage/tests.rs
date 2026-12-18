@@ -772,3 +772,24 @@ fn file_draft_clear_cancels_contended_in_flight_write_and_prevents_resurrection(
         assert_eq!(reopened.load_file_drafts().await.unwrap(), None);
     });
 }
+
+#[test]
+fn file_draft_save_releases_files_before_waking_caller() {
+    let root = Root::new();
+    let path = root.0.join("rune");
+    let store = crate::platform::block_on(super::Store::open(path.clone())).unwrap();
+    assert!(
+        crate::platform::block_on(store.start_file_drafts_save(b"ready-to-reopen".to_vec()))
+            .unwrap()
+    );
+    assert!(!store.file_draft_worker_running());
+    assert_eq!(store.files_refcount(), 1);
+    drop(store);
+    let reopened = crate::platform::block_on(super::Store::open(path)).unwrap();
+    assert_eq!(
+        crate::platform::block_on(reopened.load_file_drafts())
+            .unwrap()
+            .as_deref(),
+        Some(&b"ready-to-reopen"[..])
+    );
+}

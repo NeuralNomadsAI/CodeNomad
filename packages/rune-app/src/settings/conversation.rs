@@ -179,7 +179,10 @@ pub(super) fn row_label(row: Row) -> &'static str {
 fn conversation_pickers_expose_accessible_value_without_encoding_name() {
     use rune::{Env, Runtime};
 
-    fn a11y_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn a11y_node<'a>(
+        node: &'a rune::rune_json::Value,
+        key: &str,
+    ) -> Option<&'a rune::rune_json::Value> {
         if node["key"] == key {
             return Some(node);
         }

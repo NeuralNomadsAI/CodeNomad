@@ -1,5 +1,7 @@
 //! Each browser document updates one slot in the pairing's atomic UI-state merge.
-use super::{Doc, Value, json};
+use serde_json::{Value, json};
+
+use super::document::Doc;
 
 // Browser documents may outnumber simultaneous SSE connections. Reserve
 // the same number of nonempty publishers as tabs in a CodeNomad window.
@@ -25,7 +27,7 @@ pub(super) fn admit_window(snapshot: &mut Value) -> bool {
         {
             return false;
         }
-        window["time"] = json!(chrono::Utc::now().timestamp_millis());
+        window["time"] = json!(jiff::Timestamp::now().as_millisecond());
     }
     true
 }

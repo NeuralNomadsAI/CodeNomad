@@ -366,16 +366,18 @@ fn outside_top_bar_actions_dismiss_floating_drawer_without_stealing_focus() {
     );
     assert_eq!(focused_key(&rt).as_deref(), Some("right-panel-toggle"));
 
-    // Reopen left floating with search focused, then tap Notifications in top bar -> dismisses drawer without stealing focus.
+    // Reopen left floating with search focused, then tap the top-bar overflow trigger -> dismisses drawer and opens notifications.
     click(&mut rt, "sessions-panel-toggle");
     click(&mut rt, "session-search");
     assert!(rt.state.shell.has_floating());
 
-    click(&mut rt, "notification-history-toggle");
+    click(&mut rt, "project-tabs-actions-menu");
     assert!(
         !rt.state.shell.has_floating(),
         "tapping a top-bar action outside the floating drawer must dismiss the floating drawer"
     );
+    assert!(rt.state.shell.tab_strip_menu_open);
+    click(&mut rt, "tab-strip-menu-notifications");
     assert_eq!(
         focused_key(&rt).as_deref(),
         Some("notification-history-close")

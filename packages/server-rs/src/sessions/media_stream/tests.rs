@@ -276,8 +276,6 @@ fn projects_filtered_tool_image_using_native_part_index() {
 
 #[test]
 fn fast_scan_and_small_item_buffer_reuse_preserve_stream_fidelity() {
-    use super::scan::{may_contain_image_uri, try_each_json_array_item};
-
     assert!(may_contain_image_uri(b"data:image"));
     assert!(may_contain_image_uri(b"prefix DATA:Image/png;base64,AAAA"));
     assert!(may_contain_image_uri(br#"{"uri":"data\u003aimage/png;base64,AAAA"}"#));

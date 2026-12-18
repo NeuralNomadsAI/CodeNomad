@@ -6,7 +6,10 @@ use rune_theme_codenomad::{
     catalogue, composer as theme_composer,
 };
 
-use super::{Mode, dictation_opens_settings, handle_hold, select_mode, unavailable_reason};
+use super::{
+    Mode, dictation::handle_hold, dictation_opens_settings, discard_recovered_transcript_for,
+    guard::DictationScope, insert_recovered_transcript_for, select_mode, unavailable_reason,
+};
 use crate::{State, screen, strings::t};
 
 fn hold_action(
@@ -95,6 +98,35 @@ pub(crate) fn button(s: &State) -> El {
         theme_composer::VoiceButtonState::Idle,
         hold_action(&s.input_scope, None),
     )
+}
+
+pub(crate) fn recovery_banner(s: &State) -> Option<El> {
+    let current = DictationScope::capture(s);
+    let saved = s
+        .composer
+        .voice
+        .recovered
+        .as_ref()
+        .filter(|saved| saved.scope.matches(&current) && !saved.text.is_empty())?;
+    let preview: String = saved.text.chars().take(200).collect();
+    let can_insert = super::super::can_insert_text(s);
+    let insert_help = (!can_insert).then(|| t("voice.command.composerUnavailable"));
+    let insert_occ = Rc::clone(&saved.occurrence);
+    let discard_occ = Rc::clone(&saved.occurrence);
+    Some(theme_composer::dictation_recovery_banner(
+        t("promptInput.voiceInput.recovery.saved"),
+        &preview,
+        t("promptInput.voiceInput.recovery.insert"),
+        insert_help,
+        can_insert,
+        t("promptInput.voiceInput.recovery.discard"),
+        screen::action_tx(&s.input_scope, move |s, tx| {
+            insert_recovered_transcript_for(s, tx, Some(&insert_occ));
+        }),
+        screen::action_tx(&s.input_scope, move |s, tx| {
+            discard_recovered_transcript_for(s, tx, Some(&discard_occ));
+        }),
+    ))
 }
 
 pub(crate) fn error_notice(s: &State) -> Option<El> {

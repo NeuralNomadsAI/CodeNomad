@@ -1,6 +1,8 @@
 #![deny(unsafe_code)]
 mod agent;
 pub(crate) use agent::{form_view as agent_form_view, forms as agent_forms, view as agent_view};
+mod breakpoints;
+mod clipboard_epoch;
 pub(crate) use codenomad_client::{agent_api, backend, catalog, content, history};
 mod chat;
 use chat::connection::retry_connection;
@@ -26,6 +28,7 @@ mod preview;
 #[path = "../tests/probes/mod.rs"]
 mod probes;
 mod screen;
+mod scroll_hover;
 mod settings;
 mod shell;
 use shell::render::view;
@@ -170,19 +173,26 @@ impl Phase {
 }
 impl State {
     pub(crate) fn placement_pending(&self) -> bool {
-        launcher::pending_selection(self).is_some()
+        self.pending_selection().is_some()
             || self
                 .reader
                 .as_ref()
                 .is_some_and(|reader| reader.pending_placement)
+    }
+
+    pub(crate) fn close_timeline_search(&mut self) {
+        timeline::search::close(self);
+    }
+
+    pub(crate) fn shell_occludes_preview(&self) -> bool {
+        shell::occludes_preview(self)
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_local_window(s: &State) -> bool {
     let local = s.screen.launcher().is_some_and(|l| l.local_connection());
-    let backend = settings::bound_backend(s);
-    platform::wake_lock::is_local_window(local, backend.as_ref().map(|b| b.base.as_str()))
+    platform::wake_lock::is_local_window(local, settings::bound_backend(s).as_ref())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -203,11 +213,15 @@ pub(crate) fn should_focus_existing(s: &State) -> bool {
 fn titlebar_hooks() -> platform::titlebar::Hooks {
     platform::titlebar::Hooks {
         close_request: settings::close_request,
-        #[cfg(not(any(target_arch = "wasm32", mobile)))]
+        #[cfg(not(target_arch = "wasm32"))]
         on_main_window_ready: |s, window| {
-            settings::register_opener(s, window.clone());
-            let focus = should_focus_existing(s);
-            platform::launch::attach(s, window, focus);
+            #[cfg(not(mobile))]
+            {
+                settings::register_opener(s, window.clone());
+                let focus = should_focus_existing(s);
+                platform::launch::attach(s, window.clone(), focus);
+            }
+            preview::attach_window(s, window);
         },
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         menu: settings::titlebar_menu_hooks(),
@@ -490,7 +504,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         | rearmed_replay
         | restored
         | transcript_state::Display::poll(s, chat, now, tx);
-    workspace::outlines::poll(s);
+    workspace::outlines::poll(s, timeline::conversation_shown(s));
     #[cfg(not(target_arch = "wasm32"))]
     chat::session_cache::poll(s);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());
@@ -515,7 +529,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= chat::message_actions::poll(s, tx);
     changed |= shell::poll(s, tx);
     shell::sync(s);
-    changed |= workspace::poll(s, now, tx);
+    changed |= workspace::poll(s, now, tx) | timeline::sync_outline_mutation(s);
     changed |= composer::poll_draft_check(s, tx);
     if s.goal_read_drain.poll_resume() {
         chat::resume(s, tx);
@@ -547,7 +561,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.revision != transcript_revision {
         timeline::filters_changed(s);
     }
-    changed |= timeline::search::settle_destination(s, tx);
+    changed |= timeline::search::settle_destination_with(s, tx, launcher::bind_search);
     #[cfg(any(target_arch = "wasm32", mobile))]
     {
         changed |= settings::poll_stats(s, now, tx);
@@ -777,24 +791,4 @@ fn run_app() {
 }
 
 #[cfg(test)]
-mod state_layout_tests {
-    use super::State;
-
-    #[test]
-    fn state_stays_compact_for_windows_debug_stack() {
-        let size = std::mem::size_of::<State>();
-        assert!(
-            size <= 5 * 1024,
-            "State grew to {size} bytes (agent={}, files={}, workspace={}, reader={}, draft={}, rejected_edit={}, screen={}, documents={}, reads={}); keep large sub-states boxed to stay within Windows's 2 MiB debug stack",
-            std::mem::size_of::<Option<crate::agent::Ui>>(),
-            std::mem::size_of::<Option<crate::files::Ui>>(),
-            std::mem::size_of::<Option<crate::workspace::Ui>>(),
-            std::mem::size_of::<Option<crate::chat::reader::Reader>>(),
-            std::mem::size_of::<rune::edit::TextEdit>(),
-            std::mem::size_of::<rune::edit::TextEdit>(),
-            std::mem::size_of::<crate::Screen>(),
-            std::mem::size_of::<crate::files::document::store::Store>(),
-            std::mem::size_of::<crate::platform::reads::Reads>(),
-        );
-    }
-}
+mod state_layout_tests;

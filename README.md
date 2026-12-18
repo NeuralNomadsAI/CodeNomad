@@ -56,6 +56,8 @@ chmod +x "$appimage"
 
 Without FUSE (for example in a container), start the AppImage with `--appimage-extract-and-run`.
 
+On Arch Linux, you can also install the community-maintained [`codenomad-bin`](https://aur.archlinux.org/packages/codenomad-bin) package from the AUR (x86_64).
+
 Desktop packages bundle `CodeNomad`, `codenomad-rs`, the bundled OpenCode plugins, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad looks for OpenCode automatically and offers setup when needed.
 
 **Upgrading from CodeNomad 1.x:** CodeNomad 2.0 imports your existing desktop tabs and configuration without deleting user data, migrates Missions automatically to v3, and updates the bundled OpenCode plugins on connect. On Windows, the 2.0 installer cleanly replaces an existing 1.x Tauri or CodeNomad Rune installation and its shortcuts; delete any standalone portable 1.x archive manually once 2.0 is running.
@@ -104,7 +106,7 @@ See the [standalone server guide](docs/help/en/server.md) for CLI flags, environ
 
 ## OpenCode V2
 
-CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.5.1** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
+CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.6.4** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
 
 - **One shared OpenCode service** owns sessions and messages. Closing a CodeNomad tab, window, or backend leaves that service running. Desktop tabs, drafts, and layout are restored per window.
 - **OpenCode selection.** Automatic discovery normally picks the first `opencode2` or `opencode` on `PATH`, then checks compatibility. If an incompatible executable shadows a compatible one, select the compatible executable in **Settings → OpenCode**.
@@ -178,9 +180,9 @@ Add SideCar as:
 
 ## Requirements
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** minimum, **2.5.1** recommended. Install or select it through setup or provide a compatible CLI on the server host.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** minimum, **2.6.4** recommended. Install or select it through setup or provide a compatible CLI on the server host.
 - **[Git](https://git-scm.com/downloads)**: required in the CodeNomad backend's `PATH` for repository identity, Git operations, and worktrees. Git is not bundled with CodeNomad.
-- **Source build toolchain** *(source builds only)*: Rust `1.99.1`, Git, `nasm` (x86_64 desktop and Linux AVIF assembly), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, plugin-build, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
+- **Source build toolchain** *(source builds only)*: Rust `1.99.1`, Git, `nasm` on Windows x64 (for `codenomad-rs` / `aws-lc-sys`), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, plugin-build, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
 
 On Windows, install [Git for Windows](https://gitforwindows.org/) with the option to use Git from the command line and third-party software. A per-user installation is sufficient and requires no administrator rights; install into a user-writable directory and make Git available in the user `PATH`. On macOS or Linux, follow the [platform installation instructions](https://git-scm.com/downloads). Fully quit and restart CodeNomad after installation so its backend inherits the updated `PATH`. For a remote server, install Git on the server host for the account running `codenomad-rs` and restart that server process. A Git installation available only inside WSL does not satisfy a Windows backend's requirement.
 

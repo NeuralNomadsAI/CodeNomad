@@ -12,7 +12,7 @@ fn branded_empty_state(s: &State, cx: &Cx<State>, no_session: bool, viewport_key
         .map(|size| size[0])
         .filter(|w| w.is_finite() && *w > 0.0)
         .unwrap_or_else(|| s.shell.width());
-    let narrow = shell::breakpoints::is_narrow_viewport(width);
+    let narrow = crate::breakpoints::is_narrow_viewport(width);
     let viewport_height = cx
         .layout_size(viewport_key)
         .map(|size| size[1])
@@ -277,7 +277,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let stack_scroll = s.tool_diff_preferences.stack_scroll.clone();
     let (caret_pins, caret_probe) =
         chat::ToolDiffPreferences::composer_caret_plan(s, cx, scroll_stack);
-    let surface = crate::chat::reading::track_other_scroller_hover(
+    let surface = crate::scroll_hover::track_other_scroller_hover(
         rune_theme_codenomad::interruption::session_surface(layout)
             .drawn_rect_into(s.transcript_display.tool_clock.stack_bounds())
             .on_scroll_offset(move |at| {
@@ -294,7 +294,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                     tx.instant();
                 }
             }),
-        chat::reading::HOVER_SESSION_STACK,
+        crate::scroll_hover::HOVER_SESSION_STACK,
     );
     chat::reading::probe_resuming_scroll(s, cx);
     let surface = if s.agent.is_some() {
@@ -351,7 +351,10 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                                 .then(shell::history_loading),
                         )
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
-                        .child(transcript::rows(s, touch)),
+                        .child(
+                            transcript::rows(s, touch)
+                                .drawn_rect_into(s.transcript_display.reading().rows_bounds()),
+                        ),
                 );
                 let history = super::selection::attach(s, cx, history, &mut overlays);
                 crate::timeline::transcript_area(

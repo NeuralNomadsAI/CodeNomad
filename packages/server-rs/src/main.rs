@@ -6,6 +6,7 @@ mod auth;
 mod auth_types;
 mod automation;
 mod bench;
+mod bundled_plugins;
 mod config;
 mod diagnostics;
 mod events;
@@ -22,11 +23,13 @@ mod native_browser;
 #[rustfmt::skip] // Frozen while its contract is redesigned: moved, never reformatted.
 mod missions;
 mod opencode;
+mod opencode_proxy;
 mod opencode_settings;
 mod opencode_wire;
 mod plugin_controls;
 mod previews;
 mod provider_usage;
+mod release_sources;
 mod remote_control;
 mod search;
 mod service;
@@ -165,7 +168,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
             false
         }
     };
-    let settings = host::cli::open_settings(launch.settings, &mut launch.https, from_config)?;
+    let settings =
+        host::listen_config::open_settings(launch.settings, &mut launch.https, &mut launch.http, from_config)?;
     let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
     host::log_file::info("app", &format!("Binding server host={host}"));
     // Reserve fixed ports before an ephemeral bind (including fallback from a busy default).
@@ -251,13 +255,18 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         .merge(previews::routes())
         .merge(native_browser::routes())
         .merge(opencode::routes())
+        .merge(opencode_proxy::routes())
         .merge(opencode::install::routes())
         .merge(host::upgrade::routes(shutdown.clone()));
 
     service::stop_on_terminate(shutdown.clone());
     // One stdin reader serves the stop command and native responses (also under a bench host).
     if launch.serve || host::native_parent::available() {
-        host::read_stdin(shutdown.clone(), state.clone());
+        let stdin_stop = shutdown.clone();
+        let stdin_app = state.clone();
+        host::read_stdin(shutdown.clone(), move |text| {
+            auth::managed::handle_control_if(text, &stdin_app.auth, || !stdin_stop.is_cancelled(), host::line);
+        });
     } else {
         bench::stop_on_stdin(shutdown.clone());
     }
@@ -266,7 +275,8 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         None => (None, None),
     };
     let plugins_stop = CancellationToken::new();
-    let plugins = extensions::lifecycle::start(&state, plugins_stop.clone())?;
+    bundled_plugins::lifecycle::init_agents(extensions::scripts::agents_lease(&state));
+    let plugins = bundled_plugins::lifecycle::start(&state, plugins_stop.clone())?;
     let previews = tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
     let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));

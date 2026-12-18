@@ -222,7 +222,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
             biased;
             _ = shutdown.cancelled() => return,
             _ = app.native.wait_retired(&endpoint) => continue,
-            _ = tokio::time::timeout(Duration::from_secs(20), crate::extensions::lifecycle::prepare(&app, &endpoint)) => {}
+            _ = tokio::time::timeout(Duration::from_secs(20), crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)) => {}
         }
         let mut keep_connection = false;
         let mut disconnect_reason = String::from("Shared OpenCode event stream ended");
@@ -240,10 +240,11 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
             _ = app.native.wait_retired(&endpoint) => continue,
             res = app
                 .native
-                .client
+                .client_for(&endpoint)
                 .get(event_url)
                 .basic_auth("opencode", Some(&endpoint.password))
                 .header("accept", "text/event-stream")
+                .header(reqwest::header::ACCEPT_ENCODING, "gzip")
                 .send() => res,
         };
         if let Ok(response) = response
@@ -298,7 +299,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                 };
                 let mut raw = (!was_integration).then_some(raw);
                 let Some(kind) = event["type"].as_str().map(str::to_owned) else { break };
-                let received = (Instant::now(), chrono::Utc::now().timestamp_millis());
+                let received = (Instant::now(), jiff::Timestamp::now().as_millisecond());
                 if !connected {
                     if kind != "server.connected" {
                         keep_connection = true;
@@ -310,7 +311,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                     browser_source = Some(app.native_browser.event_source(endpoint.clone()));
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
-                    crate::extensions::lifecycle::connected();
+                    crate::bundled_plugins::lifecycle::connected();
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
                 if kind == crate::native_browser::CONTROL_EVENT {

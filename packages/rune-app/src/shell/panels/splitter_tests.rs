@@ -1,7 +1,7 @@
 use crate::{State, catalog::Project, gallery::shell::fixture, init, strings, workspace};
+use rune::rune_json::Value;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::shell::{CENTER_MIN, PANEL_DEFAULT, PANEL_MIN, default_right_panel};
-use serde_json::Value;
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))
@@ -94,7 +94,7 @@ fn side_panel_splitters_expose_aria_orientation_range_and_keyboard_bounds() {
         assert_eq!(node["orientation"], "vertical", "{key}");
         assert_eq!(
             node["range"],
-            serde_json::json!([value, min, max, 8.0]),
+            rune::rune_json::json!([value, min, max, 8.0]),
             "{key}"
         );
         let actions = node["actions"].as_array().expect("splitter actions");

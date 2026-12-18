@@ -38,7 +38,7 @@ pub async fn fallback(app: &Shared, req: Request) -> Result<Response, Request> {
 fn referred_preview(app: &Shared, req: &Request) -> Option<(Uuid, Preview, String)> {
     let path = req.uri().path();
     let excluded = ["/api", "/workspaces", "/sidecars", "/auth", "/login", "/previews"];
-    if req.extensions().get::<crate::auth::Principal>().is_none()
+    if req.extensions().get::<crate::auth_types::Principal>().is_none()
         || path == "/"
         || excluded
             .iter()
@@ -77,7 +77,7 @@ impl Drop for CancelOnDrop {
 struct Preview {
     target: Url,
     until: CancellationToken,
-    source_device: Option<crate::auth::Principal>,
+    source_device: Option<crate::auth_types::Principal>,
     source_device_id: Option<Uuid>,
     relay_done: Option<std::sync::Arc<CancelOnDrop>>,
 }
@@ -281,16 +281,19 @@ fn parse(body: &Value) -> Result<(&str, &str), Error> {
     }
 }
 pub(crate) async fn create(State(app): State<Shared>, request: Request) -> Result<Json<Value>, Error> {
-    let (source_device, source_device_id, logout_epoch) = if crate::auth::tls::https_only(&request).is_some() {
+    let (source_device, source_device_id, logout_epoch) = if crate::auth_types::https_only(&request).is_some() {
         if !device_allowed(&app) {
             return Err(error(Status::NOT_FOUND, "Not found"));
         }
-        let principal =
-            request.extensions().get::<crate::auth::Principal>().cloned().ok_or_else(crate::auth::unauthorized)?;
-        let admission = request.extensions().get::<crate::auth::remote::DeviceAdmission>().copied();
+        let principal = request
+            .extensions()
+            .get::<crate::auth_types::Principal>()
+            .cloned()
+            .ok_or_else(crate::auth_types::unauthorized)?;
+        let admission = request.extensions().get::<crate::auth_types::DeviceAdmission>().copied();
         let device_id = admission
             .map(|a| a.id)
-            .or_else(|| request.extensions().get::<crate::auth::remote::BrowserDevice>().map(|d| d.0));
+            .or_else(|| request.extensions().get::<crate::auth_types::BrowserDevice>().map(|d| d.0));
         let epoch = admission.map(|a| a.logout_epoch).or_else(|| device_id.map(|id| app.previews.logout_epoch(id)));
         (Some(principal), device_id, epoch)
     } else {
@@ -322,7 +325,7 @@ pub(crate) async fn create(State(app): State<Shared>, request: Request) -> Resul
     {
         let mut live = app.previews.live.lock().unwrap();
         if source_device_id.is_some_and(|id| app.previews.logout_epoch(id) != logout_epoch.unwrap_or(0)) {
-            return Err(crate::auth::unauthorized());
+            return Err(crate::auth_types::unauthorized());
         }
         live.insert(token, Preview { target, until, source_device, source_device_id, relay_done: None });
     }
@@ -427,7 +430,7 @@ pub async fn admit_remote(app: &Shared, req: Request) -> Response {
         Ok(response) => return response,
         Err(req) => req,
     };
-    let Some(channel) = crate::auth::tls::https_only(&req) else {
+    let Some(channel) = crate::auth_types::https_only(&req) else {
         return not_found();
     };
     // Capture the remote preview cutoff token BEFORE checking `device_allowed`: a concurrent
@@ -501,7 +504,7 @@ fn safe_request(req: &Request, own: Option<&str>) -> bool {
         && headers.get_all(header::HOST).iter().count() == 1
         && headers.get_all(header::ORIGIN).iter().count() <= 1
         && !headers.contains_key("service-worker")
-        && !crate::auth::AUTHORITY_HEADERS.iter().any(|h| headers.contains_key(*h))
+        && !crate::auth_types::AUTHORITY_HEADERS.iter().any(|h| headers.contains_key(*h))
         && headers.get(header::ORIGIN).is_none_or(|source| source == "null" || own.is_some_and(|own| source == own))
 }
 

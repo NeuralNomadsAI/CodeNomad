@@ -33,7 +33,7 @@ fn endpoint(backend: &Backend, hold_id: &str) -> Result<String> {
         .into())
 }
 
-async fn no_content(request: reqwest::RequestBuilder) -> Result<()> {
+async fn no_content(request: crate::http::RequestBuilder) -> Result<()> {
     let response = request.timeout(TIMEOUT).send().await?.error_for_status()?;
     if response.status() != reqwest::StatusCode::NO_CONTENT {
         return Err("The browser hold was not acknowledged".into());

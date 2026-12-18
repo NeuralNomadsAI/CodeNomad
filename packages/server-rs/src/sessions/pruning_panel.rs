@@ -114,7 +114,7 @@ pub(crate) async fn panel_images_lookup(
     if first.status() != Status::BAD_REQUEST {
         return panel_output(first, LIMIT).await;
     }
-    if !crate::extensions::lifecycle::has_strict_ready_lease(app, endpoint) {
+    if !crate::bundled_plugins::lifecycle::has_strict_ready_lease(app, endpoint) {
         return Err(());
     }
     let body_deadline = deadline.min(Instant::now() + Duration::from_millis(250));

@@ -298,12 +298,12 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
-    fn tree_has_key(node: &serde_json::Value, key: &str) -> bool {
-        if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+    fn tree_has_key(node: &rune::rune_json::Value, key: &str) -> bool {
+        if node.get("key").and_then(rune::rune_json::Value::as_str) == Some(key) {
             return true;
         }
         node.get("children")
-            .and_then(serde_json::Value::as_array)
+            .and_then(rune::rune_json::Value::as_array)
             .is_some_and(|children| children.iter().any(|child| tree_has_key(child, key)))
     }
 

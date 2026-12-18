@@ -2,10 +2,10 @@ use super::{gesture::plan_pointer_steps, *};
 use rune::{Color, Compositor, Cx, El, Env, Runtime, el};
 
 fn native_node<'a>(
-    node: &'a serde_json::Value,
+    node: &'a rune::rune_json::Value,
     field: &str,
     value: &str,
-) -> Option<&'a serde_json::Value> {
+) -> Option<&'a rune::rune_json::Value> {
     if node[field] == value {
         return Some(node);
     }
@@ -15,7 +15,7 @@ fn native_node<'a>(
         .find_map(|child| native_node(child, field, value))
 }
 
-fn inspected_target(tree: &serde_json::Value, key: &str) -> LiveTarget {
+fn inspected_target(tree: &rune::rune_json::Value, key: &str) -> LiveTarget {
     let node = native_node(tree, "key", key).unwrap_or_else(|| panic!("missing {key}: {tree}"));
     LiveTarget {
         ref_id: key.into(),
@@ -58,7 +58,10 @@ fn hover_resolves_the_unkeyed_search_preview_age_and_worktree() {
             role: canonical_role(node["role"].as_str().unwrap()).into(),
             key: None,
             slot_name: Some(name.into()),
-            bounds: Some(serde_json::from_value(node["bounds"].clone()).unwrap()),
+            bounds: Some({
+                let b = node["bounds"].as_array().unwrap();
+                std::array::from_fn(|i| b[i].as_f64().unwrap() as f32)
+            }),
             disabled: false,
             in_modal: false,
         };

@@ -72,7 +72,10 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
         rune::Env::new(true, 1.0),
     );
     rt.frame(0.0);
-    fn find_accesskit<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find_accesskit<'a>(
+        tree: &'a rune::rune_json::Value,
+        key: &str,
+    ) -> Option<&'a rune::rune_json::Value> {
         if tree["key"] == key {
             return Some(tree);
         }
@@ -81,7 +84,7 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
             .iter()
             .find_map(|child| find_accesskit(child, key))
     }
-    let is_checked = |tree: &serde_json::Value, key: &str| {
+    let is_checked = |tree: &rune::rune_json::Value, key: &str| {
         let node = find_accesskit(tree, key).unwrap_or_else(|| panic!("missing radio {key}"));
         assert_eq!(node["role"], "radio-button");
         node["states"]
@@ -118,7 +121,7 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
 
 #[test]
 fn diff_body_hides_file_header_heading_and_sticky_overlay() {
-    fn count_headings(node: &serde_json::Value) -> usize {
+    fn count_headings(node: &rune::rune_json::Value) -> usize {
         let own = usize::from(node.get("role").and_then(|v| v.as_str()) == Some("heading"));
         let kids = node
             .get("children")

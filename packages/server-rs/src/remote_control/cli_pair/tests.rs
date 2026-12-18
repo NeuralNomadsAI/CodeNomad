@@ -67,8 +67,8 @@ async fn local_pair_requires_the_private_channel_and_current_secret() {
     let next = request(record, &Operation::Pair).await.unwrap();
     assert_ne!(first["url"], next["url"]);
     assert!(next["url"].as_str().unwrap().contains("/remote-pair#"));
-    let expires = chrono::DateTime::parse_from_rfc3339(next["expiresAt"].as_str().unwrap()).unwrap();
-    assert!((295..=300).contains(&expires.signed_duration_since(chrono::Utc::now()).num_seconds()));
+    let expires: jiff::Timestamp = next["expiresAt"].as_str().unwrap().parse().unwrap();
+    assert!((295..=300).contains(&expires.duration_since(jiff::Timestamp::now()).as_secs()));
 
     let wrong = Record { secret: random().unwrap(), ..record.clone() };
     assert_eq!(request(&wrong, &Operation::Pair).await.unwrap_err(), NO_SERVER);
@@ -164,8 +164,8 @@ async fn invitations_survive_lease_handoff_and_redeem_once_through_tunnel() {
     assert_eq!(listed[0]["used"], false);
     assert_eq!(listed[0]["useCount"], 0);
     assert!(listed[0]["lastUsedAt"].is_null());
-    let date = |key| chrono::DateTime::parse_from_rfc3339(listed[0][key].as_str().unwrap()).unwrap();
-    assert_eq!((date("expiresAt") - date("createdAt")).num_days(), 7);
+    let date = |key| listed[0][key].as_str().unwrap().parse::<jiff::Timestamp>().unwrap();
+    assert_eq!((date("expiresAt") - date("createdAt")).as_secs() / 86_400, 7);
     assert!(!listed.to_string().contains(code) && listed[0].get("codeHash").is_none());
     assert!(request(&record, &invite).await.unwrap_err().contains("already exists"));
 

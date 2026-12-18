@@ -48,6 +48,7 @@ pub(super) async fn start(
         Client::builder()
             .no_proxy()
             .http1_only()
+            .no_gzip()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10)),
         Some(pin),
@@ -189,6 +190,9 @@ impl Bridge {
                 send = send.header(name, value);
             }
         }
+        if h.contains_key(header::RANGE) {
+            send = send.header(reqwest::header::ACCEPT_ENCODING, "identity");
+        }
         let upgrade = ws.then(|| hyper::upgrade::on(&mut req));
         if ws {
             send = send
@@ -288,7 +292,7 @@ fn bridge_preserves_event_source_resume_cursor() {
             });
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let host = listener.local_addr().unwrap().to_string();
-            let client = Client::builder().no_proxy().build().unwrap();
+            let client = Client::builder().no_proxy().no_gzip().build().unwrap();
             let (_owner, until) = watch::channel(());
             let bridge = Arc::new(Bridge {
                 client: client.clone(),
@@ -354,5 +358,125 @@ fn pinned_content_is_confined_to_one_preview_and_expires_with_its_lease() {
             drop(lease);
             tokio::task::yield_now().await;
             assert!(client.get(other).send().await.is_err());
+        });
+}
+
+#[cfg(test)]
+#[test]
+fn bridge_preserves_gzip_responses_and_keeps_range_requests_uncompressed() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(b"preview-body").unwrap();
+            let raw_gzip = encoder.finish().unwrap();
+            let raw_gzip_upstream = raw_gzip.clone();
+
+            let source = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = Url::parse(&format!("http://{}", source.local_addr().unwrap())).unwrap();
+            tokio::spawn(async move {
+                while let Ok((socket, _)) = source.accept().await {
+                    let raw_gzip_upstream = raw_gzip_upstream.clone();
+                    tokio::spawn(async move {
+                        let svc = service_fn(move |request: Request<Incoming>| {
+                            let raw_gzip_upstream = raw_gzip_upstream.clone();
+                            async move {
+                                if request.uri().path().ends_with("/range") {
+                                    let ae = request
+                                        .headers()
+                                        .get(header::ACCEPT_ENCODING)
+                                        .and_then(|v| v.to_str().ok())
+                                        .unwrap_or("")
+                                        .to_owned();
+                                    Ok::<_, Infallible>(
+                                        Response::builder()
+                                            .status(StatusCode::PARTIAL_CONTENT)
+                                            .header(header::CONTENT_RANGE, "bytes 0-3/12")
+                                            .body(Body::from(ae))
+                                            .unwrap(),
+                                    )
+                                } else {
+                                    assert!(
+                                        request.headers().get(header::ACCEPT_ENCODING).is_none()
+                                    );
+                                    Ok::<_, Infallible>(
+                                        Response::builder()
+                                            .status(StatusCode::OK)
+                                            .header(header::CONTENT_ENCODING, "gzip")
+                                            .header(header::CONTENT_TYPE, "text/plain")
+                                            .body(Body::from(raw_gzip_upstream))
+                                            .unwrap(),
+                                    )
+                                }
+                            }
+                        });
+                        let _ = http1::Builder::new()
+                            .serve_connection(TokioIo::new(socket), svc)
+                            .await;
+                    });
+                }
+            });
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let host = listener.local_addr().unwrap().to_string();
+            let bridge_client = Client::builder().no_proxy().no_gzip().build().unwrap();
+            let (_owner, until) = watch::channel(());
+            let bridge = Arc::new(Bridge {
+                client: bridge_client.clone(),
+                origin,
+                host: host.clone(),
+                prefix: "/previews/a".into(),
+                until,
+            });
+            tokio::spawn(async move {
+                while let Ok((socket, _)) = listener.accept().await {
+                    let bridge = bridge.clone();
+                    tokio::spawn(async move {
+                        let forward = service_fn(move |request| {
+                            let bridge = bridge.clone();
+                            async move {
+                                let slot =
+                                    Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
+                                Ok::<_, Infallible>(
+                                    bridge.forward(request, Arc::new(slot)).await.unwrap(),
+                                )
+                            }
+                        });
+                        let _ = http1::Builder::new()
+                            .serve_connection(TokioIo::new(socket), forward)
+                            .await;
+                    });
+                }
+            });
+
+            let gz_res = bridge_client
+                .get(format!("http://{host}/previews/a/asset"))
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                gz_res
+                    .headers()
+                    .get(header::CONTENT_ENCODING)
+                    .and_then(|v| v.to_str().ok()),
+                Some("gzip")
+            );
+            assert_eq!(gz_res.bytes().await.unwrap().as_ref(), raw_gzip.as_slice());
+
+            let range_res = bridge_client
+                .get(format!("http://{host}/previews/a/range"))
+                .header(header::RANGE, "bytes=0-3")
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(range_res.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(range_res.text().await.unwrap(), "identity");
         });
 }

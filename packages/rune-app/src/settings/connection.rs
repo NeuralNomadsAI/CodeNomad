@@ -46,6 +46,13 @@ pub(crate) fn bound_backend(s: &State) -> Option<crate::backend::Backend> {
     s.settings.shared.borrow().backend.clone()
 }
 
+pub(crate) fn notification_source(s: &State) -> Option<crate::backend::Backend> {
+    s.screen
+        .launcher()
+        .and_then(|launcher| launcher.connection.clone())
+        .or_else(|| bound_backend(s))
+}
+
 pub(crate) fn stop_before_conversation(
     s: &State,
     target: Option<&crate::backend::Backend>,

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     Phase,
     history::Page,
-    transport::{Command, HistoryEdge},
+    transport::{Command, Event, HistoryEdge},
 };
 use rune::{Key, KeyEvent};
 

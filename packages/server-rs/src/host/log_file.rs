@@ -13,7 +13,7 @@ use std::{
     },
 };
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 
 /// The current file and the previous one together stay below twice this size.
 pub const LOG_FILE_MAX_BYTES: u64 = 5 * 1024 * 1024;
@@ -147,8 +147,8 @@ pub fn resolve_destination(raw: Option<&OsStr>, config_dir: &Path) -> Destinatio
 }
 
 /// Formats one timestamped log line matching the Node backend (`ISO-8601Z [LEVEL] [component] msg`).
-pub fn format_line(timestamp: DateTime<Utc>, level: Level, component: &str, message: &str) -> String {
-    let ts = timestamp.to_rfc3339_opts(SecondsFormat::Millis, true);
+pub fn format_line(timestamp: Timestamp, level: Level, component: &str, message: &str) -> String {
+    let ts = crate::shared::time::rfc3339_millis(timestamp);
     let body = message.trim_end_matches(['\r', '\n']);
     format!("{ts} [{}] [{component}] {body}\n", level.label())
 }
@@ -314,7 +314,7 @@ impl ServerLog {
         let Some(file) = self.file.as_mut() else {
             return;
         };
-        let line = format_line(Utc::now(), level, component, message);
+        let line = format_line(Timestamp::now(), level, component, message);
         file.write_raw(&line);
     }
 }
@@ -359,7 +359,7 @@ pub fn log(level: Level, component: &str, message: &str) {
         }
     });
     // Format outside the mutex so timestamping never holds the lock.
-    let line = format_line(Utc::now(), level, component, message);
+    let line = format_line(Timestamp::now(), level, component, message);
     let mut guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let Some(logger) = guard.as_mut() else {
         return;

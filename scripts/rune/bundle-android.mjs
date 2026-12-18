@@ -1,10 +1,11 @@
 // Package the compiled application library into the Android APK without Cargo compiling anything.
 import assert from 'node:assert/strict'
 import {execFileSync, execSync} from 'node:child_process'
-import {access, copyFile, mkdir, readFile, readdir, rm} from 'node:fs/promises'
+import {access, copyFile, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import path from 'node:path'
+import sharp from 'sharp'
 import {runeSource} from './source.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -53,6 +54,48 @@ if ((await readFile(values.lib)).includes(runtime)) {
   execFileSync(path.join(prebuilt, host, 'bin', strip), ['--strip-debug', stagedRuntime], {windowsHide: true})
 }
 
+const resources = path.join(out, 'res')
+await rm(resources, {recursive: true, force: true})
+const icon = path.join(root, 'images/CodeNomad-Icon.png')
+await access(icon).catch(() => assert.fail(`Missing Android launcher icon source: ${icon}`))
+const metadata = await sharp(icon).metadata()
+assert(metadata.width === metadata.height, `The launcher icon source must be square: ${icon} is ${metadata.width}x${metadata.height}`)
+await mkdir(path.join(resources, 'mipmap-anydpi-v26'), {recursive: true})
+await writeFile(path.join(resources, 'mipmap-anydpi-v26/ic_launcher.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
+`)
+await mkdir(path.join(resources, 'values'), {recursive: true})
+await writeFile(path.join(resources, 'values/ic_launcher_background.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#000000</color>
+</resources>
+`)
+const background = '#000000'
+const {channels} = await sharp(icon).stats()
+const transparent = channels.length === 4 && channels[3].min < 255
+for (const [density, canvas] of Object.entries({mdpi: 108, hdpi: 162, xhdpi: 216, xxhdpi: 324, xxxhdpi: 432})) {
+  const directory = path.join(resources, `mipmap-${density}`)
+  await mkdir(directory, {recursive: true})
+  // Masks crop the rim; 68/108 puts the hexagon tips 34dp from center, 1dp past the 33dp safe circle and 2dp inside the 36dp circle mask.
+  const content = Math.round(canvas * 68 / 108)
+  const inset = Math.round((canvas - content) / 2)
+  const artwork = transparent ? sharp(icon).flatten({background}) : sharp(icon)
+  const scaled = await artwork.resize(content, content).png().toBuffer()
+  await sharp({create: {width: canvas, height: canvas, channels: 4, background: {r: 0, g: 0, b: 0, alpha: 0}}})
+    .composite([{input: scaled, left: inset, top: inset}]).png().toFile(path.join(directory, 'ic_launcher_foreground.png'))
+  // Themed icons tint one drawable: white pixels with the artwork's luminance as alpha keep only the line art.
+  const luminance = await sharp(scaled).greyscale().raw().toBuffer()
+  const silhouette = Buffer.alloc(content * content * 4, 255)
+  for (let i = 0; i < content * content; i++) silhouette[i * 4 + 3] = luminance[i]
+  await sharp({create: {width: canvas, height: canvas, channels: 4, background: {r: 0, g: 0, b: 0, alpha: 0}}})
+    .composite([{input: silhouette, left: inset, top: inset, raw: {width: content, height: content, channels: 4}}])
+    .png().toFile(path.join(directory, 'ic_launcher_monochrome.png'))
+}
+
 const project = path.join(root, 'packages/rune-app/android')
 const gradle = process.env.RUNE_GRADLE ?? 'gradle'
 // One build per call: no Gradle or Kotlin daemon stays behind holding the output directory.
@@ -61,7 +104,7 @@ await access(path.join(kotlin, 'dev/rune/RuneActivity.kt')).catch(() => assert.f
 // Gradle's caches and Kotlin's session files stay under the output, out of the source tree.
 const args = ['--quiet', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process', `-Pkotlin.project.persistent.dir=${path.join(out, 'kotlin')}`,
   '--project-dir', project, '--project-cache-dir', path.join(out, 'gradle-cache'),
-  `-PruneKotlin=${kotlin}`, `-PappLibraries=${libraries}`, `-Poutput=${path.join(out, 'build')}`]
+  `-PruneKotlin=${kotlin}`, `-PappLibraries=${libraries}`, `-PappResources=${resources}`, `-Poutput=${path.join(out, 'build')}`]
 if (version !== undefined) args.push(`-PappVersionName=${version}`)
 if (versionCode !== undefined) args.push(`-PappVersionCode=${versionCode}`)
 args.push(release ? 'assembleRelease' : 'assembleDebug')

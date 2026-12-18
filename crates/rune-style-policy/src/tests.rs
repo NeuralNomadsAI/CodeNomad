@@ -292,6 +292,8 @@ fn cfg_attr_validates_nested_attributes_and_blocks_rune_app() {
         "#[cfg_attr(test, derive(Clone, Debug))] struct S;",
         "#[cfg_attr(not(target_os = \"linux\"), cfg_attr(test, allow(dead_code)))] fn g() {}",
         "fn q() { let _ = (rune::quit_reason(), rune::quitting()); }",
+        "use rune::rune_json::Value; fn j(v: &Value) { let _ = v.as_str(); }",
+        "fn jm() { let _ = rune::rune_json::json!({ \"role\": \"window\" }); }",
     ] {
         assert!(check(allowed).unwrap().is_empty(), "{allowed}");
     }
@@ -301,6 +303,8 @@ fn cfg_attr_validates_nested_attributes_and_blocks_rune_app() {
         "#[cfg_attr(all(), cfg_attr(all(), path = \"outside.rs\"))] mod m;",
         "#[cfg_attr(all())] fn f() {}",
         "use rune::App; fn f(spec: rune::AppSpec<()>) { let _ = App::new(spec); }",
+        "fn jm_style(el: rune::El) { let _ = rune::rune_json::json!({ \"x\": el.padding(8.) }); }",
+        "fn jm_other() { let _ = rune::rune_json::other!(1); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }

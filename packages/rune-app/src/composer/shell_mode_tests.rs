@@ -4,8 +4,8 @@ use crate::{
     strings::t,
     transport::{Command, PromptOutcome},
 };
+use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
-use serde_json::Value;
 
 fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
     if tree["key"] == key {

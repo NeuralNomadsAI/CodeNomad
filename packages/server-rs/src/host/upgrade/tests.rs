@@ -1,3 +1,4 @@
+use super::free::select_candidate;
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, write::GzEncoder};
@@ -6,7 +7,7 @@ use serde_json::json;
 use std::io::Write;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn test_keypair() -> (Ed25519KeyPair, [u8; 8], String) {
+pub(super) fn test_keypair() -> (Ed25519KeyPair, [u8; 8], String) {
     let seed = [0x42u8; 32];
     let kp = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
     let key_id = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -18,7 +19,7 @@ fn test_keypair() -> (Ed25519KeyPair, [u8; 8], String) {
     (kp, key_id, BASE64.encode(pub_text.as_bytes()))
 }
 
-fn sign_test_bytes(kp: &Ed25519KeyPair, key_id: [u8; 8], bytes: &[u8], file: &str, version: &str) -> String {
+pub(super) fn sign_test_bytes(kp: &Ed25519KeyPair, key_id: [u8; 8], bytes: &[u8], file: &str, version: &str) -> String {
     let mut hasher = minisign::Blake2b512::new();
     hasher.update(bytes);
     let prehash = hasher.finalize();

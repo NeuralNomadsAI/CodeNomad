@@ -95,7 +95,7 @@ pub(super) async fn redeem_pairing(
         log_pairing_failure(origin, status, "invalid_server");
         return Err(invalid());
     };
-    Ok(Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) })
+    Ok(Secret::Device { cookie: format!("{}={cookie}", crate::auth_types::DEVICE_COOKIE) })
 }
 
 pub(super) fn profile_matches(app: &crate::App, id: &str, original: Option<&Destination>) -> bool {

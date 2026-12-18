@@ -46,23 +46,9 @@ pub(crate) fn emit_outcome(
     body: impl Into<String>,
     error: bool,
 ) {
-    let source = s
-        .screen
-        .launcher()
-        .and_then(|launcher| launcher.connection.clone())
-        .or_else(|| settings::bound_backend(s));
-    if let Some(source) = source {
-        enqueue(
-            s,
-            source,
-            category,
-            title,
-            body.into(),
-            None,
-            None,
-            error,
-            BubbleOptions::Default,
-        );
+    if let Some(source) = settings::notification_source(s) {
+        s.notifications
+            .enqueue_outcome(source, category, title, body, error);
     }
 }
 
@@ -140,8 +126,34 @@ pub(crate) fn deliver_error_now(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn enqueue(
     s: &mut State,
+    source: Backend,
+    category: Category,
+    title: Option<String>,
+    body: String,
+    target: Option<Target>,
+    event: Option<String>,
+    error: bool,
+    bubble: BubbleOptions,
+) {
+    enqueue_into(
+        &mut s.notifications,
+        source,
+        category,
+        title,
+        body,
+        target,
+        event,
+        error,
+        bubble,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn enqueue_into(
+    host: &mut super::Host,
     source: Backend,
     category: Category,
     title: Option<String>,
@@ -155,7 +167,7 @@ pub(super) fn enqueue(
     if body.is_empty() {
         return;
     }
-    let queue = &mut s.notifications.messages;
+    let queue = &mut host.messages;
     if queue.len() >= RETAINED {
         queue.pop_front();
     }

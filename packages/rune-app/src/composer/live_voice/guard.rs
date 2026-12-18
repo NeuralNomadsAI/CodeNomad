@@ -53,7 +53,7 @@ impl OpenContext {
             occurrence: Rc::new(()),
             scope: Rc::downgrade(&s.input_scope),
             binding_scope: Rc::downgrade(&s.composer.picker.binding_scope()),
-            origin: super::backend_origin(s),
+            origin: super::availability::backend_origin(s),
             session_key: s
                 .composer
                 .picker
@@ -66,7 +66,7 @@ impl OpenContext {
     pub(super) fn matches(&self, s: &State) -> bool {
         let current_scope = Rc::downgrade(&s.input_scope);
         let current_binding = Rc::downgrade(&s.composer.picker.binding_scope());
-        let current_origin = super::backend_origin(s);
+        let current_origin = super::availability::backend_origin(s);
         let current_session = s
             .composer
             .picker

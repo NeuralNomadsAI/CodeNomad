@@ -2,7 +2,10 @@ use super::*;
 use crate::icons::PLUS;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
-fn find_a11y_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn find_a11y_node<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if node["key"] == key {
         return Some(node);
     }

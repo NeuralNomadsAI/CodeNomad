@@ -42,7 +42,7 @@ impl Copy {
     }
 
     pub fn write(&mut self, url: &str, _prefs: &Preferences, _tx: &mut rune::Tx) {
-        crate::chat::tools::children::note_clipboard_write();
+        crate::clipboard_epoch::note_clipboard_write();
         #[cfg(not(target_arch = "wasm32"))]
         {
             _tx.copy(url.to_owned());

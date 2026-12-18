@@ -3,9 +3,12 @@
 // Keep the real capture and playback loops; substitute only WinMM calls.
 extern crate self as windows_sys;
 extern crate windows_sys as win32;
-#[allow(dead_code)]
-#[path = "../src/audio.rs"]
-mod audio;
+#[allow(dead_code, unused_imports)]
+#[path = "../src"]
+mod audio_src {
+    pub mod audio;
+}
+use audio_src::audio;
 
 #[allow(non_snake_case)]
 mod Win32 {

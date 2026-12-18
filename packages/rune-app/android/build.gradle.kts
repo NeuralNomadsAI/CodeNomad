@@ -1,11 +1,15 @@
 // The APK of the native Android client. scripts/rune/bundle-android.mjs passes Rune's Kotlin host
-// from the locked Rune checkout, the compiled application library and the output directory.
+// from the locked Rune checkout, the compiled application library, the staged launcher icon
+// resources and the output directory.
 plugins {
     id("com.android.application") version "9.5.3"
 }
 
 val runeKotlin = providers.gradleProperty("runeKotlin").get()
 val appLibraries = providers.gradleProperty("appLibraries").get()
+val appResources = requireNotNull(providers.gradleProperty("appResources").orNull) {
+    "appResources must point at the staged res directory with the launcher icon"
+}
 val appVersionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
 val appVersionCode = providers.gradleProperty("appVersionCode")
     .map { raw ->
@@ -39,6 +43,7 @@ android {
     sourceSets.getByName("main") {
         kotlin.directories.add(runeKotlin)
         jniLibs.directories.add(appLibraries)
+        res.directories.add(appResources)
     }
 }
 

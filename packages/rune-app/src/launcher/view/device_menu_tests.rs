@@ -1,4 +1,6 @@
 use super::*;
+use crate::shell::tab_rename;
+use rune_theme_codenomad::action_menu;
 
 #[test]
 fn device_menu_rename_keeps_remote_recents_untouched_with_or_without_an_open_tab() {

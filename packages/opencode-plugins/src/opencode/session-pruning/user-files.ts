@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { readInlineUserFile, USER_FILE_BASE64, USER_FILE_BYTES, USER_FILE_COUNT, userFileDigest, userFileLabel } from "./user-file-reference"
 import type { HistoryScope } from "./history-store"
+import { ownedMediaBlob } from "./media-blob"
 import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 
 const USER_MESSAGE_INPUT = 44 * 1024 * 1024
@@ -21,13 +22,7 @@ function userFiles(db: DatabaseSync, sessionID: string, messageID: string, index
 }
 
 function ownedBlob(db: DatabaseSync, sessionID: string, messageID: string, hash: string, load: boolean) {
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='blob_ref' AND type='table'").get()
-    || !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='blob' AND type='table'").get()) return
-  return db.prepare(`SELECT length(b.data) AS size,
-    CASE WHEN ? AND length(b.data)<=? THEN b.data END AS data
-    FROM blob b JOIN blob_ref r ON r.hash=b.hash
-    WHERE r.session_id=? AND r.message_id=? AND r.hash=? AND typeof(b.data)='blob'`)
-    .get(Number(load), USER_FILE_BYTES, sessionID, messageID, hash)
+  return ownedMediaBlob(db, sessionID, messageID, hash, load, USER_FILE_BYTES)
 }
 
 export function projectStoredUserFiles(db: DatabaseSync, sessionID: string, messageID: string, budget: number, signal: AbortSignal) {

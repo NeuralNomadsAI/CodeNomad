@@ -14,6 +14,7 @@ pub(super) const CAL_ID_PREFIX: &str = "cal:";
 const AUTOMATION_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTOMATION_LIST_MAX: usize = 4 * 1024 * 1024;
 const CALENDAR_HISTORY_MAX: usize = 20;
+const CALENDAR_HISTORY_DETAIL_MAX_CHARS: usize = 240;
 const CALENDAR_LIMIT: usize = 8;
 const LAUNCH_CRITERIA_MAX: usize = CALENDAR_LIMIT * 2;
 const FILES_CHANGED_MAX: usize = 128;
@@ -55,8 +56,8 @@ fn epoch_ms_u64(value: Option<&Value>) -> Option<u64> {
         return (f.is_finite() && f >= 0.0).then(|| (f as u64).min(JS_MAX));
     }
     let text = value.as_str().filter(|s| !s.is_empty())?;
-    let dt = chrono::DateTime::parse_from_rfc3339(text).ok()?;
-    let ms = dt.timestamp_millis();
+    let dt: jiff::Timestamp = text.parse().ok()?;
+    let ms = dt.as_millisecond();
     (ms >= 0).then(|| (ms as u64).min(JS_MAX))
 }
 
@@ -450,6 +451,37 @@ pub(super) fn launch_count(doc: &Value) -> u64 {
         .min(JS_MAX)
 }
 
+fn clean_failure_text(raw: &str) -> Option<String> {
+    let normalized = raw
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return None;
+    }
+    let mut chars = normalized.chars();
+    let bounded: String = chars.by_ref().take(CALENDAR_HISTORY_DETAIL_MAX_CHARS).collect();
+    if chars.next().is_some() {
+        Some(format!("{bounded}…"))
+    } else {
+        Some(bounded)
+    }
+}
+
+fn run_failure_detail(outcome: &str, run: &Value) -> Option<String> {
+    if !matches!(
+        outcome,
+        "failed" | "interrupted" | "ended-without-report" | "not-started"
+    ) {
+        return None;
+    }
+    run["summary"]
+        .as_str()
+        .and_then(clean_failure_text)
+        .or_else(|| run["error"].as_str().and_then(clean_failure_text))
+}
+
 fn project_last_state(
     doc: &Value,
     mission_id: &str,
@@ -472,7 +504,11 @@ fn project_last_state(
                 "completed" | "failed" | "stopped" | "interrupted" | "ended-without-report" | "not-started"
             )
         {
-            history_all.push(json!({ "at": ts, "outcome": outcome }));
+            let mut item = json!({ "at": ts, "outcome": outcome });
+            if let Some(detail) = run_failure_detail(outcome, run) {
+                item["detail"] = Value::String(detail);
+            }
+            history_all.push(item);
         }
     }
     let skip = history_all.len().saturating_sub(CALENDAR_HISTORY_MAX);
@@ -551,44 +587,39 @@ fn spent_one_shot(schedule: &Value, now: i64) -> bool {
     }
     // Relative deadlines belong to the plugin's private registration record.
     let Some(at) = trigger["at"].as_str() else { return false };
-    if let Ok(instant) =
-        chrono::DateTime::parse_from_rfc3339(at).or_else(|_| chrono::DateTime::parse_from_str(at, "%Y-%m-%dT%H:%M%#z"))
-    {
-        return instant.timestamp_millis() <= now;
+    if let Ok(instant) = at.parse::<jiff::Timestamp>() {
+        return instant.as_millisecond() <= now;
     }
-    let Ok(local) = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f"))
+    let Ok(local) = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", at)
+        .or_else(|_| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", at))
     else {
         return false;
     };
     let zone = trigger["tz"].as_str().unwrap_or("UTC");
     if zone.starts_with(['+', '-']) && super::time_zone::valid(zone) {
-        return chrono::DateTime::parse_from_str(&format!("{local}{zone}"), "%Y-%m-%d %H:%M:%S%.f%#z")
-            .is_ok_and(|instant| instant.timestamp_millis() <= now);
+        return format!("{local}{zone}")
+            .parse::<jiff::Timestamp>()
+            .is_ok_and(|instant| instant.as_millisecond() <= now);
     }
     super::time_zone::parse(zone)
         .and_then(|tz| {
-            local.and_local_timezone(tz).latest().or_else(|| {
-                // Match the engine's forward shift, preserving the minute within the skipped interval.
-                let gap = chrono_tz::GapInfo::new(&local, &tz)?;
-                let (begin, _) = gap.begin?;
-                gap.end?.checked_add_signed(local - begin)
-            })
+            // Match the engine's forward shift across DST gaps and later occurrence across folds.
+            tz.to_ambiguous_timestamp(local).later().ok()
         })
-        .is_some_and(|instant| instant.timestamp_millis() <= now)
+        .is_some_and(|instant| instant.as_millisecond() <= now)
 }
 
 #[test]
 fn one_shot_in_the_spring_gap_expires_at_the_shifted_local_minute() {
     let schedule = json!({"trigger":{"type":"at","at":"2026-03-29T02:30","tz":"Europe/Paris"}});
-    let due = chrono::DateTime::parse_from_rfc3339("2026-03-29T01:30:00Z").unwrap().timestamp_millis();
+    let due = "2026-03-29T01:30:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
     assert!(!spent_one_shot(&schedule, due - 1));
     assert!(spent_one_shot(&schedule, due));
 }
 
 #[test]
 fn one_shot_expiration_respects_the_calendar_time_zone() {
-    let now = chrono::DateTime::parse_from_rfc3339("2026-12-24T09:00:00Z").unwrap().timestamp_millis();
+    let now = "2026-12-24T09:00:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
     for (tz, spent) in [("Asia/Tokyo", true), ("America/New_York", false), ("+01:00", true), ("-01:00", false)] {
         let schedule = json!({"trigger":{"type":"at","at":"2026-12-24T09:30","tz":tz}});
         assert_eq!(spent_one_shot(&schedule, now), spent, "{tz}");
@@ -636,7 +667,7 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
     let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let launch_when = project_launch_when(schedules, default_dir);
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let partial = partial_calendar(doc, now);
     // launch.when can stand in for failed triggers only if the client still receives a nonempty rule list.
     let omit_failed = partial && launch_when.is_some() && schedules.iter().any(|s| !failed_registration(s, now));
@@ -733,65 +764,5 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
 }
 
 #[cfg(test)]
-mod calendar_launch_count {
-    use super::*;
-
-    fn project(launches: Option<u64>, statuses: &[&str]) -> Value {
-        let runs: Vec<_> = statuses.iter().enumerate().map(|(i, status)| {
-            json!({"id": format!("run_{i}"), "trigger": "schedule", "status": status, "startedAt": 1000 + i})
-        }).collect();
-        let mut doc = json!({
-            "id": "msn_count", "status": "idle", "title": "Daily", "objective": "Check", "runs": runs,
-            "schedules": [{
-                "id": "cal:cal_count", "name": "Daily", "kind": "mission", "enabled": true,
-                "trigger": {"type": "cron", "cron": "0 9 * * *", "tz": "UTC"},
-                "automationID": "aut_daily", "lastTickAt": 2000, "lastOutcome": "skipped"
-            }]
-        });
-        if let Some(total) = launches {
-            doc["launches"] = json!(total);
-        }
-        let live = HashMap::from([("aut_daily".to_owned(), AutomationLive { run_count: 40, ..Default::default() })]);
-        project_calendar_view(&doc, &live).unwrap()
-    }
-
-    #[test]
-    fn projects_admissions_beyond_the_run_window() {
-        let view = project(Some(31), &["completed"; 30]);
-        assert_eq!(view["rules"][0]["runCount"], 40);
-        assert_eq!(view["last"]["history"].as_array().unwrap().len(), 20);
-        assert_eq!(view["last"]["launches"], 31);
-    }
-
-    #[test]
-    fn preserves_the_v2_total_across_the_latest_launch_and_twenty_older_receipts() {
-        let view = project(Some(37), &["completed"; 21]);
-        assert_eq!(view["last"]["launches"], 37);
-    }
-
-    #[test]
-    fn falls_back_to_non_skipped_runs_only_when_the_total_is_absent() {
-        let view = project(None, &["completed", "skipped", "failed", "stopped"]);
-        assert_eq!(view["last"]["launches"], 3);
-        assert_eq!(view["last"]["history"].as_array().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn keeps_an_explicit_zero_after_a_failed_v2_reservation() {
-        let view = project(Some(0), &["failed"]);
-        assert_eq!(view["last"]["launches"], 0);
-        assert_eq!(view["last"]["history"][0]["outcome"], "failed");
-    }
-
-    #[test]
-    fn a_refused_reservation_remains_visible_without_an_automation_tick() {
-        let doc = json!({
-            "status": "idle", "launches": 0,
-            "runs": [{"status": "failed", "startedAt": 1000, "endedAt": 1010}]
-        });
-        let last = project_last_state(&doc, "msn_count", &[], &HashMap::new()).unwrap();
-        assert_eq!(last["launches"], 0);
-        assert_eq!(last["at"], 1010);
-        assert_eq!(last["history"], json!([{"at": 1010, "outcome": "failed"}]));
-    }
-}
+#[path = "v2_compat_calendars_tests.rs"]
+mod calendar_launch_count;

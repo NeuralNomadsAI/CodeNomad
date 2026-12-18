@@ -85,9 +85,9 @@ impl Backend {
 
     fn apply_owner_headers(
         &self,
-        mut req: reqwest::RequestBuilder,
+        mut req: crate::http::RequestBuilder,
         owner: &FormOwner,
-    ) -> reqwest::RequestBuilder {
+    ) -> crate::http::RequestBuilder {
         if let FormOwner::Global(Some(location)) = owner {
             for (name, value) in location.request_headers() {
                 req = req.header(name, value);

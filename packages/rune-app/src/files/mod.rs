@@ -51,12 +51,15 @@ pub(crate) fn poll_notices(s: &mut crate::State) -> bool {
         .and_then(|ui| ui.observe_document_write().then(|| ui.backend.clone()));
     if let Some(backend) = &saved {
         crate::git::observe_file_write(s, backend);
-        crate::shell::notifications::emit(
-            s,
-            crate::shell::notifications::Category::Files,
-            None,
-            crate::strings::t("instanceShell.rightPanel.toast.saveSuccess"),
-        );
+        if let Some(source) = crate::settings::notification_source(s) {
+            s.notifications.enqueue_outcome(
+                source,
+                crate::settings::notification_routing::Category::Files,
+                None,
+                crate::strings::t("instanceShell.rightPanel.toast.saveSuccess"),
+                false,
+            );
+        }
     }
     saved.is_some() | view::poll_notices(s)
 }

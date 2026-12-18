@@ -237,7 +237,7 @@ pub fn trace_elapsed(label: &str, started: std::time::Instant) {
     route_trace(format_args!(
         "{label} {}ms at {}",
         started.elapsed().as_millis(),
-        chrono::Utc::now().timestamp_millis()
+        jiff::Timestamp::now().as_millisecond()
     ))
 }
 
@@ -248,14 +248,14 @@ pub async fn refusal_trace(req: Request, next: Next) -> Response {
     }
     let method = req.method().clone();
     let path = trace_route(&req).to_owned();
-    let started = chrono::Utc::now().timestamp_millis();
+    let started = jiff::Timestamp::now().as_millisecond();
     let response = next.run(req).await;
     let status = response.status();
     if status.as_u16() >= 400 && !(status.as_u16() == 404 && path.ends_with("/session-favorites")) {
         route_trace(format_args!(
             "refusal {} {method} {path} at {started} took {}ms",
             status.as_u16(),
-            chrono::Utc::now().timestamp_millis() - started
+            jiff::Timestamp::now().as_millisecond() - started
         ));
     }
     response

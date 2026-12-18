@@ -1,0 +1,399 @@
+//! Cross-platform `EmbeddedWebView` facade and window ownership dispatch.
+use crate::{
+    Bounds, CreateConfig, ParentWindow, Wake, WebViewError, WebViewEvent,
+    policy::{extract_origin, is_allowed_navigation_url, sidecar_url_allowed},
+};
+use std::path::PathBuf;
+
+/// Makes a top-level window owned by another, like the preview's pop-ups: it stays above its
+/// owner and minimizes with it. Linux uses the window spec's `transient_for`; macOS keeps an
+/// independent window.
+pub fn set_window_owner(window: ParentWindow, owner: ParentWindow) -> Result<(), WebViewError> {
+    match (window, owner) {
+        #[cfg(target_os = "windows")]
+        (ParentWindow::Win32(window), ParentWindow::Win32(owner)) => {
+            crate::windows_impl::set_window_owner(window, owner)
+        }
+        _ => Err(WebViewError::UnsupportedPlatform),
+    }
+}
+
+/// Platform-native child WebView handle. Always created hidden until explicit bounds &
+/// unoccluded visibility are provided.
+pub struct EmbeddedWebView {
+    #[cfg(target_os = "windows")]
+    inner: crate::windows_impl::PlatformWebView,
+    #[cfg(target_os = "macos")]
+    inner: crate::macos_impl::PlatformWebView,
+    #[cfg(target_os = "linux")]
+    inner: crate::linux_impl::PlatformWebView,
+    #[cfg(target_os = "android")]
+    inner: crate::android_impl::PlatformWebView,
+}
+
+impl EmbeddedWebView {
+    /// Read the native guest's accessibility tree. The host chooses the fixed reader.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn snapshot(
+        &self,
+        callback: impl FnOnce(Result<String, WebViewError>) + 'static,
+    ) -> Result<(), WebViewError> {
+        self.inner.snapshot(Box::new(callback))
+    }
+
+    /// Execute one validated closed semantic page operation against the native WebPreview.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn page_op(
+        &self,
+        op: crate::PageOp,
+        expected_document: Option<&str>,
+        callback: impl FnOnce(Result<String, WebViewError>) + 'static,
+    ) -> Result<(), WebViewError> {
+        self.inner
+            .page_op(op, expected_document, Box::new(callback))
+    }
+
+    /// Agent traversal of the neighbour captured by `PageOp::History`.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
+        self.inner.traverse_history(forward)
+    }
+
+    /// Read buffered raw CDP diagnostic events after sequence `after` (Windows WebView2 only).
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn read_diagnostics(&self, after: u64) -> Result<String, WebViewError> {
+        self.inner.read_diagnostics(after)
+    }
+
+    /// Start a fresh diagnostic epoch on explicit tab open so old-page events do not leak.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn restart_diagnostics(&self) {
+        self.inner.restart_diagnostics();
+    }
+
+    /// Read the current document title synchronously when available.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn title(&self) -> Option<String> {
+        self.inner
+            .title()
+            .map(|title| title.chars().take(2_048).collect())
+    }
+
+    pub fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
+        if !is_allowed_navigation_url(&config.initial_url) {
+            return Err(WebViewError::InvalidUrl);
+        }
+        if let Some(prefix) = &config.allowed_path_prefix {
+            let Some(origin) = extract_origin(&config.initial_url) else {
+                return Err(WebViewError::InvalidUrl);
+            };
+            if !sidecar_url_allowed(&config.initial_url, &origin, prefix) {
+                return Err(WebViewError::InvalidUrl);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            match config.parent {
+                ParentWindow::Win32(hwnd) if hwnd != 0 => Ok(Self {
+                    inner: crate::windows_impl::PlatformWebView::create(config, wake)?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            match config.parent {
+                ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
+                    inner: crate::macos_impl::PlatformWebView::create(config, wake)?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            match config.parent {
+                ParentWindow::Wayland => Err(WebViewError::UnsupportedPlatform),
+                ParentWindow::X11(xid) if xid != 0 => Ok(Self {
+                    inner: crate::linux_impl::PlatformWebView::create(config, wake)?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            match config.parent {
+                ParentWindow::Android => Ok(Self {
+                    inner: crate::android_impl::PlatformWebView::create(config, wake)?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        {
+            let _ = wake;
+            Err(WebViewError::UnsupportedPlatform)
+        }
+    }
+
+    /// Move the existing child to another live Rune window on the same UI thread.
+    /// The caller hides the child during the move and supplies fresh bounds before showing it.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn reparent(
+        &mut self,
+        window: raw_window_handle::WindowHandle<'_>,
+    ) -> Result<(), WebViewError> {
+        use raw_window_handle::RawWindowHandle;
+        // Consume the handle during the borrow, in particular the AppKit NSView.
+        let parent = match window.as_raw() {
+            RawWindowHandle::Win32(w) => ParentWindow::Win32(w.hwnd.get()),
+            RawWindowHandle::AppKit(w) => ParentWindow::AppKit(w.ns_view.as_ptr() as usize),
+            RawWindowHandle::Xlib(w) => ParentWindow::X11(w.window as u64),
+            RawWindowHandle::Xcb(w) => ParentWindow::X11(w.window.get().into()),
+            RawWindowHandle::Wayland(_) => ParentWindow::Wayland,
+            _ => return Err(WebViewError::InvalidWindowHandle),
+        };
+        self.inner.reparent(parent)
+    }
+
+    pub fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
+        bounds.validate().map_err(|_| WebViewError::InvalidBounds)?;
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(WebViewError::InvalidBounds);
+        }
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        {
+            self.inner.set_bounds(bounds, scale)
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        {
+            let _ = (bounds, scale);
+            Ok(())
+        }
+    }
+
+    pub fn set_visible(&mut self, visible: bool) {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        self.inner.set_visible(visible);
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        let _ = visible;
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool {
+        zoom.is_finite() && zoom > 0.0 && self.inner.set_preview_profile(mobile, zoom)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn read_preview_comment(&self, done: impl FnOnce(String) + 'static) -> bool {
+        #[cfg(target_os = "windows")]
+        return self
+            .inner
+            .read_preview_comment(include_str!("comment.js"), done);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.inner.preview_script(include_str!("comment.js"), done)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn stop_preview_comment(&self) {
+        #[cfg(target_os = "windows")]
+        self.inner.stop_preview_comment();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.inner
+            .preview_script(crate::STOP_PREVIEW_COMMENT, |_| {});
+    }
+
+    pub fn create_offline_html(
+        parent: ParentWindow,
+        storage_directory: PathBuf,
+        initial_html: String,
+        wake: Wake,
+    ) -> Result<Self, WebViewError> {
+        #[cfg(target_os = "windows")]
+        {
+            match parent {
+                ParentWindow::Win32(hwnd) if hwnd != 0 => Ok(Self {
+                    inner: crate::windows_impl::PlatformWebView::create_offline_html(
+                        hwnd,
+                        storage_directory,
+                        initial_html,
+                        wake,
+                    )?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = storage_directory;
+            match parent {
+                ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
+                    inner: crate::macos_impl::PlatformWebView::create_offline_html(
+                        ns_view,
+                        initial_html,
+                        wake,
+                    )?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = storage_directory;
+            match parent {
+                ParentWindow::Wayland => Err(WebViewError::UnsupportedPlatform),
+                ParentWindow::X11(xid) if xid != 0 => Ok(Self {
+                    inner: crate::linux_impl::PlatformWebView::create_offline_html(
+                        xid,
+                        initial_html,
+                        wake,
+                    )?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (parent, storage_directory, initial_html, wake);
+            Err(WebViewError::UnsupportedPlatform)
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        {
+            let _ = (parent, storage_directory, initial_html, wake);
+            Err(WebViewError::UnsupportedPlatform)
+        }
+    }
+
+    pub fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            self.inner.load_html(html)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            let _ = html;
+            Err(WebViewError::UnsupportedPlatform)
+        }
+    }
+
+    pub fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {
+        if !is_allowed_navigation_url(url) {
+            return Err(WebViewError::InvalidUrl);
+        }
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        {
+            self.inner.navigate(url)
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        {
+            let _ = url;
+            Ok(())
+        }
+    }
+
+    pub fn go_back(&mut self) {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        self.inner.go_back();
+    }
+
+    pub fn go_forward(&mut self) {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        self.inner.go_forward();
+    }
+
+    pub fn reload(&mut self) {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        self.inner.reload();
+    }
+
+    /// Keep polling GLib for related GTK windows and their final replies, even with a hidden opener.
+    #[cfg(target_os = "linux")]
+    pub fn needs_popup_pump(&self) -> bool {
+        self.inner.needs_popup_pump()
+    }
+
+    pub fn poll_events(&mut self) -> Vec<WebViewEvent> {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        {
+            self.inner.poll_events()
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        {
+            Vec::new()
+        }
+    }
+
+    pub fn close(&mut self) {
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        self.inner.close();
+    }
+}

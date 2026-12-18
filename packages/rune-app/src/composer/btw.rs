@@ -241,7 +241,7 @@ pub(crate) fn handle_escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
         || !s.composer_active()
         || crate::shell::shortcuts::modal_open(s)
         || s.shell.has_floating()
-        || s.shell.header_menu_open
+        || s.shell.has_menu_open()
         || crate::settings::transcript_filters::is_open(s)
         || crate::composer::menu::more_open(s)
         || crate::shell::shortcuts::overlay_open(s)
@@ -269,7 +269,7 @@ fn copy_answer(s: &mut State, tx: &mut Tx) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        crate::chat::tools::children::note_clipboard_write();
+        crate::clipboard_epoch::note_clipboard_write();
         tx.copy(answer);
         s.composer.aside.copied = true;
         s.composer.aside.copy_failed = false;
@@ -427,7 +427,7 @@ fn render_answer(s: &State) -> Option<El> {
                 screen::action_tx(&code_scope, {
                     let source = frame.source.to_owned();
                     move |_, tx| {
-                        crate::chat::tools::children::note_clipboard_write();
+                        crate::clipboard_epoch::note_clipboard_write();
                         tx.copy(source.as_str());
                     }
                 }),
@@ -452,7 +452,7 @@ fn render_answer(s: &State) -> Option<El> {
                 screen::action_tx(&diff_scope, {
                     let source = frame.source.to_owned();
                     move |_, tx| {
-                        crate::chat::tools::children::note_clipboard_write();
+                        crate::clipboard_epoch::note_clipboard_write();
                         tx.copy(source.as_str());
                     }
                 }),

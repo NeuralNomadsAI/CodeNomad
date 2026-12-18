@@ -6,6 +6,11 @@
 //! `plugins/` with automatic rollback on failure.
 mod api;
 mod archive;
+mod free;
+#[cfg(test)]
+mod free_atom_tests;
+#[cfg(test)]
+mod free_tests;
 mod minisign;
 #[cfg(test)]
 mod tests;
@@ -216,30 +221,34 @@ struct ReleaseRecord {
 
 impl ReleaseRecord {
     fn version(&self) -> Option<&str> {
-        let stripped = self
-            .tag_name
-            .strip_prefix("rune-v")
-            .or_else(|| self.tag_name.strip_prefix("rune-V"))
-            .or_else(|| self.tag_name.strip_prefix(['v', 'V']))
-            .unwrap_or(&self.tag_name);
-        stripped.starts_with(|c: char| c.is_ascii_digit()).then_some(stripped)
+        tag_version(self.tag_name.as_str())
     }
 
     fn has_asset(&self, name: &str) -> bool {
         self.assets.iter().any(|a| a == name)
     }
 
-    fn published_utc(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+    fn published_utc(&self) -> Option<jiff::Timestamp> {
         let raw = self.published_at.as_deref()?.trim();
         if raw.is_empty() {
             return None;
         }
-        chrono::DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.to_utc())
+        raw.parse().ok()
     }
 
     fn is_listed(&self) -> bool {
         !self.draft && self.version().is_some() && self.published_utc().is_some()
     }
+}
+
+/// Version embedded in a release tag — the `rune-v`/`v` stripping shared by every consumer.
+fn tag_version(tag: &str) -> Option<&str> {
+    let stripped = tag
+        .strip_prefix("rune-v")
+        .or_else(|| tag.strip_prefix("rune-V"))
+        .or_else(|| tag.strip_prefix(['v', 'V']))
+        .unwrap_or(tag);
+    stripped.starts_with(|c: char| c.is_ascii_digit()).then_some(stripped)
 }
 
 fn parse_repository(repo: &str) -> Result<(&str, &str), String> {
@@ -310,6 +319,20 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
     }
 }
 
+/// Shared redirect policy: bounded hops, every target re-validated by `validate_url`
+/// (HTTPS-only, loopback http only for fixtures, no embedded credentials).
+fn redirect_policy(allow_loopback_http: bool) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error("too many HTTP redirects");
+        }
+        match validate_url(attempt.url().as_str(), allow_loopback_http) {
+            Ok(_) => attempt.follow(),
+            Err(err) => attempt.error(err),
+        }
+    })
+}
+
 async fn run(ctx: &Context) -> Result<Outcome, String> {
     let pubkey = PublicKey::parse(&ctx.pubkey_raw)?;
     let (owner, repo_name) = parse_repository(&ctx.repo)?;
@@ -322,45 +345,33 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     }
 
     let allow_http = ctx.allow_loopback_http;
-    let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= MAX_REDIRECTS {
-            return attempt.error("too many HTTP redirects");
-        }
-        match validate_url(attempt.url().as_str(), allow_http) {
-            Ok(_) => attempt.follow(),
-            Err(err) => attempt.error(err),
-        }
-    });
     let mut client_builder = Client::builder()
         .user_agent(format!("codenomad-rs/{}", ctx.current_version))
         .timeout(Duration::from_secs(120))
-        .redirect(redirect_policy);
+        .redirect(redirect_policy(allow_http));
     if allow_http {
         client_builder = client_builder.no_proxy();
     }
     let client = client_builder.build().map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
-    let releases = fetch_releases(&client, &ctx.api_base, owner, repo_name, ctx.feed, ctx.allow_loopback_http).await?;
-    let Some(newest) = newest_eligible_release(&releases, ctx.feed) else {
-        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
-    };
-    if newest.version() == Some(ctx.current_version.as_str()) {
-        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
-    }
-    let installed_record = if matches!(ctx.feed, Feed::Preview | Feed::Alpha)
-        && !releases
-            .iter()
-            .any(|r| r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(ctx.current_version.as_str()))
-    {
-        fetch_installed_release(&client, &ctx.api_base, owner, repo_name, &ctx.current_version, ctx.allow_loopback_http)
-            .await?
-    } else {
-        None
-    };
-    let Some(candidate) =
-        select_candidate_with_installed(&releases, installed_record.as_ref(), &ctx.current_version, ctx.feed)?
-    else {
-        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
+    let free = free::discover(
+        &client,
+        &ctx.api_base,
+        owner,
+        repo_name,
+        &ctx.current_version,
+        ctx.feed,
+        ctx.allow_loopback_http,
+        free::WALK_PROBE_BUDGET,
+    )
+    .await?;
+    let candidate: ReleaseRecord = match free {
+        free::FreeDiscovery::Decided(Some(record)) => record,
+        free::FreeDiscovery::Decided(None) => return Ok(Outcome::UpToDate(ctx.current_version.clone())),
+        free::FreeDiscovery::Miss => match free::api_walk_candidate(&client, ctx, owner, repo_name).await? {
+            Some(candidate) => candidate,
+            None => return Ok(Outcome::UpToDate(ctx.current_version.clone())),
+        },
     };
 
     let manifest_url = release_asset_url(&ctx.download_base, owner, repo_name, &candidate.tag_name, MANIFEST_NAME)?;
@@ -467,68 +478,6 @@ fn parse_manifest_target(
         None => None,
     };
     Ok(TargetEntry { version: version.to_owned(), url, signature, sha256 })
-}
-
-fn newest_eligible_release(releases: &[ReleaseRecord], feed: Feed) -> Option<&ReleaseRecord> {
-    let eligible: Vec<&ReleaseRecord> =
-        releases.iter().filter(|r| r.is_listed() && r.has_asset(MANIFEST_NAME)).collect();
-    match feed {
-        Feed::Stable => eligible
-            .into_iter()
-            .filter(|r| !r.prerelease)
-            .filter_map(|r| {
-                let v = Version::parse(r.version()?).ok()?;
-                v.pre.is_empty().then_some((v, r))
-            })
-            .max_by(|(a, ar), (b, br)| a.cmp_precedence(b).then_with(|| ar.published_utc().cmp(&br.published_utc())))
-            .map(|(_, r)| r),
-        Feed::Preview => {
-            eligible.into_iter().filter(|r| !is_alpha_label(&r.tag_name)).max_by_key(|r| r.published_utc())
-        }
-        Feed::Alpha => eligible.into_iter().max_by_key(|r| r.published_utc()),
-    }
-}
-
-#[cfg(test)]
-fn select_candidate<'a>(
-    releases: &'a [ReleaseRecord],
-    current_version: &str,
-    feed: Feed,
-) -> Result<Option<&'a ReleaseRecord>, String> {
-    select_candidate_with_installed(releases, None, current_version, feed)
-}
-
-fn select_candidate_with_installed<'a>(
-    releases: &'a [ReleaseRecord],
-    installed_fallback: Option<&'a ReleaseRecord>,
-    current_version: &str,
-    feed: Feed,
-) -> Result<Option<&'a ReleaseRecord>, String> {
-    let Some(newest) = newest_eligible_release(releases, feed) else {
-        return Ok(None);
-    };
-    let next_ver_str = newest.version().ok_or("candidate release has no version")?;
-    if next_ver_str == current_version {
-        return Ok(None);
-    }
-    let current =
-        Version::parse(current_version).map_err(|_| format!("invalid installed version '{current_version}'"))?;
-    let next =
-        Version::parse(next_ver_str).map_err(|_| format!("invalid candidate release version '{next_ver_str}'"))?;
-
-    if matches!(feed, Feed::Preview | Feed::Alpha) {
-        let installed = releases
-            .iter()
-            .find(|r| r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(current_version))
-            .or_else(|| installed_fallback.filter(|r| r.is_listed() && r.version() == Some(current_version)));
-        if let Some(installed) = installed
-            && let (Some(inst_at), Some(next_at)) = (installed.published_utc(), newest.published_utc())
-        {
-            return if next_at > inst_at { Ok(Some(newest)) } else { Ok(None) };
-        }
-    }
-
-    if next.cmp_precedence(&current).is_gt() { Ok(Some(newest)) } else { Ok(None) }
 }
 
 fn parse_release_record(item: &Value) -> ReleaseRecord {

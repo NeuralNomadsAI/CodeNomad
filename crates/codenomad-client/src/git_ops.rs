@@ -1,10 +1,11 @@
 //! Bounded HTTP mutations for Git discard and commit amend on CodeNomad's owned worktrees.
+use crate::http::RequestBuilder;
 use crate::{
     backend::{Backend, OversizedResponse, read_json_limited},
     git::{GitError, Refusal, exact_path},
     history::{Result, valid_id},
 };
-use reqwest::{RequestBuilder, Url};
+use reqwest::Url;
 use serde_json::{Value, json};
 
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;

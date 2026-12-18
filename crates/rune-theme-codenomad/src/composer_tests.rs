@@ -1,5 +1,7 @@
 use super::*;
-use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
+use crate::layout;
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
+use std::rc::Rc;
 
 #[derive(Default)]
 struct Demo {
@@ -241,12 +243,15 @@ fn voice_button_renders_spinner_when_transcribing_and_emits_hold_events() {
     assert!(rt.find("composer-voice-spinner").is_some());
 }
 
-fn find_a11y_by_key<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-    if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+fn find_a11y_by_key<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
+    if node.get("key").and_then(rune::rune_json::Value::as_str) == Some(key) {
         return Some(node);
     }
     node.get("children")
-        .and_then(serde_json::Value::as_array)?
+        .and_then(rune::rune_json::Value::as_array)?
         .iter()
         .find_map(|child| find_a11y_by_key(child, key))
 }

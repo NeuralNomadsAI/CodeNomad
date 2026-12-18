@@ -112,7 +112,6 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= blank_cleanup::poll(s, &mut ui, tx);
     changed |= background_restore::poll(s, &mut ui, tx);
     changed |= idle_markers::poll(s, &mut ui, now, tx);
-    changed |= crate::timeline::sync_outline_mutation(s);
     let (missions_changed, mission_auth_expired) = panel_state::poll_missions(&mut ui, s, tx);
     changed |= missions_changed;
     let stashed = s.temporary.stashed_for_snapshot();

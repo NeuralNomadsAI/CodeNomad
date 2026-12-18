@@ -1,0 +1,441 @@
+use super::*;
+use serde_json::json;
+use std::sync::atomic::AtomicUsize;
+
+#[test]
+fn a_cold_window_loses_freshness_only_for_its_watched_session() {
+    let hub = Hub::default();
+    let first = hub.watch_window("project", "ses_cold");
+    let other = hub.watch_window("other-project", "ses_cold");
+    let neighbor = hub.watch_window("project", "ses_neighbor");
+    let frame = |kind| {
+        json!({"type":"instance.event","instanceId":"project","event":{
+            "type":kind,"data":{"sessionID":"ses_cold"}
+        }})
+        .to_string()
+    };
+    hub.note_window_change(&frame("session.renamed"));
+    hub.note_window_change(&frame("session.usage.updated"));
+    hub.note_window_change(&frame("session.permissions"));
+    hub.note_window_change(&frame("session.model.selected"));
+    hub.note_window_change(&frame("session.agent.selected"));
+    assert!(!first.is_closed());
+    hub.note_window_change(&frame("session.text.delta"));
+    assert!(first.is_closed());
+    assert!(!other.is_closed());
+    assert!(!neighbor.is_closed());
+    hub.note_history_change("project", "ses_neighbor");
+    assert!(
+        neighbor.is_closed(),
+        "a pruning or revert revision must abort the held HTTP read"
+    );
+    assert!(!other.is_closed());
+}
+
+#[test]
+fn late_subscriber_receives_256_replays_evicts_workspace_error_and_sees_mid_chunk_disconnect() {
+    block_bounded(
+        "late_subscriber_receives_256_replays_evicts_workspace_error_and_sees_mid_chunk_disconnect",
+        async {
+            let hub = Arc::new(Hub::default());
+            let (stop_tx, _stop_rx) = bounded(1);
+            let (_done_tx, done_rx) = bounded(1);
+            let first = Subscriber::new(1, None, None);
+            let shared = Arc::new(SharedStream {
+                base: "http://127.0.0.1:1/".into(),
+                inner: Mutex::new(StreamInner {
+                    phase: Phase::Connecting,
+                    subscribers: vec![first.clone()],
+                    replays: HashMap::new(),
+                    replays_overflowed: false,
+                    chunk_active: false,
+                    stop: Some(stop_tx),
+                }),
+                done: done_rx,
+            });
+            hub.streams.lock().unwrap().insert(
+                "http://127.0.0.1:1/".into(),
+                StreamEntry {
+                    stream: shared.clone(),
+                    active: true,
+                },
+            );
+            assert!(shared.mark_open());
+            let _ = first.pop();
+            // Fill cache to the full MAX_REPLAY_STATUSES (256) and verify workspace error evicts.
+            shared.broadcast_frame(
+                &hub,
+                "message".into(),
+                json!({
+                    "type": "instance.eventStatus",
+                    "instanceId": "ws-errored",
+                    "status": "connected",
+                    "generation": 1
+                })
+                .to_string(),
+            );
+            let _ = first.pop();
+            shared.broadcast_frame(
+                &hub,
+                "message".into(),
+                json!({
+                    "type": "instance.eventStatus",
+                    "instanceId": "ws-errored",
+                    "status": "disconnected",
+                    "reason": "workspace error",
+                    "generation": 2
+                })
+                .to_string(),
+            );
+            let _ = first.pop();
+            for i in 0..MAX_REPLAY_STATUSES {
+                shared.broadcast_frame(
+                    &hub,
+                    "message".into(),
+                    json!({
+                        "type": "instance.eventStatus",
+                        "instanceId": format!("ws-{i}"),
+                        "status": "connected",
+                        "generation": 1
+                    })
+                    .to_string(),
+                );
+                let _ = first.pop();
+            }
+
+            // Simulate joining mid-chunk: begin_chunk is active, then late subscriber joins,
+            // then a disconnected status arrives in the SAME chunk.
+            let chunk_guard = shared.begin_chunk();
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+            backend.workspace = "ws-0".into();
+            backend.session = "ses-1".into();
+            let watch = crate::provider_usage::Watch::default();
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let wakes_cb = wakes.clone();
+            let ingress = crate::provider_usage::Ingress::new(
+                watch.clone(),
+                Arc::new(move || {
+                    wakes_cb.fetch_add(1, SeqCst);
+                }),
+                backend.workspace.clone(),
+                backend.session.clone(),
+            );
+            let late = tokio::time::timeout(
+                Duration::from_secs(5),
+                hub.subscribe(
+                    &backend,
+                    Some(ingress),
+                    None,
+                    SubscriberSignals::default(),
+                    SubscriberScope::All,
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                let inner = shared.inner.lock().unwrap();
+                panic!(
+                    "late hub.subscribe timed out (subscribers={}, replays={}, first_queue_closed={})",
+                    inner.subscribers.len(),
+                    inner.replays.len(),
+                    first.queue.lock().unwrap().closed,
+                )
+            });
+            assert!(
+                watch.backpressured(),
+                "late subscriber joining mid-chunk must inherit active chunk backpressure atomically"
+            );
+            // All 256 replays + Opened must fit without triggering Skipped, and ws-errored must be absent.
+            assert!(matches!(late.sub.pop(), Some(HubItem::Opened)));
+            let mut replayed_count = 0;
+            while let Some(item) = late.sub.pop() {
+                match item {
+                    HubItem::Frame(frame) => {
+                        assert!(
+                            !frame.1.contains("\"ws-errored\""),
+                            "workspace error disconnect must be evicted from replay cache"
+                        );
+                        replayed_count += 1;
+                    }
+                    other => panic!(
+                        "unexpected item in 256-entry replay: {}",
+                        matches!(other, HubItem::Skipped)
+                    ),
+                }
+            }
+            assert_eq!(replayed_count, MAX_REPLAY_STATUSES);
+
+            // Mid-chunk disconnect must immediately update the late subscriber's Ingress!
+            shared.broadcast_frame(
+                &hub,
+                "message".into(),
+                json!({
+                    "type": "instance.eventStatus",
+                    "instanceId": "ws-0",
+                    "status": "disconnected",
+                    "generation": 2
+                })
+                .to_string(),
+            );
+            chunk_guard.finish();
+            assert!(
+                !watch.current().1,
+                "mid-chunk disconnect must revoke quota authority for subscriber joined during chunk"
+            );
+            assert!(!watch.backpressured());
+            drop(late);
+            shared.finish(&hub, false);
+        },
+    );
+}
+
+#[test]
+fn chunk_guard_defers_inbox_fence_until_chunk_classification_finishes() {
+    use crate::inbox::FenceState;
+
+    let hub = Arc::new(Hub::default());
+    let (stop_tx, _stop_rx) = bounded(1);
+    let (_done_tx, done_rx) = bounded(1);
+    let (ev_tx, _ev_rx) = bounded(4);
+    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wake_count = wakes.clone();
+    let state = State::observing_preferences(
+        ev_tx,
+        Arc::new(move || {
+            wake_count.fetch_add(1, SeqCst);
+        }),
+    );
+    let sub = Subscriber::with_signals(
+        1,
+        None,
+        None,
+        SubscriberSignals {
+            conversation: Some(("ws-1".into(), "ses-1".into())),
+            session_directory: None,
+            closed: Some(state.closed_signal()),
+            auth_expired: state.auth_expired.clone(),
+            placement: state.placement_signal(),
+            inbox: Some(state.inbox.clone()),
+            session_deleted: None,
+            history_revision: Some(state.history_revision.clone()),
+            upstream: Some(state.upstream.clone()),
+            disconnect_mark: Some(state.disconnect_mark.clone()),
+            fence_watch: Some(state.fence_watch.clone()),
+        },
+    );
+    let shared = Arc::new(SharedStream {
+        base: "http://127.0.0.1:3/".into(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Connecting,
+            subscribers: vec![sub.clone()],
+            replays: HashMap::new(),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: Some(stop_tx),
+        }),
+        done: done_rx,
+    });
+    assert!(shared.mark_open());
+
+    // Chunk 1: unrelated text frame followed by inbox cancellation in the same HTTP chunk.
+    let fence1 = state.inbox.fence(state.inbox.capture(), 0);
+    let chunk1 = shared.begin_chunk();
+    shared.broadcast_frame(
+        &hub,
+        "message".into(),
+        r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"session.text.delta","data":{"sessionID":"ses-1","delta":"hi"}}}"#.into(),
+    );
+    assert_eq!(
+        fence1.check(),
+        FenceState::Deferred,
+        "snapshot must be held while the received chunk is still being parsed"
+    );
+    shared.broadcast_frame(
+        &hub,
+        "message".into(),
+        r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"session.inbox.cancelled","data":{"sessionID":"ses-1","inboxID":"q1"}}}"#.into(),
+    );
+    assert_eq!(
+        fence1.check(),
+        FenceState::Invalid,
+        "cancellation in second frame of chunk must invalidate the fence immediately"
+    );
+    chunk1.finish();
+    assert_eq!(
+        wakes.load(SeqCst),
+        1,
+        "finishing a chunk with a waiting inbox publication must wake the UI"
+    );
+
+    // Chunk 2: unrelated frame only -> Deferred during chunk, then Valid after chunk finishes.
+    let mark = state.inbox.ingress();
+    state.inbox.advance_applied(mark);
+    let fence2 = state.inbox.fence(state.inbox.capture(), 0);
+    let chunk2 = shared.begin_chunk();
+    assert_eq!(fence2.check(), FenceState::Deferred);
+    shared.broadcast_frame(
+        &hub,
+        "message".into(),
+        r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"session.text.delta","data":{"sessionID":"ses-1","delta":"ok"}}}"#.into(),
+    );
+    assert_eq!(fence2.check(), FenceState::Deferred);
+    chunk2.finish();
+    assert_eq!(wakes.load(SeqCst), 2);
+    assert_eq!(fence2.check(), FenceState::Valid);
+}
+
+#[test]
+fn seed_opened_numbers_replayed_status_monotonically_before_live_inbox_frames() {
+    let hub = Arc::new(Hub::default());
+    let (stop_tx, _stop_rx) = bounded(1);
+    let (_done_tx, done_rx) = bounded(1);
+    let replay_status = Arc::new((
+        "message".to_owned(),
+        r#"{"type":"instance.eventStatus","instanceId":"ws-1","status":"connected"}"#.to_owned(),
+    ));
+    let state = State::default();
+    let sub = Subscriber::with_signals(
+        1,
+        None,
+        None,
+        SubscriberSignals {
+            conversation: Some(("ws-1".into(), "ses-1".into())),
+            inbox: Some(state.inbox.clone()),
+            ..SubscriberSignals::default()
+        },
+    );
+    let shared = Arc::new(SharedStream {
+        base: "http://127.0.0.1:4/".into(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Open,
+            subscribers: vec![sub.clone()],
+            replays: HashMap::from([("ws-1".to_owned(), replay_status.clone())]),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: Some(stop_tx),
+        }),
+        done: done_rx,
+    });
+    assert!(!sub.seed_opened(&[replay_status], false));
+    shared.broadcast_frame(
+        &hub,
+        "message".into(),
+        r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"session.inbox.enqueued","data":{"sessionID":"ses-1","item":{"id":"q1","delivery":"queue","text":"hi"}}}}"#.into(),
+    );
+    let (first, mark_opened) = sub.pop_marked().unwrap();
+    assert!(matches!(first, HubItem::Opened));
+    assert_eq!(mark_opened, 0);
+    let (_, mark_replay) = sub.pop_marked().unwrap();
+    let (_, mark_live) = sub.pop_marked().unwrap();
+    assert!(
+        mark_replay > 0 && mark_live > mark_replay,
+        "replayed status ({mark_replay}) must be numbered strictly before subsequent live inbox frame ({mark_live})"
+    );
+    state.inbox.advance_applied(mark_replay);
+    assert!(
+        !state.inbox.applied_caught_up(),
+        "applying replayed status must not skip past later buffered live inbox frame"
+    );
+    state.inbox.advance_applied(mark_live);
+    assert!(state.inbox.applied_caught_up());
+}
+
+#[test]
+fn history_fence_observes_revert_and_deletion_without_a_session_subscriber() {
+    let backend = Backend {
+        workspace: "workspace".into(),
+        session: "session".into(),
+        ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
+    };
+    let hub = backend.client.sse_hub();
+    let (_done, done) = bounded(1);
+    let shared = SharedStream {
+        base: backend.base.clone(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Open,
+            subscribers: Vec::new(),
+            replays: HashMap::new(),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: None,
+        }),
+        done,
+    };
+    for kind in [
+        "session.revert.staged",
+        "session.revert.committed",
+        "session.revert.cleared",
+        "rpc.codenomad.session-pruning.pruned",
+        "session.deleted",
+    ] {
+        let before = backend.history_fence();
+        let data = serde_json::json!({
+            "type":"instance.event", "instanceId":"workspace",
+            "event":{"type":kind,"data":{"sessionID":"session"}}
+        })
+        .to_string();
+        shared.broadcast_frame(&hub, String::new(), data);
+        assert!(!before.is_current());
+        assert_eq!(before.placement_current(), kind != "session.deleted");
+        assert!(backend.history_fence().is_current());
+    }
+    let before = backend.history_fence();
+    shared.broadcast_skipped(&hub);
+    assert!(!before.is_current());
+    assert!(!before.placement_current());
+
+    let before = backend.history_fence();
+    let other = Backend {
+        workspace: "other".into(),
+        ..backend.clone()
+    }
+    .history_fence();
+    for status in ["error", "connected"] {
+        shared.broadcast_frame(
+            &hub,
+            String::new(),
+            json!({
+                "type":"instance.eventStatus", "instanceId":"workspace", "status":status
+            })
+            .to_string(),
+        );
+    }
+    assert!(!before.placement_current());
+    assert!(other.placement_current());
+
+    for (workspace, session) in [
+        ("x".repeat(257), "session".into()),
+        ("workspace".into(), "x".repeat(257)),
+    ] {
+        let frame = serde_json::json!({
+            "type":"instance.event", "instanceId":workspace,
+            "event":{"type":"rpc.codenomad.session-pruning.pruned","data":{"sessionID":session}}
+        })
+        .to_string();
+        assert!(matches!(classify_frame("", &frame), FrameClass::None));
+    }
+}
+
+#[test]
+fn hub_location_state_reads_revision_and_health_atomically() {
+    let hub = Hub::default();
+    let (rev0, healthy0) = hub.location_state("ws-a", Some("ses-1"));
+    assert_eq!(rev0, 0);
+    assert!(healthy0);
+
+    hub.note_session_location_change("ws-a", "ses-1");
+    let (rev1, healthy1) = hub.location_state("ws-a", Some("ses-1"));
+    assert_eq!(rev1, 1);
+    assert!(healthy1);
+    assert_eq!(hub.location_revision("ws-a", Some("ses-1")), rev1);
+    assert_eq!(hub.workspace_upstream_healthy("ws-a"), healthy1);
+
+    hub.note_workspace_upstream_status("ws-a", false);
+    let (rev2, healthy2) = hub.location_state("ws-a", Some("ses-1"));
+    assert_eq!(rev2, 2);
+    assert!(!healthy2);
+
+    hub.note_workspace_upstream_status("ws-a", true);
+    let (rev3, healthy3) = hub.location_state("ws-a", Some("ses-1"));
+    assert_eq!(rev3, 3);
+    assert!(healthy3);
+}

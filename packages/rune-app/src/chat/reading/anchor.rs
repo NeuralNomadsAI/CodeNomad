@@ -225,6 +225,7 @@ impl Reading {
         self.min_record_revision = 0;
         self.frame_restore = None;
         self.end_wheel_gesture();
+        self.rows_bounds = rune_theme_codenomad::layout::DrawnRect::new([0.0; 4]);
         self.live_rows.borrow_mut().clear();
     }
 

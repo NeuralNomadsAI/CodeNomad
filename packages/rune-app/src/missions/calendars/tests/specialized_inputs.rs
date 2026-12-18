@@ -1,7 +1,10 @@
 use super::{cron_shortcut::CronShortcut, *};
 use crate::missions::one_time::Mode;
 
-fn find_node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn find_node<'a>(
+    tree: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }
@@ -11,7 +14,7 @@ fn find_node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
         .find_map(|child| find_node(child, key))
 }
 
-fn has_state(node: &Value, state: &str) -> bool {
+fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|s| s == state))

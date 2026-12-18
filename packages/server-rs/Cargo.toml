@@ -14,7 +14,7 @@ base64 = "0.23"
 brotli-decompressor = "6"
 bytes = "1"
 cap-std = "3"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
 codenomad-tls-pin = { path = "../../crates/codenomad-tls-pin" }
 dunce = "1"
 futures-util = "0.3"
@@ -59,7 +59,6 @@ tokio-util = { version = "0.7", features = ["io-util"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "9.7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-chrono-tz = { version = "0.10", features = ["case-insensitive"] }
 # Remote Control blind TLS tunnel (`Tunnel::ready()` in v0.7.0).
 opentunnel = "0.7.0"
 qrcode = { version = "0.14", default-features = false }

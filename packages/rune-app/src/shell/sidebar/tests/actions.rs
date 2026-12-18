@@ -492,7 +492,10 @@ fn streaming_session_keeps_sidebar_switchable_recovers_from_502_and_blocks_activ
     };
     settle(&mut rt);
 
-    fn find_a11y<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find_a11y<'a>(
+        tree: &'a rune::rune_json::Value,
+        key: &str,
+    ) -> Option<&'a rune::rune_json::Value> {
         if tree["key"] == key {
             return Some(tree);
         }

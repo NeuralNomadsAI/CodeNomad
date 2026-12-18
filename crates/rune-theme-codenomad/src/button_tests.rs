@@ -158,7 +158,10 @@ fn click<S: 'static>(rt: &mut Runtime<S>, key: &str, t: f64) {
     rt.frame(t);
 }
 
-fn find_a11y_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn find_a11y_node<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if node["key"] == key {
         return Some(node);
     }
@@ -502,7 +505,6 @@ fn copy_buttons_and_migrated_text_buttons_preserve_role_and_keyboard_activation(
                 )
                 .child(
                     crate::document_reader::copy_button(
-                        true,
                         "Copy file",
                         false,
                         |s: &mut ActionHits, _| {
@@ -512,14 +514,9 @@ fn copy_buttons_and_migrated_text_buttons_preserve_role_and_keyboard_activation(
                     .key("doc-copy-idle"),
                 )
                 .child(
-                    crate::document_reader::copy_button(
-                        true,
-                        "Copied",
-                        true,
-                        |s: &mut ActionHits, _| {
-                            s.doc_copied += 1;
-                        },
-                    )
+                    crate::document_reader::copy_button("Copied", true, |s: &mut ActionHits, _| {
+                        s.doc_copied += 1;
+                    })
                     .key("doc-copy-done"),
                 )
                 .child(

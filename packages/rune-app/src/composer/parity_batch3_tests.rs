@@ -7,7 +7,7 @@ use codenomad_client::{
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }
@@ -17,7 +17,7 @@ fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
         .find_map(|child| node(child, key))
 }
 
-fn has_state(n: &Value, state: &str) -> bool {
+fn has_state(n: &rune::rune_json::Value, state: &str) -> bool {
     n["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|item| item == state))

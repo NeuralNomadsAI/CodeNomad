@@ -13,7 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cap_std::fs::Dir;
-use chrono::Utc;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -118,7 +118,7 @@ pub(super) async fn create(State(app): State<Shared>) -> Result<Response, OpErro
 }
 
 pub(super) fn create_unique_folder(root_dir: &Dir) -> Result<OsString, String> {
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+    let stamp = Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
     for _ in 0..16 {
         let mut bytes = [0u8; 4];
         getrandom::fill(&mut bytes).map_err(|_| "Secure random source unavailable".to_owned())?;
@@ -394,7 +394,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
     let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
     let endpoint =
         app.native.acquire(deadline).await.map_err(|r| error(Status::SERVICE_UNAVAILABLE, &r.to_string()))?;
-    crate::extensions::lifecycle::prepare(&app, &endpoint).await;
+    crate::bundled_plugins::lifecycle::prepare(&app, &endpoint).await;
 
     let inventory = list_sessions(&app, &endpoint, &service_directory).await?;
     if only_if_empty && !inventory.in_folder.is_empty() {
@@ -421,8 +421,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
         let sid = session["id"].as_str().ok_or_else(|| opencode::upstream_error())?;
         let session_dir = session["location"]["directory"].as_str().ok_or_else(|| opencode::upstream_error())?;
         let session_ws_id = session["location"].get("workspaceID").and_then(Value::as_str);
-        crate::opencode::proxy::verify_ordinary_session_at(&app, &endpoint, sid, session_dir, session_ws_id, session)
-            .await?;
+        crate::opencode::verify_ordinary_session_at(&app, &endpoint, sid, session_dir, session_ws_id, session).await?;
     }
 
     if !inventory.external_descendants.is_empty() {

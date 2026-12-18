@@ -56,7 +56,7 @@ impl Palette {
                 "blend": crate::document()["blend"],
                 (mode): derived,
             });
-            Theme::from_value(&document, self.dark).expect("derived palette tokens")
+            Theme::from_json(&document.to_string(), self.dark).expect("derived palette tokens")
         })
     }
 
@@ -116,7 +116,8 @@ impl CustomPalette {
             "blend": crate::document()["blend"],
             (mode): derived,
         });
-        let theme = Theme::from_value(&document, dark).expect("derived custom palette tokens");
+        let theme =
+            Theme::from_json(&document.to_string(), dark).expect("derived custom palette tokens");
         Self {
             id: name,
             dark,

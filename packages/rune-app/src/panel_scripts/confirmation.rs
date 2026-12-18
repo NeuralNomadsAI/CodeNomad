@@ -86,7 +86,7 @@ pub(super) fn offer(s: &mut State, pending: Pending, tx: &mut Tx) {
     if !active(s, &pending) {
         pending.refuse("changed");
     } else if s.panel_scripts.worktree_confirmation.is_some()
-        || crate::shell::worktree_dialogs::is_open(s)
+        || s.shell.worktree_dialogs.is_open(&s.input_scope)
     {
         pending.refuse("busy");
     } else {

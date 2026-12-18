@@ -16,6 +16,8 @@ use rune_theme_codenomad::{
 };
 
 #[cfg(test)]
+mod streaming_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) fn block_key(message: &str, ordinal: usize) -> String {
@@ -732,61 +734,67 @@ fn body(
     totals: (usize, usize),
     query: Option<Query<'_>>,
 ) -> El {
-    crate::chat::reading::inner_scroller(
-        markdown::tool_pane(
-            document::window_with_total_stable(
-                s,
-                format!("{key}-body"),
-                &[body_text],
-                document::search_limit_for(s, key, query),
-                Some(totals),
-                |shown, units| {
-                    let build = || {
-                        #[cfg(test)]
+    // While the fragment streams, the pane follows its bottom; a settled card opens from its top.
+    // Both variants share a key so the reader's position survives the switch.
+    let streaming = !message_completed
+        && s.phase == crate::Phase::Streaming
+        && part.provenance != TextProvenance::Closed;
+    let window = document::window_with_total_stable(
+        s,
+        format!("{key}-body"),
+        &[body_text],
+        document::search_limit_for(s, key, query),
+        Some(totals),
+        |shown, units| {
+            let build = || {
+                #[cfg(test)]
+                s.transcript_display
+                    .reasoning_body_builds
+                    .set(s.transcript_display.reasoning_body_builds.get() + 1);
+                transcript::reasoning_text(
+                    rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
+                        .full_width()
+                        .wrap()
+                        .content_direction()
+                        .selectable(true),
+                )
+            };
+            let truncated = shown.len() < body_text.len();
+            if !message_completed
+                && part.provenance != TextProvenance::Closed
+                && (units > document::TOOL_LIMIT || truncated)
+            {
+                markdown::hold_frame(
+                    format!("{key}-stream"),
+                    (
+                        (!truncated).then_some(s.transcript_display.stream_version()),
+                        truncated,
+                        truncated.then_some((
+                            shown.len(),
+                            document::sample_bytes(shown),
+                            s.transcript_display.session_candidates_revision(),
+                            s.transcript_display.non_append_content_revision(),
+                        )),
+                        s.transcript_display.steps(&format!("{key}-body")),
+                        std::rc::Rc::as_ptr(&s.input_scope) as usize,
+                        query.is_some_and(|q| q.claimed.is_some_and(|c| c.get())),
                         s.transcript_display
-                            .reasoning_body_builds
-                            .set(s.transcript_display.reasoning_body_builds.get() + 1);
-                        transcript::reasoning_text(
-                            rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
-                                .full_width()
-                                .wrap()
-                                .content_direction()
-                                .selectable(true),
-                        )
-                    };
-                    let truncated = shown.len() < body_text.len();
-                    if !message_completed
-                        && part.provenance != TextProvenance::Closed
-                        && (units > document::TOOL_LIMIT || truncated)
-                    {
-                        markdown::hold_frame(
-                            format!("{key}-stream"),
-                            (
-                                (!truncated).then_some(s.transcript_display.stream_version()),
-                                truncated,
-                                truncated.then_some((
-                                    shown.len(),
-                                    document::sample_bytes(shown),
-                                    s.transcript_display.session_candidates_revision(),
-                                    s.transcript_display.non_append_content_revision(),
-                                )),
-                                s.transcript_display.steps(&format!("{key}-body")),
-                                std::rc::Rc::as_ptr(&s.input_scope) as usize,
-                                query.is_some_and(|q| q.claimed.is_some_and(|c| c.get())),
-                                s.transcript_display
-                                    .search_highlight
-                                    .as_ref()
-                                    .filter(|hit| hit.message == message),
-                            ),
-                            build,
-                        )
-                    } else {
-                        build()
-                    }
-                },
-            ),
-            false,
-        ),
-        false,
-    )
+                            .search_highlight
+                            .as_ref()
+                            .filter(|hit| hit.message == message),
+                    ),
+                    build,
+                )
+            } else {
+                build()
+            }
+        },
+    );
+    let pane = if streaming {
+        markdown::following_tool_pane(window, false)
+    } else {
+        markdown::tool_pane(window, false)
+    }
+    .key(format!("{key}-body-scroll"));
+    crate::chat::reading::inner_scroller(pane, false)
 }

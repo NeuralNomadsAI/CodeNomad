@@ -1,0 +1,516 @@
+use super::*;
+use crate::files::test_http::Http;
+use codenomad_client::plugins::{Scope, ScopeRuleState};
+
+#[test]
+fn plugins_consent_guard_install_cycle_uncertain_add_and_patch_revision_refresh() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo/a".into());
+
+        let mut s = init_folded();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        s.status_services.plugins.expanded = true;
+        s.status_services.plugins.invalidate(None);
+        assert!(poll_at(&mut s, 10.0));
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", false, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| {
+            s.status_services.plugins.snapshot.is_some()
+        });
+
+        // PATCH returns snapshot without expectedRevision on existing target -> schedules passive GET.
+        s.status_services.plugins.toggle_activation(
+            "acme-plugin".into(),
+            Scope::Project,
+            true,
+            false,
+            &s.wake,
+        );
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .starts_with("PATCH /api/workspaces/owned/plugin-controls")
+        );
+        assert!(req.body.get("expectedRevision").is_none());
+        req.reply(
+            200,
+            json!({
+                "snapshot": sample_controls_snapshot("/repo/a", true, false, None),
+                "changed": true,
+                "reloadPending": true
+            }),
+        )
+        .await;
+        poll_until(&mut s, 10.0, |s| {
+            !s.status_services.plugins.write_active
+                && s.status_services.plugins.reading()
+                && s.status_services
+                    .plugins
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snap| snap.controls[0].project == ScopeRuleState::Enabled)
+        });
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", true, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| !s.status_services.plugins.reading());
+
+        // Uncertain add failure (503) locks writes until reconciliation GET completes.
+        s.status_services.plugins.open_add();
+        s.status_services.plugins.add_spec = rune::TextEdit::new("@acme/new@1.0.0");
+        s.status_services.plugins.submit_add(&s.wake);
+        http.accept()
+            .await
+            .reply(503, json!({ "error": "upstream timeout" }))
+            .await;
+        poll_until(&mut s, 10.0, |s| {
+            !s.status_services.plugins.write_active
+                && s.status_services.plugins.write_unconfirmed
+                && s.status_services.plugins.reading()
+        });
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", true, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| {
+            !s.status_services.plugins.write_unconfirmed && !s.status_services.plugins.reading()
+        });
+
+        // Add succeeds -> enters 120s Installing pending cycle, then Not confirmed after 120s.
+        s.status_services.plugins.submit_add(&s.wake);
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({ "scope": "global", "spec": "@acme/new@1.0.0", "reloadPending": true }),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| {
+            !s.status_services.plugins.add_open && s.status_services.plugins.reading()
+        });
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", true, false, Some(REV_B)),
+            )
+            .await;
+        poll_until(&mut s, 10.0, |s| {
+            !s.status_services.plugins.reading() && !s.status_services.plugins.write_unconfirmed
+        });
+        assert!(
+            s.status_services
+                .plugins
+                .is_install_pending("/repo/a", "@acme/new@1.0.0")
+        );
+        // Timer crossing 120s MUST signal changed=true at rest and update the rendered a11y label.
+        assert!(poll_at(&mut s, 131.0));
+        assert!(
+            !s.status_services
+                .plugins
+                .is_install_pending("/repo/a", "@acme/new@1.0.0")
+        );
+
+        // Remove consent guard: blocked before 0.6s, signals changed=true at +0.6s, revoked by show(false).
+        let removal = s
+            .status_services
+            .plugins
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .removable_for_target("@acme/plugin")[0]
+            .clone();
+        let mut tx = Tx::default();
+        s.status_services.plugins.request_remove_confirm(
+            removal.clone(),
+            "plugin-remove-global-@acme/plugin".into(),
+            &mut tx,
+        );
+        assert!(s.status_services.plugins.confirm_remove.is_some());
+        assert!(!s.status_services.plugins.remove_ready());
+        s.status_services.plugins.confirm_and_remove(&s.wake);
+        http.quiet().await;
+
+        // Revoked on tab hide / show(false).
+        s.status_services.show(false);
+        assert!(s.status_services.plugins.confirm_remove.is_none());
+        s.status_services.show(true);
+        let _ = poll_at(&mut s, 132.0);
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", true, false, Some(REV_B)),
+            )
+            .await;
+        poll_until(&mut s, 132.0, |s| !s.status_services.plugins.reading());
+
+        // Re-open, wait 0.7s -> poll returns changed=true and DELETE proceeds with expectedRevision.
+        s.status_services.plugins.request_remove_confirm(
+            removal,
+            "plugin-remove-global-@acme/plugin".into(),
+            &mut tx,
+        );
+        assert!(poll_at(&mut s, 132.7));
+        assert!(s.status_services.plugins.remove_ready());
+        s.status_services.plugins.confirm_and_remove(&s.wake);
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .starts_with("DELETE /api/workspaces/owned/plugin-sources")
+        );
+        assert_eq!(req.body["expectedRevision"], REV_B);
+        assert_eq!(req.body["target"], "@acme/plugin");
+        assert_eq!(req.body["entryIndex"], 0);
+        req.reply(409, json!({ "code": "stale", "error": "changed" }))
+            .await;
+        poll_until(&mut s, 132.7, |s| {
+            !s.status_services.plugins.write_active
+                && s.status_services.plugins.feedback_error.is_some()
+                && s.status_services.plugins.reading()
+        });
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/a", true, false, Some(REV_B)),
+            )
+            .await;
+        poll_until(&mut s, 132.7, |s| !s.status_services.plugins.reading());
+
+        // SessionMoved revokes write authority and clears add draft + confirm_remove.
+        s.status_services.plugins.open_add();
+        s.status_services.plugins.add_spec = rune::TextEdit::new("@acme/draft");
+        s.status_services.location_moved();
+        assert!(s.status_services.plugins.write_unconfirmed);
+        assert!(!s.status_services.plugins.add_open);
+        assert!(s.status_services.plugins.add_spec.text.is_empty());
+        let _ = poll_at(&mut s, 133.0);
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn plugins_package_actions_and_fallback_vs_domain_404() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo".into());
+
+        let mut s = init_folded();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        s.status_services.plugins.expanded = true;
+        s.status_services.plugins.invalidate(None);
+        assert!(poll_at(&mut s, 1.0));
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo", false, true, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 1.0, |s| {
+            s.status_services.plugins.snapshot.is_some()
+        });
+
+        s.status_services
+            .plugins
+            .run_package("@acme/plugin".into(), false, &s.wake);
+        let req = http.accept().await;
+        assert!(
+            req.header.starts_with(
+                "POST /workspaces/owned/instance/api/plugin/check?location%5Bdirectory%5D=%2Frepo"
+            ),
+            "{}",
+            req.header
+        );
+        assert_eq!(req.body["target"], "@acme/plugin");
+        req.reply(200, json!({ "outdated": true })).await;
+        poll_until(&mut s, 1.0, |s| {
+            !s.status_services.plugins.package_busy("@acme/plugin")
+                && s.status_services.plugins.reading()
+        });
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo", false, true, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 1.0, |s| !s.status_services.plugins.reading());
+
+        s.status_services
+            .plugins
+            .run_package("@acme/plugin".into(), true, &s.wake);
+        let req = http.accept().await;
+        assert!(
+            req.header.starts_with(
+                "POST /workspaces/owned/instance/api/plugin/update?location%5Bdirectory%5D=%2Frepo"
+            ),
+            "{}",
+            req.header
+        );
+        assert_eq!(req.body["targets"], json!(["@acme/plugin"]));
+        req.reply(204, json!(null)).await;
+        poll_until(&mut s, 1.0, |s| {
+            !s.status_services.plugins.package_busy("@acme/plugin")
+                && s.status_services.plugins.reading()
+        });
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo", false, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 1.0, |s| !s.status_services.plugins.reading());
+
+        // Remote policy 404 {"error":"Not found"} falls back to read-only inventory.
+        s.status_services.plugins.invalidate(None);
+        assert!(poll_at(&mut s, 1.0));
+        http.accept()
+            .await
+            .reply(404, json!({ "error": "Not found" }))
+            .await;
+        let fallback = http.accept().await;
+        assert!(
+            fallback.header.starts_with(
+                "GET /workspaces/owned/instance/api/plugin?location%5Bdirectory%5D=%2Frepo"
+            ),
+            "{}",
+            fallback.header
+        );
+        fallback
+            .reply(
+                200,
+                json!({
+                    "location": { "directory": "/repo" },
+                    "data": [{
+                        "key": "ro-plug",
+                        "id": "ro-plug",
+                        "source": { "type": "builtin", "target": "ro-plug" },
+                        "features": { "server": true },
+                        "state": { "status": "active" }
+                    }]
+                }),
+            )
+            .await;
+        poll_until(&mut s, 1.0, |s| {
+            s.status_services
+                .plugins
+                .snapshot
+                .as_ref()
+                .is_some_and(|snap| {
+                    !snap.controls_available && snap.runtime[0].id.as_deref() == Some("ro-plug")
+                })
+        });
+
+        // Domain 404 fails instead of falling back.
+        s.status_services.plugins.invalidate(None);
+        assert!(poll_at(&mut s, 1.0));
+        http.accept()
+            .await
+            .reply(404, json!({ "error": "Workspace not found" }))
+            .await;
+        poll_until(&mut s, 1.0, |s| s.status_services.plugins.failed);
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn managed_reload_pending_detached_native_status_and_multitab_package_fence() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo/m".into());
+
+        let managed_snap = |disabled: bool, active: bool| {
+            json!({
+                "location": { "directory": "/repo/m" },
+                "runtime": [{
+                    "key": "acme-plugin",
+                    "id": "acme-plugin",
+                    "source": { "type": "package", "target": "@acme/plugin", "version": "1.0.0", "outdated": true },
+                    "features": { "server": true },
+                    "state": { "status": "active" }
+                }],
+                "configured": { "rules": [], "sources": [] },
+                "controls": [
+                    {
+                        "id": "codenomad.memory",
+                        "managedBy": "codenomad",
+                        "builtin": false,
+                        "effective": if disabled { "disabled" } else { "enabled" },
+                        "global": "default",
+                        "project": if disabled { "disabled" } else { "enabled" },
+                        "controllingRule": { "selector": "codenomad.memory", "enabled": !disabled, "scope": "project", "path": "/repo/m/opencode.jsonc" },
+                        "runtime": if active {
+                            json!({
+                                "key": "mem",
+                                "id": "codenomad.memory",
+                                "managedBy": "codenomad",
+                                "source": { "type": "local", "path": "/opt/mem.js" },
+                                "features": { "server": true },
+                                "state": { "status": "active" }
+                            })
+                        } else {
+                            json!(null)
+                        }
+                    },
+                    {
+                        "id": "acme-plugin",
+                        "builtin": false,
+                        "effective": "enabled",
+                        "global": "default",
+                        "project": "default",
+                        "runtime": {
+                            "key": "acme-plugin",
+                            "id": "acme-plugin",
+                            "source": { "type": "package", "target": "@acme/plugin", "version": "1.0.0", "outdated": true },
+                            "features": { "server": true },
+                            "state": { "status": "active" }
+                        }
+                    }
+                ],
+                "targets": [
+                    { "scope": "global", "path": "/home/opencode.jsonc", "exists": true, "expectedRevision": REV_A },
+                    { "scope": "project", "path": "/repo/m/opencode.jsonc", "exists": true, "expectedRevision": REV_A }
+                ]
+            })
+        };
+
+        let mut tab_a = init_folded();
+        let mut tab_b = init_folded();
+        for tab in [&mut tab_a, &mut tab_b] {
+            tab.status_services.bind(&backend);
+            tab.status_services.online(true);
+            tab.status_services.show(true);
+            tab.status_services.plugins.expanded = true;
+            assert!(poll_at(tab, 1.0));
+            http.accept()
+                .await
+                .reply(200, managed_snap(true, true))
+                .await;
+            poll_until(tab, 1.0, |s| s.status_services.plugins.snapshot.is_some());
+        }
+
+        // Re-enable managed plugin: PATCH returns reloadPending=true with stale active runtime -> stays in attention!
+        tab_a.status_services.plugins.toggle_activation(
+            "codenomad.memory".into(),
+            Scope::Project,
+            true,
+            true,
+            &tab_a.wake,
+        );
+        let req = http.accept().await;
+        assert_eq!(req.body["managedBy"], "codenomad");
+        req.reply(
+            200,
+            json!({
+                "snapshot": managed_snap(false, true),
+                "changed": true,
+                "reloadPending": true
+            }),
+        )
+        .await;
+        poll_until(&mut tab_a, 1.0, |s| !s.status_services.plugins.write_active);
+        assert!(
+            tab_a
+                .status_services
+                .plugins
+                .runtime_unconfirmed
+                .contains("codenomad.memory")
+        );
+        assert_eq!(
+            tab_a
+                .status_services
+                .plugins
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .system_attention_entries(&tab_a.status_services.plugins.runtime_unconfirmed)
+                .len(),
+            1
+        );
+
+        // Subsequent fresh GET confirms runtime -> clears runtime_unconfirmed.
+        tab_a.status_services.plugins.invalidate(None);
+        assert!(poll_at(&mut tab_a, 2.0));
+        http.accept()
+            .await
+            .reply(200, managed_snap(false, true))
+            .await;
+        poll_until(&mut tab_a, 2.0, |s| !s.status_services.plugins.reading());
+        assert!(tab_a.status_services.plugins.runtime_unconfirmed.is_empty());
+
+        // Tab A updates @acme/plugin -> Tab B's stale snapshot CANNOT fire Update before reconciling!
+        tab_a
+            .status_services
+            .plugins
+            .run_package("@acme/plugin".into(), true, &tab_a.wake);
+        http.accept().await.reply(204, json!(null)).await;
+        poll_until(&mut tab_a, 2.0, |s| {
+            !s.status_services.plugins.package_busy("@acme/plugin")
+                && s.status_services.plugins.reading()
+        });
+        http.accept()
+            .await
+            .reply(200, managed_snap(false, true))
+            .await;
+        poll_until(&mut tab_a, 2.0, |s| !s.status_services.plugins.reading());
+
+        tab_b
+            .status_services
+            .plugins
+            .run_package("@acme/plugin".into(), true, &tab_b.wake);
+        http.quiet().await;
+
+        // Detached NativeStreamStatus disconnect revokes consent and locks writes; reconnect requires GET.
+        let mut tx = Tx::default();
+        tab_a.status_services.plugins.request_remove_confirm(
+            codenomad_client::plugins::RemovalTarget {
+                scope: Scope::Global,
+                target: "@acme/plugin".into(),
+                path: None,
+                entry_index: Some(0),
+                expected_revision: REV_A.into(),
+            },
+            "plugin-remove-global-@acme/plugin".into(),
+            &mut tx,
+        );
+        assert!(tab_a.status_services.plugins.confirm_remove.is_some());
+        tab_a
+            .status_services
+            .event(&WorkspaceEvent::NativeStreamStatus {
+                workspace_id: "owned".into(),
+                connected: false,
+            });
+        assert!(tab_a.status_services.plugins.confirm_remove.is_none());
+        assert!(tab_a.status_services.plugins.write_unconfirmed);
+        tab_a
+            .status_services
+            .event(&WorkspaceEvent::NativeStreamStatus {
+                workspace_id: "owned".into(),
+                connected: true,
+            });
+        assert!(tab_a.status_services.plugins.write_unconfirmed);
+    });
+}

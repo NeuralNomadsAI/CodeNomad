@@ -11,12 +11,11 @@ use std::{
     time::Duration,
 };
 
-use super::{Bind, Launch, log_file, ui};
+use super::{Bind, Launch, TlsSettings, listen_config::yield_http_port, log_file, ui};
 use crate::{
-    auth,
-    auth::devices::invitations,
+    auth_types,
     remote_control::cli_pair::Operation,
-    settings::document::{self, Location, destination},
+    settings::document::{Location, destination},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -234,7 +233,7 @@ fn parse_with_env(
     if tls[0].is_some() != tls[1].is_some() {
         return Err("--tls-key and --tls-cert must be provided together".into());
     }
-    let https = https.then(|| auth::tls::Settings {
+    let https = https.then(|| TlsSettings {
         bind: Bind { ip, port: https_port, fallback: !explicit("https-port") },
         name: if ip == loopback || ip.is_unspecified() {
             "localhost".into()
@@ -248,11 +247,11 @@ fn parse_with_env(
         sans: value("tlsSANs").unwrap_or_default(),
     });
     let skip = flag("dangerously-skip-auth")?;
-    let auth = auth::Settings {
-        username: value("username").unwrap_or(auth::DEFAULT_USERNAME.into()),
+    let auth = auth_types::Settings {
+        username: value("username").unwrap_or(auth_types::DEFAULT_USERNAME.into()),
         password: value("password"),
         file: Some(yaml.parent().unwrap_or(&base).join("auth.json")),
-        cookie: auth::cookie_name(value("auth-cookie-name").as_deref()),
+        cookie: auth_types::cookie_name(value("auth-cookie-name").as_deref()),
         token: flag("generate-token")?,
         managed_local: native_parent,
         skip,
@@ -266,13 +265,7 @@ fn parse_with_env(
     };
     let mut http =
         Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) };
-    if http.fallback
-        && https.as_ref().is_some_and(|tls| {
-            !tls.bind.fallback && tls.bind.port == http.port && (ip == http.ip || ip.is_unspecified())
-        })
-    {
-        http.port = 0;
-    }
+    yield_http_port(&mut http, https.as_ref());
     let launch = Box::new(Launch {
         root,
         identity: destination(&yaml).ok().map(|path| PathBuf::from(format!("{}.server-id", path.display()))),
@@ -318,7 +311,7 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
     let https = match env::var("CNRS_HTTPS_BIND").ok() {
         Some(bind) => {
             let bind: std::net::SocketAddr = bind.parse()?;
-            Some(auth::tls::Settings {
+            Some(TlsSettings {
                 bind: Bind { ip: bind.ip(), port: bind.port(), fallback: false },
                 name: env::var("CNRS_HTTPS_NAME")?,
                 dir: data.join("tls"),
@@ -328,11 +321,11 @@ pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>>
         }
         None => None,
     };
-    let auth = auth::Settings {
-        username: auth::DEFAULT_USERNAME.into(),
+    let auth = auth_types::Settings {
+        username: auth_types::DEFAULT_USERNAME.into(),
         password: Some(env::var("CNRS_SERVER_PASSWORD")?),
         file: None,
-        cookie: auth::DEFAULT_COOKIE.into(),
+        cookie: auth_types::DEFAULT_COOKIE.into(),
         token: false,
         managed_local: false,
         skip: false,
@@ -370,17 +363,17 @@ fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, St
     let value = |name| given.get(name).and_then(Option::as_deref);
     let label = |raw: &str| {
         let name = raw.trim();
-        invitations::valid_name(name)
+        auth_types::valid_invitation_name(name)
             .then(|| name.to_owned())
             .ok_or("Use an invitation name of 1–80 characters without control characters")
     };
     match (has("invite"), has("invites"), value("revoke-invite")) {
         (true, false, None) if !has("with-devices") => {
             let name = label(value("name").ok_or("--invite requires --name <label>")?)?;
-            let days = value("days").map_or(Ok(invitations::DEFAULT_DAYS), |raw| {
+            let days = value("days").map_or(Ok(auth_types::INVITATION_DEFAULT_DAYS), |raw| {
                 raw.parse::<u8>()
                     .ok()
-                    .filter(|&days| invitations::valid_days(days))
+                    .filter(|&days| auth_types::valid_invitation_days(days))
                     .ok_or("--days must be an integer between 1 and 30")
             })?;
             Ok(Operation::Invite { name, days })
@@ -394,26 +387,6 @@ fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, St
             Err("Use --invite --name <label> [--days N], --invites, or --revoke-invite <name> [--with-devices]".into())
         }
     }
-}
-
-/// Resolve the native listener only after the selected profile has been migrated.
-pub fn open_settings(
-    location: Location,
-    https: &mut Option<auth::tls::Settings>,
-    from_config: bool,
-) -> std::io::Result<crate::settings::Settings> {
-    let settings = crate::settings::Settings::open(location)?;
-    let config = &settings.location.config;
-    if from_config
-        && let Some(tls) = https
-        && config.is_file()
-        && document::read(config).is_ok_and(|doc| {
-            doc.get("server").and_then(|s| s.get("listeningMode")).and_then(serde_json::Value::as_str) == Some("all")
-        })
-    {
-        tls.bind.ip = [0, 0, 0, 0].into();
-    }
-    Ok(settings)
 }
 
 /// `network-policy.ts`: empty disables the policy, blank fails, otherwise resolves the locked host.
@@ -491,6 +464,7 @@ fn help() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::listen_config::open_settings;
     use std::path::Path;
 
     fn prepared(command: Command) -> Launch {
@@ -499,7 +473,7 @@ mod tests {
             Command::ServeFromConfig(launch) => *launch,
             _ => panic!("expected serve"),
         };
-        launch.settings = open_settings(launch.settings, &mut launch.https, true).unwrap().location;
+        launch.settings = open_settings(launch.settings, &mut launch.https, &mut launch.http, true).unwrap().location;
         launch
     }
 
@@ -707,6 +681,34 @@ mod tests {
         assert_eq!(https_host(launch(true, None, &["--host", "127.0.0.1"])), "127.0.0.1");
         assert_eq!(https_host(launch(false, None, &[])), "127.0.0.1");
         assert!(launch(true, None, &["--https", "false"]).https.is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn desktop_launch_prefers_the_saved_https_port_without_losing_fallback() {
+        let root = crate::shared::test_dir("https-port-config");
+        let config = root.join("config.yaml");
+        let ports = |contents: &str, native, extra: &[&str]| {
+            std::fs::write(&config, contents).unwrap();
+            let args = ["serve", "--host-from-config", "--http", "true", "--config", config.to_str().unwrap()]
+                .into_iter()
+                .chain(extra.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let launch = prepared(parse_with_policy(&args, native, None).unwrap());
+            let https = launch.https.unwrap().bind;
+            (https.port, https.fallback, launch.http.port)
+        };
+        assert_eq!(ports("server:\n  httpsPort: 10443\n", true, &[]), (10443, true, 9899));
+        // Both interfaces: HTTPS on 0.0.0.0 would share the loopback HTTP port without an error.
+        let all = "server:\n  listeningMode: all\n  httpsPort: 9899\n";
+        assert_eq!(ports(all, true, &[]), (9899, true, 0));
+        assert_eq!(ports("server:\n  httpsPort: 9899\n", true, &[]), (9899, true, 0));
+        for invalid in ["80", "70000", "\"10443\"", "null"] {
+            assert_eq!(ports(&format!("server:\n  httpsPort: {invalid}\n"), true, &[]), (9898, true, 9899));
+        }
+        assert_eq!(ports("server:\n  httpsPort: 10443\n", true, &["--https-port", "0"]), (0, false, 9899));
+        assert_eq!(ports("server:\n  httpsPort: 10443\n", false, &[]), (9898, true, 9899));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

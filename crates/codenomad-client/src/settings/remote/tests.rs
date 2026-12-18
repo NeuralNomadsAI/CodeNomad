@@ -96,6 +96,22 @@ fn listening_mode_and_error_body_parsing_reject_malformed_payloads() {
         "local"
     ));
 
+    assert_eq!(parse_https_port(" "), Some(None));
+    assert_eq!(parse_https_port("10443"), Some(Some(10443)));
+    for invalid in ["80", "70000", "-1", "port"] {
+        assert_eq!(parse_https_port(invalid), None, "{invalid}");
+    }
+    let port = DirectSetting::HttpsPort(Some(10443));
+    assert_eq!(port.patch(), json!({"httpsPort": 10443}));
+    assert!(port.saved_in(&json!({"httpsPort": 10443})));
+    assert!(!port.saved_in(&json!({})));
+    assert_eq!(
+        DirectSetting::HttpsPort(None).patch(),
+        json!({"httpsPort": null})
+    );
+    assert!(DirectSetting::HttpsPort(None).saved_in(&json!({"httpsPort": null})));
+    assert!(!DirectSetting::HttpsPort(None).saved_in(&json!({"httpsPort": "10443"})));
+
     assert_eq!(
         parse_error_message(Some("application/json"), r#"{"error":"Locked by CLI"}"#),
         Some("Locked by CLI".into())

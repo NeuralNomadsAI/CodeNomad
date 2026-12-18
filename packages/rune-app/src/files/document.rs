@@ -57,6 +57,17 @@ pub fn text_format(path: &str) -> Format {
 pub(crate) mod folding;
 mod source_text;
 #[cfg(test)]
+pub(crate) fn is_unavailable_avif_codec(path: &str, err: Option<&impl std::fmt::Display>) -> bool {
+    if !path.ends_with(".avif") {
+        return false;
+    }
+    let Some(err) = err else {
+        return false;
+    };
+    err.to_string().starts_with("AVIF codec unavailable:")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

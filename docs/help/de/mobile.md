@@ -14,16 +14,16 @@ Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichte
 
 1. Laden Sie aus einer CodeNomad-Version die unsignierte `CodeNomad-ios-<version>-unsigned.ipa` herunter.
 2. Installieren Sie sie mit einem Sideloading-Werkzeug wie Sideloadly, das sie mit Ihrem Apple-Konto signiert. Mit einem kostenlosen Konto signieren und installieren Sie sie alle 7 Tage erneut; neuere Versionen installieren Sie auf dieselbe Weise. Aktivieren Sie unter iOS 16 und neuer vor dem ersten Öffnen den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
-3. Fügen Sie beim ersten Start den Kopplungslink des Hosts in **Serveradresse oder -link** ein und tippen Sie auf **Verbinden**.
+3. Fügen Sie zur Kopplung den Kopplungslink des Hosts in **Serveradresse oder -link** ein und tippen Sie auf **Verbinden**, oder scannen Sie seinen QR-Code mit der Schaltfläche daneben. Die QR-Schaltfläche funktioniert auch beim erneuten Koppeln.
 
-Beim Anhängen einer Datei oder Speichern eines Downloads oder Berichts öffnet sich die Systemdateiauswahl. Fügen Sie Kopplungslinks in **Serveradresse oder -link** ein, installieren Sie zur Aktualisierung eine neuere IPA und lesen Sie Benachrichtigungen in der App. Nutzen Sie einen unterstützten Browser für Webvorschauen und Sprachfunktionen.
+Beim Anhängen einer Datei oder Speichern eines Downloads oder Berichts öffnet sich die Systemdateiauswahl. Installieren Sie zur Aktualisierung eine neuere IPA und lesen Sie Benachrichtigungen in der App. Nutzen Sie einen unterstützten Browser für Webvorschauen und Sprachfunktionen.
 
 ## Mit Telefon oder Tablet verbinden {#connect}
 
 Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen → Server** verfügbar. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
 1. Öffnen Sie auf dem Host **Einstellungen** → **Remote-Zugriff** → **Fernsteuerung**. Wählen Sie **Fernsteuerung starten** oder [aktivieren Sie den Direktzugriff](remote-access.md#enable-direct-access), wählen Sie unter **Direkte HTTPS-Kopplung** eine erreichbare **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
-2. Verwenden Sie in der Android-App den Scanner neben **Serveradresse oder -link**. Auf Android und iOS können Sie dort auch den Link einfügen. Für den Browser scannen Sie den QR-Code mit der Kamera oder öffnen den Link im Browser, den Sie weiter nutzen möchten.
+2. Verwenden Sie in der Android- oder iOS-App den Scanner neben **Serveradresse oder -link**, oder fügen Sie dort den Link ein. Für den Browser scannen Sie den QR-Code mit der Kamera oder öffnen den Link im Browser, den Sie weiter nutzen möchten.
 
 Direkter Zugriff erfordert Routing und HTTPS für die gewählte Adresse. Bei einem generierten Zertifikat für eine LAN- oder Tailscale-Adresse prüft CodeNomad es anhand des Kopplungslinks oder QR-Codes. Richten Sie im Browser zuerst das Zertifikatsvertrauen ein. Wenn Sie Websitedaten löschen oder das Browserprofil wechseln, [koppeln Sie erneut](remote-control.md#re-pair).
 
@@ -45,7 +45,7 @@ Lassen Sie Authentifizierung und TLS-Prüfung aktiviert.
 
 ## Touch-Layouts nutzen {#touch-layout}
 
-Öffnen Sie Navigation und Werkzeuge über **Linke Seitenleiste** und **Rechte Seitenleiste**. In schmalen Layouts überlagern Panels die Unterhaltung, statt eine Desktop-breite Fläche zu erzwingen; ein schwebendes Panel zu öffnen schließt das andere. Die Auswahl einer Sitzung im schwebenden Sitzungspanel schließt es, um Ihre Auswahl zu zeigen, auch bei der bereits angezeigten Sitzung; **Zurück** und **Vorwärts** lassen es geöffnet. Aktionen im Unterhaltungskopf wandern bei Platzmangel ins Überlaufmenü.
+Öffnen Sie Navigation und Werkzeuge über **Linke Seitenleiste** und **Rechte Seitenleiste**. In schmalen Layouts überlagern Panels die Unterhaltung, statt eine Desktop-breite Fläche zu erzwingen; ein schwebendes Panel zu öffnen schließt das andere. Die Auswahl einer Sitzung im schwebenden Sitzungspanel schließt es, um Ihre Auswahl zu zeigen, auch bei der bereits angezeigten Sitzung; **Zurück** und **Vorwärts** lassen es geöffnet. Aktionen in der Projekttab-Leiste und im Unterhaltungskopf wandern bei Platzmangel in ihre Überlaufmenüs.
 
 Das Eingabefeld behält Agent, Modell und Denken in der Fußzeile. Seine Größe richtet sich nach der Höhe der Unterhaltung ohne Bildschirmtastatur. Bei geöffneter Tastatur kann das Feld vorübergehend kleiner werden, damit Bedienelemente und Nachrichten erreichbar bleiben. Das gespeicherte Höhenverhältnis bleibt dabei unverändert. Lange Entwürfe bleiben scrollbar. Auf reinen Touch-Geräten öffnet Senden die Bildschirmtastatur nicht erneut, damit Sie die Antwort lesen können; tippen Sie zum Fortfahren auf das Eingabefeld. Während eine Sitzung läuft, bietet das Menü **Weitere Aktionen** des Eingabefelds **Nachricht einreihen** oder **Jetzt einschieben** an, je nachdem, was Ihr normales Senden nicht tut, ohne ein Tastenkürzel einer Hardwaretastatur zu benötigen. Eine Unterbrechung verkleinert das Eingabefeld vorübergehend, ohne gespeicherte Höhe oder Entwurf zu ändern. Beantworten Sie Berechtigungen/Fragen im Dock darüber und halten Sie dessen Aktionsfußzeile erreichbar. Siehe [Unterhaltungen](conversations.md) und [Berechtigungen](permissions.md).
 

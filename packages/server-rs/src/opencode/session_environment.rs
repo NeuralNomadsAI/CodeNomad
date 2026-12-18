@@ -78,22 +78,22 @@ pub(crate) fn test_parse_count_for(bytes: &[u8]) -> u64 {
 }
 
 #[track_caller]
-pub(super) fn unavailable() -> Error {
+pub(crate) fn unavailable() -> Error {
     error(Status::BAD_GATEWAY, "session_environment_failed")
 }
 
-pub(super) struct Snapshot {
-    pub(super) variables: BTreeMap<String, String>,
-    pub(super) memory_enabled: bool,
-    pub(super) provider_auto_select: bool,
+pub(crate) struct Snapshot {
+    pub(crate) variables: BTreeMap<String, String>,
+    pub(crate) memory_enabled: bool,
+    pub(crate) provider_auto_select: bool,
 }
 
-pub(super) struct PendingSnapshot {
+pub(crate) struct PendingSnapshot {
     started: tokio::time::Instant,
     handle: Option<tokio::task::JoinHandle<Option<Snapshot>>>,
 }
 
-pub(super) fn start_snapshot(file: PathBuf) -> PendingSnapshot {
+pub(crate) fn start_snapshot(file: PathBuf) -> PendingSnapshot {
     PendingSnapshot {
         started: tokio::time::Instant::now(),
         handle: Some(tokio::task::spawn_blocking(move || read_snapshot(&file))),
@@ -101,7 +101,7 @@ pub(super) fn start_snapshot(file: PathBuf) -> PendingSnapshot {
 }
 
 impl PendingSnapshot {
-    pub(super) async fn finish(mut self) -> Result<Snapshot, Error> {
+    pub(crate) async fn finish(mut self) -> Result<Snapshot, Error> {
         let handle = self.handle.take().ok_or_else(unavailable)?;
         let deadline = self.started + Duration::from_secs(2);
         tokio::time::timeout_at(deadline, handle).await.ok().and_then(Result::ok).flatten().ok_or_else(unavailable)

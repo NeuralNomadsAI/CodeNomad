@@ -327,7 +327,7 @@ async fn cached_readiness_skips_plugin_poll_and_mid_recheck_and_retries_fail_clo
     fs::create_dir_all(&presence_dir).unwrap();
     let lease_path = presence_dir.join(format!("{}.lease", Uuid::new_v4()));
     fs::write(&lease_path, "").unwrap();
-    let _lease_guard = crate::extensions::lifecycle::install_test_readiness_lease(
+    let _lease_guard = crate::bundled_plugins::lifecycle::install_test_readiness_lease(
         h.app.native.endpoint().unwrap(),
         lease_path.clone(),
     );

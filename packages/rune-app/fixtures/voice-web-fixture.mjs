@@ -148,7 +148,8 @@ async function check(page,origin) {
   await activateControl(page,button('Connect'))
   await activateControl(page,button(`project · ${directory}`))
   await page.getByText('Start a conversation',{exact:true}).waitFor({state:'attached'})
-  await activateControl(page,button('Settings'))
+  await activateControl(page,button('More actions').first())
+  await activateControl(page,role('menuitem','Settings'))
   await choose('Settings sections','Voice')
   // The adjacent info disclosure shares the action's accessible name.
   const test = button('Test playback').first().and(page.locator(':not([disabled],[aria-disabled="true"])'))

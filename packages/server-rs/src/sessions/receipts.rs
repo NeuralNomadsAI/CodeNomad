@@ -341,7 +341,7 @@ pub async fn observe(
         let file = folder.join(format!("{}.json", hash(request)));
         let decision = decision.to_owned();
         let observed = recipients.to_vec();
-        let resolved_at = event["created"].as_u64().unwrap_or_else(|| chrono::Utc::now().timestamp_millis() as u64);
+        let resolved_at = event["created"].as_u64().unwrap_or_else(|| jiff::Timestamp::now().as_millisecond() as u64);
         let fallback = Snapshot {
             request_id: request.into(),
             session_id: session.into(),
@@ -463,7 +463,7 @@ impl Prepared {
                 .receipt
                 .as_ref()
                 .map(|r| r.resolved_at)
-                .unwrap_or_else(|| chrono::Utc::now().timestamp_millis() as u64);
+                .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond() as u64);
             saved.receipt = Some(Receipt {
                 request: saved.request.clone(),
                 decision: self.decision,

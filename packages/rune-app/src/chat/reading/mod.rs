@@ -32,10 +32,8 @@ pub(crate) use navigation::{
 };
 pub(crate) use replay::{flush_wheel_replay, rearm_replay_on_layout_change, wheel_restore_probe};
 pub(crate) use viewport::{
-    HOVER_COMPOSER, HOVER_MODEL_LIST, HOVER_PENDING_FIELDS, HOVER_RIGHT_PANEL, HOVER_SEARCH_BODY,
-    HOVER_SESSION_LIST, HOVER_SESSION_STACK, HOVER_TIMELINE, InnerScrollRegion,
-    handle_forwarded_history_wheel, history_paging_key, inner_diff_scroller, inner_scroller,
-    track_other_scroller_hover, viewport,
+    InnerScrollRegion, handle_forwarded_history_wheel, history_paging_key, inner_diff_scroller,
+    inner_scroller, viewport,
 };
 pub(crate) use wheel::effective_wheel_delta;
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +155,7 @@ struct FrameRestore {
     epoch: u64,
     obs_offset: f32,
     obs_max: f32,
+    obs_rows_height: f32,
     obs_seq: u64,
     direct_seq: u64,
     queue_layout_seq: u64,
@@ -203,6 +202,7 @@ pub(crate) struct Reading {
     sync_undo_gesture_moved: bool,
     last_touch_probe_seq: Cell<u64>,
     scroll_state: Rc<Cell<ScrollObserved>>,
+    rows_bounds: DrawnRect,
     live_rows: Rc<RefCell<HashMap<String, (Weak<()>, DrawnRect)>>>,
     passage: Option<Passage>,
     pub(crate) deferred_passage: Option<(String, f32)>,
@@ -265,6 +265,7 @@ impl Default for Reading {
             sync_undo_gesture_moved: false,
             last_touch_probe_seq: Cell::new(0),
             scroll_state: Rc::new(Cell::new(ScrollObserved::default())),
+            rows_bounds: DrawnRect::new([0.0; 4]),
             live_rows: Rc::new(RefCell::new(HashMap::new())),
             passage: None,
             deferred_passage: None,
@@ -289,6 +290,10 @@ impl Reading {
 
     fn scroll_state(&self) -> Rc<Cell<ScrollObserved>> {
         self.scroll_state.clone()
+    }
+
+    pub(crate) fn rows_bounds(&self) -> &DrawnRect {
+        &self.rows_bounds
     }
 
     pub(crate) fn manual_scroll_seq(&self) -> u64 {

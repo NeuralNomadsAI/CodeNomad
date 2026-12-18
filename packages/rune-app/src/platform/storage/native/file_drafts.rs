@@ -53,74 +53,98 @@ fn spawn_file_draft_worker(
     gate: std::sync::Arc<std::sync::Mutex<WriteGate>>,
 ) {
     tokio::task::spawn_blocking(move || {
-        loop {
-            let task = {
-                let Ok(mut state) = queue.lock() else {
+        let mut task = {
+            let Ok(mut state) = queue.lock() else {
+                return;
+            };
+            match state.pending.take() {
+                Some(task) => task,
+                None => {
+                    state.running = false;
                     return;
+                }
+            }
+        };
+        loop {
+            let outcome = {
+                let current = || {
+                    task.state.load(std::sync::atomic::Ordering::Acquire) == DRAFT_ACTIVE
+                        && std::time::Instant::now() < task.deadline
+                        && gate.lock().is_ok_and(|g| g.allows(task.generation))
                 };
-                match state.pending.take() {
-                    Some(task) => task,
-                    None => {
-                        state.running = false;
-                        return;
+                if !current() {
+                    Ok(false)
+                } else {
+                    match file_drafts_lock.lock() {
+                        Ok(_guard) => files.save_file_with(
+                            "workspace-file-drafts.json",
+                            FILE_DRAFT_BYTES,
+                            &task.bytes,
+                            current,
+                            |temporary, destination| {
+                                // Enforce the deadline and claim PUBLISHING atomically without
+                                // holding a mutex across fs::rename so a stalled filesystem cannot
+                                // block admission or timeout beyond the 5 s wait bound; re-check
+                                // the deadline and write gate after claiming PUBLISHING so a pause
+                                // before the CAS cannot publish after expiry or Clear/Disable.
+                                if std::time::Instant::now() >= task.deadline
+                                    || !gate.lock().is_ok_and(|g| g.allows(task.generation))
+                                    || task
+                                        .state
+                                        .compare_exchange(
+                                            DRAFT_ACTIVE,
+                                            DRAFT_PUBLISHING,
+                                            std::sync::atomic::Ordering::AcqRel,
+                                            std::sync::atomic::Ordering::Acquire,
+                                        )
+                                        .is_err()
+                                {
+                                    return Ok(false);
+                                }
+                                if std::time::Instant::now() >= task.deadline
+                                    || !gate.lock().is_ok_and(|g| g.allows(task.generation))
+                                {
+                                    task.state.store(
+                                        DRAFT_CANCELLED,
+                                        std::sync::atomic::Ordering::Release,
+                                    );
+                                    return Ok(false);
+                                }
+                                fs::rename(temporary, destination)?;
+                                Ok(true)
+                            },
+                        ),
+                        Err(_) => Err("state store unavailable".into()),
                     }
                 }
             };
-            let current = || {
-                task.state.load(std::sync::atomic::Ordering::Acquire) == DRAFT_ACTIVE
-                    && std::time::Instant::now() < task.deadline
-                    && gate.lock().is_ok_and(|g| g.allows(task.generation))
-            };
-            let outcome = if !current() {
-                Ok(false)
-            } else {
-                match file_drafts_lock.lock() {
-                    Ok(_guard) => files.save_file_with(
-                        "workspace-file-drafts.json",
-                        FILE_DRAFT_BYTES,
-                        &task.bytes,
-                        current,
-                        |temporary, destination| {
-                            // Enforce the deadline and claim PUBLISHING atomically without
-                            // holding a mutex across fs::rename so a stalled filesystem cannot
-                            // block admission or timeout beyond the 5 s wait bound; re-check
-                            // the deadline and write gate after claiming PUBLISHING so a pause
-                            // before the CAS cannot publish after expiry or Clear/Disable.
-                            if std::time::Instant::now() >= task.deadline
-                                || !gate.lock().is_ok_and(|g| g.allows(task.generation))
-                                || task
-                                    .state
-                                    .compare_exchange(
-                                        DRAFT_ACTIVE,
-                                        DRAFT_PUBLISHING,
-                                        std::sync::atomic::Ordering::AcqRel,
-                                        std::sync::atomic::Ordering::Acquire,
-                                    )
-                                    .is_err()
-                            {
-                                return Ok(false);
-                            }
-                            if std::time::Instant::now() >= task.deadline
-                                || !gate.lock().is_ok_and(|g| g.allows(task.generation))
-                            {
-                                task.state
-                                    .store(DRAFT_CANCELLED, std::sync::atomic::Ordering::Release);
-                                return Ok(false);
-                            }
-                            fs::rename(temporary, destination)?;
-                            Ok(true)
-                        },
-                    ),
-                    Err(_) => Err("state store unavailable".into()),
+            let next = match queue.lock() {
+                Ok(mut state) => {
+                    #[cfg(test)]
+                    if matches!(outcome, Ok(true)) {
+                        state.writes += 1;
+                    }
+                    let next = state.pending.take();
+                    if next.is_none() {
+                        state.running = false;
+                    }
+                    next
                 }
+                Err(_) => None,
             };
-            #[cfg(test)]
-            if matches!(outcome, Ok(true)) {
-                if let Ok(mut state) = queue.lock() {
-                    state.writes += 1;
-                }
+            if let Some(next) = next {
+                let _ = task.reply.send(outcome);
+                task = next;
+                continue;
             }
+            // Drop Arc<Files> before waking the caller so an immediate Store drop + reopen
+            // cannot race the worker's trailing cleanup for state.lock.
+            drop(files);
+            drop(file_drafts_lock);
+            drop(queue);
+            drop(gate);
             let _ = task.reply.send(outcome);
+            return;
         }
     });
 }
@@ -216,6 +240,7 @@ impl Store {
         };
         async move {
             if !admitted {
+                drop(files);
                 return match rx.await {
                     Ok(outcome) => outcome,
                     Err(_) => Err("state store unavailable".into()),
@@ -234,6 +259,8 @@ impl Store {
                 .unwrap_or(false);
             if start_worker {
                 spawn_file_draft_worker(files, file_drafts_lock, queue.clone(), gate);
+            } else {
+                drop(files);
             }
             let remaining = wait_deadline
                 .checked_duration_since(std::time::Instant::now())

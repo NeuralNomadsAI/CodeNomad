@@ -232,6 +232,14 @@ impl Ui {
             .is_none_or(|previous| previous.same_connection(&backend.client))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_local_backend(&self) -> Option<bool> {
+        self.handle
+            .connection
+            .as_ref()
+            .map(codenomad_client::http::Http::is_local_endpoint)
+    }
+
     pub(crate) fn reauthenticate(&mut self, handle: Handle) {
         self.retain_edit_provenance();
         let mut replacement = Self::new(handle);

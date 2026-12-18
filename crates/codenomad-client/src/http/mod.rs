@@ -1,5 +1,5 @@
 //! Interchangeable native HTTP and browser fetch adapters; cookies stay in their owner.
-use reqwest::{Client, RequestBuilder};
+use reqwest::Client;
 use std::{
     sync::{
         Arc, Mutex, OnceLock,
@@ -10,11 +10,21 @@ use std::{
 
 mod attestation;
 mod auth;
+#[cfg(not(target_arch = "wasm32"))]
+mod etag_cache;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod etag_cache_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod request;
 mod session_cache;
 mod url;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use auth::with_tls_pin;
+#[cfg(not(target_arch = "wasm32"))]
+pub use request::RequestBuilder;
+#[cfg(target_arch = "wasm32")]
+pub use reqwest::RequestBuilder;
 
 #[cfg(test)]
 mod tests;
@@ -86,6 +96,10 @@ struct CapabilityState {
     cookies: Arc<dyn reqwest::cookie::CookieStore>,
     #[cfg(not(target_arch = "wasm32"))]
     tls_pin: Option<crate::pairing::TlsPin>,
+    #[cfg(not(target_arch = "wasm32"))]
+    local_endpoint: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    etag_cache: Arc<etag_cache::EtagCache>,
 }
 
 #[derive(Clone)]
@@ -123,6 +137,8 @@ impl Http {
             self.6.cookies.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             self.6.tls_pin.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            self.6.local_endpoint,
             self.6.window_filter.clone(),
         );
         #[cfg(not(target_arch = "wasm32"))]
@@ -136,6 +152,11 @@ impl Http {
             local_origin,
         }));
         relay
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_local_endpoint(&self) -> bool {
+        !self.relayed() && self.6.local_endpoint
     }
 
     pub fn relay_tls_pin(&self) -> Option<&crate::pairing::TlsPin> {
@@ -173,6 +194,12 @@ impl Http {
             .window_filter
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = filter;
+        self.clear_etag_cache();
+    }
+
+    pub(crate) fn clear_etag_cache(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.6.etag_cache.clear();
     }
 
     pub fn window_filter(&self) -> Option<String> {
@@ -246,7 +273,7 @@ impl Http {
         client: &Client,
         method: reqwest::Method,
         url: impl reqwest::IntoUrl,
-    ) -> RequestBuilder {
+    ) -> reqwest::RequestBuilder {
         let Some(relay) = &self.8 else {
             return client.request(method, url);
         };
@@ -274,14 +301,22 @@ impl Http {
             .scoped_request(&self.0, method, url)
             .timeout(REQUEST_TIMEOUT);
         #[cfg(target_arch = "wasm32")]
-        let request = request.fetch_credentials_same_origin();
-        request
+        {
+            request.fetch_credentials_same_origin()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            RequestBuilder::new(request, Arc::clone(&self.6.etag_cache))
+        }
     }
     pub fn get(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
         self.request(reqwest::Method::GET, url)
     }
+    pub fn head(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
+        self.request(reqwest::Method::HEAD, url)
+    }
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn stream_get(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
+    pub(crate) fn stream_get(&self, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
         self.scoped_request(&self.0, reqwest::Method::GET, url)
     }
     pub fn post(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
@@ -289,7 +324,10 @@ impl Http {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn post_prompt(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
-        self.scoped_request(&self.6.prompt.client, reqwest::Method::POST, url)
+        RequestBuilder::new(
+            self.scoped_request(&self.6.prompt.client, reqwest::Method::POST, url),
+            Arc::clone(&self.6.etag_cache),
+        )
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prompt_idle_timeout(&self) -> Duration {
