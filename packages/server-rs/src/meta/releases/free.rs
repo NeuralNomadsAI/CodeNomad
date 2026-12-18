@@ -1,5 +1,6 @@
 //! Free release sources (github.com without the api.github.com quota): the `releases/latest`
-//! redirect and status-only release-asset probes. Every miss falls back silently to the API path.
+//! redirect, status-only release-asset probes, and the `releases.atom` feed. Every miss falls
+//! back silently to the API path.
 
 use std::time::Duration;
 
@@ -11,6 +12,14 @@ use reqwest::{
 pub(super) const CONNECT_BUDGET: Duration = Duration::from_secs(5);
 pub(super) const TOTAL_BUDGET: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 5;
+const ATOM_LIMIT: usize = 1 << 20;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct AtomEntry {
+    pub(super) tag: String,
+    pub(super) updated: Option<String>,
+    pub(super) content: Option<String>,
+}
 
 pub(super) struct FreeSources {
     client: Client,
@@ -30,8 +39,12 @@ impl FreeSources {
         } else {
             return Err(());
         };
-        let mut builder = Client::builder().connect_timeout(CONNECT_BUDGET).timeout(TOTAL_BUDGET).redirect(
-            Policy::custom(move |attempt: Attempt| {
+        let mut builder = Client::builder()
+            // github.com refuses UA-less requests; the monitor's API client sends the same.
+            .user_agent("CodeNomad-CLI")
+            .connect_timeout(CONNECT_BUDGET)
+            .timeout(TOTAL_BUDGET)
+            .redirect(Policy::custom(move |attempt: Attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
                     attempt.error("too many redirects")
                 } else {
@@ -46,8 +59,7 @@ impl FreeSources {
                         attempt.follow()
                     }
                 }
-            }),
-        );
+            }));
         if allow_http {
             builder = builder.no_proxy();
         }
@@ -67,15 +79,20 @@ impl FreeSources {
     pub(super) async fn stable_redirect_tag(&self, repo: &str) -> Option<String> {
         let url = self.url(repo, &["releases", "latest"])?;
         let response = self.client.get(url).send().await.ok()?;
-        // Status-only: the redirect's final URL is the signal; the body is never read.
+        // Status-only: the redirect's final URL is the signal; the body is never read. A miss
+        // status (an error page landing) is no tag at all.
+        if !response.status().is_success() {
+            return None;
+        }
         let final_url = response.url();
         let tag = final_url.path().strip_prefix(&format!("/{}/releases/tag/", repo))?;
-        // Scheme https, or http only when the download base is http; host must equal the
-        // download base's. Query and fragment are ignored. Percent-escaped tags are refused:
+        // Scheme https, or http only when the download base is http; host and port must equal
+        // the download base's. Query and fragment are ignored. Percent-escaped tags are refused:
         // rune tags never need escaping and an escaped tag would not round-trip into the offer.
         let scheme = final_url.scheme();
         let valid = (scheme == "https" || (self.allow_http && scheme == "http"))
-            && final_url.host_str() == self.download.host_str()
+            && final_url.host() == self.download.host()
+            && final_url.port() == self.download.port()
             && !tag.is_empty()
             && !tag.contains(['/', '%']);
         valid.then(|| tag.to_owned())
@@ -86,4 +103,140 @@ impl FreeSources {
         let Some(url) = self.url(repo, &["releases", "download", tag, asset]) else { return false };
         matches!(self.client.get(url).send().await, Ok(response) if response.status().is_success())
     }
+
+    /// Entries of GET {download}/{owner}/{repo}/releases.atom — None on any transport, non-2xx,
+    /// oversize, or parse miss.
+    pub(super) async fn atom_feed(&self, repo: &str) -> Option<Vec<AtomEntry>> {
+        let url = self.url(repo, &["releases.atom"])?;
+        let mut response = self.client.get(url).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if body.len() + chunk.len() > ATOM_LIMIT {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        parse_atom(&body)
+    }
+}
+
+/// Hand-rolled, fail-closed parser: None when the bytes are not a feed; Some(entries)
+/// (possibly empty) otherwise, preserving document order (newest-first).
+pub(super) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if !text.contains("<feed") {
+        return None;
+    }
+    let mut entries = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<entry>") {
+        let block_end = rest[start..].find("</entry>")? + start;
+        let block = &rest[start + "<entry>".len()..block_end];
+        rest = &rest[block_end + "</entry>".len()..];
+        // Entries without a usable tag link are skipped.
+        let Some(tag) = link_tag(block) else { continue };
+        entries.push(AtomEntry {
+            tag,
+            updated: element_text(block, "updated"),
+            content: element_text(block, "content"),
+        });
+    }
+    Some(entries)
+}
+
+/// Tag from the entry's first `<link … href="…">` containing `/releases/tag/`: the path suffix
+/// after the last `/releases/tag/`, trimmed of a trailing `/`.
+fn link_tag(block: &str) -> Option<String> {
+    let mut rest = block;
+    while let Some(start) = rest.find("<link") {
+        let after = &rest[start + "<link".len()..];
+        let Some(close) = after.find('>') else { break };
+        let element = &after[..close];
+        rest = &after[close + 1..];
+        if let Some(href) = attr_value(element, "href")
+            && let Some((_, tag)) = href.rsplit_once("/releases/tag/")
+        {
+            let tag = tag.trim_end_matches('/');
+            if !tag.is_empty() {
+                return Some(tag.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Value of a double- or single-quoted `name="…"` attribute in an element's attribute text.
+fn attr_value<'a>(element: &'a str, name: &str) -> Option<&'a str> {
+    for attr in element.split_ascii_whitespace() {
+        let Some((key, value)) = attr.split_once('=') else { continue };
+        if key != name {
+            continue;
+        }
+        let Some(quote) = value.chars().next() else { continue };
+        if quote != '"' && quote != '\'' {
+            continue;
+        }
+        let end = value[1..].find(quote)?;
+        return Some(&value[1..1 + end]);
+    }
+    None
+}
+
+/// Unescaped inner text of the first `<name…>…</name>` element in `block`.
+fn element_text(block: &str, name: &str) -> Option<String> {
+    let open = format!("<{name}");
+    let start = block.find(&open)?;
+    let after = &block[start + open.len()..];
+    let inner = &after[after.find('>')? + 1..];
+    let end = inner.find(&format!("</{name}>"))?;
+    Some(unescape(&inner[..end]))
+}
+
+/// Unescapes the five named XML entities and decimal/hex numeric references; any other `&`
+/// sequence passes through untouched.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find('&') {
+        out.push_str(&rest[..index]);
+        rest = &rest[index..];
+        let decoded = rest
+            .strip_prefix("&amp;")
+            .map(|tail| ('&', tail))
+            .or_else(|| rest.strip_prefix("&lt;").map(|tail| ('<', tail)))
+            .or_else(|| rest.strip_prefix("&gt;").map(|tail| ('>', tail)))
+            .or_else(|| rest.strip_prefix("&quot;").map(|tail| ('"', tail)))
+            .or_else(|| rest.strip_prefix("&apos;").map(|tail| ('\'', tail)))
+            .or_else(|| numeric_ref(rest));
+        match decoded {
+            Some((ch, tail)) => {
+                out.push(ch);
+                rest = tail;
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `&#NNNN;` (decimal) or `&#xHHHH;` (hex) → (char, remaining text).
+fn numeric_ref(entity: &str) -> Option<(char, &str)> {
+    let body = entity.strip_prefix("&#")?;
+    let (digits, tail) = body.split_once(';')?;
+    if digits.is_empty() || digits.len() > 8 {
+        return None;
+    }
+    let code = if let Some(hex) = digits.strip_prefix(['x', 'X']) {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        digits.parse::<u32>().ok()?
+    };
+    Some((char::from_u32(code)?, tail))
 }

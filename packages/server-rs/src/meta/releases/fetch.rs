@@ -186,6 +186,43 @@ pub(super) struct Offers {
     pub(super) stable_rune: Option<Value>,
 }
 
+/// The per-page reduction shared by the `releases.atom` walk and the API page loop of `latest()`.
+struct Walk {
+    primary: Option<Value>,
+    compatible: Option<Value>,
+    known: Option<i64>,
+    known_rune: Option<i64>,
+    stable: Option<(String, String)>,
+    stable_rune: Option<Value>,
+}
+
+impl Walk {
+    fn reduce_page(&mut self, list: &[Value], repo: &str, installed: &str, feed: &str) {
+        self.stable = self.stable.take().or_else(|| stable_from_list(list, repo));
+        self.stable_rune = self
+            .stable_rune
+            .take()
+            .or_else(|| select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed)));
+        let current = version(installed);
+        for release in list.iter().filter(|r| listed(r) && version(tag(r)) == current) {
+            self.known.get_or_insert_with(|| timestamp(release));
+            if has_asset(release, "latest-rune.json") {
+                self.known_rune.get_or_insert_with(|| timestamp(release));
+            }
+        }
+        // A legacy-only Preview ends just the legacy scan. Keep only the first candidate per client.
+        self.primary = self.primary.take().or_else(|| select_latest(list, feed).cloned());
+        if self.primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
+            // The loop breaks here, before its compatible scan: a manifest-bearing primary means
+            // the rune candidate IS the primary, and `compatible` stays unset.
+            return;
+        }
+        if feed == "preview" {
+            self.compatible = newest_matching(list, |r| !is_alpha(tag(r)) && has_asset(r, "latest-rune.json")).cloned();
+        }
+    }
+}
+
 pub(super) async fn latest(
     client: &Client,
     mut base: Url,
@@ -196,13 +233,80 @@ pub(super) async fn latest(
     let origin = base.clone();
     base.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
     let current = version(installed);
-    let mut primary = None;
-    let mut compatible = None;
-    let mut known = None;
-    let mut known_rune = None;
-    let mut stable = None;
-    let mut stable_rune = None;
+    let mut walk =
+        Walk { primary: None, compatible: None, known: None, known_rune: None, stable: None, stable_rune: None };
     let mut rune_update = Ok(None);
+    // Free branch (spec Stage 2): the releases.atom walk costs zero api.github.com requests on
+    // the happy path. A walk with no probe-complete channel match is a whole-branch miss and the
+    // API page loop below runs exactly as before.
+    if let Ok(free) = free::FreeSources::new(&origin)
+        && let Some(entries) = free.atom_feed(repo).await
+    {
+        let mut free_walk =
+            Walk { primary: None, compatible: None, known: None, known_rune: None, stable: None, stable_rune: None };
+        // Stable side outputs (§6) ride the Stage-1 free path instead of the feed walk.
+        if let Some(stable_tag) = free.stable_redirect_tag(repo).await
+            && is_rune_stable_tag(&stable_tag)
+            && free.asset_exists(repo, &stable_tag, "latest-rune.json").await
+        {
+            let release = json!({
+                "tag_name": stable_tag, "draft": false, "prerelease": false,
+                "assets": [{"name": "latest-rune.json"}]
+            });
+            free_walk.stable = stable_release(&release, repo);
+            free_walk.stable_rune = stable_rune_offer(&release, repo, installed);
+        }
+        // Installed-tag baselines (§5): the first feed entry at the installed version sets `known`
+        // from its `<updated>`, and one free manifest probe on that tag sets `known_rune`.
+        if let Some(entry) = entries.iter().find(|entry| version(&entry.tag) == current) {
+            let installed_at = entry
+                .updated
+                .as_deref()
+                .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
+                .map(jiff::Timestamp::as_millisecond);
+            free_walk.known = installed_at;
+            if installed_at.is_some() && free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
+                free_walk.known_rune = installed_at;
+            }
+        }
+        // Channel walk (§3): probe entries newest-first and synthesize API-shaped values lazily so
+        // the shared reduction below runs unchanged. Alpha-tagged entries on preview are never
+        // probed (the channel predicate refuses them regardless of assets). The walk stops at the
+        // first rune-manifest match — the loop's primary-with-manifest break, or its compatible
+        // break behind a legacy-only match — and runs to the feed end otherwise.
+        let mut list = Vec::with_capacity(entries.len());
+        let mut stopped = false;
+        let mut matched = false;
+        for entry in entries.iter() {
+            let mut assets: Vec<&str> = Vec::new();
+            if !stopped && (feed != "preview" || !is_alpha(&entry.tag)) {
+                if free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
+                    assets.push("latest-rune.json");
+                } else if feed == "preview" && free.asset_exists(repo, &entry.tag, "latest.json").await {
+                    assets.push("latest.json");
+                }
+            }
+            matched |= !assets.is_empty();
+            list.push(json!({
+                "tag_name": entry.tag,
+                "draft": false,
+                "prerelease": !is_rune_stable_tag(&entry.tag),
+                "published_at": entry.updated,
+                "body": entry.content,
+                "assets": assets.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
+            }));
+            if assets.as_slice() == ["latest-rune.json"] {
+                stopped = true;
+            }
+        }
+        if matched {
+            // The walked feed is the page list; the same reduction as the API loop applies.
+            free_walk.reduce_page(&list, repo, installed, feed);
+            walk = free_walk;
+            return finish_offers(client, base, origin, repo, installed, feed, walk, rune_update).await;
+        }
+    }
+    // API page loop (the fallback branch): each fetched page runs through the same reduction.
     for page in 1..=MAX_RELEASE_PAGES {
         let mut url = base.clone();
         url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
@@ -210,44 +314,48 @@ pub(super) async fn latest(
             url.query_pairs_mut().append_pair("page", &page.to_string());
         }
         let Ok(Value::Array(list)) = get(client, url, 16 << 20).await else {
-            if primary.is_none() {
+            if walk.primary.is_none() {
                 return Err(());
             }
             rune_update = Err(());
             break;
         };
-        stable = stable.or_else(|| stable_from_list(&list, repo));
-        stable_rune =
-            stable_rune.or_else(|| select_latest(&list, "stable").and_then(|r| stable_rune_offer(r, repo, installed)));
-        for release in list.iter().filter(|r| listed(r) && version(tag(r)) == current) {
-            known.get_or_insert_with(|| timestamp(release));
-            if has_asset(release, "latest-rune.json") {
-                known_rune.get_or_insert_with(|| timestamp(release));
-            }
-        }
-        // A legacy-only Preview ends just the legacy scan. Keep only the first candidate per client.
-        primary = primary.or_else(|| select_latest(&list, feed).cloned());
-        if primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
+        walk.reduce_page(&list, repo, installed, feed);
+        if walk.primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
             break;
         }
-        if feed == "preview" {
-            compatible = newest_matching(&list, |r| !is_alpha(tag(r)) && has_asset(r, "latest-rune.json")).cloned();
-        }
-        if compatible.is_some() || list.len() < PAGE_SIZE {
+        if walk.compatible.is_some() || list.len() < PAGE_SIZE {
             break;
         }
     }
-    if stable.is_none()
+    finish_offers(client, base, origin, repo, installed, feed, walk, rune_update).await
+}
+
+/// The shared tail of `latest()`: the stable-endpoint fill, then the by-tag probes and the offer
+/// decisions over the walked state. Unchanged in behavior by the free branch above.
+async fn finish_offers(
+    client: &Client,
+    base: Url,
+    origin: Url,
+    repo: &str,
+    installed: &str,
+    feed: &str,
+    mut walk: Walk,
+    rune_update: OfferResult,
+) -> Result<Offers, ()> {
+    if walk.stable.is_none()
         && crate::bench::releases_fixture().is_none()
         && let Ok(Some(release)) = latest_stable_endpoint_release(client, origin, repo).await
     {
-        stable = stable_release(&release, repo);
-        if stable_rune.is_none() {
-            stable_rune = stable_rune_offer(&release, repo, installed);
+        walk.stable = stable_release(&release, repo);
+        if walk.stable_rune.is_none() {
+            walk.stable_rune = stable_rune_offer(&release, repo, installed);
         }
     }
-    let mut offers = Offers { update: Ok(None), rune_update, stable, stable_rune };
-    let Some(latest) = primary else { return Ok(offers) };
+    let mut offers = Offers { update: Ok(None), rune_update, stable: walk.stable, stable_rune: walk.stable_rune };
+    let Some(latest) = walk.primary else { return Ok(offers) };
+    let (known, known_rune) = (walk.known, walk.known_rune);
+    let current = version(installed);
     let probe = async |prefix: &str| -> Result<Option<i64>, ()> {
         let mut url = base.clone();
         url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
@@ -278,7 +386,7 @@ pub(super) async fn latest(
         let newer = baseline.map_or_else(|| compare_versions(newest, installed).is_gt(), |ts| timestamp(release) > ts);
         Ok(newer.then(|| build_offer(release, repo, newest, newest_tag)))
     };
-    if let Some(rune) = compatible {
+    if let Some(rune) = walk.compatible {
         (offers.update, offers.rune_update) = tokio::join!(offer(&latest), offer(&rune));
     } else if has_asset(&latest, "latest-rune.json") {
         offers.update = Ok(offer(&latest).await?);
