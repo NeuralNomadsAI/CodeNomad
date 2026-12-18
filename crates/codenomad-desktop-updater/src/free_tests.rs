@@ -11,7 +11,7 @@ use tokio::{
     net::TcpListener,
 };
 
-use super::{UpdateFeed, github};
+use super::{PreviewOrdering, UpdateFeed, github};
 
 fn run_async<F: std::future::Future<Output = ()>>(future: F) {
     tokio::runtime::Builder::new_current_thread()
@@ -115,6 +115,44 @@ fn stable_release_list(tag: &str) -> Vec<u8> {
     .expect("serialize releases fixture")
 }
 
+fn preview_release_list(tag: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!([
+        {
+            "tag_name": tag,
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-12-18T09:00:00Z",
+            "assets": [{"name": "latest-rune.json"}]
+        }
+    ]))
+    .expect("serialize releases fixture")
+}
+
+/// Minimal GitHub-shaped `releases.atom` feed: newest-first `(tag, updated)` entries.
+fn atom_feed(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <feed xmlns=\"http://www.w3.org/2005/Atom\" xml:lang=\"en-US\">\n\
+         <id>tag:github.com,2008:https://github.com/NeuralNomadsAI/CodeNomad/releases</id>\n\
+         <link type=\"text/html\" rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases\"/>\n\
+         <title>Release Notes</title>\n\
+         <updated>2026-12-17T09:00:00Z</updated>\n",
+    );
+    for (tag, updated) in entries {
+        xml.push_str(&format!(
+            "<entry>\n\
+             <id>tag:github.com,2008:https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/{tag}</id>\n\
+             <updated>{updated}</updated>\n\
+             <link rel=\"alternate\" type=\"text/html\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/{tag}\"/>\n\
+             <title>{tag}</title>\n\
+             <content type=\"html\">&lt;p&gt;Notes for {tag}&lt;/p&gt;</content>\n\
+             </entry>\n"
+        ));
+    }
+    xml.push_str("</feed>");
+    xml.into_bytes()
+}
+
 #[test]
 fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
     run_async(async {
@@ -146,9 +184,14 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
         // The shared loopback tail keeps producing the API-base-shaped manifest URL.
         assert_eq!(
             found.manifest_url,
-            format!("{base}/repos/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0/latest-rune.json")
+            format!(
+                "{base}/repos/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0/latest-rune.json"
+            )
         );
-        assert_eq!(found.release_url, "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0");
+        assert_eq!(
+            found.release_url,
+            "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0"
+        );
         assert_eq!(
             hits.load(Ordering::SeqCst),
             0,
@@ -163,7 +206,9 @@ fn stable_free_redirect_to_unexpected_host_falls_back_to_api() {
         let routes = BTreeMap::from([
             (
                 "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
-                FreeRoute::redirect("https://evil.example/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0"),
+                FreeRoute::redirect(
+                    "https://evil.example/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0",
+                ),
             ),
             (
                 "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".to_string(),
@@ -378,6 +423,259 @@ fn stable_free_redirect_tag_not_newer_is_up_to_date_without_api() {
             hits.load(Ordering::SeqCst),
             0,
             "up-to-date gate must not touch the API"
+        );
+    });
+}
+
+#[test]
+fn preview_atom_walk_discovers_candidate_with_zero_api_requests() {
+    run_async(async {
+        let routes = BTreeMap::from([
+            (
+                "/NeuralNomadsAI/CodeNomad/releases.atom".to_string(),
+                FreeRoute::ok(atom_feed(&[
+                    ("v1.3.0-dev-20261217-aaaaaaaa", "2026-12-17T09:00:00Z"),
+                    ("v1.2.0-dev-20261101-aaaa1111", "2026-12-01T09:00:00Z"),
+                ])),
+            ),
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json"
+                    .to_string(),
+                FreeRoute::ok(b"{}"),
+            ),
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/download/v1.2.0-dev-20261101-aaaa1111/latest-rune.json"
+                    .to_string(),
+                FreeRoute::ok(b"{}"),
+            ),
+        ]);
+        let (base, hits) = start_free_server(routes).await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "1.2.0-dev-20261101-aaaa1111",
+            UpdateFeed::Preview,
+            true,
+            false,
+        )
+        .await
+        .expect("atom walk discovery succeeds")
+        .expect("atom walk candidate discovered");
+        assert_eq!(found.candidate.tag, "v1.3.0-dev-20261217-aaaaaaaa");
+        assert_eq!(found.candidate.version, "1.3.0-dev-20261217-aaaaaaaa");
+        assert_eq!(
+            found.candidate.preview_ordering,
+            Some(PreviewOrdering {
+                installed_published_at: "2026-12-01T09:00:00Z".into(),
+                candidate_published_at: "2026-12-17T09:00:00Z".into(),
+            })
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "preview atom walk must not touch the API"
+        );
+    });
+}
+
+#[test]
+fn android_atom_walk_requires_apk_and_sig_probes() {
+    run_async(async {
+        let download = |tag: &str, name: &str| {
+            format!("/NeuralNomadsAI/CodeNomad/releases/download/{tag}/{name}")
+        };
+        let newest = "v1.3.0-dev-20261217-aaaaaaaa";
+        let complete = "v1.2.5-dev-20261210-bbbb2222";
+        let installed = "v1.2.0-dev-20261101-aaaa1111";
+        let routes = BTreeMap::from([
+            (
+                "/NeuralNomadsAI/CodeNomad/releases.atom".to_string(),
+                FreeRoute::ok(atom_feed(&[
+                    (newest, "2026-12-17T09:00:00Z"),
+                    (complete, "2026-12-10T09:00:00Z"),
+                    (installed, "2026-12-01T09:00:00Z"),
+                ])),
+            ),
+            // Newest dev release: manifest + APK present, signature missing → skipped.
+            (download(newest, "latest-rune.json"), FreeRoute::ok(b"{}")),
+            (
+                download(
+                    newest,
+                    "CodeNomad-android-arm64-1.3.0-dev-20261217-aaaaaaaa.apk",
+                ),
+                FreeRoute::ok(b"apk"),
+            ),
+            (
+                download(newest, "latest-rune.json.sig"),
+                FreeRoute::not_found(),
+            ),
+            // Older dev release: every completeness probe answers 200 → the candidate.
+            (download(complete, "latest-rune.json"), FreeRoute::ok(b"{}")),
+            (
+                download(
+                    complete,
+                    "CodeNomad-android-arm64-1.2.5-dev-20261210-bbbb2222.apk",
+                ),
+                FreeRoute::ok(b"apk"),
+            ),
+            (
+                download(complete, "latest-rune.json.sig"),
+                FreeRoute::ok(b"sig"),
+            ),
+            // Installed entry: manifest probe backs the feed-derived baseline.
+            (
+                download(installed, "latest-rune.json"),
+                FreeRoute::ok(b"{}"),
+            ),
+        ]);
+        let (base, hits) = start_free_server(routes).await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "1.2.0-dev-20261101-aaaa1111",
+            UpdateFeed::Preview,
+            true,
+            true,
+        )
+        .await
+        .expect("android atom walk succeeds")
+        .expect("older complete release discovered");
+        assert_eq!(found.candidate.tag, "v1.2.5-dev-20261210-bbbb2222");
+        assert_eq!(
+            found.candidate.preview_ordering,
+            Some(PreviewOrdering {
+                installed_published_at: "2026-12-01T09:00:00Z".into(),
+                candidate_published_at: "2026-12-10T09:00:00Z".into(),
+            })
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "android atom walk must not touch the API"
+        );
+    });
+}
+
+#[test]
+fn atom_missing_installed_tag_uses_by_tag_api_probe_then_semver() {
+    run_async(async {
+        let candidate = "v1.3.0-dev-20261217-aaaaaaaa";
+        let installed = "v1.2.0-dev-20261101-aaaa1111";
+        let atom_route = (
+            "/NeuralNomadsAI/CodeNomad/releases.atom".to_string(),
+            FreeRoute::ok(atom_feed(&[(candidate, "2026-12-17T09:00:00Z")])),
+        );
+        let manifest_route = (
+            format!("/NeuralNomadsAI/CodeNomad/releases/download/{candidate}/latest-rune.json"),
+            FreeRoute::ok(b"{}"),
+        );
+        let by_tag_route = (
+            format!("/repos/NeuralNomadsAI/CodeNomad/releases/tags/{installed}"),
+            FreeRoute::ok(
+                serde_json::to_vec(&serde_json::json!({
+                    "tag_name": installed,
+                    "draft": false,
+                    "prerelease": true,
+                    "published_at": "2026-12-01T09:00:00Z",
+                    "assets": [{"name": "latest-rune.json"}]
+                }))
+                .expect("serialize by-tag fixture"),
+            ),
+        );
+
+        // The by-tag probe supplies the installed baseline → publication ordering decides.
+        let (base, hits) = start_free_server(BTreeMap::from([
+            atom_route.clone(),
+            manifest_route.clone(),
+            by_tag_route,
+        ]))
+        .await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "1.2.0-dev-20261101-aaaa1111",
+            UpdateFeed::Preview,
+            true,
+            false,
+        )
+        .await
+        .expect("by-tag baseline discovery succeeds")
+        .expect("ordered candidate discovered");
+        assert_eq!(found.candidate.tag, candidate);
+        assert_eq!(
+            found.candidate.preview_ordering,
+            Some(PreviewOrdering {
+                installed_published_at: "2026-12-01T09:00:00Z".into(),
+                candidate_published_at: "2026-12-17T09:00:00Z".into(),
+            })
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "only the by-tag probe may touch the API"
+        );
+
+        // The by-tag route 404s → no baseline at all → preview_ordering is None and the
+        // strictly-newer SemVer gate admits the candidate.
+        let (base, hits) = start_free_server(BTreeMap::from([atom_route, manifest_route])).await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "1.2.0-dev-20261101-aaaa1111",
+            UpdateFeed::Preview,
+            true,
+            false,
+        )
+        .await
+        .expect("semver-fallback discovery succeeds")
+        .expect("semver-admitted candidate discovered");
+        assert_eq!(found.candidate.tag, candidate);
+        assert!(
+            found.candidate.preview_ordering.is_none(),
+            "a missing installed baseline must fall back to SemVer gating"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "only the 404 by-tag probe touches the API"
+        );
+    });
+}
+
+#[test]
+fn atom_feed_without_channel_match_falls_back_to_api() {
+    run_async(async {
+        let routes = BTreeMap::from([
+            (
+                // Stable-only feed: the preview channel walk finds no complete match
+                // (no entry serves a manifest probe) and the API page scan takes over.
+                "/NeuralNomadsAI/CodeNomad/releases.atom".to_string(),
+                FreeRoute::ok(atom_feed(&[
+                    ("v1.3.0", "2026-12-03T11:00:00Z"),
+                    ("v1.2.0", "2026-12-01T11:00:00Z"),
+                ])),
+            ),
+            (
+                "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".to_string(),
+                FreeRoute::ok(preview_release_list("v1.4.0-dev-20261218-cccc3333")),
+            ),
+        ]);
+        let (base, hits) = start_free_server(routes).await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "1.2.0-dev-20261101-aaaa1111",
+            UpdateFeed::Preview,
+            true,
+            false,
+        )
+        .await
+        .expect("api fallback succeeds")
+        .expect("api fallback candidate");
+        assert_eq!(found.candidate.tag, "v1.4.0-dev-20261218-cccc3333");
+        assert!(
+            hits.load(Ordering::SeqCst) >= 1,
+            "a feed without a channel match must fall back to the API"
         );
     });
 }

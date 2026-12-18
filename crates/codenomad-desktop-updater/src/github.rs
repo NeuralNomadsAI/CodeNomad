@@ -6,7 +6,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::{
-    free, GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
+    GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed, free,
     manifest::{
         RUNE_STABLE_TAG_PREFIX, android_apk_names, latest_rune_release, parse_repository,
         select_release_candidate, validate_update_url,
@@ -159,30 +159,15 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             let installed = if listed_installed.is_some() {
                 listed_installed
             } else if select_release_candidate(&list, None, current_version, feed).is_some() {
-                let prefixes: &[_] = if current_semver.pre.is_empty() {
-                    &[RUNE_STABLE_TAG_PREFIX, "v"]
-                } else {
-                    &["v"]
-                };
-                let mut installed = None;
-                for prefix in prefixes {
-                    let tag = format!("{prefix}{}", current_version.trim());
-                    let tag_url =
-                        api_url(&api_base, owner, repo, &["releases", "tags", &tag], None)?;
-                    if let Some(value) =
-                        fetch_json(&client, tag_url, MAX_SINGLE_RELEASE_JSON_BYTES).await?
-                    {
-                        let release = parse_release(&value)?;
-                        if release.tag_name != tag || !release.is_installed(current_version) {
-                            return Err(UpdateError::InvalidManifest {
-                                reason: "GitHub release does not match the installed tag".into(),
-                            });
-                        }
-                        installed = Some(release);
-                        break;
-                    }
-                }
-                installed
+                fetch_installed_by_tag(
+                    &client,
+                    &api_base,
+                    owner,
+                    repo,
+                    current_version,
+                    &current_semver,
+                )
+                .await?
             } else {
                 None
             };
@@ -190,25 +175,18 @@ pub(crate) async fn fetch_release_candidate_with_policy(
         }
     };
 
-    let Some(candidate) =
-        select_release_candidate(&releases, installed.as_ref(), current_version, feed)
-    else {
-        return Ok(None);
-    };
-
-    // When ordering falls back to SemVer (stable feed or installed build unknown to GitHub),
-    // only offer releases strictly newer than the installed build.
-    if candidate.preview_ordering.is_none() {
-        let next_semver =
-            Version::parse(&candidate.version).map_err(|_| UpdateError::InvalidVersion {
-                version: candidate.version.clone(),
-            })?;
-        if !next_semver.cmp_precedence(&current_semver).is_gt() {
-            return Ok(None);
-        }
-    }
-
-    discovered_release(candidate, &api_base, owner, repo, repository, allow_loopback_http).map(Some)
+    finish_discovery(
+        &releases,
+        installed.as_ref(),
+        current_version,
+        &current_semver,
+        feed,
+        &api_base,
+        owner,
+        repo,
+        repository,
+        allow_loopback_http,
+    )
 }
 
 /// Builds the discovered release offer, keeping loopback fixtures on the API base origin
@@ -245,6 +223,82 @@ pub(crate) fn discovered_release(
         manifest_url,
         release_url,
     })
+}
+
+/// Resolves the installed release through the by-tag API probes (`rune-v`/`v` prefixes by
+/// installed build shape), used when the feed listing carries no installed entry.
+pub(crate) async fn fetch_installed_by_tag(
+    client: &reqwest::Client,
+    api_base: &Url,
+    owner: &str,
+    repo: &str,
+    current_version: &str,
+    current_semver: &Version,
+) -> Result<Option<GithubRelease>, UpdateError> {
+    let prefixes: &[_] = if current_semver.pre.is_empty() {
+        &[RUNE_STABLE_TAG_PREFIX, "v"]
+    } else {
+        &["v"]
+    };
+    let mut installed = None;
+    for prefix in prefixes {
+        let tag = format!("{prefix}{}", current_version.trim());
+        let tag_url = api_url(api_base, owner, repo, &["releases", "tags", &tag], None)?;
+        if let Some(value) = fetch_json(client, tag_url, MAX_SINGLE_RELEASE_JSON_BYTES).await? {
+            let release = parse_release(&value)?;
+            if release.tag_name != tag || !release.is_installed(current_version) {
+                return Err(UpdateError::InvalidManifest {
+                    reason: "GitHub release does not match the installed tag".into(),
+                });
+            }
+            installed = Some(release);
+            break;
+        }
+    }
+    Ok(installed)
+}
+
+/// Shared discovery tail: selects the newest feed release against the installed baseline,
+/// applies the strictly-newer SemVer gate when publication ordering is unavailable, and
+/// builds the offer. Consumers pass their candidate list shaped like API release listings.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish_discovery(
+    list: &[GithubRelease],
+    installed: Option<&GithubRelease>,
+    current_version: &str,
+    current_semver: &Version,
+    feed: UpdateFeed,
+    api_base: &Url,
+    owner: &str,
+    repo: &str,
+    repository: &str,
+    allow_loopback_http: bool,
+) -> Result<Option<DiscoveredRelease>, UpdateError> {
+    let Some(candidate) = select_release_candidate(list, installed, current_version, feed) else {
+        return Ok(None);
+    };
+
+    // When ordering falls back to SemVer (stable feed or installed build unknown to GitHub),
+    // only offer releases strictly newer than the installed build.
+    if candidate.preview_ordering.is_none() {
+        let next_semver =
+            Version::parse(&candidate.version).map_err(|_| UpdateError::InvalidVersion {
+                version: candidate.version.clone(),
+            })?;
+        if !next_semver.cmp_precedence(current_semver).is_gt() {
+            return Ok(None);
+        }
+    }
+
+    discovered_release(
+        candidate,
+        api_base,
+        owner,
+        repo,
+        repository,
+        allow_loopback_http,
+    )
+    .map(Some)
 }
 
 fn has_android_apk(release: &GithubRelease) -> bool {
