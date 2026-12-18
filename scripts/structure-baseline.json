@@ -36,7 +36,6 @@
     "packages/rune-app/src/agent/viewport_tests.rs": 3512,
     "packages/rune-app/src/chat/document/local_images/tests.rs": 2398,
     "packages/rune-app/src/chat/message_actions/tests.rs": 2126,
-    "packages/rune-app/src/chat/queue.rs": 869,
     "packages/rune-app/src/chat/queue/tests.rs": 1598,
     "packages/rune-app/src/chat/reader/tests.rs": 1101,
     "packages/rune-app/src/chat/reading/tests.rs": 1221,

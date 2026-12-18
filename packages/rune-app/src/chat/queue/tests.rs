@@ -1,5 +1,5 @@
 use super::*;
-use crate::files::test_http::Http;
+use crate::{Phase, content::Part, files::test_http::Http, transport::Command};
 use codenomad_client::transport::Event;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
