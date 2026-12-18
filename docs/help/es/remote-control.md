@@ -42,7 +42,7 @@ Solo puede aprobar un dispositivo emparejado en la misma conexión: usa el mismo
 
 ## Emparejar por HTTPS directo {#direct-https}
 
-Los dispositivos pueden emparejarse directamente por la red local o Tailscale con el túnel detenido. Pega el enlace en CodeNomad o escanea el código QR desde CodeNomad en Android. CodeNomad verifica el certificado generado con el enlace. Si el certificado cambia, vuelve a emparejar con un enlace nuevo. Para un servidor guardado, selecciónalo en **Explorar** y pega el enlace en **Nuevo enlace de emparejamiento**. Los navegadores muestran una advertencia si no confían en el certificado. [Los alias DNS y proxies inversos configurados](remote-access.md#upgrading) usan [TLS de confianza](remote-access.md#tls).
+Los dispositivos pueden emparejarse directamente por la red local o Tailscale con el túnel detenido. Pega el enlace en CodeNomad o escanea el código QR desde CodeNomad en Android o iOS. CodeNomad verifica el certificado generado con el enlace. Si el certificado cambia, vuelve a emparejar con un enlace nuevo. Para un servidor guardado, selecciónalo en **Explorar** y pega el enlace en **Nuevo enlace de emparejamiento**. Los navegadores muestran una advertencia si no confían en el certificado. [Los alias DNS y proxies inversos configurados](remote-access.md#upgrading) usan [TLS de confianza](remote-access.md#tls).
 
 Para mantener varios emparejamientos en el mismo perfil del navegador, usa nombres de host distintos. Las cookies se comparten entre los puertos de un mismo nombre de host, así que emparejar en otro puerto sustituye la cookie de emparejamiento anterior de ese navegador.
 
@@ -72,7 +72,7 @@ Cambiar la contraseña local del servidor conserva los dispositivos vinculados. 
 
 1. Si el navegador muestra **Vincular de nuevo este dispositivo**, deja la página abierta. En la aplicación, abre el formulario de conexión desde la fila del servidor guardado o del proyecto.
 2. En el host, elige **Crear nuevo enlace de emparejamiento** para el túnel. Para HTTPS directo, selecciona la **Dirección HTTPS** original en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
-3. Abre el enlace en el mismo perfil del navegador y vuelve a la página en espera. La conexión se comprueba automáticamente cuando la página recupera el foco o vuelve a estar visible; **Comprobar conexión** también permite comprobarla manualmente. En el formulario de conexión del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Si la aplicación de Android muestra **Dirección o enlace del servidor**, también puedes escanear el nuevo código QR con el botón junto al campo.
+3. Abre el enlace en el mismo perfil del navegador y vuelve a la página en espera. La conexión se comprueba automáticamente cuando la página recupera el foco o vuelve a estar visible; **Comprobar conexión** también permite comprobarla manualmente. En el formulario de conexión del servidor guardado, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Si la aplicación de Android o iOS muestra **Dirección o enlace del servidor**, también puedes escanear el nuevo código QR con el botón junto al campo.
 
 La recuperación conserva la página abierta y los borradores; no repite una acción fallida. Comprueba si un envío, respuesta o eliminación surtió efecto antes de reintentarlo.
 

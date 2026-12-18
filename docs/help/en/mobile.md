@@ -14,16 +14,16 @@ Attaching files to prompts and saving downloads or diagnostic reports use Androi
 
 1. From a CodeNomad release, download the unsigned `CodeNomad-ios-<version>-unsigned.ipa`.
 2. Install it with a sideloading tool such as Sideloadly, which signs it with your Apple account. With a free account, sign and install it again every 7 days; install newer versions the same way. On iOS 16 and later, turn on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) before opening it the first time.
-3. On first launch, paste the host’s pairing link into **Server address or link** and tap **Connect**.
+3. To pair, paste the host’s pairing link into **Server address or link** and tap **Connect**, or scan its QR code with the button beside that field. The QR button also works when you need to pair again.
 
-Attaching a device file or saving a download or report opens the system file picker. Paste pairing links in **Server address or link**, install a newer IPA to update, and read notifications in the app. Use a supported browser for web previews or voice features.
+Attaching a device file or saving a download or report opens the system file picker. Install a newer IPA to update, and read notifications in the app. Use a supported browser for web previews or voice features.
 
 ## Connect from a phone or tablet {#connect}
 
 Saved servers are available from **Browse** in an empty tab and **Settings → Servers**. [Restore remote tabs](projects.md#restore-remote-tabs).
 
 1. On the host, open **Settings → Remote Access → Remote Control**. Choose **Start Remote Control**, or [enable direct access](remote-access.md#enable-direct-access) and select a reachable **HTTPS address** under **Direct HTTPS pairing**, then choose **Create HTTPS pairing link**.
-2. In the Android app, use the scanner beside **Server address or link**. On Android or iOS, you can also paste the link there. For browser access, scan the QR code with your phone's camera or open the link in the browser you intend to keep using.
+2. In the Android or iOS app, use the scanner beside **Server address or link**, or paste the link there. For browser access, scan the QR code with your phone's camera or open the link in the browser you intend to keep using.
 
 Direct access requires routing and HTTPS on the selected address. For a generated certificate on a LAN or Tailscale address, CodeNomad verifies the certificate using the pairing link or QR code. In a browser, establish certificate trust first. If you clear site data or switch browser profiles, [pair again](remote-control.md#re-pair).
 

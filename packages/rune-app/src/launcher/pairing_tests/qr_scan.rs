@@ -5,22 +5,22 @@ use rune::{Env, Runtime};
 use std::sync::{Arc, Mutex};
 
 #[test]
-fn qr_scan_button_is_android_only_and_hidden_for_password_reauth() {
+fn qr_scan_button_is_mobile_only_and_hidden_for_password_reauth() {
     assert!(!qr_scan_available(false, false));
     assert!(!qr_scan_available(true, false));
     assert!(qr_scan_available(false, true));
     assert!(!qr_scan_available(true, true));
 
-    // Desktop default renders no QR scan button.
+    // Desktop default renders no QR scan button; mobile (Android/iOS) enables it.
     let mut desktop = crate::init();
     let mut launcher = Launcher::fixture();
     launcher.address = TextEdit::new("");
     desktop.screen = crate::Screen::Launcher(Box::new(launcher));
     let mut rt_desktop = Runtime::new(desktop, crate::view, (412.0, 915.0), Env::new(false, 1.0));
     rt_desktop.frame(0.0);
-    assert!(rt_desktop.find("scan-qr-code").is_none());
+    assert_eq!(rt_desktop.find("scan-qr-code").is_some(), cfg!(mobile));
 
-    // Android disconnected connect screen renders compact QR button beside server-address.
+    // Mobile disconnected connect screen renders compact QR button beside server-address.
     with_locale("fr", || {
         let mut s = crate::init();
         let mut launcher = Launcher::fixture();
@@ -461,4 +461,36 @@ fn qr_scan_rejects_invalid_insecure_non_pairing_and_camera_errors() {
             Some("remoteBrowse.pairingExpired")
         );
     }
+}
+
+#[test]
+fn qr_scan_poll_handles_channel_cancel_and_error() {
+    let mut s = crate::init();
+    let mut launcher = Launcher::fixture();
+    launcher.address = TextEdit::new("");
+    launcher.qr_scan_enabled_for_test = true;
+    launcher.qr_scan_generation = 7;
+    launcher.qr_scan_pending = true;
+    let (tx, rx) = codenomad_client::bounded(1);
+    launcher.qr_scan_read = Some((7, rx));
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+
+    // Quiet cancel (Ok(None)) clears qr_scan_pending without setting an error.
+    tx.try_send(Ok(None)).unwrap();
+    assert!(super::super::connection::poll_qr_scan(&mut s));
+    let l = s.screen.launcher().unwrap();
+    assert!(!l.qr_scan_pending);
+    assert!(l.error.is_none());
+
+    // Permission error surfaces interruption.permission.
+    let (tx_err, rx_err) = codenomad_client::bounded(1);
+    let l = s.screen.launcher_mut().unwrap();
+    l.qr_scan_generation = 8;
+    l.qr_scan_pending = true;
+    l.qr_scan_read = Some((8, rx_err));
+    tx_err.try_send(Err("interruption.permission")).unwrap();
+    assert!(super::super::connection::poll_qr_scan(&mut s));
+    let l = s.screen.launcher().unwrap();
+    assert!(!l.qr_scan_pending);
+    assert_eq!(l.error, Some("interruption.permission"));
 }

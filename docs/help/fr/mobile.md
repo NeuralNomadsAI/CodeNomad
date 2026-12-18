@@ -14,16 +14,16 @@ Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargemen
 
 1. Depuis une version de CodeNomad, téléchargez le fichier non signé `CodeNomad-ios-<version>-unsigned.ipa`.
 2. Installez-le avec un outil d'installation externe comme Sideloadly, qui le signe avec votre compte Apple. Avec un compte gratuit, signez-le et installez-le à nouveau tous les 7 jours ; installez les versions plus récentes de la même façon. Sous iOS 16 et ultérieur, activez le [mode développeur](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) avant de l'ouvrir la première fois.
-3. Au premier lancement, collez le lien de jumelage de l’hôte dans **Adresse ou lien du serveur** et touchez **Se connecter**.
+3. Pour appairer l’appareil, collez le lien de jumelage de l’hôte dans **Adresse ou lien du serveur** et touchez **Se connecter**, ou scannez son code QR avec le bouton à côté du champ. Ce bouton sert aussi pour le réappairage.
 
-Le sélecteur système s’ouvre pour joindre un fichier ou enregistrer un téléchargement ou un rapport. Collez le lien d’appairage dans **Adresse ou lien du serveur**, installez un IPA plus récent pour mettre à jour l’application et consultez les notifications dans l’application. Utilisez un navigateur compatible pour les aperçus web et les fonctions vocales.
+Le sélecteur système s’ouvre pour joindre un fichier ou enregistrer un téléchargement ou un rapport. Installez un IPA plus récent pour mettre à jour l’application et consultez les notifications dans l’application. Utilisez un navigateur compatible pour les aperçus web et les fonctions vocales.
 
 ## Se connecter depuis un téléphone ou une tablette {#connect}
 
 Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet vide et dans **Paramètres → Serveurs**. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 
 1. Sur l’hôte, ouvrez **Paramètres** → **Accès distant** → **Contrôle à distance**. Choisissez **Démarrer le contrôle à distance** ou [activez l’accès direct](remote-access.md#enable-direct-access), sélectionnez une **Adresse HTTPS** accessible sous **Appairage HTTPS direct** et choisissez **Créer un lien d’appairage HTTPS**.
-2. Dans l’appli Android, utilisez le lecteur à côté de **Adresse ou lien du serveur**. Sur Android ou iOS, vous pouvez aussi y coller le lien. Pour utiliser le navigateur, scannez le QR avec l’appareil photo ou ouvrez le lien dans le navigateur que vous souhaitez conserver.
+2. Dans l’appli Android ou iOS, utilisez le lecteur à côté de **Adresse ou lien du serveur**, ou collez-y le lien. Pour utiliser le navigateur, scannez le QR avec l’appareil photo ou ouvrez le lien dans le navigateur que vous souhaitez conserver.
 
 L’accès direct nécessite un routage vers l’adresse choisie et HTTPS sur cette adresse. Pour un certificat généré sur une adresse LAN ou Tailscale, CodeNomad le vérifie à partir du lien d’appairage ou du code QR. Dans un navigateur, établissez d’abord la confiance dans le certificat. Si vous effacez les données du site ou changez de profil de navigateur, [appairez de nouveau](remote-control.md#re-pair).
 

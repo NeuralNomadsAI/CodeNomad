@@ -14,16 +14,16 @@ Android veya iPhone/iPad uygulamasıyla ya da mobil tarayıcıyla devam edin. Pr
 
 1. Bir CodeNomad sürümünden imzasız `CodeNomad-ios-<version>-unsigned.ipa` dosyasını indirin.
 2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
-3. İlk açılışta ana makinenin eşleştirme bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın ve **Bağlan** düğmesine dokunun.
+3. Eşleştirmek için ana makinenin eşleştirme bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırıp **Bağlan** düğmesine dokunun veya yanındaki düğmeyle QR kodunu tarayın. QR düğmesi yeniden eşleştirirken de çalışır.
 
-Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Eşleştirme bağlantılarını **Sunucu adresi veya bağlantısı** alanına yapıştırın, güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Web önizlemeleri veya ses özellikleri için desteklenen bir tarayıcı kullanın.
+Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Web önizlemeleri veya ses özellikleri için desteklenen bir tarayıcı kullanın.
 
 ## Bir telefon veya tabletten bağlanın {#connect}
 
 Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzerinden kullanılabilir. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 
 1. Ana bilgisayarda **Ayarlar** → **Uzak Erişim** → **Uzaktan Kontrol** bölümünü açın. **Uzaktan Kontrolü başlat** seçeneğini kullanın veya [doğrudan erişimi etkinleştirin](remote-access.md#enable-direct-access), **Doğrudan HTTPS eşleştirme** altında erişilebilir bir **HTTPS adresi** seçin ve **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
-2. Android uygulamasında **Sunucu adresi veya bağlantısı** yanındaki tarayıcıyı kullanın. Android ve iOS’ta bağlantıyı bu alana da yapıştırabilirsiniz. Tarayıcı için QR kodunu kamerayla tarayın veya bağlantıyı kullanmaya devam edeceğiniz tarayıcıda açın.
+2. Android veya iOS uygulamasında **Sunucu adresi veya bağlantısı** yanındaki tarayıcıyı kullanın veya bağlantıyı bu alana yapıştırın. Tarayıcı için QR kodunu kamerayla tarayın veya bağlantıyı kullanmaya devam edeceğiniz tarayıcıda açın.
 
 Doğrudan erişim için seçilen adrese yönlendirme ve HTTPS gerekir. LAN veya Tailscale adresinde oluşturulan sertifikayı CodeNomad, eşleştirme bağlantısı veya QR koduyla doğrular. Tarayıcıda önce sertifikaya güveni yapılandırın. Site verilerini temizlerseniz veya tarayıcı profilini değiştirirseniz [yeniden eşleştirin](remote-control.md#re-pair).
 
