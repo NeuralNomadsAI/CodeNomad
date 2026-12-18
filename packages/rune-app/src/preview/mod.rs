@@ -372,7 +372,7 @@ pub(crate) fn is_occluded(s: &State) -> bool {
     crate::shell::occludes_preview(s)
         || crate::composer::menu::more_open(s)
         || s.shell.has_floating()
-        || s.shell.header_menu_open
+        || s.shell.has_menu_open()
         || crate::shell::notifications::has_visible_bubbles(s)
         || crate::settings::transcript_filters::is_open(s)
         || s.popup_fallback.is_some()

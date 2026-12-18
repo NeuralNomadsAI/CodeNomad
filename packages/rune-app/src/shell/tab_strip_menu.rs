@@ -1,0 +1,227 @@
+use super::{Panels, breakpoints, host_supports_remote_control, notifications};
+use crate::{State, screen, settings, strings::t};
+use rune::El;
+use rune_theme_codenomad::{
+    action_menu::{self, Item, SurfaceOptions},
+    shell::icons::{BELL, REMOTE, SETTINGS},
+    tabs::overflow_trigger,
+};
+use std::rc::Rc;
+
+pub(crate) const TRIGGER: &str = "project-tabs-actions-menu";
+const POPOVER: &str = "project-tabs-actions-popover";
+
+const ITEM_PREFERENCES: &str = "tab-strip-menu-preferences";
+const ITEM_NOTIFICATIONS: &str = "tab-strip-menu-notifications";
+const ITEM_REMOTE: &str = "tab-strip-menu-remote";
+
+pub(crate) fn is_collapsed(s: &State) -> bool {
+    breakpoints::tab_strip_actions_collapsed(s.shell.width())
+}
+
+pub(crate) fn close(s: &mut State) {
+    s.shell.tab_strip_menu_open = false;
+}
+
+fn last_item_key(s: &State) -> &'static str {
+    if host_supports_remote_control(s) {
+        ITEM_REMOTE
+    } else {
+        ITEM_NOTIFICATIONS
+    }
+}
+
+pub(crate) fn trigger(s: &State, touch: bool, skip_tab: bool) -> El {
+    notifications::sync_touch(s, touch);
+    let open_now = s.shell.tab_strip_menu_open;
+    let label = t("messageItem.actions.more");
+    let unread = notifications::unread_badge(s);
+    let last = last_item_key(s);
+    let scope = s.input_scope.clone();
+    overflow_trigger(
+        label,
+        unread,
+        open_now,
+        touch,
+        skip_tab,
+        TRIGGER,
+        POPOVER,
+        Some(ITEM_PREFERENCES.to_owned()),
+        Some(last.to_owned()),
+        move |s: &mut State, toggle, tx| {
+            if !s.current_scope(&scope) {
+                return false;
+            }
+            if toggle && s.shell.tab_strip_menu_open {
+                close(s);
+                false
+            } else {
+                Panels::dismiss_outside(s, tx);
+                s.shell.tab_strip_menu_open = true;
+                true
+            }
+        },
+    )
+}
+
+fn menu_item(
+    key: &'static str,
+    glyph: &'static action_menu::Glyph,
+    label: String,
+    active: bool,
+    press: impl Fn(&mut State, &mut rune::Tx) + 'static,
+) -> Item<State> {
+    let mut item = Item::new(key, &label, press);
+    item.icon = Some(Rc::new(move || {
+        action_menu::item_icon_active(glyph, active)
+    }));
+    item.selected = active;
+    item
+}
+
+pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
+    if !s.shell.tab_strip_menu_open || s.workspace.is_none() || !is_collapsed(s) {
+        return;
+    }
+    let scope = s.input_scope.clone();
+    let mut items = Vec::with_capacity(3);
+
+    items.push(menu_item(
+        ITEM_PREFERENCES,
+        &SETTINGS,
+        t("settings.title").to_owned(),
+        settings::is_preferences_open(s),
+        screen::action_tx(&scope, |s, tx| {
+            close(s);
+            Panels::dismiss_outside(s, tx);
+            settings::open_preferences(s);
+        }),
+    ));
+
+    let bell_title = t("toastHistory.title");
+    let bell_label = notifications::unread_badge(s).map_or_else(
+        || bell_title.to_owned(),
+        |(_, count)| format!("{bell_title} · {count}"),
+    );
+    items.push(menu_item(
+        ITEM_NOTIFICATIONS,
+        &BELL,
+        bell_label,
+        notifications::history_open(s),
+        screen::action_tx(&scope, |s, tx| {
+            close(s);
+            Panels::dismiss_outside(s, tx);
+            notifications::open_history(s, tx);
+        }),
+    ));
+
+    if host_supports_remote_control(s) {
+        items.push(menu_item(
+            ITEM_REMOTE,
+            &REMOTE,
+            t("instanceTabs.remote.ariaLabel").to_owned(),
+            false,
+            screen::action_tx(&scope, |s, tx| {
+                close(s);
+                Panels::dismiss_outside(s, tx);
+                settings::open_remote(s);
+            }),
+        ));
+    }
+
+    overlays.push(action_menu::surface(
+        POPOVER.into(),
+        t("messageItem.actions.more"),
+        TRIGGER,
+        SurfaceOptions {
+            bounds: Some("application-shell"),
+            min_width: Some(action_menu::HEADER_MIN_WIDTH),
+            ..Default::default()
+        },
+        action_menu::controlled_rows(items, true),
+        screen::action_tx(&scope, |s, _| close(s)),
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gallery::shell::fixture;
+    use rune::{Cx, Env, Runtime};
+
+    fn english(s: &State, cx: &mut Cx<State>) -> El {
+        crate::strings::with_locale("en", || crate::view(s, cx))
+    }
+
+    fn settle(rt: &mut Runtime<State>) {
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt
+            .find(key)
+            .unwrap_or_else(|| panic!("missing `{key}` in element tree"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    #[test]
+    fn narrow_project_tab_strip_collapses_actions_into_overflow_menu() {
+        for (touch, size) in [(false, (600.0, 800.0)), (true, (390.0, 844.0))] {
+            let mut state = crate::init();
+            fixture(&mut state);
+            state.shell.touch_override = touch;
+            let project = state.screen.launcher().unwrap().project.clone().unwrap();
+            state.workspace = Some(crate::workspace::Ui::new());
+            crate::workspace::opened(&mut state, &project);
+            let mut rt = Runtime::new(state, english, size, Env::new(false, 1.0));
+            settle(&mut rt);
+
+            assert!(
+                rt.find(TRIGGER).is_some(),
+                "overflow trigger missing (touch={touch})"
+            );
+            assert!(rt.find("open-preferences").is_none());
+            assert!(rt.find("notification-history-toggle").is_none());
+            assert!(rt.find("open-remote-control").is_none());
+
+            click(&mut rt, TRIGGER);
+            assert!(rt.state.shell.tab_strip_menu_open);
+            assert!(rt.find(POPOVER).is_some());
+            assert!(rt.find(ITEM_PREFERENCES).is_some());
+            assert!(rt.find(ITEM_NOTIFICATIONS).is_some());
+            assert!(rt.find(ITEM_REMOTE).is_some());
+
+            click(&mut rt, ITEM_NOTIFICATIONS);
+            assert!(!rt.state.shell.tab_strip_menu_open);
+            assert!(notifications::history_open(&rt.state));
+            click(&mut rt, "notification-history-close");
+            assert!(!notifications::history_open(&rt.state));
+        }
+    }
+
+    #[test]
+    fn widening_viewport_restores_inline_actions_and_closes_overflow_menu() {
+        let mut state = crate::init();
+        fixture(&mut state);
+        let project = state.screen.launcher().unwrap().project.clone().unwrap();
+        state.workspace = Some(crate::workspace::Ui::new());
+        crate::workspace::opened(&mut state, &project);
+        let mut rt = Runtime::new(state, english, (600.0, 800.0), Env::new(false, 1.0));
+        settle(&mut rt);
+
+        click(&mut rt, TRIGGER);
+        assert!(rt.state.shell.tab_strip_menu_open);
+
+        rt.set_viewport((900.0, 800.0), 1.0);
+        settle(&mut rt);
+        assert!(!rt.state.shell.tab_strip_menu_open);
+        assert!(rt.find(TRIGGER).is_none());
+        assert!(rt.find("open-preferences").is_some());
+        assert!(rt.find("notification-history-toggle").is_some());
+        assert!(rt.find("open-remote-control").is_some());
+    }
+}

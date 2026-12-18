@@ -154,8 +154,9 @@ pub(crate) use window::gallery;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) use window::titlebar_menu_hooks;
 pub(crate) use window::{
-    close, close_request, direct_entry, entries, open_info, open_notifications, open_opencode,
-    open_preferences, open_providers, open_remote, open_sidecars, open_voice,
+    close, close_request, direct_entry, entries, is_preferences_open, open_info,
+    open_notifications, open_opencode, open_preferences, open_providers, open_remote,
+    open_sidecars, open_voice,
 };
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use window::{settle_close, warn_save_failed};

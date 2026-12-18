@@ -1,9 +1,9 @@
 use crate::{
-    Length, catalogue,
+    Length, action_menu, catalogue,
     icon_button::{IconButton, IconButtonSurface},
     layout, tokens,
 };
-use rune::{El, Icon, Tx};
+use rune::{El, Icon, TextStyle, Tx, row, text};
 
 pub(super) const TOUCH_BAR_TARGET: f32 = 44.0;
 
@@ -176,4 +176,51 @@ fn bar_button_state<S: 'static>(
         .activate_on_space(false)
         .on_press_tx(invoke)
         .build()
+}
+
+/// Overflow `…` trigger for the project tab strip's trailing bar actions on narrow viewports.
+#[allow(clippy::too_many_arguments)]
+pub fn overflow_trigger<S: 'static>(
+    label: &str,
+    unread: Option<(String, String)>,
+    open: bool,
+    touch: bool,
+    skip_tab: bool,
+    trigger_key: &str,
+    menu_key: &str,
+    first: Option<String>,
+    last: Option<String>,
+    change: impl Fn(&mut S, bool, &mut Tx) -> bool + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let side = if touch {
+        TOUCH_BAR_TARGET
+    } else {
+        t.length(Length::TouchCompact).px()
+    };
+    let name = unread.as_ref().map_or_else(
+        || label.to_owned(),
+        |(_, count)| format!("{label} · {count}"),
+    );
+    let trigger = action_menu::MenuTrigger::toolbar(name, touch)
+        .help(label)
+        .size(side)
+        .icon_size(t.length(Length::Icon).px())
+        .surface(IconButtonSurface::Fill("new-tab-bg"))
+        .focus_ring_role("accent-primary");
+    let button =
+        action_menu::trigger_view(trigger, open, trigger_key, menu_key, first, last, change)
+            .tab_index(if skip_tab { -1 } else { 0 });
+    row()
+        .center_y()
+        .child(button)
+        .children(unread.map(|(count, _)| {
+            text(count)
+                .key("notification-bell-badge")
+                .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
+                .color(t.color("accent-primary"))
+                .pin(None, Some(2.0), Some(2.0), None)
+                .inert()
+                .a11y_hidden()
+        }))
 }

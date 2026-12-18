@@ -150,7 +150,7 @@ fn focused_non_composer_text_field(s: &State, tx: &Tx) -> bool {
 }
 
 fn composer_popup_open(s: &State) -> bool {
-    s.shell.header_menu_open
+    s.shell.has_menu_open()
         || crate::composer::menu::more_open(s)
         || crate::settings::transcript_filters::is_open(s)
         || super::session_actions::sort_open(s)
@@ -177,6 +177,7 @@ fn user_message_jump_allowed(s: &State, tx: &Tx) -> bool {
             | "composer-more:trigger"
             | "worktree-selector"
             | crate::shell::HEADER_MENU_TRIGGER
+            | crate::shell::TAB_STRIP_MENU_TRIGGER
     ) && !focused.ends_with("-selector")
         && !focused.ends_with("-filter")
         && !focused.ends_with("-trigger")
@@ -635,7 +636,7 @@ fn composer_takes_unfocused_input(s: &State, event: &KeyEvent, tx: &Tx) -> bool 
         || modal_open(s)
         || global_blocked(s, event, tx)
         || s.shell.has_floating()
-        || s.shell.header_menu_open
+        || s.shell.has_menu_open()
         || crate::settings::transcript_filters::is_open(s)
         || crate::composer::menu::more_open(s)
         || s.status_services.background_shells.output_dialog.is_some()

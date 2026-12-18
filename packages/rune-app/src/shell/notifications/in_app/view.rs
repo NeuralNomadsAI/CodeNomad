@@ -16,11 +16,13 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
     entry_with(s, touch, skip_tab, true)
 }
 
-fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
-    let inbox = &s.notifications.in_app;
-    inbox.touch.set(touch);
-    let unread = inbox.unread();
-    let count = (unread > 0).then(|| {
+pub(crate) fn sync_touch(s: &State, touch: bool) {
+    s.notifications.in_app.touch.set(touch);
+}
+
+pub(crate) fn unread_badge(s: &State) -> Option<(String, String)> {
+    let unread = s.notifications.in_app.unread();
+    (unread > 0).then(|| {
         (
             if unread > 9 {
                 "9+".into()
@@ -29,7 +31,13 @@ fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
             },
             t("toastHistory.unread").replace("{count}", &unread.to_string()),
         )
-    });
+    })
+}
+
+fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
+    let inbox = &s.notifications.in_app;
+    sync_touch(s, touch);
+    let count = unread_badge(s);
     let on_press = |s: &mut State, tx: &mut Tx| {
         crate::shell::Panels::dismiss_outside(s, tx);
         if s.notifications.in_app.opened {
@@ -74,7 +82,12 @@ pub(crate) fn open_history(s: &mut State, tx: &mut Tx) {
 pub(super) fn close(s: &mut State, tx: &mut Tx) {
     s.notifications.in_app.resume_bubbles(tx.clock());
     s.notifications.in_app.sync_wake(tx);
-    tx.return_focus(theme::ANCHOR, tx.focus_visible());
+    let anchor = if s.workspace.is_some() && crate::shell::tab_strip_menu::is_collapsed(s) {
+        crate::shell::TAB_STRIP_MENU_TRIGGER
+    } else {
+        theme::ANCHOR
+    };
+    tx.return_focus(anchor, tx.focus_visible());
     tx.instant();
 }
 

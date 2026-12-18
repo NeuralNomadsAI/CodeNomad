@@ -18,7 +18,7 @@ mod messages;
 pub(crate) use in_app::test_update_bubbles;
 pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
-    measure as measure_notices, open_history, tick as poll_app_notices,
+    measure as measure_notices, open_history, sync_touch, tick as poll_app_notices, unread_badge,
 };
 #[cfg(mobile)]
 pub(crate) use messages::deliver_error_now;

@@ -19,12 +19,17 @@ pub(crate) fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
             closable: tab.closable,
         })
         .collect();
-    let actions = crate::settings::entries(s, touch, skip_tab)
-        .into_iter()
-        .chain(std::iter::once(super::notifications::history_entry(
-            s, touch, skip_tab,
-        )))
-        .chain(super::remote_control_entry(s, touch, skip_tab));
+    let actions: Vec<El> = if super::tab_strip_menu::is_collapsed(s) {
+        vec![super::tab_strip_menu::trigger(s, touch, skip_tab)]
+    } else {
+        crate::settings::entries(s, touch, skip_tab)
+            .into_iter()
+            .chain(std::iter::once(super::notifications::history_entry(
+                s, touch, skip_tab,
+            )))
+            .chain(super::remote_control_entry(s, touch, skip_tab))
+            .collect()
+    };
     let search_visible = crate::timeline::search::available(s);
     let close_shadowed: &[&str] = if !super::launcher_replaces_project(s)
         && s.screen.launcher().is_some_and(|l| l.project.is_some())

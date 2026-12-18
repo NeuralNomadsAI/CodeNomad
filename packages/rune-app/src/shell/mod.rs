@@ -29,6 +29,8 @@ pub(crate) mod status_services;
 pub(crate) mod status_usage;
 pub(crate) mod tab_rename;
 pub(crate) mod tab_strip;
+pub(crate) mod tab_strip_menu;
+pub(crate) use tab_strip_menu::TRIGGER as TAB_STRIP_MENU_TRIGGER;
 pub(crate) mod temporary;
 #[cfg(target_arch = "wasm32")]
 mod web_orientation;

@@ -42,6 +42,7 @@ pub struct Panels {
     floating_epoch: u64,
     resizing: Option<ActivePanelResize>,
     pub(crate) header_menu_open: bool,
+    pub(crate) tab_strip_menu_open: bool,
     pub(crate) pending_header_palette: bool,
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
     pub(crate) new_instance_launcher: Box<super::new_instance_launcher::LauncherMenu>,
@@ -76,6 +77,7 @@ impl Default for Panels {
             floating_epoch: 0,
             resizing: None,
             header_menu_open: false,
+            tab_strip_menu_open: false,
             pending_header_palette: false,
             directory_browser: Box::default(),
             new_instance_launcher: Box::default(),
@@ -307,6 +309,9 @@ impl Panels {
         let prev_floating = self.floating;
         let sessions_were_visible = self.visible(0);
         self.width = width;
+        if !super::breakpoints::tab_strip_actions_collapsed(width) {
+            self.tab_strip_menu_open = false;
+        }
         self.touch = touch;
         let portrait = self.resolve_portrait(width, height, touch, screen_portrait);
         if touch && width > 0.0 && height > 0.0 && !self.touch_initialized {
@@ -362,8 +367,13 @@ impl Panels {
         self.docked(self.wanted())[index].is_some() || self.floating == Some(index)
     }
 
+    pub(crate) fn has_menu_open(&self) -> bool {
+        self.header_menu_open || self.tab_strip_menu_open
+    }
+
     fn toggle(&mut self, index: usize, tx: &mut Tx) {
         self.header_menu_open = false;
+        self.tab_strip_menu_open = false;
         self.pending_header_palette = false;
         if self.floating == Some(index) {
             self.close_floating(tx);
@@ -412,6 +422,7 @@ impl Panels {
         self.floating = None;
         self.resizing = None;
         self.header_menu_open = false;
+        self.tab_strip_menu_open = false;
         self.pending_header_palette = false;
         self.directory_browser.dismiss();
         self.new_instance_launcher.dismiss();
@@ -421,6 +432,9 @@ impl Panels {
     pub fn dismiss_outside(s: &mut State, tx: &mut Tx) {
         let mut changed = s.shell.floating.take().is_some();
         if std::mem::take(&mut s.shell.header_menu_open) {
+            changed = true;
+        }
+        if std::mem::take(&mut s.shell.tab_strip_menu_open) {
             changed = true;
         }
         if s.titlebar_menu.dismiss() {

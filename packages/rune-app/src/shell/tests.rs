@@ -585,7 +585,7 @@ fn topbar_shows_three_icon_actions_on_desktop_and_touch_and_gates_remote_by_capa
             state.workspace = Some(crate::workspace::Ui::new());
             crate::workspace::opened(&mut state, &project);
             let size = if touch {
-                (390.0, 844.0)
+                (900.0, 844.0)
             } else {
                 (1400.0, 900.0)
             };
