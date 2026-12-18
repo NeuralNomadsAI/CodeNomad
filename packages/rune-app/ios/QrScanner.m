@@ -73,6 +73,7 @@ static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
                   cancelTitle:(NSString *)cancelTitle
                    completion:(CodeNomadQrCompletion *)completion;
 - (BOOL)prepareSession;
+- (void)flushPendingDismiss;
 @end
 
 @implementation CodeNomadQrScannerController
@@ -164,7 +165,9 @@ static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
     self.appeared = YES;
     [self updatePreviewOrientation];
     if (self.pendingDismiss) {
-        [self flushPendingDismiss];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self flushPendingDismiss];
+        });
         return;
     }
     if (!self.handled) {
@@ -295,6 +298,11 @@ static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
     if (!self.pendingDismiss) {
         return;
     }
+    if (self.isBeingPresented || self.navigationController.isBeingPresented ||
+        self.navigationController.transitionCoordinator != nil ||
+        self.transitionCoordinator != nil) {
+        return;
+    }
     self.pendingDismiss = NO;
     int32_t status = self.pendingStatus;
     NSString *payload = self.pendingPayload;
@@ -320,11 +328,14 @@ static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
         self.pendingStatus = status;
         self.pendingPayload = payload;
         if (coordinator != nil) {
-            [coordinator animateAlongsideTransition:nil
-                                         completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
-                                             (void)ctx;
-                                             [self flushPendingDismiss];
-                                         }];
+            [coordinator
+                animateAlongsideTransition:nil
+                                completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+                                    (void)ctx;
+                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                        [self flushPendingDismiss];
+                                    });
+                                }];
         }
         return;
     }
@@ -439,7 +450,11 @@ static void codenomad_present_scanner(NSString *title,
     nav.navigationBar.tintColor = [UIColor whiteColor];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.presentationController.delegate = scanner;
-    [presenter presentViewController:nav animated:YES completion:nil];
+    [presenter presentViewController:nav
+                            animated:YES
+                          completion:^{
+                              [scanner flushPendingDismiss];
+                          }];
 }
 
 void codenomad_ios_start_qr_scan(const char *title_utf8,
