@@ -286,7 +286,9 @@ pub(super) fn preview_button(
                 if let Some(files) = &mut s.files {
                     files.close_reader();
                 }
-                crate::workspace::close_mission_reader(s);
+                if let Some(ui) = &mut s.workspace {
+                    ui.close_mission_reader();
+                }
             } else {
                 crate::git::restore_reading_if_closed(s, was_open, tx);
             }

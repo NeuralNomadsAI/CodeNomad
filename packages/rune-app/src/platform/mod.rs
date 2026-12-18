@@ -216,65 +216,22 @@ pub fn attachment_export_available() -> bool {
     }
 }
 
-pub fn export_attachment(
-    s: &mut crate::State,
-    tx: &mut rune::Tx,
-    token: u64,
-    name: &str,
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_picked_file(
+    file: rune::file_dialog::FileHandle,
     bytes: std::sync::Arc<Vec<u8>>,
-) {
-    let name = name
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|name| !matches!(*name, "" | "." | ".."))
-        .unwrap_or_else(|| crate::strings::t("messageItem.attachment.defaultName"));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let scope = s.input_scope.clone();
-        tx.pick_save_file(
-            rune::file_dialog::FileDialogOptions {
-                file_name: Some(name.into()),
-                ..Default::default()
-            },
-            move |s: &mut crate::State, result, _| {
-                if !s.current_scope(&scope) {
-                    return;
-                }
-                match result {
-                    Ok(Some(file)) => {
-                        if !crate::chat::attachments::Reader::confirm_save_dialog(s, token) {
-                            return;
-                        }
-                        let (out, input) = codenomad_client::bounded(1);
-                        s.attachments.write = Some(input);
-                        let wake = s.wake.clone();
-                        spawn(async move {
-                            let ok = tokio::task::spawn_blocking(move || {
-                                file.write_bytes(bytes.as_slice())
-                            })
-                            .await
-                            .is_ok_and(|result| result.is_ok());
-                            if out.send(ok).await.is_ok() {
-                                wake();
-                            }
-                        });
-                    }
-                    Ok(None) => {
-                        crate::chat::attachments::Reader::dismiss_save_dialog(s, token, false);
-                    }
-                    Err(_) => {
-                        crate::chat::attachments::Reader::dismiss_save_dialog(s, token, true);
-                    }
-                }
-            },
-        );
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (tx, token);
-        s.attachments
-            .finish_immediate_save(web_attachment::download(name, bytes.as_slice()).is_err());
-    }
+    wake: codenomad_client::Wake,
+) -> codenomad_client::Receiver<bool> {
+    let (out, input) = codenomad_client::bounded(1);
+    spawn(async move {
+        let ok = tokio::task::spawn_blocking(move || file.write_bytes(bytes.as_slice()))
+            .await
+            .is_ok_and(|result| result.is_ok());
+        if out.send(ok).await.is_ok() {
+            wake();
+        }
+    });
+    input
 }
 /// Called after Rune releases the event loop; process waits remain outside active UI work.
 pub fn finish() {

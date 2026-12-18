@@ -217,7 +217,8 @@ pub(crate) fn relative_worktree_path(root: &str, target: &str) -> String {
 pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
     let Some(ui) = s.git.owner.as_ref().filter(|ui| {
         ui.repository() == git::Repository::Git
-            && crate::workspace::active_session(s) == Some(ui.backend.session.as_str())
+            && s.workspace.as_ref().and_then(|ui| ui.active_session())
+                == Some(ui.backend.session.as_str())
     }) else {
         return rune::el();
     };

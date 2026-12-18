@@ -29,6 +29,8 @@ pub(crate) fn set_browser_file_wrap(wrap: bool) {
 }
 
 const FILE_DRAFT_BYTES: usize = 256 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TRANSCRIPTS_CACHE_FILE: &str = "recent-transcripts-v1.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RestoreMode {

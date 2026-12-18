@@ -161,7 +161,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                 move |s: &mut State, tx: &mut Tx| match target.clone() {
                     Some(EditTarget::Composer) => {
                         tx.focus("composer", false);
-                        crate::composer::clipboard::apply_edit_action(s, command, tx);
+                        (s.titlebar_menu.hooks.apply_composer_edit)(s, command, tx);
                     }
                     Some(EditTarget::Field { anchor, path }) => {
                         if let Some(event) = event.clone() {

@@ -5,7 +5,7 @@ use crate::{Message, State, platform};
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
 
-pub(crate) const FILE: &str = "recent-transcripts-v1.json";
+pub(crate) const FILE: &str = crate::platform::storage::TRANSCRIPTS_CACHE_FILE;
 const FILE_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]

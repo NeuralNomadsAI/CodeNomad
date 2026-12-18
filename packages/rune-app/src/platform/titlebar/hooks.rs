@@ -21,6 +21,8 @@ pub(crate) struct Hooks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) on_main_window_ready: fn(&mut State, rune::WindowHandle),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) apply_composer_edit: fn(&mut State, &str, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) menu: MenuHooks,
 }
 

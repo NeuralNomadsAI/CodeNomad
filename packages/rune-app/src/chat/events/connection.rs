@@ -496,7 +496,16 @@ pub(crate) fn on_pairing_lost(s: &mut State) {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn poll_pairing(s: &mut State, tx: &mut rune::Tx) -> bool {
     let was_pairing_required = platform::pairing::required(s);
-    let changed = platform::pairing::poll(s, tx);
+    let changed = platform::pairing::poll(
+        s,
+        tx,
+        |s, tx| {
+            crate::chat::events::poll_chat(s, 64);
+            s.composer.picker.set_attachments_supported(false);
+            let _ = crate::composer::menu::poll(s, tx);
+        },
+        crate::chat::reader::cancel_page,
+    );
     if !was_pairing_required && platform::pairing::required(s) {
         on_pairing_lost(s);
     }

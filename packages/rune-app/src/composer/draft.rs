@@ -80,6 +80,10 @@ pub struct Draft {
     pub(crate) literal_spans: Vec<Range<usize>>,
 }
 impl Draft {
+    pub(crate) fn restore_literal_marks(&self, edit: &mut TextEdit) {
+        super::literal::restore(edit, &self.literal_spans);
+    }
+
     pub(crate) fn retained_bytes(&self, seen: &mut std::collections::HashSet<usize>) -> usize {
         self.attachments.iter().fold(0usize, |total, attachment| {
             let weight = match attachment {

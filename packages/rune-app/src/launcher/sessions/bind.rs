@@ -243,17 +243,15 @@ fn bind_at(
     {
         s.saved_form_drafts.save(out_base, out_ws, out_ses, agent);
     }
-    crate::composer::recall::restore(s);
-    let picker = transition
-        .same_checkout
-        .then(|| std::mem::take(&mut s.composer.picker));
     if !transition.same_session {
         crate::chat::session_cache::remember(s);
     }
-    let draft = crate::workspace::bound_with_adopt(s, &b, should_adopt);
-    if let Some(picker) = picker {
-        s.composer.picker.reuse_checkout(picker, &b);
-    }
+    let draft = crate::workspace::bound_with_adopt_and_checkout(
+        s,
+        &b,
+        should_adopt,
+        transition.same_checkout,
+    );
     let timeline_rebind = crate::timeline::rebind_state(s);
     s.transcript_display.bind(&b.base, &b.workspace, &b.session);
     s.transcript_display.messages.seed_backend(b.clone());
@@ -306,7 +304,7 @@ fn bind_at(
         }
     }
     s.draft = TextEdit::new(draft);
-    crate::composer::literal::restore(&mut s.draft, &s.composer.draft.literal_spans);
+    s.composer.draft.restore_literal_marks(&mut s.draft);
     if transition.enter_loading_phase {
         s.phase = Phase::Loading;
     }

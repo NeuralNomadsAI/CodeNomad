@@ -169,7 +169,11 @@ pub(crate) fn detach_session(s: &mut crate::State) {
             files.online(is_online);
         }
     }
+    let attach_git = s.git.owner.is_none() && backend.is_some();
     crate::git::detach_session_owner(s, backend.as_ref(), is_online);
+    if attach_git {
+        crate::workspace::restore_files_mode(s);
+    }
 }
 
 pub(crate) fn project_opened(s: &mut crate::State) {

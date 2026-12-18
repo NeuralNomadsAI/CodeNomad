@@ -17,7 +17,8 @@ pub(super) use capture::{
     OutgoingPrompt, capture_draft, poll_outgoing_prompts, settle_outgoing_prompt,
 };
 pub use capture::{
-    capture, draft_changed, prompt_post_pending, release_prompt, unconfirmed_drafts_full,
+    capture, draft_changed, prompt_post_pending, release_prompt, settle_unconfirmed_pending,
+    unconfirmed_drafts_full,
 };
 #[cfg(test)]
 pub(super) use closed::peek_closed_state_for_scope;
@@ -34,7 +35,9 @@ pub(super) use deletion::{
 };
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub use delivery::bound;
+#[cfg(test)]
 pub use delivery::bound_with_adopt;
+pub use delivery::bound_with_adopt_and_checkout;
 pub(super) use delivery::sync_pending_closed_projections;
 pub(super) use probes::{
     RestoredProbeOutcome, RestoredProbeResult, RestoredProbeTarget,

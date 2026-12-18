@@ -58,13 +58,14 @@ pub(crate) fn mission_has_reader(s: &State) -> bool {
         && mission_owner(s).is_some_and(missions::Panel::has_reader)
 }
 
-pub(crate) fn close_mission_reader(s: &mut State) -> Option<String> {
-    if let Some(ui) = &mut s.workspace
-        && let Some(panel) = &mut ui.entries[ui.active].missions
-    {
-        return panel.close_reader();
+impl super::super::Ui {
+    pub(crate) fn close_mission_reader(&mut self) -> Option<String> {
+        self.entries[self.active].missions.as_mut()?.close_reader()
     }
-    None
+}
+
+pub(crate) fn close_mission_reader(s: &mut State) -> Option<String> {
+    s.workspace.as_mut()?.close_mission_reader()
 }
 
 pub(crate) fn restore_mission_reader_focus(s: &State, back: Option<String>, tx: &mut rune::Tx) {
