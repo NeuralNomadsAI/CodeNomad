@@ -32,13 +32,29 @@ downloads those assets from the draft and verifies minisign and SHA-256 over the
 bytes. It signs `latest-rune.json`, verifies the signature and checks both
 uploaded digests before publishing the draft.
 
-`crates/codenomad-desktop-updater/src/github.rs` and `manifest.rs` select the
-release. Stable ranks eligible published, non-prerelease releases with a Rune
-manifest by SemVer and requires a version strictly greater than the installed
-version. Preview excludes alpha-tagged releases; Alpha includes them. Both
-rank eligible releases by publication time. On desktop they stop at the first
-eligible page; Stable and Android compare candidates across pages. All scans
-are bounded at 20 pages. For Preview and Alpha, discovery uses the listed
+`crates/codenomad-desktop-updater/src/free.rs` discovers the release from
+free sources first; `github.rs` and `manifest.rs` own the API page scans that
+every free-path miss falls back to. Stable follows the `releases/latest`
+redirect on `https://github.com` and offers the target tag only when it names
+a stable release strictly newer than the installed version and a status-only
+probe of `latest-rune.json` answers; the happy path spends zero
+`api.github.com` requests and the offer omits `publishedAt` and notes.
+Preview and Alpha walk `releases.atom` newest-first with status-only asset
+probes, taking publication timestamps from the entries when present (the
+server monitor also takes release notes from them). On Android, free-path
+eligibility probes the exact expected APK asset names and
+`latest-rune.json.sig`; an incomplete probe set is a miss (the atom walk
+skips such entries and keeps scanning), so the `run_check` APK cross-check
+stays exact. Free-path requests carry a 5 s connect and 10 s total budget per
+request, independent of the API clients' timeouts. Every free-path miss (404,
+invalid redirect target, transport error, parse failure, incomplete Android
+probe set) silently falls back to the existing API page scans: Stable ranks
+eligible published, non-prerelease releases with a Rune manifest by SemVer
+and requires a version strictly greater than the installed version. Preview
+excludes alpha-tagged releases; Alpha includes them. Both rank eligible
+releases by publication time. On desktop they stop at the first eligible
+page; Stable and Android compare candidates across pages. All scans are
+bounded at 20 pages. For Preview and Alpha, discovery uses the listed
 installed release as the baseline only if it carries `latest-rune.json`. With
 a candidate and no such listed baseline, discovery looks up the installed
 version by exact tag. That release can omit the manifest, but a missing or
@@ -47,6 +63,10 @@ have been published later than the installed release. If no installed release
 is found, the candidate must be strictly newer by SemVer.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
+Its monitor tries the same free sources first, and its API retries are
+403-reset-aware: a 403's `Retry-After` seconds (or `x-ratelimit-reset` epoch
+seconds) delay the next poll, clamped to 3900 s plus under a minute of jitter
+and never shorter than the 15-minute interval.
 
 Stable releases and all Android offers require a detached `latest-rune.json.sig`
 verified against the embedded key and selected version, plus a SHA-256 in the
@@ -68,8 +88,9 @@ release-signing policy. Submission requires that verification job to succeed.
 See [WinGet release automation](../docs/guides/winget-release-automation.md).
 
 The release pipeline signs eligible `android-arm64` APKs with the Android
-release keystore. Discovery checks for the expected APK asset name and
-`latest-rune.json.sig` (`crates/codenomad-desktop-updater/src/github.rs`). Rune
+release keystore. Discovery probes the expected APK asset names and
+`latest-rune.json.sig` (`crates/codenomad-desktop-updater/src/free.rs`; the
+API page scans in `github.rs` filter the same names on fallback). Rune
 verifies the manifest signature and requires its APK URL to match the selected
 release asset (`packages/rune-app/src/platform/updater.rs`). **Install and restart**
 is available for an installable offer in the update notification and in Settings → Info
@@ -108,3 +129,7 @@ when the URL is available and the page has no other download action
 
 - `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
 - Validation sources: `crates/codenomad-desktop-updater/src/tests.rs`, `crates/codenomad-desktop-updater/src/alpha_tests.rs`, `packages/rune-app/src/settings/info/update_tests.rs` and `scripts/rune/updater-artifacts.test.mjs`.
+- Free-source discovery helpers live per crate (`packages/server-rs/src/meta/releases/free.rs`,
+  `packages/server-rs/src/host/upgrade/free.rs`, `crates/codenomad-desktop-updater/src/free.rs`);
+  keep them free of new dependencies. Every new free-path endpoint or budget change needs a
+  zero-API fixture test with an api-shaped request counter.
