@@ -3,9 +3,7 @@
     "sourceLines": 800,
     "testLines": 1000
   },
-  "oversizedFiles": {
-    "packages/rune-app/src/settings/sidecars/tests.rs": 1004
-  },
+  "oversizedFiles": {},
   "cycles": {
     "packages/rune-app/src": [
       "agent <-> chat",
