@@ -74,7 +74,7 @@ Las misiones nuevas con conversación nueva continúan sin límite de rondas mie
 
 ## Programación {#daily-schedules}
 
-Una Misión con un horario repetido o un evento sigue siendo una sola fila de la lista: cada lanzamiento sustituye al anterior en la misma conversación de coordinación y espera mientras el anterior siga activo. Su detalle muestra **Lanzar cuando**, **Estado deseado**, la próxima activación o comprobación, **Pasadas iniciadas** y **Ejecuciones anteriores** (fecha y resultado de hasta 20 lanzamientos anteriores). Con **Iniciar automáticamente** desactivado, se crea en pausa. **Editar la misión seleccionada** abre un editor en el panel; el próximo lanzamiento usa los cambios guardados. **Eliminar la misión seleccionada…** quita primero su programación. Usa los [controles de la barra de herramientas](#controls-recovery) para pausar, reanudar o detener la misión.
+Una Misión con un horario repetido o un evento sigue siendo una sola fila de la lista: cada lanzamiento sustituye al anterior en la misma conversación de coordinación y espera mientras el anterior siga activo. Su detalle muestra **Lanzar cuando**, **Estado deseado**, la próxima activación o comprobación, **Pasadas iniciadas** y **Ejecuciones anteriores** (fecha y resultado de hasta 20 lanzamientos anteriores, con el motivo debajo de las ejecuciones fallidas cuando está registrado). Con **Iniciar automáticamente** desactivado, se crea en pausa. **Editar la misión seleccionada** abre un editor en el panel; el próximo lanzamiento usa los cambios guardados. **Eliminar la misión seleccionada…** quita primero su programación. Usa los [controles de la barra de herramientas](#controls-recovery) para pausar, reanudar o detener la misión.
 
 ### Criterios {#native-scheduling}
 

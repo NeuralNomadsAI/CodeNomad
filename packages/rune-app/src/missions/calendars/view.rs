@@ -128,11 +128,32 @@ pub(crate) fn inline_detail<S: 'static>(
     }
 
     detail = append_live_controls(detail, ui, calendar, owner, layers);
-    let runs: Vec<String> = calendar
+    let formatted: Vec<(String, Option<&str>)> = calendar
         .history()
         .iter()
         .rev()
-        .map(|entry| format_history_entry(entry, loc, zone))
+        .map(|entry| {
+            let failure_detail = matches!(
+                entry.outcome.as_str(),
+                "failed" | "interrupted" | "ended-without-report" | "not-started"
+            )
+            .then(|| {
+                entry
+                    .detail
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+            })
+            .flatten();
+            (format_history_entry(entry, loc, zone), failure_detail)
+        })
+        .collect();
+    let runs: Vec<mtheme::PastRunRow<'_>> = formatted
+        .iter()
+        .map(|(label, detail)| mtheme::PastRunRow {
+            label: label.as_str(),
+            detail: *detail,
+        })
         .collect();
     detail.child(mtheme::past_runs_section(
         t("missionsPanel.pastRuns"),

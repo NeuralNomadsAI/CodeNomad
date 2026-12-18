@@ -102,10 +102,16 @@ pub fn schedule_facts(rows: &[(&str, &str)]) -> El {
     grid
 }
 
+/// One entry in the `Past runs` list inside `MissionProgramming`.
+pub struct PastRunRow<'a> {
+    pub label: &'a str,
+    pub detail: Option<&'a str>,
+}
+
 /// Past runs list inside `MissionProgramming`, sitting directly on the panel background
 /// (mirrors `.mission-past-runs` in `mission-unified-schedule.css` and `mission-detail.css`:
 /// regular-weight `font-size-sm` heading + zero-gap `font-size-sm` list rows = 18 px line stride).
-pub fn past_runs_section(heading: &str, empty_label: &str, runs: &[String]) -> El {
+pub fn past_runs_section(heading: &str, empty_label: &str, runs: &[PastRunRow<'_>]) -> El {
     let t = tokens(dark());
     let text_size = t.number("font-size-sm").px();
     let regular_style = TextStyle::new(text_size, t.number("font-weight-regular").px())
@@ -137,12 +143,24 @@ pub fn past_runs_section(heading: &str, empty_label: &str, runs: &[String]) -> E
         let mut list = col().full_width().min_w(0.0);
         for (index, entry) in runs.iter().enumerate() {
             list = list.child(
-                text(entry)
+                text(entry.label)
                     .key(format!("mission-calendar-history-{index}"))
                     .font(regular_style)
                     .color(t.color("text-primary"))
                     .wrap_anywhere(),
             );
+            if let Some(detail) = entry.detail.map(str::trim).filter(|d| !d.is_empty()) {
+                list = list.child(
+                    text(detail)
+                        .key(format!("mission-calendar-history-{index}-detail"))
+                        .font(empty_style)
+                        .color(t.color("text-secondary"))
+                        .pl(t.space(Space::Sm).px())
+                        .pb(t.space(Space::Xs).px())
+                        .wrap_anywhere()
+                        .help(detail),
+                );
+            }
         }
         section = section.child(list);
     }

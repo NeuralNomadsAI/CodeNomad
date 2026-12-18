@@ -74,7 +74,7 @@ New Missions with a new conversation continue while tasks advance, without a rou
 
 ## Scheduling {#daily-schedules}
 
-A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. Use the [toolbar controls](#controls-recovery) to pause, resume or stop the Mission.
+A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches, with the failure reason under unsuccessful runs when recorded. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. Use the [toolbar controls](#controls-recovery) to pause, resume or stop the Mission.
 
 ### Criteria {#native-scheduling}
 

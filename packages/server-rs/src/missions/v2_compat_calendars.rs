@@ -14,6 +14,7 @@ pub(super) const CAL_ID_PREFIX: &str = "cal:";
 const AUTOMATION_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTOMATION_LIST_MAX: usize = 4 * 1024 * 1024;
 const CALENDAR_HISTORY_MAX: usize = 20;
+const CALENDAR_HISTORY_DETAIL_MAX_CHARS: usize = 240;
 const CALENDAR_LIMIT: usize = 8;
 const LAUNCH_CRITERIA_MAX: usize = CALENDAR_LIMIT * 2;
 const FILES_CHANGED_MAX: usize = 128;
@@ -450,6 +451,37 @@ pub(super) fn launch_count(doc: &Value) -> u64 {
         .min(JS_MAX)
 }
 
+fn clean_failure_text(raw: &str) -> Option<String> {
+    let normalized = raw
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return None;
+    }
+    let mut chars = normalized.chars();
+    let bounded: String = chars.by_ref().take(CALENDAR_HISTORY_DETAIL_MAX_CHARS).collect();
+    if chars.next().is_some() {
+        Some(format!("{bounded}…"))
+    } else {
+        Some(bounded)
+    }
+}
+
+fn run_failure_detail(outcome: &str, run: &Value) -> Option<String> {
+    if !matches!(
+        outcome,
+        "failed" | "interrupted" | "ended-without-report" | "not-started"
+    ) {
+        return None;
+    }
+    run["summary"]
+        .as_str()
+        .and_then(clean_failure_text)
+        .or_else(|| run["error"].as_str().and_then(clean_failure_text))
+}
+
 fn project_last_state(
     doc: &Value,
     mission_id: &str,
@@ -472,7 +504,11 @@ fn project_last_state(
                 "completed" | "failed" | "stopped" | "interrupted" | "ended-without-report" | "not-started"
             )
         {
-            history_all.push(json!({ "at": ts, "outcome": outcome }));
+            let mut item = json!({ "at": ts, "outcome": outcome });
+            if let Some(detail) = run_failure_detail(outcome, run) {
+                item["detail"] = Value::String(detail);
+            }
+            history_all.push(item);
         }
     }
     let skip = history_all.len().saturating_sub(CALENDAR_HISTORY_MAX);
@@ -728,65 +764,5 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
 }
 
 #[cfg(test)]
-mod calendar_launch_count {
-    use super::*;
-
-    fn project(launches: Option<u64>, statuses: &[&str]) -> Value {
-        let runs: Vec<_> = statuses.iter().enumerate().map(|(i, status)| {
-            json!({"id": format!("run_{i}"), "trigger": "schedule", "status": status, "startedAt": 1000 + i})
-        }).collect();
-        let mut doc = json!({
-            "id": "msn_count", "status": "idle", "title": "Daily", "objective": "Check", "runs": runs,
-            "schedules": [{
-                "id": "cal:cal_count", "name": "Daily", "kind": "mission", "enabled": true,
-                "trigger": {"type": "cron", "cron": "0 9 * * *", "tz": "UTC"},
-                "automationID": "aut_daily", "lastTickAt": 2000, "lastOutcome": "skipped"
-            }]
-        });
-        if let Some(total) = launches {
-            doc["launches"] = json!(total);
-        }
-        let live = HashMap::from([("aut_daily".to_owned(), AutomationLive { run_count: 40, ..Default::default() })]);
-        project_calendar_view(&doc, &live).unwrap()
-    }
-
-    #[test]
-    fn projects_admissions_beyond_the_run_window() {
-        let view = project(Some(31), &["completed"; 30]);
-        assert_eq!(view["rules"][0]["runCount"], 40);
-        assert_eq!(view["last"]["history"].as_array().unwrap().len(), 20);
-        assert_eq!(view["last"]["launches"], 31);
-    }
-
-    #[test]
-    fn preserves_the_v2_total_across_the_latest_launch_and_twenty_older_receipts() {
-        let view = project(Some(37), &["completed"; 21]);
-        assert_eq!(view["last"]["launches"], 37);
-    }
-
-    #[test]
-    fn falls_back_to_non_skipped_runs_only_when_the_total_is_absent() {
-        let view = project(None, &["completed", "skipped", "failed", "stopped"]);
-        assert_eq!(view["last"]["launches"], 3);
-        assert_eq!(view["last"]["history"].as_array().unwrap().len(), 3);
-    }
-
-    #[test]
-    fn keeps_an_explicit_zero_after_a_failed_v2_reservation() {
-        let view = project(Some(0), &["failed"]);
-        assert_eq!(view["last"]["launches"], 0);
-        assert_eq!(view["last"]["history"][0]["outcome"], "failed");
-    }
-
-    #[test]
-    fn a_refused_reservation_remains_visible_without_an_automation_tick() {
-        let doc = json!({
-            "status": "idle", "launches": 0,
-            "runs": [{"status": "failed", "startedAt": 1000, "endedAt": 1010}]
-        });
-        let last = project_last_state(&doc, "msn_count", &[], &HashMap::new()).unwrap();
-        assert_eq!(last["launches"], 0);
-        assert_eq!(last["at"], 1010);
-        assert_eq!(last["history"], json!([{"at": 1010, "outcome": "failed"}]));
-    }
-}
+#[path = "v2_compat_calendars_tests.rs"]
+mod calendar_launch_count;

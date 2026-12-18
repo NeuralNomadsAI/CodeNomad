@@ -117,6 +117,8 @@ pub enum CalendarLastOutcome {
 pub struct CalendarLaunchHistoryEntry {
     pub at: u64,
     pub outcome: String,
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -336,10 +338,15 @@ impl CalendarView {
                     .coordinator_session_id
                     .as_deref()
                     .is_some_and(|id| !panel_id(id))
-                || last
-                    .history
-                    .iter()
-                    .any(|entry| entry.at > JS_MAX || !panel_id(&entry.outcome)))
+                || last.history.iter().any(|entry| {
+                    entry.at > JS_MAX
+                        || !panel_id(&entry.outcome)
+                        || entry.detail.as_deref().is_some_and(|detail| {
+                            detail.trim().is_empty()
+                                || detail.chars().count() > 512
+                                || detail.contains('\0')
+                        })
+                }))
         {
             return Err("invalid Mission calendar run state".into());
         }
