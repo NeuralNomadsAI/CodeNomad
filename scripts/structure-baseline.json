@@ -111,8 +111,7 @@
     "packages/server-rs/src/worktrees/inventory/cache_tests.rs": 1631,
     "packages/server-rs/src/worktrees/linked/rollback_and_race_tests.rs": 1012,
     "packages/server-rs/tests/serve.rs": 1164,
-    "scripts/native-fixture-process.mjs": 1140,
-    "scripts/rune/web-smoke.mjs": 1072
+    "scripts/native-fixture-process.mjs": 1140
   },
   "cycles": {
     "packages/rune-app/src": [
