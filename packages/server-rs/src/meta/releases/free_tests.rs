@@ -299,6 +299,36 @@ fn parse_atom_extracts_entries_newest_first_with_unescaped_content() {
     assert_eq!(parse_atom(br#"<feed xmlns="http://www.w3.org/2005/Atom"></feed>"#), Some(vec![]));
 }
 
+#[test]
+fn parse_atom_tolerates_attributes_and_whitespace_in_entry_openings() {
+    const ATTR_FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+ <entry xml:base="https://github.com/NeuralNomadsAI/CodeNomad/">
+  <id>tag:github.com,2008:Repository/1/v1.3.0-dev-20261217-aaaaaaaa</id>
+  <updated>2026-12-17T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0-dev-20261217-aaaaaaaa"/>
+  <content type="html">&lt;p&gt;Fixes&lt;/p&gt;</content>
+ </entry>
+ <entry >
+  <id>tag:github.com,2008:Repository/1/v1.2.9</id>
+  <updated>2026-12-10T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.9"/>
+  <content type="html">&lt;p&gt;Older&lt;/p&gt;</content>
+ </entry>
+ <entryignored>decoy</entryignored>
+</feed>"#;
+    // `<entry …>` with attributes and `<entry >` with whitespace both open real entries
+    // (GitHub's own feed emits plain `<entry>`, but atom permits attributes); an element
+    // whose name merely starts with "entry" is not one.
+    let entries = parse_atom(ATTR_FEED.as_bytes()).expect("attribute-carrying entries parse");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].tag, "v1.3.0-dev-20261217-aaaaaaaa");
+    assert_eq!(entries[0].updated.as_deref(), Some("2026-12-17T09:00:00Z"));
+    assert_eq!(entries[0].content.as_deref(), Some("<p>Fixes</p>"));
+    assert_eq!(entries[1].tag, "v1.2.9");
+    assert_eq!(entries[1].updated.as_deref(), Some("2026-12-10T09:00:00Z"));
+}
+
 #[tokio::test]
 async fn atom_free_path_preview_offer_with_notes_and_zero_api_requests() {
     let routes = Router::new()

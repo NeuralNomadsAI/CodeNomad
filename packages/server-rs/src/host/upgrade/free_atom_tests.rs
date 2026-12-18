@@ -636,3 +636,29 @@ fn tag_prerelease_is_fail_closed_on_unusable_versions() {
     // An unversioned tag counts as a prerelease.
     assert!(free::tag_prerelease("release-foo"));
 }
+
+#[test]
+fn parse_atom_tolerates_attributes_and_whitespace_in_entry_openings() {
+    let feed = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<feed xmlns=\"http://www.w3.org/2005/Atom\">",
+        "<entry xml:base=\"https://github.com/NeuralNomadsAI/CodeNomad/\">",
+        "<updated>2026-12-17T09:00:00Z</updated>",
+        "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0-dev-20261217-aaaaaaaa\"/>",
+        "</entry>",
+        "<entry >",
+        "<updated>2026-12-10T09:00:00Z</updated>",
+        "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.9\"/>",
+        "</entry>",
+        "<entryignored>decoy</entryignored></feed>",
+    );
+    // `<entry …>` with attributes and `<entry >` with whitespace both open real entries
+    // (GitHub's own feed emits plain `<entry>`, but atom permits attributes); an element
+    // whose name merely starts with "entry" is not one.
+    let entries = free::parse_atom(feed.as_bytes()).expect("attribute-carrying entries parse");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].tag, "v1.3.0-dev-20261217-aaaaaaaa");
+    assert_eq!(entries[0].updated.as_deref(), Some("2026-12-17T09:00:00Z"));
+    assert_eq!(entries[1].tag, "v1.2.9");
+    assert_eq!(entries[1].updated.as_deref(), Some("2026-12-10T09:00:00Z"));
+}

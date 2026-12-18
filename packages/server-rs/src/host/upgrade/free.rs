@@ -174,9 +174,9 @@ const ATOM_LIMIT: usize = 1 << 20;
 
 /// One `releases.atom` entry: the release tag from its tag link and its `<updated>` stamp.
 /// host/upgrade never surfaces release notes, so entries carry no content.
-struct AtomEntry {
-    tag: String,
-    updated: Option<String>,
+pub(super) struct AtomEntry {
+    pub(super) tag: String,
+    pub(super) updated: Option<String>,
 }
 
 /// Preview|Alpha arm: walk `releases.atom` newest-first, probing each channel match's
@@ -316,21 +316,41 @@ async fn atom_feed(client: &Client, origin: &Url, owner: &str, repo: &str) -> Op
 /// usable tag link are skipped. Same rules as the monitor's parser, minus content parsing
 /// (host/upgrade never surfaces notes) and unescaping (tags and timestamps carry no XML
 /// entities; an exotic value fails closed downstream — unknown tag link, unparsable stamp).
-fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
+pub(super) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
     let text = std::str::from_utf8(bytes).ok()?;
     if !text.contains("<feed") {
         return None;
     }
     let mut entries = Vec::new();
     let mut rest = text;
-    while let Some(start) = rest.find("<entry>") {
-        let block_end = rest[start..].find("</entry>")? + start;
-        let block = &rest[start + "<entry>".len()..block_end];
+    while let Some(start) = find_entry_open(rest) {
+        let open_end = rest[start..].find('>')? + start + 1;
+        let block_end = rest[open_end..].find("</entry>")? + open_end;
+        let block = &rest[open_end..block_end];
         rest = &rest[block_end + "</entry>".len()..];
         let Some(tag) = link_tag(block) else { continue };
         entries.push(AtomEntry { tag, updated: element_text(block, "updated").map(str::to_owned) });
     }
     Some(entries)
+}
+
+/// Offset of the next `<entry>` opening element, tolerating attributes and whitespace in
+/// the tag (`<entry>`, `<entry >`, `<entry xml:base="…">`); `<entry` followed by any other
+/// character opens a differently named element and is never an entry. None when no entry
+/// opens.
+fn find_entry_open(text: &str) -> Option<usize> {
+    let mut scanned = 0;
+    let mut rest = text;
+    while let Some(start) = rest.find("<entry") {
+        let after = &rest[start + "<entry".len()..];
+        match after.chars().next() {
+            Some(next) if next == '>' || next.is_ascii_whitespace() => return Some(scanned + start),
+            _ => {}
+        }
+        scanned += start + "<entry".len();
+        rest = after;
+    }
+    None
 }
 
 /// Tag from the entry's first `<link … href="…">` containing `/releases/tag/`: the path suffix

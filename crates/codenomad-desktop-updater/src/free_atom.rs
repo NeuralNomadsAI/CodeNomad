@@ -45,9 +45,10 @@ fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
     }
     let mut entries = Vec::new();
     let mut rest = text;
-    while let Some(start) = rest.find("<entry>") {
-        let block_end = rest[start..].find("</entry>")? + start;
-        let block = &rest[start + "<entry>".len()..block_end];
+    while let Some(start) = find_entry_open(rest) {
+        let open_end = rest[start..].find('>')? + start + 1;
+        let block_end = rest[open_end..].find("</entry>")? + open_end;
+        let block = &rest[open_end..block_end];
         rest = &rest[block_end + "</entry>".len()..];
         // Entries without a usable tag link are skipped.
         let Some(tag) = link_tag(block) else { continue };
@@ -57,6 +58,27 @@ fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
         });
     }
     Some(entries)
+}
+
+/// Offset of the next `<entry>` opening element, tolerating attributes and whitespace in
+/// the tag (`<entry>`, `<entry >`, `<entry xml:base="…">`); `<entry` followed by any other
+/// character opens a differently named element and is never an entry. None when no entry
+/// opens.
+fn find_entry_open(text: &str) -> Option<usize> {
+    let mut scanned = 0;
+    let mut rest = text;
+    while let Some(start) = rest.find("<entry") {
+        let after = &rest[start + "<entry".len()..];
+        match after.chars().next() {
+            Some(next) if next == '>' || next.is_ascii_whitespace() => {
+                return Some(scanned + start);
+            }
+            _ => {}
+        }
+        scanned += start + "<entry".len();
+        rest = after;
+    }
+    None
 }
 
 /// Tag from the entry's first `<link … href="…">` containing `/releases/tag/`: the path suffix
@@ -126,4 +148,35 @@ pub(crate) fn atom_release(entry: &AtomEntry) -> Option<GithubRelease> {
         published_at: entry.updated.clone(),
         asset_names: vec![RUNE_MANIFEST_FILENAME.to_string()],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_atom;
+
+    #[test]
+    fn parse_atom_tolerates_attributes_and_whitespace_in_entry_openings() {
+        let feed = concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<feed xmlns=\"http://www.w3.org/2005/Atom\">",
+            "<entry xml:base=\"https://github.com/NeuralNomadsAI/CodeNomad/\">",
+            "<updated>2026-12-17T09:00:00Z</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0-dev-20261217-aaaaaaaa\"/>",
+            "</entry>",
+            "<entry >",
+            "<updated>2026-12-10T09:00:00Z</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.9\"/>",
+            "</entry>",
+            "<entryignored>decoy</entryignored></feed>",
+        );
+        // `<entry …>` with attributes and `<entry >` with whitespace both open real entries
+        // (GitHub's own feed emits plain `<entry>`, but atom permits attributes); an element
+        // whose name merely starts with "entry" is not one.
+        let entries = parse_atom(feed.as_bytes()).expect("attribute-carrying entries parse");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].tag, "v1.3.0-dev-20261217-aaaaaaaa");
+        assert_eq!(entries[0].updated.as_deref(), Some("2026-12-17T09:00:00Z"));
+        assert_eq!(entries[1].tag, "v1.2.9");
+        assert_eq!(entries[1].updated.as_deref(), Some("2026-12-10T09:00:00Z"));
+    }
 }
