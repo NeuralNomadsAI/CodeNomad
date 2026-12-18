@@ -9,7 +9,6 @@
     "packages/rune-app/fixtures/providers-web-fixture.mjs": 1621,
     "packages/rune-app/src/agent/shortcut_tests.rs": 1158,
     "packages/rune-app/src/chat/reader/tests.rs": 1101,
-    "packages/rune-app/src/chat/reading/tests.rs": 1221,
     "packages/rune-app/src/chat/tools/render/tests.rs": 1018,
     "packages/rune-app/src/chat/transcript/tests.rs": 1095,
     "packages/rune-app/src/chat/usage/tests.rs": 1074,
