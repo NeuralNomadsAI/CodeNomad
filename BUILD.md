@@ -28,10 +28,8 @@ cargo +1.99.1 install --locked wasm-bindgen-cli --version "$VER"
 
 - **Windows (x64)**:
   - Visual Studio Build Tools with the MSVC C++ toolchain. [`.cargo/config.toml`](.cargo/config.toml) configures hybrid CRT linking (`+crt-static` with dynamic `ucrt.lib`), so shipped Windows executables require no Visual C++ Redistributable.
-  - `nasm` on `PATH` for AVIF assembly (e.g., `choco install nasm`).
 - **macOS (`arm64` and `x64`)**:
   - Xcode Command Line Tools (`xcode-select --install`).
-  - `nasm` on Intel (`x86_64`) Macs (`brew install nasm`).
   - For iOS, use Xcode with the iPhoneOS SDK; the simulator build also requires the iPhoneSimulator SDK.
 - **Linux (`x64` and `arm64`)**:
   - Debian/Ubuntu build and WebKitGTK/graphics dependencies:
@@ -40,7 +38,7 @@ cargo +1.99.1 install --locked wasm-bindgen-cli --version "$VER"
 sudo apt-get update
 sudo apt-get install -y \
   build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
-  libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1 nasm
+  libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1
 ```
 
 - **Android (`arm64`)**:

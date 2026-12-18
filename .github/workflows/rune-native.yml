@@ -96,20 +96,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1 nasm
-      - name: Windows AVIF assembler
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
-            choco install nasm --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
-            Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Program Files\NASM'
-          }
-      - name: macOS x86 AVIF assembler
-        if: runner.os == 'macOS'
-        run: |
-          if [[ "$(uname -m)" == x86_64 ]] && ! command -v nasm >/dev/null; then brew install nasm; fi
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install Chromium for web checks
         id: setup_env
