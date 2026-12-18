@@ -349,12 +349,14 @@ async fn rune_v_prefix_stripping_alpha_to_stable_offer_and_tauri_isolation() {
     assert!(leak_offer.unwrap().is_none(), "Tauri-only tags/v1.2.1 timestamp must not leak into alpha");
 
     // Preview feed with Tauri-only latest.json keeps exact Node parity (probes tags/v* only, never tags/rune-v*).
+    // The free releases.atom probe precedes the API walk; this fixture 404s it into the fallback.
     requests.lock().unwrap().clear();
     let _ = latest(&client, base, "NeuralNomadsAI/PreviewParity", "0.1.0", "preview").await.unwrap();
     let preview_paths = requests.lock().unwrap().clone();
     assert_eq!(
         preview_paths,
         vec![
+            "/NeuralNomadsAI/PreviewParity/releases.atom",
             "/repos/NeuralNomadsAI/PreviewParity/releases?per_page=30",
             "/repos/NeuralNomadsAI/PreviewParity/releases/tags/v0.1.0",
         ]

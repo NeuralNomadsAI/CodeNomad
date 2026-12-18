@@ -1,30 +1,79 @@
+use std::time::{Duration, SystemTime};
+
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
 use super::version::{is_rune_stable_tag, listed, tag, timestamp, version};
 use super::{OfferResult, compare_versions, is_alpha};
+use crate::release_sources as free;
 
 const MAX_RELEASE_PAGES: usize = 20;
 const PAGE_SIZE: usize = 30;
 
-async fn get(client: &Client, url: Url, bytes: usize) -> Result<Value, ()> {
+/// The monitor's free download base, derived from its API base: the base itself when it is
+/// an http fixture base, `https://github.com/` when https, None otherwise.
+fn free_download_base(api_base: &Url) -> Option<Url> {
+    match api_base.scheme() {
+        "http" => Some(api_base.clone()),
+        "https" => Some(Url::parse("https://github.com/").ok()?),
+        _ => None,
+    }
+}
+
+/// Fetch failure, carrying the rate-limit reset hint when GitHub answered 403 or 429.
+#[derive(Debug, Default, Clone)]
+pub(super) struct FetchError {
+    /// How long to wait before the next attempt (from `Retry-After` seconds or
+    /// `x-ratelimit-reset` epoch seconds, clamped to ≥ 0).
+    pub(super) wait: Option<Duration>,
+}
+
+/// The rate-limit reset hint of a 403 or 429 response: `Retry-After` seconds (preferred) or
+/// `x-ratelimit-reset` epoch seconds (clamped to ≥ 0). None on anything else.
+fn rate_limited_wait(response: &reqwest::Response) -> Option<Duration> {
+    if !matches!(response.status(), reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS) {
+        return None;
+    }
+    let seconds = |name: &'static str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+    };
+    if let Some(wait) = seconds("retry-after") {
+        return Some(Duration::from_secs(wait));
+    }
+    let reset = seconds("x-ratelimit-reset")?;
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    Some(Duration::from_secs(reset.saturating_sub(now)))
+}
+
+async fn get(client: &Client, url: Url, bytes: usize) -> Result<Value, FetchError> {
     let response = client
         .get(url)
         .header("accept", "application/vnd.github+json")
         .send()
         .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| ())?;
-    crate::opencode::read_json(response, bytes).await
+        .map_err(|_| FetchError::default())?;
+    let wait = rate_limited_wait(&response);
+    let response = response.error_for_status().map_err(|_| FetchError { wait })?;
+    crate::opencode::read_json(response, bytes).await.map_err(|_| FetchError { wait: None })
 }
 
-async fn get_optional(client: &Client, url: Url, bytes: usize) -> Result<Option<Value>, ()> {
-    let response = client.get(url).header("accept", "application/vnd.github+json").send().await.map_err(|_| ())?;
+async fn get_optional(client: &Client, url: Url, bytes: usize) -> Result<Option<Value>, FetchError> {
+    let response = client
+        .get(url)
+        .header("accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| FetchError::default())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let response = response.error_for_status().map_err(|_| ())?;
-    crate::opencode::read_json(response, bytes).await.map(Some)
+    let wait = rate_limited_wait(&response);
+    let response = response.error_for_status().map_err(|_| FetchError { wait })?;
+    crate::opencode::read_json(response, bytes).await.map(Some).map_err(|_| FetchError { wait: None })
 }
 
 fn release_url(repo: &str, release: &Value, release_tag: &str) -> String {
@@ -57,9 +106,13 @@ fn stable_from_list(list: &[Value], repo: &str) -> Option<(String, String)> {
     stable_release(best, repo)
 }
 
-async fn latest_stable_endpoint_release(client: &Client, mut base: Url, repo: &str) -> Result<Option<Value>, ()> {
+async fn latest_stable_endpoint_release(
+    client: &Client,
+    mut base: Url,
+    repo: &str,
+) -> Result<Option<Value>, FetchError> {
     base.path_segments_mut()
-        .map_err(|_| ())?
+        .map_err(|_| FetchError::default())?
         .clear()
         .push("repos")
         .extend(repo.split('/'))
@@ -72,7 +125,19 @@ pub(super) async fn latest_stable_only(
     base: Url,
     repo: &str,
     installed: &str,
-) -> Result<(Option<Value>, Option<(String, String)>), ()> {
+) -> Result<(Option<Value>, Option<(String, String)>), FetchError> {
+    // Free path first (spec Stage 1): zero api.github.com requests on the happy path; every
+    // miss falls back silently to the API walk below.
+    if let Some(download) = free_download_base(&base)
+        && let Ok(free) = free::FreeSources::new(download, "CodeNomad-CLI")
+        && let Some(tag) = free.stable_redirect_tag(repo).await
+        && is_rune_stable_tag(&tag)
+        && free.asset_exists(repo, &tag, "latest-rune.json").await
+    {
+        let release =
+            json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [{"name": "latest-rune.json"}]});
+        return Ok((stable_rune_offer(&release, repo, installed), stable_release(&release, repo)));
+    }
     let mut stable = None;
     if let Ok(Some(release)) = latest_stable_endpoint_release(client, base.clone(), repo).await {
         stable = stable_release(&release, repo);
@@ -81,7 +146,13 @@ pub(super) async fn latest_stable_only(
         }
     }
     let mut list_url = base;
-    list_url.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
+    list_url
+        .path_segments_mut()
+        .map_err(|_| FetchError::default())?
+        .clear()
+        .push("repos")
+        .extend(repo.split('/'))
+        .push("releases");
     list_url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
     match get(client, list_url, 16 << 20).await {
         Ok(page) => {
@@ -89,8 +160,8 @@ pub(super) async fn latest_stable_only(
             let offer = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
             Ok((offer, stable.or_else(|| stable_from_list(list, repo))))
         }
-        Err(()) if stable.is_some() => Ok((None, stable)),
-        Err(()) => Err(()),
+        Err(_) if stable.is_some() => Ok((None, stable)),
+        Err(err) => Err(err),
     }
 }
 
@@ -172,6 +243,106 @@ pub(super) struct Offers {
     pub(super) rune_update: OfferResult,
     pub(super) stable: Option<(String, String)>,
     pub(super) stable_rune: Option<Value>,
+    /// Rate-limit reset hint captured from a non-fatal by-tag probe failure (the offers stay
+    /// `Err(())`, keeping the previous state) so the monitor's next poll waits for the reset.
+    pub(super) wait: Option<Duration>,
+}
+
+/// The per-page reduction shared by the `releases.atom` walk and the API page loop of `latest()`.
+struct Walk {
+    primary: Option<Value>,
+    compatible: Option<Value>,
+    known: Option<i64>,
+    known_rune: Option<i64>,
+    stable: Option<(String, String)>,
+    stable_rune: Option<Value>,
+}
+
+impl Walk {
+    fn reduce_page(&mut self, list: &[Value], repo: &str, installed: &str, feed: &str) {
+        self.stable = self.stable.take().or_else(|| stable_from_list(list, repo));
+        self.stable_rune = self
+            .stable_rune
+            .take()
+            .or_else(|| select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed)));
+        let current = version(installed);
+        for release in list.iter().filter(|r| listed(r) && version(tag(r)) == current) {
+            // A missing or unparseable published_at is no baseline at all: timestamp()
+            // reports 0 there, and a Some(0) would skip the by-tag probes and offer any
+            // candidate (`timestamp > 0` always holds). Skip the insertion so the probes
+            // fire exactly as on the free path.
+            let stamp = timestamp(release);
+            if stamp == 0 {
+                continue;
+            }
+            self.known.get_or_insert(stamp);
+            if has_asset(release, "latest-rune.json") {
+                self.known_rune.get_or_insert(stamp);
+            }
+        }
+        // A legacy-only Preview ends just the legacy scan. Keep only the first candidate per client.
+        self.primary = self.primary.take().or_else(|| select_latest(list, feed).cloned());
+        if self.primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
+            // The loop breaks here, before its compatible scan: a manifest-bearing primary means
+            // the rune candidate IS the primary, and `compatible` stays unset.
+            return;
+        }
+        if feed == "preview" {
+            self.compatible = newest_matching(list, |r| !is_alpha(tag(r)) && has_asset(r, "latest-rune.json")).cloned();
+        }
+    }
+}
+
+/// The free-path channel walk over the atom entries (§3): probe channel-eligible entries
+/// newest-first and synthesize API-shaped release values lazily so the shared reduction in
+/// `latest()` runs unchanged. The whole walk's probe spend is bounded by `budget`: once the
+/// walk's cumulative elapsed time exceeds it, no further entries are probed (the remaining
+/// entries are still listed, probe-less, and cannot match a channel predicate), and the
+/// walk either finishes on the match it already gathered or misses to the API page loop.
+/// Alpha-tagged entries on preview are never probed (the channel predicate refuses them
+/// regardless of assets). The walk stops at the first rune-manifest match — the reduction's
+/// primary-with-manifest break, or its compatible break behind a legacy-only match — and
+/// runs to the feed end otherwise. A channel match must be selectable, i.e. listed with a
+/// valid publication timestamp, and a preview legacy-only match decides nothing by itself
+/// (the API page loop keeps paging for the rune offer such a match would strand), so only
+/// a rune-manifest entry whose <updated> parses completes the free walk; anything else is
+/// a miss and the API loop runs.
+pub(super) async fn walk_atom_entries(
+    free: &free::FreeSources,
+    entries: &[free::AtomEntry],
+    repo: &str,
+    feed: &str,
+    budget: Duration,
+) -> (Vec<Value>, bool) {
+    let deadline = free::ProbeDeadline::new(budget);
+    let mut list = Vec::with_capacity(entries.len());
+    let mut stopped = false;
+    let mut matched = false;
+    for entry in entries.iter() {
+        let mut assets: Vec<&str> = Vec::new();
+        if !stopped && !deadline.expired() && (feed != "preview" || !is_alpha(&entry.tag)) {
+            if free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
+                assets.push("latest-rune.json");
+            } else if feed == "preview" && free.asset_exists(repo, &entry.tag, "latest.json").await {
+                assets.push("latest.json");
+            }
+        }
+        let stamp_parses =
+            entry.updated.as_deref().and_then(|updated| updated.parse::<jiff::Timestamp>().ok()).is_some();
+        matched |= assets.as_slice() == ["latest-rune.json"] && stamp_parses;
+        list.push(json!({
+            "tag_name": entry.tag,
+            "draft": false,
+            "prerelease": !is_rune_stable_tag(&entry.tag),
+            "published_at": entry.updated,
+            "body": entry.content,
+            "assets": assets.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
+        }));
+        if assets.as_slice() == ["latest-rune.json"] {
+            stopped = true;
+        }
+    }
+    (list, matched)
 }
 
 pub(super) async fn latest(
@@ -180,76 +351,139 @@ pub(super) async fn latest(
     repo: &str,
     installed: &str,
     feed: &str,
-) -> Result<Offers, ()> {
+) -> Result<Offers, FetchError> {
     let origin = base.clone();
-    base.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
+    base.path_segments_mut()
+        .map_err(|_| FetchError::default())?
+        .clear()
+        .push("repos")
+        .extend(repo.split('/'))
+        .push("releases");
     let current = version(installed);
-    let mut primary = None;
-    let mut compatible = None;
-    let mut known = None;
-    let mut known_rune = None;
-    let mut stable = None;
-    let mut stable_rune = None;
+    let mut walk =
+        Walk { primary: None, compatible: None, known: None, known_rune: None, stable: None, stable_rune: None };
     let mut rune_update = Ok(None);
+    // Free branch (spec Stage 2): the releases.atom walk costs zero api.github.com requests on
+    // the happy path. A walk with no probe-complete channel match is a whole-branch miss and the
+    // API page loop below runs exactly as before.
+    if let Some(download) = free_download_base(&origin)
+        && let Ok(free) = free::FreeSources::new(download, "CodeNomad-CLI")
+        && let Some(entries) = free.atom_feed(repo).await
+    {
+        let mut free_walk =
+            Walk { primary: None, compatible: None, known: None, known_rune: None, stable: None, stable_rune: None };
+        // Stable side outputs (§6) ride the Stage-1 free path instead of the feed walk.
+        if let Some(stable_tag) = free.stable_redirect_tag(repo).await
+            && is_rune_stable_tag(&stable_tag)
+            && free.asset_exists(repo, &stable_tag, "latest-rune.json").await
+        {
+            let release = json!({
+                "tag_name": stable_tag, "draft": false, "prerelease": false,
+                "assets": [{"name": "latest-rune.json"}]
+            });
+            free_walk.stable = stable_release(&release, repo);
+            free_walk.stable_rune = stable_rune_offer(&release, repo, installed);
+        }
+        // Installed-tag baselines (§5) run after the reduction and override it: `known` is
+        // the entry's parsed <updated> (None when unparseable, matching the reduction's
+        // zero-stamp skip), and `known_rune` additionally requires the manifest probe,
+        // clearing whatever the reduction gathered from synthesized entries.
+        let installed_entry = entries.iter().find(|entry| version(&entry.tag) == current);
+        let (list, matched) = walk_atom_entries(&free, &entries, repo, feed, free::WALK_PROBE_BUDGET).await;
+        if matched {
+            // The walked feed is the page list; the same reduction as the API loop applies.
+            free_walk.reduce_page(&list, repo, installed, feed);
+            if let Some(entry) = installed_entry {
+                let installed_at = entry
+                    .updated
+                    .as_deref()
+                    .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
+                    .map(jiff::Timestamp::as_millisecond);
+                free_walk.known = installed_at;
+                free_walk.known_rune =
+                    if installed_at.is_some() && free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
+                        installed_at
+                    } else {
+                        None
+                    };
+            }
+            walk = free_walk;
+            return finish_offers(client, base, origin, repo, installed, feed, walk, rune_update).await;
+        }
+    }
+    // API page loop (the fallback branch): each fetched page runs through the same reduction.
     for page in 1..=MAX_RELEASE_PAGES {
         let mut url = base.clone();
         url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
         if page > 1 {
             url.query_pairs_mut().append_pair("page", &page.to_string());
         }
-        let Ok(Value::Array(list)) = get(client, url, 16 << 20).await else {
-            if primary.is_none() {
-                return Err(());
+        let fetched = get(client, url, 16 << 20).await;
+        let Ok(Value::Array(list)) = fetched else {
+            if walk.primary.is_none() {
+                // A rate-limit hint only exists on a true transport/status error; a 200 with a
+                // non-array body is a plain failure.
+                return Err(fetched.err().unwrap_or_default());
             }
             rune_update = Err(());
             break;
         };
-        stable = stable.or_else(|| stable_from_list(&list, repo));
-        stable_rune =
-            stable_rune.or_else(|| select_latest(&list, "stable").and_then(|r| stable_rune_offer(r, repo, installed)));
-        for release in list.iter().filter(|r| listed(r) && version(tag(r)) == current) {
-            known.get_or_insert_with(|| timestamp(release));
-            if has_asset(release, "latest-rune.json") {
-                known_rune.get_or_insert_with(|| timestamp(release));
-            }
-        }
-        // A legacy-only Preview ends just the legacy scan. Keep only the first candidate per client.
-        primary = primary.or_else(|| select_latest(&list, feed).cloned());
-        if primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
+        walk.reduce_page(&list, repo, installed, feed);
+        if walk.primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
             break;
         }
-        if feed == "preview" {
-            compatible = newest_matching(&list, |r| !is_alpha(tag(r)) && has_asset(r, "latest-rune.json")).cloned();
-        }
-        if compatible.is_some() || list.len() < PAGE_SIZE {
+        if walk.compatible.is_some() || list.len() < PAGE_SIZE {
             break;
         }
     }
-    if stable.is_none()
+    finish_offers(client, base, origin, repo, installed, feed, walk, rune_update).await
+}
+
+/// The shared tail of `latest()`: the stable-endpoint fill, then the by-tag probes and the offer
+/// decisions over the walked state. The by-tag probes carry their `FetchError` out: a failed
+/// probe behind a rune-manifest primary is fatal (the error, with its rate-limit reset hint, ends
+/// the cycle), while the compatible and legacy branches stay non-fatal — the offers become
+/// `Err(())`, which keeps the monitor's previous values — and surface the hint through
+/// `Offers::wait` so the next poll waits for the reset instead of the fixed interval.
+async fn finish_offers(
+    client: &Client,
+    base: Url,
+    origin: Url,
+    repo: &str,
+    installed: &str,
+    feed: &str,
+    mut walk: Walk,
+    rune_update: OfferResult,
+) -> Result<Offers, FetchError> {
+    if walk.stable.is_none()
         && crate::bench::releases_fixture().is_none()
         && let Ok(Some(release)) = latest_stable_endpoint_release(client, origin, repo).await
     {
-        stable = stable_release(&release, repo);
-        if stable_rune.is_none() {
-            stable_rune = stable_rune_offer(&release, repo, installed);
+        walk.stable = stable_release(&release, repo);
+        if walk.stable_rune.is_none() {
+            walk.stable_rune = stable_rune_offer(&release, repo, installed);
         }
     }
-    let mut offers = Offers { update: Ok(None), rune_update, stable, stable_rune };
-    let Some(latest) = primary else { return Ok(offers) };
-    let probe = async |prefix: &str| -> Result<Option<i64>, ()> {
+    let mut offers =
+        Offers { update: Ok(None), rune_update, stable: walk.stable, stable_rune: walk.stable_rune, wait: None };
+    let Some(latest) = walk.primary else { return Ok(offers) };
+    let (known, known_rune) = (walk.known, walk.known_rune);
+    let current = version(installed);
+    let probe = async |prefix: &str| -> Result<Option<i64>, FetchError> {
         let mut url = base.clone();
-        url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
-        Ok(get_optional(client, url, 2 << 20)
-            .await?
-            .filter(|r| {
-                listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json"))
-            })
-            .map(|r| timestamp(&r))
-            .filter(|&ts| ts != 0))
+        url.path_segments_mut().map_err(|_| FetchError::default())?.extend(["tags", &format!("{prefix}{current}")]);
+        get_optional(client, url, 2 << 20).await.map(|response| {
+            response
+                .filter(|r| {
+                    listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json"))
+                })
+                .map(|r| timestamp(&r))
+                .filter(|&ts| ts != 0)
+        })
     };
     // Both clients can need the same exact tag when the installed release is off the page.
     let v_tag = tokio::sync::OnceCell::new();
-    let offer = async |release: &Value| -> OfferResult {
+    let offer = async |release: &Value| -> Result<Option<Value>, FetchError> {
         let newest_tag = tag(release);
         let newest = version(newest_tag);
         if current.is_empty() || newest == current {
@@ -261,17 +495,22 @@ pub(super) async fn latest(
             baseline = probe("rune-v").await?;
         }
         if baseline.is_none() {
-            baseline = (*v_tag.get_or_init(|| probe("v")).await)?;
+            baseline = v_tag.get_or_init(|| probe("v")).await.clone()?;
         }
         let newer = baseline.map_or_else(|| compare_versions(newest, installed).is_gt(), |ts| timestamp(release) > ts);
         Ok(newer.then(|| build_offer(release, repo, newest, newest_tag)))
     };
-    if let Some(rune) = compatible {
-        (offers.update, offers.rune_update) = tokio::join!(offer(&latest), offer(&rune));
+    if let Some(rune) = walk.compatible {
+        let (latest_offer, rune_offer) = tokio::join!(offer(&latest), offer(&rune));
+        offers.wait = latest_offer.as_ref().err().or_else(|| rune_offer.as_ref().err()).and_then(|err| err.wait);
+        offers.update = latest_offer.map_err(|_| ());
+        offers.rune_update = rune_offer.map_err(|_| ());
     } else if has_asset(&latest, "latest-rune.json") {
         offers.update = Ok(offer(&latest).await?);
     } else {
-        offers.update = offer(&latest).await;
+        let legacy_offer = offer(&latest).await;
+        offers.wait = legacy_offer.as_ref().err().and_then(|err| err.wait);
+        offers.update = legacy_offer.map_err(|_| ());
     }
     Ok(offers)
 }
