@@ -8,7 +8,7 @@
 use super::comment;
 use super::{
     PreviewHost, ViewKind, active_session_id, active_tab_key, is_active_sidecar, is_occluded,
-    is_showing_for_active_session, owns_session_preview, viewport_picker, viewport_picker_open,
+    is_showing_for_active_session, owns_session_preview, viewport_picker,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use super::{SessionPreview, detached, native_browser_views};
@@ -55,7 +55,7 @@ pub(crate) fn sync(s: &mut State) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached::sync(s);
     let occluded = is_occluded(s);
-    if occluded {
+    if occluded || is_active_sidecar(s) || !is_showing_for_active_session(s) {
         s.preview.viewport_picker_scope = None;
     }
     let desired = if is_active_sidecar(s)
@@ -111,11 +111,14 @@ pub(crate) fn sync(s: &mut State) {
     } else {
         None
     };
-    let (preset, picker_open) = if kind == ViewKind::WebPreview {
-        let preset = s.preview.sessions.get(&id).map(|entry| entry.viewport);
-        (preset.unwrap_or_default(), viewport_picker_open(s))
+    let preset = if kind == ViewKind::WebPreview {
+        s.preview
+            .sessions
+            .get(&id)
+            .map(|entry| entry.viewport)
+            .unwrap_or_default()
     } else {
-        (viewport_picker::Preset::default(), false)
+        viewport_picker::Preset::default()
     };
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let _ = preset;
@@ -166,7 +169,7 @@ pub(crate) fn sync(s: &mut State) {
         Some(clip) => bounds.and_then(|rect| clip_to_stack(rect, clip)),
         None => bounds,
     };
-    let visible = !occluded && !session_error && !picker_open && bounds.is_some();
+    let visible = !occluded && !session_error && bounds.is_some();
     let zoom = rune_theme_codenomad::shell::clamp_zoom(s.ui_zoom);
     let bounds = bounds.map(|rect| rect.map(|value| value * zoom));
     #[cfg(target_arch = "wasm32")]

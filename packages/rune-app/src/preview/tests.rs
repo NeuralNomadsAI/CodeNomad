@@ -11,6 +11,8 @@ mod history_and_events;
 mod lifecycle;
 mod ownership_and_proxy;
 mod toolbar_and_occlusion;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod viewport_picker;
 
 fn test_state() -> State {
     let mut s = crate::init();

@@ -1,7 +1,6 @@
 use super::*;
-use crate::web_preview::{ViewportIcon, viewport_picker};
 use rune::rune_json::Value;
-use rune::{Direction, Env, Key, KeyEvent, Mods, Runtime, col};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, col};
 use rune_kit::{ComboboxOption, ComboboxState};
 
 fn find_a11y<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
@@ -574,63 +573,41 @@ fn combobox_filters_skips_disabled_preserves_selection_on_refresh_and_works_insi
 }
 
 #[test]
-fn web_preview_viewport_picker_unifies_select_aria_keyboard_and_rtl() {
+fn narrow_trigger_select_keeps_readable_menu_width() {
     struct State {
         open: bool,
         selected: usize,
-        rtl: bool,
     }
-    const LABELS: [&str; 3] = ["Responsive", "Desktop", "Tablet"];
+    const LABELS: [&str; 3] = [
+        "Responsive viewport",
+        "Desktop viewport (1440 x 900)",
+        "Tablet viewport (768 x 1024)",
+    ];
 
     let mut rt = Runtime::new(
         State {
-            open: false,
-            selected: 1,
-            rtl: false,
+            open: true,
+            selected: 0,
         },
         |s, cx| {
             layout::render(cx, |_| {
                 let mut layers = Vec::new();
-                let trigger = viewport_picker(
-                    "Viewport",
-                    "Emulates viewport",
-                    &LABELS,
-                    (LABELS[s.selected], ViewportIcon::Desktop),
-                    s.open,
-                    |s: &mut State, _| s.open = !s.open,
-                    |s: &mut State, _| s.open = false,
-                    |s: &mut State, label, _| {
+                let trigger = Select::new("narrow-picker", &LABELS)
+                    .label("Viewport")
+                    .current(Some(LABELS[s.selected]))
+                    .open(s.open)
+                    .width(52.0)
+                    .trigger(rune::el().size(52.0, 32.0))
+                    .on_toggle(|s: &mut State| s.open = !s.open)
+                    .on_close(|s: &mut State| s.open = false)
+                    .on_choose(|s: &mut State, label, _| {
                         if let Some(i) = LABELS.iter().position(|&l| l == label) {
                             s.selected = i;
                         }
                         s.open = false;
-                    },
-                    None,
-                );
-                if s.open {
-                    let _ = viewport_picker(
-                        "Viewport",
-                        "Emulates viewport",
-                        &LABELS,
-                        (LABELS[s.selected], ViewportIcon::Desktop),
-                        true,
-                        |s: &mut State, _| s.open = !s.open,
-                        |s: &mut State, _| s.open = false,
-                        |s: &mut State, label, _| {
-                            if let Some(i) = LABELS.iter().position(|&l| l == label) {
-                                s.selected = i;
-                            }
-                            s.open = false;
-                        },
-                        Some(&mut layers),
-                    );
-                }
-                let root = layout::with_overlays(col().w(400.0).h(260.0).child(trigger), layers);
-                if s.rtl {
-                    root.dir(Direction::Rtl)
-                } else {
-                    root
-                }
+                    })
+                    .build(&mut layers);
+                layout::with_overlays(col().w(400.0).h(260.0).child(trigger), layers)
             })
         },
         (400.0, 260.0),
@@ -638,62 +615,16 @@ fn web_preview_viewport_picker_unifies_select_aria_keyboard_and_rtl() {
     );
     rt.frame(0.0);
 
-    let closed = rt.accessibility_json();
-    let trigger =
-        find_a11y(&closed, "web-preview-viewport-picker-trigger").expect("viewport trigger");
-    assert_eq!(trigger["role"], "combo-box");
-    assert_eq!(trigger["name"], "Viewport");
-    assert_eq!(trigger["value"], "Desktop");
-    assert_eq!(trigger["hasPopup"], "listbox");
-    assert!(has_state(trigger, "collapsed"));
-
-    rt.update(|_, tx| tx.focus("web-preview-viewport-picker-trigger", true));
-    rt.frame(0.02);
-    press_key(&mut rt, Key::Enter, Mods::default());
-    assert!(rt.state.open);
-    assert_eq!(focused_key(&mut rt).as_deref(), Some("option1"));
-    let opened = rt.accessibility_json();
-    let open_trigger =
-        find_a11y(&opened, "web-preview-viewport-picker-trigger").expect("open viewport trigger");
-    assert!(has_state(open_trigger, "expanded"));
-    assert_eq!(
-        open_trigger["controls"],
-        rune::rune_json::json!(["web-preview-viewport-picker-content"])
+    let (menu_rect, _) = rt
+        .presented("narrow-picker-content")
+        .expect("menu popover must be presented");
+    assert!(
+        menu_rect[2] >= 160.0 && menu_rect[2] <= 384.0,
+        "narrow trigger menu must keep a readable minimum width: {menu_rect:?}"
     );
-    assert_eq!(
-        find_a11y(&opened, "web-preview-viewport-picker-content").expect("listbox")["role"],
-        "list-box"
-    );
-
-    press_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(focused_key(&mut rt).as_deref(), Some("option2"));
-    press_key(&mut rt, Key::Enter, Mods::default());
-    assert!(!rt.state.open);
-    assert_eq!(rt.state.selected, 2);
-    assert_eq!(
-        focused_key(&mut rt).as_deref(),
-        Some("web-preview-viewport-picker-trigger")
-    );
-    assert_eq!(
-        find_a11y(
-            &rt.accessibility_json(),
-            "web-preview-viewport-picker-trigger"
-        )
-        .expect("trigger")["value"],
-        "Tablet"
-    );
-
-    // RTL open + Escape preserves selection and returns focus to the trigger.
-    rt.update(|s, _| s.rtl = true);
-    rt.frame(0.02);
-    press_key(&mut rt, Key::Down, Mods::default());
-    assert!(rt.state.open);
-    assert_eq!(focused_key(&mut rt).as_deref(), Some("option2"));
-    press_key(&mut rt, Key::Escape, Mods::default());
-    assert!(!rt.state.open);
-    assert_eq!(rt.state.selected, 2);
-    assert_eq!(
-        focused_key(&mut rt).as_deref(),
-        Some("web-preview-viewport-picker-trigger")
+    let (opt_rect, _) = rt.presented("option1").expect("second option presented");
+    assert!(
+        opt_rect[2] >= 140.0,
+        "option row must leave room for preset labels: {opt_rect:?}"
     );
 }

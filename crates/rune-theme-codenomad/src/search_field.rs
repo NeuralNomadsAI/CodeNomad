@@ -93,6 +93,7 @@ pub struct SearchField {
     leading_icon: Option<(&'static Icon, Option<f32>)>,
     leading_el: Option<El>,
     clear: Option<Box<dyn FnOnce() -> El>>,
+    clear_help_side: Option<rune::Side>,
     status: Option<El>,
     match_count: Option<(String, String)>,
     navigation: Option<(El, El)>,
@@ -128,6 +129,7 @@ impl SearchField {
             leading_icon: Some((&crate::shell::icons::SEARCH, None)),
             leading_el: None,
             clear: None,
+            clear_help_side: None,
             status: None,
             match_count: None,
             navigation: None,
@@ -275,6 +277,11 @@ impl SearchField {
         self
     }
 
+    pub fn clear_help_side(mut self, side: rune::Side) -> Self {
+        self.clear_help_side = Some(side);
+        self
+    }
+
     pub fn build(self) -> El {
         match self.chrome {
             SearchChrome::Boxed => self.build_boxed(),
@@ -282,9 +289,19 @@ impl SearchField {
         }
     }
 
-    fn build_clear(dark: bool, touch: bool, clear: Option<Box<dyn FnOnce() -> El>>) -> Option<El> {
+    fn build_clear(
+        dark: bool,
+        touch: bool,
+        clear: Option<Box<dyn FnOnce() -> El>>,
+        help_side: Option<rune::Side>,
+    ) -> Option<El> {
         clear.map(|build| {
-            layout::with_touch_controls(touch, || layout::with_appearance(dark, build))
+            let mut button =
+                layout::with_touch_controls(touch, || layout::with_appearance(dark, build));
+            if let Some(side) = help_side {
+                button = button.help_side(side);
+            }
+            button
         })
     }
 
@@ -350,7 +367,9 @@ impl SearchField {
                     .a11y_hidden(),
             );
         }
-        if let Some(clear) = Self::build_clear(self.dark, self.touch, self.clear) {
+        if let Some(clear) =
+            Self::build_clear(self.dark, self.touch, self.clear, self.clear_help_side)
+        {
             input = input.trailing(clear);
         }
         let mut field_box = input.build(&k).key(self.input_key.clone()).min_w(0.0);
@@ -450,7 +469,9 @@ impl SearchField {
             );
         }
         r = r.child(built_input);
-        if let Some(clear) = Self::build_clear(self.dark, self.touch, self.clear) {
+        if let Some(clear) =
+            Self::build_clear(self.dark, self.touch, self.clear, self.clear_help_side)
+        {
             r = r.child(clear);
         }
         if let Some(status) = Self::build_status(self.dark, self.status, self.match_count) {

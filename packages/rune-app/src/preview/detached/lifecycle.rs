@@ -34,6 +34,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
     s.preview
         .shown
         .remove(&(tab_key.clone(), session_id.clone()));
+    s.preview.viewport_picker_scope = None;
     let mut platform = if s.preview.is_target(ViewKind::WebPreview, &session_id) {
         std::mem::take(&mut s.preview.platform)
     } else {
@@ -262,7 +263,7 @@ pub(in crate::preview) fn sync(s: &mut State) {
         .preview
         .detached_bounds
         .map(|rect| rect.map(|value| value * zoom));
-    let visible = shown && !error && !detached.viewport_picker_open && bounds.is_some();
+    let visible = shown && !error && bounds.is_some();
     detached
         .platform
         .sync_geometry(Some(&detached.window), bounds, visible, preset);

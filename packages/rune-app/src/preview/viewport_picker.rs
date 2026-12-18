@@ -91,35 +91,37 @@ pub(super) struct Frame {
     pub(super) insets: [f64; 4],
 }
 
-fn build_picker(
-    entry: &super::SessionPreview,
-    open: bool,
-    toggle: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
-    dismiss: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
-    choose: impl Fn(&mut crate::State, Preset, &mut rune::Tx) + Clone + 'static,
-    layers: Option<&mut Vec<rune::El>>,
-) -> Option<rune::El> {
-    use crate::{State, strings::t};
-    use rune_theme_codenomad::web_preview::{ViewportIcon, viewport_picker};
-    const KEYS: [&str; 6] = [
-        "browserFrame.viewport.responsive",
-        "browserFrame.viewport.desktop",
-        "browserFrame.viewport.tablet",
-        "browserFrame.viewport.tabletLandscape",
-        "browserFrame.viewport.mobile",
-        "browserFrame.viewport.mobileLandscape",
-    ];
-    let labels = KEYS.map(t);
-    let selected = Preset::ALL
-        .iter()
-        .position(|&preset| preset == entry.viewport)?;
-    let device = match entry.viewport {
+const KEYS: [&str; 6] = [
+    "browserFrame.viewport.responsive",
+    "browserFrame.viewport.desktop",
+    "browserFrame.viewport.tablet",
+    "browserFrame.viewport.tabletLandscape",
+    "browserFrame.viewport.mobile",
+    "browserFrame.viewport.mobileLandscape",
+];
+
+fn icon_for(preset: Preset) -> rune_theme_codenomad::web_preview::ViewportIcon {
+    use rune_theme_codenomad::web_preview::ViewportIcon;
+    match preset {
         Preset::Responsive => ViewportIcon::Responsive,
         Preset::Desktop => ViewportIcon::Desktop,
         Preset::Tablet => ViewportIcon::Tablet,
         Preset::Mobile => ViewportIcon::Mobile,
         Preset::TabletLandscape | Preset::MobileLandscape => ViewportIcon::Landscape,
-    };
+    }
+}
+
+fn build_trigger(
+    entry: &super::SessionPreview,
+    open: bool,
+    toggle: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
+) -> Option<rune::El> {
+    use crate::strings::t;
+    use rune_theme_codenomad::web_preview::viewport_trigger;
+    let labels = KEYS.map(t);
+    let selected = Preset::ALL
+        .iter()
+        .position(|&preset| preset == entry.viewport)?;
     let hint = if cfg!(target_os = "windows") {
         "browser.viewport.emulationHint"
     } else if cfg!(any(target_os = "macos", target_os = "linux")) {
@@ -127,40 +129,66 @@ fn build_picker(
     } else {
         "browser.viewport.dimensionsOnly"
     };
-    Some(viewport_picker(
+    Some(viewport_trigger(
         t("browserFrame.viewport"),
         t(hint),
-        &labels,
-        (labels[selected], device),
+        (selected, labels[selected], icon_for(entry.viewport)),
         open,
         toggle,
+    ))
+}
+
+fn build_strip(
+    entry: &super::SessionPreview,
+    open: bool,
+    dismiss: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
+    choose: impl Fn(&mut crate::State, Preset, &mut rune::Tx) + Clone + 'static,
+) -> Option<rune::El> {
+    if !open {
+        return None;
+    }
+    use crate::{State, strings::t};
+    use rune_theme_codenomad::web_preview::viewport_strip;
+    let labels = KEYS.map(t);
+    let selected = Preset::ALL
+        .iter()
+        .position(|&preset| preset == entry.viewport)?;
+    let options: [(&str, rune_theme_codenomad::web_preview::ViewportIcon); 6] =
+        std::array::from_fn(|i| (labels[i], icon_for(Preset::ALL[i])));
+    Some(viewport_strip(
+        t("browserFrame.viewport"),
+        &options,
+        labels[selected],
         dismiss,
         move |s: &mut State, label: &str, tx| {
             if let Some(i) = labels.iter().position(|&choice| choice == label) {
                 choose(s, Preset::ALL[i], tx);
             }
         },
-        layers,
     ))
 }
 
-pub(super) fn view(
-    s: &crate::State,
-    entry: &super::SessionPreview,
-    layers: Option<&mut Vec<rune::El>>,
-) -> Option<rune::El> {
+pub(super) fn trigger(s: &crate::State, entry: &super::SessionPreview) -> Option<rune::El> {
     use crate::screen;
-    let scope = &s.input_scope;
-    let select_scope = scope.clone();
-    build_picker(
+    build_trigger(
         entry,
         super::viewport_picker_open(s),
-        screen::action_tx(scope, |s, tx| {
+        screen::action_tx(&s.input_scope, |s, tx| {
             s.preview.viewport_picker_scope =
                 (!super::viewport_picker_open(s)).then(|| s.input_scope.clone());
             super::sync(s);
             tx.instant();
         }),
+    )
+}
+
+pub(super) fn strip(s: &crate::State, entry: &super::SessionPreview) -> Option<rune::El> {
+    use crate::screen;
+    let scope = &s.input_scope;
+    let select_scope = scope.clone();
+    build_strip(
+        entry,
+        super::viewport_picker_open(s),
         screen::action_tx(scope, |s, tx| {
             s.preview.viewport_picker_scope = None;
             super::sync(s);
@@ -179,26 +207,25 @@ pub(super) fn view(
             super::sync(s);
             tx.instant();
         },
-        layers,
     )
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn view_detached(
-    entry: &super::SessionPreview,
-    open: bool,
-    layers: Option<&mut Vec<rune::El>>,
-) -> Option<rune::El> {
-    build_picker(
+pub(super) fn trigger_detached(entry: &super::SessionPreview, open: bool) -> Option<rune::El> {
+    build_trigger(entry, open, |s, tx| {
+        if let Some(detached) = &mut s.preview.detached {
+            detached.viewport_picker_open = !detached.viewport_picker_open;
+        }
+        super::sync(s);
+        tx.instant();
+    })
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn strip_detached(entry: &super::SessionPreview, open: bool) -> Option<rune::El> {
+    build_strip(
         entry,
         open,
-        |s, tx| {
-            if let Some(detached) = &mut s.preview.detached {
-                detached.viewport_picker_open = !detached.viewport_picker_open;
-            }
-            super::sync(s);
-            tx.instant();
-        },
         |s, tx| {
             if let Some(detached) = &mut s.preview.detached {
                 detached.viewport_picker_open = false;
@@ -219,22 +246,7 @@ pub(super) fn view_detached(
             super::sync(s);
             tx.instant();
         },
-        layers,
     )
-}
-
-pub(crate) fn overlays(s: &crate::State, layers: &mut Vec<rune::El>) {
-    if super::viewport_picker_open(s)
-        && !super::is_active_sidecar(s)
-        && super::is_showing_for_active_session(s)
-        && !super::is_occluded(s)
-        && super::conflict_for_active(s).is_none()
-        && !crate::shell::launcher_replaces_project(s)
-        && let Some(id) = super::active_session_id(s)
-        && let Some(entry) = s.preview.sessions.get(&id)
-    {
-        let _ = view(s, entry, Some(layers));
-    }
 }
 
 #[cfg(test)]

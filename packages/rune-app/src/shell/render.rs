@@ -35,10 +35,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             target_os = "macos",
             target_os = "linux"
         ))]
-        {
-            crate::preview::viewport_picker::overlays(s, &mut layer);
-            crate::preview::comment::overlay(s, &mut layer);
-        }
+        crate::preview::comment::overlay(s, &mut layer);
         layer.extend(shell::tab_rename::overlay(s));
         layer.extend(shell::session_actions::overlay(s));
         layer.extend(shell::worktree_dialogs::overlay(s));

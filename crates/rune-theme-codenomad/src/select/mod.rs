@@ -28,10 +28,9 @@ pub(crate) use overlay::{
 };
 pub use rune_kit::headless::{SelectEvent, SelectPhase, SelectState};
 pub(crate) use trigger::{
-    FieldTriggerChrome, InlineTrigger, field_trigger_el, inline_icon_trigger,
-    inline_trigger_with_keys,
+    FieldTriggerChrome, InlineTrigger, TriggerAria, field_trigger_el, inline_icon_trigger,
+    inline_trigger_with_keys, wire_trigger_aria,
 };
-use trigger::{TriggerAria, wire_trigger_aria};
 
 use crate::{
     TextRole,
@@ -106,7 +105,6 @@ pub struct Select {
     height: f32,
     row_height: f32,
     menu_width: Option<f32>,
-    menu_max_width: Option<f32>,
     menu_max_height: f32,
     trigger_font: Option<TextStyle>,
     value_role: &'static str,
@@ -165,7 +163,6 @@ impl Select {
             height: 28.0,
             row_height: 30.0,
             menu_width: None,
-            menu_max_width: None,
             menu_max_height: 320.0,
             trigger_font: None,
             value_role: "text-primary",
@@ -261,11 +258,6 @@ impl Select {
 
     pub(crate) fn menu_width(mut self, width: f32) -> Self {
         self.menu_width = Some(width);
-        self
-    }
-
-    pub(crate) fn menu_max_width(mut self, width: f32) -> Self {
-        self.menu_max_width = Some(width);
         self
     }
 
@@ -663,8 +655,6 @@ impl Select {
             .child(overlay::scroll_viewport(&self.key, list));
         popover = if let Some(fixed_w) = self.menu_width {
             popover.w(fixed_w)
-        } else if let Some(max_w) = self.menu_max_width {
-            popover.min_w(0.0).max_w(max_w)
         } else {
             let min_menu_w = self.width.max(160.0);
             popover.min_w(min_menu_w).max_w(min_menu_w.max(384.0))
