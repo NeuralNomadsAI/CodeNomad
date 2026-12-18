@@ -1,13 +1,9 @@
 use super::super::{
-    Marker, MarkerKind, Timeline, conversation_shown, demanded, filters, owner, search,
+    Marker, MarkerKind, Timeline, cancel_page, context_visible, conversation_shown, demanded,
+    filters, install_anchor, owner, search, search_hit::Landing,
 };
 use super::{Alignment, apply_alignment, cancel_jump, gesture, refuse_filtered_with_origin};
-use crate::{
-    State,
-    chat::{anchors, reader, search_hit::Landing},
-    history::Page,
-    transport::Command,
-};
+use crate::{State, history::Page, transport::Command};
 use codenomad_client::{
     bounded,
     timeline::{Admission, Jump},
@@ -54,10 +50,10 @@ pub(in crate::timeline) fn seek_message(s: &mut State, message: &str, tx: &mut T
 
 fn start(s: &mut State, target: Marker, tx: &mut Tx) {
     gesture(s);
-    reader::cancel_page(s);
+    cancel_page(s);
     cancel_jump(s);
     let serial = owner(s).jump.serial;
-    let visible = anchors::visible_rows(s);
+    let visible = s.transcript_display.messages.visible(&s.messages);
     if let Some(index) = visible.iter().position(|row| row.id == target.message) {
         match locate(
             s,
@@ -69,8 +65,16 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
         ) {
             JumpLanding::Visible(message, key, steps) => {
                 owner(s).jump.browse = false;
-                if !target.id.is_empty() || !reader::Reader::reuse_search_resume(s, &message) {
-                    reader::retarget_pending_resume(s, &message);
+                let filter_header = (target.id.is_empty()
+                    && s.reader.as_ref().is_some_and(|reader| reader.is_resuming()))
+                .then(|| crate::settings::window_filter_header(s));
+                let reused = filter_header.is_some_and(|header| {
+                    s.reader.as_mut().is_some_and(|reader| {
+                        reader.reuse_search_resume(&message, s.transcript_display.reading(), header)
+                    })
+                });
+                if !reused && let Some(reader) = &mut s.reader {
+                    reader.retarget_pending_resume(&message, s.transcript_display.reading());
                 }
                 settle(s, &target, (message, key, steps));
                 apply_alignment(s, tx);
@@ -94,7 +98,9 @@ fn start(s: &mut State, target: Marker, tx: &mut Tx) {
         retry_jump(s, target);
         return;
     };
-    reader::await_pending_anchor(s);
+    if let Some(reader) = &mut s.reader {
+        reader.await_pending_anchor();
+    }
     match commands.try_send(command) {
         Ok(()) => {}
         Err(error) if error.is_full() => {
@@ -149,11 +155,11 @@ fn locate(
     origin: Origin,
 ) -> JumpLanding {
     let row = &rows[row_index];
-    if !anchors::context_visible(s, &row.role) {
+    if !context_visible(s, &row.role) {
         return JumpLanding::Filtered;
     }
     let infer = if at_tail { rows } else { &[] };
-    let steps = anchors::steps(s, &row.id);
+    let steps = s.transcript_display.message_steps(&row.id);
     if m.id.is_empty() {
         return match s
             .transcript_display
@@ -170,7 +176,9 @@ fn locate(
         };
     }
     let include_hidden = !m.continued || matches!(origin, Origin::Outline);
-    let Some(block) = anchors::blocks(row, steps, include_hidden)
+    let Some(block) = s
+        .transcript_display
+        .anchor_blocks(row, steps, include_hidden)
         .into_iter()
         .find(|b| {
             b.marker.kind == m.kind
@@ -182,7 +190,7 @@ fn locate(
     };
     if block
         .part
-        .is_some_and(|i| !anchors::part_visible(s, infer, row, i))
+        .is_some_and(|i| !s.transcript_display.part_visible(s, infer, row, i))
     {
         return JumpLanding::Filtered;
     }
@@ -193,7 +201,10 @@ fn locate(
                 // The native tail fragment can be part of a single displayed run.
                 block.key
             } else {
-                let Some(key) = anchors::reasoning_key(row, shown, m.ordinal, false) else {
+                let Some(key) = s
+                    .transcript_display
+                    .reasoning_key(row, shown, m.ordinal, false)
+                else {
                     return JumpLanding::Missing;
                 };
                 key
@@ -201,14 +212,16 @@ fn locate(
             block
                 .part
                 .and_then(|index| {
-                    anchors::collapsed_group_target_at(s, rows, at_tail, row_index, shown, index)
+                    s.transcript_display
+                        .collapsed_group_target_at(s, rows, at_tail, row_index, shown, index)
                 })
                 .unwrap_or_else(|| (row.id.clone(), key))
         }
         MarkerKind::Tool => block
             .part
             .and_then(|index| {
-                anchors::collapsed_group_target_at(s, rows, at_tail, row_index, shown, index)
+                s.transcript_display
+                    .collapsed_group_target_at(s, rows, at_tail, row_index, shown, index)
             })
             .unwrap_or_else(|| (row.id.clone(), block.key)),
         _ => (row.id.clone(), block.key),
@@ -218,7 +231,8 @@ fn locate(
 
 fn settle(s: &mut State, m: &Marker, (align_message, key, steps): (String, String, usize)) {
     if steps > 0 {
-        anchors::reveal_parts(s, &m.message, steps);
+        s.transcript_display
+            .reveal_parts(&m.message, steps, &mut s.revision);
     }
     let highlight = s.transcript_display.search_highlight.as_ref();
     let hit = highlight
@@ -227,7 +241,7 @@ fn settle(s: &mut State, m: &Marker, (align_message, key, steps): (String, Strin
     if hit.is_some() {
         s.transcript_display.mark_search_revealed(&key);
     }
-    let resume_hit = hit.filter(|_| s.reader.as_ref().is_some_and(reader::Reader::is_resuming));
+    let resume_hit = hit.filter(|_| s.reader.as_ref().is_some_and(|reader| reader.is_resuming()));
     s.transcript_display.reading_mut().discard_passage();
     let t = owner(s);
     t.changed = true;
@@ -287,7 +301,7 @@ pub(in crate::timeline) fn admit_window(
     let Some((_cancel, target)) = owner(s).jump.flight.take() else {
         return;
     };
-    let visible = anchors::visible_slice(s, &page.rows);
+    let visible = s.transcript_display.messages.broker_rows(&page.rows);
     let landing = if let Some(index) = visible.iter().position(|row| row.id == target.message) {
         locate(
             s,
@@ -308,7 +322,7 @@ pub(in crate::timeline) fn admit_window(
                 reader.drain();
             }
             if accept() {
-                reader::install_anchor(s, page);
+                install_anchor(s, page);
                 settle(s, &target, (message, key, steps));
             } else {
                 retry_jump(s, target);
@@ -345,7 +359,7 @@ pub(crate) fn restore_locked_marker(s: &mut State) {
     else {
         return;
     };
-    let rows = anchors::visible_rows(s);
+    let rows = s.transcript_display.messages.visible(&s.messages);
     let Some(index) = rows.iter().position(|row| row.id == marker.message) else {
         return;
     };

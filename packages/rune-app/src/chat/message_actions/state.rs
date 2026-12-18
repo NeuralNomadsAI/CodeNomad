@@ -203,13 +203,13 @@ impl Actions {
 
     // The broker already filters by native sequence. Random prompt IDs do not
     // sort in that order. Still honor an exact boundary while a refresh settles.
-    pub(in crate::chat) fn broker_rows<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
+    pub(crate) fn broker_rows<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
         self.boundary()
             .and_then(|id| rows.iter().position(|row| row.id == id))
             .map_or(rows, |cut| &rows[..cut])
     }
 
-    pub(in crate::chat) fn visible<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
+    pub(crate) fn visible<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
         if matches!(self.window, Window::Invalidated) {
             return &[];
         }

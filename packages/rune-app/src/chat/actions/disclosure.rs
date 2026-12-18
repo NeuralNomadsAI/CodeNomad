@@ -291,6 +291,17 @@ impl Display {
         }
         s.revision += 1;
     }
+
+    pub(crate) fn reveal_parts(&mut self, id: &str, steps: usize, revision: &mut u64) {
+        let gap = format!("parts-gap-{id}");
+        while self.steps(&gap) < steps {
+            let revealed = self.active.revealed.entry(gap.clone()).or_default();
+            *revealed = revealed.saturating_add(1);
+            self.active.revealed_revision = self.active.revealed_revision.wrapping_add(1);
+            self.timeline.mark_structure_changed();
+            *revision += 1;
+        }
+    }
 }
 
 fn toggle_index(groups: &mut HashMap<String, BTreeSet<usize>>, key: &str, index: usize) {

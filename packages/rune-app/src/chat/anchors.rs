@@ -1,15 +1,7 @@
 //! Resolve structural identities to keys actually built by the transcript.
-use crate::settings::{self, TranscriptRow};
+pub(crate) use crate::timeline::{Block, context_visible, reasoning_visible};
 use crate::{State, content::Part, history::Row};
 use codenomad_client::timeline::{Marker, MarkerKind::*};
-
-pub(crate) struct Block<'a> {
-    pub marker: Marker<'a>,
-    pub key: String,
-    pub reveal: usize,
-    pub text: &'a str,
-    pub part: Option<usize>,
-}
 
 pub(super) fn context(row: &crate::Message) -> Option<(String, &'static str)> {
     let label = match row.role.as_str() {
@@ -18,14 +10,6 @@ pub(super) fn context(row: &crate::Message) -> Option<(String, &'static str)> {
         _ => return None,
     };
     Some((format!("context-{}", row.id), label))
-}
-
-pub(crate) fn context_visible(s: &State, role: &str) -> bool {
-    role != "system" || settings::transcript_mode(s, TranscriptRow::System) != "hidden"
-}
-
-pub(crate) fn reasoning_visible(s: &State) -> bool {
-    settings::transcript_mode(s, TranscriptRow::Thinking) != "hidden"
 }
 
 pub(crate) fn part_visible(s: &State, rows: &[Row], row: &Row, index: usize) -> bool {
@@ -282,15 +266,49 @@ fn extra_steps(index: usize) -> usize {
     (index - step / 2) / step + 1
 }
 
-pub(crate) fn reveal_parts(s: &mut State, id: &str, steps: usize) {
-    let gap = format!("parts-gap-{id}");
-    while s.transcript_display.steps(&gap) < steps {
-        super::actions::Display::reveal_next(s, &gap);
-    }
-}
-
 pub(crate) fn steps(s: &State, id: &str) -> usize {
     s.transcript_display.steps(&format!("parts-gap-{id}"))
+}
+
+impl super::actions::Display {
+    pub(crate) fn message_steps(&self, id: &str) -> usize {
+        self.steps(&format!("parts-gap-{id}"))
+    }
+
+    pub(crate) fn anchor_blocks<'a>(
+        &self,
+        row: &'a crate::Message,
+        steps: usize,
+        hidden: bool,
+    ) -> Vec<Block<'a>> {
+        blocks(row, steps, hidden)
+    }
+
+    pub(crate) fn part_visible(&self, s: &State, rows: &[Row], row: &Row, index: usize) -> bool {
+        part_visible(s, rows, row, index)
+    }
+
+    pub(crate) fn reasoning_key(
+        &self,
+        row: &Row,
+        steps: usize,
+        run: u64,
+        continued: bool,
+    ) -> Option<String> {
+        reasoning_key(row, steps, run, continued)
+    }
+
+    pub(crate) fn collapsed_group_target_at(
+        &self,
+        s: &State,
+        rows: &[Row],
+        at_tail: bool,
+        row_index: usize,
+        shown_steps: usize,
+        part: usize,
+    ) -> Option<(String, String)> {
+        collapsed_group_target_at(s, rows, at_tail, row_index, shown_steps, part)
+    }
 }
 
 #[cfg(test)]

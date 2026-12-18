@@ -3,10 +3,38 @@ use crate::{
     State,
     agent_api::ToolSource,
     content::Part,
+    history::Row,
     settings::{self, TranscriptRow},
 };
 use codenomad_client::timeline;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+pub(crate) fn context_visible(s: &State, role: &str) -> bool {
+    role != "system" || settings::transcript_mode(s, TranscriptRow::System) != "hidden"
+}
+
+pub(crate) fn reasoning_visible(s: &State) -> bool {
+    settings::transcript_mode(s, TranscriptRow::Thinking) != "hidden"
+}
+
+pub(crate) fn inferred_websearch<'a>(s: &State, rows: &'a [Row]) -> Option<(&'a str, &'a str)> {
+    let agent = s.agent.as_ref()?;
+    if !agent
+        .forms
+        .iter()
+        .any(|form| agent.is_own_form(form) && form.tool.is_none() && form.infer_websearch)
+    {
+        return None;
+    }
+    rows.iter().rev().find_map(|message| {
+        message.parts.iter().rev().find_map(|part| match part {
+            Part::Tool(tool) if tool.name == "websearch" => {
+                Some((message.id.as_str(), tool.id.as_str()))
+            }
+            _ => None,
+        })
+    })
+}
 
 pub(super) fn pending(s: &State) -> BTreeSet<ToolSource> {
     let Some(agent) = &s.agent else {
@@ -28,7 +56,7 @@ pub(super) fn pending(s: &State) -> BTreeSet<ToolSource> {
         .collect();
     if !s.history_detached
         && let Some((message, call)) =
-            crate::chat::tools::inferred_websearch(s, crate::chat::anchors::visible_rows(s))
+            inferred_websearch(s, s.transcript_display.messages.visible(&s.messages))
     {
         pending.insert(ToolSource {
             message: message.into(),

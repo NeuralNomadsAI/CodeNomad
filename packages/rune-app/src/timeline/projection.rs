@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 pub(super) fn reproject(s: &mut State) -> bool {
     let t = &s.transcript_display.timeline;
-    let groups = crate::chat::Groups::project(s);
+    let groups = s.transcript_display.project_groups(s);
     let tools = groups.collapsed_tools(s);
     let mut heads = HashMap::<_, String>::new();
     let mut folded_tools = HashMap::new();
@@ -13,7 +13,8 @@ pub(super) fn reproject(s: &mut State) -> bool {
         .messages
         .iter()
         .map(|r| {
-            crate::chat::anchors::blocks(r, crate::chat::anchors::steps(s, &r.id), false)
+            s.transcript_display
+                .anchor_blocks(r, s.transcript_display.message_steps(&r.id), false)
                 .into_iter()
                 .filter_map(|b| {
                     if b.marker.kind == MarkerKind::Tool

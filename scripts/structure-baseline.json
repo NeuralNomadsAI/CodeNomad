@@ -9,7 +9,6 @@
       "chat <-> composer",
       "chat <-> launcher",
       "chat <-> shell",
-      "chat <-> timeline",
       "chat <-> workspace",
       "composer <-> workspace",
       "launcher <-> shell",

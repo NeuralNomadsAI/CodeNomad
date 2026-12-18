@@ -314,9 +314,8 @@ pub(crate) use lifecycle::{
 pub(super) use lifecycle::{refresh_after_message_action, refresh_window};
 pub(crate) use pages::install_page;
 pub(crate) use pages::{
-    admit_page, announce_paging, await_pending_anchor, cancel_oldest_resume, cancel_page,
-    fail_pending_page, install_anchor, older, oldest, request_page, retarget_pending_resume,
-    set_timeline_position,
+    admit_page, announce_paging, cancel_page, fail_pending_page, install_anchor, older, oldest,
+    request_page, retarget_pending_resume,
 };
 pub(crate) use preview::placement_pending;
 #[cfg(test)]

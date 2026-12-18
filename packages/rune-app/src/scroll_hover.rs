@@ -20,3 +20,24 @@ pub(crate) fn track_other_scroller_hover(el: El, bit: u8) -> El {
         tx.live_only();
     })
 }
+
+pub(crate) fn effective_wheel_delta_for(
+    ev: &rune::WheelEvent,
+    shift_turns_wheel: bool,
+) -> (f32, f32) {
+    if ev.mods.shift
+        && !ev.mods.ctrl
+        && ev.dx == 0.0
+        && ev.dy != 0.0
+        && (shift_turns_wheel || !ev.precise)
+    {
+        (ev.dy, 0.0)
+    } else {
+        (ev.dx, ev.dy)
+    }
+}
+
+pub(crate) fn effective_wheel_delta(ev: &rune::WheelEvent) -> (f32, f32) {
+    const SHIFT_TURNS_WHEEL: bool = !cfg!(target_os = "macos");
+    effective_wheel_delta_for(ev, SHIFT_TURNS_WHEEL)
+}
