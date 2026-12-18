@@ -14,11 +14,15 @@ pub struct ModelLimit {
 }
 
 impl ModelLimit {
-    /// Preferred context budget: positive `limit.input`, falling back to positive `limit.context`.
+    /// Effective input budget: the smaller positive `limit.input` and `limit.context`, or whichever is positive.
     pub fn available(&self) -> Option<u64> {
-        self.input
-            .filter(|&limit| limit > 0)
-            .or_else(|| self.context.filter(|&limit| limit > 0))
+        match (
+            self.input.filter(|&limit| limit > 0),
+            self.context.filter(|&limit| limit > 0),
+        ) {
+            (Some(input), Some(context)) => Some(input.min(context)),
+            (input, context) => input.or(context),
+        }
     }
 }
 

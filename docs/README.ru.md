@@ -70,7 +70,7 @@ codenomad-rs serve --remote-control
 
 ## Требования
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: минимум **2.4.2**, рекомендуется **2.5.1**.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: минимум **2.4.2**, рекомендуется **2.6.3**.
 - **[Git](https://git-scm.com/downloads)**: нужен в `PATH` бэкенда для Git-операций и worktrees (без Git доступен режим обычной папки).
 
 ---

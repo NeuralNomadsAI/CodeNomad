@@ -22,10 +22,11 @@ generic RPC access closed.
 - `planner.ts`: completed-assistant checks and technical-part-only selection.
 - `preview-store.ts`: explicit read-only database access, including history before compaction.
 - `media-blob.ts`: the native read form of rows stored with OpenCode's optional
-  media storage (`experimental.media_blob`: `media:<sha256>` refs into `blob`,
-  owned through `blob_ref`). Pruning preview, revision checks and history windows
-  inline available blobs or use the native unavailable placeholder, with byte
-  budgets measured on that form. Ref-backed rows with unknown blob storage
+  media storage (`experimental.media_blob`: `media:<sha256>` refs into `blob_v2`
+  with disk files under `<data>/blobs/<hash>` owned through `blob_ref_v2`, or
+  legacy SQLite `blob`/`blob_ref`). Pruning preview, revision checks and history
+  windows inline available blobs or use the native unavailable placeholder, with
+  byte budgets measured on that form. Ref-backed rows with unknown blob storage
   fail closed as `unsupported_storage`.
 - `history-store.ts`: whole-session prune planning projects stored media before
   hashing each candidate, so the confirmation carries the native-form revision
@@ -110,8 +111,9 @@ The plugin compares that revision with the reconstructed native read form (`mess
 deletes selected split rows and removes selected entries from the inline tail under the same write lock.
 Retained split rows keep their original ordinals and JSON bytes; native readers order ordinals without requiring contiguous values.
 The envelope's exact-data CAS, part deletion and receipt commit together. In the same transaction it releases the
-`blob_ref` rows of refs the removed parts alone named, deleting blobs no ref keeps,
-as native content updates do.
+`blob_ref_v2`/`blob_ref` rows of refs the removed parts alone named, deleting unreferenced `blob_v2`/`blob` rows
+(and reclaiming unreferenced `<data>/blobs/<hash>` files after commit under a brief write lock),
+as native content updates do. Prefix trims also delete trimmed `session_asset` rows before deleting messages.
 Selections allow up to 100,001 unique indices (0-100,000), within a 1 MiB broker
 body. Each message must fit the 16 MiB stored and serialized native-read budgets,
 with or without media refs; larger messages fail closed.

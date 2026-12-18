@@ -70,7 +70,7 @@ Tüm CLI seçenekleri ve TLS ayarları için [bağımsız sunucu kılavuzuna](he
 
 ## Gereksinimler
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: en az **2.4.2**, **2.5.1** önerilir.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: en az **2.4.2**, **2.6.3** önerilir.
 - **[Git](https://git-scm.com/downloads)**: Git işlemleri ve worktree'ler için arka ucun `PATH` ortamında bulunmalıdır (Git olmadan yalnızca klasör modunda çalışır).
 
 ---

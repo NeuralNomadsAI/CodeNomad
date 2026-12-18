@@ -70,7 +70,7 @@ Consultez le [guide du serveur autonome](help/fr/server.md) pour toutes les opti
 
 ## Prérequis
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)** : **2.4.2** minimum, **2.5.1** recommandé.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)** : **2.4.2** minimum, **2.6.3** recommandé.
 - **[Git](https://git-scm.com/downloads)** : requis dans le `PATH` du backend pour les dépôts, diffs et worktrees (sans Git, CodeNomad fonctionne en mode dossier seul).
 
 ---

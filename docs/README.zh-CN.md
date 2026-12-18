@@ -86,7 +86,7 @@ codenomad-rs serve --remote-control
 
 ## 环境要求
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**：最低 **2.4.2**，推荐 **2.5.1** 及以上。可通过桌面端向导安装，或在服务器主机上提供兼容 CLI。
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**：最低 **2.4.2**，推荐 **2.6.3** 及以上。可通过桌面端向导安装，或在服务器主机上提供兼容 CLI。
 - **[Git](https://git-scm.com/downloads)**：需在 CodeNomad 后端的 `PATH` 中可用，用于仓库识别、Git Diff 与 worktree 管理。未安装 Git 时，CodeNomad 仍可以纯目录模式打开本地文件夹并运行对话。
 
 ---
