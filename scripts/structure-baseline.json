@@ -16,7 +16,6 @@
     "packages/opencode-plugins/src/missions-v3/suspended-tick.test.ts": 1456,
     "packages/rune-app/fixtures/providers-web-fixture.mjs": 1621,
     "packages/rune-app/src/agent/shortcut_tests.rs": 1158,
-    "packages/rune-app/src/chat/message_actions/tests.rs": 2126,
     "packages/rune-app/src/chat/queue/tests.rs": 1598,
     "packages/rune-app/src/chat/reader/tests.rs": 1101,
     "packages/rune-app/src/chat/reading/tests.rs": 1221,
