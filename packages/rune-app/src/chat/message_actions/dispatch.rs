@@ -204,7 +204,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             (s.composer.chat_hooks().record_undo_prefill)(s);
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);
-                            crate::workspace::capture(s);
+                            crate::chat::capture_workspace(s);
                         }
                     }
                     Ok(Outcome::Restore) => {

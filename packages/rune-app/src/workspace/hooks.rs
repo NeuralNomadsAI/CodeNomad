@@ -55,6 +55,16 @@ pub(crate) struct ComposerHooks {
     pub(crate) enforce_recall_budget: fn(&mut State, i64),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ChatHooks {
+    pub(crate) capture: fn(&mut State),
+    pub(crate) restore_files_mode: fn(&mut State),
+    pub(crate) mission_event: fn(&mut State, Option<&WorkspaceEvent>),
+    pub(crate) note_session_deleted: fn(&mut State),
+    pub(crate) session_parent_id: fn(&State, &str) -> Option<String>,
+    pub(crate) switch_tab_for_child: fn(&mut State, &str, String, u64, &mut Tx) -> bool,
+}
+
 fn enforce_recall_budget(s: &mut State, protected_recall_id: i64) {
     let _ = super::memory_budget::enforce_with_recall(
         s,
@@ -72,6 +82,17 @@ impl ShellHooks {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) fn new_tab(&self, s: &mut State, tx: &mut Tx) {
         super::state::new_tab(s, tx);
+    }
+
+    pub(crate) fn chat(&self) -> ChatHooks {
+        ChatHooks {
+            capture: super::state::capture,
+            restore_files_mode: super::state::restore_files_mode,
+            mission_event: super::state::mission_event,
+            note_session_deleted: super::state::note_session_deleted,
+            session_parent_id: super::state::session_parent_id,
+            switch_tab_for_child: super::state::switch_tab_for_child,
+        }
     }
 
     pub(crate) fn composer(&self) -> ComposerHooks {

@@ -360,7 +360,7 @@ fn settled(s: &State) -> bool {
         && !s.composer.pending()
         && s.composer.unconfirmed_id().is_none()
         && !crate::git::placement_unconfirmed(s)
-        && crate::workspace::input_ready(s)
+        && crate::chat::input_ready(s)
         && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && !s.transcript_display.messages.pending()
 }

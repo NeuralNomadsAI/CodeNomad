@@ -1,6 +1,6 @@
 use super::Step;
 use super::connection::suspend_preserving_page_retry;
-use crate::{Phase, State, chat, git, settings, workspace};
+use crate::{Phase, State, chat, git, settings};
 use codenomad_client::transport::WorkspaceEvent;
 
 pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
@@ -24,7 +24,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
         }
         event @ WorkspaceEvent::SessionGoalChanged { .. } => {
             s.status_services.event(&event);
-            workspace::mission_event(s, Some(&event));
+            chat::mission_event(s, Some(&event));
         }
         WorkspaceEvent::McpStatusChanged { .. } => {
             s.status_services.invalidate_mcp();
@@ -182,7 +182,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
                 if let Some(agent) = &mut s.agent {
                     agent.attention.disconnected();
                 }
-                if crate::workspace::active_session(s) == Some(session_id.as_str())
+                if chat::active_session(s) == Some(session_id.as_str())
                     && let Some(l) = s.screen.launcher_mut()
                 {
                     l.rebind_after_send = Some(session_id.clone());
@@ -211,7 +211,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             {
                 agent.workspace_stopped(workspace_id);
             }
-            workspace::mission_event(s, Some(&event));
+            chat::mission_event(s, Some(&event));
             git::event(s, &event);
             if let Some(files) = &mut s.files {
                 files.event(event);

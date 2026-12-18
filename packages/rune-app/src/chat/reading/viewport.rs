@@ -331,12 +331,8 @@ pub(crate) fn history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut
     let session_list_before_history_pageable = session_list_pageable && s.shell.docked_left();
     let right_panel_pageable = has_project
         && s.shell.visible(1)
-        && match crate::workspace::right_panel_tab(s) {
-            crate::workspace::RightPanelTab::Status => {
-                s.tool_diff_preferences.right_panel_status_scroll.get().1 > 0.5
-            }
-            _ => true,
-        };
+        && (!crate::chat::right_panel_is_status(s)
+            || s.tool_diff_preferences.right_panel_status_scroll.get().1 > 0.5);
     let composer_pageable = s.tool_diff_preferences.composer_scroll.get().1 > 0.5;
     let stack_pageable = s.tool_diff_preferences.stack_scroll.get().1 > 0.5;
     let focused_in_history = history_focused || tx.focus_within("history");

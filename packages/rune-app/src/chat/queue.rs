@@ -72,7 +72,7 @@ fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     tx.focus("composer", false);
-    crate::workspace::capture(s);
+    super::capture_workspace(s);
 }
 
 impl Queue {

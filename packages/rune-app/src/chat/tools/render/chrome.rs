@@ -121,7 +121,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
     let mut header_actions = Vec::new();
     if is_task
         && let Some(child_id) = task::watched_child(tool)
-        && crate::workspace::active_session(s) != Some(child_id)
+        && crate::chat::active_session(s) != Some(child_id)
     {
         let parent_ref = task::parent_child(message);
         let unavailable = !s

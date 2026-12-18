@@ -14,7 +14,7 @@ pub(in crate::chat) fn available(s: &State) -> bool {
         && !s.screen.is_launcher()
         && !s.history_detached
         && !crate::git::placement_unconfirmed(s)
-        && crate::workspace::input_ready(s)
+        && crate::chat::input_ready(s)
         && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && !s.transcript_display.queue.stale
         && !s.transcript_display.queue.pending()

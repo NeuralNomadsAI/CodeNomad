@@ -1,5 +1,5 @@
 use super::{Step, defer_prompt_receipt};
-use crate::{Phase, State, chat, content, transport, workspace};
+use crate::{Phase, State, chat, content, transport};
 use std::sync::Arc;
 
 pub(super) fn handle_history(s: &mut State, messages: Vec<crate::history::Row>) {
@@ -152,7 +152,7 @@ pub(super) fn handle_prompt_acknowledged(
     } else {
         (s.composer.chat_hooks().acknowledge)(s, &attempted, outcome);
         if s.workspace.is_some() && (std::mem::take(&mut s.composer.restored) || pending) {
-            workspace::capture(s);
+            chat::capture_workspace(s);
         }
     }
 }

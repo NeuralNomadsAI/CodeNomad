@@ -364,8 +364,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 )
             }))
             .child(
-                agent_view::view(s, cx, crate::workspace::active_session(s), |id| {
-                    crate::workspace::session_parent_id(s, id)
+                agent_view::view(s, cx, chat::active_session(s), |id| {
+                    (s.workspace_hooks.chat().session_parent_id)(s, id)
                 })
                 .on_layout_tx(move |s: &mut State, rect, tx| {
                     if !s.screen.is_launcher() {

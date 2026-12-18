@@ -6,7 +6,6 @@ use crate::{
     backend::Backend,
     chat, git, settings,
     transport::{self, Event},
-    workspace,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -109,7 +108,8 @@ pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferen
     if affects_preferences {
         settings::connected(s, &backend);
     }
-    workspace::restore_files_mode(s);
+    let restore_files_mode = s.workspace_hooks.chat().restore_files_mode;
+    restore_files_mode(s);
     if s.agent.is_none() {
         let mut ui = agent::Ui::new(agent::start(backend.clone(), s.wake.clone()));
         if let Some((drafts, reasons)) =
@@ -155,7 +155,7 @@ pub(super) fn handle_agent_hint(s: &mut State, catalog: bool) {
         s.transcript_display.messages.refresh();
         s.status_permissions.online(true);
         s.status_services.online(true);
-        workspace::mission_event(s, None);
+        chat::mission_event(s, None);
         s.transcript_display.receipts.reconnect();
         s.transcript_display.pictures.retry_interrupted_in_view(
             &s.transcript_display.tool_clock,

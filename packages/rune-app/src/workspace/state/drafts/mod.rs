@@ -28,8 +28,7 @@ pub(super) use closed::{
     collect_open_clear_authorities_for,
 };
 #[cfg(test)]
-pub use deletion::adopt_recovered_draft;
-pub use deletion::session_deleted_hook;
+pub use deletion::{adopt_recovered_draft, session_deleted_hook};
 pub(super) use deletion::{
     drain_window_deleted_sessions, drain_window_deleted_sessions_closing_with_uuid,
     poll_pending_deleted,

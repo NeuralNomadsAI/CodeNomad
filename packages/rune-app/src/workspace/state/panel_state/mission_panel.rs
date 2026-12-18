@@ -54,11 +54,20 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
 }
 
 pub(crate) fn mission_has_reader(s: &State) -> bool {
-    !crate::workspace::hooks::launcher_replaces_project(s)
-        && mission_owner(s).is_some_and(missions::Panel::has_reader)
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.mission_has_reader(s))
 }
 
 impl super::super::Ui {
+    pub(crate) fn mission_has_reader(&self, s: &State) -> bool {
+        !crate::workspace::hooks::launcher_replaces_project(s)
+            && self.entries[self.active]
+                .missions
+                .as_ref()
+                .is_some_and(missions::Panel::has_reader)
+    }
+
     pub(crate) fn close_mission_reader(&mut self) -> Option<String> {
         self.entries[self.active].missions.as_mut()?.close_reader()
     }

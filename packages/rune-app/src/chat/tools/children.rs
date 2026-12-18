@@ -381,9 +381,9 @@ impl Children {
     }
 
     pub(super) fn has_open_tab_fallback(&self, s: &State, id: &str) -> bool {
-        self.backend.as_ref().is_some_and(|backend| {
-            crate::workspace::open_session_tab_target(s, backend, id).is_some()
-        })
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| crate::chat::open_session_tab_target(s, backend, id).is_some())
     }
 
     pub(super) fn is_waiting(&self, parent: Option<&str>, id: &str) -> bool {
