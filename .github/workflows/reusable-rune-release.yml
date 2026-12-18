@@ -2963,6 +2963,10 @@ jobs:
         with:
           cache: "false"
 
+      - name: Install JavaScript dependencies
+        shell: bash
+        run: bun install --frozen-lockfile --ignore-scripts
+
       - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
