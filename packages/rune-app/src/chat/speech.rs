@@ -188,7 +188,7 @@ pub(crate) fn toggle_conversation_mode(s: &mut State) -> bool {
             .speech
             .disable_conversation_mode();
     }
-    if !crate::composer::speech::tts_available(s) {
+    if !s.composer.voice.tts_available(s) {
         return false;
     }
     let session = active_session_key(s);
@@ -281,7 +281,7 @@ fn start_synthesis(
 ) -> bool {
     if text.trim().is_empty()
         || s.composer.voice.is_recording()
-        || !crate::composer::speech::tts_available(s)
+        || !s.composer.voice.tts_available(s)
     {
         return false;
     }

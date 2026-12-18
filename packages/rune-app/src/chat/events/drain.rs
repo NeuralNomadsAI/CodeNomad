@@ -3,7 +3,7 @@ use super::{
     dispatch::{self, DispatchContext},
     sync,
 };
-use crate::{Phase, State, chat, composer, settings, transport::Event, workspace as app_workspace};
+use crate::{Phase, State, chat, settings, transport::Event, workspace as app_workspace};
 
 fn sync_agent_descendants(s: &mut State) -> bool {
     let mut changed = false;
@@ -254,7 +254,7 @@ pub(super) fn drain_chat(
         }
     }
     if drained && let Some((attempted, outcome)) = s.composer.deferred_prompt_receipt.take() {
-        composer::acknowledge(s, &attempted, outcome);
+        (s.composer.chat_hooks().acknowledge)(s, &attempted, outcome);
         std::mem::take(&mut s.composer.restored);
         app_workspace::capture(s);
         s.revision += 1;

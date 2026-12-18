@@ -75,7 +75,7 @@ pub(in crate::chat) fn receive_authoritative(
             .reading_mut()
             .note_queue_layout_change(replay_replacement);
     }
-    crate::composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
     changed
 }
 
@@ -141,24 +141,25 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         layout::announce_alert(tx, t(error));
         changed = true;
     }
-    let Some(job) = &s.transcript_display.queue.busy else {
+    let result = match s.transcript_display.queue.busy.as_ref() {
+        Some(job) => match job.returned.try_recv() {
+            Ok(result) => Some(result),
+            Err(codenomad_client::TryRecvError::Closed) => None,
+            Err(codenomad_client::TryRecvError::Empty) => return changed,
+        },
+        None => return changed,
+    };
+    let Some(job) = s.transcript_display.queue.busy.take() else {
         return changed;
     };
-    let result = match job.returned.try_recv() {
-        Ok(result) => Some(result),
-        Err(codenomad_client::TryRecvError::Closed) => None,
-        Err(codenomad_client::TryRecvError::Empty) => return changed,
-    };
     let job_suspended = job.suspended;
-    let draft_unchanged =
-        job.draft_at_start == super::super::message_actions::draft_snapshot(&s.draft, &s.composer);
+    let draft_unchanged = (job.draft_at_start)(s);
     let same_session = s
         .transcript_display
         .queue
         .backend
         .as_ref()
         .is_some_and(|current| same_conversation(&job.owner, current));
-    s.transcript_display.queue.busy = None;
     if !same_session {
         return true;
     }
@@ -170,7 +171,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             request_sync(s, epoch, tx);
             match outcome {
                 Outcome::UpdatedDelivery { id, delivery } => {
-                    crate::composer::confirm_unconfirmed_id(s, &id);
+                    (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &id);
                     if let Some(item) = s
                         .transcript_display
                         .queue
@@ -183,7 +184,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.revision += 1;
                 }
                 Outcome::Edited { id, text } => {
-                    crate::composer::confirm_unconfirmed_id(s, &id);
+                    (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &id);
                     let next: Vec<_> = s
                         .transcript_display
                         .queue
@@ -215,7 +216,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                 }
                 Outcome::Removed { id } => {
-                    crate::composer::confirm_unconfirmed_id(s, &id);
+                    (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &id);
                     let next: Vec<_> = s
                         .transcript_display
                         .queue

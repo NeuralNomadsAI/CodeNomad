@@ -222,7 +222,7 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
         } else {
             s.transcript_display.tool_clock.resume();
         }
-        crate::composer::reconcile(s);
+        (s.composer.chat_hooks().reconcile)(s);
     }
     s.can_older = page.older.is_some();
     s.history_error = false;
@@ -273,7 +273,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
     s.messages = page.rows;
     s.transcript_display.messages.admit_window(&s.messages);
     s.transcript_display.note_session_candidates_changed();
-    crate::composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
     if s.history_detached {
         s.transcript_display.tool_clock.pause();
     } else {

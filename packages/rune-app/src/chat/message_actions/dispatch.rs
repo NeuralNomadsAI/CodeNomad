@@ -1,6 +1,6 @@
 use super::{
     Intent, Job, Outcome, PruneConfirmation, ReturnFocus, Window, available, can_fork, can_revert,
-    draft_snapshot, menu, revert::stage_prompt,
+    menu, revert::stage_prompt,
 };
 use crate::{State, platform};
 use codenomad_client::{bounded, message_actions::PruneUnavailable};
@@ -90,7 +90,7 @@ pub(super) fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFo
     };
     let (cancel, cancelled) = bounded(1);
     let (done, returned) = bounded(1);
-    let draft_at_start = draft_snapshot(&s.draft, &s.composer);
+    let draft_at_start = s.composer.draft_unchanged_check(&s.draft);
     let reads = s.reads.clone();
     let owner = &mut s.transcript_display.messages;
     let fence = backend.history_fence();
@@ -162,18 +162,23 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         owner.confirmation = None;
         changed = true;
     }
-    if let Some(job) = &owner.job {
-        if let Ok(result) = job.returned.try_recv() {
+    let poll_job = match s.transcript_display.messages.job.as_ref() {
+        Some(job) => match job.returned.try_recv() {
+            Ok(result) => Some(Some(result)),
+            Err(codenomad_client::TryRecvError::Closed) => Some(None),
+            Err(codenomad_client::TryRecvError::Empty) => None,
+        },
+        None => None,
+    };
+    if let Some(result) = poll_job
+        && let Some(job) = s.transcript_display.messages.job.take()
+    {
+        if let Some(result) = result {
             let current =
                 job.scope.ptr_eq(&Rc::downgrade(&s.input_scope)) && !s.screen.is_launcher();
-            let error_title = job.error_title;
-            let error = job.error;
-            let reread = job.reread;
-            let return_focus = job.return_focus.clone();
-            let navigation = job.navigation;
-            let draft_unchanged = job.draft_at_start == draft_snapshot(&s.draft, &s.composer);
-            owner.job = None;
-            if reread {
+            let draft_unchanged = (job.draft_at_start)(s);
+            if job.reread {
+                let owner = &mut s.transcript_display.messages;
                 if matches!(&result, Ok(Outcome::Edit { .. } | Outcome::Restore)) {
                     owner.invalidate_boundary();
                 } else {
@@ -196,7 +201,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             s.composer.builtin_slash.notice = None;
                             s.draft.replace_text(&text);
                             s.composer.draft_was_empty.set(s.draft.text.is_empty());
-                            crate::composer::record_undo_prefill(s);
+                            (s.composer.chat_hooks().record_undo_prefill)(s);
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);
                             crate::workspace::capture(s);
@@ -205,15 +210,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     Ok(Outcome::Restore) => {
                         s.transcript_display.messages.boundary = None;
                         s.revision += 1;
-                        crate::composer::clear_undo_prefill(s);
+                        (s.composer.chat_hooks().clear_undo_prefill)(s);
                     }
                     // A newer navigation wins; the fork stays in the session list.
-                    Ok(Outcome::Fork(id)) => crate::launcher::choose_after(s, id, navigation, tx),
+                    Ok(Outcome::Fork(id)) => {
+                        crate::launcher::choose_after(s, id, job.navigation, tx)
+                    }
                     Ok(Outcome::PreviewPrune(preview)) => {
                         s.transcript_display.messages.confirmation = Some((
                             Rc::downgrade(&s.input_scope),
                             PruneConfirmation::Single(preview),
-                            return_focus,
+                            job.return_focus,
                         ));
                     }
                     Err(err) => {
@@ -221,23 +228,20 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         let message = if err.is::<PruneUnavailable>() {
                             "session.messageActions.serverUnavailable"
                         } else {
-                            error
+                            job.error
                         };
                         s.transcript_display.messages.set_error(
                             &scope,
-                            error_title,
+                            job.error_title,
                             message,
-                            return_focus,
+                            job.return_focus,
                         );
                     }
                     _ => (),
                 }
             }
-            changed = true;
-        } else if job.returned.is_closed() {
-            owner.job = None;
-            changed = true;
         }
+        changed = true;
     }
     let owner = &mut s.transcript_display.messages;
     if let Some((fence, read)) = &owner.read {

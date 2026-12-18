@@ -1,4 +1,4 @@
-use crate::{Phase, State, agent_view, chat, composer, git, shell, strings::t, transcript};
+use crate::{Phase, State, agent_view, chat, git, shell, strings::t, transcript};
 use rune::{Cx, El};
 use rune_theme_codenomad::{
     empty_state::{self, EmptyStateCopy},
@@ -85,11 +85,8 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer.set_resize_viewport_height(
-        reference_height
-            .or(visible_viewport)
-            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
-    );
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport));
     let layout = interruption::session_layout_with_height(
         cx,
         false,
@@ -103,7 +100,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         s.composer.height_ratio,
         None,
     );
-    let (more, menu) = composer::menu::view(s);
+    let (more, menu) = s.composer.menu_view(s);
     let mut overlays = Vec::new();
     overlays.extend(menu);
     let scroll_stack = layout.scrolls_stack();
@@ -124,7 +121,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
                 ))
                 .hover_scrollbar(),
         )
-        .child(composer::view::view(s, layout, caret_pins, None, more));
+        .child(s.composer.view(s, layout, caret_pins, None, more));
     let body = interruption::session_viewport(layout, body);
     layout::with_overlays(body, overlays)
 }
@@ -141,11 +138,8 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer.set_resize_viewport_height(
-        reference_height
-            .or(visible_viewport)
-            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
-    );
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport));
     let layout = interruption::session_layout_with_height(
         cx,
         false,
@@ -197,11 +191,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer.set_resize_viewport_height(
-        reference_height
-            .or(visible_viewport)
-            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
-    );
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport));
     let composer_width = cx
         .layout_size("session-composer")
         .or_else(|| cx.layout_size("session-stack"))
@@ -271,7 +262,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         showing_web
             .then(|| rune_theme_codenomad::web_preview::minimum_session_height(compact_preview)),
     );
-    let (more, menu) = composer::menu::view(s);
+    let (more, menu) = s.composer.menu_view(s);
     overlays.extend(menu);
     let scroll_stack = layout.scrolls_stack();
     let stack_scroll = s.tool_diff_preferences.stack_scroll.clone();
@@ -381,15 +372,15 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             )
             .children(chat::attachments::error(s))
             .child(
-                composer::view::view(s, layout, caret_pins, worktree, more).on_layout_tx(
-                    move |s: &mut State, _, tx| {
+                s.composer
+                    .view(s, layout, caret_pins, worktree, more)
+                    .on_layout_tx(move |s: &mut State, _, tx| {
                         if !s.screen.is_launcher() {
                             chat::ToolDiffPreferences::composer_layout(s, scroll_stack, tx);
                         } else {
                             tx.live_only();
                         }
-                    },
-                ),
+                    }),
             ),
     );
     let body = interruption::session_viewport(layout, body);

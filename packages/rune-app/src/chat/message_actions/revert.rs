@@ -1,17 +1,5 @@
-use super::DraftSnapshot;
 use crate::{State, backend::Backend, history::Row, platform};
 use codenomad_client::{Receiver, Sender, backend::HistoryFence};
-
-pub(in crate::chat) fn draft_snapshot(
-    draft: &rune::TextEdit,
-    composer: &crate::composer::Owner,
-) -> DraftSnapshot {
-    (
-        draft.text.to_string(),
-        composer.draft.attachments.clone(),
-        composer.shell_mode,
-    )
-}
 
 pub(crate) async fn read_revert(
     backend: &Backend,

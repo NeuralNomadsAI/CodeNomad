@@ -1,7 +1,7 @@
 use super::Step;
 #[cfg(target_arch = "wasm32")]
 use crate::platform;
-use crate::{Phase, State, chat, composer, git, transport::Event};
+use crate::{Phase, State, chat, git, transport::Event};
 
 pub(super) fn handle_sync(
     s: &mut State,
@@ -172,7 +172,7 @@ pub(super) fn handle_sync(
     } else {
         s.transcript_display.tool_clock.resume();
     }
-    composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
     s.can_older = page.older.is_some();
     // An earlier snapshot may already have been queued before the gesture.
     // The page offer or its cancellation alone settles that gesture.
