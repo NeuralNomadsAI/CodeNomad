@@ -2,6 +2,7 @@
 //! and transparent conditional-`GET` (`ETag` / `If-None-Match` / `304`) caching for OpenCode
 //! catalog routes.
 use super::etag_cache::{self, CachedResponse, EtagCache, MAX_ENTRY_BYTES};
+use futures_lite::StreamExt;
 use reqwest::{
     Client, Method, Request, Response, StatusCode,
     header::{
@@ -38,6 +39,22 @@ fn build_synthesized_response(status: StatusCode, headers: &HeaderMap, body: Vec
         }
     }
     out.insert(CONTENT_LENGTH, HeaderValue::from(len));
+    Response::from(response)
+}
+
+fn build_streaming_response(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: reqwest::Body,
+) -> Response {
+    let mut response = hyper::Response::new(body);
+    *response.status_mut() = status;
+    let out = response.headers_mut();
+    for (name, value) in headers {
+        if !matches!(*name, TRANSFER_ENCODING | CONTENT_LENGTH | CONTENT_ENCODING) {
+            out.append(name.clone(), value.clone());
+        }
+    }
     Response::from(response)
 }
 
@@ -141,22 +158,44 @@ async fn finalize_cacheable_response(
     }
     let status = response.status();
     let headers = response.headers().clone();
-    let body = response.bytes().await?.to_vec();
-    if body.len() <= MAX_ENTRY_BYTES {
-        cache.insert(
-            expected_epoch,
-            key,
-            CachedResponse {
-                etag,
-                body: body.clone(),
-                content_type: headers.get(CONTENT_TYPE).cloned(),
-                cache_control: combine_header(&headers, CACHE_CONTROL),
-                vary: combine_header(&headers, VARY),
-            },
-        );
-    } else {
-        cache.remove(&key);
+    let mut stream = response.bytes_stream();
+    let mut prefix = Vec::new();
+    let mut total = 0usize;
+    let mut overflowed = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        total = total.saturating_add(chunk.len());
+        prefix.push(chunk);
+        if total > MAX_ENTRY_BYTES {
+            overflowed = true;
+            break;
+        }
     }
+    if overflowed {
+        cache.remove(&key);
+        let replay =
+            futures_lite::stream::iter(prefix.into_iter().map(reqwest::Result::Ok)).chain(stream);
+        return Ok(build_streaming_response(
+            status,
+            &headers,
+            reqwest::Body::wrap_stream(replay),
+        ));
+    }
+    let mut body = Vec::with_capacity(total);
+    for chunk in prefix {
+        body.extend_from_slice(&chunk);
+    }
+    cache.insert(
+        expected_epoch,
+        key,
+        CachedResponse {
+            etag,
+            body: body.clone(),
+            content_type: headers.get(CONTENT_TYPE).cloned(),
+            cache_control: combine_header(&headers, CACHE_CONTROL),
+            vary: combine_header(&headers, VARY),
+        },
+    );
     Ok(build_synthesized_response(status, &headers, body))
 }
 
@@ -191,6 +230,7 @@ async fn send_cacheable_get(
                 cache.refresh_on_304(
                     start_epoch,
                     &key,
+                    &entry.etag,
                     refreshed_etag.clone(),
                     combine_header(response.headers(), CACHE_CONTROL),
                     combine_header(response.headers(), VARY),

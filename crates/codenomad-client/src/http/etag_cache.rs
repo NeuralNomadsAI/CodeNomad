@@ -119,6 +119,7 @@ impl EtagCache {
         &self,
         expected_epoch: u64,
         key: &CacheKey,
+        expected_etag: &HeaderValue,
         etag: Option<HeaderValue>,
         cache_control: Option<HeaderValue>,
         vary: Option<HeaderValue>,
@@ -131,6 +132,9 @@ impl EtagCache {
         let Some((resp, last)) = inner.entries.get_mut(key) else {
             return;
         };
+        if resp.etag != *expected_etag {
+            return;
+        }
         *last = tick;
         if let Some(etag) = etag {
             resp.etag = etag;
@@ -210,6 +214,7 @@ pub(crate) fn extract_etag(headers: &HeaderMap) -> Option<HeaderValue> {
 pub(crate) fn cache_key(req: &Request) -> Option<CacheKey> {
     let headers = req.headers();
     if *req.method() != Method::GET
+        || req.body().is_some()
         || headers.contains_key(IF_NONE_MATCH)
         || headers.contains_key(IF_MODIFIED_SINCE)
         || headers.contains_key(RANGE)

@@ -439,3 +439,144 @@ fn http_conditional_get_caches_revalidates_updates_invalidates_and_skips_non_cat
         server.abort();
     });
 }
+
+#[test]
+fn stale_304_refresh_cannot_overwrite_newer_concurrent_entry_and_get_with_body_is_skipped() {
+    let cache = EtagCache::new();
+    let epoch = cache.epoch();
+    let key = catalog_key("http://127.0.0.1/api/model", None);
+
+    // Seed v1, then simulate a concurrent newer 200 OK replacing it with v2 in the same epoch.
+    cache.insert(epoch, key.clone(), entry(r#"W/"v1""#, b"body-v1".to_vec()));
+    cache.insert(epoch, key.clone(), entry(r#"W/"v2""#, b"body-v2".to_vec()));
+
+    // A delayed 304 for W/"v1" must not overwrite W/"v2" or its metadata.
+    cache.refresh_on_304(
+        epoch,
+        &key,
+        &HeaderValue::from_static(r#"W/"v1""#),
+        Some(HeaderValue::from_static(r#"W/"v1-refreshed""#)),
+        Some(HeaderValue::from_static("max-age=60")),
+        Some(HeaderValue::from_static("Accept-Encoding")),
+    );
+
+    let current = cache.get(&key).1.expect("v2 entry must remain cached");
+    assert_eq!(current.etag, HeaderValue::from_static(r#"W/"v2""#));
+    assert_eq!(current.body, b"body-v2");
+    assert!(current.cache_control.is_none());
+    assert!(current.vary.is_none());
+
+    // A GET request carrying a body must never qualify for conditional caching.
+    let mut with_body = Request::new(
+        Method::GET,
+        Url::parse("http://127.0.0.1/api/model").unwrap(),
+    );
+    *with_body.body_mut() = Some(reqwest::Body::from("payload"));
+    assert!(cache_key(&with_body).is_none());
+}
+
+#[test]
+fn chunked_oversized_catalog_response_streams_intact_without_caching() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let seen_if_none_match = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+
+        // 38 chunks * 64 KiB = 2,490,368 bytes (> MAX_ENTRY_BYTES = 2 MiB), chunked with no Content-Length.
+        const CHUNK_COUNT: usize = 38;
+        const CHUNK_LEN: usize = 64 * 1024;
+        assert!(CHUNK_COUNT * CHUNK_LEN > MAX_ENTRY_BYTES);
+
+        let server = tokio::spawn({
+            let seen_if_none_match = Arc::clone(&seen_if_none_match);
+            async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let seen_if_none_match = Arc::clone(&seen_if_none_match);
+                    tokio::spawn(async move {
+                        let mut raw = Vec::new();
+                        let mut byte = [0u8; 1];
+                        while !raw.ends_with(b"\r\n\r\n") {
+                            match socket.read(&mut byte).await {
+                                Ok(1) => raw.push(byte[0]),
+                                _ => return,
+                            }
+                        }
+                        let head = String::from_utf8_lossy(&raw);
+                        let inm = head.lines().find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.eq_ignore_ascii_case("if-none-match")
+                                .then(|| v.trim().to_owned())
+                        });
+                        seen_if_none_match.lock().unwrap().push(inm);
+
+                        let resp_head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: W/\"huge-v1\"\r\nVary: Accept-Encoding\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                        if socket.write_all(resp_head.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        let size_line = format!("{CHUNK_LEN:x}\r\n");
+                        for idx in 0..CHUNK_COUNT {
+                            let fill = (idx as u8).wrapping_add(b'a');
+                            let chunk = vec![fill; CHUNK_LEN];
+                            if socket.write_all(size_line.as_bytes()).await.is_err()
+                                || socket.write_all(&chunk).await.is_err()
+                                || socket.write_all(b"\r\n").await.is_err()
+                            {
+                                return;
+                            }
+                        }
+                        let _ = socket.write_all(b"0\r\n\r\n").await;
+                        let _ = socket.flush().await;
+                    });
+                }
+            }
+        });
+
+        let http = Http::for_endpoint(&base).unwrap();
+        let url = format!("{base}workspaces/ws1/instance/api/model");
+
+        let first = http.get(&url).send().await.unwrap();
+        assert_eq!(first.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            first
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok()),
+            Some(r#"W/"huge-v1""#)
+        );
+        assert_eq!(
+            first
+                .headers()
+                .get(reqwest::header::VARY)
+                .and_then(|v| v.to_str().ok()),
+            Some("Accept-Encoding")
+        );
+        assert!(
+            first.content_length().is_none(),
+            "overflowed chunked stream must not fabricate a Content-Length header"
+        );
+        let received = first.bytes().await.unwrap();
+        assert_eq!(received.len(), CHUNK_COUNT * CHUNK_LEN);
+        for idx in 0..CHUNK_COUNT {
+            let expected = (idx as u8).wrapping_add(b'a');
+            let slice = &received[idx * CHUNK_LEN..(idx + 1) * CHUNK_LEN];
+            assert!(
+                slice.iter().all(|&b| b == expected),
+                "chunk {idx} content mismatch after streaming overflow replay"
+            );
+        }
+
+        // Follow-up GET must not send If-None-Match because the >2 MiB body was not cached.
+        let second = http.get(&url).send().await.unwrap();
+        assert_eq!(second.status(), reqwest::StatusCode::OK);
+        let _ = second.bytes().await.unwrap();
+
+        let recorded = seen_if_none_match.lock().unwrap().clone();
+        assert_eq!(recorded, vec![None, None]);
+
+        server.abort();
+    });
+}
