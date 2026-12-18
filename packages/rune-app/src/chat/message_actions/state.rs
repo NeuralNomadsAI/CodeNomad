@@ -254,7 +254,7 @@ impl Actions {
             pruning_parts: Vec::new(),
             return_focus: None,
             navigation: 0,
-            draft_at_start: Default::default(),
+            draft_at_start: super::empty_draft_snapshot(),
         });
     }
 
@@ -327,7 +327,7 @@ impl Actions {
             pruning_parts: Vec::new(),
             return_focus: None,
             navigation: 0,
-            draft_at_start: Default::default(),
+            draft_at_start: super::empty_draft_snapshot(),
         });
     }
 

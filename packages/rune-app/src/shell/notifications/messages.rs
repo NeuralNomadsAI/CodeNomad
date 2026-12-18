@@ -52,7 +52,7 @@ pub(crate) fn emit_outcome(
     }
 }
 
-pub(super) fn emit_from(
+pub(in crate::shell) fn emit_from(
     s: &mut State,
     backend: Backend,
     category: Category,

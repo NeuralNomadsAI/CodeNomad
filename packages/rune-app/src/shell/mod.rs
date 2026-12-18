@@ -10,8 +10,6 @@ mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
 pub(crate) mod shortcuts;
-#[cfg(test)]
-pub(crate) use shortcuts::global_blocked as shortcut_blocked;
 pub(crate) use shortcuts::occludes_preview;
 mod sidebar;
 #[cfg(test)]
@@ -286,6 +284,10 @@ pub(crate) fn right_panel_visible(s: &State) -> bool {
 impl Panels {
     pub(crate) const fn open_sponsor_page_fn(&self) -> fn(&mut State, &mut Tx) {
         shortcuts::open_sponsor_page
+    }
+
+    pub(crate) const fn shortcut_blocked_fn(&self) -> fn(&State, &rune::KeyEvent, &Tx) -> bool {
+        shortcuts::global_blocked
     }
 
     pub(crate) fn sidebar_row_visible(&self, s: &State, id: &str) -> bool {

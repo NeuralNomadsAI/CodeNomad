@@ -409,7 +409,7 @@ fn a_child_uses_the_confirmed_family_mode_and_reconciles_a_lost_write_without_re
         assert!(!s.status_permissions.available());
         s.status_permissions.show(false);
         assert!(!crate::composer::can_send(&s));
-        assert!(confirmation(&s).is_some());
+        assert!(s.status_permissions.confirmation(&s.input_scope).is_some());
         s.status_permissions.invalidate(Some("ses_root"));
         s.status_permissions.poll(&s.reads, &s.wake);
         request(&http, "GET")
@@ -424,7 +424,7 @@ fn a_child_uses_the_confirmed_family_mode_and_reconciles_a_lost_write_without_re
         );
         assert!(s.status_permissions.issue.is_none());
         assert!(crate::composer::can_send(&s));
-        assert!(confirmation(&s).is_none());
+        assert!(s.status_permissions.confirmation(&s.input_scope).is_none());
         s.status_permissions.show(true);
         s.status_permissions.dirty = false;
         assert!(s.status_permissions.available());

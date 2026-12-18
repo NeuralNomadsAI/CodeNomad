@@ -184,7 +184,7 @@ pub(crate) fn reader(s: &State, on_draft_changed: fn(&mut State, &mut Tx)) -> El
         Some(Diff::Text { .. }) => {
             let can_insert = !s.screen.is_launcher();
             let selected = can_insert.then(|| ui.reader.state.selection()).flatten();
-            let comment = run_for_lines(s, target.clone());
+            let comment = run_for_lines(s, target.clone(), on_draft_changed);
             let action = selected
                 .filter(|range| range.start.side == Side::New && range.end.side == Side::New)
                 .map(|range| {

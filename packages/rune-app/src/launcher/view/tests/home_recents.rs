@@ -365,7 +365,7 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
     let alpha_tab = workspace::open_tab_for_folder(&rt.state, "/Users/alice/work/alpha")
         .expect("alpha open tab");
     rt.update(|s, tx| {
-        assert!(shell::tab_rename::open_for_tab(s, &alpha_tab, tx));
+        assert!(crate::shell::tab_rename::open_for_tab(s, &alpha_tab, tx));
     });
     rt.frame(0.02);
     rt.key(rune::KeyEvent {
@@ -373,7 +373,7 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
         mods: rune::Mods::default(),
     });
     rt.frame(0.02);
-    rt.update(shell::tab_rename::commit);
+    rt.update(crate::shell::tab_rename::commit);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
         let mut settled = false;
