@@ -65,7 +65,6 @@
     "packages/rune-app/src/missions/reader/tests.rs": 1442,
     "packages/rune-app/src/platform/automation/tests.rs": 1922,
     "packages/rune-app/src/platform/host/tests.rs": 1754,
-    "packages/rune-app/src/preview/native_browser_hold.rs": 840,
     "packages/rune-app/src/preview/tests.rs": 1038,
     "packages/rune-app/src/settings/mod.rs": 1701,
     "packages/rune-app/src/settings/opencode.rs": 1905,
