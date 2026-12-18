@@ -20,6 +20,13 @@ pub(crate) fn is_open(s: &State) -> bool {
         .is_some_and(|(_, token, _)| Rc::strong_count(token) > 1)
 }
 
+pub(crate) fn is_preferences_open(s: &State) -> bool {
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    return is_open(s);
+    #[cfg(any(target_arch = "wasm32", mobile))]
+    return s.settings.web.shown();
+}
+
 pub(crate) fn entries(s: &State, touch: bool, skip_tab: bool) -> impl IntoIterator<Item = El> {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     return [rune_theme_codenomad::tabs::BarAction::Settings

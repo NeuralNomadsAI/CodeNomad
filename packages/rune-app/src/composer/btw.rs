@@ -241,7 +241,7 @@ pub(crate) fn handle_escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
         || !s.composer_active()
         || crate::shell::shortcuts::modal_open(s)
         || s.shell.has_floating()
-        || s.shell.header_menu_open
+        || s.shell.has_menu_open()
         || crate::settings::transcript_filters::is_open(s)
         || crate::composer::menu::more_open(s)
         || crate::shell::shortcuts::overlay_open(s)

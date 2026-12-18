@@ -86,16 +86,18 @@ export async function connectAndCheckMobile({
     await projectTablist.getByRole('tab', {name: path.basename(values.project), exact: true, selected: true}).waitFor()
     tabBar = await mobileTabBar(page, [
       messages['instanceTabs.new.ariaLabel'],
-      messages['settings.title'],
-      messages['toastHistory.title'],
-      messages['instanceTabs.remote.ariaLabel'],
+      messages['messageItem.actions.more'],
     ])
     const permission = page.getByRole('button', {
       name: messages['settings.notifications.requestPermission.action'],
       exact: true,
     })
     assert.equal(await permission.count(), 0, 'Notification permission belongs in Preferences, not the tab bar')
-    await press(messages['settings.title'])
+    const tabBarOverflow = page
+      .getByRole('button', {name: messages['messageItem.actions.more'], exact: true, disabled: false})
+      .first()
+    await press(messages['messageItem.actions.more'], 'button', tabBarOverflow)
+    await press(messages['settings.title'], 'menuitem')
     await press(messages['settings.navigationAriaLabel'], 'combobox')
     await press(messages['settings.nav.notifications'], 'option')
     await permission.waitFor({state: 'attached'})

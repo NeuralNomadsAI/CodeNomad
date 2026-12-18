@@ -24,6 +24,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             composer::view::overlays(s, &mut layer);
         }
         crate::platform::titlebar::overlay(s, &mut layer);
+        shell::tab_strip_menu::overlay(s, &mut layer);
         layer.extend(crate::workspace::mission_confirmation(s));
         shell::notifications::app_layers(s, &mut layer);
         layer.extend(shell::command_palette::overlay(s));

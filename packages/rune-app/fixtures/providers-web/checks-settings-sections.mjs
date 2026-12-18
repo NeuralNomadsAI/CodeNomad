@@ -260,7 +260,7 @@ export async function checkShortcuts(page, ui, ctx) {
 }
 
 export async function checkNotifications(page, ui, ctx) {
-  const {controls,click,section} = ui
+  const {controls,click,clickMenuItem,section} = ui
   assert.equal(ctx.streams.size,1,'Notifications shares the single multiplexed EventSource')
   const stream = Array.from(ctx.streams.values())[0]
   assert(stream,'Project catalogue stream must be attached')
@@ -279,7 +279,7 @@ export async function checkNotifications(page, ui, ctx) {
   assert.equal(await live.textContent(),`Fixture toast\n${message}`)
   const bubble = page.getByText(message,{exact:true})
   await bubble.waitFor({state:'attached'})
-  const unreadBell = 'Notification History · 1 unread'
+  const unreadBell = 'More actions · 1 unread'
   const bell = controls.getByRole('button',{name:unreadBell,exact:true})
   await bell.waitFor({state:'attached'})
   assert.equal(await favicon.getAttribute('href'),unreadIcon)
@@ -340,6 +340,7 @@ export async function checkNotifications(page, ui, ctx) {
   assert.equal(ctx.streams.size,1,'Notifications keeps the single multiplexed EventSource')
   await click('Close settings')
   await click(unreadBell)
+  await clickMenuItem('Notification History · 1 unread')
   await click('Mark all read')
   assert.equal(await favicon.getAttribute('href'),originalIcon)
   console.log(JSON.stringify({fixture:'notifications-preferences',cells:27,permissionGesture:true,foregroundSaved:true,bubbleAnnounced:true,bubbleExpired:true,accessibleUnread:true,faviconRestored:true}))

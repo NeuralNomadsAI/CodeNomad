@@ -56,7 +56,11 @@ export async function setupPageHooks(page, ctx) {
 export function createPageHelpers(page) {
   // The canvas also exposes a separate active-descendant proxy for the focused control.
   const controls = page.locator('[data-rune-a11y]')
-  const click = name => activateControl(page,controls.getByRole('button',{name,exact:true}),{timeout:15000})
+  const clickMenuItem = name => activateControl(page,controls.getByRole('menuitem',{name,exact:true}),{timeout:15000})
+  const click = name => name === 'Settings'
+    ? activateControl(page,controls.getByRole('button',{name:/^More actions/}).first(),{timeout:15000})
+        .then(() => clickMenuItem('Settings'))
+    : activateControl(page,controls.getByRole('button',{name,exact:true}),{timeout:15000})
   const afterPaint = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const radio = name => page.getByRole('radio',{name,exact:true})
@@ -79,5 +83,5 @@ export function createPageHelpers(page) {
     assert.equal(await page.getByRole('textbox',{name:label,exact:true}).count(),1,`Focused textbox ${label} must not duplicate its mirror`)
     await focused.fill(value)
   }
-  return {controls,click,afterPaint,radio,pick,section,visible,mirrorTextbox,fillField}
+  return {controls,click,clickMenuItem,afterPaint,radio,pick,section,visible,mirrorTextbox,fillField}
 }
