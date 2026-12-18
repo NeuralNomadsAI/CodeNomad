@@ -44,7 +44,6 @@
     "packages/rune-app/src/shell/tests.rs": 1112,
     "packages/rune-app/src/workspace/state/tests/drafts/delivery.rs": 1075,
     "packages/rune-app/src/workspace/state/tests/tabs.rs": 1285,
-    "packages/rune-app/src/workspace/tests.rs": 1433,
     "packages/server-rs/src/memory/tests.rs": 1022,
     "packages/server-rs/src/native_browser/tests.rs": 1079,
     "packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs": 1002,
