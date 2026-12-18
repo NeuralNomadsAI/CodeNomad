@@ -64,7 +64,7 @@ impl Launcher {
 /// every favorite session, and every observed ancestor of those sessions.
 pub(crate) fn protected_session_ids(s: &State) -> HashSet<String> {
     let active = crate::workspace::active_session(s).map(str::to_owned);
-    let mut protected = crate::shell::session_actions::favorite_ids(s);
+    let mut protected = s.session_actions.favorite_ids();
     if let Some(l) = s.screen.launcher() {
         return l.protected_session_ids_for(active.as_deref(), protected);
     }

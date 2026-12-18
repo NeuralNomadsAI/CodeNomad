@@ -6,7 +6,6 @@
   "oversizedFiles": {},
   "cycles": {
     "packages/rune-app/src": [
-      "launcher <-> shell",
       "launcher <-> workspace"
     ],
     "packages/server-rs/src": []

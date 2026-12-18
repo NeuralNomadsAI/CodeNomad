@@ -2,7 +2,6 @@ use super::source_action;
 use crate::{
     State,
     launcher::{self, recent},
-    shell::tab_rename,
     strings::t,
     workspace,
 };
@@ -55,14 +54,8 @@ pub(super) fn build_recent_menu(
                     "rename",
                     t("folderSelection.recent.rename"),
                     source_action(&scope, l, move |s, tx| {
-                        tab_rename::open_for_device(
-                            s,
-                            &id,
-                            tab.clone(),
-                            &seed,
-                            trigger_key.clone(),
-                            tx,
-                        );
+                        let open = s.tab_rename.open_for_device_fn();
+                        open(s, &id, tab.clone(), &seed, trigger_key.clone(), tx);
                     }),
                 );
                 rename.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
@@ -80,7 +73,8 @@ pub(super) fn build_recent_menu(
                 "rename",
                 t("folderSelection.recent.rename"),
                 source_action(&scope, l, move |s, tx| {
-                    tab_rename::open_for_folder(
+                    let open = s.tab_rename.open_for_folder_fn();
+                    open(
                         s,
                         &rename_path,
                         &rename_seed,

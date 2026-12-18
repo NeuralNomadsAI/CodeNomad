@@ -163,7 +163,7 @@ pub(crate) fn close_filter_bar(s: &mut State) -> bool {
     s.session_actions.filters.close_menus() || changed
 }
 
-pub(crate) fn prune_filtered_selection(s: &mut State) -> bool {
+pub(super) fn prune_filtered_selection(s: &mut State) -> bool {
     if s.session_actions.selected_sessions.is_empty() {
         return false;
     }

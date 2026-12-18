@@ -3,7 +3,6 @@ use crate::{
     State,
     backend::Backend,
     launcher, screen,
-    shell::directory_browser,
     strings::{locale, t, with_locale},
     workspace,
 };
@@ -280,7 +279,7 @@ fn browse_destination(s: &mut State, tx: &mut Tx) {
         l.clone.browsing_destination = true;
         l.clone.browsing_scope = Some(scope.clone());
     }
-    let on_select: directory_browser::SelectCallback =
+    let on_select: Rc<dyn Fn(&mut State, String, &mut Tx)> =
         Rc::new(move |s: &mut State, path: String, tx: &mut Tx| {
             if !s.current_scope(&scope) {
                 return;
@@ -295,7 +294,8 @@ fn browse_destination(s: &mut State, tx: &mut Tx) {
             tx.focus_when_shown(dialogs::CLONE_DEST_FIELD, true);
             tx.instant();
         });
-    if !directory_browser::open_with_callback(
+    let open_browser = s.shell.directory_browser.open_with_callback_fn();
+    if !open_browser(
         s,
         start,
         Some(dialogs::CLONE_DEST_FIELD.to_owned()),
@@ -449,12 +449,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     // If the user cancelled the destination browser in the same scope, reopen the Clone dialog cleanly.
     let browse_state = s.screen.launcher().and_then(|l| {
-        (l.clone.browsing_destination && !directory_browser::is_open(s)).then(|| {
-            l.clone
-                .browsing_scope
-                .as_ref()
-                .is_some_and(|scope| s.current_scope(scope))
-        })
+        (l.clone.browsing_destination && !s.shell.directory_browser.is_open(&s.input_scope)).then(
+            || {
+                l.clone
+                    .browsing_scope
+                    .as_ref()
+                    .is_some_and(|scope| s.current_scope(scope))
+            },
+        )
     });
     if let Some(same_scope) = browse_state {
         let scope = s.input_scope.clone();

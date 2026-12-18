@@ -12,7 +12,7 @@ mod view;
 pub(super) const MAX_TREE_DEPTH: usize = 10;
 
 pub(super) use focus::parse_row_focus_id;
-pub(crate) use projection::is_session_row_visible as row_visible;
+pub(super) use projection::is_session_row_visible as row_visible;
 pub(super) use projection::{
     ProjectionCache, agent_revision, has_multiple_visible_sessions, visible_session_ids,
     visible_session_titles,
@@ -37,7 +37,7 @@ pub(super) fn row_uses_compact_desktop_trigger(
         )
 }
 
-pub(crate) fn row_has_compact_desktop_trigger(s: &crate::State, id: &str) -> bool {
+pub(super) fn row_has_compact_desktop_trigger(s: &crate::State, id: &str) -> bool {
     if badges::row_has_badge(s, id) || super::session_actions::is_archived(s, id) {
         return true;
     }

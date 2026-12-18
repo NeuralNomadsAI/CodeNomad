@@ -17,6 +17,24 @@ use std::time::Instant;
 type Checked = (UpdateFeed, bool, CheckResult);
 type FeedMatch = Result<bool, String>;
 
+pub(crate) enum DesktopNotice<'a> {
+    Checking,
+    Current,
+    Busy,
+    Available {
+        offer: &'a VerifiedOffer,
+        keep_visible: bool,
+    },
+    Failed(String),
+    Downloading,
+    Restarting,
+}
+
+pub(super) fn desktop_notice(s: &mut crate::State, notice: DesktopNotice<'_>) {
+    let notify = s.notifications.desktop_notice_fn();
+    notify(s, notice);
+}
+
 #[derive(Default)]
 pub(crate) struct DesktopUpdates {
     check: Option<Receiver<Checked>>,

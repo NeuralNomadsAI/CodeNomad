@@ -107,6 +107,7 @@ impl Host {
 /// Returns `true` while a `POST /session-cleanup/:sessionId` deletion is already in flight
 /// on the server for `(project_id, session_id)` (manual or automatic), so callers do not
 /// open a session mid-delete.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn is_deleting_session(s: &State, project_id: &str, session_id: &str) -> bool {
     s.blank_cleanup.is_deleting_session(project_id, session_id)
         || workspace::auto_cleanup_is_deleting_session(s, project_id, session_id)

@@ -5,7 +5,6 @@ use crate::{
     catalog::Session,
     history::Result,
     platform::{self, reads},
-    shell::session_actions,
 };
 use codenomad_client::{
     Receiver, Sender, bounded,
@@ -74,7 +73,7 @@ impl Scope {
 }
 
 fn worktree(s: &State) -> Option<&str> {
-    let selected = crate::shell::session_actions::worktree_filter(s);
+    let selected = s.session_actions.worktree_filter();
     if selected.is_empty() {
         return None;
     }
@@ -109,7 +108,7 @@ fn demand<'a>(
 }
 
 fn archive_constraint(s: &State) -> Option<bool> {
-    session_actions::archive_filter(s).constraint()
+    s.session_actions.archive_constraint()
 }
 
 impl Search {

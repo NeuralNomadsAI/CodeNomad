@@ -5,9 +5,11 @@ mod poll;
 mod tests;
 
 pub(crate) use actions::{
-    can_create, can_keep_active, can_keep_tab, create, keep_active, keep_tab, queue_abandon,
-    queue_close_after_restore, request_close, trigger_reconnect_reconcile,
+    can_create, can_keep_active, can_keep_tab, create, keep_active, keep_tab,
+    queue_close_after_restore, request_close,
 };
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(in crate::shell::temporary) use actions::{queue_abandon, trigger_reconnect_reconcile};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use dialog::cancel;
 pub(crate) use dialog::{dismiss_for_tab, handle_key, is_open, measure, overlay};
@@ -189,6 +191,30 @@ impl Host {
     pub(crate) fn queue_temporary_folders(&mut self, folders: Vec<String>) {
         self.pending_temporary_folders = Some(folders);
     }
+
+    pub(crate) fn bump_reconcile_epoch(&mut self) {
+        self.reconcile_epoch = self.reconcile_epoch.wrapping_add(1);
+    }
+
+    pub(crate) fn host_supports_temporary(&self, s: &State) -> bool {
+        host_supports_temporary(s)
+    }
+
+    pub(crate) fn can_create(&self, s: &State) -> bool {
+        actions::can_create(s)
+    }
+
+    pub(crate) const fn create_fn(&self) -> fn(&mut State, &mut rune::Tx) -> bool {
+        actions::create
+    }
+
+    pub(crate) const fn queue_abandon_fn(&self) -> fn(&mut State, Backend, String, Option<String>) {
+        actions::queue_abandon
+    }
+
+    pub(crate) const fn trigger_reconnect_reconcile_fn(&self) -> fn(&mut State) {
+        actions::trigger_reconnect_reconcile
+    }
 }
 
 pub(crate) fn base_name() -> String {
@@ -229,7 +255,7 @@ fn emit_temporary_error(s: &mut State, title_key: &'static str, err: &TemporaryE
     );
 }
 
-pub(crate) fn host_supports_temporary(s: &State) -> bool {
+fn host_supports_temporary(s: &State) -> bool {
     s.screen
         .launcher()
         .filter(|l| l.saved_server.is_none() || l.project.is_none())
@@ -237,8 +263,8 @@ pub(crate) fn host_supports_temporary(s: &State) -> bool {
         .is_some_and(|backend| backend.client.supports("temporary-workspaces"))
 }
 
-pub(crate) fn bump_reconcile_epoch(s: &mut State) {
-    s.temporary.reconcile_epoch = s.temporary.reconcile_epoch.wrapping_add(1);
+pub(in crate::shell) fn bump_reconcile_epoch(s: &mut State) {
+    s.temporary.bump_reconcile_epoch();
 }
 
 pub(crate) fn set_pending_return_focus(s: &mut State, target: Option<String>) {

@@ -150,10 +150,12 @@ pub fn browse(s: &mut State, tx: &mut Tx) {
     }
     if local_picker(s) {
         connection::browse_local(s, tx);
-    } else if crate::shell::directory_browser::is_open(s) {
-        crate::shell::directory_browser::close(s, tx);
+    } else if s.shell.directory_browser.is_open(&s.input_scope) {
+        let close = s.shell.directory_browser.close_fn();
+        close(s, tx);
     } else {
-        crate::shell::directory_browser::open(s, None, tx);
+        let open = s.shell.directory_browser.open_fn();
+        open(s, None, tx);
     }
 }
 

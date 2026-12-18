@@ -18,7 +18,7 @@ pub(crate) fn session_loaded(s: &State) -> bool {
 
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let meta_changed = meta::poll(s);
-    let menu_unavailable = !crate::shell::launcher_replaces_project(s)
+    let menu_unavailable = !s.launcher_replaces_project()
         || s.screen
             .launcher()
             .is_none_or(|l| l.connection.is_none() || l.authentication_required);
@@ -35,7 +35,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let home_visible = !menu_unavailable;
     #[cfg(target_arch = "wasm32")]
     let home_visible = home_visible && !crate::platform::notifications_web::hidden();
-    let catalogue_visible = home_visible || crate::shell::new_instance_launcher::is_open(s);
+    let catalogue_visible = home_visible || s.shell.new_instance_launcher.is_open(&s.input_scope);
     let remote_sidecars_changed = s
         .screen
         .launcher_mut()
@@ -67,7 +67,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let search_changed = search::poll(s);
     if search_changed {
-        crate::shell::session_actions::prune_filtered_selection(s);
+        let prune = s.session_actions.prune_filtered_selection_fn();
+        prune(s);
     }
     let browser_changed = super::remote_sidecars::poll_device_tabs(s, tx)
         | menu_changed
@@ -258,7 +259,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             crate::workspace::resume(s, tx);
         }
         if let Some((backend, path, req_id)) = temporary_cleanup {
-            crate::shell::temporary::queue_abandon(s, backend, path, req_id);
+            let abandon = s.temporary.queue_abandon_fn();
+            abandon(s, backend, path, req_id);
         }
         if let Some((epoch, ticket)) = retry_mission {
             crate::workspace::retry_stale_mission_follow(s, epoch, ticket);

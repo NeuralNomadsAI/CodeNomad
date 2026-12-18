@@ -3,10 +3,10 @@ use super::{
     NEW_FOLDER_CANCEL, NEW_FOLDER_CONFIRM, NEW_FOLDER_INPUT, NEW_FOLDER_PANEL, OPEN_BUTTON,
     PARENT_BUTTON, PATH_FIELD, RETRY_BUTTON, RowSelection, UP_ROW,
     actions::{
-        cancel_create_folder, confirm_current, navigate, open_create_folder, retry,
+        cancel_create_folder, close, confirm_current, navigate, open_create_folder, retry,
         submit_create_folder, submit_path_input,
     },
-    blocked_by_higher_modal, close, folder_row_key, handle_key, is_open,
+    blocked_by_higher_modal, folder_row_key, handle_key, is_open,
 };
 use crate::{
     State, screen,

@@ -1,10 +1,6 @@
 use super::super::update_backend;
-use super::trigger_check;
-use crate::{
-    State,
-    platform::updater,
-    shell::notifications::{DesktopNotice, desktop_notice},
-};
+use super::{DesktopNotice, desktop_notice, trigger_check};
+use crate::{State, platform::updater};
 use codenomad_client::bounded;
 use rune::Tx;
 
