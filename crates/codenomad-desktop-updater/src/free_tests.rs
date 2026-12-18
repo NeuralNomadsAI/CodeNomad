@@ -721,6 +721,59 @@ fn atom_missing_installed_tag_uses_by_tag_api_probe_then_semver() {
 }
 
 #[test]
+fn alpha_atom_walk_discovers_alpha_tagged_candidate_with_zero_api_requests() {
+    run_async(async {
+        let candidate = "v1.4.0-alpha-20261218-cccc3333";
+        let installed = "v1.3.0-alpha-20261201-aaaa1111";
+        let routes = BTreeMap::from([
+            (
+                // Alpha accepts any entry, alpha-tagged ones included — the newest
+                // alpha-tagged manifest-bearing release is the candidate.
+                "/NeuralNomadsAI/CodeNomad/releases.atom".to_string(),
+                FreeRoute::ok(atom_feed(&[
+                    (candidate, "2026-12-18T09:00:00Z"),
+                    (installed, "2026-12-01T09:00:00Z"),
+                ])),
+            ),
+            (
+                format!("/NeuralNomadsAI/CodeNomad/releases/download/{candidate}/latest-rune.json"),
+                FreeRoute::ok(b"{}"),
+            ),
+            (
+                format!("/NeuralNomadsAI/CodeNomad/releases/download/{installed}/latest-rune.json"),
+                FreeRoute::ok(b"{}"),
+            ),
+        ]);
+        let (base, hits) = start_free_server(routes).await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "1.3.0-alpha-20261201-aaaa1111",
+            UpdateFeed::Alpha,
+            true,
+            false,
+        )
+        .await
+        .expect("alpha atom walk discovery succeeds")
+        .expect("alpha-tagged candidate discovered");
+        assert_eq!(found.candidate.tag, "v1.4.0-alpha-20261218-cccc3333");
+        assert_eq!(found.candidate.version, "1.4.0-alpha-20261218-cccc3333");
+        assert_eq!(
+            found.candidate.preview_ordering,
+            Some(PreviewOrdering {
+                installed_published_at: "2026-12-01T09:00:00Z".into(),
+                candidate_published_at: "2026-12-18T09:00:00Z".into(),
+            })
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "alpha atom walk must not touch the API"
+        );
+    });
+}
+
+#[test]
 fn alpha_atom_walk_gives_up_probing_past_the_aggregate_deadline() {
     run_async(async {
         // Ten alpha entries whose manifest probes each stall 120 ms: with a 250 ms aggregate

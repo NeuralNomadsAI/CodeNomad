@@ -639,6 +639,66 @@ fn tag_prerelease_is_fail_closed_on_unusable_versions() {
 }
 
 #[tokio::test]
+async fn atom_endpoint_404_falls_back_to_api_walk() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-free-atom-endpoint-404");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // The atom endpoint itself answers 404 (not a feed with no channel match): the feed
+    // fetch is a whole-arm miss and the API page walk must decide.
+    let (manifest_bytes, manifest_sig) = signed_manifest(&base, target, &kp, key_id, "1.3.0-dev-20261217-aaaaaaaa");
+    let releases_json = serde_json::to_vec(&json!([
+        dev_release("1.2.1-dev-20261201-aaaa1111", "2026-12-01T09:00:00Z", false),
+        dev_release("1.3.0-dev-20261217-aaaaaaaa", "2026-12-17T09:00:00Z", true),
+    ]))
+    .unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let path = read_request_path(&mut sock).await;
+            let reply = if path.starts_with("/repos/") {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                if path.contains("/releases?per_page=100") { ok_reply(&releases_json) } else { not_found_reply() }
+            } else if path == "/NeuralNomadsAI/CodeNomad/releases.atom" {
+                not_found_reply()
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json"
+            {
+                ok_reply(&manifest_bytes)
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json.sig"
+            {
+                ok_reply(manifest_sig.as_bytes())
+            } else {
+                not_found_reply()
+            };
+            let _ = sock.write_all(&reply).await;
+        }
+    });
+
+    let mut ctx = free_ctx(&base, &exe_path, &pub_b64, target);
+    ctx.current_version = "1.2.1-dev-20261201-aaaa1111".into();
+    ctx.feed = Feed::Preview;
+    let outcome = run(&ctx).await.unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Available {
+            current: "1.2.1-dev-20261201-aaaa1111".into(),
+            next: "1.3.0-dev-20261217-aaaaaaaa".into(),
+            tag: "v1.3.0-dev-20261217-aaaaaaaa".into()
+        }
+    );
+    assert!(hits.load(Ordering::SeqCst) >= 1, "a 404 atom endpoint must fall back to the API page walk");
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn atom_self_up_to_date_walk_probes_the_installed_tag_once() {
     // The installed version is itself the newest channel match: the channel walk and the
     // installed-window scan would both probe its manifest — one status GET per tag is
