@@ -88,7 +88,6 @@
     "packages/rune-app/src/settings/preferences/tests/missions_regressions_lifecycle.rs": 1101,
     "packages/rune-app/src/settings/providers/tests/manager.rs": 1406,
     "packages/rune-app/src/settings/providers/tests/websearch_images.rs": 1952,
-    "packages/rune-app/src/settings/remote/qr.rs": 820,
     "packages/rune-app/src/settings/remote/tests.rs": 2291,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
     "packages/rune-app/src/settings/view/tests.rs": 1602,
