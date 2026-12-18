@@ -298,6 +298,7 @@ fn markers(value: &str) -> impl Iterator<Item = &str> {
 }
 enum Waiting {
     Arm,
+    Collect,
     Key(String),
     Clear,
 }
@@ -385,72 +386,7 @@ fn measure() -> Result<(), String> {
         if last_input.elapsed() > Duration::from_secs(240) {
             return Err("CommandIdleTimeout".into());
         }
-        let now = Instant::now();
-        rt.frame(now.duration_since(last).as_secs_f64());
-        last = now;
-        cpu.paint(&mut rt)?;
-        let text = texts(&rt)?;
-        let mut visible = Vec::new();
-        if armed {
-            for (owner, text) in &text {
-                if !transcript_text_owner(owner) {
-                    continue;
-                }
-                for marker in markers(&text.value) {
-                    if !shown.contains_key(marker) && text.painted(marker, &cpu) {
-                        visible.push(marker.to_owned());
-                    }
-                }
-            }
-        }
-        let key_visible = pending.as_ref().is_some_and(|p| match &p.kind {
-            Waiting::Key(expected) => text
-                .get("composer")
-                .is_some_and(|t| t.painted(expected, &cpu)),
-            _ => false,
-        });
-        let painted_at = epoch.elapsed().as_secs_f64() * 1000.0;
-        for marker in visible {
-            if shown.len() >= 4096 {
-                return Err("MarkerObservationLimit".into());
-            }
-            shown.entry(marker).or_insert(painted_at);
-        }
-        if let Some(p) = &pending {
-            if Instant::now() >= p.until {
-                return Err("ObservationTimeout".into());
-            }
-            let ready = match &p.kind {
-                Waiting::Arm => {
-                    rt.state.phase == crate::Phase::Ready && !rt.state.messages.is_empty()
-                }
-                Waiting::Key(_) => key_visible,
-                Waiting::Clear => {
-                    rt.state.draft.text.is_empty()
-                        && text.get("composer").is_none_or(|t| t.value.is_empty())
-                }
-            };
-            if ready {
-                let p = pending.take().unwrap();
-                if matches!(p.kind, Waiting::Arm) {
-                    let (x, y) = rt.find("composer").ok_or("ComposerNotMounted")?;
-                    rt.pointer_down(x, y);
-                    rt.pointer_up(x, y);
-                    rt.update(|_, tx| tx.scroll_to_bottom_instant("history"));
-                    armed = true;
-                    shown.clear();
-                }
-                reply(
-                    p.id,
-                    if matches!(p.kind, Waiting::Key(_)) {
-                        json!({"shownAtMs":painted_at})
-                    } else {
-                        json!({})
-                    },
-                )?;
-            }
-        }
-        if pending.is_none() {
+        while pending.is_none() {
             match commands.try_recv() {
                 Ok(command) => {
                     last_input = Instant::now();
@@ -472,14 +408,11 @@ fn measure() -> Result<(), String> {
                             });
                         }
                         "collect" => {
-                            let candidates: Vec<_> = text.iter().flat_map(|(owner,t)| markers(&t.value).map(move |m| (owner,t,m)))
-                                .take(64).map(|(owner,t,m)| { let start=t.value.find(m).unwrap(); json!({"owner":owner,"marker":m,"painted":t.painted(m,&cpu),
-                                    "chars":t.chars.iter().filter(|(bytes,_,_)|bytes.start<start+m.len()&&bytes.end>start).take(32).map(|(_,rect,clip)|json!({"rect":rect,"clip":clip,"ink":cpu.ink(*rect)})).collect::<Vec<_>>() }) }).collect();
-                            reply(
+                            pending = Some(Pending {
                                 id,
-                                json!({"shown":shown,"paintedFrames":cpu.frames,"diagnostic":{
-                                "messages":rt.state.messages.len(),"tailMarkers":rt.state.messages.last().map(|m|markers(&m.body).map(str::to_owned).collect::<Vec<_>>()),"candidates":candidates}}),
-                            )?;
+                                until,
+                                kind: Waiting::Collect,
+                            });
                         }
                         "typeKey" => {
                             if !armed {
@@ -518,10 +451,92 @@ fn measure() -> Result<(), String> {
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
-                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        std::thread::park_timeout(Duration::from_millis(8));
+        let now = Instant::now();
+        rt.frame(now.duration_since(last).as_secs_f64());
+        last = now;
+        cpu.paint(&mut rt)?;
+        let text = texts(&rt)?;
+        let mut visible = Vec::new();
+        if armed {
+            for (owner, text) in &text {
+                if !transcript_text_owner(owner) {
+                    continue;
+                }
+                for marker in markers(&text.value) {
+                    if !shown.contains_key(marker) && text.painted(marker, &cpu) {
+                        visible.push(marker.to_owned());
+                    }
+                }
+            }
+        }
+        let key_visible = pending.as_ref().is_some_and(|p| match &p.kind {
+            Waiting::Key(expected) => text
+                .get("composer")
+                .is_some_and(|t| t.painted(expected, &cpu)),
+            _ => false,
+        });
+        let painted_at = epoch.elapsed().as_secs_f64() * 1000.0;
+        for marker in visible {
+            if shown.len() >= 4096 {
+                return Err("MarkerObservationLimit".into());
+            }
+            shown.entry(marker).or_insert(painted_at);
+        }
+        let mut frame_requested = false;
+        if let Some(p) = &pending {
+            if Instant::now() >= p.until {
+                return Err("ObservationTimeout".into());
+            }
+            let ready = match &p.kind {
+                Waiting::Arm => {
+                    rt.state.phase == crate::Phase::Ready && !rt.state.messages.is_empty()
+                }
+                Waiting::Collect => true,
+                Waiting::Key(_) => key_visible,
+                Waiting::Clear => {
+                    rt.state.draft.text.is_empty()
+                        && text.get("composer").is_none_or(|t| t.value.is_empty())
+                }
+            };
+            if ready {
+                let p = pending.take().unwrap();
+                let payload = match p.kind {
+                    Waiting::Arm => {
+                        let (x, y) = rt.find("composer").ok_or("ComposerNotMounted")?;
+                        rt.pointer_down(x, y);
+                        rt.pointer_up(x, y);
+                        rt.update(|_, tx| tx.scroll_to_bottom_instant("history"));
+                        armed = true;
+                        shown.clear();
+                        frame_requested = true;
+                        json!({})
+                    }
+                    Waiting::Collect => {
+                        let candidates: Vec<_> = text
+                            .iter()
+                            .flat_map(|(owner, t)| markers(&t.value).map(move |m| (owner, t, m)))
+                            .take(64)
+                            .map(|(owner, t, m)| {
+                                let start = t.value.find(m).unwrap();
+                                json!({"owner":owner,"marker":m,"painted":t.painted(m,&cpu),
+                                    "chars":t.chars.iter().filter(|(bytes,_,_)|bytes.start<start+m.len()&&bytes.end>start).take(32).map(|(_,rect,clip)|json!({"rect":rect,"clip":clip,"ink":cpu.ink(*rect)})).collect::<Vec<_>>() })
+                            })
+                            .collect();
+                        json!({"shown":shown,"paintedFrames":cpu.frames,"diagnostic":{
+                            "messages":rt.state.messages.len(),"tailMarkers":rt.state.messages.last().map(|m|markers(&m.body).map(str::to_owned).collect::<Vec<_>>()),"candidates":candidates}})
+                    }
+                    Waiting::Key(_) => json!({"shownAtMs": painted_at}),
+                    Waiting::Clear => json!({}),
+                };
+                reply(p.id, payload)?;
+            }
+        }
+        if !frame_requested {
+            std::thread::park_timeout(Duration::from_millis(8));
+        }
     }
 }
 
