@@ -4,7 +4,6 @@
     "testLines": 1000
   },
   "oversizedFiles": {
-    "packages/rune-app/src/chat/tools/render/tests.rs": 1018,
     "packages/rune-app/src/settings/preferences/tests.rs": 1014,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions.rs": 1002,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
