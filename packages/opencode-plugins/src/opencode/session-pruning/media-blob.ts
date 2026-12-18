@@ -371,6 +371,8 @@ export function releaseDroppedMedia(
   const dropped = [...mediaHashes(before)].filter(hash => !named.includes(`media:${hash}`))
   if (!dropped.length) return []
   const s = storage(db)
+  if (s.v2Unsupported || (s.v2Blob && s.blobsDir === undefined)) throw new Error("Unsupported blob_v2 storage")
+  if (s.legacyUnsupported) throw new Error("Unsupported legacy blob storage")
   let released: string[] = []
   if (s.v2Blob && s.v2Ref) {
     const releaseV2 = db.prepare(
@@ -445,14 +447,22 @@ function unlinkDiskBlob(blobsDir: string, hash: string) {
 export function reclaimReleasedMedia(db: DatabaseSync, hashes: Iterable<string>) {
   const unique = [...new Set(hashes)].filter(hash => HEX64.test(hash))
   if (!unique.length || db.isTransaction) return
-  const s = storage(db)
-  if (!s.v2Blob || !s.blobsDir) return
-  const check = db.prepare("SELECT 1 FROM blob_v2 WHERE hash=? LIMIT 1")
+  let blobsDir: string
+  let check: ReturnType<DatabaseSync["prepare"]>
+  try {
+    const s = storage(db)
+    if (s.v2Unsupported || !s.v2Blob || !s.blobsDir) return
+    blobsDir = s.blobsDir
+    check = db.prepare("SELECT 1 FROM blob_v2 WHERE hash=? LIMIT 1")
+  } catch {
+    // Never fail an already-committed prune/trim on busy or schema-probe errors.
+    return
+  }
   for (const hash of unique) {
     try {
       db.exec("BEGIN IMMEDIATE")
       try {
-        if (!check.get(hash)) unlinkDiskBlob(s.blobsDir, hash)
+        if (!check.get(hash)) unlinkDiskBlob(blobsDir, hash)
         db.exec("COMMIT")
       } finally {
         if (db.isTransaction) db.exec("ROLLBACK")

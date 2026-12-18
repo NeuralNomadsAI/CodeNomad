@@ -262,6 +262,7 @@ test("canReleaseMedia and releaseTrimmedMedia fail closed on partial, drifted or
       assert.equal(ownedMediaBlob(db, "s", "m", hash, true, 1024), undefined, `ownedMediaBlob must refuse: ${label}`)
       assert.deepEqual(projectStoredMedia(db, withMedia, 100, 1024), { status: "unsupported" }, `projectStoredMedia must refuse: ${label}`)
       assert.equal(canReleaseMedia(db, withMedia), false, `canReleaseMedia must refuse: ${label}`)
+      assert.throws(() => releaseDroppedMedia(db, "s", "m", withMedia, { content: [] }), pattern, `releaseDroppedMedia must throw: ${label}`)
       assert.throws(() => releaseTrimmedMedia(db, "s", 10, "session_id=? AND seq<?"), pattern, `releaseTrimmedMedia must throw: ${label}`)
     } finally {
       db.close()
