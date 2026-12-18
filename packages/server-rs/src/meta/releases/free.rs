@@ -11,8 +11,29 @@ use reqwest::{
 
 pub(super) const CONNECT_BUDGET: Duration = Duration::from_secs(5);
 pub(super) const TOTAL_BUDGET: Duration = Duration::from_secs(10);
+/// Aggregate probe budget of the releases.atom walk: once the walk's cumulative elapsed
+/// time exceeds it, no further entries are probed (the walk uses what it gathered or misses
+/// to the API page loop). Bounds a feed of unresponsive probe routes to ~25 s of spend.
+pub(super) const WALK_PROBE_BUDGET: Duration = Duration::from_secs(25);
 const MAX_REDIRECTS: usize = 5;
 const ATOM_LIMIT: usize = 1 << 20;
+
+/// Cumulative deadline for an atom walk's probe spend: consult before an entry's probes.
+/// Once expired it stays expired for the rest of the walk.
+pub(super) struct ProbeDeadline {
+    start: std::time::Instant,
+    budget: Duration,
+}
+
+impl ProbeDeadline {
+    pub(super) fn new(budget: Duration) -> Self {
+        Self { start: std::time::Instant::now(), budget }
+    }
+
+    pub(super) fn expired(&self) -> bool {
+        self.start.elapsed() >= self.budget
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct AtomEntry {

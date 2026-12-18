@@ -21,6 +21,30 @@ const FREE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const FREE_TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum followed redirects; every hop is validated.
 const FREE_MAX_REDIRECTS: usize = 5;
+/// Aggregate probe budget of the releases.atom walk: once the walk's cumulative elapsed
+/// time exceeds it, no further entries are probed (the walk uses the match it gathered or
+/// misses to the API page walk). Bounds a feed of unresponsive probe routes to ~25 s.
+pub(crate) const WALK_PROBE_BUDGET: Duration = Duration::from_secs(25);
+
+/// Cumulative deadline for an atom walk's probe spend: consult before an entry's probes.
+/// Once expired it stays expired for the rest of the walk.
+pub(crate) struct ProbeDeadline {
+    start: std::time::Instant,
+    budget: Duration,
+}
+
+impl ProbeDeadline {
+    pub(crate) fn new(budget: Duration) -> Self {
+        Self {
+            start: std::time::Instant::now(),
+            budget,
+        }
+    }
+
+    pub(crate) fn expired(&self) -> bool {
+        self.start.elapsed() >= self.budget
+    }
+}
 
 /// Production free-source origin: the non-API host serving releases and their assets.
 const GITHUB_RELEASES_ORIGIN: &str = "https://github.com";
@@ -36,8 +60,9 @@ pub(crate) enum FreeDiscovery {
 }
 
 /// Tries API-free discovery ahead of the GitHub API page walk. Stable follows the
-/// `releases/latest` redirect; preview and alpha walk `releases.atom`. Every miss silently
-/// falls back to the existing API path.
+/// `releases/latest` redirect; preview and alpha walk `releases.atom` with their aggregate
+/// probe spend bounded by `probe_budget`. Every miss silently falls back to the existing
+/// API path.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn discover(
     client: &reqwest::Client,
@@ -49,6 +74,7 @@ pub(crate) async fn discover(
     feed: UpdateFeed,
     allow_loopback_http: bool,
     android_only: bool,
+    probe_budget: Duration,
 ) -> FreeDiscovery {
     let Ok(free_client) = build_free_http_client(allow_loopback_http, current_version) else {
         return FreeDiscovery::Miss;
@@ -86,6 +112,7 @@ pub(crate) async fn discover(
                 feed,
                 allow_loopback_http,
                 android_only,
+                probe_budget,
             )
             .await
         }
@@ -186,8 +213,10 @@ async fn discover_stable(
 }
 
 /// Preview and alpha arm: parses the `releases.atom` feed and walks its entries newest-first,
-/// probing assets until one complete channel match becomes the candidate record; selection
-/// and the strictly-newer gate stay single-sourced through `github::finish_discovery`.
+/// probing assets until one complete channel match becomes the candidate record, with the
+/// walk's aggregate probe spend bounded by `probe_budget` (past it no further entries are
+/// probed; the walk uses the match it gathered or misses to the API path). Selection and
+/// the strictly-newer gate stay single-sourced through `github::finish_discovery`.
 #[allow(clippy::too_many_arguments)]
 async fn discover_atom(
     free_client: &reqwest::Client,
@@ -201,7 +230,9 @@ async fn discover_atom(
     feed: UpdateFeed,
     allow_loopback_http: bool,
     android_only: bool,
+    probe_budget: Duration,
 ) -> FreeDiscovery {
+    let deadline = ProbeDeadline::new(probe_budget);
     let Some(atom_url) = free_url(free_origin, &[owner, repo, "releases.atom"]) else {
         return FreeDiscovery::Miss;
     };
@@ -223,6 +254,9 @@ async fn discover_atom(
     // scanning for the newest APK-bearing release.
     let mut record = None;
     for entry in &entries {
+        if deadline.expired() {
+            break;
+        }
         if feed == UpdateFeed::Preview && is_alpha_label(&entry.tag) {
             continue;
         }
@@ -262,6 +296,9 @@ async fn discover_atom(
     // else the by-tag API probe on the shared client.
     let mut installed = None;
     for entry in &entries {
+        if deadline.expired() {
+            break;
+        }
         let Some(release) = atom_release(entry) else {
             continue;
         };

@@ -285,6 +285,61 @@ impl Walk {
     }
 }
 
+/// The free-path channel walk over the atom entries (§3): probe channel-eligible entries
+/// newest-first and synthesize API-shaped release values lazily so the shared reduction in
+/// `latest()` runs unchanged. The whole walk's probe spend is bounded by `budget`: once the
+/// walk's cumulative elapsed time exceeds it, no further entries are probed (the remaining
+/// entries are still listed, probe-less, and cannot match a channel predicate), and the
+/// walk either finishes on the match it already gathered or misses to the API page loop.
+/// Alpha-tagged entries on preview are never probed (the channel predicate refuses them
+/// regardless of assets). The walk stops at the first rune-manifest match — the reduction's
+/// primary-with-manifest break, or its compatible break behind a legacy-only match — and
+/// runs to the feed end otherwise. A channel match must be selectable, i.e. listed with a
+/// valid publication timestamp, and a preview legacy-only match decides nothing by itself
+/// (the API page loop keeps paging for the rune offer such a match would strand), so only
+/// a rune-manifest entry whose <updated> parses completes the free walk; anything else is
+/// a miss and the API loop runs.
+pub(super) async fn walk_atom_entries(
+    free: &free::FreeSources,
+    entries: &[free::AtomEntry],
+    repo: &str,
+    feed: &str,
+    budget: Duration,
+) -> (Vec<Value>, bool) {
+    let deadline = free::ProbeDeadline::new(budget);
+    let mut list = Vec::with_capacity(entries.len());
+    let mut stopped = false;
+    let mut matched = false;
+    for entry in entries.iter() {
+        let mut assets: Vec<&str> = Vec::new();
+        if !stopped && !deadline.expired() && (feed != "preview" || !is_alpha(&entry.tag)) {
+            if free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
+                assets.push("latest-rune.json");
+            } else if feed == "preview" && free.asset_exists(repo, &entry.tag, "latest.json").await {
+                assets.push("latest.json");
+            }
+        }
+        let stamp_parses = entry
+            .updated
+            .as_deref()
+            .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
+            .is_some();
+        matched |= assets.as_slice() == ["latest-rune.json"] && stamp_parses;
+        list.push(json!({
+            "tag_name": entry.tag,
+            "draft": false,
+            "prerelease": !is_rune_stable_tag(&entry.tag),
+            "published_at": entry.updated,
+            "body": entry.content,
+            "assets": assets.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
+        }));
+        if assets.as_slice() == ["latest-rune.json"] {
+            stopped = true;
+        }
+    }
+    (list, matched)
+}
+
 pub(super) async fn latest(
     client: &Client,
     mut base: Url,
@@ -328,45 +383,7 @@ pub(super) async fn latest(
         // zero-stamp skip), and `known_rune` additionally requires the manifest probe,
         // clearing whatever the reduction gathered from synthesized entries.
         let installed_entry = entries.iter().find(|entry| version(&entry.tag) == current);
-        // Channel walk (§3): probe entries newest-first and synthesize API-shaped values lazily so
-        // the shared reduction below runs unchanged. Alpha-tagged entries on preview are never
-        // probed (the channel predicate refuses them regardless of assets). The walk stops at the
-        // first rune-manifest match — the loop's primary-with-manifest break, or its compatible
-        // break behind a legacy-only match — and runs to the feed end otherwise. A channel match
-        // must be selectable, i.e. listed with a valid publication timestamp, and a preview
-        // legacy-only match decides nothing by itself (the API page loop keeps paging for the rune
-        // offer such a match would strand), so only a rune-manifest entry whose <updated> parses
-        // completes the free walk; anything else is a miss and the API loop runs.
-        let mut list = Vec::with_capacity(entries.len());
-        let mut stopped = false;
-        let mut matched = false;
-        for entry in entries.iter() {
-            let mut assets: Vec<&str> = Vec::new();
-            if !stopped && (feed != "preview" || !is_alpha(&entry.tag)) {
-                if free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
-                    assets.push("latest-rune.json");
-                } else if feed == "preview" && free.asset_exists(repo, &entry.tag, "latest.json").await {
-                    assets.push("latest.json");
-                }
-            }
-            let stamp_parses = entry
-                .updated
-                .as_deref()
-                .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
-                .is_some();
-            matched |= assets.as_slice() == ["latest-rune.json"] && stamp_parses;
-            list.push(json!({
-                "tag_name": entry.tag,
-                "draft": false,
-                "prerelease": !is_rune_stable_tag(&entry.tag),
-                "published_at": entry.updated,
-                "body": entry.content,
-                "assets": assets.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
-            }));
-            if assets.as_slice() == ["latest-rune.json"] {
-                stopped = true;
-            }
-        }
+        let (list, matched) = walk_atom_entries(&free, &entries, repo, feed, free::WALK_PROBE_BUDGET).await;
         if matched {
             // The walked feed is the page list; the same reduction as the API loop applies.
             free_walk.reduce_page(&list, repo, installed, feed);

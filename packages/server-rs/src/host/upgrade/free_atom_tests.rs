@@ -6,6 +6,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tokio::io::AsyncWriteExt as _;
@@ -635,6 +636,64 @@ fn tag_prerelease_is_fail_closed_on_unusable_versions() {
     assert!(free::tag_prerelease("v1.3.0.5"));
     // An unversioned tag counts as a prerelease.
     assert!(free::tag_prerelease("release-foo"));
+}
+
+#[tokio::test]
+async fn atom_walk_stops_probing_past_the_aggregate_deadline() {
+    // Ten alpha entries whose manifest probes each stall 120 ms: with a 250 ms aggregate
+    // probe budget the walk gives up after a few probes instead of scanning the whole feed
+    // (a full scan would take 1.2 s), and a walk with no channel match is a Miss the API
+    // page walk falls back from — with no match, not one api request is spent.
+    let probes = Arc::new(AtomicUsize::new(0));
+    let entries = (0..10)
+        .map(|n| atom_entry(&format!("v1.3.0-alpha-20261218-{n:04}"), "2026-12-17T09:00:00Z"))
+        .collect::<Vec<_>>();
+    let atom = atom_feed(&entries);
+    let probes_srv = probes.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let path = read_request_path(&mut sock).await;
+            let reply = if path == "/NeuralNomadsAI/CodeNomad/releases.atom" {
+                ok_reply(&atom)
+            } else if path.contains("/releases/download/") {
+                probes_srv.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                not_found_reply()
+            } else {
+                not_found_reply()
+            };
+            let _ = sock.write_all(&reply).await;
+        }
+    });
+
+    let api_client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let started = std::time::Instant::now();
+    let discovery = free::discover(
+        &api_client,
+        &base,
+        "NeuralNomadsAI",
+        "CodeNomad",
+        "1.2.1-alpha-20261201-aaaa1111",
+        Feed::Alpha,
+        true,
+        Duration::from_millis(250),
+    )
+    .await
+    .unwrap();
+    server.abort();
+    assert!(
+        matches!(discovery, free::FreeDiscovery::Miss),
+        "the deadline-stranded walk is a miss the API walk falls back from"
+    );
+    let spent = probes.load(Ordering::SeqCst);
+    assert!(spent <= 3, "probe spend is bounded by the aggregate deadline, got {spent} probes");
+    assert!(
+        started.elapsed() < Duration::from_millis(700),
+        "walk must give up well before the 1.2 s full scan, took {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]

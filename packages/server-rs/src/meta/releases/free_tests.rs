@@ -22,8 +22,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     INTERVAL, backoff_sleep,
-    fetch::{latest, latest_stable_only},
-    free::parse_atom,
+    fetch::{latest, latest_stable_only, walk_atom_entries},
+    free::{self, parse_atom},
     run_with_base,
 };
 use crate::settings::Settings;
@@ -731,6 +731,55 @@ async fn atom_channel_match_requires_a_parseable_stamp() {
     let offer = offers.update.expect("API fallback offer").expect("offer expected");
     assert_eq!(offer["version"], "1.3.0-alpha-20261217-cccc3333");
     assert!(hits.load(Ordering::Relaxed) >= 1, "the untimestamped match must not decide; the API loop runs");
+}
+
+#[tokio::test]
+async fn atom_walk_stops_probing_past_the_aggregate_deadline() {
+    // Ten alpha entries whose manifest probes each stall 120 ms: with a 250 ms aggregate
+    // probe budget the walk gives up after a few probes instead of scanning the whole feed
+    // (a full scan would take 1.2 s), and a walk with no complete channel match is a miss
+    // the API page loop falls back from.
+    const STALL: Duration = Duration::from_millis(120);
+    let probes = Arc::new(AtomicUsize::new(0));
+    let mut entries = String::new();
+    let mut routes = Router::new();
+    for n in 0..10 {
+        let tag = format!("v1.3.0-alpha-20261218-{n:04}");
+        entries.push_str(&format!(
+            "<entry><id>tag:github.com,2008:Repository/1/{tag}</id><updated>2026-12-17T09:00:00Z</updated>\
+             <link rel=\"alternate\" type=\"text/html\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/{tag}\"/></entry>"
+        ));
+        let route_probes = probes.clone();
+        routes = routes.route(
+            &format!("/NeuralNomadsAI/CodeNomad/releases/download/{tag}/latest-rune.json"),
+            get(move || async move {
+                tokio::time::sleep(STALL).await;
+                route_probes.fetch_add(1, Ordering::Relaxed);
+                StatusCode::NOT_FOUND
+            }),
+        );
+    }
+    let feed = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><feed xmlns=\"http://www.w3.org/2005/Atom\">{entries}</feed>"
+    );
+    let parsed = parse_atom(feed.as_bytes()).expect("feed parses");
+    routes = routes.route("/NeuralNomadsAI/CodeNomad/releases.atom", get(move || async move { feed }));
+    let (base, server) = serve(routes).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let free = free::FreeSources::new(&base).unwrap();
+    let started = std::time::Instant::now();
+    let (list, matched) =
+        walk_atom_entries(&free, &parsed, "NeuralNomadsAI/CodeNomad", "alpha", Duration::from_millis(250)).await;
+    server.abort();
+    assert!(!matched, "the deadline-stranded walk gathers no channel match");
+    assert_eq!(list.len(), 10);
+    let spent = probes.load(Ordering::Relaxed);
+    assert!(spent <= 3, "probe spend is bounded by the aggregate deadline, got {spent} probes");
+    assert!(
+        started.elapsed() < Duration::from_millis(700),
+        "walk must give up well before the 1.2 s full scan, took {:?}",
+        started.elapsed()
+    );
 }
 
 // --- 403-aware backoff: the reset hint rides the fetch error to the monitor's sleep ---

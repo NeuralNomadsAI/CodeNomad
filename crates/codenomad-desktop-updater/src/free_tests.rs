@@ -4,6 +4,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -11,7 +12,7 @@ use tokio::{
     net::TcpListener,
 };
 
-use super::{PreviewOrdering, UpdateFeed, github};
+use super::{PreviewOrdering, UpdateFeed, free, github};
 
 fn run_async<F: std::future::Future<Output = ()>>(future: F) {
     tokio::runtime::Builder::new_current_thread()
@@ -26,6 +27,8 @@ struct FreeRoute {
     status: &'static str,
     location: Option<String>,
     body: Vec<u8>,
+    /// Stall before replying, simulating an unresponsive route.
+    delay: Option<Duration>,
 }
 
 impl FreeRoute {
@@ -34,6 +37,7 @@ impl FreeRoute {
             status: "200 OK",
             location: None,
             body: body.into(),
+            delay: None,
         }
     }
 
@@ -42,6 +46,7 @@ impl FreeRoute {
             status: "302 Found",
             location: Some(location.into()),
             body: Vec::new(),
+            delay: None,
         }
     }
 
@@ -50,6 +55,17 @@ impl FreeRoute {
             status: "404 Not Found",
             location: None,
             body: Vec::new(),
+            delay: None,
+        }
+    }
+
+    /// A 404 that stalls `delay` first: an unresponsive probe route.
+    fn stalling_not_found(delay: Duration) -> Self {
+        Self {
+            status: "404 Not Found",
+            location: None,
+            body: Vec::new(),
+            delay: Some(delay),
         }
     }
 }
@@ -84,7 +100,11 @@ async fn start_free_server(routes: BTreeMap<String, FreeRoute>) -> (String, Arc<
                     status: "404 Not Found",
                     location: None,
                     body: b"{}".to_vec(),
+                    delay: None,
                 });
+                if let Some(delay) = route.delay {
+                    tokio::time::sleep(delay).await;
+                }
                 let mut head = format!(
                     "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n",
                     route.status,
@@ -696,6 +716,70 @@ fn atom_missing_installed_tag_uses_by_tag_api_probe_then_semver() {
             hits.load(Ordering::SeqCst),
             1,
             "only the 404 by-tag probe touches the API"
+        );
+    });
+}
+
+#[test]
+fn alpha_atom_walk_gives_up_probing_past_the_aggregate_deadline() {
+    run_async(async {
+        // Ten alpha entries whose manifest probes each stall 120 ms: with a 250 ms aggregate
+        // probe budget the walk gives up after a few probes instead of scanning the whole
+        // feed (a full scan would take 1.2 s), and a walk with no channel match is a Miss
+        // the API page walk falls back from — with no match, not one api request is spent.
+        let entries: Vec<String> = (0..10)
+            .map(|n| format!("v1.3.0-alpha-20261218-{n:04}"))
+            .collect();
+        let feed = atom_feed(
+            &entries
+                .iter()
+                .map(|tag| (tag.as_str(), "2026-12-17T09:00:00Z"))
+                .collect::<Vec<_>>(),
+        );
+        let mut routes = BTreeMap::from([(
+            "/NeuralNomadsAI/CodeNomad/releases.atom".to_string(),
+            FreeRoute::ok(feed),
+        )]);
+        for tag in &entries {
+            routes.insert(
+                format!("/NeuralNomadsAI/CodeNomad/releases/download/{tag}/latest-rune.json"),
+                FreeRoute::stalling_not_found(Duration::from_millis(120)),
+            );
+        }
+        let (base, hits) = start_free_server(routes).await;
+        let api_base = url::Url::parse(&base).expect("parse fixture base");
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build client");
+        let current_semver = semver::Version::parse("1.2.0").expect("parse installed version");
+        let started = Instant::now();
+        let discovery = free::discover(
+            &client,
+            &api_base,
+            "NeuralNomadsAI",
+            "CodeNomad",
+            "1.2.0",
+            &current_semver,
+            UpdateFeed::Alpha,
+            true,
+            false,
+            Duration::from_millis(250),
+        )
+        .await;
+        assert!(
+            matches!(discovery, free::FreeDiscovery::Miss),
+            "the deadline-stranded walk is a miss the API page walk falls back from"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "a walk that never matched must not spend api quota"
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(700),
+            "walk must give up well before the 1.2 s full scan, took {:?}",
+            started.elapsed()
         );
     });
 }

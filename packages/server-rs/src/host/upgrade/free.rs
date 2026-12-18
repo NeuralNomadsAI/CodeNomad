@@ -4,7 +4,7 @@
 //! happy path. Every miss (invalid redirect, transport error, non-matching tag, probe 404,
 //! feed miss, unusable versions) falls back silently to the existing API page walk.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::Client;
 use semver::Version;
@@ -19,6 +19,27 @@ use super::{
 /// bounding the actual manifest download and verify): connect ≈5 s, total ≈10 s per request.
 const CONNECT_BUDGET: Duration = Duration::from_secs(5);
 const TOTAL_BUDGET: Duration = Duration::from_secs(10);
+/// Aggregate probe budget of the releases.atom walk: once the walk's cumulative elapsed
+/// time exceeds it, no further entries are probed (the walk uses the match it gathered or
+/// misses to the API page walk). Bounds a feed of unresponsive probe routes to ~25 s.
+pub(super) const WALK_PROBE_BUDGET: Duration = Duration::from_secs(25);
+
+/// Cumulative deadline for an atom walk's probe spend: consult before an entry's probes.
+/// Once expired it stays expired for the rest of the walk.
+pub(super) struct ProbeDeadline {
+    start: std::time::Instant,
+    budget: Duration,
+}
+
+impl ProbeDeadline {
+    pub(super) fn new(budget: Duration) -> Self {
+        Self { start: std::time::Instant::now(), budget }
+    }
+
+    pub(super) fn expired(&self) -> bool {
+        self.start.elapsed() >= self.budget
+    }
+}
 
 pub(super) enum FreeDiscovery {
     /// Free path missed (404, invalid redirect, transport, non-stable tag, incomplete
@@ -31,6 +52,7 @@ pub(super) enum FreeDiscovery {
 /// Free-source discovery for `feed`: the Stable arm decides via the `releases/latest`
 /// redirect, Preview|Alpha via the `releases.atom` walk. `client` is run()'s API client,
 /// used only for the by-tag installed-release fallback probe of the atom arm.
+/// `probe_budget` bounds the atom walk's aggregate probe spend.
 pub(super) async fn discover(
     client: &Client,
     api_base: &str,
@@ -39,6 +61,7 @@ pub(super) async fn discover(
     current_version: &str,
     feed: Feed,
     allow_loopback_http: bool,
+    probe_budget: Duration,
 ) -> Result<FreeDiscovery, String> {
     let Some(origin) = free_origin(api_base, allow_loopback_http) else {
         return Ok(FreeDiscovery::Miss);
@@ -57,6 +80,7 @@ pub(super) async fn discover(
             current_version,
             feed,
             allow_loopback_http,
+            probe_budget,
         )
         .await;
     }
@@ -181,10 +205,12 @@ pub(super) struct AtomEntry {
 
 /// Preview|Alpha arm: walk `releases.atom` newest-first, probing each channel match's
 /// manifest asset (status-only; a probe miss skips the entry, mirroring the API walk's page
-/// behavior), and stop at the first complete match. The installed baseline comes from the
-/// feed window when the running version's tag is in it, else the existing by-tag API probe;
-/// selection stays single-sourced in `select_candidate_with_installed`. Any miss (fetch,
-/// parse, no channel match) → Miss → the API page walk.
+/// behavior), and stop at the first complete match. The whole walk's probe spend is bounded
+/// by `probe_budget`: past it no further entries are probed, and the walk either uses the
+/// match it already gathered or misses to the API page walk. The installed baseline comes
+/// from the feed window when the running version's tag is in it, else the existing by-tag
+/// API probe; selection stays single-sourced in `select_candidate_with_installed`. Any miss
+/// (fetch, parse, no channel match) → Miss → the API page walk.
 async fn atom_discover(
     client: &Client,
     free: &Client,
@@ -195,12 +221,17 @@ async fn atom_discover(
     current_version: &str,
     feed: Feed,
     allow_loopback_http: bool,
+    probe_budget: Duration,
 ) -> Result<FreeDiscovery, String> {
+    let deadline = ProbeDeadline::new(probe_budget);
     let Some(entries) = atom_feed(free, origin, owner, repo).await else {
         return Ok(FreeDiscovery::Miss);
     };
     let mut matched = None;
     for entry in &entries {
+        if deadline.expired() {
+            break;
+        }
         // Channel predicate: Alpha takes any tag; Preview skips alpha-labeled tags before
         // any probe is spent on them.
         if matches!(feed, Feed::Preview) && is_alpha_label(&entry.tag) {
@@ -247,6 +278,9 @@ async fn atom_discover(
     // spends an API request.
     let mut installed_in_window = None;
     for entry in &entries {
+        if deadline.expired() {
+            break;
+        }
         if tag_version(&entry.tag) != Some(current_version) {
             continue;
         }

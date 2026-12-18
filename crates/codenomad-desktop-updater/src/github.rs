@@ -96,6 +96,7 @@ pub(crate) async fn fetch_release_candidate_with_policy(
         feed,
         allow_loopback_http,
         android_only,
+        free::WALK_PROBE_BUDGET,
     )
     .await
     {

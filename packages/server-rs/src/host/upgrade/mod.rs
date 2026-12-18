@@ -362,6 +362,7 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
         &ctx.current_version,
         ctx.feed,
         ctx.allow_loopback_http,
+        free::WALK_PROBE_BUDGET,
     )
     .await?;
     let candidate: ReleaseRecord = match free {
