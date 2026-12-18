@@ -97,6 +97,28 @@ pub struct Display {
     pub(crate) reasoning_body_builds: std::cell::Cell<usize>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct LauncherHooks {
+    pub(crate) first_draw_rows: usize,
+    pub(crate) remember_snapshot: fn(&mut crate::State),
+    pub(crate) restore_reading_position: fn(&mut crate::State, &mut rune::Tx),
+    pub(crate) row_has_visible_content: fn(&crate::State, &crate::Message) -> bool,
+    pub(crate) tail_start_for_visible_rows:
+        fn(&crate::State, &[crate::history::Row], usize) -> usize,
+}
+
+impl Display {
+    pub(crate) fn launcher_hooks(&self) -> LauncherHooks {
+        LauncherHooks {
+            first_draw_rows: super::reader::FIRST_DRAW_ROWS,
+            remember_snapshot: super::session_cache::remember,
+            restore_reading_position: super::reading::restore_position,
+            row_has_visible_content: super::transcript::row_has_visible_content,
+            tail_start_for_visible_rows: super::transcript::tail_start_for_visible_rows,
+        }
+    }
+}
+
 #[derive(Default)]
 struct StreamRender {
     version: u64,

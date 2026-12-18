@@ -165,8 +165,7 @@ pub fn reload_session(s: &mut State, id: String, tx: &mut Tx) {
 fn finish_session_switch(s: &State, tx: &mut Tx) {
     tx.instant();
     if let Some((warm, _)) = pending_warm_preview(s) {
-        let bookmark = warm.bookmark.clone();
-        crate::chat::reading::Reading::restore(&bookmark, tx);
+        warm.bookmark.restore(tx);
     }
 }
 
@@ -459,18 +458,17 @@ fn choose_from_inner(
             && !s
                 .reader
                 .as_ref()
-                .is_some_and(crate::chat::reader::Reader::defers_scroll)
+                .is_some_and(|reader| reader.defers_scroll())
         {
             let history_bounds = s.tool_diff_preferences.history_bounds.get();
-            let gap = s.history_detached
-                || s.reader
-                    .as_ref()
-                    .is_some_and(crate::chat::reader::Reader::has_gap);
+            let gap =
+                s.history_detached || s.reader.as_ref().is_some_and(|reader| reader.has_gap());
             s.transcript_display
                 .reading_mut()
                 .snapshot_for_unmount(history_bounds, gap);
         }
-        crate::chat::session_cache::remember(s);
+        let hooks = s.transcript_display.launcher_hooks();
+        (hooks.remember_snapshot)(s);
         if let Some(reader) = &mut s.reader {
             reader.suspend_initial_for_selection();
         }

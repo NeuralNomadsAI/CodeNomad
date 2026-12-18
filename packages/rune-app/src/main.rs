@@ -29,6 +29,7 @@ mod preview;
 mod probes;
 mod screen;
 mod scroll_hover;
+mod session_snapshot;
 mod settings;
 mod shell;
 use shell::render::view;
