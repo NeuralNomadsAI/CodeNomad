@@ -21,7 +21,7 @@ pub(super) const STORE: &str = "panel-scripts.json";
 pub(super) const STORE_LOCK: &str = "panel-scripts.lock";
 const STORE_LIMIT: usize = 16 * 1024 * 1024;
 const STORE_CACHE_CAP: usize = 8;
-const STORE_LOCK_WAIT: Duration = Duration::from_millis(250);
+const STORE_LOCK_WAIT: Duration = Duration::from_secs(2);
 const STORE_LOCK_POLL: Duration = Duration::from_millis(10);
 
 /// The store lock is held by another write: worth another try, unlike any other failure.
