@@ -97,6 +97,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev mesa-vulkan-drivers libvulkan1
+      - name: Windows NASM assembler (aws-lc-sys)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NASM installation failed' }
+            Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Program Files\NASM'
+          }
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install Chromium for web checks
         id: setup_env

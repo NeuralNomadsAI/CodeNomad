@@ -29,7 +29,7 @@
 
 ## Сборка из исходников {#build-from-source}
 
-В Windows установите Visual Studio Build Tools с инструментарием C++ MSVC. В macOS установите инструменты командной строки Xcode (`xcode-select --install`). Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и встроенный Bun из OpenCode, закреплённый в `.opencode-bun` (для сценариев сборки бандлов и справки; Node.js не требуется). На настольных хостах x86_64 и в Linux установите `nasm` для ассемблера AVIF; в Linux также требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
+В Windows установите Visual Studio Build Tools с инструментарием C++ MSVC и `nasm` (для сборки `codenomad-rs` / `aws-lc-sys`). В macOS установите инструменты командной строки Xcode (`xcode-select --install`). Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и встроенный Bun из OpenCode, закреплённый в `.opencode-bun` (для сценариев сборки бандлов и справки; Node.js не требуется). В Linux требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git

@@ -28,6 +28,7 @@ cargo +1.99.1 install --locked wasm-bindgen-cli --version "$VER"
 
 - **Windows (x64)**:
   - Visual Studio Build Tools with the MSVC C++ toolchain. [`.cargo/config.toml`](.cargo/config.toml) configures hybrid CRT linking (`+crt-static` with dynamic `ucrt.lib`), so shipped Windows executables require no Visual C++ Redistributable.
+  - `nasm` on `PATH` for building `codenomad-rs` (`aws-lc-sys`, e.g., `choco install nasm`).
 - **macOS (`arm64` and `x64`)**:
   - Xcode Command Line Tools (`xcode-select --install`).
   - For iOS, use Xcode with the iPhoneOS SDK; the simulator build also requires the iPhoneSimulator SDK.

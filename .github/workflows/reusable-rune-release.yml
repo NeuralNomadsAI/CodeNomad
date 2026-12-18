@@ -1127,6 +1127,16 @@ jobs:
         with:
           toolchain: "1.99.1"
 
+      - name: Ensure NASM is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "NASM installation failed" }
+            Add-Content -LiteralPath $env:GITHUB_PATH -Value "C:\Program Files\NASM"
+          }
+
       - name: Restore trusted Cargo downloads
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
         uses: ./.github/actions/download-cache
