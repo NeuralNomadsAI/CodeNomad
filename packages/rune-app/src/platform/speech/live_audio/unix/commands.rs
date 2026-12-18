@@ -147,7 +147,7 @@ pub(super) fn play_cmd(rate: u32) -> Option<(&'static str, Vec<String>)> {
 }
 
 #[cfg(not(test))]
-pub(super) fn available() -> bool {
+pub(in crate::platform::speech::live_audio) fn available() -> bool {
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *AVAILABLE.get_or_init(|| record_cmd(16_000).is_some() && play_cmd(24_000).is_some())
 }

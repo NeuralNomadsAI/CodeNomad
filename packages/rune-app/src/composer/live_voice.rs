@@ -27,12 +27,12 @@ pub(crate) use availability::{conversation_unavailable_reason, is_conversation_r
 #[cfg(test)]
 pub(crate) use poll::last_reply_tool_for_test;
 pub(crate) use poll::poll;
+pub(crate) use session::dismiss;
 #[cfg(test)]
 pub(crate) use session::{
-    confirm_consent_for, dismiss_for, start_live_with_test_socket, stop_live_for,
-    toggle_conversation,
+    confirm_consent_for, dismiss_for, interrupt, start_live_with_test_socket, stop_live_for,
+    toggle_conversation, toggle_mute,
 };
-pub(crate) use session::{dismiss, interrupt, stop_live, toggle_mute};
 pub(crate) use view::{footer_button, measure, overlay, view};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

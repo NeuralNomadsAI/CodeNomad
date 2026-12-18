@@ -19,17 +19,16 @@ mod tests;
 #[allow(dead_code)]
 mod windows;
 
-pub(super) use dispatch::wait_channel;
+pub(crate) use dispatch::WindowDispatcher;
 #[cfg(test)]
 use dispatch::{UiRead, UiTask};
-pub(crate) use dispatch::{WindowDispatcher, extract_context};
 use driver::attach_compositor;
-#[cfg(test)]
-use driver::automation_compositor;
 pub(crate) use driver::{LiveDriver, PointerAction};
-pub(super) use driver::{to_live_pointer, to_live_target, wait_live_reply};
-use frames::FrameState;
-pub(super) use frames::{DemandGuard, FreshSnapshot, SnapshotRequestError};
+#[cfg(test)]
+use driver::{automation_compositor, to_live_target};
+#[cfg(all(test, feature = "test-support"))]
+use driver::{to_live_pointer, wait_live_reply};
+use frames::{FrameState, SnapshotRequestError};
 pub(crate) use protocol::{ActiveWindow, HostIdentity, WindowContext};
 #[cfg(not(mobile))]
 pub(crate) use windows::{SETTINGS_WINDOW_ID, close_secondary, secondary};
