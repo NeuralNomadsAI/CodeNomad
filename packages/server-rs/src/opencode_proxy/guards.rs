@@ -16,7 +16,7 @@ use crate::{Error, error};
 // The reference gate is separate from forwarding: allowlisted features whose
 // workspace ownership checks aren't ported fail closed.
 pub(super) static ALLOWED: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
-    include_str!("../allowlist.txt")
+    include_str!("../opencode/allowlist.txt")
         .lines()
         .map(|line| {
             let (method, pattern) = line.split_once(' ').unwrap();
@@ -279,15 +279,10 @@ pub(super) fn foreign() -> Error {
 }
 
 pub(super) use crate::opencode_wire::carrier_denied;
-pub(crate) use crate::opencode_wire::{check_ordinary_session, is_carrier_session, marker};
+pub(crate) use crate::opencode_wire::{check_ordinary_session, is_carrier_session, schedule_input};
 pub(super) fn same_target(initial: &Value, current: &Value) -> bool {
     ["id", "location", "projectID", "parentID", "fork"].iter().all(|key| current[*key] == initial[*key])
         && current["time"]["created"] == initial["time"]["created"]
-}
-pub(crate) fn schedule_input(data: &serde_json::Map<String, Value>) -> bool {
-    data.get("metadata").and_then(Value::as_object).is_some_and(|metadata| {
-        ["schedule", "automation", "codenomad.schedule-carrier"].iter().any(|key| metadata.contains_key(*key))
-    })
 }
 pub(crate) use crate::opencode::verify_ordinary_session_before;
 
@@ -545,7 +540,7 @@ fn mcp_slash_names_allow_encoded_slash_and_block_traversal_or_raw_slash() {
 #[test]
 fn allowlist_has_no_duplicate_entries_and_allows_vcs_status() {
     let mut seen = std::collections::HashSet::new();
-    for line in include_str!("../allowlist.txt").lines() {
+    for line in include_str!("../opencode/allowlist.txt").lines() {
         assert!(seen.insert(line), "duplicate allowlist entry: {line}");
     }
     for route in ["/api/vcs", "/api/vcs/status"] {

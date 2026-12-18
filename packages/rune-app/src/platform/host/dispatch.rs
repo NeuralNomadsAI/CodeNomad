@@ -80,7 +80,7 @@ pub(super) fn dispatch_service_start(
     let spawn = thread::Builder::new()
         .name("codenomad-service-start".into())
         .spawn(move || {
-            let _permit = permit;
+            let permit = permit;
             let response = match service_start::run(params, deadline, || {
                 shutdown.load(Ordering::SeqCst) || authority.load(Ordering::SeqCst) != generation
             }) {
@@ -93,6 +93,7 @@ pub(super) fn dispatch_service_start(
                 }
                 Err(service_start::Error::Cancelled) => return,
             };
+            drop(permit);
             if !shutdown.load(Ordering::SeqCst) && authority.load(Ordering::SeqCst) == generation {
                 let _ = worker_replies.try_send(Control::Native {
                     response,

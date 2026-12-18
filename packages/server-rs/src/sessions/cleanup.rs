@@ -276,7 +276,7 @@ pub async fn route(
             || latest["time"].get("archived").is_some_and(|v| !v.is_null())
             || latest.get("revert").is_some_and(|v| !v.is_null())
             || latest.get("fork").is_some_and(|v| !v.is_null())
-            || latest.as_object().is_some_and(guards::schedule_input)
+            || latest.as_object().is_some_and(crate::opencode_wire::schedule_input)
         {
             return None;
         }
