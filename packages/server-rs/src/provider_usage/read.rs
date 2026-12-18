@@ -193,7 +193,7 @@ async fn owned_read(
     // that meter from the account-wide weekly window even on a partial snapshot.
     let mut reading = reading;
     if retain_scope
-        && provider.is_some_and(|p| p.id == "claude")
+        && provider.is_some_and(|p| matches!(p.id, "claude" | "claude-code"))
         && let Ok(usage) = &mut reading
     {
         merge_model_windows(usage, q.model.as_deref(), true);

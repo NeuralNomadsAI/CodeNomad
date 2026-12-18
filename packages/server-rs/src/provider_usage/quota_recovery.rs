@@ -135,18 +135,20 @@ impl ActiveWait {
     fn resolve_quota(&self, mut snapshot: Option<Value>, model: &str, confirmed: bool, now: u64) -> SnapshotReset {
         // Only the built-in readers share the selection adapter's window names.
         // Plugin snapshots have their own vocabulary, even on a native integration.
-        let native =
-            snapshot.as_ref().is_some_and(|s| matches!(s["providerId"].as_str(), Some("claude" | "github-copilot")));
+        let native = snapshot
+            .as_ref()
+            .is_some_and(|s| matches!(s["providerId"].as_str(), Some("claude" | "claude-code" | "github-copilot")));
         let scope = super::model_key(model);
         // A more specific version outranks the family. The same meter may still be
         // lagging when the only confirmation is the provider's generic error.
         if native && let Some(windows) = snapshot.as_mut().and_then(|s| s["windows"].as_object_mut()) {
             windows.retain(|key, _| {
                 snapshot_limit(key).is_none_or(|limit| {
-                    !self
-                        .observed
-                        .iter()
-                        .any(|known| (known != &limit || !self.windows.is_empty()) && covers(known, &limit, &scope))
+                    self.confirmed_windows.iter().any(|confirmed| covers(&limit, confirmed, &scope))
+                        || !self
+                            .observed
+                            .iter()
+                            .any(|known| (known != &limit || !self.windows.is_empty()) && covers(known, &limit, &scope))
                 })
             });
         }
@@ -171,7 +173,8 @@ impl ActiveWait {
                 let Some((used, at)) = snapshot_window(value, now) else { continue };
                 exhausted |= used >= 100.0;
                 let Some(at) = at else { continue };
-                let lagging = self.confirmed_windows.contains(&limit) && used >= LAGGING_QUOTA_MIN_PERCENT;
+                let lagging = self.confirmed_windows.iter().any(|confirmed| covers(&limit, confirmed, &scope))
+                    && used >= LAGGING_QUOTA_MIN_PERCENT;
                 if used < 100.0 && !lagging {
                     continue;
                 }
@@ -320,6 +323,7 @@ pub(super) async fn decide_retry(
     let started = now_ms();
     let limit_name = parse_limit_name(err_body);
     let error_reset = error_reset(err, err_body, err_message, started);
+    let failure_kind = FailureKind::from_error(err_type, err_message, err_body);
 
     let service = &app.provider_usage.accounts;
     let state = service.connection_state(endpoint);
@@ -363,6 +367,7 @@ pub(super) async fn decide_retry(
         let mut confirmed_exhausted = is_explicit_quota;
         let mut earliest_reset: Option<u64> = None;
         let mut active = ActiveWait::default();
+        let mut entered_adapter = false;
 
         if let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await
             && let Some(spec) = adapter_for_provider(&provider)
@@ -382,6 +387,7 @@ pub(super) async fn decide_retry(
                     .find(|e| e["integrationID"] == integration_id && e["id"] == selected_id && e["active"] == true)
                 && let Some(current) = build_credential(spec, current_entry, now_ms())
             {
+                entered_adapter = true;
                 let current_scope = current.quota_scope(Some(model_id));
                 let switched_for_step = |marks: &QuotaMarks| match step_after_seq {
                     Some(seq) => marks.changed_after(integration_id, seq),
@@ -396,12 +402,13 @@ pub(super) async fn decide_retry(
                     return keep();
                 }
                 confirmed_exhausted |= reading.outcome.state == ReadState::Exhausted;
-                let kind = FailureKind::from_error(err_type, err_message, err_body);
-                let failure = current.failure_limit(&current_scope, kind);
+                let failure = current.failure_limit(&current_scope, failure_kind);
                 let named = matches!(failure, Limit::Chat | Limit::Premium);
+                let claude_window =
+                    integration_id == "anthropic" && failure_kind.claude_limit_for(&current_scope).is_some();
                 active.observed = reading.limits_in(ReadState::Available);
                 let window_failure = named && !active.observed.contains(&failure);
-                if window_failure && is_explicit_quota {
+                if (window_failure || claude_window) && is_explicit_quota {
                     active.confirmed_windows.push(failure.clone());
                 }
                 let current_read = reading.reconcile(&state, epoch, integration_id, selected_id, &current_scope);
@@ -592,6 +599,16 @@ pub(super) async fn decide_retry(
                         return rotated_retry();
                     }
                 }
+            }
+        }
+
+        if !entered_adapter
+            && super::resolve(provider_id).is_some_and(|p| matches!(p.id, "claude" | "claude-code"))
+            && let Some(limit) = failure_kind.claude_limit_for(&super::model_key(model_id))
+        {
+            active.windows.push((limit.clone(), error_reset));
+            if is_explicit_quota {
+                active.confirmed_windows.push(limit);
             }
         }
 

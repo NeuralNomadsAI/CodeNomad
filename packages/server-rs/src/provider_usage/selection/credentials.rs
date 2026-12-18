@@ -38,6 +38,9 @@ impl SelectionCredential {
             (CredentialKind::Usage { integration_id: "anthropic", .. }, FailureKind::ModelBudget) => {
                 Limit::Budget(scope.to_owned())
             }
+            (CredentialKind::Usage { integration_id: "anthropic", .. }, _) => {
+                kind.claude_limit_for(scope).unwrap_or_else(|| Limit::Scope(scope.to_owned()))
+            }
             (CredentialKind::Usage { integration_id: "github-copilot", .. }, FailureKind::Chat) => Limit::Chat,
             (CredentialKind::Usage { integration_id: "github-copilot", .. }, FailureKind::Premium) => Limit::Premium,
             _ => Limit::Scope(scope.to_owned()),
