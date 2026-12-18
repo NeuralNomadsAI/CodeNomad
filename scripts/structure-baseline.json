@@ -36,7 +36,6 @@
     "packages/rune-app/src/missions/directory/tests_panel.rs": 1202,
     "packages/rune-app/src/missions/one_time/tests.rs": 1550,
     "packages/rune-app/src/missions/reader/tests.rs": 1442,
-    "packages/rune-app/src/platform/automation/tests.rs": 1922,
     "packages/rune-app/src/platform/host/tests.rs": 1754,
     "packages/rune-app/src/preview/tests.rs": 1038,
     "packages/rune-app/src/settings/opencode/remote_recovery_tests.rs": 1179,
