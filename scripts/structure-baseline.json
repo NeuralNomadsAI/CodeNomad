@@ -107,7 +107,6 @@
     "packages/rune-app/src/shell/status_services/tests.rs": 3020,
     "packages/rune-app/src/shell/temporary/tests.rs": 2631,
     "packages/rune-app/src/shell/tests.rs": 1112,
-    "packages/rune-app/src/timeline/navigation.rs": 889,
     "packages/rune-app/src/workspace/save_snapshot.rs": 864,
     "packages/rune-app/src/workspace/state/tests/drafts/delivery.rs": 1075,
     "packages/rune-app/src/workspace/state/tests/tabs.rs": 1285,
