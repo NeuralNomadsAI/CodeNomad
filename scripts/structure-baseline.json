@@ -6,7 +6,6 @@
   "oversizedFiles": {
     "crates/codenomad-client/src/recovery/wake_tests.rs": 1083,
     "crates/codenomad-client/src/streaming_perf_tests.rs": 1049,
-    "packages/rune-app/fixtures/providers-web-fixture.mjs": 1621,
     "packages/rune-app/src/agent/shortcut_tests.rs": 1158,
     "packages/rune-app/src/chat/reader/tests.rs": 1101,
     "packages/rune-app/src/chat/tools/render/tests.rs": 1018,
