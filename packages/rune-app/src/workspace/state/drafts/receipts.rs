@@ -111,172 +111,182 @@ pub fn note_unconfirmed(s: &mut State, attempt_id: &str) {
     crate::workspace::hooks::abort_blank_cleanup_if_protected(s);
 }
 
-pub fn has_unconfirmed(s: &State) -> bool {
-    let Some(ui) = &s.workspace else {
-        return false;
-    };
-    let Some(item) = ui.entries.get(ui.active) else {
-        return false;
-    };
-    let Tab::Workspace(saved) = &item.saved else {
-        return false;
-    };
-    let Some(key) = saved.active_session_id.as_deref() else {
-        return false;
-    };
-    if ui.closed_unconfirmed_id(saved, key).is_some() {
-        return true;
+impl Ui {
+    pub(crate) fn has_unconfirmed(&self) -> bool {
+        let Some(item) = self.entries.get(self.active) else {
+            return false;
+        };
+        let Tab::Workspace(saved) = &item.saved else {
+            return false;
+        };
+        let Some(key) = saved.active_session_id.as_deref() else {
+            return false;
+        };
+        if self.closed_unconfirmed_id(saved, key).is_some() {
+            return true;
+        }
+        if self
+            .closed
+            .iter()
+            .any(|other| same_project(other, saved) && other.view.pending_prompts.contains_key(key))
+        {
+            return true;
+        }
+        self.entries.iter().enumerate().any(|(index, entry)| {
+            index != self.active
+                && matches!(&entry.saved, Tab::Workspace(other) if same_backend(other, saved))
+                && (matches!(
+                    &entry.saved,
+                    Tab::Workspace(other) if other.active_session_id.as_deref() == Some(key)
+                ) && entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.is_sending() || cache.unconfirmed_id().is_some())
+                    || entry
+                        .live_drafts
+                        .get(key)
+                        .is_some_and(|live| live.unconfirmed_id().is_some())
+                    || matches!(&entry.saved, Tab::Workspace(other) if other.view.pending_prompts.contains_key(key)))
+        })
     }
-    if ui
-        .closed
-        .iter()
-        .any(|other| same_project(other, saved) && other.view.pending_prompts.contains_key(key))
-    {
-        return true;
-    }
-    ui.entries.iter().enumerate().any(|(index, entry)| {
-        index != ui.active
-            && matches!(&entry.saved, Tab::Workspace(other) if same_backend(other, saved))
-            && (matches!(
-                &entry.saved,
-                Tab::Workspace(other) if other.active_session_id.as_deref() == Some(key)
-            ) && entry
-                .cache
-                .as_ref()
-                .is_some_and(|cache| cache.is_sending() || cache.unconfirmed_id().is_some())
-                || entry
-                    .live_drafts
+
+    pub(crate) fn pending_prompt_ids(&self) -> Vec<String> {
+        let Tab::Workspace(saved) = &self.entries[self.active].saved else {
+            return Vec::new();
+        };
+        let Some(key) = saved.active_session_id.as_deref() else {
+            return Vec::new();
+        };
+        self.entries
+            .iter()
+            .filter_map(|entry| match &entry.saved {
+                Tab::Workspace(workspace) => Some(workspace),
+                Tab::Blank | Tab::SideCar(_) => None,
+            })
+            .chain(self.closed.iter())
+            .filter(|workspace| same_backend(workspace, saved))
+            .filter_map(|workspace| {
+                workspace
+                    .view
+                    .pending_prompts
                     .get(key)
-                    .is_some_and(|live| live.unconfirmed_id().is_some())
-                || matches!(&entry.saved, Tab::Workspace(other) if other.view.pending_prompts.contains_key(key)))
-    })
-}
+                    .map(|p| p.id.clone())
+            })
+            .chain(self.closed_unconfirmed_id(saved, key).map(str::to_owned))
+            .collect()
+    }
 
-pub fn pending_prompt_ids(s: &State) -> Vec<String> {
-    let Some(ui) = s.workspace.as_ref() else {
-        return Vec::new();
-    };
-    let Tab::Workspace(saved) = &ui.entries[ui.active].saved else {
-        return Vec::new();
-    };
-    let Some(key) = saved.active_session_id.as_deref() else {
-        return Vec::new();
-    };
-    ui.entries
-        .iter()
-        .filter_map(|entry| match &entry.saved {
-            Tab::Workspace(workspace) => Some(workspace),
-            Tab::Blank | Tab::SideCar(_) => None,
-        })
-        .chain(ui.closed.iter())
-        .filter(|workspace| same_backend(workspace, saved))
-        .filter_map(|workspace| {
-            workspace
-                .view
-                .pending_prompts
-                .get(key)
-                .map(|p| p.id.clone())
-        })
-        .chain(ui.closed_unconfirmed_id(saved, key).map(str::to_owned))
-        .collect()
-}
-
-pub fn prompt_receipts_full(s: &State) -> bool {
-    let Some(ui) = s.workspace.as_ref() else {
-        return false;
-    };
-    let open = || {
-        ui.entries.iter().filter_map(|entry| match &entry.saved {
-            Tab::Workspace(workspace) => Some(workspace),
-            Tab::Blank | Tab::SideCar(_) => None,
-        })
-    };
-    open()
-        .chain(ui.closed.iter())
-        .chain(
-            s.temporary
-                .stashed_for_snapshot()
-                .and_then(|stashed| match &stashed.entry.saved {
+    pub(crate) fn prompt_receipts_full(&self, s: &State) -> bool {
+        let open = || {
+            self.entries.iter().filter_map(|entry| match &entry.saved {
+                Tab::Workspace(workspace) => Some(workspace),
+                Tab::Blank | Tab::SideCar(_) => None,
+            })
+        };
+        open()
+            .chain(self.closed.iter())
+            .chain(s.temporary.stashed_for_snapshot().and_then(
+                |stashed| match &stashed.entry.saved {
                     Tab::Workspace(workspace) => Some(workspace),
                     Tab::Blank | Tab::SideCar(_) => None,
-                }),
-        )
-        .map(|workspace| {
-            let visible = |session: &str| {
-                open().any(|tab| {
-                    same_backend(tab, workspace)
-                        && tab.active_session_id.as_deref() == Some(session)
-                })
-            };
-            workspace
-                .view
-                .pending_prompts
-                .keys()
-                .filter(|id| visible(id))
-                .count()
-                + workspace
+                },
+            ))
+            .map(|workspace| {
+                let visible = |session: &str| {
+                    open().any(|tab| {
+                        same_backend(tab, workspace)
+                            && tab.active_session_id.as_deref() == Some(session)
+                    })
+                };
+                workspace
+                    .view
+                    .pending_prompts
+                    .keys()
+                    .filter(|id| visible(id))
+                    .count()
+                    + workspace
+                        .view
+                        .pending_commands
+                        .values()
+                        .filter(|cmd| visible(&cmd.session))
+                        .count()
+            })
+            .sum::<usize>()
+            >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
+    }
+
+    pub(crate) fn has_saved_command(&self, s: &State) -> bool {
+        let Tab::Workspace(owner) = &self.entries[self.active].saved else {
+            return false;
+        };
+        let Some(session) = owner.active_session_id.as_deref() else {
+            return false;
+        };
+        let has_pending = |workspace: &crate::workspace::state::Workspace| {
+            same_backend(workspace, owner)
+                && workspace
                     .view
                     .pending_commands
                     .values()
-                    .filter(|cmd| visible(&cmd.session))
-                    .count()
-        })
-        .sum::<usize>()
-        >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
+                    .any(|receipt| receipt.session == session)
+        };
+        self.entries
+            .iter()
+            .any(|entry| matches!(&entry.saved, Tab::Workspace(saved) if has_pending(saved)))
+            || self.closed.iter().any(has_pending)
+            || s.temporary.stashed_for_snapshot().is_some_and(
+                |stashed| matches!(&stashed.entry.saved, Tab::Workspace(saved) if has_pending(saved)),
+            )
+    }
+
+    pub(crate) fn matches_saved_command(&self, s: &State, fingerprint: &str) -> bool {
+        let Tab::Workspace(owner) = &self.entries[self.active].saved else {
+            return false;
+        };
+        let Some(session) = owner.active_session_id.as_deref() else {
+            return false;
+        };
+        let matches =
+            |workspace: &crate::workspace::state::Workspace| {
+                same_backend(workspace, owner)
+                    && workspace.view.pending_commands.values().any(|receipt| {
+                        receipt.session == session && receipt.fingerprint == fingerprint
+                    })
+            };
+        self.entries
+            .iter()
+            .any(|entry| matches!(&entry.saved, Tab::Workspace(saved) if matches(saved)))
+            || self.closed.iter().any(matches)
+            || s.temporary.stashed_for_snapshot().is_some_and(
+                |stashed| matches!(&stashed.entry.saved, Tab::Workspace(saved) if matches(saved)),
+            )
+    }
 }
 
-pub fn has_saved_command(s: &State) -> bool {
-    let Some(ui) = s.workspace.as_ref() else {
-        return false;
-    };
-    let Tab::Workspace(owner) = &ui.entries[ui.active].saved else {
-        return false;
-    };
-    let Some(session) = owner.active_session_id.as_deref() else {
-        return false;
-    };
-    let has_pending = |workspace: &crate::workspace::state::Workspace| {
-        same_backend(workspace, owner)
-            && workspace
-                .view
-                .pending_commands
-                .values()
-                .any(|receipt| receipt.session == session)
-    };
-    ui.entries
-        .iter()
-        .any(|entry| matches!(&entry.saved, Tab::Workspace(saved) if has_pending(saved)))
-        || ui.closed.iter().any(has_pending)
-        || s.temporary.stashed_for_snapshot().is_some_and(
-            |stashed| matches!(&stashed.entry.saved, Tab::Workspace(saved) if has_pending(saved)),
-        )
+#[cfg(test)]
+pub fn has_unconfirmed(s: &State) -> bool {
+    s.workspace.as_ref().is_some_and(Ui::has_unconfirmed)
 }
 
+#[cfg(test)]
+pub fn pending_prompt_ids(s: &State) -> Vec<String> {
+    s.workspace
+        .as_ref()
+        .map_or_else(Vec::new, Ui::pending_prompt_ids)
+}
+
+#[cfg(test)]
+pub fn prompt_receipts_full(s: &State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.prompt_receipts_full(s))
+}
+
+#[cfg(test)]
 pub fn matches_saved_command(s: &State, fingerprint: &str) -> bool {
-    let Some(ui) = s.workspace.as_ref() else {
-        return false;
-    };
-    let Tab::Workspace(owner) = &ui.entries[ui.active].saved else {
-        return false;
-    };
-    let Some(session) = owner.active_session_id.as_deref() else {
-        return false;
-    };
-    let matches = |workspace: &crate::workspace::state::Workspace| {
-        same_backend(workspace, owner)
-            && workspace
-                .view
-                .pending_commands
-                .values()
-                .any(|receipt| receipt.session == session && receipt.fingerprint == fingerprint)
-    };
-    ui.entries
-        .iter()
-        .any(|entry| matches!(&entry.saved, Tab::Workspace(saved) if matches(saved)))
-        || ui.closed.iter().any(matches)
-        || s.temporary.stashed_for_snapshot().is_some_and(
-            |stashed| matches!(&stashed.entry.saved, Tab::Workspace(saved) if matches(saved)),
-        )
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.matches_saved_command(s, fingerprint))
 }
 
 pub(super) fn settle_saved_command(

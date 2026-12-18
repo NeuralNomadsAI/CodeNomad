@@ -1,4 +1,4 @@
-use crate::{State, platform, workspace};
+use crate::{State, platform};
 use codenomad_client::{Receiver, prompt_recovery::DraftCheck, runtime};
 use rune::Tx;
 use std::rc::Rc;
@@ -16,15 +16,23 @@ struct Pending {
     reply: Receiver<DraftCheck>,
 }
 
+fn prompt_post_pending(s: &State, id: &str) -> bool {
+    s.composer.pending()
+        || s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.prompt_post_pending(id))
+}
+
 pub(in crate::composer) fn receipt(s: &State) -> Option<String> {
-    s.composer
-        .unconfirmed_id()
-        .map(str::to_owned)
-        .or_else(|| workspace::pending_prompt_ids(s).into_iter().next())
+    s.composer.unconfirmed_id().map(str::to_owned).or_else(|| {
+        s.workspace
+            .as_ref()
+            .and_then(|ui| ui.pending_prompt_ids().into_iter().next())
+    })
 }
 
 pub(in crate::composer) fn enabled(s: &State, id: &str) -> bool {
-    !workspace::prompt_post_pending(s, id) && s.composer.draft_check.pending.is_none()
+    !prompt_post_pending(s, id) && s.composer.draft_check.pending.is_none()
 }
 
 pub(in crate::composer) fn status(s: &State, id: &str) -> Option<&'static str> {
@@ -83,8 +91,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let id = pending.id.clone();
     let activity_current = s.composer.running_revision == pending.running_revision;
     s.composer.draft_check.pending = None;
-    if outcome == DraftCheck::MissingWhileIdle && !workspace::prompt_post_pending(s, &id) {
-        workspace::release_prompt(s, &id);
+    if outcome == DraftCheck::MissingWhileIdle && !prompt_post_pending(s, &id) {
+        let release = s.workspace_hooks.composer().release_prompt;
+        release(s, &id);
         s.composer.finish_unconfirmed(&id, false);
         if s.composer.is_optimistic(&id) {
             s.composer.clear_optimistic(Some(&id));
@@ -96,7 +105,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if activity_current && s.phase.running() {
             s.phase = super::send::optimistic_phase(&s.phase, false);
         }
-        workspace::capture(s);
+        crate::composer::capture_workspace(s);
         tx.focus("composer", false);
         rune_theme_codenomad::layout::announce_alert(
             tx,

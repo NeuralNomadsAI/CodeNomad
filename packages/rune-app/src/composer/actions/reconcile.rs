@@ -3,7 +3,6 @@ use crate::{
     State,
     composer::{command_receipts::CommandKind, recall},
     transport::PromptOutcome,
-    workspace,
 };
 
 pub(crate) fn confirmed_rows<'a>(
@@ -39,7 +38,8 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
     if command && (observed || !matches!(outcome, PromptOutcome::Unconfirmed)) {
         let accepted = observed || matches!(outcome, PromptOutcome::Confirmed(_));
         s.composer.settled_slash = Some((attempted.to_owned(), accepted));
-        workspace::finish_saved_command(s, attempted, accepted);
+        let finish = s.workspace_hooks.composer().finish_saved_command;
+        finish(s, attempted, accepted);
         recall::prune_stale(s);
         if accepted {
             s.composer
@@ -74,8 +74,9 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         s.composer.send_error = false;
         s.composer.announce_unconfirmed = false;
         if send.command.is_none() && s.workspace.is_some() {
-            workspace::confirm_unconfirmed(s, attempted);
-            workspace::capture(s);
+            let hooks = s.workspace_hooks.composer();
+            (hooks.confirm_unconfirmed)(s, attempted);
+            (hooks.capture)(s);
         }
         return;
     }
@@ -141,7 +142,8 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         s.composer.unconfirmed = Some(unconfirmed);
         s.composer.restored = true;
         s.composer.announce_unconfirmed = true;
-        workspace::note_unconfirmed(s, attempted);
+        let note = s.workspace_hooks.composer().note_unconfirmed;
+        note(s, attempted);
         return;
     }
     let row = s.messages.iter().position(|row| row.id == attempted);
@@ -209,7 +211,7 @@ pub fn settle_pending(s: &mut State, outcome: PromptOutcome) {
     if let Some(id) = s.composer.sending.as_ref().map(|send| send.id.clone()) {
         acknowledge(s, &id, outcome);
         if s.workspace.is_some() && std::mem::take(&mut s.composer.restored) {
-            workspace::capture(s);
+            crate::composer::capture_workspace(s);
         }
     }
 }
@@ -223,10 +225,11 @@ pub(crate) fn confirm_unconfirmed_id(s: &mut State, attempt_id: &str) -> bool {
         s.composer
             .confirm_unconfirmed_matching(&mut s.draft, attempt_id);
     }
-    let had_workspace = s.workspace.is_some() && (had_local || workspace::has_unconfirmed(s));
+    let had_workspace = s.workspace.is_some() && (had_local || crate::composer::has_unconfirmed(s));
     if had_workspace {
-        workspace::confirm_unconfirmed(s, attempt_id);
-        workspace::capture(s);
+        let hooks = s.workspace_hooks.composer();
+        (hooks.confirm_unconfirmed)(s, attempt_id);
+        (hooks.capture)(s);
     }
     had_local || had_workspace
 }
@@ -239,10 +242,11 @@ pub(crate) fn confirm_shell(s: &mut State, id: &str) {
     if local_attempt || restored {
         s.composer.settled_slash = Some((id.to_owned(), true));
     }
-    workspace::finish_saved_command(s, id, true);
+    let finish = s.workspace_hooks.composer().finish_saved_command;
+    finish(s, id, true);
     recall::prune_stale(s);
     if s.composer.clear_confirmed_command_draft(&mut s.draft, id) || local_attempt {
-        workspace::capture(s);
+        crate::composer::capture_workspace(s);
     }
 }
 
@@ -254,12 +258,14 @@ pub(crate) fn observe_shell(s: &mut State, id: &str) {
     {
         confirm_shell(s, id);
     } else {
-        workspace::reconcile_saved_shells(s, Some(id));
+        let reconcile_shells = s.workspace_hooks.composer().reconcile_saved_shells;
+        reconcile_shells(s, Some(id));
     }
 }
 
 pub fn reconcile(s: &mut State) {
-    workspace::reconcile_saved_shells(s, None);
+    let reconcile_shells = s.workspace_hooks.composer().reconcile_saved_shells;
+    reconcile_shells(s, None);
     let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
     let target = recall::command_target(s);
     let ids: std::collections::BTreeSet<_> = s
@@ -289,7 +295,10 @@ pub fn reconcile(s: &mut State) {
         .as_ref()
         .filter(|send| send.command.is_none() && !send.received)
         .map(|send| send.id.as_str());
-    let attempts = workspace::pending_prompt_ids(s);
+    let attempts = s
+        .workspace
+        .as_ref()
+        .map_or_else(Vec::new, |ui| ui.pending_prompt_ids());
     let confirmed: std::collections::BTreeSet<_> = s
         .composer
         .unconfirmed_id()

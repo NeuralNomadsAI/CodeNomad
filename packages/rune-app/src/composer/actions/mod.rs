@@ -149,7 +149,7 @@ pub(crate) fn clear_undo_prefill(s: &mut State) {
     s.composer.mark_edited();
     s.composer.bump_draft_epoch(&s.draft);
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
-    crate::workspace::capture(s);
+    super::capture_workspace(s);
 }
 impl Default for Owner {
     fn default() -> Self {

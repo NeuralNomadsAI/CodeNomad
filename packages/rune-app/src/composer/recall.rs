@@ -2,7 +2,7 @@ use super::{
     draft::{Attachment, Draft},
     picker::CommandOrigin,
 };
-use crate::{State, settings, workspace};
+use crate::{State, settings};
 use rune::{Tx, edit::TextEdit};
 use std::collections::VecDeque;
 
@@ -33,7 +33,7 @@ pub(super) enum Project {
 }
 
 fn scope(s: &State) -> Option<(Project, String, String)> {
-    if let Some((tab, saved)) = workspace::active_workspace(s) {
+    if let Some((tab, saved)) = s.workspace.as_ref().and_then(|ui| ui.active_workspace()) {
         let session = saved.active_session_id.clone()?;
         let directory = s
             .composer
@@ -68,7 +68,7 @@ fn scope(s: &State) -> Option<(Project, String, String)> {
 
 pub(super) fn command_target(s: &State) -> Option<super::command_receipts::Target> {
     // Moving a native conversation changes history, never its outstanding receipts.
-    if let Some((_, saved)) = workspace::active_workspace(s) {
+    if let Some((_, saved)) = s.workspace.as_ref().and_then(|ui| ui.active_workspace()) {
         return Some((
             Project::Workspace(
                 saved.backend_id.clone(),
@@ -358,14 +358,25 @@ fn entry_sole_owner_bytes(entry: &Entry) -> usize {
         .saturating_add(entry.resolved.len())
         .saturating_add(entry.draft.sole_owner_bytes())
 }
-pub(super) fn record(s: &mut State, resolved: String, slash: bool) -> bool {
-    record_with_limits(
+fn record_with_default_budget(
+    s: &mut State,
+    resolved: String,
+    kind: InputKind,
+    durable: bool,
+) -> bool {
+    let hooks = s.workspace_hooks.composer();
+    record_with_budget(
         s,
         resolved,
-        InputKind::local(slash),
-        true,
-        crate::workspace::memory_budget::Limits::DEFAULT,
+        kind,
+        durable,
+        hooks.default_budget_bytes,
+        hooks.enforce_recall_budget,
     )
+}
+
+pub(super) fn record(s: &mut State, resolved: String, slash: bool) -> bool {
+    record_with_default_budget(s, resolved, InputKind::local(slash), true)
 }
 
 pub(super) fn record_prompt_attempt(s: &mut State, id: &str, resolved: String) -> bool {
@@ -373,13 +384,7 @@ pub(super) fn record_prompt_attempt(s: &mut State, id: &str, resolved: String) -
     if !recoverable {
         persistence::defer_until_receipt(s, id, &resolved);
     }
-    record_with_limits(
-        s,
-        resolved,
-        InputKind::Prompt,
-        recoverable,
-        crate::workspace::memory_budget::Limits::DEFAULT,
-    )
+    record_with_default_budget(s, resolved, InputKind::Prompt, recoverable)
 }
 
 pub(super) fn record_command_attempt(s: &mut State, id: &str, resolved: String) -> bool {
@@ -389,13 +394,7 @@ pub(super) fn record_command_attempt(s: &mut State, id: &str, resolved: String) 
     } else {
         InputKind::Slash(CommandOrigin::Custom)
     };
-    record_with_limits(
-        s,
-        resolved,
-        kind,
-        false,
-        crate::workspace::memory_budget::Limits::DEFAULT,
-    )
+    record_with_default_budget(s, resolved, kind, false)
 }
 
 pub(crate) fn settle_recall(s: &mut State, id: &str) {
@@ -409,15 +408,25 @@ pub(crate) fn fixture_record(
     slash: bool,
     limits: crate::workspace::memory_budget::Limits,
 ) -> bool {
-    record_with_limits(s, resolved, InputKind::local(slash), true, limits)
+    record_with_budget(
+        s,
+        resolved,
+        InputKind::local(slash),
+        true,
+        limits.global_bytes,
+        |s, id| {
+            let _ = crate::workspace::memory_budget::enforce_with_recall(s, limits, Some(id));
+        },
+    )
 }
 
-fn record_with_limits(
+fn record_with_budget(
     s: &mut State,
     resolved: String,
     kind: InputKind,
     durable: bool,
-    limits: crate::workspace::memory_budget::Limits,
+    global_bytes: usize,
+    enforce: impl FnOnce(&mut State, i64),
 ) -> bool {
     let Some((project, tab, session)) = scope(s) else {
         return false;
@@ -458,22 +467,25 @@ fn record_with_limits(
             })
             .sum::<usize>();
     let mut base_seen = std::collections::HashSet::new();
-    let (base_inline_files, base_inline_bytes) =
-        workspace::window_inline_usage_without_history(s, &mut base_seen, false);
+    let inline_usage = s
+        .workspace_hooks
+        .composer()
+        .window_inline_usage_without_history;
+    let (base_inline_files, base_inline_bytes) = inline_usage(s, &mut base_seen, false);
     let mut with_new = base_seen.clone();
     let (new_files, new_bytes) = draft.add_unique_inline_usage(&mut with_new);
     let new_inline_files = base_inline_files.saturating_add(new_files);
     let new_inline_total = base_inline_bytes.saturating_add(new_bytes);
     // Keep one large compact-paste attempt even when it exceeds the normal history
     // pool (the entry holds both original attachments and resolved text).
-    let large_paste = bytes <= limits.global_bytes
+    let large_paste = bytes <= global_bytes
         && draft
             .attachments
             .iter()
             .any(|part| matches!(part, Attachment::Pasted { .. }));
     if bytes > MAX_BYTES && !large_paste
         || new_inline_total > MAX_INLINE_BYTES
-        || new_inline_files > workspace::MAX_WINDOW_DEVICE_FILES
+        || new_inline_files > super::draft_storage::MAX_DEVICE_FILES
     {
         if durable {
             persistence::append(s, &resolved);
@@ -497,7 +509,7 @@ fn record_with_limits(
             history.inline_usage_with(&base_seen, base_inline_files, base_inline_bytes, &draft);
         history.full(bytes)
             || total_bytes > MAX_INLINE_BYTES
-            || total_files > workspace::MAX_WINDOW_DEVICE_FILES
+            || total_files > super::draft_storage::MAX_DEVICE_FILES
     } {
         history.discard(history.entries.len() - 1);
     }
@@ -514,7 +526,7 @@ fn record_with_limits(
         bytes,
         id: recorded_id,
     });
-    let _ = crate::workspace::memory_budget::enforce_with_recall(s, limits, Some(recorded_id));
+    enforce(s, recorded_id);
     true
 }
 
@@ -734,7 +746,7 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
         let had_inline = draft.inline_usage().0 > 0;
         s.composer.draft = draft;
         s.composer.attachments_missing = false;
-        if had_inline && !workspace::attachment_draft_admissible(s) {
+        if had_inline && !super::attachment_draft_admissible(s) {
             s.composer
                 .draft
                 .attachments

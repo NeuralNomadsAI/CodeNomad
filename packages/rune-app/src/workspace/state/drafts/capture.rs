@@ -395,19 +395,26 @@ pub(in crate::workspace::state) struct OutgoingPrompt {
     retain_after_post: bool,
 }
 
+impl Ui {
+    pub(crate) fn prompt_post_pending(&self, id: &str) -> bool {
+        self.outgoing_prompts
+            .iter()
+            .any(|prompt| prompt.id == id && prompt.awaiting_user_post)
+            || self.entries.iter().any(|entry| {
+                entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.may_post_prompt(id))
+            })
+    }
+}
+
+#[cfg(test)]
 pub fn prompt_post_pending(s: &State, id: &str) -> bool {
     s.composer.pending()
-        || s.workspace.as_ref().is_some_and(|ui| {
-            ui.outgoing_prompts
-                .iter()
-                .any(|prompt| prompt.id == id && prompt.awaiting_user_post)
-                || ui.entries.iter().any(|entry| {
-                    entry
-                        .cache
-                        .as_ref()
-                        .is_some_and(|cache| cache.may_post_prompt(id))
-                })
-        })
+        || s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.prompt_post_pending(id))
 }
 
 pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {

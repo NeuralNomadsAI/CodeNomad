@@ -142,7 +142,7 @@ pub(crate) fn can_run(s: &State) -> bool {
         && !s.status_permissions.settling()
         && !crate::git::placement_unconfirmed(s)
         && s.composer.unconfirmed_id().is_none()
-        && !crate::workspace::has_unconfirmed(s)
+        && !super::has_unconfirmed(s)
 }
 
 fn format_error(kind: BuiltinKind, detail: Option<&str>) -> String {
@@ -294,7 +294,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             s.composer.mark_edited();
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);
-                            crate::workspace::capture(s);
+                            super::capture_workspace(s);
                         }
                     }
                     SlashResult::Failed { kind, detail } => {

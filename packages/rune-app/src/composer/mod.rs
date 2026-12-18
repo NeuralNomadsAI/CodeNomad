@@ -69,3 +69,27 @@ pub(in crate::composer) fn can_insert_text(s: &crate::State) -> bool {
         && !s.composer_editing_locked()
         && !s.draft.is_composing()
 }
+
+pub(in crate::composer) fn capture_workspace(s: &mut crate::State) {
+    let f = s.workspace_hooks.composer().capture;
+    f(s);
+}
+
+pub(in crate::composer) fn draft_changed(s: &mut crate::State, tx: &mut rune::Tx) {
+    let f = s.workspace_hooks.composer().draft_changed;
+    f(s, tx);
+}
+
+pub(in crate::composer) fn attachment_draft_admissible(s: &crate::State) -> bool {
+    (s.workspace_hooks.composer().attachment_draft_admissible)(s)
+}
+
+pub(in crate::composer) fn has_unconfirmed(s: &crate::State) -> bool {
+    s.workspace.as_ref().is_some_and(|ui| ui.has_unconfirmed())
+}
+
+pub(in crate::composer) fn prompt_receipts_full(s: &crate::State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.prompt_receipts_full(s))
+}

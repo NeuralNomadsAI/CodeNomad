@@ -55,47 +55,47 @@ pub(crate) use state::sidecar_tab_active;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use state::toggle_file_wrap;
 pub(crate) use state::{
-    Activation, MAX_WINDOW_DEVICE_FILES, NotificationTarget, SessionRowStatus, SessionStatus,
-    StashedTemporary, TemporaryTabInfo, Ui, active_has_clearable_badges, active_project_title,
-    active_session, active_sidecar_tab_key, active_temporary_workspace,
-    attachment_draft_admissible, auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
+    Activation, NotificationTarget, SessionRowStatus, SessionStatus, StashedTemporary,
+    TemporaryTabInfo, Ui, active_has_clearable_badges, active_project_title, active_session,
+    active_sidecar_tab_key, active_temporary_workspace, attachment_draft_admissible,
+    auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
     auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session,
     bound_with_adopt_and_checkout, can_close_active, can_new, can_switch_for_notification,
     can_switch_tabs, cancel_saved_server_restore, capture, capture_files_mode,
     catalogue_refresh_in_flight, check_notification, check_restored_draft_sessions,
     clear_failed_background_restore, clear_session_badge, clear_temporary_mark, close,
-    close_after_keep, close_mission_reader, close_ordinary, close_unlisted_sidecar_tabs,
-    confirm_unconfirmed, connected, deliver_detached_events, detach_dead_temporary,
-    detach_stopped_temporary, detached_workspace_ids, draft_changed, event_workspace_id,
-    file_draft_status, finish_discarded, finish_saved_command, forget_deleted_session_markers,
-    has_detached_panels, has_saved_command, has_tab_key, has_temporary_tabs, has_unconfirmed,
+    close_after_keep, close_mission_reader, close_ordinary, close_unlisted_sidecar_tabs, connected,
+    deliver_detached_events, detach_dead_temporary, detach_stopped_temporary,
+    detached_workspace_ids, draft_changed, event_workspace_id, file_draft_status, finish_discarded,
+    forget_deleted_session_markers, has_detached_panels, has_tab_key, has_temporary_tabs,
     has_unopened_detached_panels, hidden_temporary_recent_folders, icon_session_status,
-    input_ready, local_temporary_recent_folder, matches_saved_command, mission_confirmation,
-    mission_delete_open, mission_event, mission_has_reader, mission_navigation_still_valid,
-    mission_panel, mission_reader, mission_supported, missions_composing, move_tab, new_tab,
-    note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
-    notification_target, observes_notification, open_host_sidecar_tabs, open_notification,
-    open_remote_sidecar_in_tab, open_session_tab_target, open_sidecar_in_tab, open_sidecar_tab,
-    open_tab_for_folder, open_tab_for_host_sidecar, open_tab_for_remote_sidecar,
-    open_tab_for_workspace_or_unbound_folder, opened, owns_notification, panel_width,
-    pasted_draft_admissible, pending_prompt_ids, poll, poll_file_drafts, prepare_open,
-    prompt_post_pending, prompt_receipts_full, reconcile_detached_online, reconcile_saved_shells,
-    reconcile_temporary_folders, recover_missing_session_draft, release_prompt,
-    remove_cleaned_session, remove_closed_recent, rename_folder, rename_tab, renew_connection,
-    restore_files_mode, restore_mission_reader_focus, restore_stashed, resume,
-    resume_restored_draft_checks, resume_saved_server, retry, retry_stale_mission_follow,
-    right_panel_tab, schedule_blank_cleanup, schedule_catalogue, schedule_catalogue_refresh,
-    select, select_index, select_relative, server_browse_slot, session_badge_state,
-    session_children_ids, session_cleanup_protected, session_deleted_hook, session_live_ids,
-    session_parent_id, session_parent_version, session_pending_input_ids, session_status_version,
-    set_detached_online, set_right_panel_tab, settle_unconfirmed_pending, stash_for_discard,
-    stashed_has_in_memory_state, status, stop_unlisted_detached, switch_tab_for_child,
-    sync_no_session_draft, tab_folder, tab_is_temporary_workspace, tab_rename_seed,
-    tab_strip_projection, temporary_tab_info, unselect_missing, unselect_session, viewed_session,
-    window_inline_usage_without_history, workspace_notification, workspace_recent_folders,
+    input_ready, local_temporary_recent_folder, mission_confirmation, mission_delete_open,
+    mission_event, mission_has_reader, mission_navigation_still_valid, mission_panel,
+    mission_reader, mission_supported, missions_composing, move_tab, new_tab,
+    note_restored_draft_sessions_present, note_session_deleted, notification_target,
+    observes_notification, open_host_sidecar_tabs, open_notification, open_remote_sidecar_in_tab,
+    open_session_tab_target, open_sidecar_in_tab, open_sidecar_tab, open_tab_for_folder,
+    open_tab_for_host_sidecar, open_tab_for_remote_sidecar,
+    open_tab_for_workspace_or_unbound_folder, opened, owns_notification, panel_width, poll,
+    poll_file_drafts, prepare_open, reconcile_detached_online, reconcile_temporary_folders,
+    recover_missing_session_draft, remove_cleaned_session, remove_closed_recent, rename_folder,
+    rename_tab, renew_connection, restore_files_mode, restore_mission_reader_focus,
+    restore_stashed, resume, resume_restored_draft_checks, resume_saved_server, retry,
+    retry_stale_mission_follow, right_panel_tab, schedule_blank_cleanup, schedule_catalogue,
+    schedule_catalogue_refresh, select, select_index, select_relative, server_browse_slot,
+    session_badge_state, session_children_ids, session_cleanup_protected, session_deleted_hook,
+    session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
+    session_status_version, set_detached_online, set_right_panel_tab, settle_unconfirmed_pending,
+    stash_for_discard, stashed_has_in_memory_state, status, stop_unlisted_detached,
+    switch_tab_for_child, sync_no_session_draft, tab_folder, tab_is_temporary_workspace,
+    tab_rename_seed, tab_strip_projection, temporary_tab_info, unselect_missing, unselect_session,
+    viewed_session, workspace_notification, workspace_recent_folders,
 };
 #[cfg(test)]
-pub(crate) use state::{conversation_stream_clients, files_tab, open_tab_for_workspace};
+pub(crate) use state::{
+    MAX_WINDOW_DEVICE_FILES, conversation_stream_clients, files_tab, has_unconfirmed,
+    open_tab_for_workspace,
+};
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
 
@@ -159,11 +159,10 @@ use snapshot_validation::{
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use snapshot_validation::{id_character, safe_key};
 
-pub(crate) const MAX_BYTES: usize = 1024 * 1024;
+pub(crate) use crate::composer::draft_storage::{MAX_DRAFTS, MAX_SNAPSHOT_BYTES as MAX_BYTES};
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
 const MAX_TABS: usize = 32;
 pub(crate) const MAX_TABS_LIMIT: usize = MAX_TABS;
-pub(crate) const MAX_DRAFTS: usize = 24;
 const MAX_RECENT_ARCHIVES: usize = 16;
 const MAX_SAVED_ARCHIVES: usize = MAX_DRAFTS + MAX_RECENT_ARCHIVES;
 const MAX_DRAFT: usize = 32 * 1024;

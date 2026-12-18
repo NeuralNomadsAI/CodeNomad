@@ -8,7 +8,6 @@ use crate::{
         recall, slash_builtin,
     },
     transport::{Command, PromptOutcome},
-    workspace,
 };
 use codenomad_client::prompt::{Delivery, message_id};
 use rune::{Tx, edit::TextEdit};
@@ -102,8 +101,8 @@ fn session_accepts_input(s: &State) -> bool {
         && !s.composer.builtin_slash.pending()
         && !s.transcript_display.messages.pending()
         && s.composer.unconfirmed.is_none()
-        && !workspace::has_unconfirmed(s)
-        && !workspace::prompt_receipts_full(s)
+        && !crate::composer::has_unconfirmed(s)
+        && !crate::composer::prompt_receipts_full(s)
         && s.commands.as_ref().is_some_and(|tx| !tx.is_closed())
         && s.agent
             .as_ref()
@@ -113,8 +112,8 @@ fn session_accepts_input(s: &State) -> bool {
 pub(crate) fn refuse_send(s: &mut State) {
     if s.composer.pending()
         || s.composer.unconfirmed.is_some()
-        || workspace::has_unconfirmed(s)
-        || workspace::prompt_receipts_full(s)
+        || crate::composer::has_unconfirmed(s)
+        || crate::composer::prompt_receipts_full(s)
         || command_held(s)
     {
         return;
@@ -191,7 +190,7 @@ pub(crate) fn cancel_queued_input(s: &mut State) {
     if s.composer.input_waiting() {
         settle_pending(s, PromptOutcome::Rejected);
         s.composer.send_error = false;
-        workspace::capture(s);
+        crate::composer::capture_workspace(s);
     }
 }
 
@@ -262,7 +261,7 @@ pub(crate) fn send_voice_prompt(
         recallable: true,
         received: false,
     });
-    workspace::capture(s);
+    crate::composer::capture_workspace(s);
     Ok(if was_running && delivery == Delivery::Queue {
         "queued"
     } else {
@@ -306,7 +305,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 recall::restore(s);
                 s.composer.picker.reset();
                 renew_editor(s, tx);
-                workspace::capture(s);
+                crate::composer::capture_workspace(s);
                 s.composer.send_error = false;
                 s.composer.builtin_slash.notice = None;
             }
@@ -330,7 +329,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 recall::restore(s);
                 s.composer.picker.reset();
                 renew_editor(s, tx);
-                workspace::capture(s);
+                crate::composer::capture_workspace(s);
                 s.composer.send_error = false;
             }
             return;
@@ -402,7 +401,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             s.composer.picker.reset();
             focus_conversation_after_send(s, tx);
             renew_editor(s, tx);
-            workspace::capture(s);
+            crate::composer::capture_workspace(s);
             s.composer.send_error = false;
             s.composer.builtin_slash.notice = None;
         } else {
@@ -461,7 +460,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             s.composer.picker.reset();
             focus_conversation_after_send(s, tx);
             renew_editor(s, tx);
-            workspace::capture(s);
+            crate::composer::capture_workspace(s);
             s.composer.send_error = false;
             s.composer.builtin_slash.notice = None;
         } else {
@@ -525,7 +524,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         s.revision += 1;
         s.phase = optimistic_phase(&s.phase, true);
     }
-    workspace::capture(s);
+    crate::composer::capture_workspace(s);
 }
 
 pub(in crate::composer) fn follow_up_delivery(

@@ -134,7 +134,7 @@ pub fn view(
                         .draft
                         .attachments
                         .retain(|part| matches!(part, super::draft::Attachment::Pasted { .. }));
-                    crate::workspace::draft_changed(s, tx);
+                    super::draft_changed(s, tx);
                 }),
             )
             .key("keep-draft-text")
@@ -276,8 +276,8 @@ pub fn view(
         }))
         .children(
             (s.composer.unconfirmed_id().is_some()
-                || crate::workspace::has_unconfirmed(s)
-                || crate::workspace::prompt_receipts_full(s)
+                || super::has_unconfirmed(s)
+                || super::prompt_receipts_full(s)
                 || super::actions::command_held(s))
             .then(|| {
                 use super::actions::recover_draft;

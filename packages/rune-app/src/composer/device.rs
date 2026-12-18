@@ -213,12 +213,12 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                                 )
                             })
                         }) || super::long_paste::prompt_body_admissible(s))
-                            && crate::workspace::attachment_draft_admissible(s)
+                            && super::attachment_draft_admissible(s)
                         {
                             if let (Some(marker), PendingTarget::Image(target)) = (marker, target) {
                                 target.insert(s, &marker);
                             }
-                            crate::workspace::draft_changed(s, tx);
+                            super::draft_changed(s, tx);
                             None
                         } else {
                             s.composer.draft.attachments.pop();
