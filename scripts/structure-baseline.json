@@ -8,7 +8,6 @@
     "crates/codenomad-client/src/catalog_tests.rs": 2097,
     "crates/codenomad-client/src/inbox_tests.rs": 1774,
     "crates/codenomad-client/src/missions/calendars/tests.rs": 1369,
-    "crates/codenomad-client/src/missions/detail.rs": 829,
     "crates/codenomad-client/src/recovery/wake_tests.rs": 1083,
     "crates/codenomad-client/src/settings.rs": 825,
     "crates/codenomad-client/src/settings/servers.rs": 847,
