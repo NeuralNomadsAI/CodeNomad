@@ -774,19 +774,12 @@ async fn store_lock_waits_briefly_for_concurrent_writer_and_cache_sees_in_place_
     )
     .await;
 
-    // Hold panel-scripts.lock for 120ms on a background thread while PATCH enables the panel.
-    // Because locked mutations run on `spawn_blocking`, a concurrent GET must complete immediately
-    // while PATCH is waiting on the lock, rather than stalling the single-threaded Tokio reactor.
+    // Hold panel-scripts.lock while PATCH enables the panel. Because locked mutations run on
+    // `spawn_blocking`, a concurrent GET must complete while the lock is held rather than stalling
+    // the single-threaded Tokio reactor, and PATCH must succeed once the lock is released.
     let lock_path = profile.0.join(STORE_LOCK);
     let lock_file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).unwrap();
     lock_file.lock().unwrap();
-    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let released_clone = released.clone();
-    let releaser = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(120));
-        released_clone.store(true, std::sync::atomic::Ordering::SeqCst);
-        drop(lock_file);
-    });
     let patch_task = tokio::spawn({
         let client = client.clone();
         let patch_url = format!("{url}/neuralnomads.design");
@@ -799,11 +792,11 @@ async fn store_lock_waits_briefly_for_concurrent_writer_and_cache_sees_in_place_
     let listed = reply(client.get(&url), Status::OK).await;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert!(
-        !released.load(std::sync::atomic::Ordering::SeqCst),
-        "GET must complete on the async thread before the contended PATCH lock is released"
+        !patch_task.is_finished(),
+        "PATCH must remain blocked on panel-scripts.lock until the concurrent writer releases it"
     );
+    drop(lock_file);
     patch_task.await.unwrap();
-    releaser.join().unwrap();
 
     // Populate the read cache via preferences.get.
     let get_prefs = json!({"instanceId": "any", "digest": exact, "method": "preferences.get"});

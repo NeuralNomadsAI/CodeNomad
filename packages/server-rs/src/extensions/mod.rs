@@ -218,7 +218,7 @@ fn lock_store(app: &App) -> Result<std::fs::File, Failure> {
         .truncate(false)
         .open(app.data.join(STORE_LOCK))
         .map_err(|_| UNAVAILABLE)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
