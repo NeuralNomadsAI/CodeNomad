@@ -65,7 +65,6 @@
     "packages/server-rs/src/auth/remote_tests.rs": 1761,
     "packages/server-rs/src/git/p95_tests.rs": 1768,
     "packages/server-rs/src/memory/tests.rs": 1022,
-    "packages/server-rs/src/missions/v2_compat_tests.rs": 1764,
     "packages/server-rs/src/native_browser/tests.rs": 1079,
     "packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs": 1002,
     "packages/server-rs/src/opencode/proxy/session_list_tests.rs": 1080,
