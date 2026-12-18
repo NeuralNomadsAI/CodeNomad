@@ -1,3 +1,4 @@
+use super::source_code::{gutter_palette_key, layer_search_spans};
 use super::*;
 
 fn chain_flowchart(edges: usize) -> String {

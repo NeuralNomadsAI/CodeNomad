@@ -1,4 +1,7 @@
-use super::*;
+use super::super::source_code::{SearchHighlights, gutter_width, source_spans, wrapped_rows};
+use super::{SourceLayout, metrics_for};
+use crate::{Length, Space, layout::Layout, tokens};
+use rune::{El, Tx};
 use std::{fmt::Write, rc::Rc};
 
 pub struct FoldGutter<'a> {
