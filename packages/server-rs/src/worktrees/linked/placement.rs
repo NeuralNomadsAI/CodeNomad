@@ -277,7 +277,7 @@ async fn family_matches<T: std::borrow::Borrow<Value>>(
     };
     let root = members[0].borrow();
     let live_root = opencode_wire::session_record_with_timeout_at(
-        &app.native.client,
+        app.native.client_for(endpoint),
         endpoint,
         row_id(root)?,
         Duration::from_secs(15),
@@ -362,10 +362,12 @@ pub(super) async fn rollback_cascade<T: std::borrow::Borrow<Value>>(
         cascade.insert(id);
     }
     // Child listings cannot confirm that the session we are about to move is still at the source.
-    let current =
-        tokio::time::timeout_at(deadline, opencode_wire::session_record_at(&app.native.client, endpoint, root))
-            .await
-            .map_err(|_| native_error())??;
+    let current = tokio::time::timeout_at(
+        deadline,
+        opencode_wire::session_record_at(app.native.client_for(endpoint), endpoint, root),
+    )
+    .await
+    .map_err(|_| native_error())??;
     Ok((current["id"] == root && current["projectID"] == project && directory(&current)? == dir).then_some(cascade))
 }
 
@@ -395,7 +397,7 @@ pub(super) async fn move_members(
         for member in members {
             let live_endpoint = app.native.endpoint().ok_or_else(opencode_wire::upstream_error)?;
             opencode_wire::verify_ordinary_session_at(
-                &app.native.client,
+                app.native.client_for(&live_endpoint),
                 &live_endpoint,
                 row_id(member)?,
                 directory(member)?,
@@ -470,7 +472,7 @@ pub(super) async fn move_members(
             }
             for member in group {
                 let id = row_id(member)?;
-                let now = opencode_wire::session_record_at(&app.native.client, endpoint, id).await?;
+                let now = opencode_wire::session_record_at(app.native.client_for(endpoint), endpoint, id).await?;
                 if now["projectID"] != cat.project || directory(&now)? != target.service {
                     return Err(conflict("Session move could not be verified"));
                 }
@@ -497,7 +499,7 @@ pub(super) async fn move_members(
                 let id = row_id(member)?;
                 let Some(&expected) = dispatched.get(id) else { continue };
                 let old = directory(member)?;
-                let now = opencode_wire::session_record_at(&app.native.client, endpoint, id).await?;
+                let now = opencode_wire::session_record_at(app.native.client_for(endpoint), endpoint, id).await?;
                 let current_dir = directory(&now)?;
                 if current_dir == old {
                     continue;
@@ -525,7 +527,9 @@ pub(super) async fn move_members(
                 }
                 native_move(app, endpoint, id, old).await?;
                 dispatched.extend(cascade.into_iter().map(|child| (child, old)));
-                if directory(&opencode_wire::session_record_at(&app.native.client, endpoint, id).await?)? != old {
+                if directory(&opencode_wire::session_record_at(app.native.client_for(endpoint), endpoint, id).await?)?
+                    != old
+                {
                     return Err(conflict("Session rollback could not be verified"));
                 }
             }

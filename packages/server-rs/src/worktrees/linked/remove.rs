@@ -361,7 +361,8 @@ pub(super) async fn remove_owned(
             for (member, original_owner) in moved.iter().zip(&moved_owners) {
                 let id = row_id(member)?;
                 let original = directory(member)?;
-                let session = crate::opencode_wire::session_record_at(&app.native.client, &endpoint, id).await?;
+                let session =
+                    crate::opencode_wire::session_record_at(app.native.client_for(&endpoint), &endpoint, id).await?;
                 let current_dir = directory(&session)?;
                 if current_dir == original {
                     continue;
@@ -383,8 +384,9 @@ pub(super) async fn remove_owned(
                 }
                 native_move(&app, &endpoint, id, original).await?;
                 expected.extend(cascade.into_iter().map(|child| (child, original)));
-                if directory(&crate::opencode_wire::session_record_at(&app.native.client, &endpoint, id).await?)?
-                    != original
+                if directory(
+                    &crate::opencode_wire::session_record_at(app.native.client_for(&endpoint), &endpoint, id).await?,
+                )? != original
                 {
                     return Err(conflict("Evacuation rollback could not be verified"));
                 }

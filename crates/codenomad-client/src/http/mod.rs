@@ -86,6 +86,8 @@ struct CapabilityState {
     cookies: Arc<dyn reqwest::cookie::CookieStore>,
     #[cfg(not(target_arch = "wasm32"))]
     tls_pin: Option<crate::pairing::TlsPin>,
+    #[cfg(not(target_arch = "wasm32"))]
+    local_endpoint: bool,
 }
 
 #[derive(Clone)]
@@ -123,6 +125,8 @@ impl Http {
             self.6.cookies.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             self.6.tls_pin.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            self.6.local_endpoint,
             self.6.window_filter.clone(),
         );
         #[cfg(not(target_arch = "wasm32"))]
@@ -136,6 +140,11 @@ impl Http {
             local_origin,
         }));
         relay
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_local_endpoint(&self) -> bool {
+        !self.relayed() && self.6.local_endpoint
     }
 
     pub fn relay_tls_pin(&self) -> Option<&crate::pairing::TlsPin> {

@@ -1,5 +1,5 @@
 #[cfg(not(target_arch = "wasm32"))]
-use super::url::{endpoint, https_endpoint, loopback_endpoint};
+use super::url::{endpoint, https_endpoint, loopback_endpoint, strict_loopback_origin};
 use super::{
     CapabilityState, Http,
     session_cache::{MessageMetaTable, MessageTimestamps},
@@ -100,6 +100,7 @@ impl Http {
         #[cfg(not(target_arch = "wasm32"))] prompt: PromptTransport,
         #[cfg(not(target_arch = "wasm32"))] cookies: Arc<dyn reqwest::cookie::CookieStore>,
         #[cfg(not(target_arch = "wasm32"))] tls_pin: Option<crate::pairing::TlsPin>,
+        #[cfg(not(target_arch = "wasm32"))] local_endpoint: bool,
         window_filter: Arc<Mutex<Option<String>>>,
     ) -> Self {
         Self(
@@ -140,6 +141,8 @@ impl Http {
                 cookies,
                 #[cfg(not(target_arch = "wasm32"))]
                 tls_pin,
+                #[cfg(not(target_arch = "wasm32"))]
+                local_endpoint,
             }),
             Arc::default(),
             None,
@@ -162,7 +165,14 @@ impl Http {
                 None,
                 None,
             )?;
-            Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
+            Ok(Self::from_parts(
+                client,
+                prompt,
+                jar,
+                None,
+                true,
+                Arc::default(),
+            ))
         }
         #[cfg(target_arch = "wasm32")]
         Ok(Self::from_parts(Client::new(), Arc::default()))
@@ -178,6 +188,7 @@ impl Http {
             if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") {
                 return Self::new();
             }
+            let local_endpoint = strict_loopback_origin(&base).is_some();
             let origin = url.origin().ascii_serialization();
             let mut headers = reqwest::header::HeaderMap::new();
             headers.insert(
@@ -202,7 +213,14 @@ impl Http {
                 Some(headers),
                 None,
             )?;
-            Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
+            Ok(Self::from_parts(
+                client,
+                prompt,
+                jar,
+                None,
+                local_endpoint,
+                Arc::default(),
+            ))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -223,7 +241,14 @@ impl Http {
             .build()?;
         let prompt =
             Self::build_prompt_transport(jar.clone(), connect_timeout, idle_timeout, None, None)?;
-        Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
+        Ok(Self::from_parts(
+            client,
+            prompt,
+            jar,
+            None,
+            true,
+            Arc::default(),
+        ))
     }
     /// Pre-seed a loopback session cookie issued over the owned child host's stdio channel.
     #[cfg(not(target_arch = "wasm32"))]
@@ -254,7 +279,14 @@ impl Http {
             None,
             None,
         )?;
-        Ok(Self::from_parts(client, prompt, jar, None, Arc::default()))
+        Ok(Self::from_parts(
+            client,
+            prompt,
+            jar,
+            None,
+            true,
+            Arc::default(),
+        ))
     }
 
     /// Extract a loopback session cookie value for local desktop second-window handoff.
@@ -357,7 +389,14 @@ impl Http {
             Some(headers),
             tls_pin,
         )?;
-        let http = Self::from_parts(client, prompt, jar, tls_pin.cloned(), Arc::default());
+        let http = Self::from_parts(
+            client,
+            prompt,
+            jar,
+            tls_pin.cloned(),
+            strict_loopback_origin(transport_url.as_str()).is_some(),
+            Arc::default(),
+        );
         http.6.paired_device.store(true, Ordering::Relaxed);
         Ok(http)
     }

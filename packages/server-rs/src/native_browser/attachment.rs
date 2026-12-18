@@ -233,7 +233,7 @@ impl Connection<'_> {
 
     async fn rpc(&self, method: &str, mut input: Value) -> Result<Value, String> {
         let endpoint = &self.source.endpoint;
-        let client = if method == "attach" { &*ATTACH_CLIENT } else { &self.app.native.client };
+        let client = if method == "attach" { &*ATTACH_CLIENT } else { self.app.native.client_for(endpoint) };
         let mut request = client
             .post(endpoint.url.join(&format!("/api/rpc/experimental.browser/{method}")).unwrap())
             .basic_auth("opencode", Some(&endpoint.password))

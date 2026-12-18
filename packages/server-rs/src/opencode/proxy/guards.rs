@@ -335,7 +335,7 @@ pub(crate) async fn verify_ordinary_session_before(
     budget: &crate::opencode::proof_read::ProofReadBudget,
 ) -> Result<(), Error> {
     crate::opencode_wire::verify_ordinary_session_before(
-        &app.native.client,
+        app.native.client_for(endpoint),
         endpoint,
         id,
         directory,

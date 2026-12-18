@@ -356,7 +356,7 @@ pub async fn route(
     let ep_check = endpoint.clone();
     let principal_check = Principal(principal.0.clone());
     settle_delete(
-        app.native.client.clone(),
+        app.native.client_for(&endpoint).clone(),
         app.session_cleanup.clone(),
         endpoint.password.clone(),
         session_id,

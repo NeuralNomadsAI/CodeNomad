@@ -171,7 +171,7 @@ async fn fetch_background_shell_ids(
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-        res = app.native.client
+        res = app.native.client_for(endpoint)
             .get(url)
             .basic_auth("opencode", Some(&endpoint.password))
             .timeout(INVENTORY_TIMEOUT)
@@ -220,7 +220,7 @@ async fn fetch_native_shells(
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-        res = app.native.client
+        res = app.native.client_for(endpoint)
             .get(url)
             .basic_auth("opencode", Some(&endpoint.password))
             .timeout(INVENTORY_TIMEOUT)
@@ -385,7 +385,7 @@ pub(super) async fn handle(
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-            res = app.native.client
+            res = app.native.client_for(endpoint)
                 .get(url)
                 .basic_auth("opencode", Some(&endpoint.password))
                 .timeout(SHELL_TIMEOUT)
@@ -447,7 +447,7 @@ pub(super) async fn handle(
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-        res = app.native.client
+        res = app.native.client_for(endpoint)
             .get(inspect_url)
             .basic_auth("opencode", Some(&endpoint.password))
             .timeout(SHELL_TIMEOUT)

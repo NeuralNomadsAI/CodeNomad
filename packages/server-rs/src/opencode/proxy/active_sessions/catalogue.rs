@@ -153,7 +153,7 @@ pub(super) async fn resolve_failed_active_lookups(
         if remaining.is_zero() || !app.native.current(endpoint) {
             return Err(());
         }
-        let mut req = app.native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password));
+        let mut req = app.native.client_for(endpoint).get(url.clone()).basic_auth("opencode", Some(&endpoint.password));
         if let Some(ref c) = cursor {
             req = req.query(&[("cursor", c.as_str())]);
         } else {

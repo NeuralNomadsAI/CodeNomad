@@ -578,8 +578,12 @@ impl Placement {
             deadline,
             mode,
             || {
-                still_valid()
-                    .then(|| app.native.client.get(url.clone()).basic_auth("opencode", Some(&self.endpoint.password)))
+                still_valid().then(|| {
+                    app.native
+                        .client_for(&self.endpoint)
+                        .get(url.clone())
+                        .basic_auth("opencode", Some(&self.endpoint.password))
+                })
             },
         )
         .await
@@ -679,8 +683,9 @@ pub(in crate::sessions) async fn prepare(
         deadline,
         mode,
         || {
-            (app.native.current(endpoint) && still_valid())
-                .then(|| app.native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)))
+            (app.native.current(endpoint) && still_valid()).then(|| {
+                app.native.client_for(endpoint).get(url.clone()).basic_auth("opencode", Some(&endpoint.password))
+            })
         },
     )
     .await

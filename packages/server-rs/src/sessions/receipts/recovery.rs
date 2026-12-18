@@ -106,7 +106,7 @@ async fn get(
         return Err(upstream_error());
     }
     let url = endpoint.url.join(path).map_err(|_| upstream_error())?;
-    let mut request = app.native.client.get(url).basic_auth("opencode", Some(&endpoint.password));
+    let mut request = app.native.client_for(endpoint).get(url).basic_auth("opencode", Some(&endpoint.password));
     if let Some(directory) = directory {
         request = request.query(&[("location[directory]", directory)]);
     }

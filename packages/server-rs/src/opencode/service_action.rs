@@ -171,7 +171,7 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
     if action == Action::Reload && crate::bench::isolated_opencode() {
         // The fixture owns this attested endpoint. Reload needs no authority to discover, start or stop a service.
         let endpoint = app.native.endpoint().ok_or("OpenCode fixture endpoint is missing")?;
-        if !admission::inspect(&app.native.client, &endpoint).await.map_err(|e| e.to_string())?.reload {
+        if !admission::inspect(app.native.client_for(&endpoint), &endpoint).await.map_err(|e| e.to_string())?.reload {
             return Err("OpenCode does not expose configuration reload".into());
         }
         reload_at(app, &endpoint).await?;
@@ -200,7 +200,7 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
         let Some(prev) = previous.filter(|ep| !ep.version.trim().is_empty()) else {
             return Err("OpenCode configuration reload unavailable".into());
         };
-        let capabilities = admission::inspect(&app.native.client, &prev).await.map_err(|e| e.to_string())?;
+        let capabilities = admission::inspect(app.native.client_for(&prev), &prev).await.map_err(|e| e.to_string())?;
         if !capabilities.reload {
             return Err("OpenCode does not expose configuration reload".into());
         }
@@ -231,7 +231,7 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
     if endpoint.version.trim().is_empty() {
         return Err("OpenCode did not report an authenticated runtime version".into());
     }
-    admission::inspect(&app.native.client, &endpoint).await.map_err(|e| e.to_string())?;
+    admission::inspect(app.native.client_for(&endpoint), &endpoint).await.map_err(|e| e.to_string())?;
     assert_current(app, binary).await?;
     app.native.reconnect(app, binary, Instant::now() + daemon::TIMEOUT).await.map_err(|e| e.to_string())?;
     Ok(update::status_value(app, false).await)

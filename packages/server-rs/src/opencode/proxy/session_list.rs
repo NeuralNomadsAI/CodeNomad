@@ -293,7 +293,8 @@ async fn owns_project_without_git(
     project_id: &str,
 ) -> Result<bool, Error> {
     let url = endpoint.url.join("/api/project").map_err(|_| upstream_error())?;
-    let request = app.native.client.request(Method::GET, url).basic_auth("opencode", Some(&endpoint.password));
+    let request =
+        app.native.client_for(endpoint).request(Method::GET, url).basic_auth("opencode", Some(&endpoint.password));
     let response = tokio::select! {
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),

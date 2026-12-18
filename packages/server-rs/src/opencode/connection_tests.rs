@@ -21,6 +21,7 @@ impl Native {
     pub(crate) fn test_connection(address: SocketAddr) -> Self {
         let url = Url::parse(&format!("http://{address}")).unwrap();
         let client = Client::builder().no_proxy().build().unwrap();
+        let keepalive_client = Client::builder().no_proxy().build().unwrap();
         let probe_client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -29,6 +30,8 @@ impl Native {
             .unwrap();
         let inner = Arc::new(NativeInner {
             client: client.clone(),
+            keepalive_client,
+            use_long_keepalive: AtomicBool::new(false),
             probe_client,
             endpoint: RwLock::new(Some(Arc::new(Endpoint {
                 url,
@@ -54,8 +57,12 @@ impl Native {
 
     pub(crate) fn replace_test_endpoint(&self, address: SocketAddr) {
         let url = Url::parse(&format!("http://{address}")).unwrap();
-        *self.inner.endpoint.write().unwrap() =
-            Some(Arc::new(Endpoint { url, password: "synthetic".into(), version: String::new(), pid: 0 }));
+        let mut slot = self.inner.endpoint.write().unwrap();
+        self.inner.set_endpoint(
+            &mut slot,
+            Some(Arc::new(Endpoint { url, password: "synthetic".into(), version: String::new(), pid: 0 })),
+        );
+        drop(slot);
         let mut validated = self.inner.validated.lock().unwrap();
         self.inner.record_validated(&mut validated);
         drop(validated);
@@ -138,5 +145,77 @@ mod adopt_tests {
             .unwrap();
         assert!(!native.current(&endpoint));
         assert_eq!(native.inner.lifecycle.read().unwrap().as_ref().map(|l| l.binary.as_str()), Some("fake-b"));
+    }
+
+    #[test]
+    fn pool_idle_timeout_scales_only_for_opencode_2_6_4_and_newer() {
+        use crate::opencode::{POOL_IDLE_TIMEOUT, POOL_IDLE_TIMEOUT_KEEPALIVE_60S, pool_idle_timeout_for};
+
+        assert_eq!(POOL_IDLE_TIMEOUT, Duration::from_secs(2));
+        assert_eq!(POOL_IDLE_TIMEOUT_KEEPALIVE_60S, Duration::from_secs(30));
+
+        for legacy in ["", "unknown", "0.0.0-beta-123", "2.4.2", "2.6.3", "2.6.4-rc.1"] {
+            assert_eq!(
+                pool_idle_timeout_for(legacy),
+                POOL_IDLE_TIMEOUT,
+                "version {legacy:?} must use the 2 s legacy pool idle timeout"
+            );
+        }
+        for modern in ["2.6.4", "v2.6.4", "2.6.4+build.1", "2.6.5", "2.7.0", "2.7.0-beta.1", "3.0.0"] {
+            assert_eq!(
+                pool_idle_timeout_for(modern),
+                POOL_IDLE_TIMEOUT_KEEPALIVE_60S,
+                "version {modern:?} must use the 30 s keep-alive pool idle timeout"
+            );
+        }
+    }
+
+    #[test]
+    fn native_selects_keepalive_client_by_endpoint_version() {
+        let native = Native::connect("fake-cli").unwrap();
+        let make_endpoint = |version: &str| Endpoint {
+            url: Url::parse("http://127.0.0.1:4096").unwrap(),
+            password: "pw".into(),
+            version: version.into(),
+            pid: 1234,
+        };
+
+        // Before discovery, active client defaults to the 2 s legacy pool.
+        assert!(std::ptr::eq(native.http_client(), &native.inner.client));
+
+        let legacy = make_endpoint("2.6.3");
+        let modern = make_endpoint("2.6.4");
+        let future = make_endpoint("2.7.0");
+        let unknown = make_endpoint("");
+
+        assert!(std::ptr::eq(native.client_for(&legacy), &native.inner.client));
+        assert!(std::ptr::eq(native.client_for(&unknown), &native.inner.client));
+        assert!(std::ptr::eq(native.client_for(&modern), &native.inner.keepalive_client));
+        assert!(std::ptr::eq(native.client_for(&future), &native.inner.keepalive_client));
+
+        // Attaching a 2.6.4 endpoint switches the active `http_client()` to the 30 s keep-alive pool.
+        let generation = native.inner.generation.load(Ordering::SeqCst);
+        let attached = native.attach_discovered(generation, modern, admission::Capabilities::default()).unwrap();
+        assert!(std::ptr::eq(native.http_client(), &native.inner.keepalive_client));
+        assert!(std::ptr::eq(native.client_for(&attached), &native.inner.keepalive_client));
+
+        // Clearing or switching back to a < 2.6.4 endpoint restores the 2 s legacy pool.
+        {
+            let mut slot = native.inner.endpoint.write().unwrap();
+            native.inner.set_endpoint(&mut slot, Some(Arc::new(legacy)));
+        }
+        assert!(std::ptr::eq(native.http_client(), &native.inner.client));
+
+        {
+            let mut slot = native.inner.endpoint.write().unwrap();
+            native.inner.set_endpoint(&mut slot, Some(Arc::new(future)));
+        }
+        assert!(std::ptr::eq(native.http_client(), &native.inner.keepalive_client));
+
+        {
+            let mut slot = native.inner.endpoint.write().unwrap();
+            native.inner.set_endpoint(&mut slot, None);
+        }
+        assert!(std::ptr::eq(native.http_client(), &native.inner.client));
     }
 }

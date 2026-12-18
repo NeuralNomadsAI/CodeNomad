@@ -54,8 +54,21 @@ const RECHECK: Duration = Duration::from_secs(30);
 /// Strictly shorter than OpenCode's 4 s HTTP keep-alive timeout so reqwest proactively closes
 /// idle pooled sockets before the daemon closes them.
 pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Idle pool timeout for OpenCode `>= 2.6.4` endpoints, whose HTTP keep-alive window is 60 s.
+pub(crate) const POOL_IDLE_TIMEOUT_KEEPALIVE_60S: Duration = Duration::from_secs(30);
 // Default headers/body inactivity limit of the reference's Undici transport.
 const PROXY_IDLE: Duration = Duration::from_secs(300);
+
+pub(crate) fn supports_long_keepalive(version: &str) -> bool {
+    let trimmed = version.trim();
+    let normalized = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    semver::Version::parse(normalized).is_ok_and(|parsed| parsed >= semver::Version::new(2, 6, 4))
+}
+
+#[cfg(test)]
+pub(crate) fn pool_idle_timeout_for(version: &str) -> Duration {
+    if supports_long_keepalive(version) { POOL_IDLE_TIMEOUT_KEEPALIVE_60S } else { POOL_IDLE_TIMEOUT }
+}
 
 /// Fastify 5 request body reading: rejects unsupported media types (`415`) before checking the
 /// 1 MiB body limit (`413 FST_ERR_CTP_BODY_TOO_LARGE`). Briefly drains rejected bodies without
@@ -151,7 +164,7 @@ pub fn native_rpc_absent(body: &Value, status: Status) -> bool {
 
 /// The first directory in the native configuration catalogue is the daemon's global discovery root.
 pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> Result<String, GlobalConfigError> {
-    crate::opencode_wire::global_config_directory(&app.native.client, endpoint).await
+    crate::opencode_wire::global_config_directory(app.native.client_for(endpoint), endpoint).await
 }
 
 #[cfg(test)]

@@ -118,7 +118,7 @@ pub(super) async fn batch_place(
         if Instant::now() >= deadline {
             break;
         }
-        let mut req = app.native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password));
+        let mut req = app.native.client_for(endpoint).get(url.clone()).basic_auth("opencode", Some(&endpoint.password));
         if let Some(cursor) = &cursor {
             req = req.query(&[("cursor", cursor)]);
         } else {
@@ -243,7 +243,7 @@ pub(super) async fn lookup_locations(
             out.timed_out = true;
             break;
         }
-        let mut req = app.native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password));
+        let mut req = app.native.client_for(endpoint).get(url.clone()).basic_auth("opencode", Some(&endpoint.password));
         if let Some(cursor) = &cursor {
             req = req.query(&[("cursor", cursor)]);
         } else {

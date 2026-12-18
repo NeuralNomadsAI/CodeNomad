@@ -149,23 +149,6 @@ pub(crate) fn revoke_cached_sessions(s: &mut State) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn has_wake_lock_eligible_work(s: &State) -> bool {
-    if !s.screen.is_launcher()
-        && super::super::cache::has_wake_lock_eligible_work(&s.phase, s.agent.as_ref())
-    {
-        return true;
-    }
-    s.workspace.as_ref().is_some_and(|ui| {
-        ui.entries.iter().any(|entry| {
-            entry
-                .cache
-                .as_ref()
-                .is_some_and(Cache::has_wake_lock_eligible_work)
-        })
-    })
-}
-
 pub(crate) fn busy(s: &State) -> bool {
     s.status_permissions.settling()
         || s.transcript_display.messages.pending()
