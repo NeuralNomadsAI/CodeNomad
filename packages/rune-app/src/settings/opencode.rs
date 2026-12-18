@@ -27,6 +27,8 @@ pub(super) use remote::ServersSupport;
 use rune::El;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use rune::col;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use rune_theme_codenomad::layout::Layout;
 use service::{ConfirmKind, Feedback, ParsedStatus, ServiceAction, SetupExtras};
 use std::{cell::RefCell, rc::Rc};
 pub(super) use view::view;
