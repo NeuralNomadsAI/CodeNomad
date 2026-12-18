@@ -52,7 +52,10 @@ fn shell_runtime_with(
     }
     rt
 }
-fn accessible<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn accessible<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if node["key"] == key {
         return Some(node);
     }

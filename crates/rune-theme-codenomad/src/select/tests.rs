@@ -1,8 +1,8 @@
 use super::*;
 use crate::web_preview::{ViewportIcon, viewport_picker};
+use rune::rune_json::Value;
 use rune::{Direction, Env, Key, KeyEvent, Mods, Runtime, col};
 use rune_kit::{ComboboxOption, ComboboxState};
-use serde_json::Value;
 
 fn find_a11y<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     if v["key"] == key {
@@ -211,7 +211,7 @@ fn select_chooses_by_stable_id_and_preserves_selection_across_refreshes() {
     assert!(has_state(open_trigger, "expanded"));
     assert_eq!(
         open_trigger["controls"],
-        serde_json::json!(["storage-content"])
+        rune::rune_json::json!(["storage-content"])
     );
     let listbox = find_a11y(&opened, "storage-content").expect("listbox");
     assert_eq!(listbox["role"], "list-box");
@@ -658,7 +658,7 @@ fn web_preview_viewport_picker_unifies_select_aria_keyboard_and_rtl() {
     assert!(has_state(open_trigger, "expanded"));
     assert_eq!(
         open_trigger["controls"],
-        serde_json::json!(["web-preview-viewport-picker-content"])
+        rune::rune_json::json!(["web-preview-viewport-picker-content"])
     );
     assert_eq!(
         find_a11y(&opened, "web-preview-viewport-picker-content").expect("listbox")["role"],

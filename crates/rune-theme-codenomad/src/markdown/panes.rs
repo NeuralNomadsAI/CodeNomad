@@ -58,6 +58,14 @@ pub fn tool_pane(content: El, large: bool) -> El {
     follow_tool_pane(content, large, false)
 }
 
+/// A `tool_pane` whose viewport follows its content's bottom: it mounts pinned, keeps the
+/// newest streamed text in view while the reader stays at the bottom, detaches when the
+/// reader scrolls up and re-attaches when they return to the end. Callers key the pane so
+/// the reading position survives rebuilds.
+pub fn following_tool_pane(content: El, large: bool) -> El {
+    follow_tool_pane(content, large, true)
+}
+
 fn follow_tool_pane(content: El, large: bool, stick_bottom: bool) -> El {
     rune::col()
         .w_full()

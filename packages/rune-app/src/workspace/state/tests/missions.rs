@@ -12,7 +12,7 @@ fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
     const TOGGLE: &str = "right-panel-customize-toggle";
     const POPOVER: &str = "right-panel-customization-popover";
 
-    fn node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
         if tree["key"] == key {
             return Some(tree);
         }

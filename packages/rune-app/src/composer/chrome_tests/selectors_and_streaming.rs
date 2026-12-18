@@ -1,7 +1,7 @@
 use super::{chat_runtime, click, holding_backend, node, press_key};
 use crate::{Phase, State, strings::t};
-use rune::{Key, KeyEvent, Mods, Runtime};
-use serde_json::{Value, json};
+use rune::{Key, KeyEvent, Mods, Runtime, rune_json::Value};
+use serde_json::json;
 use std::sync::Arc;
 
 #[test]

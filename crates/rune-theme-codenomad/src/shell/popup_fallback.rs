@@ -34,8 +34,8 @@ pub fn popup_fallback<S: 'static>(
 mod tests {
     use super::*;
     use crate::layout::{self, editor_menu, headless_popup_runtime, popup_menu_look};
+    use rune::rune_json::Value;
     use rune::{AppSpec, Cx, Env, Key, KeyEvent, Mods, PopupItem, PopupMenu, col};
-    use serde_json::Value;
 
     #[derive(Default)]
     struct FallbackApp {

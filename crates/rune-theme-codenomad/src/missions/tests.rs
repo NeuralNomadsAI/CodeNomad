@@ -24,7 +24,7 @@ fn playbook_button_announces_the_visible_scenario() {
 
 #[test]
 fn mission_and_task_rows_expose_treeitem_aria_and_isolate_nested_controls() {
-    fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn find<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
         if node["key"] == key {
             return Some(node);
         }

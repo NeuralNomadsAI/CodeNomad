@@ -26,7 +26,7 @@ fn status_exposes_the_folded_mode_and_keyboard_controls() {
             crate::strings::with_locale("en", || view(s).unwrap())
         })
     }
-    fn node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
         if tree["key"] == key {
             return Some(tree);
         }

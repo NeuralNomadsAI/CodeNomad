@@ -133,7 +133,7 @@ pub(super) async fn settle_next(rt: &mut Runtime<Harness>, now: f64) {
     poll_frame(rt, now);
 }
 
-pub(super) fn tree_contains(node: &Value, field: &str, needle: &str) -> bool {
+pub(super) fn tree_contains(node: &rune::rune_json::Value, field: &str, needle: &str) -> bool {
     if node[field]
         .as_str()
         .is_some_and(|name| name.contains(needle))

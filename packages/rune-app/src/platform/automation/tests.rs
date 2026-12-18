@@ -41,7 +41,7 @@ impl SyncStateDispatcher {
     /// by republishing `a11y` whenever a dispatched task returns `true`.
     fn with_static_frame(
         bridge: Arc<AutomationBridge>,
-        a11y: serde_json::Value,
+        a11y: rune::rune_json::Value,
         focused_key: Option<String>,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<UiTask>();

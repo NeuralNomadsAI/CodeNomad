@@ -21,7 +21,6 @@ use super::form_view::{actions, fields};
 use crate::{State, agent_api::Form, agent_forms};
 use rune::{Cx, El, Key, KeyEvent, Mods, Runtime, col};
 use rune_theme_codenomad::layout::{self, Layout};
-use serde_json::Value;
 
 fn state_with_form(form: Form) -> (State, codenomad_client::Receiver<crate::agent::PendingJob>) {
     let (jobs, _) = codenomad_client::bounded(1);
@@ -59,7 +58,10 @@ fn render_form(s: &State, cx: &mut Cx<State>) -> El {
     })
 }
 
-fn find_node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn find_node<'a>(
+    tree: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }
@@ -69,20 +71,23 @@ fn find_node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
         .find_map(|child| find_node(child, key))
 }
 
-fn find_input<'a>(tree: &'a Value, wrapper_key: &str) -> &'a Value {
+fn find_input<'a>(
+    tree: &'a rune::rune_json::Value,
+    wrapper_key: &str,
+) -> &'a rune::rune_json::Value {
     let wrapper = find_node(tree, wrapper_key)
         .unwrap_or_else(|| panic!("missing textarea wrapper {wrapper_key}"));
     find_node(wrapper, "input")
         .unwrap_or_else(|| panic!("missing inner input inside {wrapper_key}: {wrapper}"))
 }
 
-fn has_state(node: &Value, state: &str) -> bool {
+fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|s| s == state))
 }
 
-fn collect_names(tree: &Value, out: &mut Vec<String>) {
+fn collect_names(tree: &rune::rune_json::Value, out: &mut Vec<String>) {
     if let Some(name) = tree["name"].as_str() {
         out.push(name.to_string());
     }
@@ -93,7 +98,7 @@ fn collect_names(tree: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn collect_values(tree: &Value, out: &mut Vec<String>) {
+fn collect_values(tree: &rune::rune_json::Value, out: &mut Vec<String>) {
     if let Some(value) = tree["value"].as_str()
         && !value.is_empty()
     {

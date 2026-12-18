@@ -900,7 +900,7 @@ async fn ready_depth() -> (
     (listener, shared, rt)
 }
 
-fn depth_value(node: &Value) -> Option<&str> {
+fn depth_value(node: &rune::rune_json::Value) -> Option<&str> {
     if node["key"] == "mission-subagent-depth-trigger" {
         return node["value"].as_str();
     }

@@ -233,7 +233,7 @@ mod isolated_probe_contract {
     }
 }
 
-fn nodes(tree: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
+fn nodes(tree: &rune::rune_json::Value) -> impl Iterator<Item = &rune::rune_json::Value> {
     let mut pending = vec![tree];
     std::iter::from_fn(move || {
         let node = pending.pop()?;

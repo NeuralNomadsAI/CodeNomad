@@ -205,7 +205,7 @@ fn native_preferences_reopen_preserves_missions_scope_and_profiles_disclosure() 
         let shared = Rc::new(RefCell::new(prefs));
         let target_scope = codenomad_client::settings::missions::MissionDefaultScope::ALL[1];
 
-        fn scope_trigger_value(a11y: &serde_json::Value) -> Option<String> {
+        fn scope_trigger_value(a11y: &rune::rune_json::Value) -> Option<String> {
             if a11y["key"] == "mission-scope-trigger" {
                 return a11y["value"].as_str().map(str::to_owned);
             }

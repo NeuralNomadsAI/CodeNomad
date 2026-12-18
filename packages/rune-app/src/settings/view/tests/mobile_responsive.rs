@@ -47,7 +47,7 @@ fn press_key(rt: &mut Runtime<Window>, key: Key) {
 }
 
 fn focused_key(rt: &Runtime<Window>) -> Option<String> {
-    fn find_focused(tree: &serde_json::Value) -> Option<String> {
+    fn find_focused(tree: &rune::rune_json::Value) -> Option<String> {
         if tree["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|s| s == "focused"))

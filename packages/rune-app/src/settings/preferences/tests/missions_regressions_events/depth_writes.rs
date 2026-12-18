@@ -449,7 +449,10 @@ fn depth_picker_announces_busy_during_save_and_steps_closed_with_arrow_key() {
         })
         .await;
 
-        fn find_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        fn find_node<'a>(
+            node: &'a rune::rune_json::Value,
+            key: &str,
+        ) -> Option<&'a rune::rune_json::Value> {
             if node["key"] == key {
                 return Some(node);
             }
@@ -481,8 +484,8 @@ fn depth_picker_announces_busy_during_save_and_steps_closed_with_arrow_key() {
         let a11y = rt.accessibility_json();
         let trigger = find_node(&a11y, "mission-subagent-depth-trigger")
             .expect("depth trigger must remain mounted while saving");
-        assert_eq!(trigger["value"], json!("4"));
-        let states = trigger["states"].as_array().cloned().unwrap_or_default();
+        assert_eq!(trigger["value"], "4");
+        let states = trigger["states"].as_array().unwrap_or(&[]);
         assert!(
             states.iter().any(|s| s == "focused"),
             "depth trigger must stay focused during save, trigger={trigger}"

@@ -3,8 +3,8 @@ use super::{
     CapturedTree, RawNode, RefTarget,
     format::{clean_text, clip, is_field_role, is_interactive_role, normalize, quote},
 };
+use rune::rune_json::Value;
 use rune_theme_codenomad::automation::canonical_role;
-use serde_json::Value;
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -97,17 +97,17 @@ impl CapturedTree {
 }
 
 fn count_keys(value: &Value, counts: &mut HashMap<String, usize>) {
-    let Some(obj) = value.as_object() else {
+    if !value.is_object() {
         return;
-    };
-    if let Some(key) = obj
+    }
+    if let Some(key) = value
         .get("key")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
         *counts.entry(key.to_owned()).or_insert(0) += 1;
     }
-    if let Some(list) = obj.get("children").and_then(Value::as_array) {
+    if let Some(list) = value.get("children").and_then(Value::as_array) {
         for child in list {
             count_keys(child, counts);
         }
@@ -123,10 +123,12 @@ impl RawNode {
         key_counts: &HashMap<String, usize>,
         parent_key: Option<&str>,
     ) -> Option<Self> {
-        let obj = value.as_object()?;
-        let raw_role = obj.get("role")?.as_str()?;
+        if !value.is_object() {
+            return None;
+        }
+        let raw_role = value.get("role")?.as_str()?;
         let role = canonical_role(raw_role).to_owned();
-        let key = obj
+        let key = value
             .get("key")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
@@ -141,7 +143,7 @@ impl RawNode {
                 && parent.starts_with("status-section-header-")
                 && key_counts.get(*parent) == Some(&1)
         });
-        let name = clean_text(obj.get("name"));
+        let name = clean_text(value.get("name"));
         let identity = if let Some(header) = section_header {
             format!(
                 "{}{header}",
@@ -169,20 +171,20 @@ impl RawNode {
             name.hash(&mut witness);
             format!("{path_id}:{role}:{:x}", witness.finish())
         };
-        let val = clean_text(obj.get("value"));
-        let description = clean_text(obj.get("description"));
-        let url = obj
+        let val = clean_text(value.get("value"));
+        let description = clean_text(value.get("description"));
+        let url = value
             .get("url")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let level = obj.get("level").and_then(Value::as_u64);
-        let states = string_list(obj.get("states"));
-        let actions = string_list(obj.get("actions"));
-        let controls = string_list(obj.get("controls"));
+        let level = value.get("level").and_then(Value::as_u64);
+        let states = string_list(value.get("states"));
+        let actions = string_list(value.get("actions"));
+        let controls = string_list(value.get("controls"));
         let in_modal = inherited_modal || states.iter().any(|state| state == "modal");
-        let scroll = parse_f32_3(obj.get("scroll"));
-        let bounds = parse_f32_4(obj.get("bounds"));
+        let scroll = parse_f32_3(value.get("scroll"));
+        let bounds = parse_f32_4(value.get("bounds"));
 
         let next_scroller = match (&key, scroll) {
             (Some(k), Some(sc)) => Some((k.clone(), sc, key_ambiguous)),
@@ -190,7 +192,7 @@ impl RawNode {
         };
 
         let mut children = Vec::new();
-        if let Some(list) = obj.get("children").and_then(Value::as_array) {
+        if let Some(list) = value.get("children").and_then(Value::as_array) {
             let mut child_path = path.to_vec();
             for (index, child) in list.iter().enumerate() {
                 child_path.push(index);

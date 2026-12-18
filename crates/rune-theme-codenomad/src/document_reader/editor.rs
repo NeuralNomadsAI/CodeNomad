@@ -359,8 +359,8 @@ fn confirmation_with_variant<S: 'static>(
 #[cfg(test)]
 mod editor_behavior_tests {
     use super::*;
+    use rune::rune_json::Value;
     use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
-    use serde_json::Value;
 
     fn find_a11y<'a>(node: &'a Value, pred: &impl Fn(&Value) -> bool) -> Option<&'a Value> {
         if pred(node) {

@@ -33,7 +33,7 @@ fn targets_status_context_document_fencing_and_refusals_follow_bridge_contract()
     assert_eq!(initial["windows"], json!([]));
 
     // Mark window ready, focused, and attach a drawing dispatcher.
-    let tree_json = json!({
+    let tree_json = rune::rune_json::json!({
         "role": "window",
         "children": [
             { "role": "button", "name": "Approve", "key": "approve-btn", "actions": ["click", "focus"] },
@@ -211,7 +211,7 @@ fn wait_detects_async_text_appearance_disappearance_and_expiry() {
     let bridge = Arc::new(AutomationBridge::default());
     let identity = test_identity();
     bridge.mark_ready("win-2".into(), "doc-2".into());
-    bridge.publish_accessibility_json(&json!({
+    bridge.publish_accessibility_json(&rune::rune_json::json!({
         "role": "window",
         "children": [{ "role": "label", "name": "Loading..." }]
     }));
@@ -220,7 +220,7 @@ fn wait_detects_async_text_appearance_disappearance_and_expiry() {
     let writer = bridge.clone();
     let handle = thread::spawn(move || {
         thread::sleep(Duration::from_millis(40));
-        writer.publish_accessibility_json(&json!({
+        writer.publish_accessibility_json(&rune::rune_json::json!({
             "role": "window",
             "children": [{ "role": "label", "name": "Ready now" }]
         }));
@@ -246,7 +246,7 @@ fn wait_detects_async_text_appearance_disappearance_and_expiry() {
     // Waiting for "Loading..." with gone=true succeeds on the fresh "Ready now" frame.
     bridge.set_dispatcher(Arc::new(SyncStateDispatcher::with_static_frame(
         bridge.clone(),
-        json!({
+        rune::rune_json::json!({
             "role": "window",
             "children": [{ "role": "label", "name": "Ready now" }]
         }),
@@ -319,7 +319,7 @@ fn custom_live_driver_extension_point_plugs_click_and_screenshot_cleanly() {
     bridge.set_live_driver(driver.clone());
     bridge.set_dispatcher(Arc::new(SyncStateDispatcher::with_static_frame(
         bridge.clone(),
-        json!({
+        rune::rune_json::json!({
             "role": "window",
             "children": [{ "role": "button", "name": "Run", "key": "run-btn", "actions": ["click"] }]
         }),
@@ -378,7 +378,7 @@ fn custom_live_driver_extension_point_plugs_click_and_screenshot_cleanly() {
 fn duplicate_rune_keys_get_distinct_refs_and_reference_result_shapes() {
     let bridge = Arc::new(AutomationBridge::default());
     let identity = test_identity();
-    let dup_a11y = json!({
+    let dup_a11y = rune::rune_json::json!({
         "role": "window",
         "children": [
             {

@@ -40,7 +40,7 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
     let mut rowheaders = Vec::new();
     let mut presets = Vec::new();
     fn collect(
-        node: &serde_json::Value,
+        node: &rune::rune_json::Value,
         headings: &mut Vec<String>,
         columns: &mut Vec<String>,
         rowheaders: &mut Vec<String>,

@@ -18,7 +18,7 @@ fn stale_frame_is_refused_and_timeout_zero_checks_fresh_tree_once() {
     let bridge = Arc::new(AutomationBridge::default());
     let identity = test_identity();
     bridge.mark_ready("win-stale-1".into(), "doc-stale-1".into());
-    bridge.publish_accessibility_json(&json!({
+    bridge.publish_accessibility_json(&rune::rune_json::json!({
         "role": "window",
         "children": [{ "role": "label", "name": "Already visible" }]
     }));
@@ -124,7 +124,7 @@ fn covered_window_refuses_stale_after_demand_drops_and_abandoned_dispatch_never_
     let bridge = Arc::new(AutomationBridge::default());
     let identity = test_identity();
     bridge.mark_ready("win-skip-1".into(), "doc-skip-1".into());
-    bridge.publish_accessibility_json(&json!({
+    bridge.publish_accessibility_json(&rune::rune_json::json!({
         "role": "window",
         "children": [{ "role": "label", "name": "Visible before occlusion" }]
     }));
@@ -267,10 +267,11 @@ fn covered_window_inspect_retries_transparently_until_covered_draw_publishes() {
             let mut tx = rune::Tx::default();
             let _ = f(&mut state, &mut tx);
             if count >= self.publish_on_dispatch {
-                self.bridge.publish_accessibility_json(&json!({
-                    "role": "window",
-                    "children": [{ "role": "label", "name": "Recovered while covered" }]
-                }));
+                self.bridge
+                    .publish_accessibility_json(&rune::rune_json::json!({
+                        "role": "window",
+                        "children": [{ "role": "label", "name": "Recovered while covered" }]
+                    }));
             }
             true
         }
@@ -279,7 +280,7 @@ fn covered_window_inspect_retries_transparently_until_covered_draw_publishes() {
     let bridge = Arc::new(AutomationBridge::default());
     let identity = test_identity();
     bridge.mark_ready("win-cov-1".into(), "doc-cov-1".into());
-    bridge.publish_accessibility_json(&json!({
+    bridge.publish_accessibility_json(&rune::rune_json::json!({
         "role": "window",
         "children": [{ "role": "label", "name": "Initial frame" }]
     }));

@@ -106,7 +106,10 @@ fn decode_calendar(value: Value) -> CalendarView {
     serde_json::from_value(value).unwrap()
 }
 
-fn find_node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn find_node<'a>(
+    tree: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }

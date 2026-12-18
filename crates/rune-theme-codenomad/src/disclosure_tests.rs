@@ -1,7 +1,10 @@
 use super::*;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, text};
 
-fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn find_a11y<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if node["key"].as_str() == Some(key) {
         return Some(node);
     }
@@ -149,7 +152,10 @@ fn trigger_only_clears_controls_unless_explicitly_supplied() {
         "trigger-only disclosure must clear aria-controls by default: {bare}"
     );
     let linked = find_a11y(&tree, "linked").expect("linked trigger");
-    assert_eq!(linked["controls"], serde_json::json!(["panel-content"]));
+    assert_eq!(
+        linked["controls"],
+        rune::rune_json::json!(["panel-content"])
+    );
 }
 
 #[test]

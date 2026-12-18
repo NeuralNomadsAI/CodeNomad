@@ -164,7 +164,7 @@ async fn reply_session_location_at(http: &Http, directory: &str) {
         .await;
 }
 
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if tree["key"] == key {
         return Some(tree);
     }

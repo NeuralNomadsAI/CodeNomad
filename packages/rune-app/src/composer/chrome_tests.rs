@@ -1,6 +1,5 @@
 use crate::{Phase, State, transport::Command};
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
-use serde_json::Value;
+use rune::{Env, Key, KeyEvent, Mods, Runtime, rune_json::Value};
 
 mod attachments_and_alerts;
 mod footer_and_resize;

@@ -3,6 +3,7 @@ use super::{
     window_restore::{finish, tap, type_text, wait},
 };
 use crate::{State, workspace};
+use rune::rune_json::Value;
 use rune::{
     Env, Runtime,
     render::{
@@ -10,7 +11,7 @@ use rune::{
         write_png,
     },
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -53,7 +54,7 @@ fn evidence(rt: &mut Runtime<State>, path: &Path, name: &str) {
     let ax = rt.accessibility_json();
     std::fs::write(
         path.join(format!("windows-{name}.aria.json")),
-        serde_json::to_vec_pretty(&ax).unwrap(),
+        ax.to_string_pretty().unwrap(),
     )
     .unwrap();
     let mut pixels = vec![0; SIZE.0 as usize * SIZE.1 as usize * 4];

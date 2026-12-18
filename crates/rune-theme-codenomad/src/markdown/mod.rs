@@ -19,8 +19,8 @@ mod tests;
 pub(crate) use normalize::{file_markdown, literal_breaks};
 use normalize::{literal_breaks_with_images, push_escaped_image_fallback, push_escaped_markdown};
 pub use panes::{
-    code, copy_button, diff_pane, hold_frame, language_for_path, link_menu, search_code,
-    steps_pane, tool_pane,
+    code, copy_button, diff_pane, following_tool_pane, hold_frame, language_for_path, link_menu,
+    search_code, steps_pane, tool_pane,
 };
 pub(crate) use panes::{code_body, code_viewport};
 #[cfg(target_arch = "wasm32")]

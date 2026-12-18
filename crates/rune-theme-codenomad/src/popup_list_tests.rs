@@ -6,8 +6,8 @@ use crate::composer::{
     },
 };
 use crate::shell::notices::worktrees::{WorktreeOption, delete_dialog};
+use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit, col};
-use serde_json::Value;
 
 fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));

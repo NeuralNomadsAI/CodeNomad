@@ -64,12 +64,7 @@ pub(crate) fn is_unavailable_avif_codec(path: &str, err: Option<&impl std::fmt::
     let Some(err) = err else {
         return false;
     };
-    let msg = err.to_string();
-    msg.starts_with("AVIF codec unavailable:")
-        // Windows WIC AVIF stub without the Store AV1 extension returns
-        // WINCODEC_ERR_COMPONENTINITIALIZEFAILURE (0x88982F8B); remove this
-        // clause once anomalyco/rune#9152 maps it to `AVIF codec unavailable:`.
-        || (cfg!(target_os = "windows") && msg.contains("0x88982F8B"))
+    err.to_string().starts_with("AVIF codec unavailable:")
 }
 
 #[cfg(test)]

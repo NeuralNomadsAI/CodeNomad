@@ -1,5 +1,5 @@
 //! ARIA role classification and text normalization helpers for accessibility snapshots.
-use serde_json::Value;
+use rune::rune_json::Value;
 
 const STRING_LIMIT: usize = 120;
 
