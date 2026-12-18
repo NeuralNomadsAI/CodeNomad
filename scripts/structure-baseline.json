@@ -21,7 +21,6 @@
     "packages/rune-app/src/shell/status_permissions/tests.rs": 1013,
     "packages/rune-app/src/workspace/state/tests/drafts/delivery.rs": 1075,
     "packages/server-rs/src/memory/tests.rs": 1022,
-    "packages/server-rs/src/native_browser/tests.rs": 1079,
     "packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs": 1002,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
     "packages/server-rs/src/speech/tests.rs": 1065,
