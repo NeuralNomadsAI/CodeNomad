@@ -146,7 +146,7 @@ impl Recovery {
     pub(crate) fn expired_home_server(
         &mut self,
         expired: Backend,
-        managed_rx: Option<Receiver<crate::platform::ManagedRenewal>>,
+        renew: impl FnOnce() -> Option<Receiver<crate::platform::ManagedRenewal>>,
         wake: &rune::Waker,
     ) {
         if self.active() {
@@ -155,6 +155,7 @@ impl Recovery {
         let Some(expected_server) = expired.client.server_identity().map(str::to_owned) else {
             return;
         };
+        let managed_rx = renew();
         let has_managed = managed_rx.is_some();
         let is_paired = expired.client.is_paired_device();
         let pin_mismatch = expired.client.tls_pin_mismatch();
@@ -229,9 +230,8 @@ pub(crate) fn expired_home_server(s: &mut State, expired: Backend) {
     if launcher.saved_server.is_none() {
         return;
     }
-    let managed_rx = launcher.renew_managed_host();
     s.direct_authentication
-        .expired_home_server(expired, managed_rx, &s.wake);
+        .expired_home_server(expired, || launcher.renew_managed_host(), &s.wake);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

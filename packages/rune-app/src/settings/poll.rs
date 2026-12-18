@@ -406,9 +406,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             && let Some(launcher) = s.screen.launcher()
             && launcher.saved_server.is_some()
         {
-            let managed_rx = launcher.renew_managed_host();
-            s.direct_authentication
-                .expired_home_server(expired_backend, managed_rx, &s.wake);
+            s.direct_authentication.expired_home_server(
+                expired_backend,
+                || launcher.renew_managed_host(),
+                &s.wake,
+            );
         }
         if window_filter_changed {
             let refresh_chat = s.settings.hooks.refresh_chat_for_filter_change;
