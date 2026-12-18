@@ -4,7 +4,7 @@ use super::tokens::{mention_start, whitespace};
 use rune::edit::TextEdit;
 use std::{ops::Range, sync::Arc};
 
-pub const MAX_FILE: usize = 5 * 1024 * 1024;
+pub const MAX_FILE: usize = crate::platform::storage::MAX_DRAFT_BLOB_FILE;
 pub const MAX_FILES: usize = 10;
 pub const MAX_TOTAL: usize = 20 * 1024 * 1024;
 pub const MAX_PARTS: usize = 64;

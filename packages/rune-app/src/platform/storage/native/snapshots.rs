@@ -1,6 +1,8 @@
+#[cfg(any(not(mobile), test))]
+use super::MAX_BYTES;
 #[cfg(not(mobile))]
 use super::TAURI_IMPORT_BLOCKED;
-use super::{MAX_BYTES, OUTLINE_BYTES, Result, Store, draft_blobs};
+use super::{Files, OUTLINE_BYTES, Result, Store, draft_blobs};
 #[cfg(not(mobile))]
 use std::fs;
 
@@ -16,7 +18,7 @@ impl Store {
         .await?
     }
 
-    pub async fn load_draft_snapshot(&self) -> Result<Option<crate::workspace::Snapshot>> {
+    pub async fn load_draft_snapshot<S: draft_blobs::DraftSnapshot>(&self) -> Result<Option<S>> {
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();
         tokio::task::spawn_blocking(move || {
@@ -27,10 +29,10 @@ impl Store {
     }
 
     #[cfg(all(not(test), not(mobile)))]
-    pub(crate) async fn hydrate_draft_snapshot(
+    pub(crate) async fn hydrate_draft_snapshot<S: draft_blobs::DraftSnapshot>(
         &self,
         bytes: Vec<u8>,
-    ) -> Result<crate::workspace::Snapshot> {
+    ) -> Result<S> {
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();
         tokio::task::spawn_blocking(move || {
@@ -164,21 +166,25 @@ impl Store {
         &self,
         bytes: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
-        self.start_save_inner(bytes, None)
+        self.start_save_with(bytes, |files, bytes, current| {
+            files.save_file_if("state.json", MAX_BYTES, bytes, current)
+        })
     }
 
-    pub fn start_save_draft_snapshot(
+    pub fn start_save_draft_snapshot<S: draft_blobs::DraftSnapshot>(
         &self,
         bytes: Vec<u8>,
         payloads: draft_blobs::Payloads,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
-        self.start_save_inner(bytes, Some(payloads))
+        self.start_save_with(bytes, move |files, bytes, current| {
+            files.save_snapshot_with::<S>(bytes, &payloads, current)
+        })
     }
 
-    fn start_save_inner(
+    fn start_save_with(
         &self,
         bytes: Vec<u8>,
-        payloads: Option<draft_blobs::Payloads>,
+        write: impl FnOnce(&Files, &[u8], &dyn Fn() -> bool) -> Result<bool> + Send + 'static,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
         // A superseded snapshot must never acknowledge a persisted revision.
         let generation = self.gate.lock().ok().and_then(|g| g.admit());
@@ -202,10 +208,7 @@ impl Store {
                 if !current() {
                     return Ok(false);
                 }
-                match payloads {
-                    Some(payloads) => files.save_snapshot_with(&bytes, &payloads, current),
-                    None => files.save_file_if("state.json", MAX_BYTES, &bytes, current),
-                }
+                write(&files, &bytes, &current)
             })
             .await?
         }
@@ -247,27 +250,31 @@ impl Store {
 
     #[cfg(test)]
     pub fn save_exit(&self, bytes: Vec<u8>) -> Result<()> {
-        self.save_exit_inner(bytes, None)
+        self.save_exit_with(bytes, |files, bytes, current| {
+            files.save_file_if("state.json", MAX_BYTES, bytes, current)
+        })
     }
 
-    pub fn save_draft_snapshot_exit(
+    pub fn save_draft_snapshot_exit<S: draft_blobs::DraftSnapshot>(
         &self,
         bytes: Vec<u8>,
         payloads: draft_blobs::Payloads,
     ) -> Result<()> {
-        self.save_exit_inner(bytes, Some(payloads))
+        self.save_exit_with(bytes, move |files, bytes, current| {
+            files.save_snapshot_with::<S>(bytes, &payloads, current)
+        })
     }
 
-    fn save_exit_inner(
+    fn save_exit_with(
         &self,
         bytes: Vec<u8>,
-        payloads: Option<draft_blobs::Payloads>,
+        write: impl FnOnce(&Files, &[u8], &dyn Fn() -> bool) -> Result<bool> + Send + 'static,
     ) -> Result<()> {
         self.stage(&bytes, &[]);
         let published = crate::platform::block_on(async {
             tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                self.start_save_inner(bytes, payloads),
+                self.start_save_with(bytes, write),
             )
             .await?
         })?;

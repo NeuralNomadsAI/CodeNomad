@@ -75,12 +75,8 @@ pub(crate) use drafts::{
     sync_no_session_draft, window_inline_usage_without_history,
 };
 pub(crate) use lifecycle::busy;
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(crate) use lifecycle::native_window_store;
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use lifecycle::profile_policy_changed;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use lifecycle::revoke_cached_sessions;
 pub use lifecycle::{
     active_session, connected, input_ready, opened, prepare_open, resume, retry,
     schedule_catalogue, schedule_catalogue_refresh, unselect_missing, unselect_session,

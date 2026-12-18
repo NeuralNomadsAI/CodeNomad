@@ -27,6 +27,7 @@ pub(crate) mod notification_permission;
     test
 ))]
 pub(crate) mod notifications_desktop;
+pub(crate) mod opening;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) mod window_restore;
 #[cfg(target_os = "windows")]
@@ -243,7 +244,7 @@ pub fn finish() {
 }
 pub fn release_records_on_exit(
     records: Vec<(crate::backend::Backend, String)>,
-    openings: crate::workspace::opening::Openings,
+    openings: opening::Openings,
 ) {
     #[cfg(not(target_arch = "wasm32"))]
     block_on(async move {

@@ -74,7 +74,7 @@ struct BrowserStage {
     generation: std::cell::Cell<u64>,
     staged_seq: std::cell::Cell<u64>,
     departing: std::cell::Cell<bool>,
-    openings: std::cell::RefCell<Option<crate::workspace::opening::Openings>>,
+    openings: std::cell::RefCell<Option<crate::platform::opening::Openings>>,
 }
 impl BrowserStage {
     fn admit(&self) -> Option<u64> {
@@ -488,7 +488,7 @@ impl Store {
             self.staged.snapshot_suppressed.set(false);
         }
     }
-    pub fn watch_openings(&self, openings: crate::workspace::opening::Openings) {
+    pub fn watch_openings(&self, openings: crate::platform::opening::Openings) {
         *self.staged.openings.borrow_mut() = Some(openings);
     }
     pub fn depart(&self) {
@@ -529,7 +529,7 @@ impl Store {
     }
 }
 
-pub fn cancel_openings(openings: &crate::workspace::opening::Openings) {
+pub fn cancel_openings(openings: &crate::platform::opening::Openings) {
     let Some(window) = web_sys::window() else {
         return;
     };

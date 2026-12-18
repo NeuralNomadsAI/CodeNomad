@@ -11,7 +11,6 @@ use crate::{
         workspace_open::{Editor, WorkspaceTarget},
     },
     strings::t,
-    workspace,
 };
 use rune::Tx;
 use rune_theme_codenomad::shell::{self, TitlebarMenuEntry};
@@ -351,10 +350,13 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                 menu_item(
                     "titlebar-menu-new",
                     t("commands.newInstance.label"),
-                    workspace::can_new(s) && !blocked,
+                    s.workspace_hooks.can_new_tab(s) && !blocked,
                     None,
                     hotkey_hint(s, "new-instance"),
-                    workspace::new_tab,
+                    |s, tx| {
+                        let hooks = s.workspace_hooks;
+                        hooks.new_tab(s, tx);
+                    },
                 ),
                 menu_item(
                     "titlebar-menu-palette",

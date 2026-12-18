@@ -1,4 +1,4 @@
-use crate::{State, platform::close_reason, workspace};
+use crate::{State, platform::close_reason};
 use rune::Tx;
 use rune_theme_codenomad::shell;
 
@@ -40,7 +40,10 @@ pub(super) fn send_edit_key(
 }
 
 pub(super) fn can_reload_view(s: &State) -> bool {
-    workspace::active_session(s).is_some()
+    s.workspace
+        .as_ref()
+        .and_then(|ui| ui.active_session())
+        .is_some()
         || s.screen.launcher().is_some_and(|l| l.connection.is_some())
         || s.commands.is_some()
         || s.phase == crate::Phase::Failed
@@ -57,7 +60,12 @@ pub(super) fn reload_view(s: &mut State, force: bool, tx: &mut Tx) {
             a.refresh_controls();
         }
     }
-    if let Some(id) = workspace::active_session(s).map(str::to_owned) {
+    if let Some(id) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.active_session())
+        .map(str::to_owned)
+    {
         let reload = s.titlebar_menu.hooks.launcher.reload_session;
         let refresh = s.titlebar_menu.hooks.launcher.refresh_projects;
         reload(s, id, tx);

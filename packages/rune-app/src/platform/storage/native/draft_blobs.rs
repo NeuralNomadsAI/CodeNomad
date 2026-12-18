@@ -1,5 +1,7 @@
-use super::{Files, Result, fs, plain, sync_directory};
-use crate::workspace::{MAX_BYTES, MAX_DRAFT_BLOB_FILE, Snapshot, decode, valid_draft_blob_digest};
+use super::{
+    Files, MAX_BYTES, MAX_DRAFT_BLOB_FILE, Result, fs, plain, sync_directory,
+    valid_draft_blob_digest,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::ErrorKind,
@@ -10,12 +12,16 @@ use std::{
 const DIR: &str = "composer-draft-blobs";
 pub(crate) type Payloads = BTreeMap<String, Arc<[u8]>>;
 
-pub(crate) fn payloads(snapshot: &Snapshot) -> Payloads {
-    snapshot.draft_blob_payloads()
+pub(crate) trait DraftSnapshot: Sized + Send + 'static {
+    fn decode_saved(bytes: &[u8]) -> Result<Self>;
+    fn draft_blob_payloads(&self) -> Payloads;
+    fn draft_blob_digests(&self) -> BTreeSet<String>;
+    fn admitted_draft_blobs(&self, read: impl FnMut(&str, usize) -> Option<Arc<[u8]>>) -> Payloads;
+    fn attach_draft_blob_bytes(&mut self, payloads: &Payloads);
 }
 
-fn parse(bytes: &[u8]) -> Result<Snapshot> {
-    decode(bytes).map_err(|_| "invalid saved workspace".into())
+pub(crate) fn payloads<S: DraftSnapshot>(snapshot: &S) -> Payloads {
+    snapshot.draft_blob_payloads()
 }
 
 fn blob_name(digest: &str) -> String {
@@ -73,7 +79,7 @@ impl Files {
         self.sweep_blobs(|_| false)
     }
 
-    pub(super) fn load_snapshot(&self) -> Result<Option<Snapshot>> {
+    pub(super) fn load_snapshot<S: DraftSnapshot>(&self) -> Result<Option<S>> {
         let Some(bytes) = self.load()? else {
             let _ = self.clear_blobs();
             return Ok(None);
@@ -81,8 +87,8 @@ impl Files {
         self.load_snapshot_from_bytes(&bytes).map(Some)
     }
 
-    pub(super) fn load_snapshot_from_bytes(&self, bytes: &[u8]) -> Result<Snapshot> {
-        let mut snapshot = parse(bytes)?;
+    pub(super) fn load_snapshot_from_bytes<S: DraftSnapshot>(&self, bytes: &[u8]) -> Result<S> {
+        let mut snapshot = S::decode_saved(bytes)?;
         let payloads = if self.blob_dir(false).is_ok_and(|dir| dir.is_some()) {
             snapshot.admitted_draft_blobs(|digest, limit| {
                 let bytes = self.load_file(&blob_name(digest), limit).ok()??;
@@ -97,7 +103,7 @@ impl Files {
         Ok(snapshot)
     }
 
-    pub(in crate::platform::storage) fn save_snapshot_with(
+    pub(in crate::platform::storage) fn save_snapshot_with<S: DraftSnapshot>(
         &self,
         bytes: &[u8],
         payloads: &Payloads,
@@ -109,17 +115,19 @@ impl Files {
         if payloads.is_empty() && self.blob_dir(false)?.is_none() {
             return self.save_file_if("state.json", MAX_BYTES, bytes, still_current);
         }
-        let next = parse(bytes)?.admitted_draft_blobs(|digest, limit| {
+        let next = S::decode_saved(bytes)?.admitted_draft_blobs(|digest, limit| {
             payloads
                 .get(digest)
                 .filter(|bytes| bytes.len() <= limit)
                 .cloned()
         });
-        let previous = self.load()?.as_deref().map(parse).transpose()?;
-        let previous: BTreeSet<_> = previous
-            .iter()
-            .flat_map(Snapshot::draft_blob_digests)
-            .collect();
+        let previous = self
+            .load()?
+            .as_deref()
+            .map(S::decode_saved)
+            .transpose()?
+            .map(|snapshot| snapshot.draft_blob_digests())
+            .unwrap_or_default();
         self.sweep_blobs(|digest| previous.contains(digest))?;
         let write = (|| -> Result<bool> {
             if self.blob_dir(!next.is_empty())?.is_some() {

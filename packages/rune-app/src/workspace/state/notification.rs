@@ -285,53 +285,66 @@ pub(crate) fn can_switch_for_notification(s: &State, target: &Target) -> bool {
     })
 }
 
+impl Ui {
+    pub(crate) fn open_session_tab_target(
+        &self,
+        s: &State,
+        current: &Backend,
+        session: &str,
+    ) -> Option<(String, Backend)> {
+        let current_server = current.client.server_identity();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if index == self.active {
+                continue;
+            }
+            let Tab::Workspace(saved) = &entry.saved else {
+                continue;
+            };
+            let Some(workspace_id) = saved.workspace_id.as_deref() else {
+                continue;
+            };
+            let known = saved.active_session_id.as_deref() == Some(session)
+                || entry.listed_sessions.contains(session)
+                || entry.sessions.iter().any(|row| row.id == session);
+            if !known {
+                continue;
+            }
+            let source = entry
+                .binding
+                .as_ref()
+                .or_else(|| s.screen.launcher()?.connection.as_ref())?;
+            if source.base != current.base {
+                continue;
+            }
+            let entry_server = source
+                .client
+                .server_identity()
+                .or(saved.server_id.as_deref());
+            if current_server.is_some() && entry_server.is_some() && current_server != entry_server
+            {
+                continue;
+            }
+            return Some((
+                entry.key.clone(),
+                Backend {
+                    workspace: workspace_id.into(),
+                    session: session.into(),
+                    ..source.clone()
+                },
+            ));
+        }
+        None
+    }
+}
+
 pub(crate) fn open_session_tab_target(
     s: &State,
     current: &Backend,
     session: &str,
 ) -> Option<(String, Backend)> {
-    let ui = s.workspace.as_ref()?;
-    let current_server = current.client.server_identity();
-    for (index, entry) in ui.entries.iter().enumerate() {
-        if index == ui.active {
-            continue;
-        }
-        let Tab::Workspace(saved) = &entry.saved else {
-            continue;
-        };
-        let Some(workspace_id) = saved.workspace_id.as_deref() else {
-            continue;
-        };
-        let known = saved.active_session_id.as_deref() == Some(session)
-            || entry.listed_sessions.contains(session)
-            || entry.sessions.iter().any(|row| row.id == session);
-        if !known {
-            continue;
-        }
-        let source = entry
-            .binding
-            .as_ref()
-            .or_else(|| s.screen.launcher()?.connection.as_ref())?;
-        if source.base != current.base {
-            continue;
-        }
-        let entry_server = source
-            .client
-            .server_identity()
-            .or(saved.server_id.as_deref());
-        if current_server.is_some() && entry_server.is_some() && current_server != entry_server {
-            continue;
-        }
-        return Some((
-            entry.key.clone(),
-            Backend {
-                workspace: workspace_id.into(),
-                session: session.into(),
-                ..source.clone()
-            },
-        ));
-    }
-    None
+    s.workspace
+        .as_ref()?
+        .open_session_tab_target(s, current, session)
 }
 
 pub(crate) fn switch_tab_for_child(

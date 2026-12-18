@@ -23,7 +23,7 @@ pub(crate) use android_unconfirmed::{
     clear_unconfirmed_preference_writes, peek_unconfirmed_preference_writes_async,
     persist_unconfirmed_preference_writes,
 };
-pub(crate) use draft_blobs::payloads as draft_payloads;
+pub(crate) use draft_blobs::{DraftSnapshot, payloads as draft_payloads};
 use file_drafts::FileDraftQueue;
 pub use files::Files;
 use files::{plain, sync_directory};

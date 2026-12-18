@@ -1,11 +1,13 @@
 use super::draft::{Attachment, Draft, MAX_PARTS};
+use crate::platform::storage::{
+    MAX_BYTES as MAX_SNAPSHOT_BYTES, valid_draft_blob_digest as valid_digest,
+};
 use serde_json::{Value, json};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
 pub(crate) const MAX_DRAFTS: usize = 24;
-pub(crate) const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_DEVICE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_DEVICE_FILES: usize = MAX_DRAFTS * super::draft::MAX_FILES;
 
@@ -68,13 +70,6 @@ impl Hash for Blob {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.digest.hash(state);
     }
-}
-
-pub(crate) fn valid_digest(digest: &str) -> bool {
-    digest.len() == 64
-        && digest
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl SavedParts {

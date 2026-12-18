@@ -283,7 +283,9 @@ pub fn poll(
                 s.phase = crate::Phase::Failed;
             }
             s.stream_offline = true;
-            crate::workspace::revoke_cached_sessions(s);
+            if let Some(ui) = s.workspace.as_mut() {
+                ui.revoke_cached_sessions();
+            }
             if s.pairing.focus.is_none() {
                 s.pairing.focus = FocusCheck::new(s.wake.clone());
             }

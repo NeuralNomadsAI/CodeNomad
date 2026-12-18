@@ -8,8 +8,7 @@
     "packages/rune-app/src": [
       "chat <-> workspace",
       "launcher <-> shell",
-      "launcher <-> workspace",
-      "platform <-> workspace"
+      "launcher <-> workspace"
     ],
     "packages/server-rs/src": []
   },

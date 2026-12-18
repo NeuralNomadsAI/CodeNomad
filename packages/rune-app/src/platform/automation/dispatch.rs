@@ -272,7 +272,7 @@ pub(crate) fn extract_context(
     let mut ctx = WindowContext::minimal(window_id, window_instance);
 
     let mut active_is_local = true;
-    if let Some((tab_key, saved)) = crate::workspace::active_workspace(s) {
+    if let Some((tab_key, saved)) = s.workspace.as_ref().and_then(|ui| ui.active_workspace()) {
         ctx.tab_id = Some(tab_key.to_owned());
         if let Some(ref backend_id) = saved.backend_id {
             active_is_local = false;
@@ -300,7 +300,10 @@ pub(crate) fn extract_context(
             .launcher()
             .and_then(|l| l.connection.as_ref())
             .is_some_and(|conn| {
-                crate::workspace::open_session_tab_target(s, conn, target_session).is_some()
+                s.workspace
+                    .as_ref()
+                    .and_then(|ui| ui.open_session_tab_target(s, conn, target_session))
+                    .is_some()
             });
         let listed_in_local_launcher = active_is_local
             && s.screen.launcher().is_some_and(|l| {

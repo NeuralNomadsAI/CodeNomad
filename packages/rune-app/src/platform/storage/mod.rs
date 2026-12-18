@@ -1,15 +1,21 @@
 use crate::history::Result;
-use crate::workspace::MAX_BYTES;
 use codenomad_client::timeline::SAVED_BYTES as OUTLINE_BYTES;
+
+pub(crate) const MAX_BYTES: usize = 1024 * 1024;
+pub(crate) const FILE_WRAP_KEY: &str = "opencode-session-right-panel-files-word-wrap-v1";
+pub(crate) const MAX_DRAFT_BLOB_FILE: usize = 5 * 1024 * 1024;
+
+pub(crate) fn valid_draft_blob_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_file_wrap() -> Option<bool> {
     let storage = web_sys::window()?.local_storage().ok()??;
-    match storage
-        .get_item(crate::workspace::FILE_WRAP_KEY)
-        .ok()??
-        .as_str()
-    {
+    match storage.get_item(FILE_WRAP_KEY).ok()??.as_str() {
         "on" => Some(true),
         "off" => Some(false),
         _ => None,
@@ -21,10 +27,7 @@ pub(crate) fn set_browser_file_wrap(wrap: bool) {
     if let Some(storage) =
         web_sys::window().and_then(|window| window.local_storage().ok().flatten())
     {
-        let _ = storage.set_item(
-            crate::workspace::FILE_WRAP_KEY,
-            if wrap { "on" } else { "off" },
-        );
+        let _ = storage.set_item(FILE_WRAP_KEY, if wrap { "on" } else { "off" });
     }
 }
 
@@ -300,12 +303,12 @@ mod native;
 pub use native::Store;
 #[cfg(mobile)]
 pub(crate) use native::android_startup_generation;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::draft_payloads;
 #[cfg(all(not(target_arch = "wasm32"), test))]
 pub(crate) use native::reset_android_unconfirmed_dir_for_test;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use native::windows;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::{DraftSnapshot, draft_payloads};
 #[cfg(all(not(target_arch = "wasm32"), any(mobile, test)))]
 pub(crate) use native::{
     acknowledge_startup_unconfirmed_warning, begin_android_startup_check,

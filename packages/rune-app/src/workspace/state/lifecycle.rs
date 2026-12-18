@@ -144,6 +144,26 @@ impl Ui {
         self.persistence.store.clone()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn revoke_cached_sessions(&mut self) {
+        for entry in &mut self.entries {
+            if let Some(cache) = &mut entry.cache {
+                cache.revoke_pairing();
+            }
+        }
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    pub(crate) fn profile_policy_changed(
+        &mut self,
+        policy: platform::storage::windows::RestorePolicy,
+    ) {
+        if let Some(store) = &self.persistence.store {
+            store.refresh_profile_control();
+        }
+        self.persistence.profile_policy = Some(policy);
+    }
+
     pub(crate) fn waiting_saved_server(&self, s: &State) -> Option<(&str, &str)> {
         let l = s.screen.launcher()?;
         if !self.ready || l.saved_server.is_some() || l.project.is_some() || l.pending {
@@ -210,18 +230,6 @@ pub(crate) fn contains_project(s: &State, id: &str) -> bool {
         .is_some_and(|ui| ui.contains_project(id))
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn revoke_cached_sessions(s: &mut State) {
-    let Some(ui) = &mut s.workspace else {
-        return;
-    };
-    for entry in &mut ui.entries {
-        if let Some(cache) = &mut entry.cache {
-            cache.revoke_pairing();
-        }
-    }
-}
-
 pub(crate) fn busy(s: &State) -> bool {
     s.status_permissions.settling()
         || s.transcript_display.messages.pending()
@@ -232,11 +240,6 @@ pub(crate) fn busy(s: &State) -> bool {
 
 pub fn input_ready(s: &State) -> bool {
     s.workspace.as_ref().is_none_or(|ui| ui.ready)
-}
-
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(crate) fn native_window_store(s: &State) -> Option<platform::storage::Store> {
-    s.workspace.as_ref().and_then(Ui::native_window_store)
 }
 
 pub fn active_session(s: &State) -> Option<&str> {
@@ -389,16 +392,13 @@ pub fn connected(s: &mut State) {
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) fn profile_policy_changed(
     s: &mut State,
     policy: platform::storage::windows::RestorePolicy,
 ) {
     if let Some(ui) = s.workspace.as_mut() {
-        if let Some(store) = &ui.persistence.store {
-            store.refresh_profile_control();
-        }
-        ui.persistence.profile_policy = Some(policy);
+        ui.profile_policy_changed(policy);
     }
 }
 
