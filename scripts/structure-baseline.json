@@ -70,7 +70,6 @@
     "packages/rune-app/src/shell/shortcuts_tests.rs": 1257,
     "packages/rune-app/src/shell/shortcuts_tests/detached.rs": 1033,
     "packages/rune-app/src/shell/status_permissions/tests.rs": 1013,
-    "packages/rune-app/src/shell/status_services/tests.rs": 3020,
     "packages/rune-app/src/shell/temporary/tests.rs": 2631,
     "packages/rune-app/src/shell/tests.rs": 1112,
     "packages/rune-app/src/workspace/state/tests/drafts/delivery.rs": 1075,
