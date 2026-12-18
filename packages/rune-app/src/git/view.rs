@@ -17,7 +17,7 @@ use codenomad_client::git::{Repository, Section};
 use rune::{El, Tx, col, el, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue, git_panel as theme,
-    git_panel::ButtonLook::{Neutral, WithIcon},
+    git_panel::ButtonLook::{Neutral, SubmitWithIcon},
     layout::{self, Layout},
 };
 
@@ -137,7 +137,7 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             } else {
                 "filesPanel.gitInit.action"
             }),
-            WithIcon(&theme::BRANCH),
+            SubmitWithIcon(&theme::BRANCH),
             !ui.can_mutate(),
             |ui, _| ui.initialize(),
         )
