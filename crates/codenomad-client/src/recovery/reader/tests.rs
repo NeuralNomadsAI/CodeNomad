@@ -2,9 +2,9 @@
 use super::{
     Reader,
     dedup::{
-        Seen, apply_frozen_tool_end_times, can_restart, collect_unsettled_turn_tools,
-        drain_resident_inbox_overlaps, evicted_live_prefix, reconcile_owed_synthetics,
-        retain_unclosed_owed_text, same_synthetic_report, tool_settled,
+        OverlapSnapshot, Seen, apply_frozen_tool_end_times, can_restart,
+        collect_unsettled_turn_tools, drain_resident_inbox_overlaps, evicted_live_prefix,
+        reconcile_owed_synthetics, retain_unclosed_owed_text, same_synthetic_report, tool_settled,
     },
     fence::{
         PostReadOutcome, SyncAdmission, SyncAdmissionInput, SyncReadErrorAction,
@@ -906,4 +906,51 @@ fn dirty_history_and_applied_watermark_control_inbox_deadline() {
         reader.inbox_deadline(true, &wire, None).is_some(),
         "inbox_deadline must resume once applied watermark catches up"
     );
+}
+
+#[test]
+fn overlap_snapshot_only_tracks_non_empty_incomplete_assistant_parts() {
+    let rows = vec![
+        decode_row(json!({"id":"user_1","type":"user","text":"hello"})),
+        decode_row(json!({"id":"empty_parts","type":"assistant","content":[]})),
+        decode_row(json!({"id":"empty_text","type":"assistant","content":[
+            {"type":"text","text":""},
+            {"type":"reasoning","text":""}
+        ]})),
+        decode_row(json!({"id":"reasoning_only","type":"assistant","content":[
+            {"type":"reasoning","text":"thinking"},
+            {"type":"text","text":""}
+        ]})),
+        decode_row(json!({"id":"multi_text","type":"assistant","content":[
+            {"type":"text","text":"first"},
+            {"type":"tool","id":"call_1","name":"read","state":{"status":"running"}},
+            {"type":"text","text":""}
+        ]})),
+        decode_row(
+            json!({"id":"completed_row","type":"assistant","time":{"completed":20},"content":[
+                {"type":"reasoning","text":"thought"},
+                {"type":"text","text":"done"}
+            ]}),
+        ),
+    ];
+    let mut snapshot = OverlapSnapshot::from_rows(&rows);
+    assert!(!snapshot.has_text("user_1"));
+    assert!(!snapshot.has_text("empty_parts"));
+    assert!(!snapshot.contains_text("empty_parts", 0));
+    assert!(!snapshot.contains_reasoning("empty_parts", 0));
+    assert!(!snapshot.has_text("empty_text"));
+    assert!(!snapshot.contains_text("empty_text", 0));
+    assert!(!snapshot.contains_reasoning("empty_text", 0));
+    assert!(!snapshot.has_text("reasoning_only"));
+    assert!(!snapshot.contains_text("reasoning_only", 0));
+    assert!(snapshot.contains_reasoning("reasoning_only", 0));
+    assert!(snapshot.has_text("multi_text"));
+    assert!(snapshot.contains_text("multi_text", 0));
+    assert!(!snapshot.contains_text("multi_text", 1));
+    assert!(!snapshot.has_text("completed_row"));
+    assert!(!snapshot.contains_text("completed_row", 0));
+    assert!(!snapshot.contains_reasoning("completed_row", 0));
+    snapshot.clear();
+    assert!(!snapshot.has_text("multi_text"));
+    assert!(!snapshot.contains_reasoning("reasoning_only", 0));
 }

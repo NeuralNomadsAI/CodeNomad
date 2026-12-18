@@ -489,8 +489,7 @@ impl<'a> TransportLoop<'a> {
                 self.connection_closed = false;
                 self.epoch += 1;
                 self.reader.fence = 0;
-                self.reader.overlap_fence = None;
-                self.reader.overlap_snapshot_ids.clear();
+                self.reader.clear_overlap();
                 self.reader.streaming_reconcile = false;
                 self.reader.last_repair_at = None;
                 self.reader.settlement_reads = 0;
