@@ -580,3 +580,15 @@ fn chunked_oversized_catalog_response_streams_intact_without_caching() {
         server.abort();
     });
 }
+
+#[test]
+fn request_builder_send_future_stays_small_on_the_stack() {
+    let http = Http::new().unwrap();
+    let fut = http.get("http://127.0.0.1:9/api/model").send();
+    assert!(
+        std::mem::size_of_val(&fut) <= 64,
+        "RequestBuilder::send future must stay boxed and small on caller stacks, got {} bytes",
+        std::mem::size_of_val(&fut)
+    );
+    drop(fut);
+}

@@ -554,7 +554,7 @@ fn localized_dialog_and_combobox_forward_accessible_labels() {
     combo_rt.frame(0.02);
     let tree = combo_rt.accessibility_json();
     assert!(
-        has_node(&tree, "text-input", "Rechercher des modèles"),
+        has_node(&tree, "editable-combo-box", "Rechercher des modèles"),
         "{tree}"
     );
 }
