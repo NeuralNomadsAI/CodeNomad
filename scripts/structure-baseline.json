@@ -13,7 +13,6 @@
     "packages/rune-app/src/launcher/parity_tests.rs": 1057,
     "packages/rune-app/src/preview/tests.rs": 1038,
     "packages/rune-app/src/settings/preferences/tests.rs": 1014,
-    "packages/rune-app/src/settings/preferences/tests/conversation.rs": 1090,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions.rs": 1002,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
     "packages/rune-app/src/shell/directory_browser/tests.rs": 1021,
