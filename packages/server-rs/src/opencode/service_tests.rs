@@ -520,7 +520,11 @@ async fn meta_exposes_latest_stable_server_version_on_stable_feed() {
     assert_eq!(meta["support"]["supported"], true);
     assert_eq!(meta["support"]["latestServerVersion"], "2.5.0");
     assert_eq!(meta["support"]["latestServerUrl"], "https://example.invalid/v2.5.0");
-    assert_eq!(latest_hits.load(Ordering::SeqCst), 1);
+    // The free stable path probes {download}/…/releases/latest before the API endpoint. This
+    // fixture answers that probe with a same-origin 200 JSON body — no /releases/tag/ landing —
+    // so the free path misses into the endpoint request under test: two /releases/latest
+    // attempts and one page fetch.
+    assert_eq!(latest_hits.load(Ordering::SeqCst), 2);
     assert_eq!(list_hits.load(Ordering::SeqCst), 1);
 
     shutdown.cancel();
