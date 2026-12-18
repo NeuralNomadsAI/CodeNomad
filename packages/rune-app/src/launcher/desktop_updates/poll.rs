@@ -1,9 +1,11 @@
 use super::super::{update_backend, version::update_meta};
-use super::{apk::poll_apk_open, check::begin_check, install_allowed, trigger_check};
+use super::{
+    DesktopNotice, apk::poll_apk_open, check::begin_check, desktop_notice, install_allowed,
+    trigger_check,
+};
 use crate::{
     State,
     platform::updater::{self, CheckResult, InstallProgress},
-    shell::notifications::{DesktopNotice, desktop_notice},
 };
 use rune::Tx;
 use std::time::{Duration, Instant};

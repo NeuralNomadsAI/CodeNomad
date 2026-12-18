@@ -12,9 +12,9 @@ pub(crate) mod session_actions;
 pub(crate) mod shortcuts;
 #[cfg(test)]
 pub(crate) use shortcuts::global_blocked as shortcut_blocked;
-pub(crate) use shortcuts::{occludes_preview, open_sponsor_page};
+pub(crate) use shortcuts::occludes_preview;
 mod sidebar;
-pub(crate) use sidebar::row_has_compact_desktop_trigger as sidebar_row_has_compact_desktop_trigger;
+#[cfg(test)]
 pub(crate) use sidebar::row_visible as sidebar_row_visible;
 #[cfg(test)]
 mod sidebar_filters_tests;
@@ -284,6 +284,18 @@ pub(crate) fn right_panel_visible(s: &State) -> bool {
 }
 
 impl Panels {
+    pub(crate) const fn open_sponsor_page_fn(&self) -> fn(&mut State, &mut Tx) {
+        shortcuts::open_sponsor_page
+    }
+
+    pub(crate) fn sidebar_row_visible(&self, s: &State, id: &str) -> bool {
+        sidebar::row_visible(s, id)
+    }
+
+    pub(crate) fn sidebar_row_has_compact_desktop_trigger(&self, s: &State, id: &str) -> bool {
+        sidebar::row_has_compact_desktop_trigger(s, id)
+    }
+
     pub(crate) fn reader(
         &self,
         s: &State,

@@ -30,6 +30,6 @@ pub(crate) fn titlebar_hooks() -> ShellHooks {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         open_help_home: super::shortcuts::open_help_home,
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-        open_sponsor_page: super::open_sponsor_page,
+        open_sponsor_page: super::shortcuts::open_sponsor_page,
     }
 }

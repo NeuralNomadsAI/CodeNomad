@@ -208,7 +208,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                     temporary_retained,
                 } = event
                 {
-                    let active_non_temp = if !crate::shell::launcher_replaces_project(s) {
+                    let active_non_temp = if !s.launcher_replaces_project() {
                         s.screen
                             .launcher()
                             .and_then(|l| l.project.as_ref())
@@ -261,7 +261,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
         if let Some(folders) = temporary_folders
             && !relayed_server
         {
-            crate::shell::temporary::bump_reconcile_epoch(s);
+            s.temporary.bump_reconcile_epoch();
             relayed |= crate::workspace::reconcile_temporary_folders(s, &folders);
         }
         #[cfg(target_arch = "wasm32")]
@@ -299,7 +299,8 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         if reconcile_temporary && !relayed_server {
-            crate::shell::temporary::trigger_reconnect_reconcile(s);
+            let reconcile = s.temporary.trigger_reconnect_reconcile_fn();
+            reconcile(s);
         }
         if let Some(reconcile_generation) = start_reconcile
             && crate::workspace::has_detached_panels(s)

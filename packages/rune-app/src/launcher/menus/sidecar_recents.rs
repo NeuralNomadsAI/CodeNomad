@@ -182,11 +182,11 @@ pub(in crate::launcher) fn poll_sidecar_recent_save(s: &mut State) -> bool {
             {
                 let loc = crate::settings::app_locale(s);
                 crate::strings::with_locale(loc, || {
-                    crate::shell::notifications::emit_from(
-                        s,
+                    s.notifications.enqueue_outcome(
                         host,
-                        crate::shell::notifications::Category::Settings,
-                        crate::strings::t("settings.preferenceSaveFailed").into(),
+                        crate::settings::notification_routing::Category::Settings,
+                        None,
+                        crate::strings::t("settings.preferenceSaveFailed"),
                         true,
                     );
                 });

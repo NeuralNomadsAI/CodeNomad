@@ -148,9 +148,33 @@ fn abbreviate_home(original: &str, after_users: &str, sep: char) -> String {
     }
 }
 
+pub(crate) fn normalize_folder_key(path: &str) -> String {
+    if path.trim().is_empty() {
+        return String::new();
+    }
+    let bytes = path.as_bytes();
+    let is_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if is_drive || path.starts_with("\\\\") {
+        let stripped = path.trim_end_matches(['/', '\\']);
+        if stripped.is_empty() {
+            return "\\".to_owned();
+        }
+        if is_drive && stripped.len() == 2 {
+            return format!("{stripped}\\").to_ascii_lowercase();
+        }
+        stripped.replace('/', "\\").to_ascii_lowercase()
+    } else {
+        let stripped = path.trim_end_matches('/');
+        if stripped.is_empty() {
+            return "/".to_owned();
+        }
+        stripped.to_owned()
+    }
+}
+
 fn path_hash(path: &str) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in crate::shell::directory_browser::normalize_folder_key(path).bytes() {
+    for byte in normalize_folder_key(path).bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -567,7 +591,6 @@ mod tests {
 
     #[test]
     fn folder_paths_quick_launcher_keeps_posix_neighbors() {
-        use crate::shell::directory_browser::normalize_folder_key;
         let keys = NEIGHBORS.map(normalize_folder_key);
         assert_eq!(keys, NEIGHBORS);
         assert_eq!(normalize_folder_key(r"/repo\/"), r"/repo\");

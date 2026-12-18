@@ -27,7 +27,7 @@ pub(crate) fn open_with_return_focus(
     open_with_callback(s, initial_path, return_focus, None, tx)
 }
 
-pub(crate) fn open_with_callback(
+pub(super) fn open_with_callback(
     s: &mut State,
     initial_path: Option<String>,
     explicit_return: Option<String>,
@@ -100,7 +100,7 @@ pub(crate) fn open_with_callback(
     true
 }
 
-pub(crate) fn close(s: &mut State, tx: &mut Tx) {
+pub(super) fn close(s: &mut State, tx: &mut Tx) {
     if !is_open(s) {
         return;
     }
@@ -269,28 +269,4 @@ pub(crate) fn open_workspace_folder(s: &mut State, path: &str, tx: &mut Tx) -> b
     }
     launcher::choose_project(s, path, tx);
     s.screen.launcher().is_some_and(|l| l.pending)
-}
-
-pub(crate) fn normalize_folder_key(path: &str) -> String {
-    if path.trim().is_empty() {
-        return String::new();
-    }
-    let bytes = path.as_bytes();
-    let is_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    if is_drive || path.starts_with("\\\\") {
-        let stripped = path.trim_end_matches(['/', '\\']);
-        if stripped.is_empty() {
-            return "\\".to_owned();
-        }
-        if is_drive && stripped.len() == 2 {
-            return format!("{stripped}\\").to_ascii_lowercase();
-        }
-        stripped.replace('/', "\\").to_ascii_lowercase()
-    } else {
-        let stripped = path.trim_end_matches('/');
-        if stripped.is_empty() {
-            return "/".to_owned();
-        }
-        stripped.to_owned()
-    }
 }

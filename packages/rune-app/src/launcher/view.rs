@@ -2,7 +2,6 @@ use crate::{
     State,
     launcher::{self, recent},
     screen, settings,
-    shell::{self, temporary},
     strings::{locale, t},
     workspace,
 };
@@ -106,7 +105,7 @@ fn hero_section(s: &State) -> El {
             Some(t("newTab.sponsor")),
             t("newTab.sponsor"),
             t("newTab.sponsor"),
-            screen::action_tx(&scope, shell::open_sponsor_page),
+            screen::action_tx(&scope, s.shell.open_sponsor_page_fn()),
         ),
         theme::link_button(
             "launcher-link-github",
@@ -191,7 +190,7 @@ fn version_footer(s: &State, l: &launcher::Launcher, scope: &Rc<()>) -> Option<E
 }
 
 fn top_actions(s: &State, scope: &Rc<()>, switch_blocked: bool) -> Option<El> {
-    let temp_action = temporary::host_supports_temporary(s).then(|| {
+    let temp_action = s.temporary.host_supports_temporary(s).then(|| {
         theme::top_action_button(
             "new-temporary-tab",
             &icons::HOURGLASS,
@@ -201,9 +200,10 @@ fn top_actions(s: &State, scope: &Rc<()>, switch_blocked: bool) -> Option<El> {
                 t("folderSelection.temporary.description"),
                 "new-temporary-instance",
             ),
-            switch_blocked || !temporary::can_create(s),
+            switch_blocked || !s.temporary.can_create(s),
             screen::action_tx(scope, |s, tx| {
-                temporary::create(s, tx);
+                let create = s.temporary.create_fn();
+                create(s, tx);
             }),
         )
     });

@@ -52,7 +52,7 @@ pub(crate) fn emit_outcome(
     }
 }
 
-pub(crate) fn emit_from(
+pub(super) fn emit_from(
     s: &mut State,
     backend: Backend,
     category: Category,
@@ -310,21 +310,8 @@ fn release_source_key(source: Option<&Backend>) -> &str {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) enum DesktopNotice<'a> {
-    Checking,
-    Current,
-    Busy,
-    Available {
-        offer: &'a crate::platform::updater::VerifiedOffer,
-        keep_visible: bool,
-    },
-    Failed(String),
-    Downloading,
-    Restarting,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
+pub(super) fn desktop_notice(s: &mut State, notice: super::DesktopNotice<'_>) {
+    use super::DesktopNotice;
     use crate::settings::notification_routing::Route;
 
     let locale = settings::app_locale(s);

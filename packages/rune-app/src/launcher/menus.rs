@@ -126,10 +126,10 @@ pub(crate) fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
             l.connection.is_some()
                 && !l.authentication_required
                 && l.project.is_some()
-                && crate::shell::sidebar_row_visible(s, &id)
+                && s.shell.sidebar_row_visible(s, &id)
         });
         let row_compact =
-            opened_row_compact && crate::shell::sidebar_row_has_compact_desktop_trigger(s, &id);
+            opened_row_compact && s.shell.sidebar_row_has_compact_desktop_trigger(s, &id);
         let compact = opened_on_touch || row_compact || s.shell.floating_sessions().is_some();
         let keep = s.shell.visible(0) && compact && row_visible;
         if !keep {

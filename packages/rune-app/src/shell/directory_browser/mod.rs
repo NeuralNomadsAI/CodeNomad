@@ -13,15 +13,15 @@ use codenomad_client::{
 use rune::{Tx, edit::TextEdit};
 use std::rc::Rc;
 
-pub(crate) use actions::{
-    close, normalize_folder_key, open, open_with_callback, open_with_return_focus,
-    open_workspace_folder,
-};
+pub(in crate::shell) use crate::launcher::recent::normalize_folder_key;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(in crate::shell::directory_browser) use actions::open_with_callback;
+pub(crate) use actions::{open, open_with_return_focus, open_workspace_folder};
 pub(crate) use input::handle_key;
 pub(crate) use loading::poll;
 pub(crate) use view::append_overlay;
 
-pub(crate) type SelectCallback = Rc<dyn Fn(&mut State, String, &mut Tx)>;
+type SelectCallback = Rc<dyn Fn(&mut State, String, &mut Tx)>;
 
 pub(super) const DIALOG_KEY: &str = "directory-browser";
 pub(super) const PATH_FIELD: &str = "directory-browser-path";
@@ -104,6 +104,34 @@ pub(crate) struct Browser {
 }
 
 impl Browser {
+    pub(crate) fn is_open(&self, scope: &Rc<()>) -> bool {
+        self.open
+            && self
+                .scope
+                .as_ref()
+                .is_some_and(|owner| Rc::ptr_eq(owner, scope))
+    }
+
+    pub(crate) const fn open_fn(&self) -> fn(&mut State, Option<String>, &mut Tx) -> bool {
+        actions::open
+    }
+
+    pub(crate) const fn open_with_callback_fn(
+        &self,
+    ) -> fn(
+        &mut State,
+        Option<String>,
+        Option<String>,
+        Option<Rc<dyn Fn(&mut State, String, &mut Tx)>>,
+        &mut Tx,
+    ) -> bool {
+        actions::open_with_callback
+    }
+
+    pub(crate) const fn close_fn(&self) -> fn(&mut State, &mut Tx) {
+        actions::close
+    }
+
     pub(crate) fn dismiss(&mut self) {
         self.open = false;
         self.scope = None;
@@ -165,12 +193,7 @@ impl Browser {
 }
 
 pub(crate) fn is_open(s: &State) -> bool {
-    s.shell.directory_browser.open
-        && s.shell
-            .directory_browser
-            .scope
-            .as_ref()
-            .is_some_and(|scope| s.current_scope(scope))
+    s.shell.directory_browser.is_open(&s.input_scope)
 }
 
 pub(crate) fn is_composing(s: &State) -> bool {

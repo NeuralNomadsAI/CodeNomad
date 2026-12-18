@@ -47,6 +47,10 @@ impl ReadDrain {
         self.resume && self.drained() && std::mem::take(&mut self.resume)
     }
 
+    pub(crate) fn pending(&self) -> Vec<Receiver<()>> {
+        self.pending.clone()
+    }
+
     pub(crate) async fn wait(self) {
         for done in self.pending {
             let _ = done.recv().await;
