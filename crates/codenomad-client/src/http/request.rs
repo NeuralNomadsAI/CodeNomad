@@ -122,15 +122,18 @@ pub(crate) fn is_stale_reused_socket_error(err: &reqwest::Error) -> bool {
 async fn execute_with_stale_retry(
     client: &Client,
     req: Request,
-    retry: Option<Request>,
+    mut retry: Option<Request>,
 ) -> reqwest::Result<Response> {
-    match client.execute(req).await {
-        Ok(response) => Ok(response),
-        Err(err) if is_stale_reused_socket_error(&err) => match retry {
-            Some(retry_req) => client.execute(retry_req).await,
-            None => Err(err),
-        },
-        Err(err) => Err(err),
+    let mut current = req;
+    loop {
+        match client.execute(current).await {
+            Ok(response) => return Ok(response),
+            Err(err) if is_stale_reused_socket_error(&err) => match retry.take() {
+                Some(retry_req) => current = retry_req,
+                None => return Err(err),
+            },
+            Err(err) => return Err(err),
+        }
     }
 }
 
@@ -211,8 +214,8 @@ async fn send_cacheable_get(
         req.headers_mut().insert(IF_NONE_MATCH, entry.etag.clone());
     }
     let retry = req.try_clone();
-    let response = execute_with_stale_retry(client, req, retry).await?;
-    if response.status() == StatusCode::NOT_MODIFIED {
+    let response = Box::pin(execute_with_stale_retry(client, req, retry)).await?;
+    let (expected_epoch, final_response) = if response.status() == StatusCode::NOT_MODIFIED {
         if let Some(entry) = cached {
             if cache.epoch() != start_epoch
                 && let Some(fresh_req) = unconditional
@@ -220,32 +223,42 @@ async fn send_cacheable_get(
                 let fresh_retry = fresh_req.try_clone();
                 let fresh_epoch = cache.epoch();
                 let fresh_response =
-                    execute_with_stale_retry(client, fresh_req, fresh_retry).await?;
-                return finalize_cacheable_response(cache, fresh_epoch, key, fresh_response).await;
-            }
-            let refreshed_etag = etag_cache::extract_etag(response.headers());
-            if etag_cache::has_no_store(response.headers()) {
-                cache.remove(&key);
+                    Box::pin(execute_with_stale_retry(client, fresh_req, fresh_retry)).await?;
+                (fresh_epoch, fresh_response)
             } else {
-                cache.refresh_on_304(
-                    start_epoch,
-                    &key,
-                    &entry.etag,
-                    refreshed_etag.clone(),
-                    combine_header(response.headers(), CACHE_CONTROL),
-                    combine_header(response.headers(), VARY),
-                );
+                let refreshed_etag = etag_cache::extract_etag(response.headers());
+                if etag_cache::has_no_store(response.headers()) {
+                    cache.remove(&key);
+                } else {
+                    cache.refresh_on_304(
+                        start_epoch,
+                        &key,
+                        &entry.etag,
+                        refreshed_etag.clone(),
+                        combine_header(response.headers(), CACHE_CONTROL),
+                        combine_header(response.headers(), VARY),
+                    );
+                }
+                return Ok(build_cached_200_response(
+                    &entry,
+                    &response,
+                    refreshed_etag.as_ref(),
+                ));
             }
-            return Ok(build_cached_200_response(
-                &entry,
-                &response,
-                refreshed_etag.as_ref(),
-            ));
+        } else {
+            cache.remove(&key);
+            return Ok(response);
         }
-        cache.remove(&key);
-        return Ok(response);
-    }
-    finalize_cacheable_response(cache, start_epoch, key, response).await
+    } else {
+        (start_epoch, response)
+    };
+    Box::pin(finalize_cacheable_response(
+        cache,
+        expected_epoch,
+        key,
+        final_response,
+    ))
+    .await
 }
 
 /// Native request builder wrapping `reqwest::RequestBuilder` with 1x stale keep-alive EOF retry
@@ -354,7 +367,14 @@ impl RequestBuilder {
         })
     }
 
-    pub async fn send(self) -> reqwest::Result<Response> {
+    pub fn send(
+        self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = reqwest::Result<Response>> + Send>>
+    {
+        Box::pin(self.send_inner())
+    }
+
+    async fn send_inner(self) -> reqwest::Result<Response> {
         let (client, built) = self.inner.build_split();
         let req = built?;
         if matches!(
@@ -362,21 +382,19 @@ impl RequestBuilder {
             Method::POST | Method::PUT | Method::PATCH | Method::DELETE
         ) {
             self.etag_cache.clear();
-            let result = client.execute(req).await;
+            let result = Box::pin(client.execute(req)).await;
             self.etag_cache.clear();
             return result;
         }
-        if *req.method() == Method::GET {
-            if let Some(key) = etag_cache::cache_key(&req) {
-                return send_cacheable_get(&client, &self.etag_cache, req, key).await;
+        if matches!(*req.method(), Method::GET | Method::HEAD) {
+            if *req.method() == Method::GET
+                && let Some(key) = etag_cache::cache_key(&req)
+            {
+                return Box::pin(send_cacheable_get(&client, &self.etag_cache, req, key)).await;
             }
             let retry = req.try_clone();
-            return execute_with_stale_retry(&client, req, retry).await;
+            return Box::pin(execute_with_stale_retry(&client, req, retry)).await;
         }
-        if *req.method() == Method::HEAD {
-            let retry = req.try_clone();
-            return execute_with_stale_retry(&client, req, retry).await;
-        }
-        client.execute(req).await
+        Box::pin(client.execute(req)).await
     }
 }
