@@ -1,0 +1,309 @@
+use super::{
+    ACTIVE, ActiveView, HOST, JniHost, callbacks::keep_jni_symbols, jni::build_cookie_array,
+    jni_clear_exception, new_jstring, with_host_call,
+};
+use crate::{Bounds, CreateConfig, ParentWindow, Wake, WebViewError, WebViewEvent, extract_origin};
+use jni_sys::{JNI_FALSE, JNI_TRUE, jint, jlong, jmethodID, jvalue};
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) struct PlatformWebView {
+    generation: u64,
+    last_bounds: Option<Bounds>,
+    last_visible: Option<bool>,
+    closed: bool,
+}
+
+impl PlatformWebView {
+    pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
+        keep_jni_symbols();
+        let ParentWindow::Android = config.parent else {
+            return Err(WebViewError::InvalidWindowHandle);
+        };
+        if HOST
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|_| ()))
+            .is_none()
+        {
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+
+        let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+        let initial_origin = extract_origin(&config.initial_url);
+        let allowed_sidecar_scope = config.allowed_path_prefix.as_ref().and_then(|prefix| {
+            initial_origin
+                .clone()
+                .map(|origin| (origin, prefix.clone()))
+        });
+
+        {
+            let Ok(mut guard) = ACTIVE.lock() else {
+                return Err(WebViewError::RuntimeInitFailed);
+            };
+            *guard = Some(ActiveView {
+                generation,
+                restricted: config.restricted,
+                allowed_sidecar_scope: allowed_sidecar_scope.clone(),
+                current_origin: initial_origin,
+                events: VecDeque::new(),
+                wake,
+            });
+        }
+
+        let (allowed_origin, allowed_prefix) = match allowed_sidecar_scope {
+            Some((o, p)) => (o, p),
+            None => (String::new(), String::new()),
+        };
+
+        let dispatched = with_host_call(
+            |h| h.open,
+            |env, host_obj, method| unsafe {
+                let Some(url_str) = new_jstring(env, &config.initial_url) else {
+                    return false;
+                };
+                let Some(origin_str) = new_jstring(env, &allowed_origin) else {
+                    return false;
+                };
+                let Some(prefix_str) = new_jstring(env, &allowed_prefix) else {
+                    return false;
+                };
+                let Some(cookies_arr) = build_cookie_array(env, &config.initial_cookies) else {
+                    return false;
+                };
+                let Some(call_void) = (**env).CallVoidMethodA else {
+                    return false;
+                };
+                let args = [
+                    jvalue {
+                        j: generation as jlong,
+                    },
+                    jvalue { l: url_str.raw() },
+                    jvalue {
+                        z: if config.restricted {
+                            JNI_TRUE
+                        } else {
+                            JNI_FALSE
+                        },
+                    },
+                    jvalue {
+                        l: origin_str.raw(),
+                    },
+                    jvalue {
+                        l: prefix_str.raw(),
+                    },
+                    jvalue {
+                        l: cookies_arr.raw(),
+                    },
+                ];
+                call_void(env, host_obj, method, args.as_ptr());
+                !jni_clear_exception(env)
+            },
+        )
+        .unwrap_or(false);
+
+        if !dispatched {
+            if let Ok(mut guard) = ACTIVE.lock()
+                && guard.as_ref().is_some_and(|a| a.generation == generation)
+            {
+                *guard = None;
+            }
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+
+        Ok(Self {
+            generation,
+            last_bounds: None,
+            last_visible: Some(false),
+            closed: false,
+        })
+    }
+
+    pub(crate) fn set_bounds(&mut self, bounds: Bounds, _scale: f64) -> Result<(), WebViewError> {
+        if self.closed || self.last_bounds == Some(bounds) {
+            return Ok(());
+        }
+        let ok = with_host_call(
+            |h| h.set_bounds,
+            |env, host_obj, method| unsafe {
+                let Some(call_void) = (**env).CallVoidMethodA else {
+                    return false;
+                };
+                let args = [
+                    jvalue {
+                        j: self.generation as jlong,
+                    },
+                    jvalue {
+                        i: bounds.x as jint,
+                    },
+                    jvalue {
+                        i: bounds.y as jint,
+                    },
+                    jvalue {
+                        i: bounds.width as jint,
+                    },
+                    jvalue {
+                        i: bounds.height as jint,
+                    },
+                ];
+                call_void(env, host_obj, method, args.as_ptr());
+                !jni_clear_exception(env)
+            },
+        )
+        .unwrap_or(false);
+        if ok {
+            self.last_bounds = Some(bounds);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_visible(&mut self, visible: bool) {
+        if self.closed || self.last_visible == Some(visible) {
+            return;
+        }
+        let ok = with_host_call(
+            |h| h.set_visible,
+            |env, host_obj, method| unsafe {
+                let Some(call_void) = (**env).CallVoidMethodA else {
+                    return false;
+                };
+                let args = [
+                    jvalue {
+                        j: self.generation as jlong,
+                    },
+                    jvalue {
+                        z: if visible { JNI_TRUE } else { JNI_FALSE },
+                    },
+                ];
+                call_void(env, host_obj, method, args.as_ptr());
+                !jni_clear_exception(env)
+            },
+        )
+        .unwrap_or(false);
+        if ok {
+            self.last_visible = Some(visible);
+        }
+    }
+
+    pub(crate) fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {
+        if self.closed {
+            return Ok(());
+        }
+        {
+            let Ok(mut guard) = ACTIVE.lock() else {
+                return Err(WebViewError::NavigationFailed);
+            };
+            let Some(active) = guard.as_mut() else {
+                return Ok(());
+            };
+            if active.generation != self.generation {
+                return Ok(());
+            }
+            if !active.url_allowed_for_view(url) {
+                return Err(WebViewError::InvalidUrl);
+            }
+            active.current_origin = extract_origin(url);
+        }
+        let ok = with_host_call(
+            |h| h.navigate,
+            |env, host_obj, method| unsafe {
+                let Some(url_str) = new_jstring(env, url) else {
+                    return false;
+                };
+                let Some(call_void) = (**env).CallVoidMethodA else {
+                    return false;
+                };
+                let args = [
+                    jvalue {
+                        j: self.generation as jlong,
+                    },
+                    jvalue { l: url_str.raw() },
+                ];
+                call_void(env, host_obj, method, args.as_ptr());
+                !jni_clear_exception(env)
+            },
+        )
+        .unwrap_or(false);
+        if ok {
+            Ok(())
+        } else {
+            Err(WebViewError::NavigationFailed)
+        }
+    }
+
+    fn call_generation_only(&self, select: impl FnOnce(&JniHost) -> jmethodID) {
+        if self.closed {
+            return;
+        }
+        let _ = with_host_call(select, |env, host_obj, method| unsafe {
+            if let Some(call_void) = (**env).CallVoidMethodA {
+                let args = [jvalue {
+                    j: self.generation as jlong,
+                }];
+                call_void(env, host_obj, method, args.as_ptr());
+                let _ = jni_clear_exception(env);
+            }
+        });
+    }
+
+    pub(crate) fn go_back(&mut self) {
+        self.call_generation_only(|h| h.go_back);
+    }
+
+    pub(crate) fn go_forward(&mut self) {
+        self.call_generation_only(|h| h.go_forward);
+    }
+
+    pub(crate) fn reload(&mut self) {
+        self.call_generation_only(|h| h.reload);
+    }
+
+    pub(crate) fn poll_events(&mut self) -> Vec<WebViewEvent> {
+        let Ok(mut guard) = ACTIVE.lock() else {
+            return Vec::new();
+        };
+        let Some(active) = guard.as_mut() else {
+            return Vec::new();
+        };
+        if active.generation != self.generation {
+            return Vec::new();
+        }
+        active.events.drain(..).collect()
+    }
+
+    pub(crate) fn close(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        if let Ok(mut guard) = ACTIVE.lock()
+            && guard
+                .as_ref()
+                .is_some_and(|a| a.generation == self.generation)
+        {
+            *guard = None;
+        }
+        let _ = with_host_call(
+            |h| h.close,
+            |env, host_obj, method| unsafe {
+                if let Some(call_void) = (**env).CallVoidMethodA {
+                    let args = [jvalue {
+                        j: self.generation as jlong,
+                    }];
+                    call_void(env, host_obj, method, args.as_ptr());
+                    let _ = jni_clear_exception(env);
+                }
+            },
+        );
+    }
+}
+
+impl Drop for PlatformWebView {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
