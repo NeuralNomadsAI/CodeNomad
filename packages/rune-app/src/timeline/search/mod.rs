@@ -369,7 +369,16 @@ impl Search {
     }
 }
 
-pub(crate) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
+#[cfg(test)]
+pub(super) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
+    settle_destination_with(s, tx, crate::launcher::bind_search)
+}
+
+pub(crate) fn settle_destination_with(
+    s: &mut State,
+    tx: &mut Tx,
+    bind: impl FnOnce(&mut State, crate::backend::Backend, String, &str, String, &mut Tx),
+) -> bool {
     if !is_open(s) {
         return false;
     }
@@ -399,20 +408,13 @@ pub(crate) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
             });
             if !deleting
                 && let Ok((backend, title, slug, mut hit, row)) = destination
-                && crate::launcher::can_change_session(s)
+                && crate::workspace::can_change_session(s)
                 && !s.screen.launcher().is_some_and(|l| l.pending)
             {
                 match hit.landing(s, &[], &row, 0) {
                     Landing::Visible(..) => {
                         close(s);
-                        crate::launcher::bind_search(
-                            s,
-                            backend,
-                            title,
-                            &slug,
-                            hit.message.clone(),
-                            tx,
-                        );
+                        bind(s, backend, title, &slug, hit.message.clone(), tx);
                         crate::preview::show_chat(s, tx);
                         hit.restore_pending = true;
                         set_highlight(s, Some(hit));
@@ -676,7 +678,7 @@ fn select(s: &mut State, index: usize, tx: &mut Tx) {
 }
 
 fn open_result(s: &mut State, _: &mut Tx) {
-    if !crate::launcher::can_change_session(s) || s.screen.launcher().is_some_and(|l| l.pending) {
+    if !crate::workspace::can_change_session(s) || s.screen.launcher().is_some_and(|l| l.pending) {
         return;
     }
     let model = state(s);

@@ -116,7 +116,7 @@ fn copy_patch(review: &Review, text: &str, tx: &mut Tx) {
     let owner = Rc::downgrade(&review.copy);
     copy.status = CopyStatus::Copying;
     review.copy.set(copy);
-    crate::chat::tools::children::note_clipboard_write();
+    crate::clipboard_epoch::note_clipboard_write();
     tx.copy_then(text, move |_: &mut State, result, _| {
         if let Some(owner) = owner.upgrade() {
             copy.reviewed |= result.is_ok();

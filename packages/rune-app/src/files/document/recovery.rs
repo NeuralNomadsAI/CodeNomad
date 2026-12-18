@@ -52,7 +52,7 @@ fn view(drafts: &Drafts, cx: &mut Cx<Drafts>) -> El {
                                     t("markdown.copy"),
                                     false,
                                     move |drafts: &mut Drafts, tx| {
-                                        crate::chat::tools::children::note_clipboard_write();
+                                        crate::clipboard_epoch::note_clipboard_write();
                                         tx.copy(drafts[index].1.as_str());
                                     },
                                 )

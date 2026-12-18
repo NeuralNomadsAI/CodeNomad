@@ -381,10 +381,10 @@ fn rail_scroll(s: &State, el: El) -> El {
         .on_hover_change(|s: &mut State, hovered, tx| {
             if hovered {
                 s.tool_diff_preferences.hovered_other_scrollers |=
-                    crate::chat::reading::HOVER_TIMELINE;
+                    crate::scroll_hover::HOVER_TIMELINE;
             } else {
                 s.tool_diff_preferences.hovered_other_scrollers &=
-                    !crate::chat::reading::HOVER_TIMELINE;
+                    !crate::scroll_hover::HOVER_TIMELINE;
             }
             tx.live_only();
         })

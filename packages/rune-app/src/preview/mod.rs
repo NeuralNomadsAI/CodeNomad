@@ -369,11 +369,11 @@ pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
 
 /// True whenever any modal, menu, palette, drawer, popover, toast or system overlay could cover the preview.
 pub(crate) fn is_occluded(s: &State) -> bool {
-    crate::shell::occludes_preview(s)
+    s.shell_occludes_preview()
         || crate::composer::menu::more_open(s)
         || s.shell.has_floating()
         || s.shell.has_menu_open()
-        || crate::shell::notifications::has_visible_bubbles(s)
+        || s.notifications.has_visible_bubbles()
         || crate::settings::transcript_filters::is_open(s)
         || s.popup_fallback.is_some()
         || window_minimized(s)

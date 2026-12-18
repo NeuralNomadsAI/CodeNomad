@@ -216,7 +216,7 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
 
 pub(crate) fn conversation_shown(s: &State) -> bool {
     !s.screen.is_launcher()
-        && crate::launcher::pending_selection(s).is_none()
+        && s.pending_selection().is_none()
         && !crate::preview::has_active_preview(s)
         && !crate::files::has_preview(s)
         && !crate::git::has_preview(s)

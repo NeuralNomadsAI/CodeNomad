@@ -149,7 +149,7 @@ pub(in crate::panel_scripts) fn open_panel_link(
 }
 
 pub(in crate::panel_scripts) fn copy_text<S: 'static>(text: String, done: Completer, tx: &mut Tx) {
-    crate::chat::tools::children::note_clipboard_write();
+    crate::clipboard_epoch::note_clipboard_write();
     let slot = Arc::new(Mutex::new(Some(done)));
     tx.copy_then(text, move |_: &mut S, result, _| {
         if let Some(done) = slot.lock().unwrap().take() {

@@ -5,8 +5,6 @@ mod snapshot;
 mod watch;
 mod watcher;
 
-pub(crate) use copy::note_clipboard_write;
-
 use crate::{
     State,
     backend::Backend,
@@ -17,10 +15,7 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 

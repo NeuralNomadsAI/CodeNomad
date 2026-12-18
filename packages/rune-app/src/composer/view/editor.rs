@@ -100,7 +100,7 @@ pub(super) fn editor(
                 }
             })
     };
-    crate::chat::reading::track_other_scroller_hover(
+    crate::scroll_hover::track_other_scroller_hover(
         layout::composer_field_with_status(
             input,
             bounds,
@@ -122,6 +122,6 @@ pub(super) fn editor(
                 tx.live_only();
             }
         }),
-        crate::chat::reading::HOVER_COMPOSER,
+        crate::scroll_hover::HOVER_COMPOSER,
     )
 }

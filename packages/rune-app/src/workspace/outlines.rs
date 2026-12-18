@@ -235,7 +235,7 @@ impl Cache {
     pub(crate) fn retained_bytes(&self, seen_outlines: &mut HashSet<usize>) -> usize {
         self.entries.iter().fold(0usize, |total, entry| {
             if seen_outlines.insert(Arc::as_ptr(&entry.outline) as usize) {
-                total.saturating_add(crate::timeline::outline_weight(&entry.outline))
+                total.saturating_add(entry.outline.weight())
             } else {
                 total
             }
@@ -282,7 +282,7 @@ impl Cache {
                 let removed = self.entries.remove(index).outline;
                 // Count freed bytes only when no inactive Timeline still holds a strong Arc clone.
                 if Arc::strong_count(&removed) == 1 {
-                    freed = freed.saturating_add(crate::timeline::outline_weight(&removed));
+                    freed = freed.saturating_add(removed.weight());
                 }
             }
         }
@@ -304,11 +304,11 @@ impl Cache {
     }
 }
 
-pub(crate) fn poll(s: &mut State) {
+pub(crate) fn poll(s: &mut State, conversation_visible: bool) {
     // Web Storage and its decoder share the renderer's thread.
     if cfg!(target_arch = "wasm32")
         && !s.saved_outlines.started
-        && (!crate::timeline::conversation_shown(s)
+        && (!conversation_visible
             || !s.conversation_stream_connected
             || s.reader
                 .as_ref()

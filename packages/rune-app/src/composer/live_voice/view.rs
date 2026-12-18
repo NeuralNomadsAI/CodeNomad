@@ -84,7 +84,7 @@ fn occurrence_action(
 }
 
 pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
-    let compact = crate::shell::breakpoints::is_compact_voice_width(s.shell.width());
+    let compact = crate::breakpoints::is_compact_voice_width(s.shell.width());
     let viewport = s.composer.live_voice.floating.viewport();
     let locale = crate::strings::locale();
     let occ = s.composer.live_voice.occurrence();
@@ -263,7 +263,7 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
 }
 
 pub(crate) fn view(s: &State) -> Option<El> {
-    let compact = crate::shell::breakpoints::is_compact_voice_width(s.shell.width());
+    let compact = crate::breakpoints::is_compact_voice_width(s.shell.width());
     // Classic Conversation Mode compact bar when active.
     if crate::chat::speech::is_conversation_mode(s) {
         let pb = &s.transcript_display.messages.speech;

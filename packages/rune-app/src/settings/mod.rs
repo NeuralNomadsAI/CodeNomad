@@ -94,7 +94,8 @@ pub(crate) use appearance::{app_dark, app_locale, render};
 pub(crate) use connection::rebind_home_server;
 pub(crate) use connection::{
     authentication_required, bound_backend, connected, connection_event,
-    conversation_authentication, invalidate, stop_before_conversation, tab_activated,
+    conversation_authentication, invalidate, notification_source, stop_before_conversation,
+    tab_activated,
 };
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 use connection::{provider_changed, provider_stopped};

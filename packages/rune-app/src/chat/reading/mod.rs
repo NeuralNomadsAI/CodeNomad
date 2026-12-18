@@ -32,10 +32,8 @@ pub(crate) use navigation::{
 };
 pub(crate) use replay::{flush_wheel_replay, rearm_replay_on_layout_change, wheel_restore_probe};
 pub(crate) use viewport::{
-    HOVER_COMPOSER, HOVER_MODEL_LIST, HOVER_PENDING_FIELDS, HOVER_RIGHT_PANEL, HOVER_SEARCH_BODY,
-    HOVER_SESSION_LIST, HOVER_SESSION_STACK, HOVER_TIMELINE, InnerScrollRegion,
-    handle_forwarded_history_wheel, history_paging_key, inner_diff_scroller, inner_scroller,
-    track_other_scroller_hover, viewport,
+    InnerScrollRegion, handle_forwarded_history_wheel, history_paging_key, inner_diff_scroller,
+    inner_scroller, viewport,
 };
 pub(crate) use wheel::effective_wheel_delta;
 #[derive(Clone, Debug, PartialEq)]
