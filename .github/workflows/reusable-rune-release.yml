@@ -199,7 +199,7 @@ jobs:
               fi
             fi
 
-            for server_file in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
+            for server_file in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/bundled_plugins/provision.rs; do
               rc=0
               SERVER_SRC=$(fetch_repo_file "$server_file" "$sha") || rc=$?
               if (( rc == 1 )); then
@@ -1584,7 +1584,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
+          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/bundled_plugins/provision.rs; do
             if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
               echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
               exit 1
@@ -1789,7 +1789,7 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/extensions/provision.rs; do
+          for f in packages/server-rs/src/host/mod.rs packages/server-rs/src/host/ui.rs packages/server-rs/src/bundled_plugins/provision.rs; do
             if ! grep -Fq 'macos_bundle_resources_dir' "$f"; then
               echo "Refusing macOS bundle build: ${f} lacks macos_bundle_resources_dir support" >&2
               exit 1
