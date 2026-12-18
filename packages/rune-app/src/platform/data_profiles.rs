@@ -27,6 +27,7 @@ use std::{
 };
 
 pub(crate) use inspect::linked;
+#[cfg(not(mobile))]
 pub(crate) use manage::{choose_next_launch, delete_profile, list};
 #[cfg(not(mobile))]
 pub(super) use relaunch::cancel_relaunch;

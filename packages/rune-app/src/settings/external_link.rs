@@ -1,6 +1,6 @@
 #[derive(Default)]
 pub(crate) struct ExternalLink {
-    failed: bool,
+    pub(super) failed: bool,
     seq: u64,
 }
 
