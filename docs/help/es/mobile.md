@@ -14,16 +14,16 @@ Adjuntar archivos a los mensajes y guardar descargas o informes de diagnóstico 
 
 1. Desde una versión de CodeNomad, descarga el archivo sin firmar `CodeNomad-ios-<version>-unsigned.ipa`.
 2. Instálalo con una herramienta de instalación externa como Sideloadly, que lo firma con tu cuenta de Apple. Con una cuenta gratuita, vuelve a firmarlo e instalarlo cada 7 días; instala las versiones nuevas de la misma forma. En iOS 16 y posteriores, activa el [modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) antes de abrirla por primera vez.
-3. Al abrir la aplicación por primera vez, pega el enlace de emparejamiento del anfitrión en **Dirección o enlace del servidor** y toca **Conectar**.
+3. Para emparejar, pega el enlace de emparejamiento del anfitrión en **Dirección o enlace del servidor** y toca **Conectar**, o escanea su código QR con el botón junto al campo. El botón QR también funciona al volver a emparejar.
 
-Al adjuntar un archivo o guardar una descarga o un informe se abre el selector del sistema. Pega los enlaces de emparejamiento en **Dirección o enlace del servidor**, instala un IPA más reciente para actualizar y lee las notificaciones en la aplicación. Usa un navegador compatible para vistas previas web o funciones de voz.
+Al adjuntar un archivo o guardar una descarga o un informe se abre el selector del sistema. Instala un IPA más reciente para actualizar y lee las notificaciones en la aplicación. Usa un navegador compatible para vistas previas web o funciones de voz.
 
 ## Conectarse desde un teléfono o tableta {#connect}
 
 Los servidores guardados están disponibles en **Explorar** en una pestaña vacía y en **Configuración → Servidores**. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
 1. En el anfitrión, abre **Configuración** → **Acceso remoto** → **Control remoto**. Elige **Iniciar control remoto** o [habilita el acceso directo](remote-access.md#enable-direct-access), selecciona una **Dirección HTTPS** accesible en **Emparejamiento HTTPS directo** y elige **Crear enlace de emparejamiento HTTPS**.
-2. En la aplicación Android, usa el escáner situado junto a **Dirección o enlace del servidor**. En Android o iOS también puedes pegar el enlace en ese campo. Para usar el navegador, escanea el QR con la cámara o abre el enlace en el navegador que vayas a seguir usando.
+2. En la aplicación Android o iOS, usa el escáner situado junto a **Dirección o enlace del servidor**, o pega el enlace en ese campo. Para usar el navegador, escanea el QR con la cámara o abre el enlace en el navegador que vayas a seguir usando.
 
 El acceso directo requiere enrutamiento y HTTPS en la dirección seleccionada. Para un certificado generado en una dirección de LAN o Tailscale, CodeNomad lo verifica mediante el enlace o código QR de emparejamiento. En un navegador, establece primero la confianza del certificado. Si borras los datos del sitio o cambias de perfil del navegador, [empareja de nuevo](remote-control.md#re-pair).
 

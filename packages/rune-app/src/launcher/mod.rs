@@ -193,7 +193,10 @@ pub struct Launcher {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) qr_scan_generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) qr_scan_read: Option<(u64, Receiver<std::result::Result<String, &'static str>>)>,
+    pub(super) qr_scan_read: Option<(
+        u64,
+        Receiver<std::result::Result<Option<String>, &'static str>>,
+    )>,
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     pub(crate) pairing_loopback_base: Option<String>,
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
@@ -450,7 +453,7 @@ impl Launcher {
         if self.qr_scan_enabled_for_test {
             return true;
         }
-        cfg!(target_os = "android")
+        cfg!(any(target_os = "android", target_os = "ios"))
     }
 }
 

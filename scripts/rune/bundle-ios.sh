@@ -60,6 +60,7 @@ cat > "$app/Info.plist" <<PLIST
     </dict>
   </dict>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <key>NSCameraUsageDescription</key><string>CodeNomad uses the camera to scan server pairing QR codes.</string>
   <key>NSLocalNetworkUsageDescription</key><string>CodeNomad connects to your CodeNomad server on this network.</string>
 </dict></plist>
 PLIST

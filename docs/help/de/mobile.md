@@ -14,16 +14,16 @@ Dateianhänge in Eingaben sowie das Speichern von Downloads und Diagnoseberichte
 
 1. Laden Sie aus einer CodeNomad-Version die unsignierte `CodeNomad-ios-<version>-unsigned.ipa` herunter.
 2. Installieren Sie sie mit einem Sideloading-Werkzeug wie Sideloadly, das sie mit Ihrem Apple-Konto signiert. Mit einem kostenlosen Konto signieren und installieren Sie sie alle 7 Tage erneut; neuere Versionen installieren Sie auf dieselbe Weise. Aktivieren Sie unter iOS 16 und neuer vor dem ersten Öffnen den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
-3. Fügen Sie beim ersten Start den Kopplungslink des Hosts in **Serveradresse oder -link** ein und tippen Sie auf **Verbinden**.
+3. Fügen Sie zur Kopplung den Kopplungslink des Hosts in **Serveradresse oder -link** ein und tippen Sie auf **Verbinden**, oder scannen Sie seinen QR-Code mit der Schaltfläche daneben. Die QR-Schaltfläche funktioniert auch beim erneuten Koppeln.
 
-Beim Anhängen einer Datei oder Speichern eines Downloads oder Berichts öffnet sich die Systemdateiauswahl. Fügen Sie Kopplungslinks in **Serveradresse oder -link** ein, installieren Sie zur Aktualisierung eine neuere IPA und lesen Sie Benachrichtigungen in der App. Nutzen Sie einen unterstützten Browser für Webvorschauen und Sprachfunktionen.
+Beim Anhängen einer Datei oder Speichern eines Downloads oder Berichts öffnet sich die Systemdateiauswahl. Installieren Sie zur Aktualisierung eine neuere IPA und lesen Sie Benachrichtigungen in der App. Nutzen Sie einen unterstützten Browser für Webvorschauen und Sprachfunktionen.
 
 ## Mit Telefon oder Tablet verbinden {#connect}
 
 Gespeicherte Server sind über **Durchsuchen** im leeren Tab und **Einstellungen → Server** verfügbar. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
 1. Öffnen Sie auf dem Host **Einstellungen** → **Remote-Zugriff** → **Fernsteuerung**. Wählen Sie **Fernsteuerung starten** oder [aktivieren Sie den Direktzugriff](remote-access.md#enable-direct-access), wählen Sie unter **Direkte HTTPS-Kopplung** eine erreichbare **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.
-2. Verwenden Sie in der Android-App den Scanner neben **Serveradresse oder -link**. Auf Android und iOS können Sie dort auch den Link einfügen. Für den Browser scannen Sie den QR-Code mit der Kamera oder öffnen den Link im Browser, den Sie weiter nutzen möchten.
+2. Verwenden Sie in der Android- oder iOS-App den Scanner neben **Serveradresse oder -link**, oder fügen Sie dort den Link ein. Für den Browser scannen Sie den QR-Code mit der Kamera oder öffnen den Link im Browser, den Sie weiter nutzen möchten.
 
 Direkter Zugriff erfordert Routing und HTTPS für die gewählte Adresse. Bei einem generierten Zertifikat für eine LAN- oder Tailscale-Adresse prüft CodeNomad es anhand des Kopplungslinks oder QR-Codes. Richten Sie im Browser zuerst das Zertifikatsvertrauen ein. Wenn Sie Websitedaten löschen oder das Browserprofil wechseln, [koppeln Sie erneut](remote-control.md#re-pair).
 

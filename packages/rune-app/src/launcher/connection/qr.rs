@@ -6,8 +6,8 @@ pub(crate) const ANDROID_QR_SCAN_MIME: &str = "application/vnd.codenomad.qr-pair
 const QR_ERROR_CAMERA_PERMISSION_DENIED: &str = "camera_permission_denied";
 const MAX_QR_PAYLOAD_BYTES: usize = 4096;
 
-pub(crate) fn qr_scan_available(address_disabled: bool, android: bool) -> bool {
-    android && !address_disabled
+pub(crate) fn qr_scan_available(address_disabled: bool, mobile_scanner: bool) -> bool {
+    mobile_scanner && !address_disabled
 }
 
 pub(crate) fn qr_scan_error_key(message: &str) -> &'static str {
@@ -82,9 +82,9 @@ pub(crate) fn finish_qr_scan_pick(
                     Ok(bytes) if bytes.len() > MAX_QR_PAYLOAD_BYTES => {
                         Err("remoteBrowse.pairingExpired")
                     }
-                    Ok(bytes) => {
-                        String::from_utf8(bytes).map_err(|_| "remoteBrowse.pairingExpired")
-                    }
+                    Ok(bytes) => String::from_utf8(bytes)
+                        .map(Some)
+                        .map_err(|_| "remoteBrowse.pairingExpired"),
                     Err(_) => Err("settings.info.actions.failed"),
                 };
                 let _ = out.send(outcome).await;
@@ -118,14 +118,30 @@ pub(crate) fn start_qr_scan(s: &mut State, tx: &mut Tx) {
     l.qr_scan_pending = true;
     l.qr_scan_read = None;
     l.error = None;
-    let options = rune::file_dialog::FileDialogOptions {
-        title: crate::strings::t("remoteControl.pairing.qrAlt").into(),
-        filters: vec![("QR".into(), vec![ANDROID_QR_SCAN_MIME.into()])],
-        ..Default::default()
-    };
-    tx.pick_file(options, move |s: &mut State, result, _| {
-        finish_qr_scan_pick(s, generation, result);
-    });
+    #[cfg(all(target_os = "ios", not(test)))]
+    {
+        let _ = tx;
+        let (out, input) = bounded(1);
+        let wake = l.wake.clone();
+        l.qr_scan_read = Some((generation, input));
+        let title = crate::strings::t("remoteControl.pairing.qrAlt");
+        let cancel = crate::strings::t("alertDialog.actions.cancel");
+        crate::platform::ios_qr_scan::start(title, cancel, move |outcome| {
+            let _ = out.try_send(outcome);
+            wake();
+        });
+    }
+    #[cfg(not(all(target_os = "ios", not(test))))]
+    {
+        let options = rune::file_dialog::FileDialogOptions {
+            title: crate::strings::t("remoteControl.pairing.qrAlt").into(),
+            filters: vec![("QR".into(), vec![ANDROID_QR_SCAN_MIME.into()])],
+            ..Default::default()
+        };
+        tx.pick_file(options, move |s: &mut State, result, _| {
+            finish_qr_scan_pick(s, generation, result);
+        });
+    }
 }
 
 pub(in crate::launcher) fn poll_qr_scan(s: &mut State) -> bool {
@@ -149,7 +165,8 @@ pub(in crate::launcher) fn poll_qr_scan(s: &mut State) -> bool {
         return false;
     };
     match outcome {
-        Ok(raw) => apply_qr_scan_payload(s, &raw),
+        Ok(Some(raw)) => apply_qr_scan_payload(s, &raw),
+        Ok(None) => {}
         Err(error) => {
             if let Some(l) = s.screen.launcher_mut() {
                 l.error = Some(error);

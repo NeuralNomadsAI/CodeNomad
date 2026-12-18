@@ -13,6 +13,9 @@ pub(crate) mod data_profiles;
 mod device_file;
 pub(crate) mod device_picker;
 pub(crate) mod diagnostics;
+#[cfg(any(target_os = "ios", test))]
+#[allow(unsafe_code)]
+pub(crate) mod ios_qr_scan;
 pub(crate) mod keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod launch;

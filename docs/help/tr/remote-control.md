@@ -42,7 +42,7 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Tünel kapalıyken cihazları yerel ağ veya Tailscale üzerinden doğrudan eşleştirebilirsiniz. Bağlantıyı CodeNomad’a yapıştırın veya Android’de CodeNomad ile eşleştirme QR kodunu tarayın. CodeNomad, oluşturulan sertifikayı bağlantıdan doğrular. Sertifika değişirse yeni bir bağlantıyla tekrar eşleştirin. Kayıtlı sunucuyu **Gözat** bölümünde seçip bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırın. Tarayıcılar sertifikaya güvenmiyorsa uyarı gösterir. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) [güvenilir TLS](remote-access.md#tls) kullanır.
+Tünel kapalıyken cihazları yerel ağ veya Tailscale üzerinden doğrudan eşleştirebilirsiniz. Bağlantıyı CodeNomad’a yapıştırın veya Android veya iOS’ta CodeNomad ile eşleştirme QR kodunu tarayın. CodeNomad, oluşturulan sertifikayı bağlantıdan doğrular. Sertifika değişirse yeni bir bağlantıyla tekrar eşleştirin. Kayıtlı sunucuyu **Gözat** bölümünde seçip bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırın. Tarayıcılar sertifikaya güvenmiyorsa uyarı gösterir. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) [güvenilir TLS](remote-access.md#tls) kullanır.
 
 Aynı tarayıcı profilinde birden fazla eşleştirmeyi korumak için farklı ana makine adları kullanın. Aynı ana makine adının tüm bağlantı noktaları çerezleri paylaşır; başka bir bağlantı noktasında eşleştirme yapmak tarayıcının önceki eşleştirme çerezini değiştirir.
 
@@ -72,7 +72,7 @@ Yerel sunucu parolası değiştiğinde cihaz eşleştirmeleri korunur. **Uzaktan
 
 1. Tarayıcı **Bu cihazı yeniden eşleştirin** gösterirse sayfayı açık tutun. Uygulamada kayıtlı sunucu veya proje satırından bağlantı formunu açın.
 2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçeneğini kullanın. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** altında ilk **HTTPS adresi** değerini seçip **HTTPS eşleştirme bağlantısı oluştur** seçeneğini kullanın.
-3. Bağlantıyı aynı tarayıcı profilinde açıp bekleyen sayfaya dönün. Sayfa yeniden odaklandığında veya görünür olduğunda bağlantıyı otomatik olarak kontrol eder; elle kontrol için **Bağlantıyı kontrol et** seçeneği de kullanılabilir. Kayıtlı sunucunun bağlantı formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini kullanın. Android uygulaması **Sunucu adresi veya bağlantısı** alanını gösteriyorsa bunun yerine yanındaki düğmeyle yeni QR kodunu tarayabilirsiniz.
+3. Bağlantıyı aynı tarayıcı profilinde açıp bekleyen sayfaya dönün. Sayfa yeniden odaklandığında veya görünür olduğunda bağlantıyı otomatik olarak kontrol eder; elle kontrol için **Bağlantıyı kontrol et** seçeneği de kullanılabilir. Kayıtlı sunucunun bağlantı formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini kullanın. Android veya iOS uygulaması **Sunucu adresi veya bağlantısı** alanını gösteriyorsa bunun yerine yanındaki düğmeyle yeni QR kodunu tarayabilirsiniz.
 
 Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin.
 
