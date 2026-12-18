@@ -14,6 +14,14 @@ pub(crate) struct Recovery {
     pub(crate) password: TextEdit,
 }
 
+impl Recovery {
+    pub(crate) fn is_open(&self) -> bool {
+        self.challenge
+            .as_ref()
+            .is_some_and(|challenge| challenge.required && !challenge.dismissed)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
     Direct,
@@ -585,10 +593,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
 }
 
 pub(crate) fn open(s: &State) -> bool {
-    s.direct_authentication
-        .challenge
-        .as_ref()
-        .is_some_and(|challenge| challenge.required && !challenge.dismissed)
+    s.direct_authentication.is_open()
 }
 
 #[cfg(test)]

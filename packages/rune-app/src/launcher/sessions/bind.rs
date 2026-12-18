@@ -244,7 +244,8 @@ fn bind_at(
         s.saved_form_drafts.save(out_base, out_ws, out_ses, agent);
     }
     if !transition.same_session {
-        crate::chat::session_cache::remember(s);
+        let hooks = s.transcript_display.launcher_hooks();
+        (hooks.remember_snapshot)(s);
     }
     let draft = crate::workspace::bound_with_adopt_and_checkout(
         s,
@@ -332,7 +333,7 @@ fn bind_at(
     });
     let cache_scope = cold.as_ref().and_then(|cold| {
         let project = s.screen.launcher()?.project.as_ref()?;
-        crate::chat::session_cache::Scope::new(&b, &project.path, cold.stamp.as_deref()?)
+        crate::session_snapshot::Scope::new(&b, &project.path, cold.stamp.as_deref()?)
     });
     let filter_header = crate::settings::window_filter_header(s);
     b.set_window_filter(filter_header.clone());
@@ -365,7 +366,7 @@ fn bind_at(
     if !transition.same_session {
         tx.instant();
         if let Some(bookmark) = &restored_bookmark {
-            crate::chat::reading::Reading::restore(bookmark, tx);
+            bookmark.restore(tx);
         } else {
             tx.scroll_to_bottom_instant("history");
         }
@@ -375,15 +376,16 @@ fn bind_at(
 fn hydrate_cold_preview(
     s: &mut State,
     mut cold: Option<ColdHistory>,
-    cache_scope: Option<crate::chat::session_cache::Scope>,
+    cache_scope: Option<crate::session_snapshot::Scope>,
     filter_header: Option<&str>,
     bound_for_tail: &Backend,
-) -> Option<crate::chat::reading::Bookmark> {
+) -> Option<crate::session_snapshot::Bookmark> {
+    let hooks = s.transcript_display.launcher_hooks();
     let may_restore = s
         .workspace
         .as_ref()
         .is_none_or(|ui| ui.transcript_cache_readable());
-    let mut restored_bookmark: Option<crate::chat::reading::Bookmark> = None;
+    let mut restored_bookmark: Option<crate::session_snapshot::Bookmark> = None;
     let cached_snapshot = if may_restore
         && cold.is_some()
         && let Some(scope) = &cache_scope
@@ -396,11 +398,7 @@ fn hydrate_cold_preview(
         if snapshot.hydrated {
             0
         } else {
-            crate::chat::transcript::tail_start_for_visible_rows(
-                s,
-                &snapshot.messages,
-                crate::chat::reader::FIRST_DRAW_ROWS,
-            )
+            (hooks.tail_start_for_visible_rows)(s, &snapshot.messages, hooks.first_draw_rows)
         }
     });
     if let Some(reader) = &mut s.reader
@@ -430,7 +428,7 @@ fn hydrate_cold_preview(
                 s.can_older = snapshot.can_older || skip > 0;
                 reader.cached_context_avail = snapshot.avail_tokens;
                 if hydrated
-                    && let crate::chat::reading::Bookmark::Message { ref id, .. } = bookmark
+                    && let crate::session_snapshot::Bookmark::Message { ref id, .. } = bookmark
                     && s.messages.iter().any(|row| row.id == *id)
                 {
                     restored_bookmark = Some(bookmark);
@@ -458,7 +456,7 @@ fn hydrate_cold_preview(
                 );
                 if let Some((rows, has_older)) = reader_mut.take_fast_tail(bound_for_tail, |rows| {
                     rows.iter()
-                        .any(|row| crate::chat::transcript::row_has_visible_content(s, row))
+                        .any(|row| (hooks.row_has_visible_content)(s, row))
                 }) {
                     s.messages = rows;
                     s.can_older = has_older;
@@ -479,12 +477,10 @@ fn hydrate_cold_preview(
                 let (rows, can_older) = if upgrading_preview {
                     (page.rows, page.older.is_some())
                 } else {
-                    let first_rows = crate::chat::reader::FIRST_DRAW_ROWS;
+                    let first_rows = hooks.first_draw_rows;
                     let mut rows = page.rows;
                     if reader_mut.awaiting_first_draw().is_some() && rows.len() > first_rows {
-                        let start = crate::chat::transcript::tail_start_for_visible_rows(
-                            s, &rows, first_rows,
-                        );
+                        let start = (hooks.tail_start_for_visible_rows)(s, &rows, first_rows);
                         if start > 0 {
                             rows = rows.split_off(start);
                             (rows, true)

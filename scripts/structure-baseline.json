@@ -6,7 +6,6 @@
   "oversizedFiles": {},
   "cycles": {
     "packages/rune-app/src": [
-      "chat <-> launcher",
       "chat <-> shell",
       "chat <-> workspace",
       "composer <-> workspace",

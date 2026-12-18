@@ -19,6 +19,7 @@ mod passage_tests;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use crate::session_snapshot::Bookmark;
 pub(super) use anchor::row;
 pub(crate) use anchor::{preserve_on_resize, restore_position};
 pub(crate) use frame_restore::probe_resuming_scroll;
@@ -36,11 +37,6 @@ pub(crate) use viewport::{
     inner_scroller, viewport,
 };
 pub(crate) use wheel::effective_wheel_delta;
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Bookmark {
-    Latest,
-    Message { id: String, offset: f32 },
-}
 
 const ROTATION_VISIBLE_FLOOR: f32 = 24.0;
 
@@ -695,14 +691,6 @@ impl Reading {
     }
 
     pub(crate) fn restore(bookmark: &Bookmark, tx: &mut Tx) {
-        tx.instant();
-        match bookmark {
-            Bookmark::Latest => {
-                tx.scroll_to_bottom_instant("history");
-                // Also append to scroll_offsets so Latest beats an earlier same-frame scroll_key_to.
-                tx.scroll_to_y("history", f32::MAX);
-            }
-            Bookmark::Message { id, offset } => tx.scroll_key_to(id, *offset),
-        };
+        bookmark.restore(tx);
     }
 }

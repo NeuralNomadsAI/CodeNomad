@@ -1,5 +1,7 @@
 //! The latest settled conversation prose, available as a provisional first frame.
-use crate::{Message, State, backend::Backend, history::Row};
+use crate::session_snapshot::valid_row_id;
+pub(crate) use crate::session_snapshot::{Scope, Snapshot};
+use crate::{Message, State, history::Row};
 use std::collections::VecDeque;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,60 +27,6 @@ const MAX_WARM_BYTES: usize = 24 * 1024 * 1024;
 const MAX_WARM_BYTES_PER_SESSION: usize = 2 * 1024 * 1024;
 #[cfg(target_arch = "wasm32")]
 const MAX_WARM_BYTES: usize = 8 * 1024 * 1024;
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Scope {
-    server: String,
-    root: String,
-    session: String,
-    placement: String,
-}
-
-impl Scope {
-    pub(crate) fn new(backend: &Backend, root: &str, placement: &str) -> Option<Self> {
-        let scope = Self {
-            server: backend.client.server_identity()?.into(),
-            root: root.into(),
-            session: backend.session.clone(),
-            placement: placement.into(),
-        };
-        scope.valid().then_some(scope)
-    }
-
-    fn valid(&self) -> bool {
-        !self.server.is_empty()
-            && self.server.len() <= 256
-            && self.root.len() <= 16 * 1024
-            && codenomad_client::absolute_server_path(&self.root)
-            && valid_row_id(&self.session)
-            && self.placement.len() == 64
-            && self.placement.bytes().all(|b| b.is_ascii_hexdigit())
-    }
-
-    fn same_session(&self, other: &Self) -> bool {
-        self.server == other.server
-            && self.session == other.session
-            && codenomad_client::same_server_path(&self.root, &other.root)
-    }
-}
-
-fn valid_row_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 256
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-#[derive(Clone)]
-pub(crate) struct Snapshot {
-    pub(crate) messages: Vec<Row>,
-    pub(crate) can_older: bool,
-    pub(crate) avail_tokens: Option<u64>,
-    pub(crate) hydrated: bool,
-    pub(crate) bookmark: crate::chat::reading::Bookmark,
-    pub(crate) filter_header: Option<String>,
-}
 
 #[derive(Clone)]
 struct Entry {

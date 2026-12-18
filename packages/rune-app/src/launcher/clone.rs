@@ -109,7 +109,7 @@ fn blocked_by_higher_modal(s: &State) -> bool {
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) {
+    if s.direct_authentication.is_open() {
         return true;
     }
     s.screen
