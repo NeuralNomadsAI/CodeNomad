@@ -2,6 +2,7 @@ use crate::history;
 use serde_json::json;
 
 mod anchoring;
+mod clipping_stability;
 mod nested_and_links;
 mod reveal_and_protection;
 
