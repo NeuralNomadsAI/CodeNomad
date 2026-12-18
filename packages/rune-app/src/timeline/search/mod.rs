@@ -306,10 +306,9 @@ pub(crate) fn open_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-#[cfg(test)]
 pub(crate) fn keys(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    close_key(s, event, tx)
-        || (!crate::shell::shortcut_blocked(s, event, tx) && open_key(s, event, tx))
+    let blocked = s.shell.shortcut_blocked_fn();
+    close_key(s, event, tx) || (!blocked(s, event, tx) && open_key(s, event, tx))
 }
 
 fn is_deleting_session(s: &State, project_id: &str, session_id: &str) -> bool {

@@ -80,7 +80,10 @@ pub(in crate::shell) fn matching_shortcut(
 }
 
 pub(in crate::shell) fn execute(s: &State, id: &str) {
-    if let Some((_, preference, _)) = COMMANDS.iter().find(|(key, _, _)| *key == id) {
+    if let Some((preference, _)) = COMMANDS
+        .iter()
+        .find(|(preference, _)| preference.shortcut_id() == id)
+    {
         preference.apply(s);
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::shell;
 
 #[test]
 fn rendered_saved_server_rejects_a_changed_destination() {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::shell;
 
 #[test]
 fn recent_folder_display_and_keys_match_solid_contract() {

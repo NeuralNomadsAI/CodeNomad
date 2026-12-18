@@ -1,4 +1,5 @@
 use super::*;
+use crate::shell::directory_browser;
 use codenomad_client::workspaces_clone::repository_folder_name;
 use std::{
     sync::{Arc, Mutex, mpsc},
