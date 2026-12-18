@@ -23,16 +23,12 @@ impl TransportLoop<'_> {
         let in_overlap = match self.reader.overlap_fence {
             Some(cap) if v <= cap => true,
             Some(_) => {
-                self.reader.overlap_fence = None;
-                self.reader.overlap_snapshot_ids.clear();
+                self.reader.clear_overlap();
                 false
             }
             None => false,
         };
-        if in_overlap
-            && matches!(kind, "session.text.delta" | "session.reasoning.delta")
-            && self.reader.overlap_snapshot_ids.contains(id)
-        {
+        if in_overlap && self.is_overlap_delta(kind, id, native) {
             return Step::Continue;
         }
         if self.reader.streaming_reconcile
@@ -459,5 +455,39 @@ impl TransportLoop<'_> {
             _ => {}
         }
         Step::Proceed
+    }
+
+    fn is_overlap_delta(&self, kind: &str, id: &str, native: &serde_json::Value) -> bool {
+        match kind {
+            "session.text.delta" => {
+                if !self.reader.overlap_snapshot.has_text(id) {
+                    return false;
+                }
+                let ordinal = if native["data"]["ordinal"].is_null() {
+                    self.reader
+                        .resident
+                        .iter()
+                        .rposition(|row| row.id == id)
+                        .and_then(|idx| {
+                            self.reader.resident[idx]
+                                .parts
+                                .iter()
+                                .filter(|part| matches!(part, Part::Text(_)))
+                                .count()
+                                .checked_sub(1)
+                        })
+                } else {
+                    native["data"]["ordinal"]
+                        .as_u64()
+                        .and_then(|o| usize::try_from(o).ok())
+                };
+                ordinal.is_some_and(|o| self.reader.overlap_snapshot.contains_text(id, o))
+            }
+            "session.reasoning.delta" => native["data"]["ordinal"]
+                .as_u64()
+                .and_then(|o| usize::try_from(o).ok())
+                .is_some_and(|o| self.reader.overlap_snapshot.contains_reasoning(id, o)),
+            _ => false,
+        }
     }
 }

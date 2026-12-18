@@ -340,3 +340,71 @@ pub(super) fn drain_resident_inbox_overlaps(
     });
     removed
 }
+
+#[derive(Default)]
+struct OverlapRow {
+    text_ordinals: Vec<usize>,
+    reasoning_ordinals: Vec<usize>,
+}
+
+/// Non-empty assistant text and reasoning ordinals present in an incomplete HTTP snapshot.
+/// Only deltas targeting these parts can duplicate bytes already captured in the snapshot.
+#[derive(Default)]
+pub(in crate::recovery) struct OverlapSnapshot {
+    rows: HashMap<String, OverlapRow>,
+}
+
+impl OverlapSnapshot {
+    pub(in crate::recovery) fn from_rows(rows: &[history::Row]) -> Self {
+        let mut snapshot = Self::default();
+        for row in rows {
+            if row.role != "assistant" || row.completed {
+                continue;
+            }
+            let mut entry = OverlapRow::default();
+            let mut text_ordinal = 0usize;
+            for part in &row.parts {
+                match part {
+                    Part::Text(text) => {
+                        if !text.text.is_empty() {
+                            entry.text_ordinals.push(text_ordinal);
+                        }
+                        text_ordinal += 1;
+                    }
+                    Part::Reasoning(reasoning) => {
+                        if !reasoning.text.is_empty() || reasoning.units > 0 {
+                            entry.reasoning_ordinals.push(reasoning.ordinal);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !entry.text_ordinals.is_empty() || !entry.reasoning_ordinals.is_empty() {
+                snapshot.rows.insert(row.id.clone(), entry);
+            }
+        }
+        snapshot
+    }
+
+    pub(in crate::recovery) fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    pub(in crate::recovery) fn has_text(&self, id: &str) -> bool {
+        self.rows
+            .get(id)
+            .is_some_and(|row| !row.text_ordinals.is_empty())
+    }
+
+    pub(in crate::recovery) fn contains_text(&self, id: &str, ordinal: usize) -> bool {
+        self.rows
+            .get(id)
+            .is_some_and(|row| row.text_ordinals.contains(&ordinal))
+    }
+
+    pub(in crate::recovery) fn contains_reasoning(&self, id: &str, ordinal: usize) -> bool {
+        self.rows
+            .get(id)
+            .is_some_and(|row| row.reasoning_ordinals.contains(&ordinal))
+    }
+}
