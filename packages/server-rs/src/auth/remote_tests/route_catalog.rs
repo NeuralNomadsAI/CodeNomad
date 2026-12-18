@@ -71,6 +71,7 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             .merge(crate::git::routes())
             .merge(crate::missions::routes())
             .merge(crate::opencode::routes())
+            .merge(crate::opencode_proxy::routes())
             .merge(crate::files::routes())
             .merge(crate::extensions::routes())
             .merge(host_only_probe)

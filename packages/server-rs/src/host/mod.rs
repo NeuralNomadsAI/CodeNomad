@@ -9,7 +9,7 @@ pub mod ui;
 pub mod upgrade;
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io::{self, BufRead},
     net::IpAddr,
     path::{Path, PathBuf},
@@ -55,11 +55,21 @@ pub struct Launch {
     /// `CODENOMAD_LOCKED_HOST`: administrator-locked listening address (`listeningLocked`).
     pub host_locked: bool,
     pub http: Bind,
-    pub https: Option<crate::auth::tls::Settings>,
-    pub auth: crate::auth::Settings,
+    pub https: Option<TlsSettings>,
+    pub auth: crate::auth_types::Settings,
     pub ui: ui::Source,
     pub serve: bool,
     pub remote_control: bool,
+}
+
+/// Where and as what the HTTPS listener runs: interface, public name, `tls/` folder,
+/// supplied key, certificate and CA files, extra certificate names.
+pub struct TlsSettings {
+    pub bind: Bind,
+    pub name: String,
+    pub dir: PathBuf,
+    pub files: [Option<OsString>; 3],
+    pub sans: String,
 }
 
 #[cfg(test)]
@@ -181,7 +191,7 @@ fn parse_close_reason(text: &str) -> Option<&str> {
 /// desktop parent (`CODENOMAD_NATIVE_PARENT=1`), EOF on stdin also cancels `stop` so an orphaned
 /// server exits cleanly if the parent dies abruptly (e.g. SIGKILL on Unix); standalone/detached
 /// launches ignore EOF as before.
-pub fn read_stdin(stop: CancellationToken, app: crate::Shared) {
+pub fn read_stdin(stop: CancellationToken, mut on_control: impl FnMut(&str) + Send + 'static) {
     let shutdown_on_eof = native_parent::available();
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
@@ -191,7 +201,7 @@ pub fn read_stdin(stop: CancellationToken, app: crate::Shared) {
                 return;
             }
             if !native_parent::handle_line(text) && !stop.is_cancelled() && native_parent::available() {
-                crate::auth::managed::handle_control_if(text, &app.auth, || !stop.is_cancelled(), line);
+                on_control(text);
             }
         });
     });

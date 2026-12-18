@@ -155,7 +155,7 @@ async fn session_record_segment_checked(
             budget.deadline,
             tokio::task::spawn_blocking(move || {
                 let _permit = parse_permit;
-                crate::sessions::media_stream::extract_session_record(&raw, &expected, strict_id)
+                crate::opencode_wire::extract_session_record(&raw, &expected, strict_id)
             }),
         )
         .await
@@ -163,7 +163,7 @@ async fn session_record_segment_checked(
         .map_err(|_| RecordLookupError::Error(upstream_error()))?
         .map_err(|_| RecordLookupError::Error(upstream_error()))
     } else {
-        crate::sessions::media_stream::extract_session_record(&raw, id, strict_id)
+        crate::opencode_wire::extract_session_record(&raw, id, strict_id)
             .map_err(|_| RecordLookupError::Error(upstream_error()))
     }
 }
@@ -212,6 +212,53 @@ pub(crate) async fn session_location_checked(
         return Ok(None);
     }
     record["location"]["directory"].as_str().map(|dir| Some(dir.to_owned())).ok_or(SessionLocationError::LookupFailed)
+}
+
+pub async fn verify_mutation(app: &App, id: &str, directory: &str, record: &Value) -> Result<(), Error> {
+    let endpoint = app.native.endpoint().ok_or_else(upstream_error)?;
+    verify_mutation_at(app, &endpoint, id, directory, record).await
+}
+
+pub(crate) async fn verify_mutation_at(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    id: &str,
+    directory: &str,
+    record: &Value,
+) -> Result<(), Error> {
+    verify_ordinary_session_at(app, endpoint, id, directory, None, record).await
+}
+
+pub(crate) async fn verify_ordinary_session_at(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    id: &str,
+    directory: &str,
+    workspace_id: Option<&str>,
+    record: &Value,
+) -> Result<(), Error> {
+    verify_ordinary_session_before(app, endpoint, id, directory, workspace_id, record, &ProofReadBudget::new()).await
+}
+
+pub(crate) async fn verify_ordinary_session_before(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    id: &str,
+    directory: &str,
+    workspace_id: Option<&str>,
+    record: &Value,
+    budget: &ProofReadBudget,
+) -> Result<(), Error> {
+    crate::opencode_wire::verify_ordinary_session_before(
+        app.native.client_for(endpoint),
+        endpoint,
+        id,
+        directory,
+        workspace_id,
+        record,
+        budget,
+    )
+    .await
 }
 
 #[cfg(test)]

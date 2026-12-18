@@ -113,7 +113,7 @@ impl RemoteBundle {
             Some(response) => response,
             None if matches!(self, Self::Solid(_))
                 && path != "/index.html"
-                && req.extensions().get::<crate::auth::Principal>().is_some() =>
+                && req.extensions().get::<crate::auth_types::Principal>().is_some() =>
             {
                 asset(dir, req.method(), "/index.html", req.headers())
                     .await
@@ -193,7 +193,7 @@ pub async fn serve(source: &Source, req: Request) -> Response {
         Source::Dir(dir, _) => {
             let (head, _) = req.into_parts();
             let path = if head.uri.path() == "/" { "/index.html" } else { head.uri.path() };
-            let signed_in = head.extensions.get::<crate::auth::Principal>().is_some();
+            let signed_in = head.extensions.get::<crate::auth_types::Principal>().is_some();
             if let Some(response) = asset(dir, &head.method, path, &head.headers).await {
                 if !signed_in
                     && response
@@ -201,7 +201,7 @@ pub async fn serve(source: &Source, req: Request) -> Response {
                         .get(header::CONTENT_TYPE)
                         .is_some_and(|mime| mime == "text/html; charset=utf-8")
                 {
-                    return crate::auth::found("/login");
+                    return crate::auth_types::found("/login");
                 }
                 return response;
             }

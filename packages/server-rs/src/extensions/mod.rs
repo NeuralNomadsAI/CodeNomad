@@ -1,9 +1,4 @@
-//! Panel extensions (inspected, stored and served sandboxed) and the bundled OpenCode
-//! plugins: payloads (`artifact`), provisioning, readiness and their lifecycle.
-pub mod artifact;
-pub mod lifecycle;
-pub mod provision;
-pub mod readiness;
+//! Panel extensions (inspected, stored and served sandboxed) and panel scripts.
 mod script_dev_folder;
 mod script_notes;
 pub(crate) mod script_plugin_data;
@@ -435,8 +430,6 @@ pub async fn panel(
 
 #[cfg(test)]
 mod tests {
-    mod provision_recovery;
-
     use super::*;
     use crate::{auth, files::watch::Watches, opencode, settings};
     use std::{fs, io::Write, sync::Arc, time::Duration};

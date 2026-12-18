@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     App, Shared, Workspace,
     auth::Principal,
-    opencode::{Endpoint, proxy::guards, read_json, session_record_at},
+    opencode::{Endpoint, read_json, session_record_at, verify_mutation_at},
     shared::panic_guard::Lock,
 };
 
@@ -250,7 +250,7 @@ pub async fn route(
             crate::worktrees::fence::identity(&owned.checkout),
             crate::worktrees::fence::session(&session_id),
         ])?;
-        guards::verify_mutation_at(&app, &endpoint, &session_id, &session_dir, &session).await.ok()?;
+        verify_mutation_at(&app, &endpoint, &session_id, &session_dir, &session).await.ok()?;
         // Omit `project` so children moved to another project are still detected before recursive DELETE.
         let children = native_get(
             &app,

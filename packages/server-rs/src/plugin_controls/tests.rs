@@ -381,11 +381,12 @@ fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims(
     let dir = crate::shared::test_dir("managed-disc");
     let config = dir.join("profile").join("opencode");
     std::fs::create_dir_all(&config).unwrap();
-    let paths = crate::extensions::provision::namespace(config.to_str().unwrap()).unwrap();
+    let paths = crate::bundled_plugins::provision::namespace(config.to_str().unwrap()).unwrap();
     let bundle = b"// CodeNomad plugin IDs: [\"codenomad\",\"codenomad.missions\"]\nexport const desktopPlugin = () => ({})\nexport const missionsPlugin = () => ({})\n";
 
-    let desktop = crate::extensions::provision::install("codenomad", bundle, None, &paths, "").unwrap();
-    let missions = crate::extensions::provision::install("missions", bundle, Some(b"provider"), &paths, "").unwrap();
+    let desktop = crate::bundled_plugins::provision::install("codenomad", bundle, None, &paths, "").unwrap();
+    let missions =
+        crate::bundled_plugins::provision::install("missions", bundle, Some(b"provider"), &paths, "").unwrap();
 
     let style = Style::host();
     let found = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
@@ -407,7 +408,7 @@ fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims(
 
     // Reject a bundle whose header omits the shim's plugin ID.
     let bad_bundle = b"// CodeNomad plugin IDs: [\"codenomad\"]\nexport const missionsPlugin = () => ({})\n";
-    let bad_missions = crate::extensions::provision::install("missions", bad_bundle, None, &paths, "").unwrap();
+    let bad_missions = crate::bundled_plugins::provision::install("missions", bad_bundle, None, &paths, "").unwrap();
     let found_after = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
     let missions_after = managed_desktop_plugins_for_source(&found_after, &missions_entry, style);
     assert_eq!(missions_after.len(), 1);
@@ -429,7 +430,7 @@ fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims(
     assert_eq!(rejected.len(), 1);
     assert_eq!(rejected[0].entry, desktop_entry);
 
-    crate::extensions::provision::dispose(&[desktop, missions, bad_missions]);
+    crate::bundled_plugins::provision::dispose(&[desktop, missions, bad_missions]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

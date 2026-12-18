@@ -1,13 +1,7 @@
-//! Bounded JSON structural validators and O(1)-memory session record extraction.
-use super::{
-    scan::{for_each_json_array_item, for_each_json_object_field, parse_short_string, parse_string},
-    syntax::JsonSyntax,
-};
+//! Bounded JSON structural validators for `reference-v1` user message file lists.
 pub(crate) use crate::shared::json_bounds::{json_bounds_within_while, json_node_count_within};
+use crate::shared::json_scan::{for_each_json_array_item, for_each_json_object_field, parse_short_string};
 
-/// Validates full RFC 8259 JSON syntax on a native `GET /api/session/:id` response and extracts
-/// only `id`, `projectID`, `location.{directory,workspaceID}`, and `revert` without allocating a
-/// `serde_json::Value` tree over ignored fields.
 /// Zero-allocation validator for `reference-v1` user message `files` arrays (matching
 /// `user_files::reference`): avoids allocating a `serde_json::Value` tree even when a file entry
 /// carries a multi-megabyte `name`, while strictly checking every key and value type.
@@ -93,95 +87,4 @@ pub(crate) fn valid_reference_files(raw: &str, max_count: usize) -> bool {
     })
     .is_some()
         && ok
-}
-
-pub(crate) fn extract_session_record(raw: &[u8], id: &str, strict_id: bool) -> Result<serde_json::Value, ()> {
-    let raw = raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(raw);
-    let text = std::str::from_utf8(raw).map_err(|_| ())?;
-    let mut syntax = JsonSyntax::new();
-    syntax.feed(raw);
-    if !syntax.is_valid_eof() {
-        return Err(());
-    }
-    let mut has_data = false;
-    let mut data_raw: Option<&str> = None;
-    for_each_json_object_field(text, |k, v| {
-        if k == "data" {
-            has_data = true;
-            data_raw = Some(v);
-        }
-    })
-    .ok_or(())?;
-    let obj_raw = if has_data { data_raw.ok_or(())?.trim() } else { text.trim() };
-    if !obj_raw.starts_with('{') {
-        return Err(());
-    }
-    let (mut id_raw, mut project_raw, mut location_raw, mut revert_raw) = (None, None, None, None);
-    for_each_json_object_field(obj_raw, |k, v| match k {
-        "id" => id_raw = Some(v),
-        "projectID" => project_raw = Some(v),
-        "location" => location_raw = Some(v),
-        "revert" => revert_raw = Some(v),
-        _ => {}
-    })
-    .ok_or(())?;
-    let mut out = serde_json::Map::new();
-    if let Some(v) = id_raw {
-        if !json_node_count_within(v.as_bytes(), 16) {
-            return Err(());
-        }
-        let val: serde_json::Value = serde_json::from_str(v).map_err(|_| ())?;
-        if strict_id && val.as_str() != Some(id) {
-            return Err(());
-        }
-        out.insert("id".into(), val);
-    } else if strict_id {
-        return Err(());
-    }
-    if let Some(v) = project_raw {
-        if !json_node_count_within(v.as_bytes(), 16) {
-            return Err(());
-        }
-        out.insert("projectID".into(), serde_json::from_str(v).map_err(|_| ())?);
-    }
-    if let Some(loc) = location_raw {
-        let loc = loc.trim();
-        if loc.starts_with('{') {
-            let (mut dir_raw, mut ws_raw) = (None, None);
-            for_each_json_object_field(loc, |k, v| match k {
-                "directory" => dir_raw = Some(v),
-                "workspaceID" => ws_raw = Some(v),
-                _ => {}
-            })
-            .ok_or(())?;
-            let mut loc_map = serde_json::Map::new();
-            if let Some(v) = dir_raw {
-                if !json_node_count_within(v.as_bytes(), 16) {
-                    return Err(());
-                }
-                loc_map.insert("directory".into(), serde_json::from_str(v).map_err(|_| ())?);
-            }
-            if let Some(v) = ws_raw {
-                let kept = if v.len() <= 2048
-                    && let Some(s) = parse_string(v)
-                    && s.len() <= 514
-                {
-                    serde_json::Value::String(s)
-                } else {
-                    serde_json::Value::Null
-                };
-                loc_map.insert("workspaceID".into(), kept);
-            }
-            out.insert("location".into(), serde_json::Value::Object(loc_map));
-        } else if json_node_count_within(loc.as_bytes(), 16) {
-            out.insert("location".into(), serde_json::from_str(loc).map_err(|_| ())?);
-        }
-    }
-    if let Some(rev) = revert_raw {
-        if !json_node_count_within(rev.as_bytes(), 65_536) {
-            return Err(());
-        }
-        out.insert("revert".into(), serde_json::from_str(rev).map_err(|_| ())?);
-    }
-    Ok(serde_json::Value::Object(out))
 }

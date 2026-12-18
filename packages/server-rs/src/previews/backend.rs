@@ -20,7 +20,7 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 
 use super::ssh;
-use crate::{Shared, auth::Principal};
+use crate::{Shared, auth_types::Principal};
 
 mod credentials;
 mod endpoints;
@@ -206,9 +206,8 @@ pub fn refused() -> Response {
 }
 pub fn guard(app: &Shared, request: &Request) -> bool {
     let h = request.headers();
-    let remote = crate::auth::tls::https_only(request);
-    if (remote.is_some()
-        && (!enabled(app) || request.extensions().get::<crate::auth::remote::BrowserDevice>().is_none()))
+    let remote = crate::auth_types::https_only(request);
+    if (remote.is_some() && (!enabled(app) || request.extensions().get::<crate::auth_types::BrowserDevice>().is_none()))
         || h.contains_key("x-codenomad-server-request")
         || request.extensions().get::<Principal>().is_none_or(|p| p.0.is_cancelled())
         || h.get_all(header::ORIGIN).iter().count() > 1

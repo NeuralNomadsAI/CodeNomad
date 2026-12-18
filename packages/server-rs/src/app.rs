@@ -384,7 +384,7 @@ impl App {
         self.native.binary().map(PathBuf::from).unwrap_or_else(|| self.binary.clone())
     }
     pub async fn prepare_extensions(self: &Arc<Self>, endpoint: &Arc<crate::opencode_wire::Endpoint>) {
-        crate::extensions::lifecycle::prepare(self, endpoint).await;
+        crate::bundled_plugins::lifecycle::prepare(self, endpoint).await;
     }
     pub async fn adopt_configured_opencode_binary(self: &Arc<Self>) {
         crate::opencode::adopt_configured_binary(self).await;

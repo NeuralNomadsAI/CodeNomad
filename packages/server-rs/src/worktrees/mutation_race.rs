@@ -8,7 +8,8 @@ use crate::{
     App, Error, Shared, Workspace,
     auth::Principal,
     files,
-    opencode::{Native, proxy},
+    opencode::Native,
+    opencode_proxy as proxy,
     worktrees::fence_test_trace::{
         AFTER_PROMPT_RESOLVE, AFTER_RECHECK_BEFORE_ADMIT, BEFORE_ADMISSION, Pause, REQUEST, Trace,
     },

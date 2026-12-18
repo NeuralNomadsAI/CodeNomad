@@ -642,7 +642,7 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
         .body(Body::empty())
         .unwrap();
     req.extensions_mut().insert(principal.clone());
-    let response = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+    let response = crate::opencode_proxy::relay(State(h.app.clone()), req).await.unwrap();
     assert_eq!(response.status(), Status::OK);
     let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
@@ -674,7 +674,7 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
         .body(Body::empty())
         .unwrap();
     foreign_req.extensions_mut().insert(principal);
-    let err = crate::opencode::proxy::relay(State(h.app.clone()), foreign_req).await.unwrap_err();
+    let err = crate::opencode_proxy::relay(State(h.app.clone()), foreign_req).await.unwrap_err();
     assert_eq!(err.0, Status::FORBIDDEN);
 }
 

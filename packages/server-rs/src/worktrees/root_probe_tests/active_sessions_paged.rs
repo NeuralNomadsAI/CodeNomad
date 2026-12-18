@@ -23,7 +23,7 @@ async fn page(h: &Harness) -> Value {
         .body(Body::empty())
         .unwrap();
     req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let reply = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+    let reply = crate::opencode_proxy::relay(State(h.app.clone()), req).await.unwrap();
     assert_eq!(reply.status(), StatusCode::OK);
     serde_json::from_slice(&axum::body::to_bytes(reply.into_body(), usize::MAX).await.unwrap()).unwrap()
 }
@@ -34,7 +34,7 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
     let active_reads = Arc::new(AtomicUsize::new(0));
     let catalogue_reads = Arc::new(AtomicUsize::new(0));
     let checkout_checks = Arc::new(AtomicUsize::new(0));
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.id,
         Some(Arc::new({
             let checks = checkout_checks.clone();
@@ -112,7 +112,7 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
     // Page 2 runs 4 passes (Step 2, Step 4 after placement change, Step 5c forward/reverse).
     assert_eq!(catalogue_reads.load(Ordering::SeqCst), 7);
     assert_eq!(checkout_checks.load(Ordering::SeqCst), 2);
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.id, None);
     server.abort();
 }
 
@@ -124,9 +124,9 @@ async fn active_sessions_paged_deadline_keeps_rows_proved_before_slow_continuati
         .await
         .unwrap();
     assert!(crate::worktrees::is_inventory_warm(&h.app, &h.ws));
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             page: Duration::from_secs(2),
             ..Default::default()
         }),
@@ -158,7 +158,7 @@ async fn active_sessions_paged_deadline_keeps_rows_proved_before_slow_continuati
         snapshot["nextCursor"].as_str().is_some(),
         "catalogue timeout after proving ses_first must still issue nextCursor: {snapshot}"
     );
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 }
 
@@ -448,16 +448,16 @@ async fn active_sessions_paged_missing_git_falls_back_to_exact_root_per_id_path(
 async fn active_sessions_paged_fails_closed_when_final_proof_exceeds_deadline() {
     let h = Harness::new("active-paged-final-deadline", false, false).await;
     let root = h.ws.path.clone();
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_millis(600),
             publication_reserve: Duration::from_millis(300),
             final_proof_reserve: Duration::from_millis(200),
             page: Duration::from_millis(300),
         }),
     );
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.id,
         Some(Arc::new(|_| {
             // Exceed the final proof reserve during Step 5b proof.live -> must fail closed with 502.
@@ -492,11 +492,11 @@ async fn active_sessions_paged_fails_closed_when_final_proof_exceeds_deadline() 
         .body(Body::empty())
         .unwrap();
     req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let err = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap_err();
+    let err = crate::opencode_proxy::relay(State(h.app.clone()), req).await.unwrap_err();
     assert_eq!(err.0, StatusCode::BAD_GATEWAY, "final proof timeout must fail closed with 502");
 
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 }
 
@@ -506,9 +506,9 @@ async fn active_sessions_paged_cold_git_does_not_arm_page_budget_before_page2_li
     let root = h.ws.path.clone();
     let linked = h.linked.clone().unwrap();
     assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws));
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_secs(4),
             publication_reserve: Duration::from_millis(500),
             final_proof_reserve: Duration::from_millis(200),
@@ -563,7 +563,7 @@ async fn active_sessions_paged_cold_git_does_not_arm_page_budget_before_page2_li
     // Only the Discovery lane counts as warm for arming the page budget, matching dev.
     assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws));
 
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 }
 
@@ -664,7 +664,7 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
     force_step4.store(true, Ordering::SeqCst);
     let oob_hook = oob_moved.clone();
     let linked_match = linked.to_string_lossy().into_owned();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.id,
         Some(Arc::new(move |dir: &str| {
             if dir == linked_match {
@@ -677,9 +677,9 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
         .body(Body::empty())
         .unwrap();
     step5c_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let step5c_err = crate::opencode::proxy::relay(State(h.app.clone()), step5c_req).await.unwrap_err();
+    let step5c_err = crate::opencode_proxy::relay(State(h.app.clone()), step5c_req).await.unwrap_err();
     assert_eq!(step5c_err.0, StatusCode::BAD_GATEWAY, "Step 5c must fail closed on out-of-band move");
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.id, None);
     force_step4.store(false, Ordering::SeqCst);
 
     // 3. Out-of-band move during a stalled CancelWrite aborts the response promptly.
@@ -689,7 +689,7 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
         .body(Body::empty())
         .unwrap();
     stalled_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let stalled_res = crate::opencode::proxy::relay(State(h.app.clone()), stalled_req).await.unwrap();
+    let stalled_res = crate::opencode_proxy::relay(State(h.app.clone()), stalled_req).await.unwrap();
     assert_eq!(stalled_res.status(), StatusCode::OK);
     let cancel_abort = stalled_res
         .extensions()
@@ -710,7 +710,7 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
             .body(Body::empty())
             .unwrap();
         fenced_req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let fenced_err = crate::opencode::proxy::relay(State(h.app.clone()), fenced_req).await.unwrap_err();
+        let fenced_err = crate::opencode_proxy::relay(State(h.app.clone()), fenced_req).await.unwrap_err();
         assert_eq!(fenced_err.0, StatusCode::BAD_GATEWAY, "in-flight brokered move must fence ?paginated=1 with 502");
     }
 

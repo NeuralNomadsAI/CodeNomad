@@ -112,7 +112,7 @@ pub(super) async fn call(
         let workspace = app.workspace(&p.instance_id).map_err(|_| MISSING)?;
         let deadline = Instant::now() + CALL_TIMEOUT;
         let endpoint = app.native.acquire(deadline).await.map_err(|_| UNAVAILABLE)?;
-        let _ = tokio::time::timeout_at(deadline, super::super::lifecycle::prepare(&app, &endpoint)).await;
+        let _ = tokio::time::timeout_at(deadline, crate::bundled_plugins::lifecycle::prepare(&app, &endpoint)).await;
         let session = p.session_id.as_deref();
         let plugin = |method: &'static str, session: Option<&str>, input: Value, limit: usize| {
             let (app, workspace, endpoint, session) =

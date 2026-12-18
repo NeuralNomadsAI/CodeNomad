@@ -23,7 +23,7 @@ async fn page_result(h: &Harness) -> Result<Value, StatusCode> {
         .body(Body::empty())
         .unwrap();
     req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let reply = crate::opencode::proxy::relay(State(h.app.clone()), req).await.map_err(|err| err.0)?;
+    let reply = crate::opencode_proxy::relay(State(h.app.clone()), req).await.map_err(|err| err.0)?;
     assert_eq!(reply.status(), StatusCode::OK);
     Ok(serde_json::from_slice(&axum::body::to_bytes(reply.into_body(), usize::MAX).await.unwrap()).unwrap())
 }
@@ -140,7 +140,7 @@ async fn active_sessions_paged_catches_oob_other_project_move_and_deletion_absen
         force_step4.store(true, Ordering::SeqCst);
         let state_hook = ses_b_state.clone();
         let linked_match = linked.to_string_lossy().into_owned();
-        crate::opencode::proxy::active_sessions::set_test_proof_hook(
+        crate::opencode_proxy::active_sessions::set_test_proof_hook(
             h.id,
             Some(Arc::new(move |dir: &str| {
                 if dir == linked_match {
@@ -150,7 +150,7 @@ async fn active_sessions_paged_catches_oob_other_project_move_and_deletion_absen
         );
         let err = page_result(&h).await.unwrap_err();
         assert_eq!(err, StatusCode::BAD_GATEWAY, "{label} Step 5c must fail closed 502");
-        crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+        crate::opencode_proxy::active_sessions::set_test_proof_hook(h.id, None);
         force_step4.store(false, Ordering::SeqCst);
 
         // 3. Caught by CancelWrite during a stalled write.
@@ -160,7 +160,7 @@ async fn active_sessions_paged_catches_oob_other_project_move_and_deletion_absen
             .body(Body::empty())
             .unwrap();
         req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let res = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+        let res = crate::opencode_proxy::relay(State(h.app.clone()), req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let cancel_abort = res
             .extensions()
@@ -379,9 +379,9 @@ async fn active_sessions_paged_does_not_arm_budget_when_first_id_is_unplaced_glo
         .await
         .unwrap();
     assert!(crate::worktrees::is_inventory_warm(&h.app, &h.ws));
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_secs(4),
             publication_reserve: Duration::from_millis(500),
             final_proof_reserve: Duration::from_millis(200),
@@ -398,7 +398,7 @@ async fn active_sessions_paged_does_not_arm_budget_when_first_id_is_unplaced_glo
     );
     assert!(reply["data"].get("ses_02_repo").is_some(), "later-sorted repo session must be preserved: {reply}");
 
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 }
 
@@ -508,7 +508,7 @@ async fn active_sessions_paged_over_128_sessions_round_trips_next_cursor_through
         .body(Body::empty())
         .unwrap();
     req2.extensions_mut().insert(Principal(CancellationToken::new()));
-    let res2 = crate::opencode::proxy::relay(State(h.app.clone()), req2).await.unwrap();
+    let res2 = crate::opencode_proxy::relay(State(h.app.clone()), req2).await.unwrap();
     assert_eq!(res2.status(), StatusCode::OK);
     let page2: Value =
         serde_json::from_slice(&axum::body::to_bytes(res2.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -695,7 +695,7 @@ async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
     list_calls.store(0, Ordering::SeqCst);
     force_step4.store(true, Ordering::SeqCst);
     let ws_hook = moves_remote_has_ws.clone();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.id,
         Some(Arc::new(move |_| {
             ws_hook.store(true, Ordering::SeqCst);
@@ -703,7 +703,7 @@ async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
     );
     let err = page_result(&h).await.unwrap_err();
     assert_eq!(err, StatusCode::BAD_GATEWAY, "Step 5c must fail closed when row gains workspaceID");
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.id, None);
     force_step4.store(false, Ordering::SeqCst);
     server.abort();
 }
@@ -765,20 +765,20 @@ async fn active_sessions_paged_unattempted_global_first_id_marks_incomplete_with
     h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_millis(1600),
             publication_reserve: Duration::from_millis(400),
             final_proof_reserve: Duration::from_millis(100),
             page: Duration::from_millis(1000),
         }),
     );
-    crate::opencode::proxy::active_sessions::set_test_after_batch_past_filter_points(h.id, true);
+    crate::opencode_proxy::active_sessions::set_test_after_batch_past_filter_points(h.id, true);
 
     let reply = page_result(&h).await.unwrap();
-    crate::opencode::proxy::active_sessions::set_test_after_batch_past_filter_points(h.id, false);
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_after_batch_past_filter_points(h.id, false);
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 
     assert_eq!(reply["paginated"], json!(true));
@@ -855,9 +855,9 @@ async fn active_sessions_paged_batch_timeout_leaves_margin_for_unplaced_global_f
     h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_millis(2000),
             publication_reserve: Duration::from_millis(400),
             final_proof_reserve: Duration::from_millis(100),
@@ -866,7 +866,7 @@ async fn active_sessions_paged_batch_timeout_leaves_margin_for_unplaced_global_f
     );
 
     let reply = page_result(&h).await.unwrap();
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 
     assert!(batch_list_calls.load(Ordering::SeqCst) >= 1, "batch_place must have been attempted and timed out");
@@ -939,9 +939,9 @@ async fn active_sessions_paged_later_id_filter_points_timeout_emits_next_cursor(
 
     // `page > scan_deadline` keeps `page_deadline == scan_deadline > filter_points.deadline`,
     // so the stalled later ID hits `filter_points.deadline` as LookupFailed before `page_deadline`.
-    crate::opencode::proxy::active_sessions::set_test_budgets(
+    crate::opencode_proxy::active_sessions::set_test_budgets(
         h.id,
-        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+        Some(crate::opencode_proxy::active_sessions::ActiveBudgets {
             total: Duration::from_millis(1600),
             publication_reserve: Duration::from_millis(400),
             final_proof_reserve: Duration::from_millis(100),
@@ -963,8 +963,8 @@ async fn active_sessions_paged_later_id_filter_points_timeout_emits_next_cursor(
         .body(Body::empty())
         .unwrap();
     req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let reply = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    let reply = crate::opencode_proxy::relay(State(h.app.clone()), req).await.unwrap();
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.id, None);
     server.abort();
 
     assert_eq!(reply.status(), StatusCode::OK);

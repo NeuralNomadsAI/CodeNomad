@@ -21,7 +21,7 @@ use super::{
         auth_status, control_request, settle_reused_connection, transport_failure, verified_destination, verify_forward,
     },
 };
-use crate::{Shared, auth::Principal, settings::RECENT_FOLDERS_REVISION};
+use crate::{Shared, auth_types::Principal, settings::RECENT_FOLDERS_REVISION};
 
 const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
@@ -101,7 +101,7 @@ fn remote_memory_relay_reserves_host_settings_and_requires_opt_in_for_memory_wri
 
 pub(super) fn allowed(method: &Method, path: &str) -> bool {
     if path.contains('\\')
-        || !(crate::auth::remote::in_catalog(method, path) || crate::auth::devices::approval::paired(path, method))
+        || !(crate::auth_types::in_catalog(method, path) || crate::auth_types::paired_approval_route(path, method))
     {
         return false;
     }
@@ -304,7 +304,7 @@ pub(super) async fn business(
     let tail = req.uri().path().strip_prefix("/api/backends/").and_then(|part| part.split_once('/'));
     let Some((raw_id, path)) = tail.filter(|(raw_id, _)| *raw_id == id) else { return refused() };
     let path = format!("/{path}");
-    let remote = crate::auth::tls::https_only(&req).is_some();
+    let remote = crate::auth_types::https_only(&req).is_some();
     let voice = req.headers().contains_key(header::UPGRADE);
     if !id_ok(raw_id)
         || !(allowed(req.method(), &path)
@@ -318,10 +318,9 @@ pub(super) async fn business(
         .and_then(|tail| tail.split_once("/instance"))
         .map(|(_, route)| route.trim_end_matches('/'));
     let instructions_mutation = remote
-        && workspace_route
-            .is_some_and(|route| crate::opencode::proxy::memory_instruction_mutation(route, req.method()));
+        && workspace_route.is_some_and(|route| crate::opencode_proxy::memory_instruction_mutation(route, req.method()));
     let project_instructions = remote
-        && workspace_route.is_some_and(|route| crate::opencode::proxy::instruction_collection(route, req.method()));
+        && workspace_route.is_some_and(|route| crate::opencode_proxy::instruction_collection(route, req.method()));
     let project_config = remote && path == SERVER_CONFIG;
     let project_remote_status = remote && *req.method() == Method::GET && path == "/api/remote-control/status";
     let project_remote_meta = remote && *req.method() == Method::GET && path == "/api/meta";
@@ -341,7 +340,7 @@ pub(super) async fn business(
     let request_proof = if req.headers().contains_key(PROOF) { header_proof } else { event.as_deref() };
     let Some(g) = request_proof.and_then(|proof| app.previews.owners.exact(&app, &id, proof)) else { return refused() };
     let Some((_, credential)) = profile(&app, &id) else { return refused() };
-    if crate::auth::devices::approval::paired(&path, req.method())
+    if crate::auth_types::paired_approval_route(&path, req.method())
         && !matches!(credential.secret, Secret::Device { .. })
     {
         return refused();
@@ -587,7 +586,7 @@ pub(super) async fn business(
             }
         };
         let value = if project_instructions {
-            let Some(listing) = crate::opencode::proxy::without_memory_instruction(value) else {
+            let Some(listing) = crate::opencode_proxy::without_memory_instruction(value) else {
                 return unsupported();
             };
             listing

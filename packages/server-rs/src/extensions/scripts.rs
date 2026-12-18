@@ -33,10 +33,10 @@ use crate::{Shared, auth::Principal, unavailable};
 pub(crate) use call::strip_host_loopback_endpoints;
 pub(super) use call::{CALL_TIMEOUT, Call, valid_integration_id};
 pub(super) use package::{AGENTS, MANIFEST, MODULE, MODULES, OPENCODE, Record, runnable, valid_files, valid_manifest};
-pub(crate) use store::follow_integrations;
 pub(super) use store::{
-    BUSY, agents_lease, follow, granted_check, granted_permission, installed, read, save, store_async, with_store_lock,
+    BUSY, follow, granted_check, granted_permission, installed, read, save, store_async, with_store_lock,
 };
+pub(crate) use store::{agents_lease, follow_integrations};
 #[cfg(test)]
 pub(super) use store::{merge_follow_active_ids, store};
 

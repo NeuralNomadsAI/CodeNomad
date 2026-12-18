@@ -117,7 +117,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
             cleanup_guards.push(app.session_cleanup.enter_mutation(sid).ok_or_else(family)?);
         }
         let permit = fence::enter(&checkouts).ok_or_else(family)?;
-        opencode::proxy::verify_ordinary_session_before(
+        opencode::verify_ordinary_session_before(
             app,
             &endpoint,
             &session_id,

@@ -33,12 +33,7 @@
       "settings <-> workspace",
       "shell <-> timeline"
     ],
-    "packages/server-rs/src": [
-      "auth <-> host",
-      "auth <-> previews",
-      "extensions <-> sessions",
-      "opencode <-> sessions"
-    ]
+    "packages/server-rs/src": []
   },
   "missionsGlobals": [
     "runtime-hub.ts:codenomad.missions.cadence.v1",

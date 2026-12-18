@@ -26,7 +26,6 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::HashMap,
-    path::PathBuf,
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -80,7 +79,8 @@ pub fn local_routes() -> Router<Shared> {
 
 pub(crate) use crate::auth_types::BrowserHoldCaller;
 pub use crate::auth_types::{
-    AUTHORITY_HEADERS, DEFAULT_COOKIE, DEFAULT_USERNAME, Principal, cookies, unauthorized, unauthorized_before_dispatch,
+    AUTHORITY_HEADERS, DEFAULT_COOKIE, DEFAULT_USERNAME, Principal, Settings, cookies, found, unauthorized,
+    unauthorized_before_dispatch,
 };
 const TOKEN_TTL: Duration = Duration::from_secs(60);
 struct Session {
@@ -88,21 +88,6 @@ struct Session {
     seen: Instant,
     username: String,
     principal: Principal,
-}
-
-/// Startup choices (`AuthManagerInit`).
-pub struct Settings {
-    pub username: String,
-    /// `--password`: hashed for this run, `auth.json` ignored.
-    pub password: Option<String>,
-    /// `auth.json` beside `config.yaml`; `None` keeps the runtime password only.
-    pub file: Option<PathBuf>,
-    pub cookie: String,
-    pub token: bool,
-    pub managed_local: bool,
-    pub skip: bool,
-    pub idle: Duration,
-    pub absolute: Duration,
 }
 
 struct Credentials {
@@ -390,20 +375,6 @@ impl Auth {
         // AuthManager.setSessionCookieWithOptions uses a fixed cookie lifetime.
         self.session_cookie(value, (!self.settings.skip).then_some(7 * 24 * 60 * 60))
     }
-}
-
-/// `--auth-cookie-name`, made a cookie token like `sanitizeCookieName`.
-pub fn cookie_name(value: Option<&str>) -> String {
-    let value = value.map(str::trim).unwrap_or("");
-    if value.is_empty() {
-        return DEFAULT_COOKIE.into();
-    }
-    value.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
-}
-
-/// Fastify's `reply.redirect`: 302.
-pub fn found(to: &'static str) -> Response {
-    (Status::FOUND, [(header::LOCATION, to)]).into_response()
 }
 
 fn wants_html(headers: &HeaderMap) -> bool {

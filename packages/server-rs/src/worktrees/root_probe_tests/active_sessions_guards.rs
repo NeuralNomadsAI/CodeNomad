@@ -190,7 +190,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
     let armed_hook = armed.clone();
     let linked_a_hook = linked_a.clone();
     let linked_b_match = linked_b_str.clone();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.ws.id,
         Some(Arc::new(move |dir: &str| {
             if dir == linked_b_match && armed_hook.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -204,7 +204,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     legacy_race_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let legacy_race_err = crate::opencode::proxy::relay(State(h.app.clone()), legacy_race_req).await.unwrap_err();
+    let legacy_race_err = crate::opencode_proxy::relay(State(h.app.clone()), legacy_race_req).await.unwrap_err();
     assert_eq!(
         legacy_race_err.0,
         Status::BAD_GATEWAY,
@@ -222,7 +222,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     paged_race_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let paged_race_res = crate::opencode::proxy::relay(State(h.app.clone()), paged_race_req).await.unwrap();
+    let paged_race_res = crate::opencode_proxy::relay(State(h.app.clone()), paged_race_req).await.unwrap();
     assert_eq!(paged_race_res.status(), Status::OK);
     let paged_race_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(paged_race_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -232,7 +232,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
     );
     assert!(paged_race_body["data"].get("ses_b").is_some(), "live checkout B should publish: {paged_race_body}");
     assert_eq!(paged_race_body["incomplete"], json!(true));
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
     std::fs::write(linked_a.join(".git"), &linked_a_git_backup).unwrap();
 
     // 1b. Administrative marker revocation race while leaving checkout `.git` pointer intact:
@@ -242,7 +242,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
     let commondir_hook = linked_a_commondir_path.clone();
     let linked_b_admin_match = linked_b_str.clone();
     crate::worktrees::inventory::invalidate(&h.app);
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.ws.id,
         Some(Arc::new(move |dir: &str| {
             if dir == linked_b_admin_match && admin_armed_hook.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -256,7 +256,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     admin_legacy_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let admin_legacy_err = crate::opencode::proxy::relay(State(h.app.clone()), admin_legacy_req).await.unwrap_err();
+    let admin_legacy_err = crate::opencode_proxy::relay(State(h.app.clone()), admin_legacy_req).await.unwrap_err();
     assert_eq!(
         admin_legacy_err.0,
         Status::BAD_GATEWAY,
@@ -271,7 +271,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     admin_paged_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let admin_paged_res = crate::opencode::proxy::relay(State(h.app.clone()), admin_paged_req).await.unwrap();
+    let admin_paged_res = crate::opencode_proxy::relay(State(h.app.clone()), admin_paged_req).await.unwrap();
     assert_eq!(admin_paged_res.status(), Status::OK);
     let admin_paged_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(admin_paged_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -280,13 +280,13 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         "altering admin commondir must omit ses_a from paginated response while .git pointer stays intact: {admin_paged_body}"
     );
     assert!(admin_paged_body["data"].get("ses_b").is_some());
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
     std::fs::write(&linked_a_commondir_path, &linked_a_commondir_backup).unwrap();
 
     // 2. Unrelated session deletion during final proof pass must NOT cause 502 for this workspace.
     let app_for_unrelated = h.app.clone();
     let linked_a_match = linked_a_str.clone();
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(
         h.ws.id,
         Some(Arc::new(move |dir: &str| {
             if dir == linked_a_match {
@@ -301,23 +301,23 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     unrelated_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let unrelated_res = crate::opencode::proxy::relay(State(h.app.clone()), unrelated_req).await.unwrap();
+    let unrelated_res = crate::opencode_proxy::relay(State(h.app.clone()), unrelated_req).await.unwrap();
     assert_eq!(unrelated_res.status(), Status::OK);
     let unrelated_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(unrelated_res.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert!(unrelated_body["data"].get("ses_a").is_some() && unrelated_body["data"].get("ses_b").is_some());
-    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    crate::opencode_proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
 
     // 3. Repeated cold reads with delayed upstream headers near the shared pre-dispatch deadline
     //    publish a verified page + cursor well within total budget and complete via continuation.
     mode.store(2, std::sync::atomic::Ordering::SeqCst);
-    let tight = crate::opencode::proxy::active_sessions::ActiveBudgets {
+    let tight = crate::opencode_proxy::active_sessions::ActiveBudgets {
         total: Duration::from_millis(1400),
         publication_reserve: Duration::from_millis(350),
         final_proof_reserve: Duration::from_millis(100),
         page: Duration::from_millis(350),
     };
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, Some(tight));
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.ws.id, Some(tight));
     for _ in 0..2 {
         crate::worktrees::inventory::invalidate(&h.app);
         slow_tail.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -328,7 +328,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
             .body(Body::empty())
             .unwrap();
         cold_req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let cold_res = crate::opencode::proxy::relay(State(h.app.clone()), cold_req).await.unwrap();
+        let cold_res = crate::opencode_proxy::relay(State(h.app.clone()), cold_req).await.unwrap();
         let elapsed = started.elapsed();
         assert_eq!(cold_res.status(), Status::OK);
         assert!(
@@ -350,7 +350,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
             .body(Body::empty())
             .unwrap();
         next_req.extensions_mut().insert(Principal(CancellationToken::new()));
-        let next_res = crate::opencode::proxy::relay(State(h.app.clone()), next_req).await.unwrap();
+        let next_res = crate::opencode_proxy::relay(State(h.app.clone()), next_req).await.unwrap();
         assert_eq!(next_res.status(), Status::OK);
         let page2: Value =
             serde_json::from_slice(&axum::body::to_bytes(next_res.into_body(), usize::MAX).await.unwrap()).unwrap();
@@ -359,7 +359,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
             "continuation after cold page must finish remaining sessions cleanly: {page2}"
         );
     }
-    crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
+    crate::opencode_proxy::active_sessions::set_test_budgets(h.ws.id, None);
 
     // 4. Foreign failed lookup (`ses_foreign_broken` -> 500) does NOT cause 502 for a healthy
     //    legacy workspace once `GET /api/session?project=...` establishes it is foreign; an OWN
@@ -371,7 +371,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     foreign_broken_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let foreign_broken_res = crate::opencode::proxy::relay(State(h.app.clone()), foreign_broken_req).await.unwrap();
+    let foreign_broken_res = crate::opencode_proxy::relay(State(h.app.clone()), foreign_broken_req).await.unwrap();
     assert_eq!(foreign_broken_res.status(), Status::OK);
     let foreign_broken_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(foreign_broken_res.into_body(), usize::MAX).await.unwrap())
@@ -388,7 +388,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     own_broken_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let own_broken_err = crate::opencode::proxy::relay(State(h.app.clone()), own_broken_req).await.unwrap_err();
+    let own_broken_err = crate::opencode_proxy::relay(State(h.app.clone()), own_broken_req).await.unwrap_err();
     assert_eq!(
         own_broken_err.0,
         Status::BAD_GATEWAY,
@@ -458,7 +458,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         .body(Body::empty())
         .unwrap();
     ng_req.extensions_mut().insert(Principal(CancellationToken::new()));
-    let ng_res = crate::opencode::proxy::relay(State(ng.app.clone()), ng_req).await.unwrap();
+    let ng_res = crate::opencode_proxy::relay(State(ng.app.clone()), ng_req).await.unwrap();
     assert_eq!(ng_res.status(), Status::OK);
     let ng_body: Value =
         serde_json::from_slice(&axum::body::to_bytes(ng_res.into_body(), usize::MAX).await.unwrap()).unwrap();

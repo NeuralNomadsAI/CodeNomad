@@ -8,7 +8,7 @@ use rcgen::{
 };
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use sha2::{Digest, Sha256};
-use std::{ffi::OsString, fs, io, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{fs, io, net::IpAddr, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -75,15 +75,7 @@ fn params(names: Vec<String>, cn: &str, days: i64) -> Result<CertificateParams, 
     params.distinguished_name.push(DnType::CommonName, cn);
     Ok(params)
 }
-/// Where and as what the HTTPS listener runs: interface, public name, `tls/` folder,
-/// supplied key, certificate and CA files, extra certificate names.
-pub struct Settings {
-    pub bind: crate::host::Bind,
-    pub name: String,
-    pub dir: PathBuf,
-    pub files: [Option<OsString>; 3],
-    pub sans: String,
-}
+pub use crate::host::TlsSettings as Settings;
 
 fn material(s: &Settings) -> Result<(String, String), Failure> {
     let (dir, host) = (s.dir.as_path(), s.name.as_str());
