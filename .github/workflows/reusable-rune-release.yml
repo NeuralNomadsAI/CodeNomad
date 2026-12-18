@@ -1806,16 +1806,6 @@ jobs:
         with:
           toolchain: "1.99.1"
 
-      - name: Ensure NASM on Intel macOS
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
-          trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          if ! command -v nasm >/dev/null 2>&1; then
-            brew install nasm
-          fi
-
       - name: Restore trusted Cargo downloads
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
         uses: ./.github/actions/download-cache
@@ -2282,8 +2272,7 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libsoup-3.0-dev \
             mesa-vulkan-drivers \
-            libvulkan1 \
-            nasm
+            libvulkan1
 
       - name: Restore trusted Cargo downloads
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
@@ -2570,8 +2559,7 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libsoup-3.0-dev \
             mesa-vulkan-drivers \
-            libvulkan1 \
-            nasm
+            libvulkan1
 
       - name: Restore trusted Cargo downloads
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
