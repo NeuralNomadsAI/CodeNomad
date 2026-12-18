@@ -1,5 +1,7 @@
 //! Each browser document updates one slot in the pairing's atomic UI-state merge.
-use super::{Doc, Value, json};
+use serde_json::{Value, json};
+
+use super::document::Doc;
 
 // Browser documents may outnumber simultaneous SSE connections. Reserve
 // the same number of nonempty publishers as tabs in a CodeNomad window.

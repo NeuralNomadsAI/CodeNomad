@@ -125,7 +125,6 @@
     "packages/server-rs/src/remote_control/tests.rs": 2038,
     "packages/server-rs/src/sessions/automations.rs": 1489,
     "packages/server-rs/src/sessions/pruning_tests.rs": 1807,
-    "packages/server-rs/src/settings/mod.rs": 804,
     "packages/server-rs/src/settings/tests.rs": 1600,
     "packages/server-rs/src/speech/tests.rs": 1065,
     "packages/server-rs/src/temporary_workspaces/tests.rs": 1011,
