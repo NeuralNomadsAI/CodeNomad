@@ -291,9 +291,6 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn open_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if crate::shell::shortcut_blocked(s, event, tx) {
-        return false;
-    }
     if state(s).open
         && state(s).query.focused
         && matches!(event.key, Key::Text(_))
@@ -315,8 +312,15 @@ pub(crate) fn open_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+#[cfg(test)]
 pub(crate) fn keys(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    close_key(s, event, tx) || open_key(s, event, tx)
+    close_key(s, event, tx)
+        || (!crate::shell::shortcut_blocked(s, event, tx) && open_key(s, event, tx))
+}
+
+fn is_deleting_session(s: &State, project_id: &str, session_id: &str) -> bool {
+    s.blank_cleanup.is_deleting_session(project_id, session_id)
+        || crate::workspace::auto_cleanup_is_deleting_session(s, project_id, session_id)
 }
 
 impl Search {
@@ -398,13 +402,7 @@ pub(crate) fn settle_destination_with(
                 s.screen
                     .launcher()
                     .and_then(|l| l.project.as_ref())
-                    .is_some_and(|project| {
-                        crate::shell::blank_cleanup::is_deleting_session(
-                            s,
-                            &project.id,
-                            &backend.session,
-                        )
-                    })
+                    .is_some_and(|project| is_deleting_session(s, &project.id, &backend.session))
             });
             if !deleting
                 && let Ok((backend, title, slug, mut hit, row)) = destination
@@ -704,10 +702,11 @@ fn open_result(s: &mut State, _: &mut Tx) {
     let Some(project) = s.screen.launcher().and_then(|l| l.project.clone()) else {
         return;
     };
-    if crate::shell::blank_cleanup::is_deleting_session(s, &project.id, &hit.session) {
+    if is_deleting_session(s, &project.id, &hit.session) {
         return;
     }
-    crate::shell::blank_cleanup::abort_for_session(s, &hit.session);
+    let abort_blank_cleanup = s.workspace_hooks.abort_blank_cleanup_for_session;
+    abort_blank_cleanup(s, &hit.session);
     let reads = s.reads.clone();
     let wake = s.wake.clone();
     let (signal, cancelled) = bounded(1);

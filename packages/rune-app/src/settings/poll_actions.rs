@@ -23,7 +23,8 @@ pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {
                         )
                     }))
         });
-    let changed = (policy_changed && crate::launcher::saved_server::invalidate_selection(s, tx))
+    let invalidate_saved_server = s.settings.hooks.invalidate_saved_server;
+    let changed = (policy_changed && invalidate_saved_server(s, tx))
         | memory::cleanup::poll(s, tx)
         | poll_server_open(s, tx)
         | restore_saved_server(s);
@@ -59,9 +60,8 @@ fn restore_saved_server(s: &mut State) -> bool {
         });
         (profile, allow_secrets)
     };
-    profile.is_some_and(|profile| {
-        crate::launcher::saved_server::restore(s, profile, server, allow_secrets)
-    })
+    let restore_saved_server = s.settings.hooks.restore_saved_server;
+    profile.is_some_and(|profile| restore_saved_server(s, profile, server, allow_secrets))
 }
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -87,8 +87,8 @@ fn poll_server_open(s: &mut State, tx: &mut rune::Tx) -> bool {
     let Some(receipt) = intent.receipt.upgrade() else {
         return false;
     };
-    let accepted = eligible
-        && crate::launcher::saved_server::select(s, intent.profile, intent.allow_secrets, tx);
+    let select_saved_server = s.settings.hooks.select_saved_server;
+    let accepted = eligible && select_saved_server(s, intent.profile, intent.allow_secrets, tx);
     receipt.set(Some(accepted));
     if let Some(wake) = wake {
         wake();

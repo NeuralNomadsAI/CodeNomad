@@ -8,12 +8,20 @@ pub(crate) fn has_restorable_home(l: &Launcher) -> bool {
     }
 }
 
-pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
-    if l.saved_server.is_some() {
-        l.home_server.as_ref().map(|connection| &connection.backend)
-    } else {
-        l.connection.as_ref()
+impl Launcher {
+    pub(crate) fn host(&self) -> Option<&Backend> {
+        if self.saved_server.is_some() {
+            self.home_server
+                .as_ref()
+                .map(|connection| &connection.backend)
+        } else {
+            self.connection.as_ref()
+        }
     }
+}
+
+pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
+    l.host()
 }
 
 pub(crate) fn host_version_meta(l: &Launcher) -> Option<&VersionMeta> {

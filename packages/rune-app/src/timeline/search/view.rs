@@ -31,7 +31,7 @@ pub(crate) fn trigger(s: &State) -> Option<El> {
 }
 
 pub(super) fn return_focus_key(s: &State) -> &'static str {
-    crate::shell::Panels::search_return_focus_key(s)
+    s.shell.search_return_focus_key(s)
 }
 
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {

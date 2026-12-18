@@ -91,39 +91,27 @@ pub(crate) fn local_error(s: &mut State, title: &str, body: &str) {
 }
 
 #[cfg(mobile)]
-pub(crate) fn deliver_error_now(
-    s: &mut State,
-    source: &Backend,
-    category: Category,
-    body: impl Into<String>,
-) -> bool {
-    let (mut route, allow_focused) = match settings::notification_route(s, source, category) {
-        ConfirmedRoute::Missing => (
-            crate::settings::notification_routing::Route {
-                screen: true,
-                history: true,
-                system: false,
-            },
-            false,
-        ),
-        ConfirmedRoute::Ready(route, allow_focused) => (route, allow_focused),
-        ConfirmedRoute::Unavailable | ConfirmedRoute::Refreshing => return false,
-    };
-    route.screen = true;
-    route.history = true;
-    let body = body.into();
-    let title = crate::strings::t("window.title.main");
-    publish_with_variant(
-        s,
+pub(super) fn deliver_error_now_into(
+    host: &mut super::Host,
+    title: &str,
+    body: &str,
+    route: crate::settings::notification_routing::Route,
+    allow_focused: bool,
+    wake: &rune::Waker,
+) {
+    publish_into_host(
+        host,
+        wake,
         title,
-        &body,
+        body,
         Variant::Error,
+        None,
+        false,
         None,
         route,
         allow_focused,
         BubbleOptions::Default,
     );
-    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -575,7 +563,35 @@ fn publish_with_action(
     let relayed = target
         .as_ref()
         .is_some_and(|t| super::relay_host(s, t).is_some());
-    let host = &mut s.notifications;
+    publish_into_host(
+        &mut s.notifications,
+        &s.wake,
+        title,
+        body,
+        variant,
+        target,
+        relayed,
+        action,
+        route,
+        allow_focused,
+        bubble,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_into_host(
+    host: &mut super::Host,
+    wake: &rune::Waker,
+    title: &str,
+    body: &str,
+    variant: Variant,
+    target: Option<Target>,
+    relayed: bool,
+    action: Option<RecordAction>,
+    route: crate::settings::notification_routing::Route,
+    allow_focused: bool,
+    bubble: BubbleOptions,
+) {
     if route.history || route.screen {
         host.in_app.push_variant_with_action(
             title,
@@ -592,13 +608,13 @@ fn publish_with_action(
         return;
     }
     if let Some(target) = target {
-        host.present(title, body, target, s.wake.clone());
+        host.present(title, body, target, wake.clone());
     } else {
         let id = host.next_id;
         host.next_id += 1;
         let actionable = action.is_some() && cfg!(not(target_arch = "wasm32"));
         let clicks = host.send_click.clone();
-        let wake = s.wake.clone();
+        let wake = wake.clone();
         let activate = move |token| {
             if actionable
                 && clicks

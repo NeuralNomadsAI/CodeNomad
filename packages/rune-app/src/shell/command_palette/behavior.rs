@@ -13,36 +13,21 @@ use QuickPreference::{
 };
 
 // Solid's getBehaviorCommands registers these in this order; their shortcuts are initially unbound.
-const COMMANDS: [(&str, QuickPreference, &str); 9] = [
-    ("thinking", Thinking, "thinkingBlocks"),
-    (
-        "thinking-default-visibility",
-        ThinkingView,
-        "thinkingBlocksDefault",
-    ),
-    ("diff-view-split", SplitDiff, "diffViewSplit"),
-    ("diff-view-unified", UnifiedDiff, "diffViewUnified"),
-    (
-        "tool-output-default-visibility",
-        ToolOutputs,
-        "toolOutputsDefault",
-    ),
-    (
-        "diagnostics-default-visibility",
-        Diagnostics,
-        "diagnosticsDefault",
-    ),
-    ("tool-inputs-visibility", ToolInputs, "toolInputsVisibility"),
-    ("token-usage-visibility", Usage, "tokenUsageDisplay"),
-    (
-        "auto-cleanup-blank-sessions",
-        AutoCleanup,
-        "autoCleanupBlankSessions",
-    ),
+const COMMANDS: [(QuickPreference, &str); 9] = [
+    (Thinking, "thinkingBlocks"),
+    (ThinkingView, "thinkingBlocksDefault"),
+    (SplitDiff, "diffViewSplit"),
+    (UnifiedDiff, "diffViewUnified"),
+    (ToolOutputs, "toolOutputsDefault"),
+    (Diagnostics, "diagnosticsDefault"),
+    (ToolInputs, "toolInputsVisibility"),
+    (Usage, "tokenUsageDisplay"),
+    (AutoCleanup, "autoCleanupBlankSessions"),
 ];
 
 pub(super) fn collect(s: &State) -> impl Iterator<Item = CommandItem> + '_ {
-    COMMANDS.into_iter().map(|(id, preference, key)| {
+    COMMANDS.into_iter().map(|(preference, key)| {
+        let id = preference.shortcut_id();
         let (mode, enabled) = preference.display(s);
         let label_key = format!("commands.{key}.label");
         let label = match preference {
@@ -85,16 +70,12 @@ pub(super) fn collect(s: &State) -> impl Iterator<Item = CommandItem> + '_ {
     })
 }
 
-pub(crate) fn shortcut_ids() -> impl Iterator<Item = &'static str> {
-    COMMANDS.into_iter().map(|(id, _, _)| id)
-}
-
 pub(in crate::shell) fn matching_shortcut(
     s: &State,
     matches: impl Fn(&str) -> bool,
 ) -> Option<QuickPreference> {
-    COMMANDS.into_iter().find_map(|(id, preference, _)| {
-        (matches(id) && preference.display(s).1).then_some(preference)
+    COMMANDS.into_iter().find_map(|(preference, _)| {
+        (matches(preference.shortcut_id()) && preference.display(s).1).then_some(preference)
     })
 }
 

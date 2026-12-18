@@ -71,7 +71,7 @@ fn sidecar_host(s: &State) -> Option<&Backend> {
     if launcher.saved_server.is_none() && launcher.authentication_required {
         return None;
     }
-    crate::launcher::saved_server::host(launcher)
+    launcher.host()
 }
 
 pub(crate) fn can_pick_sidecar(s: &State) -> bool {

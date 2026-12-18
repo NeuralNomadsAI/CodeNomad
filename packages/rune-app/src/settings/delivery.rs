@@ -1,5 +1,5 @@
 use super::notification_routing;
-use crate::{State, backend::Backend, shell::notifications::Target, strings};
+use crate::{State, backend::Backend, strings, workspace::NotificationTarget as Target};
 
 pub(crate) enum Delivery {
     Suppressed,

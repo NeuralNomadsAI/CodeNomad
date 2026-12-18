@@ -94,7 +94,8 @@ impl StartupState {
             ) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 if !enabled {
-                    crate::chat::session_cache::forget_saved(s, cleanup_ok);
+                    let forget_saved = s.settings.hooks.forget_saved_transcripts;
+                    forget_saved(s, cleanup_ok);
                 }
                 if let Some(ui) = s.workspace.as_mut() {
                     ui.apply_restore_enabled(
@@ -129,7 +130,10 @@ impl StartupState {
             }
             (Command::Clear, Ok(CommandOutcome::Cleared(outcome))) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                crate::chat::session_cache::forget_saved(s, outcome.transcripts_ok);
+                {
+                    let forget_saved = s.settings.hooks.forget_saved_transcripts;
+                    forget_saved(s, outcome.transcripts_ok);
+                }
                 if let Some(ui) = s.workspace.as_mut() {
                     ui.apply_startup_cleared(
                         outcome,

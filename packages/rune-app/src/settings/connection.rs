@@ -1,5 +1,40 @@
 use crate::State;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostKind {
+    Paired,
+    Remote,
+    Local,
+}
+
+impl HostKind {
+    pub(crate) fn classify(
+        host: Option<&crate::backend::Backend>,
+        local_request: Option<bool>,
+    ) -> Self {
+        if host.is_some_and(|backend| backend.client.is_paired_device()) {
+            Self::Paired
+        } else if match local_request {
+            Some(local) => !local,
+            None => host.is_some_and(|backend| {
+                !codenomad_client::http::is_loopback_http_url(&backend.base)
+            }),
+        } {
+            Self::Remote
+        } else {
+            Self::Local
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        crate::strings::t(match self {
+            Self::Paired => "folderSelection.browseMenu.pairedComputer",
+            Self::Remote => "folderSelection.browseMenu.remoteComputer",
+            Self::Local => "folderSelection.browseMenu.thisComputer",
+        })
+    }
+}
+
 impl super::Preferences {
     pub(super) fn show_memory(&mut self, general: bool) {
         let relayed = self
@@ -80,7 +115,10 @@ pub(crate) fn conversation_authentication(
     s.commands = None;
     s.paging = false;
     #[cfg(not(target_arch = "wasm32"))]
-    crate::chat::authentication::expired(s, auth);
+    {
+        let expire = s.settings.hooks.expire_direct_authentication;
+        expire(s, auth);
+    }
     true
 }
 
@@ -98,8 +136,8 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
         if expired.client.relayed() {
             drop(prefs);
             s.session_snapshots.clear();
-            crate::launcher::clear_pending_warm_preview(s, None);
             if let Some(launcher) = s.screen.launcher_mut() {
+                launcher.clear_pending_warm_preview(None);
                 launcher.authentication_required = true;
                 launcher.password_required = true;
                 launcher.error = Some(if pin_mismatch {
@@ -130,7 +168,9 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
         });
         drop(prefs);
         s.session_snapshots.clear();
-        crate::launcher::clear_pending_warm_preview(s, None);
+        if let Some(launcher) = s.screen.launcher_mut() {
+            launcher.clear_pending_warm_preview(None);
+        }
         if renewing {
             s.phase = crate::Phase::Reconnecting;
             s.command_palette.dismiss();

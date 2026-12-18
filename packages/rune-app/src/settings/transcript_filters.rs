@@ -77,14 +77,19 @@ pub(crate) fn initial_focus_target(s: &State) -> &'static str {
     }
 }
 
-pub(crate) fn dismiss_on_escape(s: &State, cx: &rune::Cx<State>, body: El) -> El {
+pub(crate) fn dismiss_on_escape(
+    s: &State,
+    cx: &rune::Cx<State>,
+    body: El,
+    fallback_anchor: &'static str,
+) -> El {
     if !is_open(s) {
         return body;
     }
     let anchor = if cx.layout(TRIGGER).is_some() {
         TRIGGER
     } else {
-        crate::shell::HEADER_MENU_TRIGGER
+        fallback_anchor
     };
     body.on_key_preview(move |s: &mut State, event, tx| {
         if !handle_escape(s, event, tx) {

@@ -126,7 +126,7 @@ fn owner(s: &State, intent: &Intent) -> Option<Backend> {
         && !launcher.authentication_required
         && !prefs.transport_lost()
         && ServerOwner::backend_verified(backend)
-        && crate::launcher::can_change_session(s))
+        && crate::workspace::can_change_session(s))
     .then(|| backend.clone())
 }
 
@@ -283,7 +283,8 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.settings.shared.borrow_mut().memory.cleanup_failed(intent);
                 }
                 // Binding the conversation can revoke the Preferences transport and input scope.
-                crate::launcher::choose_after(s, session, run.navigation, tx);
+                let choose_after = s.settings.hooks.choose_session_after;
+                choose_after(s, session, run.navigation, tx);
             }
             _ => s.settings.shared.borrow_mut().memory.cleanup_failed(intent),
         }

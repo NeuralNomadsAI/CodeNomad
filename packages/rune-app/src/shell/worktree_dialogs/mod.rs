@@ -238,20 +238,30 @@ fn tree_display_label(tree: &Worktree) -> String {
         .to_owned()
 }
 
-pub(crate) fn can_create(s: &State) -> bool {
-    if !workspace::input_ready(s) || active_scope(s).is_none() {
-        return false;
+impl Host {
+    pub(crate) fn can_create(&self, s: &State) -> bool {
+        if !workspace::input_ready(s) || active_scope(s).is_none() {
+            return false;
+        }
+        match &self.inventory {
+            Some(inv) => inv.repository == Repository::Git,
+            None => crate::git::worktrees_inventory(s)
+                .map(|inv| inv.repository == Repository::Git)
+                .unwrap_or_else(|| s.git.owner.is_some()),
+        }
     }
-    match &s.shell.worktree_dialogs.inventory {
-        Some(inv) => inv.repository == Repository::Git,
-        None => crate::git::worktrees_inventory(s)
-            .map(|inv| inv.repository == Repository::Git)
-            .unwrap_or_else(|| s.git.owner.is_some()),
+
+    pub(crate) fn can_delete_tree(&self, s: &State) -> bool {
+        workspace::input_ready(s) && active_scope(s).is_some()
     }
 }
 
+pub(crate) fn can_create(s: &State) -> bool {
+    s.shell.worktree_dialogs.can_create(s)
+}
+
 pub(crate) fn can_delete_tree(s: &State) -> bool {
-    workspace::input_ready(s) && active_scope(s).is_some()
+    s.shell.worktree_dialogs.can_delete_tree(s)
 }
 
 pub(crate) fn can_delete(s: &State) -> bool {

@@ -26,14 +26,31 @@ fn deliver_android_startup_unconfirmed_warning(s: &mut State, locale: &'static s
     let Some(source) = s.settings.shared.borrow().backend.clone() else {
         return false;
     };
+    let (mut route, allow_focused) = match super::notification_route(
+        s,
+        &source,
+        super::notification_routing::Category::Settings,
+    ) {
+        super::ConfirmedRoute::Missing => (
+            super::notification_routing::Route {
+                screen: true,
+                history: true,
+                system: false,
+            },
+            false,
+        ),
+        super::ConfirmedRoute::Ready(route, allow_focused) => (route, allow_focused),
+        super::ConfirmedRoute::Unavailable | super::ConfirmedRoute::Refreshing => return false,
+    };
+    route.screen = true;
+    route.history = true;
     strings::with_locale(locale, || {
-        crate::shell::notifications::deliver_error_now(
-            s,
-            &source,
-            crate::shell::notifications::Category::Settings,
-            strings::t("settings.preferenceSaveFailed"),
-        )
-    })
+        let title = strings::t("window.title.main");
+        let body = strings::t("settings.preferenceSaveFailed");
+        s.notifications
+            .deliver_error_now(title, body, route, allow_focused, &s.wake);
+    });
+    true
 }
 
 pub(super) fn sync_android_unconfirmed(s: &State) {

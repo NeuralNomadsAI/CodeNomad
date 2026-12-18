@@ -17,6 +17,7 @@ pub(crate) struct PlacementHold {
 }
 
 pub(crate) struct Binding {
+    pub(super) hooks: &'static super::ShellHooks,
     pub owner: Option<Ui>,
     pub(super) detached_diff: DiffState,
     preferences: Rc<Cell<DiffPreferences>>,
@@ -28,9 +29,10 @@ pub(crate) struct Binding {
     pub scene: bool,
 }
 
-impl Default for Binding {
-    fn default() -> Self {
+impl Binding {
+    pub(crate) fn new(hooks: &'static super::ShellHooks) -> Self {
         Self {
+            hooks,
             owner: None,
             detached_diff: DiffState::new(vec![]),
             preferences: Rc::new(Cell::new(DiffPreferences::default())),
@@ -42,9 +44,7 @@ impl Default for Binding {
             scene: false,
         }
     }
-}
 
-impl Binding {
     pub(crate) fn retained_bytes(&self) -> usize {
         self.owner.as_ref().map_or(0, Ui::retained_bytes)
     }
@@ -58,10 +58,12 @@ impl Binding {
     }
 
     pub(crate) fn take(binding: &mut Box<Self>) -> Box<Self> {
-        let taken = std::mem::take(binding);
-        binding.preferences = taken.preferences.clone();
-        binding.placement_unconfirmed = taken.placement_unconfirmed.clone();
-        taken
+        let fresh = Box::new(Self {
+            preferences: binding.preferences.clone(),
+            placement_unconfirmed: binding.placement_unconfirmed.clone(),
+            ..Self::new(binding.hooks)
+        });
+        std::mem::replace(binding, fresh)
     }
 }
 
@@ -154,7 +156,7 @@ pub(crate) fn connected_placed(s: &mut State, backend: &Backend, slug: &str) {
 }
 
 pub(crate) fn defer_panel_reads(s: &mut State) {
-    let deferred = crate::shell::panel_reads_deferred(s);
+    let deferred = (s.workspace_hooks.panel_reads_deferred)(s);
     if let Some(owner) = &mut s.git.owner {
         owner.panel_reads_deferred = deferred;
     }
@@ -181,7 +183,7 @@ fn connect(s: &mut State, backend: &Backend, placement: Option<&str>) {
                 .map(|project| project.path.clone())
         });
     let mut owner = Ui::new(backend.clone(), root, s.reads.clone(), s.wake.clone());
-    owner.panel_reads_deferred = crate::shell::panel_reads_deferred(s);
+    owner.panel_reads_deferred = (s.workspace_hooks.panel_reads_deferred)(s);
     if let Some(slug) = placement {
         owner.bind_placed(backend, Some(slug));
     }
@@ -354,7 +356,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     }
     let closed_by_event = event_closed && !has_preview(s);
     if inventory_changed {
-        crate::shell::worktree_dialogs::observe_git_inventory(s, tx);
+        super::observe_git_inventory(s, tx);
     }
     if changed || closed_by_event {
         sync_files(s);
@@ -373,7 +375,7 @@ pub(crate) fn poll_notices(s: &mut State, tx: &mut rune::Tx) -> bool {
         let before_inventory = owner.inventory_revision;
         let changed = owner.poll_results();
         if before_inventory != owner.inventory_revision {
-            crate::shell::worktree_dialogs::observe_git_inventory(s, tx);
+            super::observe_git_inventory(s, tx);
         }
         changed
     } else {
@@ -398,13 +400,8 @@ fn publish_notice(s: &mut State) {
             .take()
             .map(|notice| (owner.backend.clone(), notice))
     }) {
-        crate::shell::notifications::emit_from(
-            s,
-            backend,
-            crate::shell::notifications::Category::Files,
-            message.localized(),
-            !success,
-        );
+        s.notifications
+            .enqueue_files_outcome(backend, message.localized(), !success);
     }
 }
 
@@ -666,6 +663,6 @@ pub(crate) fn restore_reading_if_closed(s: &mut State, had_preview: bool, tx: &m
         && !files_has_preview(s)
         && s.git.owner.as_ref().is_none_or(|owner| owner.active)
     {
-        crate::shell::restore_reading_position(s, tx);
+        super::restore_reading_position(s, tx);
     }
 }

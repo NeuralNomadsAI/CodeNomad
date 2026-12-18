@@ -281,11 +281,17 @@ pub(crate) fn pending_warm_preview(
         .flatten()
 }
 
+impl Launcher {
+    pub(crate) fn clear_pending_warm_preview(&mut self, session_id: Option<&str>) {
+        if let Some(pending) = self.pending_selection.as_mut() {
+            pending.clear_warm(session_id);
+        }
+    }
+}
+
 pub(crate) fn clear_pending_warm_preview(s: &mut State, session_id: Option<&str>) {
-    if let Some(l) = s.screen.launcher_mut()
-        && let Some(pending) = l.pending_selection.as_mut()
-    {
-        pending.clear_warm(session_id);
+    if let Some(l) = s.screen.launcher_mut() {
+        l.clear_pending_warm_preview(session_id);
     }
 }
 

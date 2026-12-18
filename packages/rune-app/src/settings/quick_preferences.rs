@@ -15,6 +15,32 @@ pub(crate) enum QuickPreference {
 }
 
 impl QuickPreference {
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Thinking,
+        Self::ThinkingView,
+        Self::SplitDiff,
+        Self::UnifiedDiff,
+        Self::ToolOutputs,
+        Self::Diagnostics,
+        Self::ToolInputs,
+        Self::Usage,
+        Self::AutoCleanup,
+    ];
+
+    pub(crate) const fn shortcut_id(self) -> &'static str {
+        match self {
+            Self::Thinking => "thinking",
+            Self::ThinkingView => "thinking-default-visibility",
+            Self::SplitDiff => "diff-view-split",
+            Self::UnifiedDiff => "diff-view-unified",
+            Self::ToolOutputs => "tool-output-default-visibility",
+            Self::Diagnostics => "diagnostics-default-visibility",
+            Self::ToolInputs => "tool-inputs-visibility",
+            Self::Usage => "token-usage-visibility",
+            Self::AutoCleanup => "auto-cleanup-blank-sessions",
+        }
+    }
+
     fn row(self) -> Option<Row> {
         Some(match self {
             Self::Thinking => Row::ThinkingVisible,
