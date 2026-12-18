@@ -261,6 +261,22 @@ const ATOM_CANDIDATE_ONLY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
  </entry>
 </feed>"#;
 
+const ATOM_LOST_INSTALLED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.3.0-dev-20261217-aaaaaaaa</id>
+  <updated>2026-12-17T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0-dev-20261217-aaaaaaaa"/>
+  <content type="html">&lt;p&gt;Fixes&lt;/p&gt;</content>
+ </entry>
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.2.9</id>
+  <updated>not-a-timestamp</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.9"/>
+  <content type="html">&lt;p&gt;Installed&lt;/p&gt;</content>
+ </entry>
+</feed>"#;
+
 #[test]
 fn parse_atom_extracts_entries_newest_first_with_unescaped_content() {
     let entries = parse_atom(ATOM.as_bytes()).expect("feed bytes parse");
@@ -491,4 +507,34 @@ async fn atom_window_missing_installed_tag_probes_by_tag_then_semver() {
     let offer = offers.update.expect("SemVer fallback offer").expect("offer expected");
     assert_eq!(offer["version"], "1.3.0-dev-20261217-aaaaaaaa");
     assert!(hits.load(Ordering::Relaxed) >= 1, "the by-tag probe ran and missed");
+}
+
+#[tokio::test]
+async fn atom_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probes() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    let installed = json!({
+        "tag_name": "v1.2.9",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-18T00:00:00Z",
+        "assets": [{"name": "latest.json"}]
+    });
+    let routes = Router::new()
+        .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_LOST_INSTALLED }))
+        // The candidate is legacy-only: its rune manifest misses, latest.json hits.
+        .route(
+            "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest.json",
+            get(|| async { Json(json!({})) }),
+        )
+        .route("/repos/NeuralNomadsAI/CodeNomad/releases/tags/v1.2.9", get(async move || Json(installed.clone())));
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+    let offers = latest(&client, base, "NeuralNomadsAI/CodeNomad", "1.2.9", "preview").await.unwrap();
+    server.abort();
+    // The installed entry's unparseable <updated> must not become a Some(0) baseline (which
+    // would skip the by-tag probes and offer any candidate, as `timestamp > 0` always holds).
+    // The probe runs and its verdict decides: the installed release is NEWER than the candidate,
+    // so no offer is made.
+    assert_eq!(offers.update, Ok(None));
+    assert!(hits.load(Ordering::Relaxed) >= 1, "the by-tag probe must run and decide");
 }

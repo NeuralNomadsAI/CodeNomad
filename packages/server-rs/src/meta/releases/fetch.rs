@@ -256,19 +256,13 @@ pub(super) async fn latest(
             free_walk.stable = stable_release(&release, repo);
             free_walk.stable_rune = stable_rune_offer(&release, repo, installed);
         }
-        // Installed-tag baselines (§5): the first feed entry at the installed version sets `known`
-        // from its `<updated>`, and one free manifest probe on that tag sets `known_rune`.
-        if let Some(entry) = entries.iter().find(|entry| version(&entry.tag) == current) {
-            let installed_at = entry
-                .updated
-                .as_deref()
-                .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
-                .map(jiff::Timestamp::as_millisecond);
-            free_walk.known = installed_at;
-            if installed_at.is_some() && free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
-                free_walk.known_rune = installed_at;
-            }
-        }
+        // Installed-tag baselines (§5) run after the reduction and override it: reduce_page's
+        // inline scan inserts a `Some(0)` timestamp for an installed entry whose <updated> is
+        // lost or unparseable, and a Some(0) baseline would skip the by-tag probes and offer any
+        // candidate (`timestamp > 0` always holds). The probe below stays authoritative: it sets
+        // known_rune only when the feed timestamped the entry AND the manifest probe succeeded,
+        // clearing whatever the reduction synthesized otherwise.
+        let installed_entry = entries.iter().find(|entry| version(&entry.tag) == current);
         // Channel walk (§3): probe entries newest-first and synthesize API-shaped values lazily so
         // the shared reduction below runs unchanged. Alpha-tagged entries on preview are never
         // probed (the channel predicate refuses them regardless of assets). The walk stops at the
@@ -302,6 +296,20 @@ pub(super) async fn latest(
         if matched {
             // The walked feed is the page list; the same reduction as the API loop applies.
             free_walk.reduce_page(&list, repo, installed, feed);
+            if let Some(entry) = installed_entry {
+                let installed_at = entry
+                    .updated
+                    .as_deref()
+                    .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
+                    .map(jiff::Timestamp::as_millisecond);
+                free_walk.known = installed_at;
+                free_walk.known_rune =
+                    if installed_at.is_some() && free.asset_exists(repo, &entry.tag, "latest-rune.json").await {
+                        installed_at
+                    } else {
+                        None
+                    };
+            }
             walk = free_walk;
             return finish_offers(client, base, origin, repo, installed, feed, walk, rune_update).await;
         }
