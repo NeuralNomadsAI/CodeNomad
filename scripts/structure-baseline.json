@@ -92,7 +92,6 @@
     "packages/server-rs/src/memory/tests.rs": 1022,
     "packages/server-rs/src/missions/v2_compat_tests.rs": 1764,
     "packages/server-rs/src/native_browser/tests.rs": 1079,
-    "packages/server-rs/src/opencode/mod.rs": 1235,
     "packages/server-rs/src/opencode/proxy/active_sessions/watcher.rs": 1135,
     "packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs": 1002,
     "packages/server-rs/src/opencode/proxy/session_list_tests.rs": 1080,
