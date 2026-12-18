@@ -16,7 +16,6 @@
     "packages/rune-app/src/git/discard_amend_tests.rs": 1056,
     "packages/rune-app/src/launcher/parity_tests.rs": 1057,
     "packages/rune-app/src/preview/tests.rs": 1038,
-    "packages/rune-app/src/settings/opencode/remote_recovery_tests.rs": 1179,
     "packages/rune-app/src/settings/opencode/remote_tests.rs": 1100,
     "packages/rune-app/src/settings/preferences/tests.rs": 1014,
     "packages/rune-app/src/settings/preferences/tests/conversation.rs": 1090,
