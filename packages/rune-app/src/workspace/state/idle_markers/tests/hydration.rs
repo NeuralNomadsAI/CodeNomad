@@ -787,3 +787,71 @@ fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching
     assert!(conn_b.session_children(&project, "ses_root").is_empty());
     assert_eq!(conn_a.session_children(&project, "ses_root").len(), 1);
 }
+
+#[test]
+fn live_rename_updates_header_title_for_active_session_only() {
+    use codenomad_client::stream::{SessionActivityHint, SessionActivityKind};
+    use std::collections::VecDeque;
+
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let conn = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let project = crate::catalog::Project {
+        id: "ws1".into(),
+        path: "/repo".into(),
+        temporary: false,
+    };
+    if let Some(l) = state.screen.launcher_mut() {
+        l.connection = Some(conn.clone());
+        l.project = Some(project.clone());
+    }
+    let mut ui = crate::workspace::Ui::new();
+    ui.entries[0].project = Some(project.clone());
+    ui.entries[0].binding = Some(conn.clone());
+    ui.entries[0].saved = crate::workspace::Tab::Workspace(crate::workspace::Workspace {
+        backend_id: None,
+        server_id: None,
+        folder: "/repo".into(),
+        project_name: None,
+        temporary: false,
+        occurrence: 0,
+        workspace_id: None,
+        active_session_id: Some("ses_active".into()),
+        drafts: Default::default(),
+        attachment_drafts: Default::default(),
+        attachment_parts: Default::default(),
+        view: Default::default(),
+    });
+    // The header displays the active conversation under its pre-rename title.
+    state.chat_title = "Explore".into();
+
+    let mk_hint = |sid: &str, title: &str| SessionActivityHint {
+        workspace: "ws1".into(),
+        session: sid.into(),
+        kind: SessionActivityKind::Renamed(title.into()),
+        observed: 1,
+        directory: Some("/repo".into()),
+    };
+
+    // A rename of a background session must leave the header untouched.
+    assert!(super::super::hints::apply_hints(
+        &mut ui,
+        &mut state,
+        1,
+        VecDeque::from([mk_hint("ses_background", "Background renamed")]),
+        1.0,
+        true,
+    ));
+    assert_eq!(state.chat_title, "Explore");
+
+    // Renaming the active session refreshes the header title in place.
+    assert!(super::super::hints::apply_hints(
+        &mut ui,
+        &mut state,
+        1,
+        VecDeque::from([mk_hint("ses_active", "Explore updated")]),
+        2.0,
+        true,
+    ));
+    assert_eq!(state.chat_title, "Explore updated");
+}

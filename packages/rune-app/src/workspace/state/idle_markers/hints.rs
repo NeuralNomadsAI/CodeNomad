@@ -293,6 +293,13 @@ pub(super) fn apply_hints(
     let mut seen_changed = false;
     let mut activity_changed = false;
     let active = ui.active;
+    // The conversation the session header displays: the active tab's active
+    // session. Live renames of it must reach `s.chat_title` (the header falls
+    // back to the project path while the title is empty).
+    let header_session = ui.entries.get(active).and_then(|entry| match &entry.saved {
+        Tab::Workspace(w) => w.active_session_id.clone(),
+        Tab::Blank | Tab::SideCar(_) => None,
+    });
     let activity_overflowed = hints
         .iter()
         .any(|h| matches!(h.kind, SessionActivityKind::ActivityOverflow));
@@ -469,6 +476,11 @@ pub(super) fn apply_hints(
                             if row_changed {
                                 l.bump_sessions_revision();
                             }
+                        }
+                        if index == active
+                            && header_session.as_deref() == Some(hint.session.as_str())
+                        {
+                            s.chat_title = title.clone();
                         }
                         catalogue_changed = true;
                     }
