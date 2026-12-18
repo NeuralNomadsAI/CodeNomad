@@ -617,7 +617,7 @@ fn path_input_keeps_focus_after_loads_and_preserves_typing_in_flight() {
 
     // Start a slow load and edit the path while it is in flight; response must not clobber typing.
     rt.update(|s, tx| {
-        navigate(s, Some("/work/slow".into()), tx);
+        actions::navigate(s, Some("/work/slow".into()), tx);
     });
     entered_rx
         .recv_timeout(Duration::from_secs(3))
@@ -674,7 +674,7 @@ fn stale_responses_are_fenced_and_auth_or_failed_open_handled() {
 
     // Supersede `/work/slow` with `/work/fast`.
     rt.state.wake = Arc::new(|| {});
-    rt.update(|s, tx| navigate(s, Some("/work/fast".into()), tx));
+    rt.update(|s, tx| actions::navigate(s, Some("/work/fast".into()), tx));
     wait_until(&mut rt, |rt| {
         !rt.state.shell.directory_browser.is_loading()
             && current_path_for_test(&rt.state) == "/work/fast"
