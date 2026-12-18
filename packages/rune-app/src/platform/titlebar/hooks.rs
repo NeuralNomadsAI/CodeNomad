@@ -25,6 +25,37 @@ pub(crate) struct LauncherHooks {
     pub(crate) list: fn(&mut State, bool),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct ShellHooks {
+    pub(crate) open_popup_fallback: fn(&mut State, shell::PopupMenuRequest, &mut Tx),
+    #[cfg(windows)]
+    pub(crate) dispatch_repeat_shortcut: fn(&mut State, &rune::KeyEvent, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) can_open_workspace: fn(&State) -> bool,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) open_workspace:
+        fn(&mut State, crate::platform::workspace_open::WorkspaceTarget) -> bool,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) shortcut_blocked_for_menu: fn(&State) -> bool,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) launcher_replaces_project: fn(&State) -> bool,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) toggle_panel: fn(&mut State, usize, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) zoom_reset: fn(&mut State, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) zoom_in: fn(&mut State, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) zoom_out: fn(&mut State, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) toggle_command_palette: fn(&mut State, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) open_help_home: fn(&mut State, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) open_sponsor_page: fn(&mut State, &mut Tx),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Hooks {
     pub(crate) close_request: fn(&mut State, &mut Tx) -> shell::CloseResponse,
@@ -32,6 +63,8 @@ pub(crate) struct Hooks {
     pub(crate) on_main_window_ready: fn(&mut State, rune::WindowHandle),
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) open_url: fn(&mut State, &str, &mut Tx),
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) shell: ShellHooks,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) launcher: LauncherHooks,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -72,9 +105,7 @@ pub(super) fn handle_dead_key(s: &mut State, event: &rune::WindowEvent, tx: &mut
         return false;
     };
     if repeat {
-        if !crate::shell::shortcuts::modal_open(s) {
-            crate::shell::shortcuts::dispatch(s, &key, tx, true);
-        }
+        (s.titlebar_menu.hooks.shell.dispatch_repeat_shortcut)(s, &key, tx);
     } else {
         tx.send_key(key);
     }

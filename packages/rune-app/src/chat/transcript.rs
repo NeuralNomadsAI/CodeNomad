@@ -43,6 +43,22 @@ pub(crate) fn load_scene(s: &mut State) {
     );
 }
 
+#[cfg(feature = "test-support")]
+pub(crate) fn load_loopback_scene(s: &mut State) {
+    s.messages.push(
+        crate::Message {
+            id: "loopback-fixture".into(),
+            role: "assistant".into(),
+            completed: true,
+            parts: vec![],
+            usage: None,
+            body: super::links::SAMPLE.into(),
+        }
+        .into(),
+    );
+    s.phase = crate::Phase::Ready;
+}
+
 pub(super) fn part_window(len: usize, steps: usize) -> (usize, usize) {
     let initial = if len > PART_LIMIT {
         PART_LIMIT / 2

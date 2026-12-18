@@ -12,8 +12,6 @@ pub(crate) mod session_actions;
 pub(crate) mod shortcuts;
 #[cfg(test)]
 pub(crate) use shortcuts::global_blocked as shortcut_blocked;
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub(crate) use shortcuts::open_help_home;
 pub(crate) use shortcuts::{occludes_preview, open_sponsor_page};
 mod sidebar;
 pub(crate) use sidebar::row_has_compact_desktop_trigger as sidebar_row_has_compact_desktop_trigger;
@@ -31,6 +29,10 @@ pub(crate) mod tab_strip;
 pub(crate) mod tab_strip_menu;
 pub(crate) use tab_strip_menu::TRIGGER as TAB_STRIP_MENU_TRIGGER;
 pub(crate) mod temporary;
+#[cfg(not(target_arch = "wasm32"))]
+mod titlebar_hooks;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use titlebar_hooks::titlebar_hooks;
 #[cfg(target_arch = "wasm32")]
 mod web_orientation;
 mod workspace_hooks;

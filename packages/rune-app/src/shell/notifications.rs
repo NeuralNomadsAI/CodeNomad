@@ -170,23 +170,6 @@ impl Default for Host {
     }
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delivery> {
-    if !rune_theme_codenomad::shell::live_caption() || cfg!(any(test, feature = "test-support")) {
-        return None;
-    }
-    let profile = crate::platform::data_profiles::active().ok()?;
-    let key = (profile.key != codenomad_desktop_webview::DEFAULT_PROFILE_KEY)
-        .then_some(profile.key.as_str());
-    match crate::platform::notifications::Delivery::for_rune_profile(key) {
-        Ok(delivery) => Some(delivery),
-        Err(error) => {
-            eprintln!("Windows notification initialization failed: {error}");
-            None
-        }
-    }
-}
-
 impl Host {
     pub(crate) fn has_visible_bubbles(&self) -> bool {
         self.in_app.has_visible_bubbles()
@@ -237,6 +220,13 @@ impl Host {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_apk_notice(&mut self) -> bool {
         self.in_app.clear_apk_notice()
+    }
+
+    /// Records the main window's focus alone, for the app's focus hook; `focus_changed` follows on
+    /// the next frame with the side effects.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn record_focus(&mut self, focused: bool) {
+        self.focused = focused;
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -476,12 +466,6 @@ fn activate_notice(s: &mut State, target: Target) {
 
 #[cfg(test)]
 pub(crate) fn set_focus_for_test(s: &mut State, focused: bool) {
-    s.notifications.focused = focused;
-}
-
-/// Records the main window's focus alone, for the app's focus hook; `focus_changed` follows on the
-/// next frame with the side effects.
-pub(crate) fn record_focus(s: &mut State, focused: bool) {
     s.notifications.focused = focused;
 }
 

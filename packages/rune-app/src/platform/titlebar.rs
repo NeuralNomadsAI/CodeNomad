@@ -25,6 +25,8 @@ mod tests;
 
 pub use app::run;
 pub(crate) use hooks::Hooks;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use hooks::ShellHooks;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) use hooks::{LauncherHooks, MenuHooks};
 
