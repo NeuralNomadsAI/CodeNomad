@@ -49,8 +49,10 @@ type BlobStorage = {
   version: number
   blob: boolean
   ref: boolean
+  legacyUnsupported: boolean
   v2Blob: boolean
   v2Ref: boolean
+  v2Unsupported: boolean
   blobsDir: string | undefined
 }
 
@@ -99,14 +101,20 @@ function storage(db: DatabaseSync): BlobStorage {
   let known = tables.get(db)
   if (!known || known.version !== version) {
     const columns = (table: string) => new Set(db.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(row => String(row.name)))
-    const blob = columns("blob"), ref = columns("blob_ref")
-    const v2Blob = columns("blob_v2"), v2Ref = columns("blob_ref_v2")
+    const blobCols = columns("blob"), refCols = columns("blob_ref")
+    const v2BlobCols = columns("blob_v2"), v2RefCols = columns("blob_ref_v2")
+    const blob = ["hash", "data"].every(name => blobCols.has(name))
+    const ref = ["session_id", "message_id", "hash"].every(name => refCols.has(name))
+    const v2Blob = ["id", "hash"].every(name => v2BlobCols.has(name))
+    const v2Ref = ["session_id", "message_id", "blob_id"].every(name => v2RefCols.has(name))
     known = {
       version,
-      blob: ["hash", "data"].every(name => blob.has(name)),
-      ref: ["session_id", "message_id", "hash"].every(name => ref.has(name)),
-      v2Blob: ["id", "hash"].every(name => v2Blob.has(name)),
-      v2Ref: ["session_id", "message_id", "blob_id"].every(name => v2Ref.has(name)),
+      blob,
+      ref,
+      legacyUnsupported: (blobCols.size > 0 || refCols.size > 0) && (!blob || !ref),
+      v2Blob,
+      v2Ref,
+      v2Unsupported: (v2BlobCols.size > 0 || v2RefCols.size > 0) && (!v2Blob || !v2Ref),
       blobsDir: known ? known.blobsDir : databaseBlobsDir(db),
     }
     tables.set(db, known)
@@ -326,8 +334,9 @@ export function projectStoredMedia(db: DatabaseSync, data: any, storedBytes: num
 export function canReleaseMedia(db: DatabaseSync, before: any) {
   if (!mediaHashes(before).size) return true
   const s = storage(db)
-  if (s.v2Blob !== s.v2Ref || s.blob !== s.ref) return false
-  return (s.v2Blob && s.v2Ref && s.blobsDir !== undefined) || (s.blob && s.ref)
+  if (s.v2Unsupported || s.legacyUnsupported) return false
+  if (s.v2Blob && s.blobsDir === undefined) return false
+  return s.v2Blob || s.blob
 }
 
 function collectUnreferencedV2(db: DatabaseSync, blobIds: Iterable<string>): string[] {
@@ -398,7 +407,8 @@ export function releaseTrimmedMedia(
   predicate: string,
 ): string[] {
   const s = storage(db)
-  if (s.v2Blob !== s.v2Ref) throw new Error("Unsupported blob_v2 storage")
+  if (s.v2Unsupported || (s.v2Blob && s.blobsDir === undefined)) throw new Error("Unsupported blob_v2 storage")
+  if (s.legacyUnsupported) throw new Error("Unsupported legacy blob storage")
   let released: string[] = []
   if (s.v2Blob && s.v2Ref) {
     const refs = db.prepare(`DELETE FROM blob_ref_v2 WHERE session_id=? AND message_id IN

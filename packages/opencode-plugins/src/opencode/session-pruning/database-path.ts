@@ -5,7 +5,7 @@ import path from "node:path"
 // The fresh storage challenge still verifies the chosen file before any write.
 export function opencodeDataDirectory(
   env: NodeJS.ProcessEnv = process.env,
-  home: string = env.OPENCODE_TEST_HOME ?? os.homedir(),
+  home: string = os.homedir(),
 ): string {
   return path.join(env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME)
     ? env.XDG_DATA_HOME : path.join(home, ".local", "share"), "opencode")
@@ -13,7 +13,7 @@ export function opencodeDataDirectory(
 
 export function opencodeBlobsDirectory(
   env: NodeJS.ProcessEnv = process.env,
-  home: string = env.OPENCODE_TEST_HOME ?? os.homedir(),
+  home: string = os.homedir(),
 ): string {
   return path.join(opencodeDataDirectory(env, home), "blobs")
 }
@@ -22,7 +22,7 @@ export function pruningDatabasePath(
   configured: unknown,
   channel: string,
   env: NodeJS.ProcessEnv = process.env,
-  home: string = env.OPENCODE_TEST_HOME ?? os.homedir(),
+  home: string = os.homedir(),
 ): unknown {
   if (configured !== undefined) return configured
   const data = opencodeDataDirectory(env, home)

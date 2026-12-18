@@ -216,13 +216,52 @@ test("releaseDroppedMedia and reclaimReleasedMedia preserve shared hashes, stand
   reclaimReleasedMedia(db, [priv.hash])
 })
 
-test("releaseTrimmedMedia fails closed on partial blob_v2 schema", () => {
-  const db = new DatabaseSync(":memory:")
-  try {
-    db.exec("CREATE TABLE blob_v2(id TEXT PRIMARY KEY, hash TEXT NOT NULL); CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER);")
-    assert.throws(() => releaseTrimmedMedia(db, "s", 10, "session_id=? AND seq<?"), /Unsupported blob_v2 storage/)
-  } finally {
-    db.close()
+test("canReleaseMedia and releaseTrimmedMedia fail closed on partial, drifted or unresolved-dir blob schemas", () => {
+  const hash = "a".repeat(64)
+  const withMedia = { content: [{ type: "tool", state: { status: "completed", content: [{ type: "file", mime: "image/png", name: "a.png", uri: `media:${hash}` }] } }] }
+
+  const cases: Array<{ label: string; sql: string; pattern: RegExp }> = [
+    {
+      label: "partial blob_v2 without blob_ref_v2",
+      sql: "CREATE TABLE blob_v2(id TEXT PRIMARY KEY, hash TEXT NOT NULL); CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER);",
+      pattern: /Unsupported blob_v2 storage/,
+    },
+    {
+      label: "both v2 tables present with drifted columns",
+      sql: "CREATE TABLE blob_v2(id TEXT PRIMARY KEY, digest TEXT NOT NULL); CREATE TABLE blob_ref_v2(session_id TEXT, msg_id TEXT, blob_id TEXT); CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER);",
+      pattern: /Unsupported blob_v2 storage/,
+    },
+    {
+      label: "drifted v2 tables in a mixed legacy database",
+      sql: "CREATE TABLE blob(hash TEXT PRIMARY KEY, data BLOB NOT NULL); CREATE TABLE blob_ref(session_id TEXT, message_id TEXT, hash TEXT); CREATE TABLE blob_v2(id TEXT PRIMARY KEY, digest TEXT NOT NULL); CREATE TABLE blob_ref_v2(session_id TEXT, msg_id TEXT, blob_id TEXT); CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER);",
+      pattern: /Unsupported blob_v2 storage/,
+    },
+    {
+      label: "valid v2 tables without resolvable blobsDir (:memory:)",
+      sql: "CREATE TABLE blob_v2(id TEXT PRIMARY KEY, hash TEXT NOT NULL); CREATE TABLE blob_ref_v2(session_id TEXT, message_id TEXT, blob_id TEXT); CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER);",
+      pattern: /Unsupported blob_v2 storage/,
+    },
+    {
+      label: "partial legacy blob without blob_ref",
+      sql: "CREATE TABLE blob(hash TEXT PRIMARY KEY, data BLOB NOT NULL); CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER);",
+      pattern: /Unsupported legacy blob storage/,
+    },
+    {
+      label: "drifted legacy blob and blob_ref",
+      sql: "CREATE TABLE blob(digest TEXT PRIMARY KEY); CREATE TABLE blob_ref(session_id TEXT); CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER);",
+      pattern: /Unsupported legacy blob storage/,
+    },
+  ]
+
+  for (const { label, sql, pattern } of cases) {
+    const db = new DatabaseSync(":memory:")
+    try {
+      db.exec(sql)
+      assert.equal(canReleaseMedia(db, withMedia), false, `canReleaseMedia must refuse: ${label}`)
+      assert.throws(() => releaseTrimmedMedia(db, "s", 10, "session_id=? AND seq<?"), pattern, `releaseTrimmedMedia must throw: ${label}`)
+    } finally {
+      db.close()
+    }
   }
 })
 
