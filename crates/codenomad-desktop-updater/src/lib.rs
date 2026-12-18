@@ -10,6 +10,7 @@ mod archive;
 #[cfg(test)]
 mod archive_tests;
 mod free;
+mod free_atom;
 #[cfg(test)]
 mod free_tests;
 mod github;

@@ -1,4 +1,5 @@
 use super::*;
+use super::free::select_candidate;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use flate2::{Compression, write::GzEncoder};
 use ring::signature::{Ed25519KeyPair, KeyPair};
