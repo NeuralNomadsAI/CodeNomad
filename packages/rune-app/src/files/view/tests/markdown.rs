@@ -1,3 +1,4 @@
+use super::super::markdown::document_link;
 use super::*;
 
 const REMOTE: &str = "https://example.invalid/never";
