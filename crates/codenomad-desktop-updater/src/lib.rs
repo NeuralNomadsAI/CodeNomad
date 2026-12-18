@@ -9,6 +9,9 @@ mod alpha_tests;
 mod archive;
 #[cfg(test)]
 mod archive_tests;
+mod free;
+#[cfg(test)]
+mod free_tests;
 mod github;
 mod manifest;
 mod minisign;

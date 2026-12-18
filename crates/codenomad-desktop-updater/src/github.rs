@@ -6,7 +6,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::{
-    GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
+    free, GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
     manifest::{
         RUNE_STABLE_TAG_PREFIX, android_apk_names, latest_rune_release, parse_repository,
         select_release_candidate, validate_update_url,
@@ -85,6 +85,24 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             version: current_version.to_string(),
         })?;
     let client = build_http_client(allow_loopback_http, current_version)?;
+
+    match free::discover(
+        &client,
+        &api_base,
+        owner,
+        repo,
+        current_version,
+        &current_semver,
+        feed,
+        allow_loopback_http,
+        android_only,
+    )
+    .await
+    {
+        free::FreeDiscovery::Candidate(found) => return Ok(Some(found)),
+        free::FreeDiscovery::UpToDate => return Ok(None),
+        free::FreeDiscovery::Miss => {}
+    }
 
     let (releases, installed) = match feed {
         UpdateFeed::Stable => {
@@ -190,9 +208,22 @@ pub(crate) async fn fetch_release_candidate_with_policy(
         }
     }
 
+    discovered_release(candidate, &api_base, owner, repo, repository, allow_loopback_http).map(Some)
+}
+
+/// Builds the discovered release offer, keeping loopback fixtures on the API base origin
+/// while production uses the official `github.com` release asset URLs.
+pub(crate) fn discovered_release(
+    candidate: ReleaseCandidate,
+    api_base: &Url,
+    owner: &str,
+    repo: &str,
+    repository: &str,
+    allow_loopback_http: bool,
+) -> Result<DiscoveredRelease, UpdateError> {
     let manifest_url = if allow_loopback_http && api_base.scheme() == "http" {
         api_url(
-            &api_base,
+            api_base,
             owner,
             repo,
             &[
@@ -209,11 +240,11 @@ pub(crate) async fn fetch_release_candidate_with_policy(
     };
     let release_url = candidate.release_page_url(repository)?.into();
 
-    Ok(Some(DiscoveredRelease {
+    Ok(DiscoveredRelease {
         candidate,
         manifest_url,
         release_url,
-    }))
+    })
 }
 
 fn has_android_apk(release: &GithubRelease) -> bool {
