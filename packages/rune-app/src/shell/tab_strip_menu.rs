@@ -234,7 +234,9 @@ mod tests {
     fn overflow_menu_keyboard_and_unread_badge_work_when_collapsed() {
         let mut rt = narrow_runtime(false, (600.0, 800.0));
         rt.update(|s, tx| {
-            s.notifications.apply_config_json(
+            crate::settings::notification_fixture(s);
+            crate::settings::notification_test_config(
+                s,
                 serde_json::json!({"settings":{"notificationRouting":{
                     "settings":{"screen":false,"history":true,"system":false}
                 }}}),
@@ -248,7 +250,7 @@ mod tests {
                 true,
             );
             notifications::poll(s, tx);
-            tx.focus(TRIGGER);
+            tx.focus(TRIGGER, true);
         });
         settle(&mut rt);
 
