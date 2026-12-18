@@ -31,10 +31,10 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 pub use admission::Refusal;
-#[cfg(test)]
-pub(crate) use connection::is_stale_reused_socket_error;
+pub(crate) use connection::send_idempotent_with_retry;
 pub use connection::{ConnectionGuard, Native, adopt_configured_binary};
-pub(crate) use connection::{is_connect_transport_error, send_idempotent_with_retry};
+#[cfg(test)]
+pub(crate) use connection::{is_connect_transport_error, is_stale_reused_socket_error};
 pub use daemon::Endpoint;
 pub(crate) use session_records::{
     SessionLocationError, probe_session_record, session_location_before, session_location_checked,
@@ -42,8 +42,7 @@ pub(crate) use session_records::{
 };
 pub use session_records::{
     session_location_at, session_record, session_record_at, session_record_list_at, session_record_media_at,
-    session_record_media_raw_at, session_record_opaque_at, session_record_with_timeout, session_record_with_timeout_at,
-    verify_mutation,
+    session_record_media_raw_at, session_record_opaque_at, session_record_with_timeout_at, verify_mutation,
 };
 
 pub(crate) use crate::opencode_wire::{GlobalConfigError, proof_read, read_bytes};

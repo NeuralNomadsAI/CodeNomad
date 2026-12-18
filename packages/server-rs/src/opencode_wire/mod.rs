@@ -72,6 +72,12 @@ pub(crate) fn is_carrier_session(id: &str, record: &Value) -> bool {
         || record["title"] == "Mission schedule carrier"
 }
 
+pub(crate) fn schedule_input(data: &serde_json::Map<String, Value>) -> bool {
+    data.get("metadata").and_then(Value::as_object).is_some_and(|metadata| {
+        ["schedule", "automation", "codenomad.schedule-carrier"].iter().any(|key| metadata.contains_key(*key))
+    })
+}
+
 pub(crate) fn check_ordinary_session(
     id: &str,
     directory: &str,

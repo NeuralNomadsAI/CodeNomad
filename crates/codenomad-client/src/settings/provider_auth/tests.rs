@@ -471,7 +471,8 @@ fn load_catalog_preserves_sibling_accounts_on_http_error_and_closed_connection()
         server.abort();
 
         assert_eq!(meta_hits.load(Ordering::SeqCst), 0);
-        assert_eq!(account_hits.load(Ordering::SeqCst), 4);
+        // prov-0 (200), prov-1 (500), prov-2 (abrupt close + 1x idempotent GET retry), prov-3 (200).
+        assert_eq!(account_hits.load(Ordering::SeqCst), 5);
         let by_id: std::collections::HashMap<&str, &ListedProvider> =
             snap.providers.iter().map(|p| (p.id.as_str(), p)).collect();
         assert!(by_id["prov-0"].account_selection.supported);
