@@ -79,7 +79,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
         }
         event @ WorkspaceEvent::OpenCodeNotice { .. } => {
             if !uses_workspace_attention(s) {
-                crate::shell::notifications::relay_notice(s, event);
+                (s.notifications.relay_notice_fn())(s, event);
             }
         }
         WorkspaceEvent::PermissionReceiptsChanged { message } => {

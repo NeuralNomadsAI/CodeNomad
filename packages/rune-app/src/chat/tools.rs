@@ -95,3 +95,15 @@ pub(crate) fn tool_key(message: &str, call: &str) -> String {
     let escaped = call.replace('%', "%25").replace('/', "%2F");
     format!("tool-{message}:{}:{escaped}", escaped.len())
 }
+
+fn notify_sessions_error(s: &mut State, body: impl Into<String>) {
+    if let Some(source) = settings::notification_source(s) {
+        s.notifications.enqueue_outcome(
+            source,
+            settings::notification_routing::Category::Sessions,
+            None,
+            body,
+            true,
+        );
+    }
+}

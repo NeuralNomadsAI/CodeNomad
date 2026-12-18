@@ -97,12 +97,9 @@ impl Children {
         if let Some(ok) = bg {
             s.transcript_display.children.background_pending = None;
             if !ok {
-                crate::shell::notifications::emit_outcome(
+                super::super::notify_sessions_error(
                     s,
-                    crate::shell::notifications::Category::Sessions,
-                    None,
                     crate::strings::t("promptInput.background.error.message"),
-                    true,
                 );
                 changed = true;
             }
@@ -148,22 +145,16 @@ impl Children {
                     if s.transcript_display.children.entries.contains_key(&ck) {
                         s.transcript_display.children.mark_unavailable(ck);
                     }
-                    crate::shell::notifications::emit_outcome(
+                    super::super::notify_sessions_error(
                         s,
-                        crate::shell::notifications::Category::Sessions,
-                        None,
                         crate::strings::t("sessionList.reload.error"),
-                        true,
                     );
                     changed = true;
                 }
                 NavOutcome::Error => {
-                    crate::shell::notifications::emit_outcome(
+                    super::super::notify_sessions_error(
                         s,
-                        crate::shell::notifications::Category::Sessions,
-                        None,
                         crate::strings::t("sessionList.reload.error"),
-                        true,
                     );
                     changed = true;
                 }

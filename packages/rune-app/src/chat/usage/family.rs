@@ -114,7 +114,7 @@ impl Totals {
     }
 
     pub(crate) fn poll(s: &mut State) -> bool {
-        if crate::shell::panel_reads_deferred(s) {
+        if (s.workspace_hooks.panel_reads_deferred)(s) {
             return false;
         }
         let demanded = !s.screen.is_launcher()

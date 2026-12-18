@@ -40,10 +40,16 @@ pub(super) fn header_actions_collapsed_at(
     row_budget < threshold
 }
 
-pub(crate) fn header_mounted(s: &State) -> bool {
-    s.screen.launcher().is_some_and(|l| l.project.is_some())
-        || !s.chat_title.is_empty()
-        || s.files.is_some()
+impl super::Panels {
+    pub(crate) fn header_mounted(&self, s: &State) -> bool {
+        s.screen.launcher().is_some_and(|l| l.project.is_some())
+            || !s.chat_title.is_empty()
+            || s.files.is_some()
+    }
+
+    pub(crate) fn context_avail_tokens(&self, s: &State) -> Option<u64> {
+        context_avail_tokens(s)
+    }
 }
 
 fn header_status_pill(s: &State) -> Option<El> {
@@ -308,7 +314,7 @@ pub(super) fn header(
     }
 }
 
-pub(crate) fn context_avail_tokens(s: &State) -> Option<u64> {
+fn context_avail_tokens(s: &State) -> Option<u64> {
     s.agent.as_ref().and_then(|agent| {
         let current = agent.current.as_ref()?;
         let provider = current["providerID"].as_str();
