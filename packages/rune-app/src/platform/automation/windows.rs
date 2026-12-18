@@ -23,7 +23,7 @@ pub(super) struct SecondaryWindows(Mutex<BTreeMap<String, Arc<AutomationBridge>>
 
 /// Give a dynamic window its own wake, compositor, refs and native lifetime.
 pub(crate) fn secondary<S: 'static>(id: &str, spec: AppSpec<S>) -> WindowSpec<S> {
-    let bridge = Arc::new(AutomationBridge::new(id.to_owned(), spec.title));
+    let bridge = Arc::new(AutomationBridge::new(id.to_owned(), spec.title.clone()));
     let focus = bridge.clone();
     let mut registration = None;
     rune_theme_codenomad::shell::window(WindowSpec::new(id, spec))
@@ -100,7 +100,11 @@ impl SecondaryWindows {
         let secondary: Vec<_> = lock_recover(&self.0).values().cloned().collect();
         let ready: Vec<_> = std::iter::once(main)
             .chain(secondary.iter().map(Arc::as_ref))
-            .filter_map(|bridge| bridge.active_window().map(|active| (active, bridge.title)))
+            .filter_map(|bridge| {
+                bridge
+                    .active_window()
+                    .map(|active| (active, bridge.title.as_ref()))
+            })
             .collect();
         let (status, windows) = (
             window_status(identity, ready.first().map(|(window, _)| window)),

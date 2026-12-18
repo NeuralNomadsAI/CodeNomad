@@ -60,7 +60,7 @@ pub(super) fn run_inspect(
         )
     });
     let title = if bridge.window_id != MAIN_WINDOW_ID || captured.tree.root.name.is_empty() {
-        bridge.title
+        bridge.title.as_ref()
     } else {
         captured.tree.root.name.as_str()
     };

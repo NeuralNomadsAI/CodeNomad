@@ -38,6 +38,7 @@ use rune_theme_codenomad::{automation::LiveChannel, shell::WindowApp};
 use serde_json::{Value, json};
 use snapshot::RefStore;
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     path::PathBuf,
     sync::{
@@ -93,7 +94,7 @@ impl WindowState {
 
 pub(crate) struct AutomationBridge {
     window_id: String,
-    title: &'static str,
+    title: Cow<'static, str>,
     focused: AtomicBool,
     closed: AtomicBool,
     frame_stale: AtomicBool,
@@ -122,10 +123,10 @@ impl Default for AutomationBridge {
 }
 
 impl AutomationBridge {
-    fn new(window_id: String, title: &'static str) -> Self {
+    fn new(window_id: String, title: impl Into<Cow<'static, str>>) -> Self {
         Self {
             window_id,
-            title,
+            title: title.into(),
             focused: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             frame_stale: AtomicBool::new(true),
