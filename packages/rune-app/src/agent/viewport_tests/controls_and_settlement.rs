@@ -1,4 +1,4 @@
-use super::{composer_element, reveal, runtime, settle, state, visible};
+use super::{composer_element, reveal_element, runtime, settle, state, visible};
 use crate::{
     agent_api::{Form, Model, Permission, Snapshot},
     agent_forms,
@@ -42,12 +42,12 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
             );
             for key in ["allow_once", "allow_always", "reject"] {
                 if size.1 == 320.0 || size.0 < 390.0 {
-                    reveal(&mut rt, key);
+                    reveal_element(&mut rt, key);
                 } else {
                     visible(&rt, key);
                 }
             }
-            reveal(&mut rt, "reason-permission-fixture");
+            reveal_element(&mut rt, "reason-permission-fixture");
             rt.update(|_, tx| tx.scroll_to_bottom_instant("session-stack"));
             settle(&mut rt);
             visible(&rt, "composer");
@@ -75,7 +75,7 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
                 rt.update(|_, tx| tx.scroll_to_bottom_instant(&viewport.path));
                 rt.frame(0.02);
                 assert_eq!(rt.scroll_at_bottom(&viewport.path), Some(true));
-                reveal(&mut rt, "send");
+                reveal_element(&mut rt, "send");
                 let (x, y) = rt.find("send").unwrap();
                 rt.pointer_down(x, y);
                 rt.pointer_up(x, y);
@@ -84,8 +84,8 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
                     matches!(received.try_recv().unwrap(), crate::transport::Command::Prompt(prompt) if prompt.text == long.trim_end())
                 );
             }
-            reveal(&mut rt, "history");
-            reveal(&mut rt, "allow_once");
+            reveal_element(&mut rt, "history");
+            reveal_element(&mut rt, "allow_once");
         }
     }
 }
@@ -98,7 +98,7 @@ fn question_fields_model_list_and_composer_remain_scroll_reachable() {
         ui.forms.push(Form { tool: None, infer_websearch: false, owner: Default::default(), id: ui.selected.clone(), title: "Synthetic question".into(), fields: (0..24).map(|i| json!({"key":format!("field{i}"),"type":"string","title":format!("Synthetic field {i}")})).collect() });
         agent_forms::seed(&ui.forms, &mut ui.drafts);
         let mut rt = runtime(state, size);
-        reveal(&mut rt, "field-field23");
+        reveal_element(&mut rt, "field-field23");
         let (x, y) = rt.find("field-field23").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
@@ -110,9 +110,9 @@ fn question_fields_model_list_and_composer_remain_scroll_reachable() {
                 .text,
             "draft"
         );
-        reveal(&mut rt, "answer-question");
-        reveal(&mut rt, "cancel-question");
-        reveal(&mut rt, "composer");
+        reveal_element(&mut rt, "answer-question");
+        reveal_element(&mut rt, "cancel-question");
+        reveal_element(&mut rt, "composer");
         rt.update(|state, tx| {
             let ui = state.agent.as_mut().unwrap();
             ui.forms.clear();
@@ -128,9 +128,9 @@ fn question_fields_model_list_and_composer_remain_scroll_reachable() {
             tx.instant();
         });
         settle(&mut rt);
-        reveal(&mut rt, "model-\"model39\"");
-        reveal(&mut rt, "composer-stop");
-        reveal(&mut rt, "composer");
+        reveal_element(&mut rt, "model-\"model39\"");
+        reveal_element(&mut rt, "composer-stop");
+        reveal_element(&mut rt, "composer");
     }
 }
 
@@ -169,7 +169,7 @@ fn settlement_during_edit(permission: bool) {
     ui.handle.results = results;
     let mut rt = runtime(initial, (960.0, 760.0));
     rt.poll = Some(crate::poll);
-    reveal(&mut rt, key);
+    reveal_element(&mut rt, key);
     let (x, y) = rt.find(key).unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -239,7 +239,7 @@ fn late_editor_event_cannot_change_a_replacement_session_with_the_same_request_i
     ui.reasons
         .insert(ui.selected.clone(), TextEdit::new("first session"));
     let mut rt = runtime(initial, (960.0, 760.0));
-    reveal(&mut rt, "reason-reused-request");
+    reveal_element(&mut rt, "reason-reused-request");
     let (x, y) = rt.find("reason-reused-request").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);

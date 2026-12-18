@@ -89,7 +89,7 @@ fn visible(rt: &Runtime<State>, key: &str) {
             .collect::<Vec<_>>()
     );
 }
-fn reveal(rt: &mut Runtime<State>, key: &str) {
+fn reveal_element(rt: &mut Runtime<State>, key: &str) {
     rt.update(|_, tx| {
         tx.scroll_into_view(key.to_owned());
         tx.instant();

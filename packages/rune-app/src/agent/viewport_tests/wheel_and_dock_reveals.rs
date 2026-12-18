@@ -1,4 +1,4 @@
-use super::{composer_element, element_rect, resize, reveal, seed_passages, settle, state};
+use super::{composer_element, element_rect, resize, reveal_element, seed_passages, settle, state};
 use crate::{
     agent_api::{Form, Model, Permission},
     view,
@@ -44,7 +44,7 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         rt.find("bool-q-true").is_some(),
         "boolean Yes button must use bool-q-true key"
     );
-    reveal(&mut rt, "field-q-true");
+    reveal_element(&mut rt, "field-q-true");
     let (fx, fy) = rt.find("field-q-true").unwrap();
     rt.pointer_down(fx, fy);
     rt.pointer_up(fx, fy);
@@ -111,7 +111,7 @@ pub(super) fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     settle(&mut rt);
     let header_27 = element_rect(&rt, "session-stack")[1];
     resize(&mut rt, (720.0, header_27 + 145.0));
-    reveal(&mut rt, "model-search");
+    reveal_element(&mut rt, "model-search");
     let (mx27, my27) = rt.find("model-search").unwrap();
     rt.pointer_down(mx27, my27);
     rt.pointer_up(mx27, my27);
