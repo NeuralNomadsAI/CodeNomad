@@ -520,6 +520,60 @@ async fn atom_window_missing_installed_tag_probes_by_tag_then_semver() {
 }
 
 #[tokio::test]
+async fn api_page_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probes() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    // No releases.atom route: the free branch misses and the API page loop decides. The
+    // installed release rides the page with a garbage published_at — that is no baseline (a
+    // Some(0) would skip the by-tag probes and offer any candidate, as `ts > 0` always
+    // holds), so the by-tag route runs and its NEWER verdict leaves the build up to date.
+    let page = json!([
+        {
+            "tag_name": "v1.3.0-dev-20261217-aaaaaaaa",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-12-17T00:00:00Z",
+            "assets": [{"name": "latest-rune.json"}]
+        },
+        {
+            "tag_name": "v1.2.9-dev-20261201-aaaa1111",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "not-a-timestamp",
+            "assets": [{"name": "latest-rune.json"}]
+        }
+    ]);
+    let by_tag = json!({
+        "tag_name": "v1.2.9-dev-20261201-aaaa1111",
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-12-18T00:00:00Z",
+        "assets": [{"name": "latest-rune.json"}]
+    });
+    let by_tag_hits = Arc::new(AtomicUsize::new(0));
+    let by_tag_hits_route = by_tag_hits.clone();
+    let routes = Router::new()
+        .route("/repos/NeuralNomadsAI/CodeNomad/releases", get(async move || Json(page.clone())))
+        .route(
+            "/repos/NeuralNomadsAI/CodeNomad/releases/tags/v1.2.9-dev-20261201-aaaa1111",
+            get(move || {
+                let by_tag_hits_route = by_tag_hits_route.clone();
+                async move {
+                    by_tag_hits_route.fetch_add(1, Ordering::Relaxed);
+                    Json(by_tag.clone())
+                }
+            }),
+        );
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+    let offers =
+        latest(&client, base, "NeuralNomadsAI/CodeNomad", "1.2.9-dev-20261201-aaaa1111", "preview").await.unwrap();
+    server.abort();
+    assert_eq!(offers.update, Ok(None), "the by-tag probe's NEWER timestamp must decide: no offer");
+    assert_eq!(by_tag_hits.load(Ordering::Relaxed), 1, "the by-tag route must run");
+    assert!(hits.load(Ordering::Relaxed) >= 1);
+}
+
+#[tokio::test]
 async fn atom_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probes() {
     let client = Client::builder().no_proxy().build().unwrap();
     let installed = json!({
@@ -656,6 +710,11 @@ fn forbidden_403(headers: [(&'static str, String); 1]) -> Response {
     (StatusCode::FORBIDDEN, headers).into_response()
 }
 
+/// A 429 carrying the given rate-limit header — the other rate-limit status.
+fn too_many_requests_429(headers: [(&'static str, String); 1]) -> Response {
+    (StatusCode::TOO_MANY_REQUESTS, headers).into_response()
+}
+
 #[test]
 fn backoff_sleep_bounds_reset_jitter() {
     assert_eq!(backoff_sleep(None), INTERVAL);
@@ -698,6 +757,18 @@ async fn rate_limited_fetch_reports_reset_wait() {
     let routes = Router::new().route(
         "/repos/NeuralNomadsAI/CodeNomad/releases",
         get(|| async { forbidden_403([("retry-after", "45".to_owned())]) }),
+    );
+    let (base, server) = serve(routes).await;
+    let error =
+        latest_stable_only(&client, base, "NeuralNomadsAI/CodeNomad", "1.2.1").await.err().expect("rate limited");
+    server.abort();
+    let wait = error.wait.expect("retry-after hint");
+    assert!((44..=45).contains(&wait.as_secs()), "retry-after wait: {wait:?}");
+
+    // Flavor 3: HTTP 429 (not only 403) carries the same reset hint.
+    let routes = Router::new().route(
+        "/repos/NeuralNomadsAI/CodeNomad/releases",
+        get(|| async { too_many_requests_429([("retry-after", "45".to_owned())]) }),
     );
     let (base, server) = serve(routes).await;
     let error =

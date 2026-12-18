@@ -10,7 +10,7 @@ use super::{OfferResult, compare_versions, is_alpha};
 const MAX_RELEASE_PAGES: usize = 20;
 const PAGE_SIZE: usize = 30;
 
-/// Fetch failure, carrying the rate-limit reset hint when GitHub answered 403.
+/// Fetch failure, carrying the rate-limit reset hint when GitHub answered 403 or 429.
 #[derive(Debug, Default, Clone)]
 pub(super) struct FetchError {
     /// How long to wait before the next attempt (from `Retry-After` seconds or
@@ -18,10 +18,13 @@ pub(super) struct FetchError {
     pub(super) wait: Option<Duration>,
 }
 
-/// The rate-limit reset hint of a 403 response: `Retry-After` seconds (preferred) or
+/// The rate-limit reset hint of a 403 or 429 response: `Retry-After` seconds (preferred) or
 /// `x-ratelimit-reset` epoch seconds (clamped to ≥ 0). None on anything else.
 fn rate_limited_wait(response: &reqwest::Response) -> Option<Duration> {
-    if response.status() != reqwest::StatusCode::FORBIDDEN {
+    if !matches!(
+        response.status(),
+        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
+    ) {
         return None;
     }
     let seconds = |name: &'static str| {
@@ -256,9 +259,17 @@ impl Walk {
             .or_else(|| select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed)));
         let current = version(installed);
         for release in list.iter().filter(|r| listed(r) && version(tag(r)) == current) {
-            self.known.get_or_insert_with(|| timestamp(release));
+            // A missing or unparseable published_at is no baseline at all: timestamp()
+            // reports 0 there, and a Some(0) would skip the by-tag probes and offer any
+            // candidate (`timestamp > 0` always holds). Skip the insertion so the probes
+            // fire exactly as on the free path.
+            let stamp = timestamp(release);
+            if stamp == 0 {
+                continue;
+            }
+            self.known.get_or_insert(stamp);
             if has_asset(release, "latest-rune.json") {
-                self.known_rune.get_or_insert_with(|| timestamp(release));
+                self.known_rune.get_or_insert(stamp);
             }
         }
         // A legacy-only Preview ends just the legacy scan. Keep only the first candidate per client.
@@ -312,12 +323,10 @@ pub(super) async fn latest(
             free_walk.stable = stable_release(&release, repo);
             free_walk.stable_rune = stable_rune_offer(&release, repo, installed);
         }
-        // Installed-tag baselines (§5) run after the reduction and override it: reduce_page's
-        // inline scan inserts a `Some(0)` timestamp for an installed entry whose <updated> is
-        // lost or unparseable, and a Some(0) baseline would skip the by-tag probes and offer any
-        // candidate (`timestamp > 0` always holds). The probe below stays authoritative: it sets
-        // known_rune only when the feed timestamped the entry AND the manifest probe succeeded,
-        // clearing whatever the reduction synthesized otherwise.
+        // Installed-tag baselines (§5) run after the reduction and override it: `known` is
+        // the entry's parsed <updated> (None when unparseable, matching the reduction's
+        // zero-stamp skip), and `known_rune` additionally requires the manifest probe,
+        // clearing whatever the reduction gathered from synthesized entries.
         let installed_entry = entries.iter().find(|entry| version(&entry.tag) == current);
         // Channel walk (§3): probe entries newest-first and synthesize API-shaped values lazily so
         // the shared reduction below runs unchanged. Alpha-tagged entries on preview are never

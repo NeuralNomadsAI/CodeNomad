@@ -64,9 +64,9 @@ is found, the candidate must be strictly newer by SemVer.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 Its monitor tries the same free sources first, and its API retries are
-403-reset-aware: a 403's `Retry-After` seconds (or `x-ratelimit-reset` epoch
-seconds) delay the next poll, clamped to 3900 s plus under a minute of jitter
-and never shorter than the 15-minute interval.
+rate-limit-reset-aware: a 403's or 429's `Retry-After` seconds (or
+`x-ratelimit-reset` epoch seconds) delay the next poll, clamped to 3900 s plus
+under a minute of jitter and never shorter than the 15-minute interval.
 
 Stable releases and all Android offers require a detached `latest-rune.json.sig`
 verified against the embedded key and selected version, plus a SHA-256 in the
