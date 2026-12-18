@@ -161,6 +161,11 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
                 "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
                 FreeRoute::redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0"),
             ),
+            // The redirect landing must answer 2xx for the tag to count at all.
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0".to_string(),
+                FreeRoute::ok(b""),
+            ),
             (
                 "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0/latest-rune.json".to_string(),
                 FreeRoute::ok(b"{}"),
@@ -269,6 +274,49 @@ fn stable_free_manifest_probe_404_falls_back_to_api() {
 }
 
 #[test]
+fn stable_free_redirect_landing_non_2xx_falls_back_to_api() {
+    run_async(async {
+        let routes = BTreeMap::from([
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
+                FreeRoute::redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0"),
+            ),
+            // The tag-page landing answers 404: an error-page landing is no tag, so the
+            // manifest route below must never be probed and the API walk must decide.
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0".to_string(),
+                FreeRoute::not_found(),
+            ),
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0/latest-rune.json".to_string(),
+                FreeRoute::ok(b"{}"),
+            ),
+            (
+                "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".to_string(),
+                FreeRoute::ok(stable_release_list("v1.3.0")),
+            ),
+        ]);
+        let (base, hits) = start_free_server(routes).await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "1.2.1",
+            UpdateFeed::Stable,
+            true,
+            false,
+        )
+        .await
+        .expect("api fallback succeeds")
+        .expect("api fallback candidate");
+        assert_eq!(found.candidate.tag, "v1.3.0");
+        assert!(
+            hits.load(Ordering::SeqCst) >= 1,
+            "a non-2xx redirect landing must fall back to the API"
+        );
+    });
+}
+
+#[test]
 fn android_newest_release_missing_sig_falls_back_to_older_complete_release() {
     run_async(async {
         let release = |tag: &str, published: &str, assets: &[&str]| {
@@ -351,6 +399,11 @@ fn android_free_path_probes_exact_expected_apk_names() {
                 "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
                 FreeRoute::redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0"),
             ),
+            // The redirect landing must answer 2xx for the tag to count at all.
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0".to_string(),
+                FreeRoute::ok(b""),
+            ),
             (
                 "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0/latest-rune.json".to_string(),
                 FreeRoute::ok(b"{}"),
@@ -401,6 +454,11 @@ fn stable_free_redirect_tag_not_newer_is_up_to_date_without_api() {
             (
                 "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
                 FreeRoute::redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.1"),
+            ),
+            // The redirect landing must answer 2xx for the tag to count at all.
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.1".to_string(),
+                FreeRoute::ok(b""),
             ),
             (
                 "/NeuralNomadsAI/CodeNomad/releases/download/v1.2.1/latest-rune.json".to_string(),

@@ -531,9 +531,11 @@ async fn atom_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probes() 
     });
     let routes = Router::new()
         .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_LOST_INSTALLED }))
-        // The candidate is legacy-only: its rune manifest misses, latest.json hits.
+        // The candidate is a rune-manifest match: a preview legacy-only match with no rune
+        // candidate is a whole-branch miss (the API loop takes over), so the lost-timestamp
+        // baseline semantics ride the rune candidate here.
         .route(
-            "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest.json",
+            "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json",
             get(|| async { Json(json!({})) }),
         )
         .route("/repos/NeuralNomadsAI/CodeNomad/releases/tags/v1.2.9", get(async move || Json(installed.clone())));
@@ -547,6 +549,104 @@ async fn atom_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probes() 
     // so no offer is made.
     assert_eq!(offers.update, Ok(None));
     assert!(hits.load(Ordering::Relaxed) >= 1, "the by-tag probe must run and decide");
+}
+
+#[tokio::test]
+async fn atom_preview_legacy_only_match_without_rune_candidate_falls_back_to_api() {
+    // A preview legacy-only (latest.json) match with no rune `compatible` candidate must
+    // count as a miss: the API page loop keeps paging for the rune offer the free walk
+    // would strand, and the API list decides the offers.
+    const ATOM_LEGACY_ONLY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.3.0-dev-20261217-aaaaaaaa</id>
+  <updated>2026-12-17T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0-dev-20261217-aaaaaaaa"/>
+  <content type="html">&lt;p&gt;Legacy&lt;/p&gt;</content>
+ </entry>
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.2.9</id>
+  <updated>2026-12-10T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.9"/>
+  <content type="html">&lt;p&gt;Older&lt;/p&gt;</content>
+ </entry>
+</feed>"#;
+    let page = json!([
+        {
+            "tag_name": "v1.4.0-dev-20261218-bbbb1111",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-12-18T00:00:00Z",
+            "assets": [{"name": "latest-rune.json"}]
+        },
+        {
+            "tag_name": "v1.3.0-dev-20261217-aaaaaaaa",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-12-17T00:00:00Z",
+            "assets": [{"name": "latest.json"}]
+        }
+    ]);
+    let routes = Router::new()
+        .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_LEGACY_ONLY }))
+        // The walk's only asset hit is the legacy latest.json (its rune manifest misses).
+        .route(
+            "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest.json",
+            get(|| async { Json(json!({})) }),
+        )
+        .route("/repos/NeuralNomadsAI/CodeNomad/releases", get(async move || Json(page.clone())));
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let offers = latest(&client, base, "NeuralNomadsAI/CodeNomad", "1.2.8", "preview").await.unwrap();
+    server.abort();
+    let offer = offers.update.expect("API fallback offer").expect("offer expected");
+    assert_eq!(offer["version"], "1.4.0-dev-20261218-bbbb1111");
+    assert!(hits.load(Ordering::Relaxed) >= 1, "the legacy-only match must not decide; the API loop runs");
+}
+
+#[tokio::test]
+async fn atom_channel_match_requires_a_parseable_stamp() {
+    // A channel match must be listed with a valid publication timestamp: an alpha entry
+    // whose manifest probe hits but whose <updated> is unparseable is no match, and the
+    // API page loop decides instead of offering the untimestamped entry.
+    const ATOM_BAD_STAMP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.2.9-alpha-20261210-bbbb</id>
+  <updated>not-a-timestamp</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.9-alpha-20261210-bbbb"/>
+  <content type="html">&lt;p&gt;Bad stamp&lt;/p&gt;</content>
+ </entry>
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.2.8</id>
+  <updated>2026-12-01T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.8"/>
+  <content type="html">&lt;p&gt;Installed&lt;/p&gt;</content>
+ </entry>
+</feed>"#;
+    let page = json!([{
+        "tag_name": "v1.3.0-alpha-20261217-cccc3333",
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-12-17T00:00:00Z",
+        "assets": [{"name": "latest-rune.json"}]
+    }]);
+    let routes = Router::new()
+        .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_BAD_STAMP }))
+        .route(
+            "/NeuralNomadsAI/CodeNomad/releases/download/v1.2.9-alpha-20261210-bbbb/latest-rune.json",
+            get(|| async { Json(json!({})) }),
+        )
+        .route("/repos/NeuralNomadsAI/CodeNomad/releases", get(async move || Json(page.clone())));
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let offers = latest(&client, base, "NeuralNomadsAI/CodeNomad", "1.2.8", "alpha").await.unwrap();
+    server.abort();
+    let offer = offers.update.expect("API fallback offer").expect("offer expected");
+    assert_eq!(offer["version"], "1.3.0-alpha-20261217-cccc3333");
+    assert!(hits.load(Ordering::Relaxed) >= 1, "the untimestamped match must not decide; the API loop runs");
 }
 
 // --- 403-aware backoff: the reset hint rides the fetch error to the monitor's sleep ---
@@ -605,6 +705,83 @@ async fn rate_limited_fetch_reports_reset_wait() {
     server.abort();
     let wait = error.wait.expect("retry-after hint");
     assert!((44..=45).contains(&wait.as_secs()), "retry-after wait: {wait:?}");
+}
+
+#[tokio::test]
+async fn rate_limited_by_tag_probe_carries_the_reset_wait_out_of_the_atom_walk() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    // The atom walk matches a rune candidate, the installed tag is outside the feed window,
+    // and the by-tag API probe answers 403 with a retry-after: the failure must carry the
+    // reset hint out of `latest()` so the monitor waits for the reset instead of the fixed
+    // interval (the quota-exhaustion scenario).
+    let routes = Router::new()
+        .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_CANDIDATE_ONLY }))
+        .route(
+            "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json",
+            get(|| async { Json(json!({})) }),
+        )
+        .route(
+            "/repos/NeuralNomadsAI/CodeNomad/releases/tags/v0.9.0-dev-20261101-aaaa1111",
+            get(|| async { forbidden_403([("retry-after", "45".to_owned())]) }),
+        );
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+    let error = latest(&client, base, "NeuralNomadsAI/CodeNomad", "v0.9.0-dev-20261101-aaaa1111", "preview")
+        .await
+        .err()
+        .expect("the rate-limited by-tag probe fails the cycle");
+    server.abort();
+    let wait = error.wait.expect("retry-after hint must ride the failure");
+    assert!((44..=45).contains(&wait.as_secs()), "retry-after wait: {wait:?}");
+    assert!(hits.load(Ordering::Relaxed) >= 1, "the by-tag route must be hit");
+}
+
+#[tokio::test]
+async fn rate_limited_by_tag_probe_in_the_compatible_branch_keeps_offers_and_hints_the_wait() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    // A legacy-only preview primary with a rune compatible candidate, the installed tag
+    // outside the window, and a 403-ing by-tag probe: the offers fail non-fatally (Err(())
+    // keeps the monitor's previous values) while the reset hint still rides `Offers::wait`.
+    const ATOM_COMPATIBLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.3.1-dev-20261216-bbbb2222</id>
+  <updated>2026-12-16T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.1-dev-20261216-bbbb2222"/>
+  <content type="html">&lt;p&gt;Legacy&lt;/p&gt;</content>
+ </entry>
+ <entry>
+  <id>tag:github.com,2008:Repository/1/v1.3.0-dev-20261215-aaaaaaaa</id>
+  <updated>2026-12-15T09:00:00Z</updated>
+  <link rel="alternate" type="text/html" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0-dev-20261215-aaaaaaaa"/>
+  <content type="html">&lt;p&gt;Rune&lt;/p&gt;</content>
+ </entry>
+</feed>"#;
+    let routes = Router::new()
+        .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_COMPATIBLE }))
+        .route(
+            "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.1-dev-20261216-bbbb2222/latest.json",
+            get(|| async { Json(json!({})) }),
+        )
+        .route(
+            "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261215-aaaaaaaa/latest-rune.json",
+            get(|| async { Json(json!({})) }),
+        )
+        .route(
+            "/repos/NeuralNomadsAI/CodeNomad/releases/tags/v0.9.0-dev-20261101-aaaa1111",
+            get(|| async { forbidden_403([("retry-after", "45".to_owned())]) }),
+        );
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+    let offers = latest(&client, base, "NeuralNomadsAI/CodeNomad", "v0.9.0-dev-20261101-aaaa1111", "preview")
+        .await
+        .unwrap();
+    server.abort();
+    assert_eq!(offers.update, Err(()));
+    assert_eq!(offers.rune_update, Err(()));
+    let wait = offers.wait.expect("non-fatal probe failure still carries the reset hint");
+    assert!((44..=45).contains(&wait.as_secs()), "retry-after wait: {wait:?}");
+    assert!(hits.load(Ordering::Relaxed) >= 1, "the by-tag route must be hit");
 }
 
 #[tokio::test]

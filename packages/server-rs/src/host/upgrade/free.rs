@@ -133,9 +133,10 @@ fn free_client(current_version: &str, allow_loopback_http: bool) -> Result<Clien
 }
 
 /// Tag from GET {origin}/{owner}/{repo}/releases/latest (redirects followed; the final URL
-/// strictly validated). None on any miss; the body is never read — the final URL is the
-/// signal. Percent-escaped tags are refused: rune tags never need escaping and an escaped
-/// tag would not round-trip into the asset URLs built from it.
+/// strictly validated, and its landing must answer 2xx — an error page landing is no tag,
+/// mirroring the monitor's stable check). None on any miss; the body is never read — the
+/// final URL is the signal. Percent-escaped tags are refused: rune tags never need escaping
+/// and an escaped tag would not round-trip into the asset URLs built from it.
 async fn redirect_tag(
     client: &Client,
     url: Url,
@@ -145,6 +146,9 @@ async fn redirect_tag(
     allow_loopback_http: bool,
 ) -> Option<String> {
     let response = client.get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
     let final_url = response.url();
     let tag = final_url.path().strip_prefix(&format!("/{owner}/{repo}/releases/tag/"))?;
     let scheme_ok = final_url.scheme() == "https" || (allow_loopback_http && final_url.scheme() == "http");
@@ -213,6 +217,12 @@ async fn atom_discover(
     let Some(entry) = matched else {
         return Ok(FreeDiscovery::Miss);
     };
+    // Fail-closed on junk candidate versions: the free path never propagates a selection
+    // error — a candidate whose version is missing or unparseable is a plain Miss and the
+    // API walk reproduces the decision (the updater maps the same failure to its fallback).
+    if tag_version(&entry.tag).is_none_or(|v| Version::parse(v).is_err()) {
+        return Ok(FreeDiscovery::Miss);
+    }
     let mut assets = vec![MANIFEST_NAME.to_owned()];
     // "Verify when present": record the detached signature only when its probe answers 200,
     // so run()'s verify tail treats the record exactly like an API-sourced one.
@@ -228,17 +238,39 @@ async fn atom_discover(
         published_at: entry.updated.clone(),
         assets,
     };
-    // Installed baseline: the window's entry for the running version, else the API by-tag
-    // probe (resolved only now that a candidate exists, so a feed with no channel match
-    // never spends an API request).
-    let installed_in_window =
-        entries.iter().find(|e| tag_version(&e.tag) == Some(current_version)).map(|e| ReleaseRecord {
-            tag_name: e.tag.clone(),
+    // Installed baseline: the window's entry for the running version — only when the feed
+    // timestamps it and its manifest probe answers (monitor/updater parity): an entry whose
+    // <updated> is missing or unparseable cannot be the baseline, so the by-tag API probe
+    // below decides, and a record whose manifest probe missed claims no asset, leaving
+    // selection's SemVer gate in charge instead of a phantom timestamp baseline. The by-tag
+    // probe runs only now that a candidate exists, so a feed with no channel match never
+    // spends an API request.
+    let mut installed_in_window = None;
+    for entry in &entries {
+        if tag_version(&entry.tag) != Some(current_version) {
+            continue;
+        }
+        let timestamped = entry
+            .updated
+            .as_deref()
+            .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
+            .is_some();
+        if !timestamped {
+            continue;
+        }
+        let has_manifest = match release_asset_url(origin.as_str(), owner, repo, &entry.tag, MANIFEST_NAME) {
+            Ok(manifest_url) => probe(free, &manifest_url, allow_loopback_http).await,
+            Err(_) => false,
+        };
+        installed_in_window = Some(ReleaseRecord {
+            tag_name: entry.tag.clone(),
             draft: false,
-            prerelease: tag_prerelease(&e.tag),
-            published_at: e.updated.clone(),
-            assets: vec![MANIFEST_NAME.to_owned()],
+            prerelease: tag_prerelease(&entry.tag),
+            published_at: entry.updated.clone(),
+            assets: if has_manifest { vec![MANIFEST_NAME.to_owned()] } else { Vec::new() },
         });
+        break;
+    }
     let installed = if installed_in_window.is_some() {
         None
     } else {
@@ -255,9 +287,10 @@ async fn atom_discover(
 }
 
 /// Prerelease flag from tag shape (spec Stage 2): a version with a pre-release segment
-/// (dev/alpha/…) is a prerelease; an unversioned tag counts as one (fail-closed).
-fn tag_prerelease(tag: &str) -> bool {
-    tag_version(tag).is_none_or(|v| Version::parse(v).is_ok_and(|parsed| !parsed.pre.is_empty()))
+/// (dev/alpha/…) is a prerelease; an unversioned tag or an unparseable version counts as
+/// one (fail-closed, matching the updater's atom arm).
+pub(super) fn tag_prerelease(tag: &str) -> bool {
+    tag_version(tag).is_none_or(|v| Version::parse(v).map(|parsed| !parsed.pre.is_empty()).unwrap_or(true))
 }
 
 /// Entries of GET {origin}/{owner}/{repo}/releases.atom (1 MiB bound) — None on any

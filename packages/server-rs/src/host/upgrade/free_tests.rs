@@ -701,6 +701,9 @@ async fn stable_free_strictly_older_redirect_tag_is_up_to_date_without_api() {
                 not_found_reply()
             } else if path == "/NeuralNomadsAI/CodeNomad/releases/latest" {
                 redirect_reply("/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0")
+            } else if path.starts_with("/NeuralNomadsAI/CodeNomad/releases/tag/") {
+                // The redirect landing must answer 2xx for the tag to count at all.
+                ok_reply(b"")
             } else if path.ends_with("/v1.2.0/latest-rune.json") {
                 ok_reply(b"probe body is dropped: the manifest itself is never fetched on this path")
             } else {
@@ -738,6 +741,9 @@ async fn stable_free_invalid_installed_version_errors() {
                 not_found_reply()
             } else if path == "/NeuralNomadsAI/CodeNomad/releases/latest" {
                 redirect_reply("/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0")
+            } else if path.starts_with("/NeuralNomadsAI/CodeNomad/releases/tag/") {
+                // The redirect landing must answer 2xx for the tag to count at all.
+                ok_reply(b"")
             } else if path.ends_with("/v1.3.0/latest-rune.json") {
                 ok_reply(b"probe body is dropped: the installed version fails to parse first")
             } else {
@@ -811,4 +817,239 @@ async fn alpha_check_uses_atom_walk_with_zero_api_requests() {
     assert_eq!(hits.load(Ordering::SeqCst), 0, "alpha check must not spend any api.github.com request");
     server.abort();
     let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stable_free_redirect_landing_non_2xx_falls_back_to_api_walk() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-free-landing-404");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let (manifest_bytes, manifest_sig) = signed_manifest(&base, target, &kp, key_id, "1.3.0");
+    let releases_json = serde_json::to_vec(&json!([stable_release("1.3.0", "2026-12-03T11:00:00Z", true)])).unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let path = read_request_path(&mut sock).await;
+            let reply = if path.starts_with("/repos/") {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                if path.contains("/releases?per_page=100") { ok_reply(&releases_json) } else { not_found_reply() }
+            } else if path == "/NeuralNomadsAI/CodeNomad/releases/latest" {
+                redirect_reply("/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0")
+            } else if path.ends_with("/v1.3.0/latest-rune.json") {
+                ok_reply(&manifest_bytes)
+            } else if path.ends_with("/v1.3.0/latest-rune.json.sig") {
+                ok_reply(manifest_sig.as_bytes())
+            } else {
+                // The tag-page landing answers 404: an error-page landing is no tag, so the
+                // manifest routes above must never be probed and the API walk must decide.
+                not_found_reply()
+            };
+            let _ = sock.write_all(&reply).await;
+        }
+    });
+
+    let ctx = free_ctx(&base, &exe_path, &pub_b64, target);
+    let outcome = run(&ctx).await.unwrap();
+    assert_eq!(outcome, Outcome::Available { current: "1.2.1".into(), next: "1.3.0".into(), tag: "v1.3.0".into() });
+    assert!(hits.load(Ordering::SeqCst) >= 1, "a non-2xx redirect landing must fall back to the API page walk");
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn atom_installed_entry_without_manifest_probe_leaves_semver_in_charge() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-free-atom-no-installed-manifest");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // The installed tag is in the feed window but its manifest probe 404s: the in-window
+    // record claims no manifest asset, so the timestamp gate has no baseline and the SemVer
+    // gate admits the (semver-newer, timestamp-older) candidate.
+    let (manifest_bytes, manifest_sig) = signed_manifest(&base, target, &kp, key_id, "1.3.0-dev-20261205-aaaaaaaa");
+    let atom = atom_feed(&[
+        atom_entry("v1.3.0-dev-20261205-aaaaaaaa", "2026-12-05T09:00:00Z"),
+        atom_entry("v1.2.1-dev-20261201-aaaa1111", "2026-12-10T09:00:00Z"),
+    ]);
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let path = read_request_path(&mut sock).await;
+            let reply = if path.starts_with("/repos/") {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                not_found_reply()
+            } else if path == "/NeuralNomadsAI/CodeNomad/releases.atom" {
+                ok_reply(&atom)
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261205-aaaaaaaa/latest-rune.json"
+            {
+                ok_reply(&manifest_bytes)
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261205-aaaaaaaa/latest-rune.json.sig"
+            {
+                ok_reply(manifest_sig.as_bytes())
+            } else {
+                not_found_reply()
+            };
+            let _ = sock.write_all(&reply).await;
+        }
+    });
+
+    let mut ctx = free_ctx(&base, &exe_path, &pub_b64, target);
+    ctx.current_version = "1.2.1-dev-20261201-aaaa1111".into();
+    ctx.feed = Feed::Preview;
+    let outcome = run(&ctx).await.unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Available {
+            current: "1.2.1-dev-20261201-aaaa1111".into(),
+            next: "1.3.0-dev-20261205-aaaaaaaa".into(),
+            tag: "v1.3.0-dev-20261205-aaaaaaaa".into()
+        }
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "the manifest-less in-window record stays free-path");
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn atom_installed_entry_with_lost_timestamp_uses_by_tag_probe() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-free-atom-lost-stamp");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // The in-window installed entry has no usable <updated>: it cannot be the baseline, so
+    // the by-tag API probe decides — and its NEWER timestamp makes the build up to date.
+    let (manifest_bytes, manifest_sig) = signed_manifest(&base, target, &kp, key_id, "1.3.0-dev-20261217-aaaaaaaa");
+    let atom = atom_feed(&[
+        atom_entry("v1.3.0-dev-20261217-aaaaaaaa", "2026-12-17T09:00:00Z"),
+        atom_entry("v1.2.1-dev-20261201-aaaa1111", "not-a-timestamp"),
+    ]);
+    let installed_json =
+        serde_json::to_vec(&dev_release("1.2.1-dev-20261201-aaaa1111", "2026-12-18T09:00:00Z", true)).unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let path = read_request_path(&mut sock).await;
+            let reply = if path.starts_with("/repos/") {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                if path.contains("/releases/tags/v1.2.1-dev-20261201-aaaa1111") {
+                    ok_reply(&installed_json)
+                } else {
+                    not_found_reply()
+                }
+            } else if path == "/NeuralNomadsAI/CodeNomad/releases.atom" {
+                ok_reply(&atom)
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json"
+            {
+                ok_reply(&manifest_bytes)
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json.sig"
+            {
+                ok_reply(manifest_sig.as_bytes())
+            } else {
+                not_found_reply()
+            };
+            let _ = sock.write_all(&reply).await;
+        }
+    });
+
+    let mut ctx = free_ctx(&base, &exe_path, &pub_b64, target);
+    ctx.current_version = "1.2.1-dev-20261201-aaaa1111".into();
+    ctx.feed = Feed::Preview;
+    let outcome = run(&ctx).await.unwrap();
+    assert_eq!(outcome, Outcome::UpToDate("1.2.1-dev-20261201-aaaa1111".into()));
+    assert!(hits.load(Ordering::SeqCst) >= 1, "the unusable in-window stamp must hand the baseline to the by-tag probe");
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn atom_candidate_with_unparseable_version_falls_back_to_api_walk() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-free-atom-bad-version");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // The walked candidate's tag carries an unparseable version ("1.3.0.5"): the free path
+    // must treat it as a Miss, never a propagated "invalid candidate release version" error.
+    let (manifest_bytes, manifest_sig) = signed_manifest(&base, target, &kp, key_id, "1.3.0-dev-20261217-aaaaaaaa");
+    let atom = atom_feed(&[atom_entry("v1.3.0.5", "2026-12-17T09:00:00Z")]);
+    let releases_json = serde_json::to_vec(&json!([
+        dev_release("1.2.1-dev-20261201-aaaa1111", "2026-12-01T09:00:00Z", false),
+        dev_release("1.3.0-dev-20261217-aaaaaaaa", "2026-12-17T09:00:00Z", true),
+    ]))
+    .unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let path = read_request_path(&mut sock).await;
+            let reply = if path.starts_with("/repos/") {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                if path.contains("/releases?per_page=100") { ok_reply(&releases_json) } else { not_found_reply() }
+            } else if path == "/NeuralNomadsAI/CodeNomad/releases.atom" {
+                ok_reply(&atom)
+            } else if path == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0.5/latest-rune.json" {
+                ok_reply(b"probe body is dropped")
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json"
+            {
+                ok_reply(&manifest_bytes)
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.3.0-dev-20261217-aaaaaaaa/latest-rune.json.sig"
+            {
+                ok_reply(manifest_sig.as_bytes())
+            } else {
+                not_found_reply()
+            };
+            let _ = sock.write_all(&reply).await;
+        }
+    });
+
+    let mut ctx = free_ctx(&base, &exe_path, &pub_b64, target);
+    ctx.current_version = "1.2.1-dev-20261201-aaaa1111".into();
+    ctx.feed = Feed::Preview;
+    let outcome = run(&ctx).await.unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Available {
+            current: "1.2.1-dev-20261201-aaaa1111".into(),
+            next: "1.3.0-dev-20261217-aaaaaaaa".into(),
+            tag: "v1.3.0-dev-20261217-aaaaaaaa".into()
+        }
+    );
+    assert!(hits.load(Ordering::SeqCst) >= 1, "the unparseable candidate version must fall back to the API walk");
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn tag_prerelease_is_fail_closed_on_unusable_versions() {
+    assert!(!free::tag_prerelease("v1.3.0"));
+    assert!(free::tag_prerelease("v1.3.0-dev-20261217-aaaaaaaa"));
+    // A version that fails Version::parse counts as a prerelease (fail-closed), like the
+    // updater's atom arm — not as a stable-shaped tag.
+    assert!(free::tag_prerelease("v1.3.0.5"));
+    // An unversioned tag counts as a prerelease.
+    assert!(free::tag_prerelease("release-foo"));
 }

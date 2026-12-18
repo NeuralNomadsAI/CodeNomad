@@ -232,6 +232,9 @@ pub(super) struct Offers {
     pub(super) rune_update: OfferResult,
     pub(super) stable: Option<(String, String)>,
     pub(super) stable_rune: Option<Value>,
+    /// Rate-limit reset hint captured from a non-fatal by-tag probe failure (the offers stay
+    /// `Err(())`, keeping the previous state) so the monitor's next poll waits for the reset.
+    pub(super) wait: Option<Duration>,
 }
 
 /// The per-page reduction shared by the `releases.atom` walk and the API page loop of `latest()`.
@@ -320,7 +323,11 @@ pub(super) async fn latest(
         // the shared reduction below runs unchanged. Alpha-tagged entries on preview are never
         // probed (the channel predicate refuses them regardless of assets). The walk stops at the
         // first rune-manifest match — the loop's primary-with-manifest break, or its compatible
-        // break behind a legacy-only match — and runs to the feed end otherwise.
+        // break behind a legacy-only match — and runs to the feed end otherwise. A channel match
+        // must be selectable, i.e. listed with a valid publication timestamp, and a preview
+        // legacy-only match decides nothing by itself (the API page loop keeps paging for the rune
+        // offer such a match would strand), so only a rune-manifest entry whose <updated> parses
+        // completes the free walk; anything else is a miss and the API loop runs.
         let mut list = Vec::with_capacity(entries.len());
         let mut stopped = false;
         let mut matched = false;
@@ -333,7 +340,12 @@ pub(super) async fn latest(
                     assets.push("latest.json");
                 }
             }
-            matched |= !assets.is_empty();
+            let stamp_parses = entry
+                .updated
+                .as_deref()
+                .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
+                .is_some();
+            matched |= assets.as_slice() == ["latest-rune.json"] && stamp_parses;
             list.push(json!({
                 "tag_name": entry.tag,
                 "draft": false,
@@ -396,7 +408,11 @@ pub(super) async fn latest(
 }
 
 /// The shared tail of `latest()`: the stable-endpoint fill, then the by-tag probes and the offer
-/// decisions over the walked state. Unchanged in behavior by the free branch above.
+/// decisions over the walked state. The by-tag probes carry their `FetchError` out: a failed
+/// probe behind a rune-manifest primary is fatal (the error, with its rate-limit reset hint, ends
+/// the cycle), while the compatible and legacy branches stay non-fatal — the offers become
+/// `Err(())`, which keeps the monitor's previous values — and surface the hint through
+/// `Offers::wait` so the next poll waits for the reset instead of the fixed interval.
 async fn finish_offers(
     client: &Client,
     base: Url,
@@ -416,25 +432,26 @@ async fn finish_offers(
             walk.stable_rune = stable_rune_offer(&release, repo, installed);
         }
     }
-    let mut offers = Offers { update: Ok(None), rune_update, stable: walk.stable, stable_rune: walk.stable_rune };
+    let mut offers =
+        Offers { update: Ok(None), rune_update, stable: walk.stable, stable_rune: walk.stable_rune, wait: None };
     let Some(latest) = walk.primary else { return Ok(offers) };
     let (known, known_rune) = (walk.known, walk.known_rune);
     let current = version(installed);
-    let probe = async |prefix: &str| -> Result<Option<i64>, ()> {
+    let probe = async |prefix: &str| -> Result<Option<i64>, FetchError> {
         let mut url = base.clone();
-        url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
-        Ok(get_optional(client, url, 2 << 20)
-            .await
-            .map_err(|_| ())?
-            .filter(|r| {
-                listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json"))
-            })
-            .map(|r| timestamp(&r))
-            .filter(|&ts| ts != 0))
+        url.path_segments_mut().map_err(|_| FetchError::default())?.extend(["tags", &format!("{prefix}{current}")]);
+        get_optional(client, url, 2 << 20).await.map(|response| {
+            response
+                .filter(|r| {
+                    listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json"))
+                })
+                .map(|r| timestamp(&r))
+                .filter(|&ts| ts != 0)
+        })
     };
     // Both clients can need the same exact tag when the installed release is off the page.
     let v_tag = tokio::sync::OnceCell::new();
-    let offer = async |release: &Value| -> OfferResult {
+    let offer = async |release: &Value| -> Result<Option<Value>, FetchError> {
         let newest_tag = tag(release);
         let newest = version(newest_tag);
         if current.is_empty() || newest == current {
@@ -446,17 +463,22 @@ async fn finish_offers(
             baseline = probe("rune-v").await?;
         }
         if baseline.is_none() {
-            baseline = (*v_tag.get_or_init(|| probe("v")).await)?;
+            baseline = v_tag.get_or_init(|| probe("v")).await.clone()?;
         }
         let newer = baseline.map_or_else(|| compare_versions(newest, installed).is_gt(), |ts| timestamp(release) > ts);
         Ok(newer.then(|| build_offer(release, repo, newest, newest_tag)))
     };
     if let Some(rune) = walk.compatible {
-        (offers.update, offers.rune_update) = tokio::join!(offer(&latest), offer(&rune));
+        let (latest_offer, rune_offer) = tokio::join!(offer(&latest), offer(&rune));
+        offers.wait = latest_offer.as_ref().err().or_else(|| rune_offer.as_ref().err()).and_then(|err| err.wait);
+        offers.update = latest_offer.map_err(|_| ());
+        offers.rune_update = rune_offer.map_err(|_| ());
     } else if has_asset(&latest, "latest-rune.json") {
-        offers.update = Ok(offer(&latest).await.map_err(|_| FetchError::default())?);
+        offers.update = Ok(offer(&latest).await?);
     } else {
-        offers.update = offer(&latest).await;
+        let legacy_offer = offer(&latest).await;
+        offers.wait = legacy_offer.as_ref().err().and_then(|err| err.wait);
+        offers.update = legacy_offer.map_err(|_| ());
     }
     Ok(offers)
 }

@@ -252,7 +252,7 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                     result = latest(&client_task, url_task, &repo_task, VERSION, feed) => result,
                 };
                 match result {
-                    Ok(Offers { update, rune_update, stable, stable_rune }) => {
+                    Ok(Offers { update, rune_update, stable, stable_rune, wait }) => {
                         let mut state = app_task.releases.state.lock().unwrap();
                         if state.generation == generation && state.feed == feed {
                             state.apply_updates(update, rune_update);
@@ -272,7 +272,7 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                             state.latest_stable = Some(stable);
                             state.latest_stable_generation = generation;
                         }
-                        None
+                        wait
                     }
                     Err(err) => err.wait,
                 }

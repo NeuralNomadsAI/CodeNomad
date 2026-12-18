@@ -113,6 +113,11 @@ async fn discover_stable(
         Ok(response) => response,
         Err(_) => return FreeDiscovery::Miss,
     };
+    // The redirect's final URL is the signal only on a 2xx landing: an error page landing is
+    // no tag at all (the monitor's stable check does the same).
+    if !response.status().is_success() {
+        return FreeDiscovery::Miss;
+    }
     let Some(tag) = validate_latest_target(
         response.url(),
         free_origin,
@@ -337,6 +342,8 @@ fn build_free_http_client(
 
 /// Pins the `releases/latest` redirect target: validated scheme, the free origin's host and
 /// port, and the exact `/{owner}/{repo}/releases/tag/{tag}` path (query/fragment ignored).
+/// Percent-escaped tags are refused: rune tags never need escaping and an escaped tag would
+/// not round-trip into the asset URLs built from it.
 fn validate_latest_target(
     url: &Url,
     free_origin: &Url,
@@ -361,6 +368,9 @@ fn validate_latest_target(
         || segments[3] != "tag"
         || segments[4].is_empty()
     {
+        return None;
+    }
+    if segments[4].contains('%') {
         return None;
     }
     Some(segments[4].to_string())
@@ -522,4 +532,51 @@ fn atom_release(entry: &AtomEntry) -> Option<GithubRelease> {
         published_at: entry.updated.clone(),
         asset_names: vec![RUNE_MANIFEST_FILENAME.to_string()],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_latest_target;
+
+    fn latest_target(url: &str) -> Option<String> {
+        let origin = url::Url::parse("https://github.com").expect("static origin");
+        validate_latest_target(
+            &url::Url::parse(url).expect("parse target URL"),
+            &origin,
+            "NeuralNomadsAI",
+            "CodeNomad",
+            false,
+        )
+    }
+
+    #[test]
+    fn validate_latest_target_pins_the_owner_repo_tag_shape() {
+        assert_eq!(
+            latest_target("https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0")
+                .as_deref(),
+            Some("v1.3.0")
+        );
+        assert_eq!(
+            latest_target("https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/"),
+            None
+        );
+        assert_eq!(
+            latest_target("https://evil.example/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0"),
+            None
+        );
+    }
+
+    #[test]
+    fn validate_latest_target_refuses_percent_escaped_tags() {
+        // Rune tags never need escaping and an escaped tag would not round-trip into the
+        // asset URLs built from it, so any '%' in the tag segment is a miss.
+        assert_eq!(
+            latest_target("https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1%2E3%2E0"),
+            None
+        );
+        assert_eq!(
+            latest_target("https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0%2Fevil"),
+            None
+        );
+    }
 }
