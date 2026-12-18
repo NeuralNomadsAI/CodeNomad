@@ -130,7 +130,6 @@
     "packages/server-rs/src/provider_usage/selection_tests.rs": 1234,
     "packages/server-rs/src/remote_control/tests.rs": 2038,
     "packages/server-rs/src/sessions/automations.rs": 1489,
-    "packages/server-rs/src/sessions/favorites.rs": 890,
     "packages/server-rs/src/sessions/pruning_tests.rs": 1807,
     "packages/server-rs/src/settings/mod.rs": 804,
     "packages/server-rs/src/settings/tests.rs": 1600,
