@@ -1,22 +1,32 @@
 //! Tests for the free-source paths in `latest_stable_only` and `latest()` (github.com non-API
 //! endpoints: zero api.github.com requests on the happy path, silent API fallback on misses).
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 use axum::{
     Json, Router,
+    http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
-use super::fetch::{latest, latest_stable_only};
-use super::free::parse_atom;
+use super::{
+    INTERVAL, backoff_sleep,
+    fetch::{latest, latest_stable_only},
+    free::parse_atom,
+    run_with_base,
+};
+use crate::settings::Settings;
 
 async fn serve(routes: Router) -> (Url, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -537,4 +547,124 @@ async fn atom_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probes() 
     // so no offer is made.
     assert_eq!(offers.update, Ok(None));
     assert!(hits.load(Ordering::Relaxed) >= 1, "the by-tag probe must run and decide");
+}
+
+// --- 403-aware backoff: the reset hint rides the fetch error to the monitor's sleep ---
+
+/// A 403 carrying the given rate-limit header.
+fn forbidden_403(headers: [(&'static str, String); 1]) -> Response {
+    (StatusCode::FORBIDDEN, headers).into_response()
+}
+
+#[test]
+fn backoff_sleep_bounds_reset_jitter() {
+    assert_eq!(backoff_sleep(None), INTERVAL);
+    // A near-term reset never shortens the poll below the regular interval.
+    assert_eq!(backoff_sleep(Some(Duration::from_secs(120))), INTERVAL);
+    assert_eq!(backoff_sleep(Some(Duration::from_secs(60))), INTERVAL);
+    // A far reset is clamped to 3900 s, jittered by less than another 60 s.
+    let bounded = backoff_sleep(Some(Duration::from_secs(7200))).as_secs();
+    assert!((3900..3960).contains(&bounded), "clamped reset backoff, got {bounded}s");
+}
+
+#[tokio::test]
+async fn rate_limited_fetch_reports_reset_wait() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    let now_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+
+    // Flavor 1: `x-ratelimit-reset` epoch seconds — the wait counts down to the reset. Both
+    // API endpoints answer 403 so `latest_stable_only` propagates the error (nothing succeeds).
+    let reset = (now_epoch + 1800).to_string();
+    let latest_reset = reset.clone();
+    let routes = Router::new()
+        .route(
+            "/repos/NeuralNomadsAI/CodeNomad/releases/latest",
+            get(async move || forbidden_403([("x-ratelimit-reset", latest_reset.clone())])),
+        )
+        .route(
+            "/repos/NeuralNomadsAI/CodeNomad/releases",
+            get(async move || forbidden_403([("x-ratelimit-reset", reset.clone())])),
+        );
+    let (base, server) = serve(routes).await;
+    let error = latest_stable_only(&client, base.clone(), "NeuralNomadsAI/CodeNomad", "1.2.1")
+        .await
+        .err()
+        .expect("rate limited");
+    server.abort();
+    let wait = error.wait.expect("x-ratelimit-reset hint");
+    assert!((1790..=1800).contains(&wait.as_secs()), "wait until reset: {wait:?}");
+
+    // Flavor 2: `retry-after` seconds.
+    let routes = Router::new().route(
+        "/repos/NeuralNomadsAI/CodeNomad/releases",
+        get(|| async { forbidden_403([("retry-after", "45".to_owned())]) }),
+    );
+    let (base, server) = serve(routes).await;
+    let error =
+        latest_stable_only(&client, base, "NeuralNomadsAI/CodeNomad", "1.2.1").await.err().expect("rate limited");
+    server.abort();
+    let wait = error.wait.expect("retry-after hint");
+    assert!((44..=45).contains(&wait.as_secs()), "retry-after wait: {wait:?}");
+}
+
+#[tokio::test]
+async fn rate_limited_monitor_waits_for_reset_before_next_cycle() {
+    let now_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let reset = (now_epoch + 1800).to_string();
+    // Every API-shaped hit is rate limited; the free endpoints miss (no routes registered).
+    let routes = Router::new().route(
+        "/repos/NeuralNomadsAI/CodeNomad/releases",
+        get(async move || forbidden_403([("x-ratelimit-reset", reset.clone())])),
+    );
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+
+    let dir = crate::shared::test_dir("monitor-rate-limit");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.yaml"), "server:\n  updateFeed: preview\n").unwrap();
+    let binary = dir.join("unavailable");
+    let auth = crate::auth::Auth::new(crate::auth::Settings {
+        username: "fixture".into(),
+        password: None,
+        file: None,
+        cookie: "fixture".into(),
+        token: false,
+        skip: true,
+        managed_local: false,
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
+    })
+    .unwrap();
+    let app = Arc::new(crate::App::new(
+        auth,
+        0,
+        dir.clone(),
+        dir.clone(),
+        false,
+        Settings::new(crate::settings::document::Location::resolve(dir.to_str().unwrap())),
+        json!({}),
+        crate::opencode::Native::connect(binary.to_str().unwrap()).unwrap(),
+        binary.clone(),
+        None,
+        crate::files::watch::Watches::new(tokio::sync::mpsc::channel(1).0),
+    ));
+    let stop = CancellationToken::new();
+    let monitor = tokio::spawn(run_with_base(app.clone(), stop.clone(), base, "NeuralNomadsAI/CodeNomad".into()));
+
+    // The first failed cycle: wait for the 403 to land.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while hits.load(Ordering::Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await; // the monitor enters its backoff sleep
+    let after_first_cycle = hits.load(Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(hits.load(Ordering::Relaxed), after_first_cycle, "no busy retry inside the backoff window");
+    stop.cancel();
+    monitor.await.unwrap();
+    server.abort();
+    std::fs::remove_dir_all(dir).unwrap();
 }

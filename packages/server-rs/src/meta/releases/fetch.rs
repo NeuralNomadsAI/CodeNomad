@@ -1,3 +1,5 @@
+use std::time::{Duration, SystemTime};
+
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
@@ -8,24 +10,60 @@ use super::{OfferResult, compare_versions, is_alpha};
 const MAX_RELEASE_PAGES: usize = 20;
 const PAGE_SIZE: usize = 30;
 
-async fn get(client: &Client, url: Url, bytes: usize) -> Result<Value, ()> {
+/// Fetch failure, carrying the rate-limit reset hint when GitHub answered 403.
+#[derive(Debug, Default, Clone)]
+pub(super) struct FetchError {
+    /// How long to wait before the next attempt (from `Retry-After` seconds or
+    /// `x-ratelimit-reset` epoch seconds, clamped to ≥ 0).
+    pub(super) wait: Option<Duration>,
+}
+
+/// The rate-limit reset hint of a 403 response: `Retry-After` seconds (preferred) or
+/// `x-ratelimit-reset` epoch seconds (clamped to ≥ 0). None on anything else.
+fn rate_limited_wait(response: &reqwest::Response) -> Option<Duration> {
+    if response.status() != reqwest::StatusCode::FORBIDDEN {
+        return None;
+    }
+    let seconds = |name: &'static str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+    };
+    if let Some(wait) = seconds("retry-after") {
+        return Some(Duration::from_secs(wait));
+    }
+    let reset = seconds("x-ratelimit-reset")?;
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    Some(Duration::from_secs(reset.saturating_sub(now)))
+}
+
+async fn get(client: &Client, url: Url, bytes: usize) -> Result<Value, FetchError> {
     let response = client
         .get(url)
         .header("accept", "application/vnd.github+json")
         .send()
         .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| ())?;
-    crate::opencode::read_json(response, bytes).await
+        .map_err(|_| FetchError::default())?;
+    let wait = rate_limited_wait(&response);
+    let response = response.error_for_status().map_err(|_| FetchError { wait })?;
+    crate::opencode::read_json(response, bytes).await.map_err(|_| FetchError { wait: None })
 }
 
-async fn get_optional(client: &Client, url: Url, bytes: usize) -> Result<Option<Value>, ()> {
-    let response = client.get(url).header("accept", "application/vnd.github+json").send().await.map_err(|_| ())?;
+async fn get_optional(client: &Client, url: Url, bytes: usize) -> Result<Option<Value>, FetchError> {
+    let response = client
+        .get(url)
+        .header("accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| FetchError::default())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let response = response.error_for_status().map_err(|_| ())?;
-    crate::opencode::read_json(response, bytes).await.map(Some)
+    let wait = rate_limited_wait(&response);
+    let response = response.error_for_status().map_err(|_| FetchError { wait })?;
+    crate::opencode::read_json(response, bytes).await.map(Some).map_err(|_| FetchError { wait: None })
 }
 
 fn release_url(repo: &str, release: &Value, release_tag: &str) -> String {
@@ -58,9 +96,13 @@ fn stable_from_list(list: &[Value], repo: &str) -> Option<(String, String)> {
     stable_release(best, repo)
 }
 
-async fn latest_stable_endpoint_release(client: &Client, mut base: Url, repo: &str) -> Result<Option<Value>, ()> {
+async fn latest_stable_endpoint_release(
+    client: &Client,
+    mut base: Url,
+    repo: &str,
+) -> Result<Option<Value>, FetchError> {
     base.path_segments_mut()
-        .map_err(|_| ())?
+        .map_err(|_| FetchError::default())?
         .clear()
         .push("repos")
         .extend(repo.split('/'))
@@ -73,7 +115,7 @@ pub(super) async fn latest_stable_only(
     base: Url,
     repo: &str,
     installed: &str,
-) -> Result<(Option<Value>, Option<(String, String)>), ()> {
+) -> Result<(Option<Value>, Option<(String, String)>), FetchError> {
     // Free path first (spec Stage 1): zero api.github.com requests on the happy path; every
     // miss falls back silently to the API walk below.
     if let Ok(free) = free::FreeSources::new(&base)
@@ -93,7 +135,13 @@ pub(super) async fn latest_stable_only(
         }
     }
     let mut list_url = base;
-    list_url.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
+    list_url
+        .path_segments_mut()
+        .map_err(|_| FetchError::default())?
+        .clear()
+        .push("repos")
+        .extend(repo.split('/'))
+        .push("releases");
     list_url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
     match get(client, list_url, 16 << 20).await {
         Ok(page) => {
@@ -101,8 +149,8 @@ pub(super) async fn latest_stable_only(
             let offer = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
             Ok((offer, stable.or_else(|| stable_from_list(list, repo))))
         }
-        Err(()) if stable.is_some() => Ok((None, stable)),
-        Err(()) => Err(()),
+        Err(_) if stable.is_some() => Ok((None, stable)),
+        Err(err) => Err(err),
     }
 }
 
@@ -229,9 +277,14 @@ pub(super) async fn latest(
     repo: &str,
     installed: &str,
     feed: &str,
-) -> Result<Offers, ()> {
+) -> Result<Offers, FetchError> {
     let origin = base.clone();
-    base.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
+    base.path_segments_mut()
+        .map_err(|_| FetchError::default())?
+        .clear()
+        .push("repos")
+        .extend(repo.split('/'))
+        .push("releases");
     let current = version(installed);
     let mut walk =
         Walk { primary: None, compatible: None, known: None, known_rune: None, stable: None, stable_rune: None };
@@ -321,9 +374,12 @@ pub(super) async fn latest(
         if page > 1 {
             url.query_pairs_mut().append_pair("page", &page.to_string());
         }
-        let Ok(Value::Array(list)) = get(client, url, 16 << 20).await else {
+        let fetched = get(client, url, 16 << 20).await;
+        let Ok(Value::Array(list)) = fetched else {
             if walk.primary.is_none() {
-                return Err(());
+                // A rate-limit hint only exists on a true transport/status error; a 200 with a
+                // non-array body is a plain failure.
+                return Err(fetched.err().unwrap_or_default());
             }
             rune_update = Err(());
             break;
@@ -350,7 +406,7 @@ async fn finish_offers(
     feed: &str,
     mut walk: Walk,
     rune_update: OfferResult,
-) -> Result<Offers, ()> {
+) -> Result<Offers, FetchError> {
     if walk.stable.is_none()
         && crate::bench::releases_fixture().is_none()
         && let Ok(Some(release)) = latest_stable_endpoint_release(client, origin, repo).await
@@ -368,7 +424,8 @@ async fn finish_offers(
         let mut url = base.clone();
         url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
         Ok(get_optional(client, url, 2 << 20)
-            .await?
+            .await
+            .map_err(|_| ())?
             .filter(|r| {
                 listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json"))
             })
@@ -397,7 +454,7 @@ async fn finish_offers(
     if let Some(rune) = walk.compatible {
         (offers.update, offers.rune_update) = tokio::join!(offer(&latest), offer(&rune));
     } else if has_asset(&latest, "latest-rune.json") {
-        offers.update = Ok(offer(&latest).await?);
+        offers.update = Ok(offer(&latest).await.map_err(|_| FetchError::default())?);
     } else {
         offers.update = offer(&latest).await;
     }

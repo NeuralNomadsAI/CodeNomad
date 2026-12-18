@@ -205,6 +205,16 @@ pub(crate) async fn run(app: Shared, shutdown: CancellationToken) {
     run_with_base(app, shutdown, url, repo).await;
 }
 
+/// The monitor's next sleep: the rate-limit reset hint clamped to 3900 s plus under a minute of
+/// jitter, never shorter than the regular poll interval; `None` (no 403 hint) is the interval.
+fn backoff_sleep(wait: Option<Duration>) -> Duration {
+    let Some(wait) = wait else { return INTERVAL };
+    let clamped = wait.min(Duration::from_secs(3900));
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let jitter = Duration::from_secs((now.as_secs() ^ u64::from(now.subsec_nanos())) % 60);
+    (clamped + jitter).max(INTERVAL)
+}
+
 pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url: Url, repo: String) {
     let monitor = &app.releases;
     let repo = repo.trim().to_owned();
@@ -217,6 +227,7 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
         client = client.no_proxy().redirect(reqwest::redirect::Policy::none());
     }
     let Ok(client) = client.build() else { return };
+    let mut wait_hint: Option<Duration> = None;
     loop {
         let (feed, generation, need_stable) = {
             let state = monitor.state.lock().unwrap();
@@ -237,29 +248,33 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                 let _in_flight = InFlightGuard { app: app_task.clone() };
                 let result = tokio::select! {
                     biased;
-                    _ = shutdown_task.cancelled() => return,
+                    _ = shutdown_task.cancelled() => return None,
                     result = latest(&client_task, url_task, &repo_task, VERSION, feed) => result,
                 };
-                if let Ok(Offers { update, rune_update, stable, stable_rune }) = result {
-                    let mut state = app_task.releases.state.lock().unwrap();
-                    if state.generation == generation && state.feed == feed {
-                        state.apply_updates(update, rune_update);
-                    }
-                    if !state.stable_checked || generation >= state.latest_stable_rune_generation {
-                        state.latest_stable_rune = stable_rune;
-                        state.latest_stable_rune_generation = generation;
-                        if state.feed == "stable" {
-                            state.rune_update = state.latest_stable_rune.clone();
+                match result {
+                    Ok(Offers { update, rune_update, stable, stable_rune }) => {
+                        let mut state = app_task.releases.state.lock().unwrap();
+                        if state.generation == generation && state.feed == feed {
+                            state.apply_updates(update, rune_update);
                         }
+                        if !state.stable_checked || generation >= state.latest_stable_rune_generation {
+                            state.latest_stable_rune = stable_rune;
+                            state.latest_stable_rune_generation = generation;
+                            if state.feed == "stable" {
+                                state.rune_update = state.latest_stable_rune.clone();
+                            }
+                        }
+                        state.stable_checked = true;
+                        state.stable_due = false;
+                        if let Some(stable) = stable
+                            && (state.latest_stable.is_none() || generation >= state.latest_stable_generation)
+                        {
+                            state.latest_stable = Some(stable);
+                            state.latest_stable_generation = generation;
+                        }
+                        None
                     }
-                    state.stable_checked = true;
-                    state.stable_due = false;
-                    if let Some(stable) = stable
-                        && (state.latest_stable.is_none() || generation >= state.latest_stable_generation)
-                    {
-                        state.latest_stable = Some(stable);
-                        state.latest_stable_generation = generation;
-                    }
+                    Err(err) => err.wait,
                 }
             });
             let abort = handle.abort_handle();
@@ -270,7 +285,7 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                     return;
                 }
                 _ = monitor.changed.notified() => continue,
-                _ = handle => {}
+                hint = handle => wait_hint = hint.ok().flatten(),
             }
         } else if need_stable {
             tokio::select! {
@@ -278,32 +293,36 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                 _ = shutdown.cancelled() => return,
                 _ = monitor.changed.notified() => continue,
                 result = latest_stable_only(&client, url.clone(), &repo, VERSION) => {
-                    if let Ok((rune_offer, stable)) = result {
-                        let mut state = monitor.state.lock().unwrap();
-                        if state.generation == generation && state.feed == "stable" {
-                            state.update = Some(Value::Null);
-                            if !state.stable_checked || generation >= state.latest_stable_rune_generation {
-                                state.latest_stable_rune = rune_offer;
-                                state.latest_stable_rune_generation = generation;
+                    wait_hint = match result {
+                        Err(err) => err.wait,
+                        Ok((rune_offer, stable)) => {
+                            let mut state = monitor.state.lock().unwrap();
+                            if state.generation == generation && state.feed == "stable" {
+                                state.update = Some(Value::Null);
+                                if !state.stable_checked || generation >= state.latest_stable_rune_generation {
+                                    state.latest_stable_rune = rune_offer;
+                                    state.latest_stable_rune_generation = generation;
+                                }
+                                state.rune_update = state.latest_stable_rune.clone();
+                                state.stable_checked = true;
+                                if let Some(stable) = stable
+                                    && (state.latest_stable.is_none() || generation >= state.latest_stable_generation)
+                                {
+                                    state.latest_stable = Some(stable);
+                                    state.latest_stable_generation = generation;
+                                }
+                                state.stable_due = false;
                             }
-                            state.rune_update = state.latest_stable_rune.clone();
-                            state.stable_checked = true;
-                            if let Some(stable) = stable
-                                && (state.latest_stable.is_none() || generation >= state.latest_stable_generation)
-                            {
-                                state.latest_stable = Some(stable);
-                                state.latest_stable_generation = generation;
-                            }
-                            state.stable_due = false;
+                            None
                         }
-                    }
+                    };
                 }
             }
         }
         tokio::select! {
             _ = shutdown.cancelled() => return,
             _ = monitor.changed.notified() => (),
-            _ = tokio::time::sleep(INTERVAL) => {
+            _ = tokio::time::sleep(backoff_sleep(wait_hint.take())) => {
                 let mut state = monitor.state.lock().unwrap();
                 if state.feed == "stable" {
                     state.stable_due = true;
