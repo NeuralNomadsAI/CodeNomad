@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[test]
 fn malformed_and_refused_pairing_links_have_distinct_messages() {
