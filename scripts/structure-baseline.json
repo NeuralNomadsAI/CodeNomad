@@ -28,7 +28,6 @@
     "packages/rune-app/src/settings/preferences/tests/conversation.rs": 1090,
     "packages/rune-app/src/settings/preferences/tests/custom_palettes.rs": 1140,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions.rs": 1002,
-    "packages/rune-app/src/settings/preferences/tests/missions_regressions_depth.rs": 1234,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions_lifecycle.rs": 1101,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
     "packages/rune-app/src/shell/directory_browser/tests.rs": 1021,
