@@ -11,8 +11,7 @@
       "composer <-> workspace",
       "launcher <-> shell",
       "launcher <-> workspace",
-      "platform <-> workspace",
-      "settings <-> workspace"
+      "platform <-> workspace"
     ],
     "packages/server-rs/src": []
   },

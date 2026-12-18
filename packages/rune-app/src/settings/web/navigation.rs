@@ -32,7 +32,7 @@ fn open_panel(s: &mut State) {
     let target = Target::capture(s);
     let opener = super::super::missions::opener_directory(s);
     #[cfg(mobile)]
-    let seen_store = crate::workspace::native_window_store(s);
+    let seen_store = s.workspace.as_ref().and_then(|ui| ui.native_window_store());
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.missions.capture_opener(opener, target.as_ref());
     prefs.provider_target = target;

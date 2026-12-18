@@ -736,7 +736,10 @@ impl Shared {
 
 pub(in crate::settings) fn opener_directory(s: &crate::State) -> Option<String> {
     let has_active_session = if s.screen.launcher().is_some() {
-        crate::workspace::active_session(s).is_some()
+        s.workspace
+            .as_ref()
+            .and_then(|ui| ui.active_session())
+            .is_some()
     } else {
         crate::settings::bound_backend(s).is_some_and(|backend| !backend.session.is_empty())
     };

@@ -8,9 +8,9 @@ pub use tabs::{
     workspace_recent_folders,
 };
 pub(crate) use tabs::{
-    active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs, move_tab,
-    open_host_sidecar_tabs, open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab,
-    open_tab_for_host_sidecar, open_tab_for_remote_sidecar, server_browse_slot, sidecar_tab_active,
+    active_sidecar_tab_key, close_unlisted_sidecar_tabs, move_tab, open_host_sidecar_tabs,
+    open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, open_tab_for_host_sidecar,
+    open_tab_for_remote_sidecar, server_browse_slot,
 };
 
 mod background_restore;
@@ -76,20 +76,19 @@ pub(crate) use drafts::{
     sync_no_session_draft, window_inline_usage_without_history,
 };
 pub(crate) use lifecycle::busy;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use lifecycle::native_window_store;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use lifecycle::revoke_cached_sessions;
 pub use lifecycle::{
-    active_session, connected, conversation_stream_clients_for, has_conversation_stream_for,
-    input_ready, opened, prepare_open, resume, retry, schedule_catalogue,
-    schedule_catalogue_refresh, unselect_missing, unselect_session,
+    active_session, connected, input_ready, opened, prepare_open, resume, retry,
+    schedule_catalogue, schedule_catalogue_refresh, unselect_missing, unselect_session,
 };
 pub(crate) use lifecycle::{
     active_workspace, cancel_saved_server_restore, clear_failed_background_restore,
-    contains_project, renew_connection, resume_saved_server, waiting_saved_server,
+    contains_project, renew_connection, resume_saved_server,
 };
 pub(super) use lifecycle::{backend_scope, primary_backend_scope};
 #[cfg(test)]
@@ -103,8 +102,6 @@ pub(crate) use notification::{
 pub(crate) use observation::poll_cached_notifications;
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
 pub use panel_state::file_wrap;
-#[cfg(test)]
-pub(crate) use panel_state::files_tab;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use panel_state::set_files_tab;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -113,16 +110,20 @@ pub use panel_state::{capture_files_mode, panel_width, restore_files_mode};
 pub(crate) use panel_state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, has_detached_panels,
     has_unopened_detached_panels, mission_confirmation, mission_delete_open, mission_event,
-    mission_has_reader, mission_navigation_still_valid, mission_observation_project, mission_panel,
-    mission_reader, mission_supported, missions_composing, reconcile_detached_online,
-    restore_mission_reader_focus, retry_stale_mission_follow, right_panel_tab, set_detached_online,
-    set_right_panel_tab, stop_unlisted_detached, suspend_missions,
+    mission_has_reader, mission_navigation_still_valid, mission_panel, mission_reader,
+    mission_supported, missions_composing, reconcile_detached_online, restore_mission_reader_focus,
+    retry_stale_mission_follow, right_panel_tab, set_detached_online, set_right_panel_tab,
+    stop_unlisted_detached,
 };
+#[cfg(test)]
+pub(crate) use panel_state::{files_tab, mission_observation_project};
 pub(crate) use polling::event_workspace_id;
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
 pub(crate) use strip::{tab_is_temporary_workspace, tab_strip_projection};
 #[cfg(test)]
 pub(crate) use tabs::open_tab_for_workspace;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use tabs::sidecar_tab_active;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use wake_lock::has_wake_lock_eligible_work;
 

@@ -1,28 +1,9 @@
-use super::{Backend, Entry, State, Tab};
+use super::{Backend, Entry, State, Tab, Ui};
 use codenomad_client::settings::servers::{display_name, same_destination};
 use codenomad_client::{Receiver, bounded};
 use rune::Tx;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NotificationTarget {
-    pub tab: Option<String>,
-    pub backend_url: String,
-    pub server: Option<String>,
-    pub occurrence: u64,
-    pub workspace: String,
-    pub session: String,
-}
-
-impl NotificationTarget {
-    pub(crate) fn same_event_scope(&self, other: &Self) -> bool {
-        self.session == other.session
-            && match (&self.server, &other.server) {
-                (Some(a), Some(b)) => a == b,
-                (None, None) => self.backend_url == other.backend_url,
-                _ => false,
-            }
-    }
-}
+pub(crate) use crate::settings::NotificationTarget;
 
 type Target = NotificationTarget;
 
@@ -160,46 +141,58 @@ fn backend(s: &State, target: &Target) -> Option<Backend> {
     })
 }
 
+impl Ui {
+    pub(crate) fn workspace_notification(
+        &self,
+        s: &State,
+        workspace: &str,
+        session: &str,
+    ) -> Option<(Target, String, Backend)> {
+        let launcher = s.screen.launcher()?;
+        let source = launcher.connection.as_ref()?;
+        // Catalogue hints carry workspace IDs local to the watched server.
+        let (entry, saved) = self.entries.iter().find_map(|entry| match &entry.saved {
+            Tab::Workspace(saved)
+                if saved.workspace_id.as_deref() == Some(workspace)
+                    && crate::launcher::matches_saved_backend(launcher, saved) =>
+            {
+                Some((entry, saved))
+            }
+            _ => None,
+        })?;
+        let target = Target {
+            tab: Some(entry.key.clone()),
+            backend_url: source.base.clone(),
+            server: source
+                .client
+                .server_identity()
+                .map(str::to_owned)
+                .or_else(|| saved.server_id.clone()),
+            occurrence: saved.occurrence,
+            workspace: workspace.into(),
+            session: session.into(),
+        };
+        let backend = backend(s, &target)?;
+        let title = saved
+            .folder
+            .trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&saved.folder)
+            .into();
+        Some((target, title, backend))
+    }
+}
+
 pub(crate) fn workspace_notification(
     s: &State,
     workspace: &str,
     session: &str,
 ) -> Option<(Target, String, Backend)> {
-    let ui = s.workspace.as_ref()?;
-    let launcher = s.screen.launcher()?;
-    let source = launcher.connection.as_ref()?;
-    // Catalogue hints carry workspace IDs local to the watched server.
-    let (entry, saved) = ui.entries.iter().find_map(|entry| match &entry.saved {
-        Tab::Workspace(saved)
-            if saved.workspace_id.as_deref() == Some(workspace)
-                && crate::launcher::matches_saved_backend(launcher, saved) =>
-        {
-            Some((entry, saved))
-        }
-        _ => None,
-    })?;
-    let target = Target {
-        tab: Some(entry.key.clone()),
-        backend_url: source.base.clone(),
-        server: source
-            .client
-            .server_identity()
-            .map(str::to_owned)
-            .or_else(|| saved.server_id.clone()),
-        occurrence: saved.occurrence,
-        workspace: workspace.into(),
-        session: session.into(),
-    };
-    let backend = backend(s, &target)?;
-    let title = saved
-        .folder
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(&saved.folder)
-        .into();
-    Some((target, title, backend))
+    s.workspace
+        .as_ref()?
+        .workspace_notification(s, workspace, session)
 }
 
 pub(crate) fn check_notification(s: &State, target: &Target) -> Option<Receiver<bool>> {

@@ -32,8 +32,10 @@ pub use recents::{
     rename_folder, rename_tab, workspace_recent_folders,
 };
 pub(super) use sidecar::poll_sidecar_activation;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use sidecar::sidecar_tab_active;
 pub(crate) use sidecar::{
-    active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
-    open_host_sidecar_tabs, open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab,
-    open_tab_for_host_sidecar, open_tab_for_remote_sidecar, sidecar_tab_active,
+    active_sidecar_tab_key, close_unlisted_sidecar_tabs, open_host_sidecar_tabs,
+    open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, open_tab_for_host_sidecar,
+    open_tab_for_remote_sidecar,
 };

@@ -166,7 +166,7 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
         prefs.open_section = target_section;
         prefs
             .memory
-            .bind_seen(crate::workspace::native_window_store(s));
+            .bind_seen(s.workspace.as_ref().and_then(|ui| ui.native_window_store()));
     }
     launch_preferences(s, Rc::new(view::CloseRequest::default()), None);
 }

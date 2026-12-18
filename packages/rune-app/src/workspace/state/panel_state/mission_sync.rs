@@ -292,13 +292,42 @@ pub(in crate::workspace::state) fn drain_mission_goal_errors(s: &mut State) -> b
     changed
 }
 
-pub(crate) fn suspend_missions(s: &mut State) {
-    if let Some(ui) = &mut s.workspace {
-        ui.mission_lifecycle.confirmation = None;
-        ui.mission_lifecycle.retain_checks_for(None);
-        if let Some(panel) = &mut ui.entries[ui.active].missions {
+impl Ui {
+    pub(crate) fn suspend_missions(&mut self) {
+        self.mission_lifecycle.confirmation = None;
+        self.mission_lifecycle.retain_checks_for(None);
+        if let Some(panel) = &mut self.entries[self.active].missions {
             panel.suspend();
         }
+    }
+
+    pub(crate) fn mission_event_hook(&self) -> fn(&mut State, Option<&WorkspaceEvent>) {
+        mission_event
+    }
+
+    pub(crate) fn mission_observation_project(&self, s: &State) -> Option<&str> {
+        // Cached streams belong to other occurrences. Only the current conversation
+        // can carry this occurrence's events in place of the project observer.
+        if !((crate::workspace::hooks::right_panel_visible(s)
+            && right_panel_tab(s) == RightPanelTab::Missions)
+            || mission_has_reader(s))
+            || s.incoming
+                .as_ref()
+                .is_some_and(|stream| !stream.is_closed())
+        {
+            return None;
+        }
+        let entry = &self.entries[self.active];
+        let backend = s.screen.launcher()?.connection.as_ref()?;
+        if !entry
+            .binding
+            .as_ref()?
+            .client
+            .same_connection(&backend.client)
+        {
+            return None;
+        }
+        Some(entry.project.as_ref()?.id.as_str())
     }
 }
 
@@ -379,28 +408,9 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn mission_observation_project(s: &State) -> Option<&str> {
-    // Cached streams belong to other occurrences. Only the current conversation
-    // can carry this occurrence's events in place of the project observer.
-    if !((crate::workspace::hooks::right_panel_visible(s)
-        && right_panel_tab(s) == RightPanelTab::Missions)
-        || mission_has_reader(s))
-        || s.incoming
-            .as_ref()
-            .is_some_and(|stream| !stream.is_closed())
-    {
-        return None;
-    }
-    let ui = s.workspace.as_ref()?;
-    let entry = &ui.entries[ui.active];
-    let backend = s.screen.launcher()?.connection.as_ref()?;
-    if !entry
-        .binding
-        .as_ref()?
-        .client
-        .same_connection(&backend.client)
-    {
-        return None;
-    }
-    Some(entry.project.as_ref()?.id.as_str())
+    s.workspace
+        .as_ref()
+        .and_then(|ui| ui.mission_observation_project(s))
 }

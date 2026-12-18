@@ -4,13 +4,11 @@ use super::close::close_ordinary;
 use super::navigation::{append_tab, can_new, select};
 use crate::launcher::remote_sidecars::same_remote_server;
 
-pub(crate) fn sidecar_tab_active(s: &State) -> bool {
-    s.workspace
-        .as_ref()
-        .is_some_and(|ui| ui.sidecar_activation.is_some())
-}
-
 impl Ui {
+    pub(crate) fn sidecar_tab_active(&self) -> bool {
+        self.sidecar_activation.is_some()
+    }
+
     pub(crate) fn allows_active_sidecar(&self) -> bool {
         matches!(self.entries[self.active].saved, Tab::SideCar(_))
     }
@@ -21,10 +19,9 @@ impl Ui {
     }
 }
 
-pub(crate) fn allows_active_sidecar(s: &State) -> bool {
-    s.workspace
-        .as_ref()
-        .is_none_or(|ui| ui.allows_active_sidecar())
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn sidecar_tab_active(s: &State) -> bool {
+    s.workspace.as_ref().is_some_and(Ui::sidecar_tab_active)
 }
 
 pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {

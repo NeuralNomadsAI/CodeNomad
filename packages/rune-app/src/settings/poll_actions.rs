@@ -41,7 +41,11 @@ pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {
 }
 
 fn restore_saved_server(s: &mut State) -> bool {
-    let Some((id, server)) = crate::workspace::waiting_saved_server(s) else {
+    let Some((id, server)) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.waiting_saved_server(s))
+    else {
         return false;
     };
     let server = server.to_owned();
