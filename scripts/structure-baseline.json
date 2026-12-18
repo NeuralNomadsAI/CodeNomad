@@ -12,7 +12,6 @@
     "crates/codenomad-client/src/streaming_perf_tests.rs": 1049,
     "packages/opencode-plugins/src/missions-v3/coordination.test.ts": 2017,
     "packages/opencode-plugins/src/missions-v3/migrate.test.ts": 1576,
-    "packages/opencode-plugins/src/missions-v3/runtime-lifecycle.test.ts": 2168,
     "packages/opencode-plugins/src/missions-v3/runtime.test.ts": 1571,
     "packages/opencode-plugins/src/missions-v3/suspended-tick.test.ts": 1456,
     "packages/rune-app/fixtures/providers-web-fixture.mjs": 1621,
