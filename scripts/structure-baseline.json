@@ -28,7 +28,6 @@
     "packages/rune-app/src/launcher/cold_switch_tests.rs": 1228,
     "packages/rune-app/src/launcher/parity_tests.rs": 1057,
     "packages/rune-app/src/missions/directory/tests_panel.rs": 1202,
-    "packages/rune-app/src/missions/one_time/tests.rs": 1550,
     "packages/rune-app/src/missions/reader/tests.rs": 1442,
     "packages/rune-app/src/preview/tests.rs": 1038,
     "packages/rune-app/src/settings/opencode/remote_recovery_tests.rs": 1179,
