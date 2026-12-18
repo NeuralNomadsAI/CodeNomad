@@ -3,11 +3,11 @@ use super::{
     dispatch::{self, DispatchContext},
     sync,
 };
-use crate::{Phase, State, chat, settings, transport::Event, workspace as app_workspace};
+use crate::{Phase, State, chat, settings, transport::Event};
 
 fn sync_agent_descendants(s: &mut State) -> bool {
     let mut changed = false;
-    if let Some(active) = crate::workspace::active_session(s)
+    if let Some(active) = chat::active_session(s)
         && s.agent.is_some()
     {
         let (project_id, children_ver) = s
@@ -19,7 +19,10 @@ fn sync_agent_descendants(s: &mut State) -> bool {
                 Some((project.id.as_str(), conn.session_children_version()))
             })
             .map_or((None, 0), |(pid, ver)| (Some(pid), ver));
-        let idle_parent_ver = crate::workspace::session_parent_version(s);
+        let idle_parent_ver = s
+            .workspace
+            .as_ref()
+            .map_or(0, |ui| ui.session_parent_version());
         let up_to_date = s.agent.as_ref().is_some_and(|agent| {
             agent.descendants_stamp_matches(active, project_id, children_ver, idle_parent_ver)
         });
@@ -41,9 +44,11 @@ fn sync_agent_descendants(s: &mut State) -> bool {
                         }
                     }
                 }
-                for child_id in crate::workspace::session_children_ids(s, &cursor) {
-                    if descendants.insert(child_id.clone()) {
-                        queue.push_back(child_id);
+                if let Some(ui) = s.workspace.as_ref() {
+                    for child_id in ui.session_children_ids(&cursor) {
+                        if descendants.insert(child_id.clone()) {
+                            queue.push_back(child_id);
+                        }
                     }
                 }
             }
@@ -256,7 +261,7 @@ pub(super) fn drain_chat(
     if drained && let Some((attempted, outcome)) = s.composer.deferred_prompt_receipt.take() {
         (s.composer.chat_hooks().acknowledge)(s, &attempted, outcome);
         std::mem::take(&mut s.composer.restored);
-        app_workspace::capture(s);
+        chat::capture_workspace(s);
         s.revision += 1;
         changed = true;
     }

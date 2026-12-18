@@ -37,7 +37,7 @@ impl Children {
         let Some(backend) = s.transcript_display.children.backend.clone() else {
             return;
         };
-        let fallback_tab = crate::workspace::open_session_tab_target(s, &backend, child);
+        let fallback_tab = crate::chat::open_session_tab_target(s, &backend, child);
         s.notifications.supersede_navigation();
         let ticket = s.notifications.navigation_ticket();
         let ck = child_key(parent, child);
@@ -137,7 +137,8 @@ impl Children {
                 }
                 NavOutcome::VerifiedInTab(tab_key, child_id) => {
                     s.transcript_display.children.unavailable.remove(&ck);
-                    if crate::workspace::switch_tab_for_child(s, &tab_key, child_id, ticket, tx) {
+                    let switch_tab = s.workspace_hooks.chat().switch_tab_for_child;
+                    if switch_tab(s, &tab_key, child_id, ticket, tx) {
                         changed = true;
                     }
                 }

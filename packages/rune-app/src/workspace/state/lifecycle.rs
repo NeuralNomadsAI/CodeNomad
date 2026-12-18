@@ -124,6 +124,10 @@ impl Ui {
         }
     }
 
+    pub(crate) fn input_ready(&self) -> bool {
+        self.ready
+    }
+
     pub(crate) fn schedule_catalogue(&mut self) {
         if cfg!(not(target_arch = "wasm32")) {
             self.entries[self.active].catalogue.schedule(self.clock);
@@ -239,7 +243,7 @@ pub(crate) fn busy(s: &State) -> bool {
 }
 
 pub fn input_ready(s: &State) -> bool {
-    s.workspace.as_ref().is_none_or(|ui| ui.ready)
+    s.workspace.as_ref().is_none_or(Ui::input_ready)
 }
 
 pub fn active_session(s: &State) -> Option<&str> {

@@ -119,7 +119,7 @@ impl Totals {
         }
         let demanded = !s.screen.is_launcher()
             && s.shell.visible(1)
-            && crate::workspace::right_panel_tab(s) == crate::workspace::RightPanelTab::Status
+            && crate::chat::right_panel_is_status(s)
             && (s.status_services.tokens_expanded || s.transcript_display.toggled(KEY))
             && matches!(
                 s.phase,

@@ -40,6 +40,8 @@ pub(crate) use state::evict_for_probe;
 pub(crate) use state::file_wrap;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use state::mission_event;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::poll_cached_notifications;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
@@ -66,11 +68,10 @@ pub(crate) use state::{
     forget_deleted_session_markers, has_detached_panels, has_tab_key, has_temporary_tabs,
     has_unopened_detached_panels, hidden_temporary_recent_folders, icon_session_status,
     input_ready, local_temporary_recent_folder, mission_confirmation, mission_delete_open,
-    mission_event, mission_has_reader, mission_navigation_still_valid, mission_panel,
-    mission_reader, mission_supported, missions_composing, move_tab, new_tab,
-    note_restored_draft_sessions_present, note_session_deleted, notification_target,
-    observes_notification, open_host_sidecar_tabs, open_notification, open_remote_sidecar_in_tab,
-    open_session_tab_target, open_sidecar_in_tab, open_sidecar_tab, open_tab_for_folder,
+    mission_has_reader, mission_navigation_still_valid, mission_panel, mission_reader,
+    mission_supported, missions_composing, move_tab, new_tab, note_restored_draft_sessions_present,
+    notification_target, observes_notification, open_host_sidecar_tabs, open_notification,
+    open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, open_tab_for_folder,
     open_tab_for_host_sidecar, open_tab_for_remote_sidecar,
     open_tab_for_workspace_or_unbound_folder, opened, owns_notification, panel_width, poll,
     poll_file_drafts, prepare_open, reconcile_detached_online, reconcile_temporary_folders,
@@ -79,11 +80,10 @@ pub(crate) use state::{
     restore_stashed, resume, resume_restored_draft_checks, resume_saved_server, retry,
     retry_stale_mission_follow, right_panel_tab, schedule_blank_cleanup, schedule_catalogue,
     schedule_catalogue_refresh, select, select_index, select_relative, server_browse_slot,
-    session_badge_state, session_children_ids, session_cleanup_protected, session_deleted_hook,
-    session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
-    session_status_version, set_detached_online, set_right_panel_tab, settle_unconfirmed_pending,
-    stash_for_discard, stashed_has_in_memory_state, status, stop_unlisted_detached,
-    switch_tab_for_child, sync_no_session_draft, tab_folder, tab_is_temporary_workspace,
+    session_badge_state, session_children_ids, session_cleanup_protected, session_live_ids,
+    session_pending_input_ids, session_status_version, set_detached_online, set_right_panel_tab,
+    settle_unconfirmed_pending, stash_for_discard, stashed_has_in_memory_state, status,
+    stop_unlisted_detached, sync_no_session_draft, tab_folder, tab_is_temporary_workspace,
     tab_rename_seed, tab_strip_projection, temporary_tab_info, unselect_missing, unselect_session,
     viewed_session, workspace_notification, workspace_recent_folders,
 };

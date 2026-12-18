@@ -26,8 +26,8 @@ pub(crate) use idle_markers::Tracker;
 pub(crate) use idle_markers::{
     SessionRowStatus, SessionStatus, active_has_clearable_badges, clear_session_badge,
     forget_deleted_session_markers, icon_session_status, session_badge_state, session_children_ids,
-    session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
-    session_status_version, viewed_session,
+    session_live_ids, session_parent_id, session_pending_input_ids, session_status_version,
+    viewed_session,
 };
 #[cfg(test)]
 pub(crate) use idle_markers::{fixture_confirm_session_absent, fixture_session_marker};
@@ -64,15 +64,15 @@ pub(crate) use drafts::bound;
 #[cfg(test)]
 pub(crate) use drafts::{
     MAX_WINDOW_DEVICE_FILES, adopt_recovered_draft, bound_with_adopt, has_unconfirmed,
-    matches_saved_command,
+    matches_saved_command, session_deleted_hook,
 };
 pub(crate) use drafts::{
     attachment_draft_admissible, bound_with_adopt_and_checkout, capture,
     check_restored_draft_sessions, confirm_unconfirmed, draft_changed, finish_saved_command,
     note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
     pasted_draft_admissible, reconcile_saved_shells, recover_missing_session_draft, release_prompt,
-    resume_restored_draft_checks, session_deleted_hook, settle_unconfirmed_pending,
-    sync_no_session_draft, window_inline_usage_without_history,
+    resume_restored_draft_checks, settle_unconfirmed_pending, sync_no_session_draft,
+    window_inline_usage_without_history,
 };
 pub(crate) use lifecycle::busy;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
@@ -90,8 +90,8 @@ pub(super) use lifecycle::{backend_scope, primary_backend_scope};
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
 pub(crate) use notification::{
     Activation, NotificationTarget, can_switch_for_notification, check_notification,
-    notification_target, observes_notification, open_notification, open_session_tab_target,
-    owns_notification, switch_tab_for_child, workspace_notification,
+    notification_target, observes_notification, open_notification, owns_notification,
+    switch_tab_for_child, workspace_notification,
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use observation::poll_cached_notifications;

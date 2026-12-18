@@ -42,21 +42,24 @@ impl State {
     }
 }
 
-pub(crate) fn session_children_ids(s: &State, parent_id: &str) -> Vec<String> {
-    let Some(ui) = s.workspace.as_ref() else {
-        return Vec::new();
-    };
-    let Some(entry) = ui.entries.get(ui.active) else {
-        return Vec::new();
-    };
-    entry.idle_markers.children_of(parent_id)
+impl super::super::Ui {
+    pub(crate) fn session_children_ids(&self, parent_id: &str) -> Vec<String> {
+        self.entries
+            .get(self.active)
+            .map_or_else(Vec::new, |entry| entry.idle_markers.children_of(parent_id))
+    }
+
+    pub(crate) fn session_parent_version(&self) -> u64 {
+        self.entries
+            .get(self.active)
+            .map_or(0, |entry| entry.idle_markers.parent_version())
+    }
 }
 
-pub(crate) fn session_parent_version(s: &State) -> u64 {
+pub(crate) fn session_children_ids(s: &State, parent_id: &str) -> Vec<String> {
     s.workspace
         .as_ref()
-        .and_then(|ui| ui.entries.get(ui.active))
-        .map_or(0, |entry| entry.idle_markers.parent_version())
+        .map_or_else(Vec::new, |ui| ui.session_children_ids(parent_id))
 }
 
 pub(crate) fn session_status_version(s: &State) -> u64 {

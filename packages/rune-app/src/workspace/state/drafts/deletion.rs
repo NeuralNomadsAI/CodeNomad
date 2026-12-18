@@ -8,25 +8,37 @@ use super::recovery::{occurrence_in_active_chat_on, recover_missing_session_draf
 use crate::workspace::state::{State, Tab, same_project};
 use crate::workspace::{NO_SESSION_DRAFT_ID, is_local_draft_id};
 
+impl crate::workspace::state::Ui {
+    pub(crate) fn session_deleted_hook(
+        &self,
+        wake: &std::sync::Arc<dyn Fn() + Send + Sync>,
+        session_id: &str,
+    ) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
+        if session_id.is_empty() || is_local_draft_id(session_id) {
+            return None;
+        }
+        let Tab::Workspace(saved) = &self.entries.get(self.active)?.saved else {
+            return None;
+        };
+        let scope = crate::workspace::state::ProjectScope::from_workspace(saved);
+        let tx = self.deleted_sessions.0.clone();
+        let wake = wake.clone();
+        let id = session_id.to_owned();
+        Some(std::sync::Arc::new(move || {
+            let _ = tx.try_send((scope.clone(), id.clone()));
+            wake();
+        }))
+    }
+}
+
+#[cfg(test)]
 pub fn session_deleted_hook(
     s: &State,
     session_id: &str,
 ) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
-    if session_id.is_empty() || is_local_draft_id(session_id) {
-        return None;
-    }
-    let ui = s.workspace.as_ref()?;
-    let Tab::Workspace(saved) = &ui.entries.get(ui.active)?.saved else {
-        return None;
-    };
-    let scope = crate::workspace::state::ProjectScope::from_workspace(saved);
-    let tx = ui.deleted_sessions.0.clone();
-    let wake = s.wake.clone();
-    let id = session_id.to_owned();
-    Some(std::sync::Arc::new(move || {
-        let _ = tx.try_send((scope.clone(), id.clone()));
-        wake();
-    }))
+    s.workspace
+        .as_ref()?
+        .session_deleted_hook(&s.wake, session_id)
 }
 
 pub(in crate::workspace::state) fn drain_window_deleted_sessions(s: &mut State) -> bool {

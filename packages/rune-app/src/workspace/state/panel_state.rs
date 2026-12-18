@@ -26,6 +26,10 @@ impl Ui {
         self.file_wrap = Some(wrap);
         self.changed();
     }
+
+    pub(crate) fn right_panel_is_status(&self) -> bool {
+        view_state(self).is_some_and(|view| view.right_panel == RightPanelTab::Status)
+    }
 }
 
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]

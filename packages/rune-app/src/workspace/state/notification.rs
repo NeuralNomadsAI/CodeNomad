@@ -337,16 +337,6 @@ impl Ui {
     }
 }
 
-pub(crate) fn open_session_tab_target(
-    s: &State,
-    current: &Backend,
-    session: &str,
-) -> Option<(String, Backend)> {
-    s.workspace
-        .as_ref()?
-        .open_session_tab_target(s, current, session)
-}
-
 pub(crate) fn switch_tab_for_child(
     s: &mut State,
     tab: &str,

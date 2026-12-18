@@ -4,7 +4,6 @@ use crate::platform;
 use crate::{
     Phase, State, chat, launcher, settings,
     transport::{self, Command},
-    workspace,
 };
 use codenomad_client::{Receiver, Sender};
 use rune::Tx;
@@ -59,7 +58,7 @@ pub(crate) fn retry_connection(s: &mut State, tx: &mut Tx) {
     if s.incoming.as_ref().is_none_or(Receiver::is_closed)
         || s.commands.as_ref().is_none_or(Sender::is_closed)
     {
-        if let Some(id) = workspace::active_session(s).map(str::to_owned) {
+        if let Some(id) = chat::active_session(s).map(str::to_owned) {
             launcher::choose(s, id, tx);
         } else if s.screen.launcher().is_none() && s.incoming.is_some() {
             s.phase = Phase::Reconnecting;

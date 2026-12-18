@@ -14,7 +14,6 @@ pub(crate) use outgoing::drain_outgoing_incoming_deleted;
 use crate::{
     State, chat,
     transport::{self, Event},
-    workspace as app_workspace,
 };
 
 #[derive(Clone, Copy)]
@@ -78,10 +77,15 @@ pub(crate) struct ChatPoll {
     pub(crate) has_more: bool,
 }
 
+fn note_session_deleted(s: &mut State) {
+    let f = s.workspace_hooks.chat().note_session_deleted;
+    f(s);
+}
+
 pub(crate) fn poll_chat(s: &mut State, limit: usize) -> bool {
     let (changed, deleted, _) = drain::drain_chat(s, limit, true, true, false, None);
     if deleted {
-        app_workspace::note_session_deleted(s);
+        note_session_deleted(s);
     }
     changed
 }
@@ -104,7 +108,7 @@ pub(crate) fn poll_chat_for_window(
     let (changed, deleted, has_more) =
         drain::drain_chat(s, limit, true, true, defer_reader_sync, Some(clock));
     if deleted {
-        app_workspace::note_session_deleted(s);
+        note_session_deleted(s);
     }
     ChatPoll { changed, has_more }
 }

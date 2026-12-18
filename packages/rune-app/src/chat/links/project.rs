@@ -11,9 +11,10 @@ pub(super) fn can_open_local_paths(s: &State) -> bool {
         && s.screen
             .launcher()
             .is_none_or(|l| l.local_connection() && !l.authentication_required)
-        && (s.workspace.is_none()
-            || crate::workspace::active_workspace(s)
-                .is_some_and(|(_, saved)| saved.backend_id.is_none()))
+        && s.workspace.as_ref().is_none_or(|ui| {
+            ui.active_workspace()
+                .is_some_and(|(_, saved)| saved.backend_id.is_none())
+        })
 }
 
 pub(super) fn scope_dirs(s: &State) -> Option<(String, String)> {
