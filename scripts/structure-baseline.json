@@ -19,7 +19,6 @@
     "packages/rune-app/fixtures/providers-web-fixture.mjs": 1621,
     "packages/rune-app/src/agent/form_view_tests.rs": 9347,
     "packages/rune-app/src/agent/shortcut_tests.rs": 1158,
-    "packages/rune-app/src/agent/tests.rs": 4940,
     "packages/rune-app/src/agent/viewport_tests.rs": 3512,
     "packages/rune-app/src/chat/document/local_images/tests.rs": 2398,
     "packages/rune-app/src/chat/message_actions/tests.rs": 2126,
