@@ -406,14 +406,19 @@ pub(super) fn observe(s: &State, key: &str, parent: Option<&str>, tool: &Tool, c
         .on_visible(move |s: &mut State, visible, tx| {
             if s.current_scope(&scope) && crate::launcher::pending_selection(s).is_none() {
                 let rect = visible_drawn.get();
-                let effective = visible
-                    && (rect[2] <= 0.0
-                        || rect[3] <= 0.0
-                        || s.transcript_display.tool_clock.rect_in_view(
-                            rect,
-                            s.tool_diff_preferences.history_bounds.get(),
-                            &visible_clip,
-                        ));
+                // Match the drawn-layout verdict: this callback's `visible` is half-shown and
+                // opacity-gated, so a diverging verdict destroys and reloads the child entry
+                // in a loop while the card is partially clipped. Geometry decides once the
+                // rect is measured.
+                let effective = if rect[2] <= 0.0 || rect[3] <= 0.0 {
+                    visible
+                } else {
+                    s.transcript_display.tool_clock.rect_in_view(
+                        rect,
+                        s.tool_diff_preferences.history_bounds.get(),
+                        &visible_clip,
+                    )
+                };
                 Children::demand(s, parent.as_deref(), &id, &key, &lease, effective);
             }
             tx.live_only();
