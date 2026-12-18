@@ -1,0 +1,381 @@
+use super::fence::window_metadata;
+use super::{
+    Backend, ColdPlacementChanged, FAST_TAIL_LIMIT, HISTORY_PLACEMENT_HEADER, PrefetchedTailPage,
+    PrefetchedWindowOutcome, PrefetchedWindowPage, WindowFence, WindowMetadata, history_stamp,
+    history_stamp_header, read_json, read_json_limited,
+};
+use crate::history::{self, Page, Result};
+use reqwest::Response;
+use serde_json::{Value, json};
+
+const DEFERRED_MEDIA_HEADER: &str = "x-codenomad-media";
+const DEFERRED_MEDIA_VALUE: &str = "deferred";
+
+impl Backend {
+    async fn window_response(&self, target: &Value, prefetch: bool) -> Result<Response> {
+        let mut request = self
+            .client
+            .post(format!(
+                "{}api/workspaces/{}/session-history/window",
+                self.base, self.workspace
+            ))
+            .header(
+                "x-codenomad-user-files",
+                crate::attachments::USER_FILES_REFERENCE,
+            )
+            .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
+            .json(&json!({"sessionID":self.session,"target":target}));
+        if let Some(filter) = self.client.window_filter() {
+            request = request.header("x-codenomad-window-filter", filter);
+        }
+        if prefetch {
+            request = request.header(HISTORY_PLACEMENT_HEADER, "1");
+        }
+        Ok(request.send().await?.error_for_status()?)
+    }
+
+    async fn read_latest_window(&self) -> Result<(Option<String>, Page, WindowMetadata)> {
+        let target = json!({"kind":"latest"});
+        let response = self.window_response(&target, true).await?;
+        let stamp = history_stamp_header(&response).map(str::to_owned);
+        let value = read_json_limited(response, history::WINDOW_BYTES).await?;
+        let metadata = window_metadata(&value);
+        let page = history::decode_target(value, &target)?;
+        Ok((stamp, page, metadata))
+    }
+
+    pub async fn prefetch_window_for(
+        &self,
+        fence: &WindowFence,
+    ) -> Option<PrefetchedWindowOutcome> {
+        if !fence.placement.is_current() || fence.was_observed() && !fence.is_current() {
+            return None;
+        }
+        futures_lite::future::race(
+            async {
+                match self.read_latest_window().await {
+                    Ok((Some(stamp), page, metadata)) => {
+                        Some(PrefetchedWindowOutcome::Page(PrefetchedWindowPage {
+                            stamp,
+                            page,
+                            metadata,
+                        }))
+                    }
+                    Err(error) if error.is::<history::HistoryUnavailable>() => {
+                        Some(PrefetchedWindowOutcome::Unavailable)
+                    }
+                    Ok((None, _, _)) | Err(_) => None,
+                }
+            },
+            async {
+                fence.changed().await;
+                None
+            },
+        )
+        .await
+        .filter(|_| fence.placement.is_current())
+    }
+
+    /// Stage-1 fast tail preview via native `GET /api/session/:id/message?limit=N&order=desc`.
+    /// Bypasses the session-pruning plugin readiness wait so cold switches paint the visible
+    /// bottom viewport immediately while Stage-2 (`prefetch_window_for`) backfills the full
+    /// authoritative window in parallel. Never claims emptiness; returns `None` when empty or
+    /// invalidated.
+    pub async fn prefetch_fast_tail(&self, fence: &WindowFence) -> Option<PrefetchedTailPage> {
+        // Fence only on the structural HistoryFence (revert/prune/move/disconnect), not on
+        // live streaming deltas: Stage-1 fast_tail paints the bottom rows immediately while
+        // the live reader synchronizes the full authoritative window.
+        if !fence.placement.is_current() {
+            return None;
+        }
+        let response = self
+            .client
+            .get(format!(
+                "{}workspaces/{}/instance/api/session/{}/message",
+                self.base, self.workspace, self.session
+            ))
+            .query(&[
+                ("limit", FAST_TAIL_LIMIT.to_string()),
+                ("order", "desc".into()),
+            ])
+            .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let value = read_json_limited(response, history::WINDOW_BYTES)
+            .await
+            .ok()?;
+        if !fence.placement.is_current() {
+            return None;
+        }
+        PrefetchedTailPage::from_native_value(value, FAST_TAIL_LIMIT)
+    }
+
+    pub async fn page(&self, target: Value) -> Result<Page> {
+        let (page, errors) = self.read_window(target).await?;
+        errors.publish(self);
+        Ok(page)
+    }
+
+    pub(crate) async fn read_window(&self, target: Value) -> Result<(Page, WindowMetadata)> {
+        // Match the broker's window envelope; other endpoints retain their own limits.
+        let value = read_json_limited(
+            self.window_response(&target, false).await?,
+            history::WINDOW_BYTES,
+        )
+        .await?;
+        let metadata = window_metadata(&value);
+        let page = history::decode_target(value, &target)?;
+        Ok((page, metadata))
+    }
+
+    pub(crate) async fn page_raw_tools(
+        &self,
+        target: Value,
+    ) -> Result<(Vec<(String, Vec<Value>)>, Option<Value>)> {
+        let mut v = read_json_limited(
+            self.client
+                .post(format!(
+                    "{}api/workspaces/{}/session-history/window",
+                    self.base, self.workspace
+                ))
+                .header(
+                    "x-codenomad-user-files",
+                    crate::attachments::USER_FILES_REFERENCE,
+                )
+                .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
+                .json(&json!({"sessionID":self.session,"target":target}))
+                .send()
+                .await?
+                .error_for_status()?,
+            history::WINDOW_BYTES,
+        )
+        .await?;
+        if v["status"] != "window" {
+            return Err("history unavailable or anchor changed".into());
+        }
+        let newer = history::cursor(&v["newer"], "after")?;
+        if v["latest"].as_bool() != Some(newer.is_none()) {
+            return Err("inconsistent latest marker".into());
+        }
+        let rows = v["messages"]
+            .as_array_mut()
+            .filter(|rows| rows.len() <= 200)
+            .ok_or("invalid history window")?;
+        let mut out = Vec::new();
+        for row in rows.iter_mut() {
+            let row_id = row["id"]
+                .as_str()
+                .filter(|id| history::valid_id(id))
+                .ok_or("invalid history row id")?
+                .to_owned();
+            let Some(parts) = row["content"].as_array_mut() else {
+                continue;
+            };
+            let mut tools = Vec::new();
+            for part in parts.iter_mut() {
+                if part["type"] == "tool" {
+                    let mut raw = std::mem::take(part);
+                    if let Some(items) = raw
+                        .get_mut("state")
+                        .and_then(|state| state.get_mut("content"))
+                        .and_then(Value::as_array_mut)
+                    {
+                        for item in items.iter_mut() {
+                            if matches!(item["type"].as_str(), Some("image" | "file"))
+                                && let Some(obj) = item.as_object_mut()
+                            {
+                                obj.remove("data");
+                                obj.remove("uri");
+                                obj.remove("url");
+                            }
+                        }
+                    }
+                    tools.push(raw);
+                }
+            }
+            if !tools.is_empty() {
+                out.push((row_id, tools));
+            }
+        }
+        Ok((out, newer))
+    }
+
+    pub async fn empty(&self) -> Result<Page> {
+        let page = self.page(json!({"kind":"latest"})).await?;
+        if !page.rows.is_empty() {
+            return Err("fresh-session mode requires an empty session".into());
+        }
+        Ok(page)
+    }
+
+    pub(crate) async fn read_activity_session(&self, check_placement: bool) -> Result<Value> {
+        let mut request = self.client.get(format!(
+            "{}workspaces/{}/instance/api/session/{}",
+            self.base, self.workspace, self.session
+        ));
+        if check_placement {
+            request = request.header("x-codenomad-session-placement", "1");
+        }
+        let response = request.send().await?;
+        if check_placement && response.status() == reqwest::StatusCode::FORBIDDEN {
+            let body = read_json(response).await?;
+            if body["reason"] == "session_located_elsewhere" {
+                return Err(ColdPlacementChanged.into());
+            }
+            return Err("session activity unavailable".into());
+        }
+        let mut state = read_json(response.error_for_status()?).await?;
+        Ok(state.get_mut("data").map(Value::take).unwrap_or(state))
+    }
+
+    fn apply_running(page: &mut Page, native: &Value) {
+        if let Some(busy) = native["time"]["busy"].as_f64() {
+            page.running = busy > native["time"]["idle"].as_f64().unwrap_or(0.0);
+        }
+    }
+
+    pub(crate) async fn read_running(&self, page: &mut Page) -> Result<()> {
+        Self::apply_running(page, &self.read_activity_session(false).await?);
+        Ok(())
+    }
+
+    pub async fn restore(&self, first: Option<&str>) -> Result<Page> {
+        let mut result = if let Some(first) = first {
+            match self.page(json!({"kind":"around","messageID":first})).await {
+                Ok(mut page) => {
+                    if let Some(index) = page.rows.iter().position(|row| row.id == first) {
+                        let has_older = index > 0 || page.older.is_some();
+                        page.rows.drain(..index);
+                        page.older = has_older.then(|| json!({"kind":"before","messageID":first}));
+                        page
+                    } else {
+                        self.page(json!({"kind":"latest"})).await?
+                    }
+                }
+                Err(error) if error.is::<history::AnchorMissing>() => {
+                    self.page(json!({"kind":"latest"})).await?
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            self.page(json!({"kind":"latest"})).await?
+        };
+        let mut cursors = std::collections::HashSet::new();
+        for _ in 0..16 {
+            let Some(target) = result.newer.clone() else {
+                self.read_running(&mut result).await?;
+                return Ok(result);
+            };
+            if !cursors.insert(target.to_string()) {
+                return Err("history cursor did not advance".into());
+            }
+            let next = self.page(target).await?;
+            let joined = match history::join(&result.rows, &next.rows) {
+                Err(error)
+                    if error.is::<history::ReasoningLimit>()
+                        || error.is::<history::ResidentLimit>() =>
+                {
+                    let mut latest = self.page(json!({"kind":"latest"})).await?;
+                    self.read_running(&mut latest).await?;
+                    return Ok(latest);
+                }
+                result => result?,
+            };
+            if joined.len() <= result.rows.len() {
+                return Err("history page did not advance".into());
+            }
+            result.rows = joined;
+            result.newer = next.newer;
+            result.running = next.running;
+            result.user_file_references &= next.user_file_references;
+        }
+        Err("recovery page budget reached".into())
+    }
+
+    pub(crate) async fn reading_window(
+        &self,
+        target: &crate::recovery::demand::Target,
+    ) -> Result<(Page, WindowMetadata)> {
+        use crate::recovery::demand::Target;
+        let request = match target {
+            Target::Latest | Target::JumpLatest => json!({"kind":"latest"}),
+            Target::Oldest => json!({"kind":"oldest"}),
+            Target::AwaitAnchor => return Err("awaiting an explicit history anchor".into()),
+            Target::Around(id) => json!({"kind":"around", "messageID":id}),
+        };
+        let (mut page, errors) = match (target, self.read_window(request).await) {
+            (Target::Around(_), Err(error)) if error.is::<history::AnchorMissing>() => {
+                self.read_window(json!({"kind":"latest"})).await?
+            }
+            (Target::Around(id), Ok((page, _))) if !page.rows.iter().any(|row| &row.id == id) => {
+                return Err("resident anchor missing".into());
+            }
+            (_, result) => result?,
+        };
+        if matches!(target, Target::Oldest) && page.older.is_some() {
+            return Err("oldest history has an older cursor".into());
+        }
+        self.read_running(&mut page).await?;
+        Ok((page, errors))
+    }
+
+    pub(crate) async fn confirm_prefetched_window(
+        &self,
+        mut window: PrefetchedWindowPage,
+        fence: &WindowFence,
+    ) -> Result<Option<Page>> {
+        let native = self.check_cold_placement().await.inspect_err(|error| {
+            if error.is::<ColdPlacementChanged>() {
+                fence.invalidate();
+            }
+        })?;
+        if window.stamp != history_stamp(&native) {
+            fence.invalidate();
+            return Ok(None);
+        }
+        if fence.is_current() {
+            Self::apply_running(&mut window.page, &native);
+            window.metadata.publish(self);
+            Ok(Some(window.page))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) async fn cold_latest(&self) -> Result<Page> {
+        let (window, placement) =
+            futures_lite::future::zip(self.read_latest_window(), self.check_cold_placement()).await;
+        let (stamp, mut page, metadata, native) = match (window, placement) {
+            (_, Err(error)) if error.is::<ColdPlacementChanged>() => return Err(error),
+            (Err(error), _) if crate::http::authentication_expired(&error) => return Err(error),
+            (_, Err(error)) if crate::http::authentication_expired(&error) => return Err(error),
+            (Ok((stamp, page, metadata)), Ok(native)) => (stamp, page, metadata, native),
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+        };
+        if stamp.is_some_and(|stamp| stamp != history_stamp(&native)) {
+            return Err("history unavailable or anchor changed".into());
+        }
+        Self::apply_running(&mut page, &native);
+        metadata.publish(self);
+        Ok(page)
+    }
+
+    async fn check_cold_placement(&self) -> Result<Value> {
+        let native = self.read_activity_session(true).await?;
+        let location = &native["location"];
+        if native["id"] != self.session
+            || location.get("workspaceID").is_some()
+            || !self
+                .session_directory
+                .as_deref()
+                .zip(location["directory"].as_str())
+                .is_some_and(|(bound, seen)| crate::server_path::same(bound, seen))
+        {
+            return Err(ColdPlacementChanged.into());
+        }
+        Ok(native)
+    }
+}
