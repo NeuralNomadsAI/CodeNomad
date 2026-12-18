@@ -18,7 +18,6 @@
     "packages/rune-app/src/settings/opencode/remote_tests.rs": 1100,
     "packages/rune-app/src/settings/preferences/tests.rs": 1014,
     "packages/rune-app/src/settings/preferences/tests/conversation.rs": 1090,
-    "packages/rune-app/src/settings/preferences/tests/custom_palettes.rs": 1140,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions.rs": 1002,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions_lifecycle.rs": 1101,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
