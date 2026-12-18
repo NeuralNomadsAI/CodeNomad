@@ -34,7 +34,7 @@ pub(super) struct ProbeDeadline {
 
 impl ProbeDeadline {
     pub(super) fn new(budget: Duration) -> Self {
-        Self { start: std::time::Instant::now(), budget }
+        Self { start: Instant::now(), budget }
     }
 
     pub(super) fn expired(&self) -> bool {
@@ -310,11 +310,8 @@ async fn atom_discover(
         if tag_version(&entry.tag) != Some(current_version) {
             continue;
         }
-        let timestamped = entry
-            .updated
-            .as_deref()
-            .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
-            .is_some();
+        let timestamped =
+            entry.updated.as_deref().and_then(|updated| updated.parse::<jiff::Timestamp>().ok()).is_some();
         if !timestamped {
             continue;
         }

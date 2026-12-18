@@ -559,7 +559,10 @@ async fn atom_installed_entry_with_lost_timestamp_uses_by_tag_probe() {
     ctx.feed = Feed::Preview;
     let outcome = run(&ctx).await.unwrap();
     assert_eq!(outcome, Outcome::UpToDate("1.2.1-dev-20261201-aaaa1111".into()));
-    assert!(hits.load(Ordering::SeqCst) >= 1, "the unusable in-window stamp must hand the baseline to the by-tag probe");
+    assert!(
+        hits.load(Ordering::SeqCst) >= 1,
+        "the unusable in-window stamp must hand the baseline to the by-tag probe"
+    );
     server.abort();
     let _ = fs::remove_dir_all(&root);
 }

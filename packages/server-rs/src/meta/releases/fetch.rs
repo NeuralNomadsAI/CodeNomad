@@ -21,10 +21,7 @@ pub(super) struct FetchError {
 /// The rate-limit reset hint of a 403 or 429 response: `Retry-After` seconds (preferred) or
 /// `x-ratelimit-reset` epoch seconds (clamped to ≥ 0). None on anything else.
 fn rate_limited_wait(response: &reqwest::Response) -> Option<Duration> {
-    if !matches!(
-        response.status(),
-        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
-    ) {
+    if !matches!(response.status(), reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS) {
         return None;
     }
     let seconds = |name: &'static str| {
@@ -319,11 +316,8 @@ pub(super) async fn walk_atom_entries(
                 assets.push("latest.json");
             }
         }
-        let stamp_parses = entry
-            .updated
-            .as_deref()
-            .and_then(|updated| updated.parse::<jiff::Timestamp>().ok())
-            .is_some();
+        let stamp_parses =
+            entry.updated.as_deref().and_then(|updated| updated.parse::<jiff::Timestamp>().ok()).is_some();
         matched |= assets.as_slice() == ["latest-rune.json"] && stamp_parses;
         list.push(json!({
             "tag_name": entry.tag,

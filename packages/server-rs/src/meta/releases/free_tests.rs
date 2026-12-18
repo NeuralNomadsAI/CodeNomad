@@ -581,9 +581,8 @@ async fn api_page_installed_entry_with_lost_timestamp_falls_back_to_by_tag_probe
     });
     let by_tag_hits = Arc::new(AtomicUsize::new(0));
     let by_tag_hits_route = by_tag_hits.clone();
-    let routes = Router::new()
-        .route("/repos/NeuralNomadsAI/CodeNomad/releases", get(async move || Json(page.clone())))
-        .route(
+    let routes =
+        Router::new().route("/repos/NeuralNomadsAI/CodeNomad/releases", get(async move || Json(page.clone()))).route(
             "/repos/NeuralNomadsAI/CodeNomad/releases/tags/v1.2.9-dev-20261201-aaaa1111",
             get(move || {
                 let by_tag_hits_route = by_tag_hits_route.clone();
@@ -923,9 +922,8 @@ async fn rate_limited_by_tag_probe_in_the_compatible_branch_keeps_offers_and_hin
         );
     let (routes, hits) = counting(routes);
     let (base, server) = serve(routes).await;
-    let offers = latest(&client, base, "NeuralNomadsAI/CodeNomad", "v0.9.0-dev-20261101-aaaa1111", "preview")
-        .await
-        .unwrap();
+    let offers =
+        latest(&client, base, "NeuralNomadsAI/CodeNomad", "v0.9.0-dev-20261101-aaaa1111", "preview").await.unwrap();
     server.abort();
     assert_eq!(offers.update, Err(()));
     assert_eq!(offers.rune_update, Err(()));
