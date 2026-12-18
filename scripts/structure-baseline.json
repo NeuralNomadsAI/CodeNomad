@@ -18,7 +18,6 @@
     "crates/codenomad-client/src/stream/tests.rs": 1418,
     "crates/codenomad-client/src/streaming_perf_tests.rs": 1049,
     "crates/codenomad-client/src/transport_tests.rs": 3616,
-    "crates/codenomad-desktop-webview/src/android_impl.rs": 871,
     "crates/codenomad-host-process/src/audio.rs": 836,
     "crates/rune-theme-codenomad/src/document_reader.rs": 841,
     "packages/opencode-plugins/src/missions-v3/autonomy.test.ts": 6272,
