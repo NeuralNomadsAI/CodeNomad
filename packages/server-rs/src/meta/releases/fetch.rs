@@ -1,6 +1,7 @@
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
+use super::free;
 use super::version::{is_rune_stable_tag, listed, tag, timestamp, version};
 use super::{OfferResult, compare_versions, is_alpha};
 
@@ -73,6 +74,17 @@ pub(super) async fn latest_stable_only(
     repo: &str,
     installed: &str,
 ) -> Result<(Option<Value>, Option<(String, String)>), ()> {
+    // Free path first (spec Stage 1): zero api.github.com requests on the happy path; every
+    // miss falls back silently to the API walk below.
+    if let Ok(free) = free::FreeSources::new(&base)
+        && let Some(tag) = free.stable_redirect_tag(repo).await
+        && is_rune_stable_tag(&tag)
+        && free.asset_exists(repo, &tag, "latest-rune.json").await
+    {
+        let release =
+            json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [{"name": "latest-rune.json"}]});
+        return Ok((stable_rune_offer(&release, repo, installed), stable_release(&release, repo)));
+    }
     let mut stable = None;
     if let Ok(Some(release)) = latest_stable_endpoint_release(client, base.clone(), repo).await {
         stable = stable_release(&release, repo);

@@ -1,5 +1,8 @@
 //! Background offer for the Preview feed, separate from the desktop installer.
 mod fetch;
+mod free;
+#[cfg(test)]
+mod free_tests;
 #[cfg(test)]
 #[path = "regression_install.rs"]
 mod regression_install;
