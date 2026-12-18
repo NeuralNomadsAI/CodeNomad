@@ -126,60 +126,112 @@ fn start_managed_renewal_flight(
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+impl Recovery {
+    pub(crate) fn active(&self) -> bool {
+        self.challenge.is_some()
+    }
+
+    pub(crate) fn can_reopen_home_server(&self) -> bool {
+        self.challenge
+            .as_ref()
+            .is_some_and(|c| c.target == Target::HomeServer && c.dismissed)
+    }
+
+    pub(crate) fn needs_managed_home_renewal(&self) -> bool {
+        self.challenge
+            .as_ref()
+            .is_some_and(|c| c.target == Target::HomeServer && c.managed && c.flight.is_none())
+    }
+
+    pub(crate) fn expired_home_server(
+        &mut self,
+        expired: Backend,
+        renew: impl FnOnce() -> Option<Receiver<crate::platform::ManagedRenewal>>,
+        wake: &rune::Waker,
+    ) {
+        if self.active() {
+            return;
+        }
+        let Some(expected_server) = expired.client.server_identity().map(str::to_owned) else {
+            return;
+        };
+        let managed_rx = renew();
+        let has_managed = managed_rx.is_some();
+        let is_paired = expired.client.is_paired_device();
+        let pin_mismatch = expired.client.tls_pin_mismatch();
+        let auth_mode = if is_paired {
+            HomeAuthMode::Pairing
+        } else {
+            HomeAuthMode::Password
+        };
+        // Keep home recovery inside Settings until explicitly opened so a prompt for home server A
+        // never ambushes the user or disturbs active pickers/dialogs on saved server B.
+        let mut challenge = Challenge {
+            target: Target::HomeServer,
+            auth_mode,
+            managed: has_managed,
+            dismissed: true,
+            backend: expired.clone(),
+            initial_backend: expired,
+            expected_server: Some(expected_server.clone()),
+            pending_pairing: None,
+            flight: None,
+            required: !has_managed,
+            error: (!has_managed && is_paired).then_some(if pin_mismatch {
+                "remoteBrowse.tlsPinMismatch"
+            } else {
+                "remoteBrowse.pairingExpired"
+            }),
+        };
+        if let Some(rx) = managed_rx {
+            start_managed_renewal_flight(&mut challenge, rx, Some(expected_server), wake);
+        }
+        *self = Recovery {
+            challenge: Some(challenge),
+            username: TextEdit::new("codenomad"),
+            password: TextEdit::new(""),
+        };
+    }
+
+    pub(crate) fn reopen_home_server(
+        &mut self,
+        managed_rx: Option<Receiver<crate::platform::ManagedRenewal>>,
+        wake: &rune::Waker,
+    ) {
+        let Some(challenge) = &mut self.challenge else {
+            return;
+        };
+        if challenge.target != Target::HomeServer {
+            return;
+        }
+        challenge.dismissed = false;
+        challenge.required = true;
+        challenge.error = challenge
+            .backend
+            .client
+            .tls_pin_mismatch()
+            .then_some("remoteBrowse.tlsPinMismatch");
+        self.username = TextEdit::new("codenomad");
+        self.password = TextEdit::new("");
+        if let Some(rx) = managed_rx {
+            let expected = challenge.expected_server.clone();
+            start_managed_renewal_flight(challenge, rx, expected, wake);
+        } else if challenge.managed && challenge.flight.is_none() {
+            challenge.managed = false;
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn expired_home_server(s: &mut State, expired: Backend) {
     let Some(launcher) = s.screen.launcher() else {
         return;
     };
-    if launcher.saved_server.is_none() || active(s) {
+    if launcher.saved_server.is_none() {
         return;
     }
-    let Some(expected_server) = expired.client.server_identity().map(str::to_owned) else {
-        return;
-    };
-    let managed_rx = launcher.renew_managed_host();
-    let has_managed = managed_rx.is_some();
-    let is_paired = expired.client.is_paired_device();
-    let pin_mismatch = expired.client.tls_pin_mismatch();
-    let auth_mode = if is_paired {
-        HomeAuthMode::Pairing
-    } else {
-        HomeAuthMode::Password
-    };
-    // Keep home recovery inside Settings until explicitly opened so a prompt for home server A
-    // never ambushes the user or disturbs active pickers/dialogs on saved server B.
-    let mut challenge = Challenge {
-        target: Target::HomeServer,
-        auth_mode,
-        managed: has_managed,
-        dismissed: true,
-        backend: expired.clone(),
-        initial_backend: expired,
-        expected_server: Some(expected_server.clone()),
-        pending_pairing: None,
-        flight: None,
-        required: !has_managed,
-        error: (!has_managed && is_paired).then_some(if pin_mismatch {
-            "remoteBrowse.tlsPinMismatch"
-        } else {
-            "remoteBrowse.pairingExpired"
-        }),
-    };
-    if let Some(rx) = managed_rx {
-        start_managed_renewal_flight(&mut challenge, rx, Some(expected_server), &s.wake);
-    }
-    s.direct_authentication = Box::new(Recovery {
-        challenge: Some(challenge),
-        username: TextEdit::new("codenomad"),
-        password: TextEdit::new(""),
-    });
-}
-
-pub(crate) fn can_reopen_home_server(s: &State) -> bool {
     s.direct_authentication
-        .challenge
-        .as_ref()
-        .is_some_and(|c| c.target == Target::HomeServer && c.dismissed)
+        .expired_home_server(expired, || launcher.renew_managed_host(), &s.wake);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -197,38 +249,6 @@ fn dismiss_home_recovery(s: &mut State) {
         challenge.error = None;
         challenge.backend = challenge.initial_backend.clone();
         challenge.pending_pairing = None;
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn reopen_home_server(s: &mut State) {
-    let managed_rx = s
-        .direct_authentication
-        .challenge
-        .as_ref()
-        .filter(|c| c.target == Target::HomeServer && c.managed && c.flight.is_none())
-        .and_then(|_| s.screen.launcher().and_then(|l| l.renew_managed_host()));
-    let wake = s.wake.clone();
-    let Some(challenge) = &mut s.direct_authentication.challenge else {
-        return;
-    };
-    if challenge.target != Target::HomeServer {
-        return;
-    }
-    challenge.dismissed = false;
-    challenge.required = true;
-    challenge.error = challenge
-        .backend
-        .client
-        .tls_pin_mismatch()
-        .then_some("remoteBrowse.tlsPinMismatch");
-    s.direct_authentication.username = TextEdit::new("codenomad");
-    s.direct_authentication.password = TextEdit::new("");
-    if let Some(rx) = managed_rx {
-        let expected = challenge.expected_server.clone();
-        start_managed_renewal_flight(challenge, rx, expected, &wake);
-    } else if challenge.managed && challenge.flight.is_none() {
-        challenge.managed = false;
     }
 }
 
@@ -564,10 +584,6 @@ pub(crate) fn poll(s: &mut State) -> bool {
     true
 }
 
-pub(crate) fn active(s: &State) -> bool {
-    s.direct_authentication.challenge.is_some()
-}
-
 pub(crate) fn open(s: &State) -> bool {
     s.direct_authentication
         .challenge
@@ -575,206 +591,184 @@ pub(crate) fn open(s: &State) -> bool {
         .is_some_and(|challenge| challenge.required && !challenge.dismissed)
 }
 
+#[cfg(test)]
 pub(crate) fn dialog(s: &State) -> Option<El> {
-    let challenge = s.direct_authentication.challenge.as_ref()?;
-    if !challenge.required || challenge.dismissed {
-        return None;
-    }
-    let scope = &s.input_scope;
-    let waiting = challenge.flight.is_some();
-    let username = &s.direct_authentication.username;
-    let password = &s.direct_authentication.password;
-    let managed_retry = challenge.target == Target::HomeServer && challenge.managed;
-    #[cfg(not(target_arch = "wasm32"))]
-    let pairing_mode = challenge.auth_mode == HomeAuthMode::Pairing;
-    #[cfg(target_arch = "wasm32")]
-    let pairing_mode = false;
-    let fields: Vec<El> = if managed_retry {
-        Vec::new()
-    } else if pairing_mode {
-        let pairing_label = t("remoteBrowse.pairingLink");
-        vec![form_controls::labeled_field(
-            pairing_label,
-            form_controls::build_text_input(
-                hinted_literal_field(password, pairing_label)
-                    .label(pairing_label)
-                    .disabled(waiting)
-                    .secure()
-                    .on_edit(crate::screen::edit(
-                        scope,
-                        crate::screen::Editor::DirectPassword,
-                    ))
-                    .on_submit(crate::screen::action_tx(scope, |s, _| submit(s))),
-            )
-            .key("direct-recovery-password")
-            .autofocus(),
-        )]
-    } else {
-        let username_label = t("authRecovery.username");
-        let password_label = t("authRecovery.password");
-        let account = form_controls::labeled_field(
-            username_label,
-            form_controls::build_text_input(
-                hinted_literal_field(username, username_label)
-                    .label(username_label)
-                    .autofill(rune::Autofill::Username)
-                    .disabled(waiting)
-                    .on_edit(crate::screen::edit(
-                        scope,
-                        crate::screen::Editor::DirectUsername,
-                    )),
-            )
-            .key("direct-recovery-username"),
-        );
-        let field = form_controls::labeled_field(
-            password_label,
-            form_controls::build_text_input(
-                hinted_literal_field(password, password_label)
-                    .label(password_label)
-                    .disabled(waiting)
-                    .secure()
-                    .autofill(rune::Autofill::CurrentPassword)
-                    .on_edit(crate::screen::edit(
-                        scope,
-                        crate::screen::Editor::DirectPassword,
-                    ))
-                    .on_submit(crate::screen::action_tx(scope, |s, _| submit(s))),
-            )
-            .key("direct-recovery-password")
-            .autofocus(),
-        );
-        vec![account, field]
-    };
-    let error = challenge.error.map(|error| {
-        rune_theme_codenomad::feedback::inline_error(t(error)).key("direct-recovery-error")
-    });
-    let mut actions = Vec::new();
-    if challenge.target == Target::HomeServer {
-        actions.push(
-            layout::button(
-                t("folderSelection.servers.dialog.cancel"),
-                false,
-                crate::screen::action(scope, dismiss_home_recovery),
-            )
-            .key("direct-recovery-cancel"),
-        );
-    }
-    if managed_retry {
-        actions.push(
-            layout::primary_button(
+    s.direct_authentication.dialog(s)
+}
+
+impl Recovery {
+    pub(crate) fn dialog(&self, s: &State) -> Option<El> {
+        let challenge = self.challenge.as_ref()?;
+        if !challenge.required || challenge.dismissed {
+            return None;
+        }
+        let scope = &s.input_scope;
+        let waiting = challenge.flight.is_some();
+        let username = &self.username;
+        let password = &self.password;
+        let managed_retry = challenge.target == Target::HomeServer && challenge.managed;
+        #[cfg(not(target_arch = "wasm32"))]
+        let pairing_mode = challenge.auth_mode == HomeAuthMode::Pairing;
+        #[cfg(target_arch = "wasm32")]
+        let pairing_mode = false;
+        let fields: Vec<El> = if managed_retry {
+            Vec::new()
+        } else if pairing_mode {
+            let pairing_label = t("remoteBrowse.pairingLink");
+            vec![form_controls::labeled_field(
+                pairing_label,
+                form_controls::build_text_input(
+                    hinted_literal_field(password, pairing_label)
+                        .label(pairing_label)
+                        .disabled(waiting)
+                        .secure()
+                        .on_edit(crate::screen::edit(
+                            scope,
+                            crate::screen::Editor::DirectPassword,
+                        ))
+                        .on_submit(crate::screen::action_tx(scope, |s, _| submit(s))),
+                )
+                .key("direct-recovery-password")
+                .autofocus(),
+            )]
+        } else {
+            let username_label = t("authRecovery.username");
+            let password_label = t("authRecovery.password");
+            let account = form_controls::labeled_field(
+                username_label,
+                form_controls::build_text_input(
+                    hinted_literal_field(username, username_label)
+                        .label(username_label)
+                        .autofill(rune::Autofill::Username)
+                        .disabled(waiting)
+                        .on_edit(crate::screen::edit(
+                            scope,
+                            crate::screen::Editor::DirectUsername,
+                        )),
+                )
+                .key("direct-recovery-username"),
+            );
+            let field = form_controls::labeled_field(
+                password_label,
+                form_controls::build_text_input(
+                    hinted_literal_field(password, password_label)
+                        .label(password_label)
+                        .disabled(waiting)
+                        .secure()
+                        .autofill(rune::Autofill::CurrentPassword)
+                        .on_edit(crate::screen::edit(
+                            scope,
+                            crate::screen::Editor::DirectPassword,
+                        ))
+                        .on_submit(crate::screen::action_tx(scope, |s, _| submit(s))),
+                )
+                .key("direct-recovery-password")
+                .autofocus(),
+            );
+            vec![account, field]
+        };
+        let error = challenge.error.map(|error| {
+            rune_theme_codenomad::feedback::inline_error(t(error)).key("direct-recovery-error")
+        });
+        let mut actions = Vec::new();
+        if challenge.target == Target::HomeServer {
+            actions.push(
+                layout::button(
+                    t("folderSelection.servers.dialog.cancel"),
+                    false,
+                    crate::screen::action(scope, dismiss_home_recovery),
+                )
+                .key("direct-recovery-cancel"),
+            );
+        }
+        if managed_retry {
+            actions.push(
+                layout::primary_button(
+                    t(if waiting {
+                        "authRecovery.pending"
+                    } else {
+                        "sessionList.loadError.retry"
+                    }),
+                    waiting,
+                    crate::screen::action(scope, |s| {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let managed_rx = s
+                                .direct_authentication
+                                .challenge
+                                .as_ref()
+                                .filter(|c| c.flight.is_none())
+                                .and_then(|_| {
+                                    s.screen.launcher().and_then(|l| l.renew_managed_host())
+                                });
+                            let wake = s.wake.clone();
+                            if let Some(challenge) = &mut s.direct_authentication.challenge
+                                && challenge.flight.is_none()
+                            {
+                                if let Some(rx) = managed_rx {
+                                    let expected = challenge.expected_server.clone();
+                                    start_managed_renewal_flight(challenge, rx, expected, &wake);
+                                } else {
+                                    challenge.managed = false;
+                                    request(challenge, &wake, None);
+                                }
+                            }
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        let _ = s;
+                    }),
+                )
+                .key("direct-recovery-retry"),
+            );
+        } else {
+            let can_submit = if pairing_mode {
+                !waiting && !password.text.trim().is_empty()
+            } else {
+                !waiting && !username.text.is_empty() && !password.text.is_empty()
+            };
+            let button = layout::primary_button(
                 t(if waiting {
                     "authRecovery.pending"
                 } else {
-                    "sessionList.loadError.retry"
+                    "authRecovery.signIn"
                 }),
+                !can_submit,
+                crate::screen::action(scope, submit),
+            )
+            .key("direct-recovery-sign-in");
+            let check = layout::button(
+                t("authRecovery.check"),
                 waiting,
                 crate::screen::action(scope, |s| {
-                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(challenge) = &mut s.direct_authentication.challenge
+                        && challenge.flight.is_none()
                     {
-                        let managed_rx = s
-                            .direct_authentication
-                            .challenge
-                            .as_ref()
-                            .filter(|c| c.flight.is_none())
-                            .and_then(|_| s.screen.launcher().and_then(|l| l.renew_managed_host()));
-                        let wake = s.wake.clone();
-                        if let Some(challenge) = &mut s.direct_authentication.challenge
-                            && challenge.flight.is_none()
-                        {
-                            if let Some(rx) = managed_rx {
-                                let expected = challenge.expected_server.clone();
-                                start_managed_renewal_flight(challenge, rx, expected, &wake);
-                            } else {
-                                challenge.managed = false;
-                                request(challenge, &wake, None);
-                            }
-                        }
+                        request(challenge, &s.wake, None);
                     }
-                    #[cfg(target_arch = "wasm32")]
-                    let _ = s;
                 }),
             )
-            .key("direct-recovery-retry"),
-        );
-    } else {
-        let can_submit = if pairing_mode {
-            !waiting && !password.text.trim().is_empty()
-        } else {
-            !waiting && !username.text.is_empty() && !password.text.is_empty()
-        };
-        let button = layout::primary_button(
-            t(if waiting {
-                "authRecovery.pending"
-            } else {
-                "authRecovery.signIn"
-            }),
-            !can_submit,
-            crate::screen::action(scope, submit),
+            .key("direct-recovery-check");
+            actions.push(check);
+            actions.push(button);
+        }
+        let target_label = (challenge.target == Target::HomeServer)
+            .then(|| challenge.backend.base.trim_end_matches('/'))
+            .filter(|origin| !origin.is_empty());
+        let on_dismiss = (challenge.target == Target::HomeServer)
+            .then(|| crate::screen::action(scope, dismiss_home_recovery));
+        Some(
+            rune_theme_codenomad::settings::authentication_dialog_with_dismiss::<State>(
+                t("authRecovery.title"),
+                target_label,
+                fields,
+                error,
+                actions,
+                on_dismiss,
+            ),
         )
-        .key("direct-recovery-sign-in");
-        let check = layout::button(
-            t("authRecovery.check"),
-            waiting,
-            crate::screen::action(scope, |s| {
-                if let Some(challenge) = &mut s.direct_authentication.challenge
-                    && challenge.flight.is_none()
-                {
-                    request(challenge, &s.wake, None);
-                }
-            }),
-        )
-        .key("direct-recovery-check");
-        actions.push(check);
-        actions.push(button);
     }
-    let target_label = (challenge.target == Target::HomeServer)
-        .then(|| challenge.backend.base.trim_end_matches('/'))
-        .filter(|origin| !origin.is_empty());
-    let on_dismiss = (challenge.target == Target::HomeServer)
-        .then(|| crate::screen::action(scope, dismiss_home_recovery));
-    Some(
-        rune_theme_codenomad::settings::authentication_dialog_with_dismiss::<State>(
-            t("authRecovery.title"),
-            target_label,
-            fields,
-            error,
-            actions,
-            on_dismiss,
-        ),
-    )
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn home_recovery_rejects_malformed_and_wrong_origin_pairing_links() {
-        let mut state = crate::init();
-        let backend = Backend::unauthenticated("https://home.example.test/").unwrap();
-        state.direct_authentication.challenge = Some(Challenge {
-            target: Target::HomeServer,
-            auth_mode: HomeAuthMode::Pairing,
-            managed: false,
-            dismissed: false,
-            backend: backend.clone(),
-            initial_backend: backend,
-            expected_server: None,
-            pending_pairing: None,
-            flight: None,
-            required: true,
-            error: None,
-        });
-        for raw in [
-            "https://home.example.test/remote-pair#",
-            "https://other.example.test/remote-pair#fixture",
-        ] {
-            state.direct_authentication.password = TextEdit::new(raw);
-            submit(&mut state);
-            let challenge = state.direct_authentication.challenge.as_ref().unwrap();
-            assert_eq!(challenge.error, Some("remoteBrowse.pairingLinkInvalid"));
-            assert!(challenge.flight.is_none());
-            assert!(state.direct_authentication.password.text.is_empty());
-        }
-    }
-}
+#[path = "authentication_tests.rs"]
+mod tests;

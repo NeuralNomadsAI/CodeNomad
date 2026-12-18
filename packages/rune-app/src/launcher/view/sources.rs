@@ -45,29 +45,12 @@ pub(crate) fn host_display(
     host: Option<&crate::backend::Backend>,
     local_request: Option<bool>,
 ) -> (&'static theme::SourceIcon, String) {
-    let host_paired = host.is_some_and(|backend| backend.client.is_paired_device());
-    let host_remote = match local_request {
-        Some(local) => !local,
-        None => {
-            host.is_some_and(|backend| !codenomad_client::http::is_loopback_http_url(&backend.base))
-        }
+    let kind = settings::HostKind::classify(host, local_request);
+    let icon = match kind {
+        settings::HostKind::Paired => &theme::MONITOR_SMARTPHONE,
+        settings::HostKind::Remote | settings::HostKind::Local => &theme::LAPTOP,
     };
-    if host_paired {
-        (
-            &theme::MONITOR_SMARTPHONE,
-            t("folderSelection.browseMenu.pairedComputer").to_owned(),
-        )
-    } else if host_remote {
-        (
-            &theme::LAPTOP,
-            t("folderSelection.browseMenu.remoteComputer").to_owned(),
-        )
-    } else {
-        (
-            &theme::LAPTOP,
-            t("folderSelection.browseMenu.thisComputer").to_owned(),
-        )
-    }
+    (icon, kind.label().to_owned())
 }
 
 /// The computer whose folders and recents this launcher targets: a selected saved server profile,

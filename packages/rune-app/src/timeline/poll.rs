@@ -108,7 +108,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if let Some(index) = remember {
         crate::workspace::outlines::remember(s, index);
     }
-    let first_frame_drawn = !crate::shell::panel_reads_deferred(s);
+    let first_frame_drawn = !(s.workspace_hooks.panel_reads_deferred)(s);
     let t = &s.transcript_display.timeline;
     if t.online
         && first_frame_drawn

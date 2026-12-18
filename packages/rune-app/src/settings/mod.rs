@@ -93,7 +93,7 @@ pub(crate) use appearance::{app_dark, app_locale, render};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use connection::rebind_home_server;
 pub(crate) use connection::{
-    authentication_required, bound_backend, connected, connection_event,
+    HostKind, authentication_required, bound_backend, connected, connection_event,
     conversation_authentication, invalidate, notification_source, stop_before_conversation,
     tab_activated,
 };
@@ -162,8 +162,40 @@ pub(crate) use window::{
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use window::{settle_close, warn_save_failed};
 
-#[derive(Default)]
+pub(crate) struct Hooks {
+    pub(crate) apply_sidecar_preview_events: fn(
+        &mut State,
+        Option<String>,
+        Vec<(
+            crate::backend::Backend,
+            codenomad_client::transport::WorkspaceEvent,
+        )>,
+        &mut rune::Tx,
+    ),
+    pub(crate) refresh_chat_for_filter_change: fn(&mut State),
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) forget_saved_transcripts: fn(&mut State, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) expire_direct_authentication:
+        fn(&mut State, codenomad_client::transport::Authentication),
+    pub(crate) choose_session_after: fn(&mut State, String, u64, &mut rune::Tx),
+    pub(crate) invalidate_saved_server: fn(&mut State, &mut rune::Tx) -> bool,
+    pub(crate) restore_saved_server: fn(
+        &mut State,
+        codenomad_client::settings::servers::RemoteServerProfile,
+        String,
+        bool,
+    ) -> bool,
+    pub(crate) select_saved_server: fn(
+        &mut State,
+        codenomad_client::settings::servers::RemoteServerProfile,
+        bool,
+        &mut rune::Tx,
+    ) -> bool,
+}
+
 pub(crate) struct Host {
+    hooks: &'static Hooks,
     pub(crate) shared: Rc<RefCell<Preferences>>,
     sidecar_host_support: host_support::HostSupport,
     sidecar_refresh: Option<codenomad_client::runtime::Instant>,
@@ -187,4 +219,35 @@ pub(crate) struct Host {
     last_window_filter: Option<Option<String>>,
     transcript_filters: transcript_filters::Filters,
     memory_cleanup: Option<memory::cleanup::Run>,
+}
+
+impl Host {
+    pub(crate) fn new(hooks: &'static Hooks) -> Self {
+        Self {
+            hooks,
+            shared: Default::default(),
+            sidecar_host_support: Default::default(),
+            sidecar_refresh: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            window: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            last_window_open: false,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            opener: None,
+            #[cfg(any(target_arch = "wasm32", mobile, test))]
+            web: Default::default(),
+            #[cfg(mobile)]
+            unconfirmed_startup: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            contrast: None,
+            #[cfg(target_arch = "wasm32")]
+            last_contrast: false,
+            last_display: None,
+            last_revision: 0,
+            last_transcript: None,
+            last_window_filter: None,
+            transcript_filters: Default::default(),
+            memory_cleanup: None,
+        }
+    }
 }

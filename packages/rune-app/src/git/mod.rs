@@ -40,6 +40,25 @@ pub(crate) use test_fixtures::{
 };
 pub(crate) use view::{discard_overlay, panel, reader, session_worktree};
 
+pub(crate) struct ShellHooks {
+    pub(crate) observe_git_inventory: fn(&mut crate::State, &mut rune::Tx),
+    pub(crate) restore_reading_position: fn(&mut crate::State, &mut rune::Tx),
+    pub(crate) open_worktree_create: fn(&mut crate::State, Option<String>, &mut rune::Tx) -> bool,
+    pub(crate) open_worktree_folder: fn(&mut crate::State, String, String) -> bool,
+    pub(crate) open_worktree_delete:
+        fn(&mut crate::State, String, Option<String>, &mut rune::Tx) -> bool,
+}
+
+pub(super) fn observe_git_inventory(s: &mut crate::State, tx: &mut rune::Tx) {
+    let f = s.git.hooks.observe_git_inventory;
+    f(s, tx);
+}
+
+pub(super) fn restore_reading_position(s: &mut crate::State, tx: &mut rune::Tx) {
+    let f = s.git.hooks.restore_reading_position;
+    f(s, tx);
+}
+
 /// Whether the Changes panel's discard confirmation covers the window.
 pub(crate) fn modal_open(s: &crate::State) -> bool {
     s.git.owner.as_ref().is_some_and(|ui| {

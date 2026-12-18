@@ -79,8 +79,8 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
                     .into(),
                 );
                 crate::shell::command_palette::run_undo(s, tx);
-                crate::shell::shortcuts::confirm_escape_abort(s, tx);
-                crate::shell::shortcuts::confirm_escape_abort(s, tx);
+                crate::composer::confirm_escape_abort(s, tx);
+                crate::composer::confirm_escape_abort(s, tx);
                 crate::chat::background_session(s);
             });
         }

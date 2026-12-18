@@ -235,7 +235,7 @@ fn init() -> State {
         wake: std::sync::Arc::new(|| {}),
         agent: None,
         files: None,
-        git: Default::default(),
+        git: Box::new(git::Binding::new(shell::git_hooks())),
         documents: Default::default(),
         reads: Default::default(),
         attachments: Default::default(),
@@ -250,7 +250,7 @@ fn init() -> State {
         titlebar_menu: Box::new(platform::titlebar::MenuState::new(titlebar_hooks())),
         tool_diff_preferences: Default::default(),
         screen: Screen::Chat { launcher: None },
-        settings: Default::default(),
+        settings: Box::new(settings::Host::new(shell::settings_hooks())),
         notifications: Default::default(),
         version_refresh: Default::default(),
         #[cfg(not(target_arch = "wasm32"))]

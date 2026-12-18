@@ -492,35 +492,38 @@ pub(crate) fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
     changed
 }
 
-pub(crate) fn confirmation(s: &State) -> Option<El> {
-    let owner = &s.status_permissions;
-    if !owner.settling() {
-        return None;
-    }
-    if !owner.unconfirmed() {
-        return Some(
-            rune_theme_codenomad::chip::status_badge(t("permissions.applying"))
-                .key("permission-confirmation-status"),
-        );
-    }
-    Some(
-        layout::action_row()
-            .child(
-                rune_theme_codenomad::chip::status_badge(t("permissions.unconfirmed"))
+impl Permissions {
+    pub(crate) fn confirmation(&self, scope: &std::rc::Rc<()>) -> Option<El> {
+        if !self.settling() {
+            return None;
+        }
+        if !self.unconfirmed() {
+            return Some(
+                rune_theme_codenomad::chip::status_badge(t("permissions.applying"))
                     .key("permission-confirmation-status"),
-            )
-            .child(retry(s)),
-    )
+            );
+        }
+        Some(
+            layout::action_row()
+                .child(
+                    rune_theme_codenomad::chip::status_badge(t("permissions.unconfirmed"))
+                        .key("permission-confirmation-status"),
+                )
+                .child(self.retry_button(scope)),
+        )
+    }
+
+    fn retry_button(&self, scope: &std::rc::Rc<()>) -> El {
+        layout::button(
+            t("permissions.retry"),
+            !self.online || self.read.is_some() || self.writing(),
+            screen::action(scope, |s| s.status_permissions.dirty = true),
+        )
+    }
 }
 
 fn retry(s: &State) -> El {
-    layout::button(
-        t("permissions.retry"),
-        !s.status_permissions.online
-            || s.status_permissions.read.is_some()
-            || s.status_permissions.writing(),
-        screen::action(&s.input_scope, |s| s.status_permissions.dirty = true),
-    )
+    s.status_permissions.retry_button(&s.input_scope)
 }
 
 #[cfg(test)]

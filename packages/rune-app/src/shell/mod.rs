@@ -10,11 +10,11 @@ mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
 pub(crate) mod shortcuts;
+#[cfg(test)]
+pub(crate) use shortcuts::global_blocked as shortcut_blocked;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) use shortcuts::open_help_home;
-pub(crate) use shortcuts::{
-    global_blocked as shortcut_blocked, occludes_preview, open_sponsor_page,
-};
+pub(crate) use shortcuts::{occludes_preview, open_sponsor_page};
 mod sidebar;
 pub(crate) use sidebar::row_has_compact_desktop_trigger as sidebar_row_has_compact_desktop_trigger;
 pub(crate) use sidebar::row_visible as sidebar_row_visible;
@@ -34,7 +34,7 @@ pub(crate) mod temporary;
 #[cfg(target_arch = "wasm32")]
 mod web_orientation;
 mod workspace_hooks;
-pub(crate) use workspace_hooks::workspace_hooks;
+pub(crate) use workspace_hooks::{git_hooks, settings_hooks, workspace_hooks};
 pub(crate) mod workspace_open;
 pub(crate) mod worktree_dialogs;
 
@@ -552,7 +552,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if crate::timeline::search::open_key(s, event, tx) {
+    if !shortcuts::global_blocked(s, event, tx) && crate::timeline::search::open_key(s, event, tx) {
         return true;
     }
     let window_accelerators_blocked = shortcuts::accelerators_blocked(s);

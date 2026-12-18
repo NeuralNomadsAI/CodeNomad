@@ -42,6 +42,12 @@ pub(crate) fn passage_target(s: &State) -> Option<(String, f32)> {
     }
 }
 
+impl crate::transcript_state::Display {
+    pub(crate) fn keep_passage(&self, s: &State, tx: &mut Tx) {
+        keep_passage(s, tx);
+    }
+}
+
 pub(crate) fn keep_passage(s: &State, tx: &mut Tx) {
     if s.paging
         || s.reader

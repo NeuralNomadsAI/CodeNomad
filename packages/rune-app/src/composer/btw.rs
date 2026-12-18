@@ -239,14 +239,12 @@ pub(crate) fn close(s: &mut State, tx: &mut Tx) {
 pub(crate) fn handle_escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.composer.aside.open
         || !s.composer_active()
-        || crate::shell::shortcuts::modal_open(s)
+        || s.shell.blocks_btw_escape(s)
         || s.shell.has_floating()
         || s.shell.has_menu_open()
         || crate::settings::transcript_filters::is_open(s)
         || crate::composer::menu::more_open(s)
-        || crate::shell::shortcuts::overlay_open(s)
         || s.status_services.background_shells.output_dialog.is_some()
-        || crate::shell::shortcuts::any_editor_composing(s)
         || event.key != Key::Escape
         || event.mods != rune::Mods::default()
     {

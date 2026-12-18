@@ -20,8 +20,6 @@ pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
     measure as measure_notices, open_history, sync_touch, tick as poll_app_notices, unread_badge,
 };
-#[cfg(mobile)]
-pub(crate) use messages::deliver_error_now;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use messages::{DesktopNotice, desktop_notice};
 pub(crate) use messages::{emit, emit_from, emit_outcome, local_error};
@@ -213,6 +211,27 @@ impl Host {
             error,
             in_app::BubbleOptions::Default,
         );
+    }
+
+    pub(crate) fn enqueue_files_outcome(
+        &mut self,
+        source: crate::backend::Backend,
+        body: impl Into<String>,
+        error: bool,
+    ) {
+        self.enqueue_outcome(source, Category::Files, None, body, error);
+    }
+
+    #[cfg(mobile)]
+    pub(crate) fn deliver_error_now(
+        &mut self,
+        title: &str,
+        body: &str,
+        route: crate::settings::notification_routing::Route,
+        allow_focused: bool,
+        wake: &rune::Waker,
+    ) {
+        messages::deliver_error_now_into(self, title, body, route, allow_focused, wake);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

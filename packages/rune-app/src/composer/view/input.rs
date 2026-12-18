@@ -98,7 +98,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if !s.screen.is_launcher()
-        && crate::shell::shortcuts::is_session_busy(s)
+        && super::super::shortcuts::is_session_busy(s)
         && Action::Background.matches(s, event, tx)
     {
         if !tx.key_repeat() {
@@ -222,15 +222,15 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if !s.screen.is_launcher()
-        && crate::shell::shortcuts::is_session_busy(s)
+        && super::super::shortcuts::is_session_busy(s)
         && Action::SessionAbort.matches(s, event, tx)
     {
         if !tx.key_repeat() {
-            crate::shell::shortcuts::confirm_escape_abort(s, tx);
+            super::super::shortcuts::confirm_escape_abort(s, tx);
         }
         return true;
     }
-    if !crate::shell::shortcuts::is_session_busy(s) && Action::Blur.matches(s, event, tx) {
+    if !super::super::shortcuts::is_session_busy(s) && Action::Blur.matches(s, event, tx) {
         if !tx.key_repeat() {
             s.composer.escape_abort_at = None;
             s.draft.focused = false;

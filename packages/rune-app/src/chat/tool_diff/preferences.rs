@@ -133,18 +133,26 @@ impl Preferences {
         true
     }
 
-    pub(crate) fn sync(s: &mut State) {
-        let p = &s.tool_diff_preferences;
-        s.transcript_display
-            .sync_diff_modes(p.layout_epoch, |split| p.effective_mode(split));
-        for i in 0..s.transcript_display.diffs.entries.len() {
-            let entry = &s.transcript_display.diffs.entries[i];
-            let wrap = Self::effective_wrap(s, entry.state.mode(), &format!("{}-wrap", entry.key));
-            s.transcript_display.diffs.entries[i].state.set_wrap(wrap);
+    pub(crate) fn sync_into(&self, display: &mut crate::transcript_state::Display) {
+        display.sync_diff_modes(self.layout_epoch, |split| self.effective_mode(split));
+        for i in 0..display.diffs.entries.len() {
+            let entry = &display.diffs.entries[i];
+            let wrap = entry.state.mode() == DiffMode::Split
+                || !display.toggled(&format!("{}-wrap", entry.key));
+            display.diffs.entries[i].state.set_wrap(wrap);
         }
     }
 
-    pub(crate) fn sync_default(s: &mut State, split: Option<bool>) -> bool {
+    pub(crate) fn sync(s: &mut State) {
+        s.tool_diff_preferences.sync_into(&mut s.transcript_display);
+    }
+
+    pub(crate) fn sync_default_into(
+        &mut self,
+        display: &mut crate::transcript_state::Display,
+        revision: &mut u64,
+        split: Option<bool>,
+    ) -> bool {
         let mode = split.map(|split| {
             if split {
                 DiffMode::Split
@@ -152,18 +160,17 @@ impl Preferences {
                 DiffMode::Unified
             }
         });
-        let preferences = &mut s.tool_diff_preferences;
-        if preferences.confirmed_mode == mode {
+        if self.confirmed_mode == mode {
             return false;
         }
-        preferences.confirmed_mode = mode;
+        self.confirmed_mode = mode;
         let mode = mode.unwrap_or(DiffMode::Split);
-        if preferences.mode == mode {
+        if self.mode == mode {
             return false;
         }
-        preferences.mode = mode;
-        Self::sync(s);
-        s.revision += 1;
+        self.mode = mode;
+        self.sync_into(display);
+        *revision += 1;
         true
     }
 

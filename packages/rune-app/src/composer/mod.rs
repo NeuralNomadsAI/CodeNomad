@@ -36,6 +36,7 @@ mod selectors;
 #[cfg(test)]
 mod shell_mode_tests;
 mod shortcuts;
+pub(crate) use shortcuts::{confirm_escape_abort, is_session_busy};
 #[cfg(test)]
 mod shortcuts_tests;
 pub(crate) mod slash_builtin;

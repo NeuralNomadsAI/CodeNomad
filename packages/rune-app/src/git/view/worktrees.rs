@@ -230,8 +230,8 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
     let choose_scope = toggle_scope.clone();
     if rune_theme_codenomad::composer::in_worktree_bar() {
         let workspace_label = t("sessionList.worktree.workspace");
-        let can_create = crate::shell::worktree_dialogs::can_create(s);
-        let can_delete = crate::shell::worktree_dialogs::can_delete_tree(s);
+        let can_create = s.shell.worktree_dialogs.can_create(s);
+        let can_delete = s.shell.worktree_dialogs.can_delete_tree(s);
         let mut owned_current_label: Option<String> = None;
         let fallback_entries: Vec<(String, String, String, String, bool, bool)> = if open {
             let repo_root = ui
@@ -392,7 +392,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 create_disabled: !can_create,
                 copy_label: t("instanceShell.filesShell.actions.copyPath"),
                 open_in_file_manager_label: t("instanceShell.worktree.openInFileManager.action"),
-                can_open_in_file_manager: crate::shell::workspace_open::can_open_worktree(s),
+                can_open_in_file_manager: s.workspace_open.can_open_worktree(s),
                 delete_label: t("instanceShell.worktree.delete.action"),
                 viewport_width: s.shell.width(),
                 open,
@@ -436,7 +436,8 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 if let Some(ui) = &mut s.git.owner {
                     ui.placement_picker = None;
                 }
-                let _ = crate::shell::worktree_dialogs::open_create(
+                let open_create = s.git.hooks.open_worktree_create;
+                let _ = open_create(
                     s,
                     Some(rune_theme_codenomad::composer::WORKTREE_TRIGGER.to_owned()),
                     tx,
@@ -449,7 +450,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 if let Some(ui) = &mut s.git.owner {
                     ui.placement_picker = None;
                 }
-                crate::shell::workspace_open::copy_path(s, &dir, tx);
+                s.workspace_open.copy_path(&dir, &s.wake, tx);
             },
             move |s: &mut State, slug: String, dir: String, _tx: &mut Tx| {
                 if !s.current_scope(&open_scope) {
@@ -458,7 +459,8 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 if let Some(ui) = &mut s.git.owner {
                     ui.placement_picker = None;
                 }
-                let _ = crate::shell::workspace_open::open_worktree_folder(s, slug, dir);
+                let open_folder = s.git.hooks.open_worktree_folder;
+                let _ = open_folder(s, slug, dir);
             },
             move |s: &mut State, slug: String, tx: &mut Tx| {
                 if !s.current_scope(&delete_scope) {
@@ -467,7 +469,8 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 if let Some(ui) = &mut s.git.owner {
                     ui.placement_picker = None;
                 }
-                let _ = crate::shell::worktree_dialogs::open_delete(
+                let open_delete = s.git.hooks.open_worktree_delete;
+                let _ = open_delete(
                     s,
                     slug,
                     Some(rune_theme_codenomad::composer::WORKTREE_TRIGGER.to_owned()),

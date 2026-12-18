@@ -83,6 +83,14 @@ impl Default for Host {
 }
 
 impl Host {
+    pub(crate) fn can_open_worktree(&self, s: &State) -> bool {
+        local_project_backend(s).is_some()
+    }
+
+    pub(crate) fn copy_path(&self, path: &str, wake: &codenomad_client::Wake, tx: &mut rune::Tx) {
+        workspace_open::copy_path(path, self.copy_out.clone(), wake.clone(), tx);
+    }
+
     pub(crate) fn cancel(&mut self) {
         self.owner = Arc::new(());
         self.generation = self.generation.wrapping_add(1);
@@ -124,10 +132,6 @@ fn local_project_backend(
         return None;
     }
     Some((backend, project))
-}
-
-pub(crate) fn can_open_worktree(s: &State) -> bool {
-    local_project_backend(s).is_some()
 }
 
 pub(crate) fn can_open(s: &State) -> bool {
@@ -207,10 +211,6 @@ pub(crate) fn open_worktree_folder(s: &mut State, slug: String, expected_dir: St
         }
     });
     true
-}
-
-pub(crate) fn copy_path(s: &State, path: &str, tx: &mut rune::Tx) {
-    workspace_open::copy_path(path, s.workspace_open.copy_out.clone(), s.wake.clone(), tx);
 }
 
 pub(crate) fn open_local_path(

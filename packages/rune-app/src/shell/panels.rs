@@ -759,15 +759,15 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
 }
 
 impl Panels {
-    pub(crate) fn search_return_focus_key(s: &State) -> &'static str {
+    pub(crate) fn search_return_focus_key(&self, s: &State) -> &'static str {
         let project = super::shortcuts::has_project(s);
         let docked = if project {
-            s.shell.docked(s.shell.wanted())
+            self.docked(self.wanted())
         } else {
             [None, None]
         };
-        let center_width = if s.shell.width > 0.0 {
-            (s.shell.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0)
+        let center_width = if self.width > 0.0 {
+            (self.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0)
         } else {
             0.0
         };
@@ -778,7 +778,7 @@ impl Panels {
             center_width,
             reserve_left,
             reserve_right,
-            s.shell.touch,
+            self.touch,
         ) {
             header_menu::TRIGGER
         } else {

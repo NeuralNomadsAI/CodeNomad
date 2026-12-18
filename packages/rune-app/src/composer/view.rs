@@ -195,7 +195,7 @@ pub fn view(
     );
 
     let mut body = theme_composer::container_base(t("rune.prompt"))
-        .children(crate::shell::status_permissions::confirmation(s))
+        .children(s.status_permissions.confirmation(&s.input_scope))
         .children(super::speech::recovery_banner(s))
         .children(super::speech::error_notice(s));
     if let Some(section) = attachments::section(s, &scope, locale) {
