@@ -39,7 +39,7 @@ impl futures_lite::Stream for UploadChunks {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn send_prompt_with_idle_timeout(
-    request: reqwest::RequestBuilder,
+    request: crate::http::RequestBuilder,
     idle_timeout: std::time::Duration,
     progress: std::sync::Arc<tokio::sync::Notify>,
 ) -> std::result::Result<reqwest::Response, crate::prompt::PromptError> {

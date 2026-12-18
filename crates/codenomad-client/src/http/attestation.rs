@@ -194,6 +194,8 @@ impl Http {
             *in_outage = false;
             *reconnect_noted = false;
         }
+        drop(drops);
+        self.clear_etag_cache();
     }
     pub(crate) fn record_transport_drop(&self, client_id: &str, was_open: bool) {
         let mut drops = self.5.lock().unwrap();
@@ -220,6 +222,7 @@ impl Http {
             drops.push((client_id.to_owned(), 1, 0, true, false));
         }
         drop(drops);
+        self.clear_etag_cache();
         if bumped_epoch {
             self.7.notify_fence();
         }
@@ -247,6 +250,7 @@ impl Http {
             }
         }
         drop(drops);
+        self.clear_etag_cache();
         if bumped_epoch {
             self.7.notify_fence();
         }
@@ -316,7 +320,7 @@ impl Http {
     }
     pub(crate) fn revoke_server_attestation_at(&self, generation: u64, seq: u64) -> bool {
         let state = self.6.observed.lock().unwrap();
-        seq >= state.seq
+        let revoked = seq >= state.seq
             && self
                 .6
                 .drop_generation
@@ -326,7 +330,12 @@ impl Http {
                     Ordering::SeqCst,
                     Ordering::SeqCst,
                 )
-                .is_ok()
+                .is_ok();
+        drop(state);
+        if revoked {
+            self.clear_etag_cache();
+        }
+        revoked
     }
     #[cfg(test)]
     pub(crate) fn attest(&self, id: &str, capabilities: Vec<String>) -> bool {
@@ -349,6 +358,7 @@ impl Http {
         {
             self.6.identity_mismatch.store(true, Ordering::SeqCst);
             drop(state);
+            self.clear_etag_cache();
             self.7.notify_fence();
             true
         } else {
@@ -392,6 +402,8 @@ impl Http {
                 })
                 .map(|os| (generation, os.to_owned()));
         }
+        drop(state);
+        self.clear_etag_cache();
         true
     }
     pub fn server_identity_mismatch(&self) -> bool {

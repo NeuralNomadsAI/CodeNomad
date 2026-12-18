@@ -33,8 +33,10 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 pub use admission::Refusal;
-pub(crate) use connection::is_connect_transport_error;
+#[cfg(test)]
+pub(crate) use connection::is_stale_reused_socket_error;
 pub use connection::{ConnectionGuard, Native, adopt_configured_binary};
+pub(crate) use connection::{is_connect_transport_error, send_idempotent_with_retry};
 pub use daemon::Endpoint;
 pub(crate) use session_records::{
     SessionLocationError, probe_session_record, session_location_before, session_location_checked,

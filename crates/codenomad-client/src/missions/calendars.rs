@@ -530,7 +530,7 @@ impl Backend {
         self.calendar_pages(response, directory).await
     }
 
-    fn calendar_read(&self, url: Url) -> reqwest::RequestBuilder {
+    fn calendar_read(&self, url: Url) -> crate::http::RequestBuilder {
         let request = self.client.get(url).timeout(CALENDAR_READ_TIMEOUT);
         #[cfg(target_arch = "wasm32")]
         let request = request.fetch_cache_no_store();
@@ -589,7 +589,7 @@ impl Backend {
         calendar_id: &str,
         action: CalendarAction,
         directory: Option<&str>,
-    ) -> Result<reqwest::RequestBuilder> {
+    ) -> Result<crate::http::RequestBuilder> {
         if !calendar_id_valid(calendar_id) {
             return Err("invalid Mission calendar ID".into());
         }

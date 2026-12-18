@@ -164,9 +164,9 @@ impl std::fmt::Display for RemoteAdmissionError {
 impl std::error::Error for RemoteAdmissionError {}
 
 fn with_local_origin(
-    builder: reqwest::RequestBuilder,
+    builder: crate::http::RequestBuilder,
     backend: &Backend,
-) -> reqwest::RequestBuilder {
+) -> crate::http::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(origin) = crate::http::strict_loopback_origin(&backend.base) {
         return builder.header(reqwest::header::ORIGIN, origin);

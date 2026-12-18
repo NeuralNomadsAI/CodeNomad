@@ -862,3 +862,110 @@ fn http_local_endpoint_distinguishes_loopback_remote_and_relayed() {
     assert!(relayed.relayed());
     assert!(!relayed.is_local_endpoint());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_http_retries_get_and_head_once_on_stale_keepalive_eof_and_never_retries_post() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        let connections = Arc::new(AtomicUsize::new(0));
+        let post_hits = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let connections = Arc::clone(&connections);
+            let post_hits = Arc::clone(&post_hits);
+            async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let post_hits = Arc::clone(&post_hits);
+                    connections.fetch_add(1, Ordering::SeqCst);
+                    tokio::spawn(async move {
+                        let mut reqs_on_socket = 0usize;
+                        loop {
+                            let mut head = Vec::new();
+                            let mut byte = [0u8; 1];
+                            while !head.ends_with(b"\r\n\r\n") {
+                                match socket.read(&mut byte).await {
+                                    Ok(1) => head.push(byte[0]),
+                                    _ => return,
+                                }
+                            }
+                            reqs_on_socket += 1;
+                            let head_lc = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                            if head_lc.starts_with("post ") {
+                                post_hits.fetch_add(1, Ordering::SeqCst);
+                            }
+                            if reqs_on_socket == 1 {
+                                let reply = if head_lc.starts_with("head ") {
+                                    "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: keep-alive\r\n\r\n"
+                                } else {
+                                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: keep-alive\r\n\r\n{\"ok\":true}"
+                                };
+                                if socket.write_all(reply.as_bytes()).await.is_err()
+                                    || socket.flush().await.is_err()
+                                {
+                                    return;
+                                }
+                                continue;
+                            }
+                            drop(socket);
+                            return;
+                        }
+                    });
+                }
+            }
+        });
+
+        let http = Http::for_endpoint(&address).unwrap();
+        let url = format!("{address}api/health");
+
+        // Prime socket #1 with initial GET.
+        let first: serde_json::Value = http
+            .get(&url)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(first, serde_json::json!({"ok": true}));
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+        // Second GET reuses socket #1, hits stale peer EOF, retries once on fresh socket #2, and succeeds.
+        let retried: serde_json::Value = http
+            .get(&url)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(retried, serde_json::json!({"ok": true}));
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+
+        // HEAD reuses socket #2, hits stale peer EOF, retries once on fresh socket #3, and succeeds.
+        let head = http.head(&url).send().await.unwrap();
+        assert_eq!(head.status(), reqwest::StatusCode::OK);
+        let _ = head.bytes().await.unwrap();
+        assert_eq!(connections.load(Ordering::SeqCst), 3);
+
+        // POST reuses socket #3, hits stale peer EOF, and must NEVER retry.
+        let err = http
+            .post(&url)
+            .body("{}")
+            .send()
+            .await
+            .expect_err("POST must never retry on closed reused socket");
+        assert!(super::request::is_stale_reused_socket_error(&err));
+        assert_eq!(post_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(connections.load(Ordering::SeqCst), 3);
+
+        server.abort();
+    });
+}

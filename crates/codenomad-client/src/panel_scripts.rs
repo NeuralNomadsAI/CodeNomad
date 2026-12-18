@@ -99,7 +99,7 @@ fn encode_zip(bytes: &[u8]) -> std::result::Result<String, ZipError> {
 }
 
 async fn zip_response(
-    request: reqwest::RequestBuilder,
+    request: crate::http::RequestBuilder,
     limit: usize,
 ) -> std::result::Result<Value, ZipError> {
     let response = timed(request, 20)
@@ -148,7 +148,7 @@ fn package(row: &Value) -> Option<Package> {
     })
 }
 
-fn timed(request: reqwest::RequestBuilder, seconds: u64) -> reqwest::RequestBuilder {
+fn timed(request: crate::http::RequestBuilder, seconds: u64) -> crate::http::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     {
         request.timeout(std::time::Duration::from_secs(seconds))

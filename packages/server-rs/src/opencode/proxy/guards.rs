@@ -348,11 +348,28 @@ pub(crate) async fn verify_ordinary_session_before(
 
 /// The native status and the cache headers a relayed body keeps.
 pub(super) fn relayed(response: &reqwest::Response) -> axum::http::response::Builder {
-    ["content-type", "cache-control", "etag", "last-modified"].into_iter().fold(
+    ["content-type", "cache-control", "etag", "last-modified", "vary"].into_iter().fold(
         Response::builder().status(response.status()),
-        |builder, name| match response.headers().get(name) {
-            Some(value) => builder.header(name, value),
-            None => builder,
+        |builder, name| {
+            let mut values = response.headers().get_all(name).iter();
+            let Some(first) = values.next() else {
+                return builder;
+            };
+            let Some(second) = values.next() else {
+                return builder.header(name, first);
+            };
+            let mut combined = Vec::new();
+            combined.extend_from_slice(first.as_bytes());
+            combined.extend_from_slice(b", ");
+            combined.extend_from_slice(second.as_bytes());
+            for val in values {
+                combined.extend_from_slice(b", ");
+                combined.extend_from_slice(val.as_bytes());
+            }
+            match axum::http::HeaderValue::from_bytes(&combined) {
+                Ok(value) => builder.header(name, value),
+                Err(_) => builder.header(name, first),
+            }
         },
     )
 }

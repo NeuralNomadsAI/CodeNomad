@@ -143,6 +143,8 @@ impl Http {
                 tls_pin,
                 #[cfg(not(target_arch = "wasm32"))]
                 local_endpoint,
+                #[cfg(not(target_arch = "wasm32"))]
+                etag_cache: Arc::new(super::etag_cache::EtagCache::new()),
             }),
             Arc::default(),
             None,

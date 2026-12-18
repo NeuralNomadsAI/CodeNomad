@@ -65,7 +65,7 @@ pub enum BackgroundShellsListOutcome {
     Failed,
 }
 
-fn with_timeout(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+fn with_timeout(request: crate::http::RequestBuilder) -> crate::http::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     {
         request.timeout(SHELL_TIMEOUT)

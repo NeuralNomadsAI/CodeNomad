@@ -1,10 +1,11 @@
 use super::{GitError, Refusal};
+use crate::http::RequestBuilder;
 use crate::{
     backend::{Backend, OversizedResponse, read_json_limited},
     files::git_relative,
     history::{Result, valid_id},
 };
-use reqwest::{RequestBuilder, Url};
+use reqwest::Url;
 use serde_json::Value;
 
 pub(super) const INVENTORY_BYTES: usize = 8 * 1024 * 1024;
