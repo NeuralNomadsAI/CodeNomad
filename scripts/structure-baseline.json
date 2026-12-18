@@ -54,7 +54,6 @@
     "packages/rune-app/src/launcher/linked.rs": 846,
     "packages/rune-app/src/launcher/pairing_tests.rs": 1725,
     "packages/rune-app/src/launcher/parity_tests.rs": 1057,
-    "packages/rune-app/src/launcher/saved_server.rs": 810,
     "packages/rune-app/src/launcher/session_switch_ux_tests.rs": 1652,
     "packages/rune-app/src/launcher/tests.rs": 2274,
     "packages/rune-app/src/launcher/view/tests.rs": 3315,
