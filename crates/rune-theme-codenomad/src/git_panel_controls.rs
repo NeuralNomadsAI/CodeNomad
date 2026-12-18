@@ -20,7 +20,7 @@ pub enum ButtonLook {
     Flat,
     FlatWithHelp(String),
     Submit,
-    WithIcon(&'static Glyph),
+    SubmitWithIcon(&'static Glyph),
 }
 
 pub fn button<S: 'static>(
@@ -34,7 +34,7 @@ pub fn button<S: 'static>(
         ButtonLook::Flat => ThemeButton::ghost(label),
         ButtonLook::FlatWithHelp(help) => ThemeButton::ghost(label).help(help),
         ButtonLook::Submit => ThemeButton::primary(label),
-        ButtonLook::WithIcon(glyph) => ThemeButton::ghost(label).icon(glyph),
+        ButtonLook::SubmitWithIcon(glyph) => ThemeButton::primary(label).icon(glyph),
     };
     btn.disabled(disabled).on_press_tx(press).build()
 }
