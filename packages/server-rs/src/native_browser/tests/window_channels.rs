@@ -1,0 +1,236 @@
+use super::super::*;
+use super::app;
+use axum::middleware::from_fn_with_state;
+use serde_json::json;
+use std::sync::atomic::Ordering;
+use tokio::net::TcpListener;
+
+#[tokio::test]
+async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-secondary-window");
+    let app = app(&dir, addr.port(), addr);
+    app.native_browser.fixture_host.store(true, Ordering::Relaxed);
+    let stop = CancellationToken::new();
+    let router = routes().layer(from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
+    let sweep = tokio::spawn(Holds::run(app.clone(), stop.clone()));
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(8)).build().unwrap();
+    let lease = |id| format!("http://{addr}{PREFIX}{id}");
+    let first = lease(Uuid::new_v4());
+    let second = lease(Uuid::new_v4());
+    for (hold, workspace) in [(&first, "first"), (&second, "second")] {
+        assert_eq!(
+            http.put(hold)
+                .header(channel::HEADER, "1")
+                .json(&json!({"workspaceId":workspace,"sessionId":"ses_test"}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            Status::NO_CONTENT,
+        );
+    }
+    // The first window still owns the preview while it is off-site. The newer empty hold
+    // must not receive the open, even though neither window exposes a readable page.
+    let first_channel = format!("{first}/channel");
+    let channel_address = format!("{second}/channel");
+    let answer_probe = |address: String, value: Value| {
+        let http = http.clone();
+        async move {
+            let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
+            assert_eq!(request["method"], "browser.probe");
+            let reply = json!({"type":"ok","value":value});
+            assert_eq!(
+                http.post(&address).json(&json!({"id":request["id"], "reply":reply})).send().await.unwrap().status(),
+                Status::NO_CONTENT,
+            );
+        }
+    };
+    let owner = async {
+        answer_probe(first_channel.clone(), json!({"owns":true,"available":false,"hasPreview":true})).await;
+        let request: Value = http.get(&first_channel).send().await.unwrap().json().await.unwrap();
+        assert_eq!(request["params"]["command"]["action"], "open");
+        assert_eq!(
+            http.post(&first_channel)
+                .json(&json!({"id":request["id"], "reply":{"type":"error","message":"fixture refused navigation"}}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            Status::NO_CONTENT,
+        );
+    };
+    let open = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let result = tab
+            .run(
+                &json!({"action":{"type":"tabs.open", "url":"https://example.test/"}}),
+                &["first".into(), "second".into()],
+            )
+            .await;
+        assert_eq!(result["message"], "fixture refused navigation");
+    };
+    tokio::join!(
+        owner,
+        answer_probe(channel_address.clone(), json!({"owns":true,"available":false,"hasPreview":false})),
+        open
+    );
+    let list_duplicate = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let result = tab.run(&json!({"action":{"type":"tabs.list"}}), &["first".into(), "second".into()]).await;
+        assert_eq!(result["result"]["value"]["tabs"][0]["url"], "https://active.test/");
+    };
+    tokio::join!(
+        answer_probe(
+            first_channel,
+            json!({"owns":true,"hasPreview":true,"activePreview":true,"available":true,
+            "target":"first:1","registration":"first","url":"https://active.test/"})
+        ),
+        answer_probe(
+            channel_address.clone(),
+            json!({"owns":true,"hasPreview":true,"available":true,
+            "target":"second:1","registration":"second","url":"https://other.test/"})
+        ),
+        list_duplicate,
+    );
+    assert_eq!(http.delete(first).send().await.unwrap().status(), Status::NO_CONTENT);
+    let ready = json!({"owns":true,"available":true,"target":"secondary:1","registration":"secondary","url":"https://example.test/"});
+    let view = async {
+        for (index, expected) in [
+            "browser.probe",
+            "browser.execute",
+            "browser.probe",
+            "browser.probe",
+            "browser.execute",
+            "browser.probe",
+            "browser.probe",
+            "browser.probe",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request: Value = http.get(&channel_address).send().await.unwrap().json().await.unwrap();
+            assert_eq!(request["method"], expected);
+            assert_eq!(request["params"]["workspaceIDs"], json!(["second"]));
+            let value = if expected == "browser.probe" {
+                let mut probe = ready.clone();
+                probe["fileUpload"] = json!(matches!(index, 3 | 5 | 6));
+                probe["proxied"] = json!(index == 6);
+                probe
+            } else {
+                assert_eq!(request["params"]["target"], "secondary:1");
+                match request["params"]["command"]["action"].as_str() {
+                    Some("snapshot") => json!({"snapshot":"- heading \"Secondary\"","url":"https://example.test/"}),
+                    Some("upload") => {
+                        assert_eq!(
+                            request["params"]["command"],
+                            json!({"action":"upload","ref":"e1","files":[{"name":"CV.pdf","data":"YWJj"}]})
+                        );
+                        json!({"url":"https://example.test/"})
+                    }
+                    other => panic!("unexpected command {other:?}"),
+                }
+            };
+            assert_eq!(
+                http.post(&channel_address)
+                    .json(&json!({"id":request["id"], "reply":{"type":"ok","value":value}}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                Status::NO_CONTENT,
+            );
+        }
+    };
+    let run = async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let owners = ["second".into()];
+        let snapshot = tab.run(&json!({"action":{"type":"snapshot"}}), &owners).await;
+        assert_eq!(snapshot["result"]["value"]["content"], "- heading \"Secondary\"");
+        let tab_id = snapshot["result"]["value"]["tab"]["id"].clone();
+        let command = json!({
+            "action":{"type":"files.upload","tabID":tab_id,"ref":"@e1","paths":["../CV.pdf"]},
+            "files":[{"name":"CV.pdf","data":"YWJj"}]
+        });
+        assert_eq!(tab.run(&command, &owners).await["code"], "unsupported");
+        let upload = tab.run(&command, &owners).await;
+        assert_eq!(upload["result"]["value"]["id"], tab_id);
+        for upload_hint in [true, false, false] {
+            let drop = tab
+                .run(&json!({"action":{"type":"files.drop","tabID":tab_id,"ref":"e1","paths":["CV.pdf"]}}), &owners)
+                .await;
+            assert_eq!(drop["code"], "unsupported");
+            let message = drop["message"].as_str().unwrap();
+            assert_eq!(message.contains("files.upload with that input's ref"), upload_hint);
+            assert_eq!(message.contains("<input type=file>"), upload_hint);
+            assert!(message.to_ascii_lowercase().contains("attach the file manually"));
+        }
+    };
+    tokio::join!(view, run);
+    assert_eq!(http.delete(second).send().await.unwrap().status(), Status::NO_CONTENT);
+    assert_eq!(http.get(channel_address).send().await.unwrap().status(), Status::NOT_FOUND);
+    stop.cancel();
+    sweep.await.unwrap();
+    server.await.unwrap().unwrap();
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn channel_accepts_large_screenshot_reply_above_default_body_limit() {
+    let dir = std::env::temp_dir().join(format!("cn-nb-channel-limit-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = app(&dir, addr.port(), ([127, 0, 0, 1], 9).into());
+    let server_app = app.clone();
+    let server = tokio::spawn(async move {
+        let routes = routes().layer(from_fn_with_state(server_app.clone(), crate::auth::admit)).with_state(server_app);
+        axum::serve(listener, routes.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+    });
+
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+    let hold_id = Uuid::new_v4();
+    let hold = format!("http://{addr}{PREFIX}{hold_id}");
+    assert_eq!(
+        http.put(&hold)
+            .header(channel::HEADER, "1")
+            .json(&json!({"workspaceId":"w-large","sessionId":"ses_large"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT,
+    );
+    let channel_url = format!("{hold}/channel");
+    let window = app.native_browser.channel(hold_id).unwrap();
+    // Simulate a ~3 MiB base64 PNG reply (> Axum's 2 MiB default limit, well under the 5 MiB PNG / 8 MiB snapshot limits).
+    let large_payload = "A".repeat(3 * 1024 * 1024);
+    let expected_len = large_payload.len();
+    let responder = async {
+        let request: Value = http.get(&channel_url).send().await.unwrap().json().await.unwrap();
+        let response = http
+            .post(&channel_url)
+            .json(&json!({
+                "id": request["id"],
+                "reply": { "type": "ok", "value": { "data": large_payload } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), Status::NO_CONTENT, "expected large channel reply to succeed");
+    };
+    let caller = async {
+        let reply = window
+            .call("browser.execute", json!({"command": {"action": "screenshot"}}), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(reply["data"].as_str().map(str::len), Some(expected_len));
+    };
+    tokio::join!(responder, caller);
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
