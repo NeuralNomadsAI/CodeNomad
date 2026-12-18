@@ -227,8 +227,12 @@ async fn read(
             deadline.min(tokio::time::Instant::now() + PENDING_PLUGIN_ACTIVATION_TIMEOUT),
             mode,
             || {
-                current()
-                    .then(|| app.native.client.get(plugin_url.clone()).basic_auth("opencode", Some(&endpoint.password)))
+                current().then(|| {
+                    app.native
+                        .client_for(&endpoint)
+                        .get(plugin_url.clone())
+                        .basic_auth("opencode", Some(&endpoint.password))
+                })
             },
         )
         .await

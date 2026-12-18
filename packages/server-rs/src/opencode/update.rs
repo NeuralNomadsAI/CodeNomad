@@ -264,7 +264,7 @@ where
                     Err(_) => Some(Err(())),
                     Ok(None) => Some(Ok(None)),
                     Ok(Some(endpoint)) => {
-                        let inspection = admission::inspect(&app.native.client, &endpoint).await;
+                        let inspection = admission::inspect(app.native.client_for(&endpoint), &endpoint).await;
                         Some(Ok(Some((endpoint, inspection))))
                     }
                 }

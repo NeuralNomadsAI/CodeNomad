@@ -128,8 +128,12 @@ async fn read_goal(app: &Shared, id: &str, session_id: &str, deadline: Instant) 
             deadline,
             super::pending::PluginPollMode::Builtin,
             || {
-                live()
-                    .then(|| app.native.client.get(plugin_url.clone()).basic_auth("opencode", Some(&endpoint.password)))
+                live().then(|| {
+                    app.native
+                        .client_for(&endpoint)
+                        .get(plugin_url.clone())
+                        .basic_auth("opencode", Some(&endpoint.password))
+                })
             },
         )
         .await

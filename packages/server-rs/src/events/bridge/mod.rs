@@ -240,10 +240,11 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
             _ = app.native.wait_retired(&endpoint) => continue,
             res = app
                 .native
-                .client
+                .client_for(&endpoint)
                 .get(event_url)
                 .basic_auth("opencode", Some(&endpoint.password))
                 .header("accept", "text/event-stream")
+                .header(reqwest::header::ACCEPT_ENCODING, "gzip")
                 .send() => res,
         };
         if let Ok(response) = response

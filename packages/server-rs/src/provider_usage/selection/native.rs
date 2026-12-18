@@ -11,8 +11,14 @@ use super::{
 use crate::{App, shared::now_ms};
 
 async fn native_get(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result<Value, ()> {
-    let response =
-        app.native.client.get(url).basic_auth("opencode", Some(&endpoint.password)).send().await.map_err(|_| ())?;
+    let response = app
+        .native
+        .client_for(endpoint)
+        .get(url)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .send()
+        .await
+        .map_err(|_| ())?;
     if response.status() != Status::OK {
         return Err(());
     }

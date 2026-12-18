@@ -181,8 +181,7 @@ impl State {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_local_window(s: &State) -> bool {
     let local = s.screen.launcher().is_some_and(|l| l.local_connection());
-    let backend = settings::bound_backend(s);
-    platform::wake_lock::is_local_window(local, backend.as_ref().map(|b| b.base.as_str()))
+    platform::wake_lock::is_local_window(local, settings::bound_backend(s).as_ref())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

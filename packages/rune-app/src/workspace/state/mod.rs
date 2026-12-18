@@ -43,6 +43,8 @@ mod snapshot_fallback;
 mod snapshot_packing;
 mod strip;
 mod temporary;
+#[cfg(not(target_arch = "wasm32"))]
+mod wake_lock;
 pub(crate) use temporary::{
     StashedTemporary, TemporaryTabInfo, active_temporary_workspace, clear_temporary_mark,
     close_after_keep, detach_dead_temporary, detach_stopped_temporary, finish_discarded,
@@ -72,6 +74,8 @@ pub(crate) use drafts::{
     unconfirmed_drafts_full, window_inline_usage_without_history,
 };
 pub(crate) use lifecycle::busy;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use lifecycle::native_window_store;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
@@ -92,8 +96,6 @@ pub(crate) use lifecycle::{
 pub(super) use lifecycle::{backend_scope, primary_backend_scope};
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use lifecycle::{has_wake_lock_eligible_work, native_window_store};
 pub(crate) use notification::{
     Activation, NotificationTarget, can_switch_for_notification, check_notification,
     notification_target, observes_notification, open_notification, open_session_tab_target,
@@ -121,6 +123,8 @@ pub use polling::{file_draft_status, poll, poll_file_drafts, status};
 pub(crate) use strip::{tab_is_temporary_workspace, tab_strip_projection};
 #[cfg(test)]
 pub(crate) use tabs::open_tab_for_workspace;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use wake_lock::has_wake_lock_eligible_work;
 
 use super::{Snapshot, Tab, Workspace, cache::Cache, persistence::Persistence};
 use crate::{

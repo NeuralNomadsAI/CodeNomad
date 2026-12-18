@@ -338,3 +338,79 @@ async fn worktree_updated_rescans_already_seen_workspace_for_pending_receipts() 
     http.abort();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[tokio::test]
+async fn upstream_event_stream_requests_gzip_and_decodes_flushed_frames_without_buffering() {
+    use std::io::Write;
+
+    let dir = crate::shared::test_dir("bridge-gzip-sse");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, _workspace) = build_bridge_test_app(&dir, &dir, listener.local_addr().unwrap());
+    let saw_accept_encoding = Arc::new(Mutex::new(None::<String>));
+    let send_second = Arc::new(Notify::new());
+    let native = Router::new().route(
+        "/api/event",
+        get({
+            let saw_accept_encoding = saw_accept_encoding.clone();
+            let send_second = send_second.clone();
+            move |headers: axum::http::HeaderMap| async move {
+                *saw_accept_encoding.lock().unwrap() =
+                    headers.get(axum::http::header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).map(str::to_owned);
+                let stream = async_stream::stream! {
+                    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                    let connected = format!("data: {}\n\n", json!({"type":"server.connected","data":{}}));
+                    encoder.write_all(connected.as_bytes()).unwrap();
+                    encoder.flush().unwrap();
+                    yield Ok::<_, Infallible>(bytes::Bytes::from(std::mem::take(encoder.get_mut())));
+
+                    send_second.notified().await;
+                    let updated = format!("data: {}\n\n", json!({"type":"config.updated","data":{"streamed":true}}));
+                    encoder.write_all(updated.as_bytes()).unwrap();
+                    encoder.flush().unwrap();
+                    yield Ok::<_, Infallible>(bytes::Bytes::from(std::mem::take(encoder.get_mut())));
+
+                    // Keep the gzip stream open so delivery proves per-frame streaming without waiting for EOF.
+                    std::future::pending::<()>().await;
+                };
+                axum::response::Response::builder()
+                    .status(axum::http::StatusCode::OK)
+                    .header(axum::http::header::CONTENT_TYPE, "text/event-stream")
+                    .header(axum::http::header::CONTENT_ENCODING, "gzip")
+                    .body(axum::body::Body::from_stream(stream))
+                    .unwrap()
+            }
+        }),
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let sub = app.events.subscribe();
+    let shutdown = CancellationToken::new();
+    let bridge = tokio::spawn(crate::events::bridge(app.clone(), shutdown.clone()));
+
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if drain_hub(&app, &sub).iter().any(|frame| frame["event"]["type"] == "server.connected") {
+                break;
+            }
+            sub.ready.notified().await;
+        }
+        send_second.notify_one();
+        loop {
+            if drain_hub(&app, &sub)
+                .iter()
+                .any(|frame| frame["event"]["type"] == "config.updated" && frame["event"]["data"]["streamed"] == true)
+            {
+                break;
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .expect("bridge must stream per-frame flushed gzip SSE events without waiting for EOF");
+
+    assert_eq!(saw_accept_encoding.lock().unwrap().as_deref(), Some("gzip"));
+
+    shutdown.cancel();
+    bridge.await.unwrap();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}

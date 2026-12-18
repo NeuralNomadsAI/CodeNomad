@@ -729,3 +729,136 @@ fn archived_sessions_total_flags_tracks_adds_duplicates_unarchives_and_removals(
     assert_eq!(total(), 0);
     assert_eq!(project_count(), 0);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_http_requests_gzip_and_decompresses_json_response() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut saw_gzip = Vec::new();
+        for compressed in [true, false] {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            let mut accept_encoding = String::new();
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("accept-encoding")
+                {
+                    accept_encoding = value.trim().to_ascii_lowercase();
+                }
+            }
+            saw_gzip.push(accept_encoding.contains("gzip"));
+            let payload = if compressed {
+                r#"{"ok":true,"encoding":"gzip"}"#
+            } else {
+                r#"{"ok":true,"encoding":"identity"}"#
+            };
+            if compressed {
+                let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+                encoder.write_all(payload.as_bytes()).unwrap();
+                let gz = encoder.finish().unwrap();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    gz.len()
+                );
+                socket.write_all(head.as_bytes()).unwrap();
+                socket.write_all(&gz).unwrap();
+            } else {
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                socket.write_all(head.as_bytes()).unwrap();
+                socket.write_all(payload.as_bytes()).unwrap();
+            }
+            socket.flush().unwrap();
+        }
+        saw_gzip
+    });
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let http = Http::for_endpoint(&address).unwrap();
+        let gz: serde_json::Value = http
+            .get(format!("{address}api/test"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(gz, serde_json::json!({"ok": true, "encoding": "gzip"}));
+
+        let plain: serde_json::Value = http
+            .get(format!("{address}api/test"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            plain,
+            serde_json::json!({"ok": true, "encoding": "identity"})
+        );
+    });
+    assert_eq!(server.join().unwrap(), vec![true, true]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn http_local_endpoint_distinguishes_loopback_remote_and_relayed() {
+    assert!(
+        Http::for_endpoint("http://127.0.0.1:9898/")
+            .unwrap()
+            .is_local_endpoint()
+    );
+    assert!(
+        Http::for_endpoint("http://localhost:9898/")
+            .unwrap()
+            .is_local_endpoint()
+    );
+    assert!(
+        Http::for_endpoint("http://[::1]:9898/")
+            .unwrap()
+            .is_local_endpoint()
+    );
+    assert!(
+        !Http::for_endpoint("https://remote.example.com:9898/")
+            .unwrap()
+            .is_local_endpoint()
+    );
+    assert!(
+        !Http::for_endpoint("http://192.168.1.10:9898/")
+            .unwrap()
+            .is_local_endpoint()
+    );
+
+    let local = Http::for_endpoint("http://127.0.0.1:9898/").unwrap();
+    let relayed = local.for_relay(
+        "http://127.0.0.1:9898/api/backends/ssh-1/".into(),
+        reqwest::header::HeaderValue::from_static("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        None,
+    );
+    assert!(relayed.relayed());
+    assert!(!relayed.is_local_endpoint());
+}

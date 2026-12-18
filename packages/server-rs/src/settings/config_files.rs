@@ -50,7 +50,7 @@ async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode_wire::E
             .await
             .map_err(|_| unavailable())?
             .ok_or_else(unavailable)?;
-        match opencode_wire::global_config_directory(&app.native.client, &endpoint).await {
+        match opencode_wire::global_config_directory(app.native.client_for(&endpoint), &endpoint).await {
             Ok(directory)
                 if app.native.current(&endpoint)
                     && crate::fs_util::paths::local_absolute(&directory)

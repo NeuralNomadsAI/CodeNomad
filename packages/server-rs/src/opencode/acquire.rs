@@ -122,7 +122,7 @@ impl Native {
         let generation = self.inner.generation.load(Ordering::SeqCst);
         let Some(lifecycle) = self.inner.lifecycle.read().unwrap().clone() else { return Ok(None) };
         let Some(found) = lifecycle.discover(deadline).await.map_err(Refusal::Failed)? else { return Ok(None) };
-        let capabilities = tokio::time::timeout_at(deadline, admission::inspect(&self.client, &found))
+        let capabilities = tokio::time::timeout_at(deadline, admission::inspect(self.client_for(&found), &found))
             .await
             .map_err(|_| Refusal::Failed("Timed out validating the running OpenCode daemon".into()))??;
         self.attach_discovered(generation, found, capabilities).map(Some)
@@ -145,7 +145,7 @@ impl Native {
             return Ok(current.clone());
         }
         let found = Arc::new(found);
-        *endpoint = Some(found.clone());
+        self.inner.set_endpoint(&mut endpoint, Some(found.clone()));
         *self.inner.capabilities.write().unwrap() = capabilities;
         self.inner.record_validated(&mut validated);
         self.inner.retired.notify_waiters();
@@ -265,13 +265,13 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                 if inner.generation.load(Ordering::SeqCst) != generation {
                     continue;
                 }
-                *endpoint = None;
+                inner.set_endpoint(&mut endpoint, None);
                 *inner.capabilities.write().unwrap() = admission::Capabilities::default();
                 *validated = None;
             }
             inner.retired.notify_waiters();
         }
-        let capabilities = match admission::inspect(&inner.client, &found).await {
+        let capabilities = match admission::inspect(inner.client_for(&found), &found).await {
             Ok(capabilities) => capabilities,
             Err(err) => return if is_active_flight(inner, flight_id) { Err(err) } else { Ok(None) },
         };
@@ -285,7 +285,7 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
             if inner.generation.load(Ordering::SeqCst) != generation {
                 continue;
             }
-            *endpoint = Some(found.clone());
+            inner.set_endpoint(&mut endpoint, Some(found.clone()));
             *inner.capabilities.write().unwrap() = capabilities;
             inner.record_validated(&mut validated);
         }

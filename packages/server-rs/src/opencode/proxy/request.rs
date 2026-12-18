@@ -490,7 +490,8 @@ pub(super) fn build_upstream_request(
     project_instructions: bool,
 ) -> (String, reqwest::RequestBuilder) {
     let method_str = head.method.to_string();
-    let mut upstream = app.native.client.request(head.method, target).basic_auth("opencode", Some(&endpoint.password));
+    let mut upstream =
+        app.native.client_for(endpoint).request(head.method, target).basic_auth("opencode", Some(&endpoint.password));
     // Forward all sanitized request headers across every proxied route (including Accept,
     // conditionals, Range, If-Range), matching TS `sanitizeInstanceProxyRequestHeaders`
     // (`http-server.ts:1836-1858`). `content-type` is omitted here and set below

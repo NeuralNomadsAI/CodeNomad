@@ -135,9 +135,15 @@ async fn session_record_segment_checked(
     max_bytes: usize,
     compact: bool,
 ) -> Result<Value, RecordLookupError> {
-    let (raw, parse_permit) =
-        crate::opencode_wire::fetch_session_record_raw(&native.client, endpoint, id, budget, max_bytes, compact)
-            .await?;
+    let (raw, parse_permit) = crate::opencode_wire::fetch_session_record_raw(
+        native.client_for(endpoint),
+        endpoint,
+        id,
+        budget,
+        max_bytes,
+        compact,
+    )
+    .await?;
     if !compact {
         return crate::opencode_wire::parse_full_session_record(raw, id, strict_id, budget, parse_permit).await;
     }

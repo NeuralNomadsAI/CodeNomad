@@ -13,16 +13,20 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{
-    POOL_IDLE_TIMEOUT, PROXY_IDLE, RECHECK,
+    POOL_IDLE_TIMEOUT, POOL_IDLE_TIMEOUT_KEEPALIVE_60S, PROXY_IDLE, RECHECK,
     acquire::AcquireFlight,
     admission::{self, Refusal},
     daemon::{self, Endpoint},
-    update,
+    supports_long_keepalive, update,
 };
 use crate::{App, Shared, bench};
 
 pub(super) struct NativeInner {
     pub(super) client: Client,
+    /// Pooled HTTP client with a 30 s idle timeout for OpenCode `>= 2.6.4` (60 s keep-alive).
+    pub(super) keepalive_client: Client,
+    /// Tracks whether the currently attached endpoint supports the 60 s HTTP keep-alive window.
+    pub(super) use_long_keepalive: AtomicBool,
     /// Pool-free HTTP client used by liveness probes so reused keep-alive sockets are never probed.
     pub(super) probe_client: Client,
     pub(super) endpoint: RwLock<Option<Arc<Endpoint>>>,
@@ -61,6 +65,20 @@ impl NativeInner {
         self.recheck_forced.store(false, Ordering::SeqCst);
         *slot = Some(Instant::now());
     }
+
+    pub(super) fn set_endpoint(&self, slot: &mut Option<Arc<Endpoint>>, next: Option<Arc<Endpoint>>) {
+        let long_keepalive = next.as_ref().is_some_and(|ep| supports_long_keepalive(&ep.version));
+        *slot = next;
+        self.use_long_keepalive.store(long_keepalive, Ordering::Release);
+    }
+
+    pub(super) fn http_client(&self) -> &Client {
+        if self.use_long_keepalive.load(Ordering::Acquire) { &self.keepalive_client } else { &self.client }
+    }
+
+    pub(super) fn client_for(&self, endpoint: &Endpoint) -> &Client {
+        if supports_long_keepalive(&endpoint.version) { &self.keepalive_client } else { &self.client }
+    }
 }
 
 #[derive(Clone)]
@@ -71,13 +89,13 @@ pub struct Native {
 
 impl crate::opencode_wire::HttpClient for Native {
     fn http_client(&self) -> &Client {
-        &self.client
+        self.inner.http_client()
     }
 }
 
 impl crate::opencode_wire::NativeConnection for Native {
     fn client(&self) -> &Client {
-        &self.client
+        self.inner.http_client()
     }
 
     fn endpoint(&self) -> Option<Arc<Endpoint>> {
@@ -102,18 +120,23 @@ pub struct ConnectionGuard<'a> {
 /// like the reference's unconfigured lifecycle.
 static UNCONNECTED: std::sync::LazyLock<Url> = std::sync::LazyLock::new(|| Url::parse("http://127.0.0.1:0/").unwrap());
 
+fn build_pooled_client(pool_idle_timeout: Duration) -> Result<Client, reqwest::Error> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .read_timeout(PROXY_IDLE)
+        .pool_idle_timeout(pool_idle_timeout)
+        .build()
+}
+
 impl Native {
     /// The bench's fixture daemon when the positional launch injects it, else the CLI lifecycle of `binary`.
     pub fn connect(binary: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(3))
-            .read_timeout(PROXY_IDLE)
-            // Keep pooled sockets strictly below OpenCode's 4 s keep-alive timeout so reqwest
-            // closes idle connections proactively before the daemon closes them.
-            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-            .build()?;
+        // Keep legacy pooled sockets strictly below OpenCode < 2.6.4's 4-5 s keep-alive timeout;
+        // OpenCode >= 2.6.4 raises HTTP keep-alive to 60 s so a 30 s pool idle timeout is safe.
+        let client = build_pooled_client(POOL_IDLE_TIMEOUT)?;
+        let keepalive_client = build_pooled_client(POOL_IDLE_TIMEOUT_KEEPALIVE_60S)?;
         let probe_client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -127,9 +150,13 @@ impl Native {
         } else {
             (None, Some(daemon::Lifecycle::new(binary.into(), client.clone())))
         };
+        let use_long_keepalive =
+            AtomicBool::new(endpoint.as_ref().is_some_and(|ep| supports_long_keepalive(&ep.version)));
         let validated = Mutex::new(endpoint.as_ref().map(|_| Instant::now()));
         let inner = Arc::new(NativeInner {
             client: client.clone(),
+            keepalive_client,
+            use_long_keepalive,
             probe_client,
             endpoint: RwLock::new(endpoint),
             capabilities: RwLock::new(admission::Capabilities::default()),
@@ -231,7 +258,7 @@ impl Native {
                 let mut endpoint = self.inner.endpoint.write().unwrap();
                 let mut validated = self.inner.validated.lock().unwrap();
                 self.inner.generation.fetch_add(1, Ordering::SeqCst);
-                *endpoint = None;
+                self.inner.set_endpoint(&mut endpoint, None);
                 *self.inner.capabilities.write().unwrap() = admission::Capabilities::default();
                 *validated = None;
                 *self.inner.inflight.lock().unwrap() = None;
@@ -351,11 +378,22 @@ impl Native {
         false
     }
 
+    /// Returns the pooled HTTP client matching the currently attached OpenCode endpoint's
+    /// keep-alive window (`30 s` for `>= 2.6.4`, `2 s` for `< 2.6.4` or unknown).
+    pub fn http_client(&self) -> &Client {
+        self.inner.http_client()
+    }
+
+    /// Returns the pooled HTTP client matching `endpoint.version`.
+    pub fn client_for(&self, endpoint: &Endpoint) -> &Client {
+        self.inner.client_for(endpoint)
+    }
+
     pub fn request(&self, method: Method, url: Url) -> RequestBuilder {
-        self.client.request(method, url).basic_auth("opencode", Some(self.password()))
+        self.http_client().request(method, url).basic_auth("opencode", Some(self.password()))
     }
     pub fn request_at(&self, endpoint: &Endpoint, method: Method, path: &str) -> RequestBuilder {
-        self.client
+        self.client_for(endpoint)
             .request(method, endpoint.url.join(path).expect("static native path"))
             .basic_auth("opencode", Some(&endpoint.password))
     }
@@ -364,7 +402,7 @@ impl Native {
     }
     /// `POST /api/rpc/<plugin>/<method>` for one Location, pinned to `endpoint`.
     pub fn rpc(&self, endpoint: &Endpoint, route: &str, directory: &str, input: &Value) -> RequestBuilder {
-        self.client
+        self.client_for(endpoint)
             .post(endpoint.url.join(&format!("/api/rpc/{route}")).expect("static native path"))
             .basic_auth("opencode", Some(&endpoint.password))
             .query(&[("location[directory]", directory)])
