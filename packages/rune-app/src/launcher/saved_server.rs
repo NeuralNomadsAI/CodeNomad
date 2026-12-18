@@ -14,27 +14,19 @@ pub(crate) use host::{
     has_restorable_home, host, host_projects, host_server_id, host_version_meta,
 };
 pub(super) use host::{home_connection, set_home_version_meta};
-pub(crate) use selection::{activate, back, capture, invalidate_selection, select, use_home};
+#[cfg(test)]
+pub(crate) use selection::activate;
+pub(crate) use selection::{back, invalidate_selection, select, use_home};
 pub(super) use selection::{escape, select_device, select_for};
 
-use super::{Backend, Launcher, Project, TextEdit};
+#[cfg(test)]
+use super::Project;
+use super::{Backend, Launcher};
+#[cfg(test)]
 use codenomad_client::settings::servers::RemoteServerProfile;
 
-#[derive(Clone)]
-pub(crate) struct Selection {
-    pub(crate) profile: RemoteServerProfile,
-    connection: Option<Connection>,
-    allow_secrets: bool,
-    expected_server: Option<String>,
-    pub(super) recent_folders: RecentFolders,
-    pub(crate) username: TextEdit,
-    pub(crate) pairing: TextEdit,
-    pub(crate) info_open: bool,
-}
-
-// Tab captures of a connection share the result of writes completed while another tab is active.
-pub(super) type RecentFolders =
-    std::sync::Arc<std::sync::Mutex<Option<super::remote_recents::Snapshot>>>;
+pub(crate) use crate::workspace::saved_server::Selection;
+pub(super) use crate::workspace::saved_server::{Connection, RecentFolders};
 
 pub(super) struct SavedHistory {
     client: codenomad_client::http::Http,
@@ -70,50 +62,11 @@ impl SavedHistory {
     }
 }
 
-#[cfg(test)]
-impl Selection {
-    pub(crate) fn allows_secrets(&self) -> bool {
-        self.allow_secrets
-    }
-
-    pub(crate) fn fixture_connected(
-        profile: RemoteServerProfile,
-        backend: Backend,
-        server: String,
-    ) -> Self {
-        Self {
-            profile,
-            connection: Some(Connection {
-                backend,
-                server: server.clone(),
-                projects: Vec::new(),
-                version_meta: None,
-            }),
-            allow_secrets: false,
-            expected_server: Some(server),
-            recent_folders: Default::default(),
-            username: TextEdit::default(),
-            pairing: TextEdit::default(),
-            info_open: false,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct Connection {
-    backend: Backend,
-    server: String,
-    projects: Vec<Project>,
-    version_meta: Option<super::VersionMeta>,
-}
-
-impl Connection {
-    fn capture(l: &Launcher) -> Option<Self> {
-        Some(Self {
-            backend: l.connection.clone()?,
-            server: l.server_id.clone()?,
-            projects: l.projects.clone(),
-            version_meta: l.version_meta.clone(),
-        })
-    }
+pub(super) fn capture_connection(l: &Launcher) -> Option<Connection> {
+    Some(Connection {
+        backend: l.connection.clone()?,
+        server: l.server_id.clone()?,
+        projects: l.projects.clone(),
+        version_meta: l.version_meta.clone(),
+    })
 }

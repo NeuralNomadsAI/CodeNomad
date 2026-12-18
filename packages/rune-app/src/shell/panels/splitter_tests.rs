@@ -247,7 +247,7 @@ fn switching_projects_preserves_persisted_widths_and_per_project_panels_after_na
     let mut rt = Runtime::new(state, english, (1400.0, 900.0), Env::new(false, 1.0));
     rt.update(|s, _| {
         if let Some(l) = s.screen.launcher_mut() {
-            crate::launcher::set_project(l, Some(project_a.clone()));
+            l.set_project(Some(project_a.clone()));
         }
         workspace::opened(s, &project_a);
     });
@@ -282,7 +282,7 @@ fn switching_projects_preserves_persisted_widths_and_per_project_panels_after_na
     rt.update(|s, tx| workspace::new_tab(s, tx));
     rt.update(|s, _| {
         if let Some(l) = s.screen.launcher_mut() {
-            crate::launcher::set_project(l, Some(project_b.clone()));
+            l.set_project(Some(project_b.clone()));
         }
         workspace::opened(s, &project_b);
     });

@@ -124,7 +124,7 @@ pub(super) fn append_tab(s: &mut State, tab: Tab, tx: &mut Tx) {
 pub(in crate::workspace::state) fn append_tab_on_server(
     s: &mut State,
     tab: Tab,
-    server: Option<crate::launcher::saved_server::Selection>,
+    server: Option<super::super::super::saved_server::Selection>,
     tx: &mut Tx,
 ) {
     if !can_new(s) {

@@ -4,7 +4,6 @@ use super::{
     sessions::{
         self, bind, bind_created, dismiss_origin_panel, retire_session, retry_mission_conversation,
     },
-    set_project,
     stream::{spawn_detached_reconcile, spawn_detached_reconcile_with},
 };
 #[cfg(target_arch = "wasm32")]
@@ -663,7 +662,7 @@ fn finish_opened(
     l.folder = TextEdit::new(&project.path);
     l.removed_recents
         .retain(|path| !codenomad_client::same_server_path(path, &project.path));
-    set_project(l, Some(project.clone()));
+    l.set_project(Some(project.clone()));
     l.linked = Default::default();
     l.creation_uncertain = false;
     l.creation_uncertain_linked = None;

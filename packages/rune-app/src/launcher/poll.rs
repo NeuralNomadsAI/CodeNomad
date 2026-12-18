@@ -7,15 +7,6 @@ use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
 use std::collections::HashSet;
 
-pub(crate) fn session_loaded(s: &State) -> bool {
-    s.files.is_some()
-        || s.agent.is_some()
-        || s.commands.is_some()
-        || s.incoming.is_some()
-        || s.composer.pending()
-        || s.status_permissions.writing()
-}
-
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let meta_changed = meta::poll(s);
     let menu_unavailable = !s.launcher_replaces_project()
@@ -79,7 +70,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         | (cfg!(target_arch = "wasm32") && linked::poll(s));
     let selected = crate::workspace::active_session(s).map(str::to_owned);
     let mut relayed = stream::poll_catalogue_stream(s, tx);
-    let loaded = session_loaded(s);
+    let loaded = crate::workspace::session_loaded(s);
     let deferred_rebind = s.screen.launcher().and_then(|l| {
         let id = l.rebind_after_send.as_ref()?;
         if l.authentication_required
@@ -441,7 +432,7 @@ pub(super) fn apply_connected_with_meta(
                 }
                 s.phase = Phase::Failed;
                 s.show_chat();
-            } else if session_loaded(s) {
+            } else if crate::workspace::session_loaded(s) {
                 s.incoming = None;
                 s.phase = Phase::Failed;
                 s.show_chat();

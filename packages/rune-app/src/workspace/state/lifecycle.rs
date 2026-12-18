@@ -320,12 +320,7 @@ pub fn prepare_open(s: &mut State, tx: &mut Tx) -> bool {
         let (folder, server) = s
             .screen
             .launcher()
-            .map(|l| {
-                (
-                    l.folder.text.clone(),
-                    crate::launcher::saved_server::capture(l),
-                )
-            })
+            .map(|l| (l.folder.text.clone(), l.capture_saved_server()))
             .unwrap_or_default();
         super::tabs::append_tab_on_server(s, Tab::Blank, server, tx);
         if let Some(l) = s.screen.launcher_mut() {
@@ -343,10 +338,7 @@ pub fn connected(s: &mut State) {
         l.openings = ui.openings.clone();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let booting = s
-        .screen
-        .launcher()
-        .is_some_and(crate::launcher::Launcher::booting);
+    let booting = s.screen.launcher().is_some_and(|l| l.booting());
     #[cfg(not(target_arch = "wasm32"))]
     let directory = s
         .screen
@@ -441,7 +433,7 @@ pub(crate) fn renew_connection(s: &mut State) {
             }
             // Activation restores the launcher's connection from the tab's selection.
             if current.client.relayed() {
-                item.selected_server = crate::launcher::saved_server::capture(launcher);
+                item.selected_server = launcher.capture_saved_server();
             }
             if index != ui.active
                 && item.cache.is_some()
@@ -489,7 +481,7 @@ pub(crate) fn resume_saved_server(s: &mut State) {
     };
     let Some(l) = s.screen.launcher() else { return };
     let item = &mut ui.entries[ui.active];
-    item.selected_server = crate::launcher::saved_server::capture(l);
+    item.selected_server = l.capture_saved_server();
     if l.project.is_none()
         && item.project.is_none()
         && let Tab::Workspace(saved) = &item.saved
@@ -499,7 +491,7 @@ pub(crate) fn resume_saved_server(s: &mut State) {
                 .map(|selected| selected.profile.id.as_str())
     {
         let saved = saved.clone();
-        crate::launcher::restore(s, saved);
+        crate::workspace::hooks::launcher_restore(s, saved);
     }
 }
 
@@ -514,40 +506,19 @@ pub fn retry(s: &mut State, tx: &mut Tx) {
     resume(s, tx);
 }
 
-pub(in crate::workspace) fn primary_backend_scope(
-    l: &crate::launcher::Launcher,
-) -> (Option<String>, Option<String>) {
-    if l.has_local_host() {
-        (None, None)
-    } else {
-        let backend_id = Some(if cfg!(target_arch = "wasm32") {
-            "web".into()
-        } else {
-            "external".into()
-        });
-        let server_id = crate::launcher::saved_server::host_server_id(l).map(str::to_owned);
-        (backend_id, server_id)
-    }
-}
-
-pub(in crate::workspace) fn backend_scope(
-    l: &crate::launcher::Launcher,
-) -> (Option<String>, Option<String>) {
-    if let Some(selected) = &l.saved_server {
-        return (Some(selected.profile.id.clone()), l.server_id.clone());
-    }
-    primary_backend_scope(l)
-}
-
 pub fn opened(s: &mut State, project: &Project) {
     let recent_name = (!project.temporary)
-        .then(|| crate::launcher::device_tabs::folder_name(s, &project.path))
+        .then(|| {
+            s.screen
+                .launcher()
+                .and_then(|l| l.device_folder_name(s, &project.path))
+        })
         .flatten();
     let temporary_base_name = s.workspace_hooks.temporary_base_name;
     let (Some(ui), Some(l)) = (&mut s.workspace, s.screen.launcher()) else {
         return;
     };
-    let (backend_id, _) = backend_scope(l);
+    let (backend_id, _) = l.backend_scope();
     let occurrence = (0..super::super::MAX_TABS as u64).find(|ordinal| !ui.entries.iter().any(|entry| {
         matches!(&entry.saved, Tab::Workspace(w) if same_folder(&w.folder, &project.path) && w.backend_id == backend_id && (backend_id.is_none() || w.server_id == l.server_id) && w.occurrence == *ordinal)
     })).unwrap_or(0);
@@ -668,7 +639,7 @@ pub fn opened(s: &mut State, project: &Project) {
         ui.sidecar_activation = None;
     }
     let item = &mut ui.entries[ui.active];
-    item.selected_server = crate::launcher::saved_server::capture(l);
+    item.selected_server = l.capture_saved_server();
     item.project = Some(project.clone());
     item.binding = l.connection.clone();
     item.background_only = false;

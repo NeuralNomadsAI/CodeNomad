@@ -85,7 +85,6 @@ pub(crate) use lifecycle::{
     active_workspace, cancel_saved_server_restore, clear_failed_background_restore,
     contains_project, renew_connection, resume_saved_server,
 };
-pub(super) use lifecycle::{backend_scope, primary_backend_scope};
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
 pub(crate) use notification::{
@@ -134,7 +133,7 @@ use rune::{Tx, edit::TextEdit};
 use std::collections::HashSet;
 
 pub(super) struct Entry {
-    selected_server: Option<crate::launcher::saved_server::Selection>,
+    selected_server: Option<super::saved_server::Selection>,
     /// A saved server's SideCar shown in this tab, with that server's connection. Kept for this
     /// run only: the tab saves as a blank tab.
     remote_sidecar: Option<(codenomad_client::sidecars::SideCar, Backend)>,
@@ -153,9 +152,9 @@ pub(super) struct Entry {
     creation_uncertain_linked: Option<String>,
     rebind_after_send: Option<String>,
     next: Option<String>,
-    linked: crate::launcher::linked::Linked,
+    linked: super::linked::Linked,
     consumed_cursors: HashSet<u64>,
-    visits: crate::launcher::Visits,
+    visits: super::Visits,
     catalogue: catalogue::Refresh,
     blank_cleanup: blank_cleanup::Runner,
     idle_markers: idle_markers::Tracker,

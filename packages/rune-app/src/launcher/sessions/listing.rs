@@ -62,7 +62,7 @@ impl Launcher {
 
 /// Collect session IDs that must survive non-deletion refreshes: the active session,
 /// every favorite session, and every observed ancestor of those sessions.
-pub(crate) fn protected_session_ids(s: &State) -> HashSet<String> {
+pub(in crate::launcher) fn protected_session_ids(s: &State) -> HashSet<String> {
     let active = crate::workspace::active_session(s).map(str::to_owned);
     let mut protected = s.session_actions.favorite_ids();
     if let Some(l) = s.screen.launcher() {

@@ -1,4 +1,4 @@
-use super::super::{State, Tab, Ui, Workspace, primary_backend_scope, same_folder};
+use super::super::{State, Tab, Ui, Workspace, same_folder};
 use super::closed_archive::normalize_closed_parallel_vecs;
 use super::lookup::current_backend_scope;
 
@@ -9,7 +9,7 @@ impl Ui {
     ) -> Option<(
         &str,
         &crate::backend::Backend,
-        Option<&crate::launcher::saved_server::Selection>,
+        Option<&super::super::super::saved_server::Selection>,
     )> {
         let entry = self.entries.iter().find(|entry| entry.key == key)?;
         let Tab::Workspace(w) = &entry.saved else {
@@ -139,7 +139,7 @@ pub fn hidden_temporary_recent_folders(s: &State) -> Vec<String> {
 fn primary_host_backend_scope(s: &State) -> (Option<String>, Option<String>) {
     s.screen
         .launcher()
-        .map_or((None, None), primary_backend_scope)
+        .map_or((None, None), |l| l.primary_backend_scope())
 }
 
 pub fn local_temporary_recent_folder(s: &State, folder: &str) -> bool {
@@ -155,7 +155,7 @@ pub fn local_temporary_recent_folder(s: &State, folder: &str) -> bool {
                 && (w.temporary || e.project.as_ref().is_some_and(|p| p.temporary)))
         }) || ui.closed.iter().any(|w| w.temporary && matches(w))
     }) || s.screen.launcher().is_some_and(|l| {
-        crate::launcher::saved_server::host_projects(l)
+        l.host_projects()
             .iter()
             .any(|p| p.temporary && same_folder(&p.path, folder))
     })

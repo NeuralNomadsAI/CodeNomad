@@ -5,9 +5,7 @@
   },
   "oversizedFiles": {},
   "cycles": {
-    "packages/rune-app/src": [
-      "launcher <-> workspace"
-    ],
+    "packages/rune-app/src": [],
     "packages/server-rs/src": []
   },
   "missionsGlobals": [

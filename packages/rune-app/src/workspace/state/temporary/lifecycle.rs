@@ -87,7 +87,14 @@ pub(crate) fn restore_stashed(
 ) -> bool {
     if stashed.was_active {
         // A pending restore can itself block shortcuts while appearance loads.
-        let _ = crate::launcher::cancel_pending_restore(s);
+        let intent = s
+            .workspace
+            .as_ref()
+            .map(|ui| ui.active_key().to_owned())
+            .unwrap_or_else(|| "launcher".into());
+        if let Some(l) = s.screen.launcher_mut() {
+            let _ = l.cancel_pending_restore(&intent);
+        }
     }
     let active_busy = crate::workspace::hooks::modal_open(s)
         || s.status_permissions.settling()

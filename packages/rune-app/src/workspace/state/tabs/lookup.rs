@@ -1,7 +1,5 @@
-use super::super::{
-    Entry, State, Tab, Ui, Workspace, active_workspace, backend_scope, same_folder, strip,
-};
-use crate::launcher::remote_sidecars::same_remote_server;
+use super::super::{Entry, State, Tab, Ui, Workspace, active_workspace, same_folder, strip};
+use crate::workspace::{device_tab_key, same_remote_server};
 
 pub(in crate::workspace::state) fn path_basename(path: &str) -> &str {
     let trimmed = path.trim_end_matches(['/', '\\']);
@@ -78,7 +76,9 @@ pub fn tab_folder(s: &State, tab_key: &str) -> Option<String> {
 }
 
 pub(super) fn current_backend_scope(s: &State) -> (Option<String>, Option<String>) {
-    s.screen.launcher().map_or((None, None), backend_scope)
+    s.screen
+        .launcher()
+        .map_or((None, None), |l| l.backend_scope())
 }
 
 pub fn has_tab_key(s: &State, key: &str) -> bool {
@@ -178,7 +178,7 @@ impl Ui {
         if profile.is_empty() && !paired {
             return None;
         }
-        Some(crate::launcher::device_tabs::key(
+        Some(device_tab_key(
             profile,
             w.server_id.as_deref()?,
             &w.folder,
@@ -267,7 +267,7 @@ impl Ui {
                     },
                     _ => return None,
                 };
-                let key = crate::launcher::device_tabs::key(profile, server, path, sidecar);
+                let key = device_tab_key(profile, server, path, sidecar);
                 Some(serde_json::json!({
                     "key":key, "profile":profile, "server":server,
                     "path":path, "name":name, "sidecar":sidecar

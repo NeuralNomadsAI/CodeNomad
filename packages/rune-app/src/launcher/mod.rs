@@ -60,22 +60,23 @@ pub(crate) fn selection_pending(s: &State) -> bool {
 mod tests;
 mod version;
 pub(crate) mod view;
-mod visits;
 
+pub(crate) use crate::workspace::Visits;
 use crate::{
     State,
     backend::Backend,
     catalog::{Project, Session, Sessions},
     history::Result,
+    workspace::visits,
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
+pub(crate) use connection::browse_local;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) use connection::titlebar_hooks;
 #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use connection::{
     ANDROID_QR_SCAN_MIME, apply_qr_scan_payload, finish_qr_scan_pick, qr_scan_error_key,
 };
-pub(crate) use connection::{browse_local, watch_catalogue};
 pub use connection::{connect, refresh_projects};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use connection::{
@@ -95,17 +96,16 @@ use poll::apply_connected;
 pub(crate) use poll::apply_connected_for_test;
 use poll::apply_connected_with_meta;
 pub use poll::poll;
-pub(crate) use poll::session_loaded;
+pub(crate) use projects::restore_opened;
 pub use projects::{choose_project, open, open_temporary_folder, restore};
-pub(crate) use projects::{matches_saved_backend, restore_opened, set_project};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use reopen::reopen;
 use rune::{Tx, edit::TextEdit};
 #[cfg(feature = "test-support")]
 pub use sessions::back;
 pub(crate) use sessions::{
-    bind_search, can_close_session, can_rebind_session, choose_after, choose_child_ticket,
-    choose_destination, choose_mission_conversation, protected_session_ids,
+    bind_search, can_close_session, choose_after, choose_child_ticket, choose_destination,
+    choose_mission_conversation,
 };
 pub use sessions::{
     can_change_session, can_open_child_session, can_visit, choose, close_session, create,
@@ -116,7 +116,6 @@ pub(crate) use stream::retry_detached_reconcile;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use version::UpdateOffer;
 pub(crate) use version::{VersionMeta, server_update_offer, update_backend, update_offer};
-pub(crate) use visits::Visits;
 
 /// Whether the server sees this client from another machine (`localRequest: false`); while
 /// the server has not said, whether the connection leaves the loopback interface.
@@ -460,30 +459,6 @@ impl Launcher {
         }
         cfg!(any(target_os = "android", target_os = "ios"))
     }
-}
-
-pub(crate) fn cancel_pending_restore(s: &mut State) -> bool {
-    let intent = s
-        .workspace
-        .as_ref()
-        .map(|ui| ui.active_key().to_owned())
-        .unwrap_or_else(|| "launcher".into());
-    let Some(l) = s.screen.launcher_mut() else {
-        return false;
-    };
-    if !l.pending || l.pending_restore_intent.as_deref() != Some(intent.as_str()) {
-        return false;
-    }
-    l.openings.revoke_intent(&intent);
-    l.result = None;
-    l.pending = false;
-    l.listing = false;
-    l.pending_restore_intent = None;
-    l.pending_selection = None;
-    l.resume_after_job = false;
-    l.stopped_during_pending.clear();
-    l.stopped_during_pending_overflow = false;
-    true
 }
 
 impl Launcher {

@@ -104,20 +104,7 @@ fn supports_history(l: &Launcher, host: &Backend) -> bool {
     !paired(l) || host.client.supports("device-tabs")
 }
 
-pub(crate) fn key(profile: &str, server: &str, path: &str, sidecar: bool) -> String {
-    let path = if sidecar {
-        path.to_owned()
-    } else {
-        codenomad_client::server_path_comparison_key(path)
-            .map(|p| p.into_owned())
-            .unwrap_or_else(|| path.to_owned())
-    };
-    codenomad_client::speech::sha256_bytes_hex(
-        json!([profile, server, path, sidecar])
-            .to_string()
-            .as_bytes(),
-    )
-}
+pub(crate) use crate::workspace::device_tab_key as key;
 
 fn record(
     s: &mut State,
@@ -179,41 +166,43 @@ pub(super) fn remember_kept(
     }
 }
 
-pub(crate) fn folder_name(s: &State, path: &str) -> Option<String> {
-    let l = s.screen.launcher()?;
-    if l.saved_server.is_none() && !paired(l) {
-        return None;
-    }
-    let profile = l
-        .saved_server
-        .as_ref()
-        .map_or("", |p| p.profile.id.as_str());
-    let id = key(profile, l.server_id.as_deref()?, path, false);
-    let host = saved_server::host(l)?;
-    if l.device_tabs.owns(host) {
-        for row in l
-            .device_tabs
-            .pending
-            .iter()
-            .rev()
-            .chain(l.device_tabs.sent.iter().rev())
-        {
-            if row["key"] == id {
-                if row.get("path").is_none() {
-                    return None;
-                }
-                if let Some(name) = row["name"].as_str() {
-                    return Some(name.to_owned());
+impl Launcher {
+    pub(crate) fn device_folder_name(&self, s: &State, path: &str) -> Option<String> {
+        if self.saved_server.is_none() && !paired(self) {
+            return None;
+        }
+        let profile = self
+            .saved_server
+            .as_ref()
+            .map_or("", |p| p.profile.id.as_str());
+        let id = key(profile, self.server_id.as_deref()?, path, false);
+        let host = saved_server::host(self)?;
+        if self.device_tabs.owns(host) {
+            for row in self
+                .device_tabs
+                .pending
+                .iter()
+                .rev()
+                .chain(self.device_tabs.sent.iter().rev())
+            {
+                if row["key"] == id {
+                    if row.get("path").is_none() {
+                        return None;
+                    }
+                    if let Some(name) = row["name"].as_str() {
+                        return Some(name.to_owned());
+                    }
                 }
             }
         }
+        if !supports_history(self, host) {
+            return None;
+        }
+        s.settings.shared.borrow().saved(Owner::State)?["deviceTabs"][device(self)]["rows"][id]
+            ["name"]
+            .as_str()
+            .map(str::to_owned)
     }
-    if !supports_history(l, host) {
-        return None;
-    }
-    s.settings.shared.borrow().saved(Owner::State)?["deviceTabs"][device(l)]["rows"][id]["name"]
-        .as_str()
-        .map(str::to_owned)
 }
 
 pub(super) fn remember_sidecar(s: &mut State, backend: Option<&Backend>, id: &str, time: u64) {

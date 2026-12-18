@@ -112,11 +112,10 @@ pub(crate) fn set_right_panel_tab(s: &mut State, tab: RightPanelTab) {
 }
 
 fn invalidate_owned_directories(s: &mut State, workspace_id: &str) -> bool {
-    let launcher = s.screen.launcher();
     let mut cleared = false;
     if let Some(ui) = s.workspace.as_mut() {
         for entry in &mut ui.entries {
-            if super::strip::matches_launcher(entry, launcher)
+            if super::strip::matches_launcher(entry, &s.screen)
                 && (entry
                     .owned_directories
                     .as_ref()

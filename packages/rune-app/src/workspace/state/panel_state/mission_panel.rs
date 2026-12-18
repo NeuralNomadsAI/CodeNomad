@@ -379,8 +379,8 @@ fn open_mission_target(
         && s.phase != crate::Phase::Failed;
     let can_switch = !already_active
         && !launcher.pending
-        && (crate::launcher::can_rebind_session(s, &session_id)
-            || crate::launcher::can_open_child_session(s));
+        && (crate::workspace::can_rebind_session(s, &session_id)
+            || crate::workspace::can_change_session(s));
     if !already_active && !can_switch {
         return;
     }
@@ -395,7 +395,13 @@ fn open_mission_target(
         crate::chat::reading::restore_position(s, tx);
         s.shell.close_floating(tx);
     }
-    crate::launcher::choose_mission_conversation(s, session_id, Some(panel_epoch), question, tx);
+    crate::workspace::hooks::launcher_choose_mission_conversation(
+        s,
+        session_id,
+        Some(panel_epoch),
+        question,
+        tx,
+    );
     tx.instant();
 }
 

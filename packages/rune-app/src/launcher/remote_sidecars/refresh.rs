@@ -10,17 +10,7 @@ use std::time::Duration;
 
 pub(super) const REFRESH: Duration = Duration::from_secs(5);
 
-pub(crate) fn same_remote_server(a: &Backend, b: &Backend) -> bool {
-    // Closing a Settings observer expires its live attestation, not the relay identity.
-    if a.client.relayed() || b.client.relayed() {
-        return a.client.same_relay_generation(&b.client)
-            && a.client.server_identity() == b.client.server_identity();
-    }
-    a.base == b.base
-        && !a.client.attestation_revoked()
-        && !b.client.attestation_revoked()
-        && a.client.server_identity() == b.client.server_identity()
-}
+pub(crate) use crate::workspace::same_remote_server;
 
 pub(crate) fn apply_change(
     s: &mut crate::State,

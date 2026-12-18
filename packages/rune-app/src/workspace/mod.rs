@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod cache;
 mod hooks;
 pub(crate) use hooks::{ShellHooks, ShellTabState};
+pub(crate) mod linked;
 pub(crate) mod memory_budget;
 #[cfg(test)]
 mod memory_budget_tests;
@@ -10,6 +11,8 @@ pub(crate) mod outlines;
 pub(crate) use crate::panel_layout::{self, MAX_PANEL_WIDTH, PANEL_WIDTH_KEYS};
 mod persistence;
 mod save_snapshot;
+pub(crate) mod saved_server;
+pub(crate) use saved_server::{device_tab_key, now_epoch_ms, same_remote_server};
 mod snapshot_budget;
 mod snapshot_decode;
 mod snapshot_encode;
@@ -17,6 +20,7 @@ mod snapshot_validation;
 mod state;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod tauri_import;
+pub(crate) mod visits;
 #[cfg(test)]
 pub(crate) use cache::Cache;
 #[cfg(test)]
@@ -94,11 +98,46 @@ pub(crate) use state::{
 };
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
+pub(crate) use visits::Visits;
 
 pub(crate) fn can_change_session(s: &crate::State) -> bool {
     s.workspace
         .as_ref()
         .is_none_or(|ui| ui.can_change_session(s))
+}
+
+pub(crate) fn session_loaded(s: &crate::State) -> bool {
+    s.files.is_some()
+        || s.agent.is_some()
+        || s.commands.is_some()
+        || s.incoming.is_some()
+        || s.composer.pending()
+        || s.status_permissions.writing()
+}
+
+/// Pure guard deciding whether a failed active session may be rebound in place.
+pub(crate) fn can_rebind_from(
+    is_launcher: bool,
+    phase: crate::Phase,
+    composer_pending: bool,
+    permissions_writing: bool,
+    active_matches: bool,
+) -> bool {
+    !is_launcher
+        && phase == crate::Phase::Failed
+        && !composer_pending
+        && !permissions_writing
+        && active_matches
+}
+
+pub(crate) fn can_rebind_session(s: &crate::State, id: &str) -> bool {
+    can_rebind_from(
+        s.screen.is_launcher(),
+        s.phase,
+        s.composer.pending(),
+        s.status_permissions.writing(),
+        active_session(s) == Some(id),
+    )
 }
 
 pub(crate) fn preview_hooks() -> crate::preview::WorkspaceHooks {
