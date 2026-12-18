@@ -31,7 +31,6 @@
     "packages/rune-app/src/settings/preferences/tests/missions_regressions_depth.rs": 1234,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions_lifecycle.rs": 1101,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
-    "packages/rune-app/src/shell/blank_cleanup/tests.rs": 1259,
     "packages/rune-app/src/shell/directory_browser/tests.rs": 1021,
     "packages/rune-app/src/shell/new_instance_launcher/tests.rs": 1049,
     "packages/rune-app/src/shell/shortcuts_tests.rs": 1257,
