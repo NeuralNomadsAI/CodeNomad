@@ -221,12 +221,9 @@ impl Children {
                         note_clipboard_write();
                         s.transcript_display.children.report_copy = ReportCopy::Copied { key };
                     } else {
-                        crate::shell::notifications::emit_outcome(
+                        super::super::notify_sessions_error(
                             s,
-                            crate::shell::notifications::Category::Sessions,
-                            None,
                             crate::strings::t("messageSection.quote.copyFailed"),
-                            true,
                         );
                         s.transcript_display.children.report_copy = ReportCopy::Failed { key };
                     }
@@ -279,12 +276,15 @@ impl Children {
                     let _ = (tx, baseline);
                     // On the web, never write to the clipboard asynchronously after an HTTP
                     // round trip: stage the payload so the user's next click writes it directly.
-                    if matches!(key, CopyKey::Prompt { .. }) {
-                        crate::shell::notifications::emit(
-                            s,
-                            crate::shell::notifications::Category::Copy,
+                    if matches!(key, CopyKey::Prompt { .. })
+                        && let Some(source) = crate::settings::notification_source(s)
+                    {
+                        s.notifications.enqueue_outcome(
+                            source,
+                            crate::settings::notification_routing::Category::Copy,
                             Some(crate::strings::t("messageItem.actions.copy").to_owned()),
                             crate::strings::t("rune.ready"),
+                            false,
                         );
                     }
                     s.transcript_display.children.report_copy =
@@ -294,12 +294,9 @@ impl Children {
             }
             _ => {
                 if matches!(key, CopyKey::ToolSection(_) | CopyKey::Prompt { .. }) {
-                    crate::shell::notifications::emit_outcome(
+                    super::super::notify_sessions_error(
                         s,
-                        crate::shell::notifications::Category::Sessions,
-                        None,
                         crate::strings::t("messageSection.quote.copyFailed"),
-                        true,
                     );
                 }
                 s.transcript_display.children.report_copy = ReportCopy::Failed { key };

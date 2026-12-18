@@ -9,11 +9,11 @@ use codenomad_client::{Receiver, Sender, bounded};
 use rune_theme_codenomad::catalogue;
 use std::sync::Arc;
 
-pub(crate) struct LocalPathFallback {
-    pub(crate) backend: crate::backend::Backend,
-    pub(crate) directory: String,
-    pub(crate) path: String,
-    pub(crate) line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+struct LocalPathFallback {
+    backend: crate::backend::Backend,
+    directory: String,
+    path: String,
+    line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
 }
 
 struct PendingFallback {
@@ -83,6 +83,22 @@ impl Default for Host {
 }
 
 impl Host {
+    pub(crate) const fn open_local_path_fn(
+        &self,
+    ) -> fn(
+        &mut State,
+        String,
+        LocalPathKeep,
+        Option<(
+            crate::backend::Backend,
+            String,
+            String,
+            Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+        )>,
+    ) {
+        open_local_path
+    }
+
     pub(crate) fn can_open_worktree(&self, s: &State) -> bool {
         local_project_backend(s).is_some()
     }
@@ -219,21 +235,32 @@ pub(crate) fn open_worktree_folder(s: &mut State, slug: String, expected_dir: St
     true
 }
 
-pub(crate) fn open_local_path(
+fn open_local_path(
     s: &mut State,
     path: String,
     keep: LocalPathKeep,
-    fallback: Option<LocalPathFallback>,
+    fallback: Option<(
+        crate::backend::Backend,
+        String,
+        String,
+        Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    )>,
 ) {
     s.workspace_open.local_open_seq = s.workspace_open.local_open_seq.wrapping_add(1);
     let seq = s.workspace_open.local_open_seq;
     let generation = s.workspace_open.generation;
     let language = locale().to_owned();
-    let pending_fallback = fallback.map(|target| PendingFallback {
-        target,
-        reader_before: current_reader_target(s),
-        web_preview_before: crate::preview::is_showing_for_active_session(s),
-    });
+    let pending_fallback =
+        fallback.map(|(backend, directory, path, line_target)| PendingFallback {
+            target: LocalPathFallback {
+                backend,
+                directory,
+                path,
+                line_target,
+            },
+            reader_before: current_reader_target(s),
+            web_preview_before: crate::preview::is_showing_for_active_session(s),
+        });
 
     #[cfg(test)]
     if let Some(mut hook) = s.workspace_open.local_open_hook.take() {

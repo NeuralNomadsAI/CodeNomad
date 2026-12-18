@@ -227,12 +227,9 @@ pub(super) fn append_steps(
                     ) {
                         tx.copy(json);
                     } else {
-                        crate::shell::notifications::emit_outcome(
+                        super::super::notify_sessions_error(
                             s,
-                            crate::shell::notifications::Category::Sessions,
-                            None,
                             t("messageSection.quote.copyFailed"),
-                            true,
                         );
                     }
                 }),

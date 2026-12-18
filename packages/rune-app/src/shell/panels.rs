@@ -1,6 +1,5 @@
 mod header;
 mod header_menu;
-pub(crate) use header::{context_avail_tokens, header_mounted};
 pub(crate) use header_menu::TRIGGER as HEADER_MENU_TRIGGER;
 
 use super::{panel_keys, right_panel, sidebar};

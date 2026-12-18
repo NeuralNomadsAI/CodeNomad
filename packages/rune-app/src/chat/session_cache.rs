@@ -79,7 +79,7 @@ pub(crate) fn remember(s: &mut State) {
             .filter(|row| !s.composer.is_optimistic(&row.id))
             .cloned()
             .collect();
-        let avail = crate::shell::context_avail_tokens(s);
+        let avail = s.shell.context_avail_tokens(s);
         let history_bounds = s.tool_diff_preferences.history_bounds.get();
         let bookmark = s.reader.as_ref().map_or_else(
             || {

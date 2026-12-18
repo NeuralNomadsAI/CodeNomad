@@ -213,13 +213,7 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool) -> Option<El> {
                         {
                             tx.copy(source);
                         } else {
-                            crate::shell::notifications::emit_outcome(
-                                s,
-                                crate::shell::notifications::Category::Sessions,
-                                None,
-                                t("messageSection.quote.copyFailed"),
-                                true,
-                            );
+                            super::notify_sessions_error(s, t("messageSection.quote.copyFailed"));
                         }
                     }),
                 )

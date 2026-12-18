@@ -122,7 +122,7 @@ pub(crate) fn handle_unauthorized(s: &mut State, backend: &crate::backend::Backe
     }
 }
 
-pub(crate) use panels::{Panels, header_mounted, toggle as toggle_panel};
+pub(crate) use panels::{Panels, toggle as toggle_panel};
 pub(crate) use right_panel::effective_active_tab as right_panel_shown_tab;
 
 pub(crate) fn host_supports_remote_control(s: &State) -> bool {
@@ -261,11 +261,6 @@ fn body(
     panels::view(s, touch_controls(s, cx), has_project, body)
 }
 
-pub(crate) fn history_loading() -> El {
-    let loading = t("history.navigation.loading");
-    rune_theme_codenomad::shell::loading_conversation(loading)
-}
-
 pub(crate) fn panel_reads_deferred(s: &State) -> bool {
     crate::launcher::pending_selection(s).is_some()
         || (!s.screen.is_launcher()
@@ -288,32 +283,35 @@ pub(crate) fn right_panel_visible(s: &State) -> bool {
         && s.shell.visible(1)
 }
 
-pub fn reader(
-    s: &State,
-    layout: rune_theme_codenomad::interruption::SessionLayout,
-    compact_preview: bool,
-    history: impl FnOnce() -> El,
-) -> El {
-    if crate::preview::has_active_preview(s) {
-        rune_theme_codenomad::web_preview::in_session(
-            crate::preview::view::view_with_toolbar(s, compact_preview),
-            layout,
-            compact_preview,
-        )
-    } else if crate::git::has_preview(s) {
-        crate::git::reader(s, crate::workspace::draft_changed)
-    } else if crate::files::has_preview(s) {
-        crate::files::view::in_shell(
-            s,
-            crate::files::view::AttachHooks {
-                draft_admissible: crate::workspace::attachment_draft_admissible,
-                draft_changed: crate::workspace::draft_changed,
-            },
-        )
-    } else if workspace::mission_has_reader(s) {
-        workspace::mission_reader(s).remaining()
-    } else {
-        history()
+impl Panels {
+    pub(crate) fn reader(
+        &self,
+        s: &State,
+        layout: rune_theme_codenomad::interruption::SessionLayout,
+        compact_preview: bool,
+        history: impl FnOnce() -> El,
+    ) -> El {
+        if crate::preview::has_active_preview(s) {
+            rune_theme_codenomad::web_preview::in_session(
+                crate::preview::view::view_with_toolbar(s, compact_preview),
+                layout,
+                compact_preview,
+            )
+        } else if crate::git::has_preview(s) {
+            crate::git::reader(s, crate::workspace::draft_changed)
+        } else if crate::files::has_preview(s) {
+            crate::files::view::in_shell(
+                s,
+                crate::files::view::AttachHooks {
+                    draft_admissible: crate::workspace::attachment_draft_admissible,
+                    draft_changed: crate::workspace::draft_changed,
+                },
+            )
+        } else if workspace::mission_has_reader(s) {
+            workspace::mission_reader(s).remaining()
+        } else {
+            history()
+        }
     }
 }
 
@@ -338,8 +336,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= command_palette::poll(s, tx);
     changed
 }
-
-pub(crate) use panels::context_avail_tokens;
 
 fn connection(s: &State) -> &'static str {
     t(match s.phase {

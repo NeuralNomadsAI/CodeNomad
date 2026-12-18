@@ -27,7 +27,7 @@ pub(crate) fn history_open(s: &State) -> bool {
     s.notifications.in_app.is_open()
 }
 
-pub(crate) fn relay_notice(s: &mut State, event: codenomad_client::transport::WorkspaceEvent) {
+fn relay_notice(s: &mut State, event: codenomad_client::transport::WorkspaceEvent) {
     if let Some((target, _)) = crate::workspace::notification_target(s)
         && let Some(source) = crate::settings::bound_backend(s)
     {
@@ -171,6 +171,12 @@ impl Default for Host {
 }
 
 impl Host {
+    pub(crate) const fn relay_notice_fn(
+        &self,
+    ) -> fn(&mut State, codenomad_client::transport::WorkspaceEvent) {
+        relay_notice
+    }
+
     pub(crate) fn has_visible_bubbles(&self) -> bool {
         self.in_app.has_visible_bubbles()
     }

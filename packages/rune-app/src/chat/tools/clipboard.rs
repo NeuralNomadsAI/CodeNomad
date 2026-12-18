@@ -95,12 +95,9 @@ pub(super) fn copy(
                             ) {
                                 tx.copy(source);
                             } else {
-                                crate::shell::notifications::emit_outcome(
+                                super::notify_sessions_error(
                                     s,
-                                    crate::shell::notifications::Category::Sessions,
-                                    None,
                                     t("messageSection.quote.copyFailed"),
-                                    true,
                                 );
                             }
                             None
@@ -144,12 +141,9 @@ pub(super) fn copy(
                             {
                                 tx.copy(source);
                             } else {
-                                crate::shell::notifications::emit_outcome(
+                                super::notify_sessions_error(
                                     s,
-                                    crate::shell::notifications::Category::Sessions,
-                                    None,
                                     t("messageSection.quote.copyFailed"),
-                                    true,
                                 );
                             }
                             None

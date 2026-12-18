@@ -1,10 +1,15 @@
-use crate::{Phase, State, agent_view, chat, git, shell, strings::t, transcript};
+use crate::{Phase, State, agent_view, chat, git, strings::t, transcript};
 use rune::{Cx, El};
 use rune_theme_codenomad::{
     empty_state::{self, EmptyStateCopy},
     interruption, layout,
     layout::Layout,
 };
+
+fn history_loading() -> El {
+    let loading = t("history.navigation.loading");
+    rune_theme_codenomad::shell::loading_conversation(loading)
+}
 
 fn branded_empty_state(s: &State, cx: &Cx<State>, no_session: bool, viewport_key: &str) -> El {
     let width = cx
@@ -170,7 +175,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
             ))
         }
     } else {
-        history.child(shell::history_loading())
+        history.child(history_loading())
     };
     let surface = interruption::session_surface(layout)
         .child(layout::thin_scroll_bar(history))
@@ -225,7 +230,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(super::media::preview(s, cx.is_reduced_motion()));
     super::message_actions::overlays(s, &mut overlays);
     let has_controls =
-        !crate::shell::header_mounted(s) && crate::settings::transcript_filters::available(s);
+        !s.shell.header_mounted(s) && crate::settings::transcript_filters::available(s);
     let controls = if has_controls {
         crate::settings::transcript_filters::overlay(s, &mut overlays, cx.touch_controls(), 0.0);
         crate::settings::transcript_filters::trigger(s, cx.touch_controls()).map(|button| {
@@ -327,7 +332,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(chat::reading::jump_commit_probe(s))
             .children(controls)
             .children(restore)
-            .child(shell::reader(s, layout, compact_preview, || {
+            .child(s.shell.reader(s, layout, compact_preview, || {
                 let empty = session_is_empty(s);
                 let touch = cx.touch_controls();
                 let history = super::tools::duration::observe_clip(
@@ -339,7 +344,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .children(super::receipts::session(s))
                         .children(
                             (s.messages.is_empty() && awaiting_first_window(s))
-                                .then(shell::history_loading),
+                                .then(history_loading),
                         )
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
                         .child(
