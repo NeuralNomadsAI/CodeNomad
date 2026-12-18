@@ -9,60 +9,54 @@ use reqwest::{
     redirect::{Attempt, Policy},
 };
 
-pub(super) const CONNECT_BUDGET: Duration = Duration::from_secs(5);
-pub(super) const TOTAL_BUDGET: Duration = Duration::from_secs(10);
+pub(crate) const CONNECT_BUDGET: Duration = Duration::from_secs(5);
+pub(crate) const TOTAL_BUDGET: Duration = Duration::from_secs(10);
 /// Aggregate probe budget of the releases.atom walk: once the walk's cumulative elapsed
 /// time exceeds it, no further entries are probed (the walk uses what it gathered or misses
 /// to the API page loop). Bounds a feed of unresponsive probe routes to ~25 s of spend.
-pub(super) const WALK_PROBE_BUDGET: Duration = Duration::from_secs(25);
+pub(crate) const WALK_PROBE_BUDGET: Duration = Duration::from_secs(25);
+/// 1 MiB bound for an atom feed body.
+pub(crate) const ATOM_LIMIT: usize = 1 << 20;
 const MAX_REDIRECTS: usize = 5;
-const ATOM_LIMIT: usize = 1 << 20;
 
 /// Cumulative deadline for an atom walk's probe spend: consult before an entry's probes.
 /// Once expired it stays expired for the rest of the walk.
-pub(super) struct ProbeDeadline {
+pub(crate) struct ProbeDeadline {
     start: std::time::Instant,
     budget: Duration,
 }
 
 impl ProbeDeadline {
-    pub(super) fn new(budget: Duration) -> Self {
+    pub(crate) fn new(budget: Duration) -> Self {
         Self { start: std::time::Instant::now(), budget }
     }
 
-    pub(super) fn expired(&self) -> bool {
+    pub(crate) fn expired(&self) -> bool {
         self.start.elapsed() >= self.budget
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct AtomEntry {
-    pub(super) tag: String,
-    pub(super) updated: Option<String>,
-    pub(super) content: Option<String>,
+pub(crate) struct AtomEntry {
+    pub(crate) tag: String,
+    pub(crate) updated: Option<String>,
+    pub(crate) content: Option<String>,
 }
 
-pub(super) struct FreeSources {
+pub(crate) struct FreeSources {
     client: Client,
     download: Url,
     allow_http: bool,
 }
 
 impl FreeSources {
-    /// `api_base` is the monitor's API base (https://api.github.com/ or an http fixture base).
-    /// The download base is derived: the base itself when http, else https://github.com/.
-    pub(super) fn new(api_base: &Url) -> Result<Self, ()> {
-        let allow_http = api_base.scheme() == "http";
-        let download = if allow_http {
-            api_base.clone()
-        } else if api_base.scheme() == "https" {
-            Url::parse("https://github.com/").map_err(|_| ())?
-        } else {
-            return Err(());
-        };
+    /// `download_base` is the derived github.com base: `https://github.com/` for a
+    /// production https API base, or the http fixture base itself. The client carries the
+    /// caller's user agent (github.com refuses UA-less requests).
+    pub(crate) fn new(download_base: Url, user_agent: &str) -> Result<Self, ()> {
+        let allow_http = download_base.scheme() == "http";
         let mut builder = Client::builder()
-            // github.com refuses UA-less requests; the monitor's API client sends the same.
-            .user_agent("CodeNomad-CLI")
+            .user_agent(user_agent.to_owned())
             .connect_timeout(CONNECT_BUDGET)
             .timeout(TOTAL_BUDGET)
             .redirect(Policy::custom(move |attempt: Attempt| {
@@ -85,20 +79,21 @@ impl FreeSources {
             builder = builder.no_proxy();
         }
         let client = builder.build().map_err(|_| ())?;
-        Ok(Self { client, download, allow_http })
+        Ok(Self { client, download: download_base, allow_http })
     }
 
-    /// `{download}/{owner}/{repo}/…` request URL, None when the base cannot host path segments.
-    fn url(&self, repo: &str, tail: &[&str]) -> Option<Url> {
+    /// `{download_base}/{repo_path}/{tail…}` request URL (`repo_path` is `owner/repo`),
+    /// None when the base cannot host path segments.
+    pub(crate) fn url(&self, repo_path: &str, tail: &[&str]) -> Option<Url> {
         let mut url = self.download.clone();
-        url.path_segments_mut().ok()?.clear().extend(repo.split('/')).extend(tail.iter().copied());
+        url.path_segments_mut().ok()?.clear().extend(repo_path.split('/')).extend(tail.iter().copied());
         Some(url)
     }
 
-    /// Tag from GET {download}/{owner}/{repo}/releases/latest (redirects followed, final
+    /// Tag from GET {download}/{repo_path}/releases/latest (redirects followed, final
     /// URL strictly validated) — None on any miss.
-    pub(super) async fn stable_redirect_tag(&self, repo: &str) -> Option<String> {
-        let url = self.url(repo, &["releases", "latest"])?;
+    pub(crate) async fn stable_redirect_tag(&self, repo_path: &str) -> Option<String> {
+        let url = self.url(repo_path, &["releases", "latest"])?;
         let response = self.client.get(url).send().await.ok()?;
         // Status-only: the redirect's final URL is the signal; the body is never read. A miss
         // status (an error page landing) is no tag at all.
@@ -106,7 +101,7 @@ impl FreeSources {
             return None;
         }
         let final_url = response.url();
-        let tag = final_url.path().strip_prefix(&format!("/{}/releases/tag/", repo))?;
+        let tag = final_url.path().strip_prefix(&format!("/{repo_path}/releases/tag/"))?;
         // Scheme https, or http only when the download base is http; host and port must equal
         // the download base's. Query and fragment are ignored. Percent-escaped tags are refused:
         // rune tags never need escaping and an escaped tag would not round-trip into the offer.
@@ -119,16 +114,22 @@ impl FreeSources {
         valid.then(|| tag.to_owned())
     }
 
-    /// Status-only GET {download}/{owner}/{repo}/releases/download/{tag}/{asset} — true only on 2xx.
-    pub(super) async fn asset_exists(&self, repo: &str, tag: &str, asset: &str) -> bool {
-        let Some(url) = self.url(repo, &["releases", "download", tag, asset]) else { return false };
+    /// Status-only GET {download}/{repo_path}/releases/download/{tag}/{asset} — true only on 2xx.
+    pub(crate) async fn asset_exists(&self, repo_path: &str, tag: &str, asset: &str) -> bool {
+        let Some(url) = self.url(repo_path, &["releases", "download", tag, asset]) else { return false };
         matches!(self.client.get(url).send().await, Ok(response) if response.status().is_success())
     }
 
-    /// Entries of GET {download}/{owner}/{repo}/releases.atom — None on any transport, non-2xx,
+    /// Status-only GET of an externally built URL (e.g. a release asset URL the caller
+    /// percent-encoded per segment) — 2xx = true; the body is dropped unread.
+    pub(crate) async fn probe_url(&self, url: &Url) -> bool {
+        matches!(self.client.get(url.clone()).send().await, Ok(response) if response.status().is_success())
+    }
+
+    /// Entries of GET {download}/{repo_path}/releases.atom — None on any transport, non-2xx,
     /// oversize, or parse miss.
-    pub(super) async fn atom_feed(&self, repo: &str) -> Option<Vec<AtomEntry>> {
-        let url = self.url(repo, &["releases.atom"])?;
+    pub(crate) async fn atom_feed(&self, repo_path: &str) -> Option<Vec<AtomEntry>> {
+        let url = self.url(repo_path, &["releases.atom"])?;
         let mut response = self.client.get(url).send().await.ok()?;
         if !response.status().is_success() {
             return None;
@@ -146,7 +147,7 @@ impl FreeSources {
 
 /// Hand-rolled, fail-closed parser: None when the bytes are not a feed; Some(entries)
 /// (possibly empty) otherwise, preserving document order (newest-first).
-pub(super) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
+pub(crate) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
     let text = std::str::from_utf8(bytes).ok()?;
     if !text.contains("<feed") {
         return None;

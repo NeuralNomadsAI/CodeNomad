@@ -10,6 +10,16 @@ use super::{OfferResult, compare_versions, is_alpha};
 const MAX_RELEASE_PAGES: usize = 20;
 const PAGE_SIZE: usize = 30;
 
+/// The monitor's free download base, derived from its API base: the base itself when it is
+/// an http fixture base, `https://github.com/` when https, None otherwise.
+fn free_download_base(api_base: &Url) -> Option<Url> {
+    match api_base.scheme() {
+        "http" => Some(api_base.clone()),
+        "https" => Some(Url::parse("https://github.com/").ok()?),
+        _ => None,
+    }
+}
+
 /// Fetch failure, carrying the rate-limit reset hint when GitHub answered 403 or 429.
 #[derive(Debug, Default, Clone)]
 pub(super) struct FetchError {
@@ -118,7 +128,8 @@ pub(super) async fn latest_stable_only(
 ) -> Result<(Option<Value>, Option<(String, String)>), FetchError> {
     // Free path first (spec Stage 1): zero api.github.com requests on the happy path; every
     // miss falls back silently to the API walk below.
-    if let Ok(free) = free::FreeSources::new(&base)
+    if let Some(download) = free_download_base(&base)
+        && let Ok(free) = free::FreeSources::new(download, "CodeNomad-CLI")
         && let Some(tag) = free.stable_redirect_tag(repo).await
         && is_rune_stable_tag(&tag)
         && free.asset_exists(repo, &tag, "latest-rune.json").await
@@ -355,7 +366,8 @@ pub(super) async fn latest(
     // Free branch (spec Stage 2): the releases.atom walk costs zero api.github.com requests on
     // the happy path. A walk with no probe-complete channel match is a whole-branch miss and the
     // API page loop below runs exactly as before.
-    if let Ok(free) = free::FreeSources::new(&origin)
+    if let Some(download) = free_download_base(&origin)
+        && let Ok(free) = free::FreeSources::new(download, "CodeNomad-CLI")
         && let Some(entries) = free.atom_feed(repo).await
     {
         let mut free_walk =
