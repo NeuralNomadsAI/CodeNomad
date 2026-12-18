@@ -21,7 +21,6 @@
     "packages/opencode-plugins/src/missions-v3/runtime-lifecycle.test.ts": 2168,
     "packages/opencode-plugins/src/missions-v3/runtime.test.ts": 1571,
     "packages/opencode-plugins/src/missions-v3/suspended-tick.test.ts": 1456,
-    "packages/opencode-plugins/src/opencode/automation-plugin.ts": 930,
     "packages/opencode-plugins/src/opencode/session-pruning/navigation-store.ts": 840,
     "packages/rune-app/fixtures/providers-web-fixture.mjs": 1621,
     "packages/rune-app/src/agent/form_view_tests.rs": 9347,
