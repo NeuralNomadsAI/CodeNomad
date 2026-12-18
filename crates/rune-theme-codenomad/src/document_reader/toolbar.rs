@@ -1,11 +1,12 @@
-use super::*;
 pub use crate::icons::PAPERCLIP;
 use crate::{
+    Length, Space,
     icon_button::{IconButton, IconButtonProfile},
     icons::{CHEVRON_DOWN, CHEVRON_UP, COPY},
     search_field::{FieldSize, SearchField},
+    tokens,
 };
-use rune::{TextEdit, Tx};
+use rune::{El, Icon, TextEdit, Tx};
 use std::rc::Rc;
 
 // Lucide glyphs, the source of the Files controls.

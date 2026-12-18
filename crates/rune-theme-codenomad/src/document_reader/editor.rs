@@ -1,6 +1,15 @@
-use super::*;
-use crate::button::{Button, ButtonVariant, confirm_footer};
-use rune::{TextEdit, Tx};
+use super::source_code::{
+    SearchHighlights, gutter_style, gutter_width, line_count, source_font_for, source_spans,
+    source_view_for, source_width_for,
+};
+use crate::{
+    Length, Space,
+    button::{Button, ButtonVariant, confirm_footer},
+    kit,
+    layout::Layout,
+    tokens,
+};
+use rune::{El, TextEdit, Tx};
 use rune_kit::CodeEditor;
 pub use rune_kit::code_editor::{FoldByteMap, FoldMap, FoldRange};
 use std::sync::OnceLock;
