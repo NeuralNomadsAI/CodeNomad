@@ -991,5 +991,10 @@ async fn rate_limited_monitor_waits_for_reset_before_next_cycle() {
     stop.cancel();
     monitor.await.unwrap();
     server.abort();
-    std::fs::remove_dir_all(dir).unwrap();
+    // Windows keeps the settings/native handles inside `dir` open while the
+    // app is alive (sharing violation), so release it before cleanup and
+    // tolerate a straggler lock instead of failing the run (tests.rs does the
+    // same for its temp dirs).
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
 }
