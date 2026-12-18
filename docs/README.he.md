@@ -70,7 +70,7 @@ codenomad-rs serve --remote-control
 
 ## דרישות מערכת
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: מינימום **2.4.2**, מומלץ **2.6.3**.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: מינימום **2.4.2**, מומלץ **2.6.4**.
 - **[Git](https://git-scm.com/downloads)**: נדרש ב-`PATH` של השרת לפעולות Git ו-worktrees (ללא Git ניתן לעבוד במצב תיקייה בלבד).
 
 ---
