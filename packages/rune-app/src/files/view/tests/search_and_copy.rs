@@ -180,8 +180,12 @@ fn reader_attachments_distinguish_the_same_path_in_two_checkouts() {
         rt.update(|s, tx| {
             s.draft = rune::TextEdit::new("");
             s.composer.picker.set_attachments_supported(true);
+            let hooks = AttachHooks {
+                draft_admissible: crate::workspace::attachment_draft_admissible,
+                draft_changed: crate::workspace::draft_changed,
+            };
             for directory in ["/private", "/review", "/review"] {
-                attach_path_to_composer(s, directory, "lib.rs", false, tx);
+                attach_path_to_composer(s, directory, "lib.rs", false, hooks, tx);
             }
         });
         let s = &rt.state;

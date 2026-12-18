@@ -64,7 +64,9 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                                 Some(true) => {
                                     #[cfg(target_arch = "wasm32")]
                                     super::refresh_browser_file_wrap(s);
-                                    crate::workspace::close_mission_reader(s);
+                                    if let Some(ui) = &mut s.workspace {
+                                        ui.close_mission_reader();
+                                    }
                                 }
                                 Some(false) => {
                                     let bounds = s.tool_diff_preferences.history_bounds.get();

@@ -91,7 +91,8 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                         if crate::shell::workspace_open::can_open(s) {
                             crate::shell::workspace_open::open(s, WorkspaceTarget::Folder);
                         } else if can_browse {
-                            crate::launcher::browse(s, tx);
+                            let browse = s.titlebar_menu.hooks.launcher.browse;
+                            browse(s, tx);
                         }
                     },
                 ),
@@ -417,7 +418,10 @@ pub(super) fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             true,
             None,
             None,
-            crate::launcher::trigger_desktop_update_check,
+            |s, tx| {
+                let check = s.titlebar_menu.hooks.launcher.trigger_desktop_update_check;
+                check(s, tx);
+            },
         ),
         TitlebarMenuEntry::Separator,
         menu_item(

@@ -6,6 +6,7 @@ mod diff;
 mod history;
 mod lifecycle;
 mod menu;
+mod placement;
 mod preview;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 mod probes;
@@ -30,6 +31,7 @@ pub(crate) use binding::{
     worktrees_inventory,
 };
 pub(crate) use diff::DiffPreferences;
+pub(crate) use placement::{PlacementServer, can_reconcile_placement, placement_server};
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use probes::{probe_observable_error, probe_slots_diagnostic};
 #[cfg(test)]

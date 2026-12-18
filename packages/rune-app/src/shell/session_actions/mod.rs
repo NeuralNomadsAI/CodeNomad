@@ -415,8 +415,14 @@ pub(in crate::shell) fn favorites_version(s: &State) -> u64 {
     s.session_actions.favorites_version
 }
 
+impl Host {
+    pub(crate) fn favorite_ids(&self) -> HashSet<String> {
+        self.favorites.clone()
+    }
+}
+
 pub(crate) fn favorite_ids(s: &State) -> HashSet<String> {
-    s.session_actions.favorites.clone()
+    s.session_actions.favorite_ids()
 }
 
 pub(crate) fn is_expanded(s: &State, session_id: &str) -> bool {

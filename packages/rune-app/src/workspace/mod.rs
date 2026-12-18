@@ -36,6 +36,8 @@ pub(crate) use state::busy;
 pub(crate) use state::contains_project;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use state::evict_for_probe;
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+pub(crate) use state::file_wrap;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,6 +50,8 @@ pub(crate) use state::profile_policy_changed;
 pub(crate) use state::revoke_cached_sessions;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use state::set_files_tab;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use state::toggle_file_wrap;
 pub(crate) use state::{
     Activation, MAX_WINDOW_DEVICE_FILES, NotificationTarget, SessionRowStatus, SessionStatus,
     StashedTemporary, TemporaryTabInfo, Ui, active_has_clearable_badges, active_project_title,
@@ -61,7 +65,7 @@ pub(crate) use state::{
     close_after_keep, close_mission_reader, close_ordinary, close_unlisted_sidecar_tabs,
     confirm_unconfirmed, connected, conversation_stream_clients_for, deliver_detached_events,
     detach_dead_temporary, detach_stopped_temporary, detached_workspace_ids, draft_changed,
-    event_workspace_id, file_draft_status, file_wrap, finish_discarded, finish_saved_command,
+    event_workspace_id, file_draft_status, finish_discarded, finish_saved_command,
     forget_deleted_session_markers, has_conversation_stream_for, has_detached_panels,
     has_saved_command, has_tab_key, has_temporary_tabs, has_unconfirmed,
     has_unopened_detached_panels, hidden_temporary_recent_folders, icon_session_status,
@@ -87,19 +91,52 @@ pub(crate) use state::{
     sidecar_tab_active, stash_for_discard, stashed_has_in_memory_state, status,
     stop_unlisted_detached, suspend_missions, switch_tab_for_child, sync_no_session_draft,
     tab_folder, tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection,
-    temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full, unselect_missing,
-    unselect_session, viewed_session, waiting_saved_server, window_inline_usage_without_history,
-    workspace_notification, workspace_recent_folders,
+    temporary_tab_info, unselect_missing, unselect_session, viewed_session, waiting_saved_server,
+    window_inline_usage_without_history, workspace_notification, workspace_recent_folders,
 };
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) use state::{TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state};
 #[cfg(test)]
 pub(crate) use state::{conversation_stream_clients, files_tab, open_tab_for_workspace};
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
 
 pub(crate) fn can_change_session(s: &crate::State) -> bool {
-    input_ready(s) && !unconfirmed_drafts_full(s)
+    s.workspace
+        .as_ref()
+        .is_none_or(|ui| ui.can_change_session(s))
+}
+
+pub(crate) fn preview_hooks() -> crate::preview::WorkspaceHooks {
+    crate::preview::WorkspaceHooks {
+        #[cfg(any(
+            test,
+            target_arch = "wasm32",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux"
+        ))]
+        draft_changed,
+        select_tab: select,
+        close_tab: close,
+    }
+}
+
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+pub(crate) fn attach_files_to_shell_fixture(s: &mut crate::State, mut ui: crate::files::Ui) {
+    let backend = ui.fixture_backend();
+    let project = crate::catalog::Project {
+        id: backend.workspace.clone(),
+        path: ui.tree.directory().into(),
+        temporary: false,
+    };
+    s.screen.launcher_mut().unwrap().project = Some(project.clone());
+    s.workspace = Some(Ui::new());
+    opened(s, &project);
+    bound(s, &backend);
+    set_files_tab(s, true);
+    s.shell.wanted = [Some([false, ui.panel]); 2];
+    ui.set_shell_managed(true);
+    s.files = Some(ui);
+    crate::git::connected(s, &backend);
 }
 
 use crate::composer::draft_storage::SavedParts;

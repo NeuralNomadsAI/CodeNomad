@@ -147,7 +147,7 @@ pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
     });
 }
 
-pub(crate) fn detach_session(s: &mut crate::State) {
+pub(crate) fn detach_session(s: &mut crate::State) -> bool {
     let backend = s.screen.launcher().and_then(|launcher| {
         let mut backend = launcher.connection.clone()?;
         backend.workspace.clone_from(&launcher.project.as_ref()?.id);
@@ -171,9 +171,7 @@ pub(crate) fn detach_session(s: &mut crate::State) {
     }
     let attach_git = s.git.owner.is_none() && backend.is_some();
     crate::git::detach_session_owner(s, backend.as_ref(), is_online);
-    if attach_git {
-        crate::workspace::restore_files_mode(s);
-    }
+    attach_git
 }
 
 pub(crate) fn project_opened(s: &mut crate::State) {
@@ -196,25 +194,6 @@ pub(crate) fn project_opened(s: &mut crate::State) {
         files.online(stream_online);
     }
     crate::git::online(s, stream_online);
-}
-
-#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
-pub(crate) fn attach_to_shell_fixture(s: &mut crate::State, mut ui: Ui) {
-    let backend = ui.backend.clone();
-    let project = crate::catalog::Project {
-        id: backend.workspace.clone(),
-        path: ui.tree.directory().into(),
-        temporary: false,
-    };
-    s.screen.launcher_mut().unwrap().project = Some(project.clone());
-    s.workspace = Some(crate::workspace::Ui::new());
-    crate::workspace::opened(s, &project);
-    crate::workspace::bound(s, &backend);
-    crate::workspace::set_files_tab(s, true);
-    s.shell.wanted = [Some([false, ui.panel]); 2];
-    ui.shell_managed = true;
-    s.files = Some(ui);
-    crate::git::connected(s, &backend);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -439,7 +439,11 @@ pub fn scene_is(name: &str) -> bool {
 pub fn folder_picker_available() -> bool {
     cfg!(not(any(target_arch = "wasm32", mobile)))
 }
-pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
+pub fn pick_folder(
+    s: &mut crate::State,
+    tx: &mut rune::Tx,
+    on_open: fn(&mut crate::State, &mut rune::Tx),
+) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();
@@ -458,7 +462,7 @@ pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
                 match result {
                     Ok(Some(path)) => {
                         l.folder = rune::edit::TextEdit::new(path.to_string_lossy());
-                        crate::launcher::open(s, tx);
+                        on_open(s, tx);
                     }
                     Ok(None) => {}
                     Err(_) => l.error = Some("rune.open_error"),
@@ -468,7 +472,7 @@ pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = tx;
+        let _ = (tx, on_open);
         if let Some(launcher) = s.screen.launcher_mut() {
             launcher.error = Some("rune.open_error");
         }

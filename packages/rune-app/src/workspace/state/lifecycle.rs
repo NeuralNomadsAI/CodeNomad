@@ -6,20 +6,15 @@ use super::{
 use crate::platform;
 use std::collections::HashSet;
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TabHoldState {
-    Live,
-    Suspended,
-    Closed,
-}
-
-/// Browser authority belongs to the connected project occurrence, independently of its selection.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend)> {
-    let launcher = s.screen.launcher();
-    s.workspace.iter().flat_map(move |ui| {
-        ui.entries
+impl super::Ui {
+    /// Browser authority belongs to the connected project occurrence, independently of its selection.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn browser_projects<'a>(
+        &'a self,
+        s: &'a State,
+    ) -> impl Iterator<Item = (&'a str, Backend)> + 'a {
+        let launcher = s.screen.launcher();
+        self.entries
             .iter()
             .enumerate()
             .filter_map(move |(index, entry)| {
@@ -40,7 +35,7 @@ pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend
                 {
                     return None;
                 }
-                if index == ui.active {
+                if index == self.active {
                     let l = launcher?;
                     let current = l.connection.as_ref()?;
                     if l.project.as_ref().map(|p| &p.id) != Some(&project.id)
@@ -51,8 +46,8 @@ pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend
                     {
                         return None;
                     }
-                } else if inactive_tab_hold_state(s, &entry.key, Some(&project.id))
-                    != TabHoldState::Live
+                } else if self.inactive_tab_hold_state(&entry.key, Some(&project.id))
+                    != crate::preview::TabHoldState::Live
                 {
                     return None;
                 }
@@ -66,64 +61,78 @@ pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend
                     },
                 ))
             })
-    })
-}
+    }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) fn browser_sessions<'a>(s: &'a State, tab: &str) -> impl Iterator<Item = &'a str> {
-    let entry = s
-        .workspace
-        .as_ref()
-        .and_then(|ui| ui.entries.iter().find(|e| e.key == tab));
-    entry
-        .into_iter()
-        .flat_map(|entry| entry.idle_markers.live_sessions())
-}
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn browser_sessions<'a>(
+        &'a self,
+        tab: &str,
+    ) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.entries
+            .iter()
+            .find(|e| e.key == tab)
+            .into_iter()
+            .flat_map(|entry| entry.idle_markers.live_sessions())
+    }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) fn inactive_tab_hold_state(
-    s: &State,
-    tab_key: &str,
-    workspace_id: Option<&str>,
-) -> TabHoldState {
-    let Some(ui) = s.workspace.as_ref() else {
-        return TabHoldState::Live;
-    };
-    let Some(entry) = ui.entries.iter().find(|entry| entry.key == tab_key) else {
-        return TabHoldState::Closed;
-    };
-    if let Some(ws_id) = workspace_id {
-        let same_project = entry
-            .project
-            .as_ref()
-            .is_some_and(|project| project.id == ws_id)
-            || (entry.project.is_none()
-                && entry
-                    .binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.workspace == ws_id));
-        if !same_project
-            || entry
-                .cache
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn inactive_tab_hold_state(
+        &self,
+        tab_key: &str,
+        workspace_id: Option<&str>,
+    ) -> crate::preview::TabHoldState {
+        let Some(entry) = self.entries.iter().find(|entry| entry.key == tab_key) else {
+            return crate::preview::TabHoldState::Closed;
+        };
+        if let Some(ws_id) = workspace_id {
+            let same_project = entry
+                .project
                 .as_ref()
-                .is_some_and(|cache| cache.workspace_stopped(ws_id))
-        {
-            return TabHoldState::Closed;
+                .is_some_and(|project| project.id == ws_id)
+                || (entry.project.is_none()
+                    && entry
+                        .binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.workspace == ws_id));
+            if !same_project
+                || entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.workspace_stopped(ws_id))
+            {
+                return crate::preview::TabHoldState::Closed;
+            }
+        }
+        if entry.cache.as_ref().is_some_and(Cache::is_hold_suspended) {
+            return crate::preview::TabHoldState::Suspended;
+        }
+        crate::preview::TabHoldState::Live
+    }
+
+    pub(crate) fn active_workspace(&self) -> Option<(&str, &Workspace)> {
+        let entry = self.entries.get(self.active)?;
+        let Tab::Workspace(saved) = &entry.saved else {
+            return None;
+        };
+        Some((&entry.key, saved))
+    }
+
+    pub(crate) fn active_session(&self) -> Option<&str> {
+        match &self.entries[self.active].saved {
+            Tab::Workspace(w) => w.active_session_id.as_deref(),
+            Tab::Blank | Tab::SideCar(_) => None,
         }
     }
-    if entry.cache.as_ref().is_some_and(Cache::is_hold_suspended) {
-        return TabHoldState::Suspended;
+
+    pub(crate) fn schedule_catalogue(&mut self) {
+        if cfg!(not(target_arch = "wasm32")) {
+            self.entries[self.active].catalogue.schedule(self.clock);
+        }
     }
-    TabHoldState::Live
 }
 
 pub(crate) fn active_workspace(s: &State) -> Option<(&str, &Workspace)> {
-    let ui = s.workspace.as_ref()?;
-    let entry = ui.entries.get(ui.active)?;
-    let Tab::Workspace(saved) = &entry.saved else {
-        return None;
-    };
-    Some((&entry.key, saved))
+    s.workspace.as_ref()?.active_workspace()
 }
 
 pub(crate) fn contains_project(s: &State, id: &str) -> bool {
@@ -164,21 +173,6 @@ pub fn input_ready(s: &State) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn native_window_store(s: &State) -> Option<platform::storage::Store> {
     s.workspace.as_ref()?.persistence.store.clone()
-}
-
-impl Ui {
-    pub(crate) fn active_session(&self) -> Option<&str> {
-        match &self.entries[self.active].saved {
-            Tab::Workspace(w) => w.active_session_id.as_deref(),
-            Tab::Blank | Tab::SideCar(_) => None,
-        }
-    }
-
-    pub(crate) fn schedule_catalogue(&mut self) {
-        if cfg!(not(target_arch = "wasm32")) {
-            self.entries[self.active].catalogue.schedule(self.clock);
-        }
-    }
 }
 
 pub fn active_session(s: &State) -> Option<&str> {

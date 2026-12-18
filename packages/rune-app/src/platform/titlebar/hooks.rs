@@ -15,11 +15,25 @@ pub(crate) struct MenuHooks {
     pub(crate) request_quit: fn(&mut State, &mut Tx),
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(crate) struct LauncherHooks {
+    pub(crate) browse: fn(&mut State, &mut Tx),
+    pub(crate) trigger_desktop_update_check: fn(&mut State, &mut Tx),
+    pub(crate) reload_session: fn(&mut State, String, &mut Tx),
+    pub(crate) refresh_projects: fn(&mut State),
+    pub(crate) list: fn(&mut State, bool),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Hooks {
     pub(crate) close_request: fn(&mut State, &mut Tx) -> shell::CloseResponse,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) on_main_window_ready: fn(&mut State, rune::WindowHandle),
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) open_url: fn(&mut State, &str, &mut Tx),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) launcher: LauncherHooks,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) apply_composer_edit: fn(&mut State, &str, &mut Tx),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

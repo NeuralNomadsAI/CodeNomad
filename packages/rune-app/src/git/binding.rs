@@ -7,8 +7,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
 };
-type PlacementHolds =
-    HashMap<(crate::launcher::placement::PlacementServer, String), Rc<PlacementHold>>;
+type PlacementHolds = HashMap<(super::PlacementServer, String), Rc<PlacementHold>>;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PlacementHold {
@@ -338,13 +337,14 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
             .as_ref()
             .and_then(|ui| ui.active_session())
             .map(str::to_owned);
-        let protected = crate::launcher::protected_session_ids(s);
+        let favorites = s.session_actions.favorite_ids();
         let applied = if let Some(launcher) = s.screen.launcher_mut()
             && launcher
                 .project
                 .as_ref()
                 .is_some_and(|project| project.id == workspace_id)
         {
+            let protected = launcher.protected_session_ids_for(selected.as_deref(), favorites);
             launcher.apply_directory_refresh_preserving(sessions, selected.as_deref(), &protected);
             true
         } else {
@@ -555,18 +555,16 @@ pub(crate) fn can_open_worktree_menu(s: &State) -> bool {
 pub(crate) fn can_place(s: &State) -> bool {
     s.phase == crate::Phase::Ready
         && can_open_worktree_menu(s)
-        && crate::launcher::can_change_session(s)
+        && s.workspace
+            .as_ref()
+            .is_none_or(|ui| ui.can_change_session(s))
         && s.agent
             .as_ref()
             .is_some_and(|agent| !agent.blocked() && !agent.running)
 }
 
 impl Binding {
-    pub(crate) fn hold_placement_for(
-        &self,
-        server: crate::launcher::placement::PlacementServer,
-        hold: PlacementHold,
-    ) {
+    pub(crate) fn hold_placement_for(&self, server: super::PlacementServer, hold: PlacementHold) {
         let hold = Rc::new(hold);
         self.placement_unconfirmed.borrow_mut().extend(
             hold.members
@@ -580,7 +578,7 @@ impl Binding {
 pub(crate) fn hold_placement(s: &mut State, hold: PlacementHold) {
     if let Some(owner) = &s.git.owner {
         s.git
-            .hold_placement_for(crate::launcher::placement::server(&owner.backend), hold);
+            .hold_placement_for(super::placement_server(&owner.backend), hold);
     }
 }
 
@@ -598,14 +596,13 @@ fn held_family(s: &State) -> Option<Rc<PlacementHold>> {
     if holds.is_empty() {
         return None;
     }
-    let server = crate::launcher::placement::server(&owner.backend);
+    let server = super::placement_server(&owner.backend);
     holds.get(&(server, owner.backend.session.clone())).cloned()
 }
 
 pub(crate) fn placement_hold(s: &State) -> Option<PlacementHold> {
     let hold = held_family(s)?;
-    crate::launcher::placement::can_reconcile(&s.git.owner.as_ref()?.backend)
-        .then(|| (*hold).clone())
+    super::can_reconcile_placement(&s.git.owner.as_ref()?.backend).then(|| (*hold).clone())
 }
 
 pub(crate) fn release_placement(s: &mut State, base: &str, hold: &PlacementHold) {
@@ -614,11 +611,11 @@ pub(crate) fn release_placement(s: &mut State, base: &str, hold: &PlacementHold)
     };
     if !hold.answered
         || owner.backend.base != base
-        || !crate::launcher::placement::can_reconcile(&owner.backend)
+        || !super::can_reconcile_placement(&owner.backend)
     {
         return;
     }
-    let server = crate::launcher::placement::server(&owner.backend);
+    let server = super::placement_server(&owner.backend);
     s.git
         .placement_unconfirmed
         .borrow_mut()

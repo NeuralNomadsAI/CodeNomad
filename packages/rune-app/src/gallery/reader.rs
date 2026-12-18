@@ -60,7 +60,7 @@ fn init_scene() -> State {
         files.tree.complete(read, Ok(entries), Ok);
         files.show(true);
         super::shell::fixture(&mut state);
-        crate::files::attach_to_shell_fixture(&mut state, files);
+        crate::workspace::attach_files_to_shell_fixture(&mut state, files);
         return state;
     }
     let (name, bytes) = match case.as_str() {

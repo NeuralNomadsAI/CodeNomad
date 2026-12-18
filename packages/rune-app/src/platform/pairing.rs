@@ -304,7 +304,7 @@ pub fn poll(
             {
                 l.authentication_required = false;
                 if watched {
-                    crate::launcher::watch_catalogue(l);
+                    l.watch_catalogue();
                 }
             }
             on_recovered(s);

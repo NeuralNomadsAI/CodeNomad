@@ -223,6 +223,10 @@ fn titlebar_hooks() -> platform::titlebar::Hooks {
             }
             preview::attach_window(s, window);
         },
+        #[cfg(not(target_arch = "wasm32"))]
+        open_url: launcher::open_url,
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        launcher: launcher::titlebar_hooks(),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         apply_composer_edit: composer::clipboard::apply_edit_action,
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -287,7 +291,7 @@ fn init() -> State {
         loading_from_connected_workspace: false,
         draft: TextEdit::new(""),
         composer: Default::default(),
-        preview: Default::default(),
+        preview: Box::new(preview::Host::new(workspace::preview_hooks())),
         html_preview: Default::default(),
         pending_auto_session: None,
         prompt_history: Default::default(),

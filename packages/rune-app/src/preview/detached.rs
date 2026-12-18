@@ -10,6 +10,7 @@ mod lifecycle;
 mod tests;
 mod view;
 
+pub(crate) use authority::TabHoldState;
 pub(super) use authority::{hold_target, sync_authority};
 pub(super) use lifecycle::{closed, poll, sync, take};
 pub(crate) use lifecycle::{detach_active, redock};

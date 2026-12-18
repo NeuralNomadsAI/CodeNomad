@@ -10,16 +10,25 @@ pub(crate) fn sidecar_tab_active(s: &State) -> bool {
         .is_some_and(|ui| ui.sidecar_activation.is_some())
 }
 
+impl Ui {
+    pub(crate) fn allows_active_sidecar(&self) -> bool {
+        matches!(self.entries[self.active].saved, Tab::SideCar(_))
+    }
+
+    pub(crate) fn active_sidecar_tab_key(&self) -> Option<String> {
+        let entry = self.entries.get(self.active)?;
+        matches!(entry.saved, Tab::SideCar(_)).then(|| entry.key.clone())
+    }
+}
+
 pub(crate) fn allows_active_sidecar(s: &State) -> bool {
     s.workspace
         .as_ref()
-        .is_none_or(|ui| matches!(ui.entries[ui.active].saved, Tab::SideCar(_)))
+        .is_none_or(|ui| ui.allows_active_sidecar())
 }
 
 pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {
-    let ui = s.workspace.as_ref()?;
-    let entry = ui.entries.get(ui.active)?;
-    matches!(entry.saved, Tab::SideCar(_)).then(|| entry.key.clone())
+    s.workspace.as_ref()?.active_sidecar_tab_key()
 }
 
 /// Close confirmed removals when the window is free. Remote tabs carry their own receipt;

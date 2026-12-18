@@ -13,12 +13,13 @@ pub use budget::{
     attachment_draft_admissible, pasted_draft_admissible, window_inline_usage_without_history,
 };
 pub(crate) use capture::sync_no_session_draft;
+#[cfg(test)]
+pub(super) use capture::unconfirmed_drafts_full;
 pub(super) use capture::{
     OutgoingPrompt, capture_draft, poll_outgoing_prompts, settle_outgoing_prompt,
 };
 pub use capture::{
     capture, draft_changed, prompt_post_pending, release_prompt, settle_unconfirmed_pending,
-    unconfirmed_drafts_full,
 };
 #[cfg(test)]
 pub(super) use closed::peek_closed_state_for_scope;

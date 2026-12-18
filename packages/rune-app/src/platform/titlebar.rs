@@ -26,7 +26,7 @@ mod tests;
 pub use app::run;
 pub(crate) use hooks::Hooks;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub(crate) use hooks::MenuHooks;
+pub(crate) use hooks::{LauncherHooks, MenuHooks};
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use actions::{close_from_accelerator, minimize, new_window, reload_view};

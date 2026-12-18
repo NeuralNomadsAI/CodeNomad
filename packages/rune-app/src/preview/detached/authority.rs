@@ -3,6 +3,13 @@ use super::super::{active_backend, active_tab_key, native_browser_hold, release_
 use super::Detached;
 use crate::{State, backend::Backend};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabHoldState {
+    Live,
+    Suspended,
+    Closed,
+}
+
 struct AuthorityUpdate {
     backend: Option<Backend>,
     live: bool,
@@ -100,14 +107,12 @@ fn authority(s: &State) -> Authority {
         return Authority::Keep;
     };
     if detached.tab_key != active_tab_key(s) {
-        return match crate::workspace::inactive_tab_hold_state(
-            s,
-            &detached.tab_key,
-            detached.workspace_id.as_deref(),
-        ) {
-            crate::workspace::TabHoldState::Closed => Authority::Close,
-            crate::workspace::TabHoldState::Suspended => Authority::Suspend,
-            crate::workspace::TabHoldState::Live => {
+        return match s.workspace.as_ref().map_or(TabHoldState::Live, |ui| {
+            ui.inactive_tab_hold_state(&detached.tab_key, detached.workspace_id.as_deref())
+        }) {
+            TabHoldState::Closed => Authority::Close,
+            TabHoldState::Suspended => Authority::Suspend,
+            TabHoldState::Live => {
                 if inactive_server_unauthenticated(s, detached) {
                     Authority::Suspend
                 } else {
@@ -139,12 +144,15 @@ fn authority(s: &State) -> Authority {
         }
         None => {
             let live = detached.backend.as_ref().is_some_and(|confirmed| {
-                crate::workspace::browser_projects(s).any(|(key, backend)| {
-                    key == detached.tab_key
-                        && backend.workspace == confirmed.workspace
-                        && backend.base == confirmed.base
-                        && backend.client.same_connection(&confirmed.client)
-                })
+                s.workspace
+                    .iter()
+                    .flat_map(|ui| ui.browser_projects(s))
+                    .any(|(key, backend)| {
+                        key == detached.tab_key
+                            && backend.workspace == confirmed.workspace
+                            && backend.base == confirmed.base
+                            && backend.client.same_connection(&confirmed.client)
+                    })
             });
             Authority::update(detached.backend.clone(), live, matching_connection)
         }
