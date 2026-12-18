@@ -1,12 +1,12 @@
 use super::{
-    Backend, Cache, Project, ProjectScope, State, Tab, TextEdit, Tx, Workspace, activate, capture,
-    drafts, recover_missing_session_draft, same_folder, temporary,
+    Backend, Cache, Project, ProjectScope, State, Tab, TextEdit, Tx, Ui, Workspace, activate,
+    capture, drafts, recover_missing_session_draft, same_folder, temporary,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform;
 use std::collections::HashSet;
 
-impl super::Ui {
+impl Ui {
     /// Browser authority belongs to the connected project occurrence, independently of its selection.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) fn browser_projects<'a>(
@@ -129,6 +129,75 @@ impl super::Ui {
             self.entries[self.active].catalogue.schedule(self.clock);
         }
     }
+
+    pub(crate) fn contains_project(&self, id: &str) -> bool {
+        self.entries.iter().any(|entry| {
+            entry
+                .project
+                .as_ref()
+                .is_some_and(|project| project.id == id)
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native_window_store(&self) -> Option<platform::storage::Store> {
+        self.persistence.store.clone()
+    }
+
+    pub(crate) fn waiting_saved_server(&self, s: &State) -> Option<(&str, &str)> {
+        let l = s.screen.launcher()?;
+        if !self.ready || l.saved_server.is_some() || l.project.is_some() || l.pending {
+            return None;
+        }
+        let active = &self.entries[self.active];
+        if active.server_restore_cancelled {
+            return None;
+        }
+        let Tab::Workspace(saved) = &active.saved else {
+            return None;
+        };
+        let id = saved.backend_id.as_deref()?;
+        (!matches!(id, "external" | "web")).then_some((id, saved.server_id.as_deref()?))
+    }
+
+    pub(crate) fn active_binding(&self) -> Option<&Backend> {
+        self.entries
+            .get(self.active)
+            .and_then(|entry| entry.binding.as_ref())
+    }
+
+    pub(crate) fn has_cached_conversation_stream_for(&self, backend: &Backend) -> bool {
+        self.entries.iter().any(|entry| {
+            entry
+                .cache
+                .as_ref()
+                .is_some_and(Cache::has_conversation_stream)
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
+        })
+    }
+
+    pub(crate) fn collect_cached_conversation_stream_clients_for(
+        &self,
+        backend: &Backend,
+        clients: &mut Vec<(String, bool)>,
+    ) {
+        for entry in &self.entries {
+            if let Some(cache) = &entry.cache
+                && cache.has_conversation_stream()
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
+                && let Some(id) = cache.conversation_client_id()
+                && !clients.iter().any(|(existing, _)| existing == id)
+            {
+                clients.push((id.to_owned(), cache.has_healthy_conversation_stream()));
+            }
+        }
+    }
 }
 
 pub(crate) fn active_workspace(s: &State) -> Option<(&str, &Workspace)> {
@@ -136,14 +205,9 @@ pub(crate) fn active_workspace(s: &State) -> Option<(&str, &Workspace)> {
 }
 
 pub(crate) fn contains_project(s: &State, id: &str) -> bool {
-    s.workspace.as_ref().is_some_and(|ui| {
-        ui.entries.iter().any(|entry| {
-            entry
-                .project
-                .as_ref()
-                .is_some_and(|project| project.id == id)
-        })
-    })
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.contains_project(id))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -170,9 +234,9 @@ pub fn input_ready(s: &State) -> bool {
     s.workspace.as_ref().is_none_or(|ui| ui.ready)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) fn native_window_store(s: &State) -> Option<platform::storage::Store> {
-    s.workspace.as_ref()?.persistence.store.clone()
+    s.workspace.as_ref().and_then(Ui::native_window_store)
 }
 
 pub fn active_session(s: &State) -> Option<&str> {
@@ -407,23 +471,6 @@ pub fn resume(s: &mut State, tx: &mut Tx) {
     }) {
         activate(s, tx);
     }
-}
-
-pub(crate) fn waiting_saved_server(s: &State) -> Option<(&str, &str)> {
-    let l = s.screen.launcher()?;
-    let ui = s.workspace.as_ref().filter(|ui| ui.ready)?;
-    if l.saved_server.is_some() || l.project.is_some() || l.pending {
-        return None;
-    }
-    let active = &ui.entries[ui.active];
-    if active.server_restore_cancelled {
-        return None;
-    }
-    let Tab::Workspace(saved) = &active.saved else {
-        return None;
-    };
-    let id = saved.backend_id.as_deref()?;
-    (!matches!(id, "external" | "web")).then_some((id, saved.server_id.as_deref()?))
 }
 
 pub(crate) fn cancel_saved_server_restore(s: &mut State) {
@@ -665,19 +712,6 @@ pub fn schedule_catalogue_refresh(s: &mut State) {
     }
 }
 
-fn active_stream_matches_backend(s: &State, backend: &Backend) -> bool {
-    let active_binding = s
-        .workspace
-        .as_ref()
-        .and_then(|ui| ui.entries.get(ui.active))
-        .and_then(|entry| entry.binding.as_ref())
-        .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()));
-    match active_binding {
-        Some(binding) => binding.client.same_connection(&backend.client),
-        None => s.screen.launcher().is_none(),
-    }
-}
-
 #[cfg(test)]
 pub fn has_conversation_stream(s: &State) -> bool {
     s.incoming
@@ -689,25 +723,6 @@ pub fn has_conversation_stream(s: &State) -> bool {
                     .cache
                     .as_ref()
                     .is_some_and(Cache::has_conversation_stream)
-            })
-        })
-}
-
-pub fn has_conversation_stream_for(s: &State, backend: &Backend) -> bool {
-    (s.incoming
-        .as_ref()
-        .is_some_and(|incoming| !incoming.is_closed())
-        && active_stream_matches_backend(s, backend))
-        || s.workspace.as_ref().is_some_and(|ui| {
-            ui.entries.iter().any(|entry| {
-                entry
-                    .cache
-                    .as_ref()
-                    .is_some_and(Cache::has_conversation_stream)
-                    && entry
-                        .binding
-                        .as_ref()
-                        .is_some_and(|binding| binding.client.same_connection(&backend.client))
             })
         })
 }
@@ -726,34 +741,6 @@ pub fn conversation_stream_clients(s: &State) -> Vec<(String, bool)> {
         for entry in &ui.entries {
             if let Some(cache) = &entry.cache
                 && cache.has_conversation_stream()
-                && let Some(id) = cache.conversation_client_id()
-                && !clients.iter().any(|(existing, _)| existing == id)
-            {
-                clients.push((id.to_owned(), cache.has_healthy_conversation_stream()));
-            }
-        }
-    }
-    clients
-}
-
-pub fn conversation_stream_clients_for(s: &State, backend: &Backend) -> Vec<(String, bool)> {
-    let mut clients = Vec::new();
-    if s.incoming
-        .as_ref()
-        .is_some_and(|incoming| !incoming.is_closed())
-        && active_stream_matches_backend(s, backend)
-        && let Some(id) = &s.conversation_client_id
-    {
-        clients.push((id.clone(), s.conversation_stream_connected));
-    }
-    if let Some(ui) = &s.workspace {
-        for entry in &ui.entries {
-            if let Some(cache) = &entry.cache
-                && cache.has_conversation_stream()
-                && entry
-                    .binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
                 && let Some(id) = cache.conversation_client_id()
                 && !clients.iter().any(|(existing, _)| existing == id)
             {

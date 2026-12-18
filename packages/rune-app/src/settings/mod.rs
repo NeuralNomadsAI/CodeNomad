@@ -99,7 +99,9 @@ pub(crate) use connection::{
 };
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 use connection::{provider_changed, provider_stopped};
-pub(crate) use delivery::{ConfirmedRoute, Delivery, notification_route, system_notification};
+pub(crate) use delivery::{
+    ConfirmedRoute, Delivery, NotificationTarget, notification_route, system_notification,
+};
 #[cfg(test)]
 pub(crate) use delivery::{
     notification_fixture, notification_fixture_for, notification_test_config,

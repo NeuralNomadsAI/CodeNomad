@@ -66,7 +66,7 @@ pub(super) fn sync_android_unconfirmed(s: &State) {
 
 pub(super) fn poll_android_unconfirmed_startup(s: &mut State, locale: &'static str) -> bool {
     if !s.settings.shared.borrow().memory.has_seen_store()
-        && let Some(store) = crate::workspace::native_window_store(s)
+        && let Some(store) = s.workspace.as_ref().and_then(|ui| ui.native_window_store())
     {
         s.settings.shared.borrow_mut().memory.bind_seen(Some(store));
     }

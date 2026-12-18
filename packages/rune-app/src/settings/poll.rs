@@ -3,6 +3,7 @@ use super::accessors::{sync_window_filter, window_filter_from_shared};
 use super::android_unconfirmed::poll_android_unconfirmed_startup;
 use super::appearance;
 use super::catalogue_sync::poll_provider_catalogue;
+use super::connection::{conversation_stream_clients_for, has_conversation_stream_for};
 #[cfg(any(target_arch = "wasm32", mobile))]
 use super::web;
 #[cfg(target_arch = "wasm32")]
@@ -109,13 +110,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let stream_clients = shared
         .backend
         .as_ref()
-        .map(|b| crate::workspace::conversation_stream_clients_for(s, b))
+        .map(|b| conversation_stream_clients_for(s, b))
         .unwrap_or_default();
     shared.observe_conversation_clients(&stream_clients);
     let same_conn_stream = shared
         .backend
         .as_ref()
-        .is_some_and(|b| crate::workspace::has_conversation_stream_for(s, b));
+        .is_some_and(|b| has_conversation_stream_for(s, b));
     let launcher_auth_blocks_settings = s.screen.launcher().is_some_and(|launcher| {
         launcher.authentication_required
             && shared.backend.as_ref().is_none_or(|bound| {
@@ -125,13 +126,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     .is_some_and(|conn| conn.client.same_connection(&bound.client))
             })
     });
-    let mission_project = crate::workspace::mission_observation_project(s).filter(|_| {
-        s.screen
-            .launcher()
-            .and_then(|l| l.connection.as_ref())
-            .zip(shared.backend.as_ref())
-            .is_some_and(|(conn, bound)| conn.client.same_connection(&bound.client))
-    });
+    let mission_project = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.mission_observation_project(s))
+        .filter(|_| {
+            s.screen
+                .launcher()
+                .and_then(|l| l.connection.as_ref())
+                .zip(shared.backend.as_ref())
+                .is_some_and(|(conn, bound)| conn.client.same_connection(&bound.client))
+        });
     let keep_sidecar_watch = s.preview.sidecar_owner().is_some_and(|owner| {
         shared
             .backend
@@ -194,12 +199,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let settings_open = s.settings.web.shown();
     let browsing = s.shell.new_instance_launcher.is_open(&s.input_scope)
         || (s.launcher_replaces_project()
-            && !(s.preview.active_sidecar.is_some() && crate::workspace::allows_active_sidecar(s))
+            && !(s.preview.active_sidecar.is_some()
+                && s.workspace
+                    .as_ref()
+                    .is_none_or(|ui| ui.allows_active_sidecar()))
             && s.screen
                 .launcher()
                 .is_some_and(|l| l.saved_server.is_none()));
     let sidecar_demand = shared.sidecars_backend().is_some()
-        && (settings_open || browsing || crate::workspace::sidecar_tab_active(s));
+        && (settings_open
+            || browsing
+            || s.workspace
+                .as_ref()
+                .is_some_and(|ui| ui.sidecar_tab_active()));
     // A service can start or stop without any edit to its registration.
     let managed = settings_open && shared.showing_sidecars() && shared.managed_backend().is_some();
     if (browsing && sidecar_demand || managed) && !shared.transport_lost() {
@@ -399,7 +411,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 },
             );
         }
-        crate::workspace::suspend_missions(s);
+        if let Some(ui) = &mut s.workspace {
+            ui.suspend_missions();
+        }
     } else {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(expired_backend) = home_auth_expired
@@ -419,11 +433,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         if keep_passage || diff_changed {
             s.transcript_display.keep_passage(s, tx);
         }
-        if reconnected {
-            crate::workspace::mission_event(s, None);
-        }
-        for event in &missions {
-            crate::workspace::mission_event(s, Some(event));
+        if let Some(dispatch) = s.workspace.as_ref().map(|ui| ui.mission_event_hook()) {
+            if reconnected {
+                dispatch(s, None);
+            }
+            for event in &missions {
+                dispatch(s, Some(event));
+            }
         }
     }
     let filters_changed =

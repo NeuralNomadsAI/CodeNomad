@@ -275,11 +275,11 @@ fn home_server_recovery_dismissal_reopens_from_settings_without_touching_saved_s
 
     // Saved server B's conversation stream must NOT suppress home server A's Settings observer.
     assert!(
-        !crate::workspace::has_conversation_stream_for(&rt.state, &home_backend),
+        !crate::settings::connection::has_conversation_stream_for(&rt.state, &home_backend),
         "conversation on saved server B must not match home server A"
     );
     assert!(
-        crate::workspace::has_conversation_stream_for(&rt.state, &saved_backend),
+        crate::settings::connection::has_conversation_stream_for(&rt.state, &saved_backend),
         "conversation on saved server B must match saved server B"
     );
 

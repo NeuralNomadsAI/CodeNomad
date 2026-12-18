@@ -13,8 +13,10 @@ pub(crate) use mission_panel::{
     mission_navigation_still_valid, mission_panel, mission_reader, mission_supported,
     missions_composing, restore_mission_reader_focus, retry_stale_mission_follow,
 };
+pub(crate) use mission_sync::mission_event;
+#[cfg(test)]
+pub(crate) use mission_sync::mission_observation_project;
 pub(super) use mission_sync::{drain_mission_goal_errors, poll_missions};
-pub(crate) use mission_sync::{mission_event, mission_observation_project, suspend_missions};
 
 use super::{State, Tab, Ui};
 use crate::workspace::RightPanelTab;

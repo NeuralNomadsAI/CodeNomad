@@ -45,6 +45,50 @@ impl super::Preferences {
     }
 }
 
+fn active_stream_matches_backend(s: &State, backend: &crate::backend::Backend) -> bool {
+    let active_binding = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.active_binding())
+        .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()));
+    match active_binding {
+        Some(binding) => binding.client.same_connection(&backend.client),
+        None => s.screen.launcher().is_none(),
+    }
+}
+
+pub(in crate::settings) fn has_conversation_stream_for(
+    s: &State,
+    backend: &crate::backend::Backend,
+) -> bool {
+    (s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        && active_stream_matches_backend(s, backend))
+        || s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.has_cached_conversation_stream_for(backend))
+}
+
+pub(in crate::settings) fn conversation_stream_clients_for(
+    s: &State,
+    backend: &crate::backend::Backend,
+) -> Vec<(String, bool)> {
+    let mut clients = Vec::new();
+    if s.incoming
+        .as_ref()
+        .is_some_and(|incoming| !incoming.is_closed())
+        && active_stream_matches_backend(s, backend)
+        && let Some(id) = &s.conversation_client_id
+    {
+        clients.push((id.clone(), s.conversation_stream_connected));
+    }
+    if let Some(ui) = &s.workspace {
+        ui.collect_cached_conversation_stream_clients_for(backend, &mut clients);
+    }
+    clients
+}
+
 pub(crate) fn connected(s: &mut State, backend: &crate::backend::Backend) {
     let mut prefs = s.settings.shared.borrow_mut();
     if s.screen.launcher().is_none() {
@@ -53,14 +97,14 @@ pub(crate) fn connected(s: &mut State, backend: &crate::backend::Backend) {
     let clients = prefs
         .backend
         .as_ref()
-        .map(|b| crate::workspace::conversation_stream_clients_for(s, b))
+        .map(|b| conversation_stream_clients_for(s, b))
         .unwrap_or_default();
     prefs.observe_conversation_clients(&clients);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rebind_home_server(s: &mut State, backend: &crate::backend::Backend) {
-    let clients = crate::workspace::conversation_stream_clients_for(s, backend);
+    let clients = conversation_stream_clients_for(s, backend);
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.bind(Some(backend.clone()));
     prefs.observe_conversation_clients(&clients);
@@ -71,7 +115,7 @@ pub(crate) fn tab_activated(s: &State) {
     let clients = prefs
         .backend
         .as_ref()
-        .map(|b| crate::workspace::conversation_stream_clients_for(s, b))
+        .map(|b| conversation_stream_clients_for(s, b))
         .unwrap_or_default();
     prefs.observe_conversation_clients(&clients);
     prefs.revalidate_transport();
@@ -148,7 +192,9 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             }
             s.workspace_open.cancel();
             s.show_launcher();
-            crate::workspace::suspend_missions(s);
+            if let Some(ui) = &mut s.workspace {
+                ui.suspend_missions();
+            }
             return true;
         }
         if prefs
@@ -184,7 +230,9 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
             s.workspace_open.cancel();
             s.show_launcher();
         }
-        crate::workspace::suspend_missions(s);
+        if let Some(ui) = &mut s.workspace {
+            ui.suspend_missions();
+        }
     }
     true
 }
@@ -435,7 +483,7 @@ pub(crate) fn connection_event(
                         .backend
                         .as_ref()
                         .is_some_and(|bound| {
-                            crate::workspace::conversation_stream_clients_for(s, bound)
+                            conversation_stream_clients_for(s, bound)
                                 .iter()
                                 .any(|(id, healthy)| {
                                     *healthy

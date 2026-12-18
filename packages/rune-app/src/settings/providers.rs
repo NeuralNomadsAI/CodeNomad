@@ -70,7 +70,11 @@ impl Target {
             if let Some(l) = s.screen.launcher() {
                 let backend = l.connection.clone()?;
                 let workspace = l.project.as_ref()?.id.clone();
-                let session = crate::workspace::active_session(s).map(str::to_owned);
+                let session = s
+                    .workspace
+                    .as_ref()
+                    .and_then(|ui| ui.active_session())
+                    .map(str::to_owned);
                 let (observed, host_online) = match l.catalogue_watch.as_ref() {
                     Some(watch) => {
                         let generation = watch.generation();
@@ -156,7 +160,10 @@ impl Target {
         stopped: &CatalogueChanges,
         generation: Option<u64>,
     ) -> bool {
-        let exists = (!self.owned_tab || crate::workspace::contains_project(s, &self.workspace))
+        let exists = (!self.owned_tab
+            || s.workspace
+                .as_ref()
+                .is_some_and(|ui| ui.contains_project(&self.workspace)))
             && !self.matches(stopped);
         let current = current.filter(|current| {
             current.base == self.backend.base
