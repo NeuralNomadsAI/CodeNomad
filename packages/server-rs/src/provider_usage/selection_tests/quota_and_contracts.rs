@@ -1,5 +1,5 @@
 use super::super::{
-    quota_marks::{parse_quota_failure, quota_mark_ttl},
+    quota_marks::{FailureKind, Limit, parse_quota_failure, quota_mark_ttl},
     selection::{
         ReadState, adapter, adapter_for_provider, build_credential, definite_rejection, parse_codex_selection_quota,
         quota_state,
@@ -112,8 +112,60 @@ fn selection_registry_parsers_and_quota_marks_match_ts_contracts() {
     assert_eq!(parsed.session_id, "ses_1");
     assert_eq!(parsed.limit_name.as_deref(), Some("5 hour"));
     assert_eq!(quota_mark_ttl(Some("5 hour")), 5 * 3_600_000);
+    assert_eq!(quota_mark_ttl(Some("five_hour")), 5 * 3_600_000);
+    assert_eq!(quota_mark_ttl(Some("five hour")), 5 * 3_600_000);
     assert_eq!(quota_mark_ttl(Some("weekly")), 24 * 3_600_000);
+    assert_eq!(quota_mark_ttl(Some("seven_day")), 24 * 3_600_000);
     assert_eq!(quota_mark_ttl(None), 24 * 3_600_000);
+
+    // Structured Claude Code provider.quota response bodies (rateLimitType, resetsAt, overageResetsAt).
+    let reset_sec = (now + 3_600_000) / 1000;
+    let parse_body = |payload: Value| {
+        parse_quota_failure(&json!({
+            "type": "session.step.failed",
+            "created": now,
+            "data": {"sessionID": "ses_claude", "error": {"type": "provider.quota", "response": {"body": payload.to_string()}}}
+        }))
+        .unwrap()
+    };
+    let five_hour = parse_body(json!({"status": "rejected", "rateLimitType": "five_hour", "resetsAt": reset_sec}));
+    assert_eq!(five_hour.kind, FailureKind::Session);
+    assert_eq!(five_hour.limit_name.as_deref(), Some("five_hour"));
+    assert_eq!(five_hour.reset_at, Some(reset_sec * 1000));
+    assert_eq!(five_hour.kind.claude_limit_for("claude-sonnet-4"), Some(Limit::Session));
+
+    let sonnet_weekly = parse_body(json!({"status": "rejected", "rateLimitType": "seven_day_sonnet"}));
+    assert_eq!(sonnet_weekly.kind, FailureKind::SonnetWeekly);
+    assert_eq!(sonnet_weekly.limit_name.as_deref(), Some("seven_day_sonnet"));
+    assert_eq!(sonnet_weekly.kind.claude_limit_for("claude-sonnet-4"), Some(Limit::ModelWeekly("sonnet".into())));
+    assert_eq!(sonnet_weekly.kind.claude_limit_for("claude-opus-4"), None);
+
+    let opus_weekly = parse_body(json!({"status": "rejected", "rateLimitType": "seven_day_opus"}));
+    assert_eq!(opus_weekly.kind, FailureKind::OpusWeekly);
+    assert_eq!(opus_weekly.kind.claude_limit_for("claude-opus-4"), Some(Limit::ModelWeekly("opus".into())));
+
+    let allowed = parse_body(json!({"status": "allowed", "rateLimitType": "five_hour"}));
+    assert_eq!(allowed.kind, FailureKind::Quota);
+    assert_eq!(allowed.limit_name, None);
+
+    let overage_rejected = parse_body(json!({
+        "status": "rejected",
+        "rateLimitType": "overage",
+        "overageStatus": "rejected",
+        "overageResetsAt": reset_sec
+    }));
+    assert_eq!(overage_rejected.kind, FailureKind::Quota);
+    assert_eq!(overage_rejected.limit_name.as_deref(), Some("overage"));
+    assert_eq!(overage_rejected.reset_at, Some(reset_sec * 1000));
+
+    let overage_allowed = parse_body(json!({
+        "status": "rejected",
+        "rateLimitType": "five_hour",
+        "overageStatus": "allowed",
+        "overageResetsAt": reset_sec
+    }));
+    assert_eq!(overage_allowed.kind, FailureKind::Session);
+    assert_eq!(overage_allowed.reset_at, None);
 
     // Enterprise Copilot credential builds (eligible) but stays unread; Codex rejects token-sharing.
     let token_sharing = json!({

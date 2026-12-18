@@ -434,3 +434,125 @@ async fn reconcile_confirmed_failure_retires_stale_positive_override() {
     reply(&h, "A", 200, sonnet_limits(start, 20));
     assert_eq!(send(&h, SONNET).await, "A");
 }
+
+#[tokio::test]
+async fn claude_agent_structured_window_targets_rejected_window_in_usage_and_resets() {
+    let h = Harness::new("claude-agent", "claude-agent", SONNET, vec![]).await;
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "server",
+        json!({"environmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "host-token"}}),
+    )
+    .map_err(|e| e.message())
+    .unwrap();
+
+    // Rejected 5h window retries after ~1h even when 7d is lagging higher (98%).
+    let start = now_ms();
+    reply(
+        &h,
+        "host-token",
+        200,
+        json!({"limits":[
+            {"kind":"session","percent":95,"resets_at":start + HOUR},
+            {"kind":"weekly_all","percent":98,"resets_at":start + 72 * HOUR}
+        ]}),
+    );
+    let five_hour_body = json!({
+        "status": "rejected",
+        "rateLimitType": "five_hour",
+        "resetsAt": (start + HOUR) / 1000
+    })
+    .to_string();
+    let delay = retry_delay(&h, json!({"type":"provider.quota","retryAfterMs":HOUR,"body":five_hour_body})).await;
+    assert!((HOUR - 10_000..=HOUR + 45_000).contains(&delay), "{delay}");
+
+    // Rejected seven_day_sonnet stops even when 5h is 100% (+1h) and the Sonnet weekly meter is lagging.
+    h.app.provider_usage.cache.lock().unwrap().clear();
+    reply(
+        &h,
+        "host-token",
+        200,
+        json!({"limits":[
+            {"kind":"session","percent":100,"resets_at":start + HOUR},
+            {"kind":"weekly_scoped","scope":{"model":{"display_name":"Claude Sonnet"}},"percent":90,"resets_at":start + 72 * HOUR}
+        ]}),
+    );
+    let sonnet_body = json!({
+        "status": "rejected",
+        "rateLimitType": "seven_day_sonnet",
+        "resetsAt": (start + 72 * HOUR) / 1000
+    })
+    .to_string();
+    let stopped = decision(&h, json!({"type":"provider.quota","retryAfterMs":72 * HOUR,"body":sonnet_body})).await;
+    assert_eq!(stopped["decision"], "stop", "{stopped}");
+
+    // Undated seven_day_sonnet matches its lagging model meter instead of picking a higher lagging 5h meter.
+    h.app.provider_usage.cache.lock().unwrap().clear();
+    reply(
+        &h,
+        "host-token",
+        200,
+        json!({"limits":[
+            {"kind":"session","percent":96,"resets_at":start + HOUR},
+            {"kind":"weekly_scoped","scope":{"model":{"display_name":"Claude Sonnet"}},"percent":90,"resets_at":start + 72 * HOUR}
+        ]}),
+    );
+    let undated_sonnet = json!({"status": "rejected", "rateLimitType": "seven_day_sonnet"}).to_string();
+    let stopped = decision(&h, json!({"type":"provider.quota","body":undated_sonnet})).await;
+    assert_eq!(stopped["decision"], "stop", "{stopped}");
+}
+
+#[tokio::test]
+async fn structured_claude_window_body_scopes_multi_account_marks_when_usage_is_unavailable() {
+    // five_hour applies across models (Opus and Sonnet) and expires at 5h when undated.
+    let h = setup(CLAUDE, SONNET).await;
+    let start = now_ms();
+    reply(&h, "A", 503, json!({}));
+    reply(&h, "B", 200, claude("", start + HOUR));
+    let five_hour = json!({"status": "rejected", "rateLimitType": "five_hour"}).to_string();
+    assert_eq!(retry_delay(&h, json!({"type":"provider.quota","body":five_hour})).await, 250);
+    assert_eq!(active(&h), "B");
+    let state = h.app.provider_usage.accounts.connection_state(&h.endpoint);
+    {
+        let marks = &state.inner.lock().unwrap().marks;
+        assert!(marks.has(CLAUDE, "A", OPUS, start + 5 * HOUR - 1));
+        assert!(!marks.has(CLAUDE, "A", OPUS, now_ms() + 5 * HOUR));
+    }
+
+    // seven_day_sonnet blocks Sonnet on A without blocking Opus.
+    let h = setup(CLAUDE, SONNET).await;
+    let start = now_ms();
+    reply(&h, "A", 503, json!({}));
+    reply(&h, "B", 200, claude("", start + HOUR));
+    let sonnet = json!({
+        "status": "rejected",
+        "rateLimitType": "seven_day_sonnet",
+        "resetsAt": (start + 2 * HOUR) / 1000
+    })
+    .to_string();
+    assert_eq!(retry_delay(&h, json!({"type":"provider.quota","body":sonnet})).await, 250);
+    assert_eq!(active(&h), "B");
+    reply(&h, "B", 200, claude("opus", start + 3 * HOUR));
+    assert_eq!(send(&h, OPUS).await, "A");
+    assert_eq!(send(&h, SONNET).await, "B");
+}
+
+#[tokio::test]
+async fn structured_claude_five_hour_lagging_meter_ignores_higher_weekly_lag() {
+    let h = setup(CLAUDE, SONNET).await;
+    let start = now_ms();
+    reply(
+        &h,
+        "A",
+        200,
+        json!({"limits":[
+            {"kind":"session","percent":96,"resets_at":start + HOUR},
+            {"kind":"weekly_all","percent":98,"resets_at":start + 72 * HOUR}
+        ]}),
+    );
+    reply(&h, "B", 403, json!({}));
+    let five_hour = json!({"status": "rejected", "rateLimitType": "five_hour"}).to_string();
+    let delay = retry_delay(&h, json!({"type":"provider.quota","body":five_hour})).await;
+    assert!((HOUR - 10_000..=HOUR + 45_000).contains(&delay), "{delay}");
+}
