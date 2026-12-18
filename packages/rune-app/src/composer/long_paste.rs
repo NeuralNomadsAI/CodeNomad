@@ -1,5 +1,5 @@
 use super::draft::Attachment;
-use crate::{State, workspace};
+use crate::State;
 use rune::Tx;
 use rune::edit::TextEdit;
 use std::ops::Range;
@@ -115,7 +115,8 @@ fn compact(s: &mut State, text: &str) -> Compact {
         s.draft = prior;
         return Compact::Full;
     }
-    if !workspace::pasted_draft_admissible(s) {
+    let admissible = s.workspace_hooks.composer().pasted_draft_admissible;
+    if !admissible(s) {
         s.draft = prior;
         s.composer.draft.attachments.pop();
         return Compact::Full;

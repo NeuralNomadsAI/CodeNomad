@@ -12,15 +12,15 @@ mod tests;
 pub use budget::{
     attachment_draft_admissible, pasted_draft_admissible, window_inline_usage_without_history,
 };
+#[cfg(test)]
+pub use capture::prompt_post_pending;
 pub(crate) use capture::sync_no_session_draft;
 #[cfg(test)]
 pub(super) use capture::unconfirmed_drafts_full;
 pub(super) use capture::{
     OutgoingPrompt, capture_draft, poll_outgoing_prompts, settle_outgoing_prompt,
 };
-pub use capture::{
-    capture, draft_changed, prompt_post_pending, release_prompt, settle_unconfirmed_pending,
-};
+pub use capture::{capture, draft_changed, release_prompt, settle_unconfirmed_pending};
 #[cfg(test)]
 pub(super) use closed::peek_closed_state_for_scope;
 pub(super) use closed::{
@@ -49,12 +49,14 @@ pub use probes::{
     resume_restored_draft_checks,
 };
 pub use receipts::{
-    confirm_unconfirmed, finish_saved_command, has_saved_command, has_unconfirmed,
-    matches_saved_command, note_unconfirmed, pending_prompt_ids, prompt_receipts_full,
-    reconcile_saved_shells,
+    confirm_unconfirmed, finish_saved_command, note_unconfirmed, reconcile_saved_shells,
 };
 pub(super) use receipts::{
     confirm_unconfirmed_for, finish_saved_command_for, note_unconfirmed_for,
+};
+#[cfg(test)]
+pub use receipts::{
+    has_unconfirmed, matches_saved_command, pending_prompt_ids, prompt_receipts_full,
 };
 pub use recovery::{note_session_deleted, recover_missing_session_draft};
 pub(super) use recovery::{

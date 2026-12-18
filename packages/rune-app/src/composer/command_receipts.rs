@@ -240,7 +240,10 @@ fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
     let Some(target) = super::recall::command_target(s) else {
         return false;
     };
-    let has_saved = crate::workspace::has_saved_command(s);
+    let has_saved = s
+        .workspace
+        .as_ref()
+        .is_some_and(|ui| ui.has_saved_command(s));
     let has_held = s
         .command_receipts
         .held
@@ -253,7 +256,11 @@ fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
         let Some(command) = s.composer.draft.resolve_shell(&s.draft) else {
             return false;
         };
-        if has_saved && crate::workspace::matches_saved_command(s, &shell_fingerprint(&command)) {
+        if has_saved
+            && s.workspace
+                .as_ref()
+                .is_some_and(|ui| ui.matches_saved_command(s, &shell_fingerprint(&command)))
+        {
             return true;
         }
         return has_held
@@ -269,7 +276,11 @@ fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
     let Some(args) = s.composer.draft.resolve_args(&s.draft, args) else {
         return false;
     };
-    if has_saved && crate::workspace::matches_saved_command(s, &slash_fingerprint(name, &args)) {
+    if has_saved
+        && s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.matches_saved_command(s, &slash_fingerprint(name, &args)))
+    {
         return true;
     }
 

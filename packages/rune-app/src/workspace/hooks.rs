@@ -38,6 +38,50 @@ pub(crate) struct ShellHooks {
     pub(crate) temporary_bump_reconcile_epoch: fn(&mut State),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ComposerHooks {
+    pub(crate) default_budget_bytes: usize,
+    pub(crate) capture: fn(&mut State),
+    pub(crate) draft_changed: fn(&mut State, &mut Tx),
+    pub(crate) finish_saved_command: fn(&mut State, &str, bool),
+    pub(crate) confirm_unconfirmed: fn(&mut State, &str),
+    pub(crate) note_unconfirmed: fn(&mut State, &str),
+    pub(crate) reconcile_saved_shells: fn(&mut State, Option<&str>),
+    pub(crate) release_prompt: fn(&mut State, &str),
+    pub(crate) window_inline_usage_without_history:
+        fn(&State, &mut std::collections::HashSet<usize>, bool) -> (usize, usize),
+    pub(crate) attachment_draft_admissible: fn(&State) -> bool,
+    pub(crate) pasted_draft_admissible: fn(&State) -> bool,
+    pub(crate) enforce_recall_budget: fn(&mut State, i64),
+}
+
+fn enforce_recall_budget(s: &mut State, protected_recall_id: i64) {
+    let _ = super::memory_budget::enforce_with_recall(
+        s,
+        super::memory_budget::Limits::DEFAULT,
+        Some(protected_recall_id),
+    );
+}
+
+impl ShellHooks {
+    pub(crate) fn composer(&self) -> ComposerHooks {
+        ComposerHooks {
+            default_budget_bytes: super::memory_budget::Limits::DEFAULT.global_bytes,
+            capture: super::state::capture,
+            draft_changed: super::state::draft_changed,
+            finish_saved_command: super::state::finish_saved_command,
+            confirm_unconfirmed: super::state::confirm_unconfirmed,
+            note_unconfirmed: super::state::note_unconfirmed,
+            reconcile_saved_shells: super::state::reconcile_saved_shells,
+            release_prompt: super::state::release_prompt,
+            window_inline_usage_without_history: super::state::window_inline_usage_without_history,
+            attachment_draft_admissible: super::state::attachment_draft_admissible,
+            pasted_draft_admissible: super::state::pasted_draft_admissible,
+            enforce_recall_budget,
+        }
+    }
+}
+
 pub(super) fn park_shell_panels(s: &mut State) -> Box<dyn ShellTabState> {
     let f = s.workspace_hooks.park_shell_panels;
     f(s)

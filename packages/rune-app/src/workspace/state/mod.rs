@@ -59,19 +59,18 @@ pub(crate) use blank_cleanup::{
     is_deleting_session as auto_cleanup_is_deleting_session, schedule as schedule_blank_cleanup,
 };
 pub(crate) use catalogue::refresh_in_flight as catalogue_refresh_in_flight;
-#[cfg(test)]
-pub(crate) use drafts::adopt_recovered_draft;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use drafts::bound;
 #[cfg(test)]
-pub(crate) use drafts::bound_with_adopt;
 pub(crate) use drafts::{
-    MAX_WINDOW_DEVICE_FILES, attachment_draft_admissible, bound_with_adopt_and_checkout, capture,
+    MAX_WINDOW_DEVICE_FILES, adopt_recovered_draft, bound_with_adopt, has_unconfirmed,
+    matches_saved_command,
+};
+pub(crate) use drafts::{
+    attachment_draft_admissible, bound_with_adopt_and_checkout, capture,
     check_restored_draft_sessions, confirm_unconfirmed, draft_changed, finish_saved_command,
-    has_saved_command, has_unconfirmed, matches_saved_command,
     note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
-    pasted_draft_admissible, pending_prompt_ids, prompt_post_pending, prompt_receipts_full,
-    reconcile_saved_shells, recover_missing_session_draft, release_prompt,
+    pasted_draft_admissible, reconcile_saved_shells, recover_missing_session_draft, release_prompt,
     resume_restored_draft_checks, session_deleted_hook, settle_unconfirmed_pending,
     sync_no_session_draft, window_inline_usage_without_history,
 };
