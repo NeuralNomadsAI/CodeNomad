@@ -68,6 +68,8 @@ pub(crate) use accessors::keep_computer_awake;
 pub(crate) use accessors::locale;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) use accessors::refresh;
+#[cfg(test)]
+pub(crate) use accessors::sync_window_filter;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use accessors::toggle_message_timeline;
 pub(crate) use accessors::{
@@ -79,8 +81,7 @@ pub(crate) use accessors::{
     remote_servers_snapshot, scroll_controls_in_timeline_corner, set_model_favorites_only,
     show_prompt_voice_input, show_provider_usage_credit_balance, show_timeline,
     speech_playback_mode, speech_tts_format, state_loaded, stop_confirming_mission_delete,
-    sync_window_filter, toggle_favorite_model, transcript_mode, transcript_visibility_mask,
-    window_filter_header,
+    toggle_favorite_model, transcript_mode, transcript_visibility_mask, window_filter_header,
 };
 #[cfg(mobile)]
 use android_unconfirmed::sync_android_unconfirmed;
