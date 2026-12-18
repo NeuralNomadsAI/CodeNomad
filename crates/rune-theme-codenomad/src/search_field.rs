@@ -95,7 +95,6 @@ pub struct SearchField {
     clear: Option<Box<dyn FnOnce() -> El>>,
     clear_help_side: Option<rune::Side>,
     status: Option<El>,
-    match_count: Option<(String, String)>,
     navigation: Option<(El, El)>,
     filter_toggles: Vec<El>,
     trailing: Vec<El>,
@@ -131,7 +130,6 @@ impl SearchField {
             clear: None,
             clear_help_side: None,
             status: None,
-            match_count: None,
             navigation: None,
             filter_toggles: Vec::new(),
             trailing: Vec::new(),
@@ -214,19 +212,11 @@ impl SearchField {
 
     pub fn status(mut self, el: El) -> Self {
         self.status = Some(el);
-        self.match_count = None;
         self
     }
 
     pub fn status_opt(mut self, el: Option<El>) -> Self {
         self.status = el;
-        self.match_count = None;
-        self
-    }
-
-    pub fn match_count(mut self, key: impl Into<String>, count: impl Into<String>) -> Self {
-        self.status = None;
-        self.match_count = Some((key.into(), count.into()));
         self
     }
 
@@ -305,30 +295,6 @@ impl SearchField {
         })
     }
 
-    fn build_status(
-        dark: bool,
-        status: Option<El>,
-        match_count: Option<(String, String)>,
-    ) -> Option<El> {
-        if let Some(el) = status {
-            return Some(el);
-        }
-        match_count.and_then(|(key, count)| {
-            if count.is_empty() {
-                return None;
-            }
-            let t = tokens(dark);
-            Some(
-                rune::text(count)
-                    .key(key)
-                    .role("status")
-                    .font(t.text(TextRole::Small).features("'tnum' 1"))
-                    .color(t.color("text-muted"))
-                    .shrink(),
-            )
-        })
-    }
-
     fn build_boxed(self) -> El {
         let t = tokens(self.dark);
         let k = field_kit(self.dark);
@@ -377,7 +343,7 @@ impl SearchField {
             field_box = field_box.help(help);
         }
 
-        let status = Self::build_status(self.dark, self.status, self.match_count);
+        let status = self.status;
         let has_outer = status.is_some()
             || self.navigation.is_some()
             || !self.filter_toggles.is_empty()
@@ -474,7 +440,7 @@ impl SearchField {
         {
             r = r.child(clear);
         }
-        if let Some(status) = Self::build_status(self.dark, self.status, self.match_count) {
+        if let Some(status) = self.status {
             r = r.child(status);
         }
         if let Some((prev, next)) = self.navigation {

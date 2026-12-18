@@ -2,11 +2,12 @@ pub use crate::icons::PAPERCLIP;
 use crate::{
     Length, Space,
     icon_button::{IconButton, IconButtonProfile},
-    icons::{CHEVRON_DOWN, CHEVRON_UP, COPY},
-    search_field::{FieldSize, SearchField},
+    icons::COPY,
     tokens,
+    window_control::{CloseKind, close_button},
 };
-use rune::{El, Icon, TextEdit, Tx};
+use rune::{Color, El, Icon, TextEdit, Tx};
+use rune_kit::{ControlSize, FindBar, FindBarAppearance, FindBarStatusPlacement};
 use std::rc::Rc;
 
 // Lucide glyphs, the source of the Files controls.
@@ -61,18 +62,6 @@ pub fn attach_button<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 
         .build_for(dark)
 }
 
-fn is_step_enter(key: &rune::KeyEvent) -> bool {
-    key.key == rune::Key::Enter
-        && !key.mods.ctrl
-        && !key.mods.cmd
-        && !key.mods.alt
-        && !key.mods.logo
-}
-
-fn is_plain_escape(key: &rune::KeyEvent) -> bool {
-    key.key == rune::Key::Escape && key.mods == rune::Mods::default()
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn search_bar<S: 'static>(
     query: &TextEdit,
@@ -91,114 +80,91 @@ pub fn search_bar<S: 'static>(
 ) -> El {
     let dark = crate::layout::dark();
     let t = tokens(dark);
+    let k = crate::field_kit(dark);
     let border = t.metric("readerHeader", "borderBottomWidth").px();
+    let control_size = if crate::layout::touch_controls() {
+        ControlSize::ExtraLarge
+    } else {
+        ControlSize::Small
+    };
     let edit = Rc::new(edit);
-    let key_edit = Rc::clone(&edit);
     let clear_edit = Rc::clone(&edit);
-    let bar_key_edit = Rc::clone(&edit);
-    let bar_up_edit = Rc::clone(&edit);
     let on_change = Rc::new(on_change);
     let clear_change = Rc::clone(&on_change);
     let on_prev = Rc::new(on_prev);
     let on_next = Rc::new(on_next);
-    let on_close = Rc::new(on_close);
-    let key_prev = on_prev.clone();
-    let key_next = on_next.clone();
-    let key_close = on_close.clone();
-    let bar_close = on_close.clone();
+    let enter_prev = Rc::clone(&on_prev);
+    let enter_next = Rc::clone(&on_next);
+    let [danger_hover, danger_press, _] = crate::tokens::danger_icon_colors();
 
-    let input = crate::layout::hinted_field(query, placeholder)
+    let mut bar = FindBar::new(query)
+        .appearance(FindBarAppearance::Inline)
+        .boxed_input(true)
+        .status_placement(FindBarStatusPlacement::Beside)
+        .control_size(control_size)
+        .key("file-search-bar")
+        .input_key("file-search-input")
+        .status_key("file-search-count")
+        .previous_key("file-search-prev")
+        .next_key("file-search-next")
+        .close_key("file-search-close")
         .label(placeholder)
-        .input_mode(crate::search_field::QUERY_INPUT_MODE)
-        .autofill(crate::search_field::QUERY_AUTOFILL)
+        .placeholder(placeholder)
+        .input_label(placeholder)
+        .previous_label(prev_label)
+        .next_label(next_label)
+        .close_label(close_label)
+        .matches(
+            if has_matches { Some(0) } else { None },
+            usize::from(has_matches),
+        )
+        .status_text(count_label)
+        .close_skin_with(move |skin| {
+            skin.fill(Color::TRANSPARENT)
+                .hover(danger_hover)
+                .pressed(danger_press)
+        })
         .on_edit(move |s: &mut S| edit(s))
         .on_change(move |s: &mut S, tx| on_change(s, tx))
-        .on_key(move |s: &mut S, key, tx| {
-            if key_edit(s).is_composing() {
-                return false;
+        .on_step(move |s: &mut S, forward, tx| {
+            if forward {
+                on_next(s, tx);
+            } else {
+                on_prev(s, tx);
             }
-            if is_plain_escape(key) {
-                if !tx.key_repeat() {
-                    key_close(s, tx);
-                }
-                return true;
-            }
-            if is_step_enter(key) {
-                if !tx.key_repeat() {
-                    if key.mods.shift {
-                        key_prev(s, tx);
-                    } else {
-                        key_next(s, tx);
-                    }
-                }
-                return true;
-            }
-            false
-        });
-
-    let prev_btn = header_icon_button(dark, IconButton::action(&CHEVRON_UP, prev_label))
-        .disabled(!has_matches)
-        .on_press_tx(move |s, tx| on_prev(s, tx))
-        .build_for(dark)
-        .keeps_text_selection()
-        .key("file-search-prev");
-    let next_btn = header_icon_button(dark, IconButton::action(&CHEVRON_DOWN, next_label))
-        .disabled(!has_matches)
-        .on_press_tx(move |s, tx| on_next(s, tx))
-        .build_for(dark)
-        .keeps_text_selection()
-        .key("file-search-next");
-    let close_btn = crate::window_control::close_button(
-        crate::window_control::CloseKind::Toolbar,
-        close_label,
-        move |s, tx| on_close(s, tx),
-    )
-    .key("file-search-close");
-
-    let search = SearchField::boxed(input, "file-search-input")
-        .field_size(FieldSize::Compact)
-        .clear_button(!query.text.is_empty(), clear_label, move |s: &mut S, tx| {
-            *clear_edit(s) = TextEdit::new("");
-            clear_change(s, tx);
-            tx.focus("file-search-input", tx.focus_visible());
         })
-        .match_count("file-search-count", count_label)
-        .navigation(prev_btn, next_btn)
-        .trailing(close_btn)
-        .row_gap(Space::Sm)
-        .build();
-
-    rune::row()
-        .key("file-search-bar")
-        .role("search")
-        .label(placeholder)
-        .items_center()
-        .w_full()
+        .on_enter(move |s: &mut S, forward, tx| {
+            if !tx.key_repeat() {
+                if forward {
+                    enter_next(s, tx);
+                } else {
+                    enter_prev(s, tx);
+                }
+            }
+            true
+        })
+        .on_close(on_close);
+    if !query.text.is_empty() {
+        bar = bar.input_trailing(
+            close_button(CloseKind::Clear, clear_label, move |s: &mut S, tx| {
+                *clear_edit(s) = TextEdit::new("");
+                clear_change(s, tx);
+                tx.focus("file-search-input", tx.focus_visible());
+            })
+            .key("file-search-input-clear"),
+        );
+    }
+    let edge = if k.forced.is_some() {
+        k.c.text_base
+    } else {
+        t.color("border-divider")
+    };
+    bar.build(&k)
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Xs).px())
         .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, border, 0.0], t.color("border-divider"))
+        .border_sides([0.0, 0.0, border, 0.0], edge)
         .border_layout()
-        .on_key(move |s: &mut S, key, tx| {
-            if bar_key_edit(s).is_composing() {
-                return false;
-            }
-            if is_plain_escape(key) {
-                if !tx.key_repeat() {
-                    bar_close(s, tx);
-                }
-                return true;
-            }
-            false
-        })
-        .on_key_up(move |s: &mut S, key, tx| {
-            if bar_up_edit(s).is_composing() {
-                return false;
-            }
-            (tx.focus_within("file-search-input") && is_step_enter(key))
-                || (tx.focus_within("file-search-bar") && is_plain_escape(key))
-        })
-        .child(search)
 }
 pub fn wrap_button<S: 'static>(
     label: &str,
