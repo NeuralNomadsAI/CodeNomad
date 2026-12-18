@@ -178,21 +178,18 @@ function selectV2Hashes(db: DatabaseSync, hashes: ReadonlyArray<string>): Set<st
 /** Stored byte length of each named blob that exists, or undefined when refs cannot be resolved. */
 export function mediaBlobSizes(db: DatabaseSync, hashes: Iterable<string>): Map<string, number> | undefined {
   const s = storage(db)
+  if (s.v2Unsupported || s.legacyUnsupported) return undefined
+  if (s.v2Blob && !s.blobsDir) return undefined
   if (!s.v2Blob && !s.blob) return undefined
   const all = [...new Set(hashes)].filter(hash => HEX64.test(hash))
-  if (!all.length) return s.blobsDir || s.blob ? new Map() : undefined
+  if (!all.length) return new Map()
   const found = new Map<string, number>()
-  if (s.v2Blob) {
-    const named = selectV2Hashes(db, all)
-    if (named.size > 0 && !s.blobsDir) return undefined
-    if (s.blobsDir) {
-      for (const hash of named) {
-        const size = statDiskBlob(s.blobsDir, hash)
-        if (size !== undefined) found.set(hash, size)
-      }
+  if (s.v2Blob && s.blobsDir) {
+    for (const hash of selectV2Hashes(db, all)) {
+      const size = statDiskBlob(s.blobsDir, hash)
+      if (size !== undefined) found.set(hash, size)
     }
   }
-  if (!s.blobsDir && !s.blob) return undefined
   if (s.blob && found.size < all.length) {
     const missing = all.filter(hash => !found.has(hash))
     for (const [hash, size] of selectLegacy(db, "length(data)", missing, row => Number(row.value))) {
@@ -206,6 +203,8 @@ export function mediaBlobSizes(db: DatabaseSync, hashes: Iterable<string>): Map<
 export function mediaBlobBase64(db: DatabaseSync, hash: string, limit: number): string | undefined {
   if (!HEX64.test(hash)) return undefined
   const s = storage(db)
+  if (s.v2Unsupported || s.legacyUnsupported) return undefined
+  if (s.v2Blob && !s.blobsDir) return undefined
   if (s.v2Blob && s.blobsDir && db.prepare("SELECT 1 FROM blob_v2 WHERE hash=? LIMIT 1").get(hash)) {
     const disk = readDiskBlob(s.blobsDir, hash, limit)
     if (disk) return disk.data?.toString("base64")
@@ -226,6 +225,8 @@ export function ownedMediaBlob(
 ): { size: number; data?: Uint8Array } | undefined {
   if (!HEX64.test(hash)) return undefined
   const s = storage(db)
+  if (s.v2Unsupported || s.legacyUnsupported) return undefined
+  if (s.v2Blob && !s.blobsDir) return undefined
   if (s.v2Blob && s.v2Ref && s.blobsDir) {
     const owned = db.prepare(`SELECT 1 FROM blob_ref_v2 r JOIN blob_v2 b ON b.id=r.blob_id
       WHERE r.session_id=? AND r.message_id=? AND b.hash=? LIMIT 1`).get(sessionID, messageID, hash)

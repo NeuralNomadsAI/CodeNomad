@@ -257,6 +257,10 @@ test("canReleaseMedia and releaseTrimmedMedia fail closed on partial, drifted or
     const db = new DatabaseSync(":memory:")
     try {
       db.exec(sql)
+      assert.equal(mediaBlobSizes(db, [hash]), undefined, `mediaBlobSizes must refuse: ${label}`)
+      assert.equal(mediaBlobBase64(db, hash, 1024), undefined, `mediaBlobBase64 must refuse: ${label}`)
+      assert.equal(ownedMediaBlob(db, "s", "m", hash, true, 1024), undefined, `ownedMediaBlob must refuse: ${label}`)
+      assert.deepEqual(projectStoredMedia(db, withMedia, 100, 1024), { status: "unsupported" }, `projectStoredMedia must refuse: ${label}`)
       assert.equal(canReleaseMedia(db, withMedia), false, `canReleaseMedia must refuse: ${label}`)
       assert.throws(() => releaseTrimmedMedia(db, "s", 10, "session_id=? AND seq<?"), pattern, `releaseTrimmedMedia must throw: ${label}`)
     } finally {
