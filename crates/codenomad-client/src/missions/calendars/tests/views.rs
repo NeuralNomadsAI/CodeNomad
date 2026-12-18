@@ -172,7 +172,7 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
                 "coordinatorSessionID": "ses_coord_1",
                 "history": [
                     {"at": 1000, "outcome": "completed"},
-                    {"at": 2000, "outcome": "failed"}
+                    {"at": 2000, "outcome": "failed", "detail": "Goal timed out"}
                 ],
                 "at": 3000
             }
@@ -191,8 +191,32 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
     assert_eq!(active.coordinator_session_id(), Some("ses_coord_1"));
     assert_eq!(active.history().len(), 2);
     assert_eq!(active.history()[0].outcome, "completed");
+    assert_eq!(active.history()[0].detail, None);
     assert_eq!(active.history()[1].outcome, "failed");
+    assert_eq!(
+        active.history()[1].detail.as_deref(),
+        Some("Goal timed out")
+    );
     assert_eq!(active.last.as_ref().and_then(|l| l.launches), Some(14));
+
+    let bad_detail = json!({
+        "calendars": [{
+            "id": "cal_review",
+            "title": "Daily review",
+            "paused": false,
+            "missionID": "msn_a",
+            "mission": {},
+            "rules": [{"automationID": "aut_1", "trigger": {"type": "every", "every": "15 minutes"}, "tz": "UTC", "runCount": 1}],
+            "last": {
+                "outcome": "idle",
+                "launches": 1,
+                "missionID": "msn_a",
+                "history": [{"at": 10, "outcome": "failed", "detail": "   "}],
+                "at": 10
+            }
+        }]
+    });
+    assert!(settle_calendar(StatusCode::OK, bad_detail).is_err());
 
     // Validation fails closed on mismatched last.missionID, unsafe launches, >20 history entries, or duplicate IDs.
     let overflow_launches = json!({

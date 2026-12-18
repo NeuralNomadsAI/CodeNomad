@@ -41,7 +41,7 @@ pub use icons::{
     MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SQUARE, X_CIRCLE, X_MARK,
 };
 pub use panel::{
-    column, inset_box, panel, panel_scroll, panel_with_overlays, past_runs_section,
+    PastRunRow, column, inset_box, panel, panel_scroll, panel_with_overlays, past_runs_section,
     programming_section, schedule_facts, section_band, selected_detail_shell,
 };
 pub use reader::{

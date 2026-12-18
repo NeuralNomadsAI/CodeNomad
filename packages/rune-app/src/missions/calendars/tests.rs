@@ -384,10 +384,16 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     panel.summaries.push(hist_summary);
     let history: Vec<Value> = (1..=20)
         .map(|i| {
-            json!({
+            let mut item = json!({
                 "at": 1700000000000u64 + i * 60_000,
                 "outcome": if i % 2 == 0 { "completed" } else { "failed" }
-            })
+            });
+            if i == 1 {
+                item["detail"] = json!("Nothing ran for 30 minutes");
+            } else if i == 20 {
+                item["detail"] = json!("Completed note stays hidden");
+            }
+            item
         })
         .collect();
     let cal_prep = decode_calendar(calendar_json(
@@ -501,6 +507,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         &CalendarLaunchHistoryEntry {
             at: 1700000000000u64 + 20 * 60_000,
             outcome: "completed".into(),
+            detail: None,
         },
         "en",
         "UTC",
@@ -509,6 +516,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         &CalendarLaunchHistoryEntry {
             at: 1700000000000u64 + 60_000,
             outcome: "failed".into(),
+            detail: Some("Nothing ran for 30 minutes".into()),
         },
         "en",
         "UTC",
@@ -523,8 +531,19 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         "history-0 should render newest entry {newest}, got {first_history}"
     );
     assert!(
+        find_node(&tree, "mission-calendar-history-0-detail").is_none(),
+        "completed history rows must not display a failure detail line"
+    );
+    assert!(
         last_history.contains(&oldest),
         "history-19 should render oldest entry {oldest}, got {last_history}"
+    );
+    let oldest_detail = find_node(&tree, "mission-calendar-history-19-detail")
+        .expect("failed history entry with detail must render secondary reason line")
+        .to_string();
+    assert!(
+        oldest_detail.contains("Nothing ran for 30 minutes"),
+        "expected failure reason in detail node, got {oldest_detail}"
     );
 
     // Open legacy inline editor via Barre 2 `…` -> Edit (older servers omit `edit` on the header)
