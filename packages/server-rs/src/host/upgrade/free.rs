@@ -4,6 +4,7 @@
 //! happy path. Every miss (invalid redirect, transport error, non-matching tag, probe 404,
 //! feed miss, unusable versions) falls back silently to the existing API page walk.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
@@ -191,6 +192,30 @@ async fn probe(client: &Client, url: &Url, allow_loopback_http: bool) -> bool {
     matches!(client.get(url.clone()).send().await, Ok(response) if response.status().is_success())
 }
 
+/// Status-only manifest probe, memoized per tag in `probed`: the channel walk and the
+/// installed-window scan can both ask about the same tag (the self-up-to-date walk probes
+/// the installed tag's manifest in both), and one status GET per tag is enough — a repeated
+/// answer cannot differ.
+async fn probe_manifest_cached(
+    client: &Client,
+    origin: &Url,
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    probed: &mut HashMap<String, bool>,
+    allow_loopback_http: bool,
+) -> bool {
+    if let Some(&hit) = probed.get(tag) {
+        return hit;
+    }
+    let present = match release_asset_url(origin.as_str(), owner, repo, tag, MANIFEST_NAME) {
+        Ok(manifest_url) => probe(client, &manifest_url, allow_loopback_http).await,
+        Err(_) => false,
+    };
+    probed.insert(tag.to_owned(), present);
+    present
+}
+
 // --- Preview|Alpha arm: the releases.atom walk ---
 
 /// 1 MiB bound for the atom feed body.
@@ -227,6 +252,10 @@ async fn atom_discover(
     let Some(entries) = atom_feed(free, origin, owner, repo).await else {
         return Ok(FreeDiscovery::Miss);
     };
+    // Manifest-probe memo: the channel walk and the installed-window scan can both ask
+    // about the same tag (the self-up-to-date walk probes the installed tag's manifest in
+    // both), and one status GET per tag is enough — a repeated answer cannot differ.
+    let mut probed: HashMap<String, bool> = HashMap::new();
     let mut matched = None;
     for entry in &entries {
         if deadline.expired() {
@@ -237,10 +266,7 @@ async fn atom_discover(
         if matches!(feed, Feed::Preview) && is_alpha_label(&entry.tag) {
             continue;
         }
-        let Ok(manifest_url) = release_asset_url(origin.as_str(), owner, repo, &entry.tag, MANIFEST_NAME) else {
-            continue;
-        };
-        if probe(free, &manifest_url, allow_loopback_http).await {
+        if probe_manifest_cached(free, origin, owner, repo, &entry.tag, &mut probed, allow_loopback_http).await {
             matched = Some(entry);
             break;
         }
@@ -248,9 +274,9 @@ async fn atom_discover(
     let Some(entry) = matched else {
         return Ok(FreeDiscovery::Miss);
     };
-    // Fail-closed on junk candidate versions: the free path never propagates a selection
-    // error — a candidate whose version is missing or unparseable is a plain Miss and the
-    // API walk reproduces the decision (the updater maps the same failure to its fallback).
+    // Fail-closed on junk candidate versions: the matched candidate is skipped here (the
+    // free path answers Miss, never a propagated selection error), and the API walk then
+    // makes its own decision — its selection propagates the same junk version as an error.
     if tag_version(&entry.tag).is_none_or(|v| Version::parse(v).is_err()) {
         return Ok(FreeDiscovery::Miss);
     }
@@ -292,10 +318,8 @@ async fn atom_discover(
         if !timestamped {
             continue;
         }
-        let has_manifest = match release_asset_url(origin.as_str(), owner, repo, &entry.tag, MANIFEST_NAME) {
-            Ok(manifest_url) => probe(free, &manifest_url, allow_loopback_http).await,
-            Err(_) => false,
-        };
+        let has_manifest =
+            probe_manifest_cached(free, origin, owner, repo, &entry.tag, &mut probed, allow_loopback_http).await;
         installed_in_window = Some(ReleaseRecord {
             tag_name: entry.tag.clone(),
             draft: false,

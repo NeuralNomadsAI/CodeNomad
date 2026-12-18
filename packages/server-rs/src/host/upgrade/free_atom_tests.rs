@@ -639,6 +639,59 @@ fn tag_prerelease_is_fail_closed_on_unusable_versions() {
 }
 
 #[tokio::test]
+async fn atom_self_up_to_date_walk_probes_the_installed_tag_once() {
+    // The installed version is itself the newest channel match: the channel walk and the
+    // installed-window scan would both probe its manifest — one status GET per tag is
+    // enough, the second answer cannot differ from the first.
+    let (_kp, _key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-free-atom-once");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let manifest_gets = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let manifest_gets_srv = manifest_gets.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let atom = atom_feed(&[atom_entry("v1.2.1-dev-20261201-aaaa1111", "2026-12-17T09:00:00Z")]);
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let path = read_request_path(&mut sock).await;
+            let reply = if path.starts_with("/repos/") {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                not_found_reply()
+            } else if path == "/NeuralNomadsAI/CodeNomad/releases.atom" {
+                ok_reply(&atom)
+            } else if path
+                == "/NeuralNomadsAI/CodeNomad/releases/download/v1.2.1-dev-20261201-aaaa1111/latest-rune.json"
+            {
+                manifest_gets_srv.fetch_add(1, Ordering::SeqCst);
+                ok_reply(b"probe body is dropped: the manifest itself is never fetched on this path")
+            } else {
+                not_found_reply()
+            };
+            let _ = sock.write_all(&reply).await;
+        }
+    });
+
+    let mut ctx = free_ctx(&base, &exe_path, &pub_b64, target);
+    ctx.current_version = "1.2.1-dev-20261201-aaaa1111".into();
+    ctx.feed = Feed::Preview;
+    let outcome = run(&ctx).await.unwrap();
+    assert_eq!(outcome, Outcome::UpToDate("1.2.1-dev-20261201-aaaa1111".into()));
+    assert_eq!(
+        manifest_gets.load(Ordering::SeqCst),
+        1,
+        "the walk must issue exactly one manifest status GET for the installed tag"
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn atom_walk_stops_probing_past_the_aggregate_deadline() {
     // Ten alpha entries whose manifest probes each stall 120 ms: with a 250 ms aggregate
     // probe budget the walk gives up after a few probes instead of scanning the whole feed
