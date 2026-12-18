@@ -8,8 +8,10 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use disk::FILE;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use disk::{FILE, poll};
+pub(crate) use disk::poll;
 
 const MAX_SESSIONS: usize = 12;
 const MAX_ROWS: usize = 32;

@@ -30,7 +30,7 @@ pub(crate) use state::Tracker;
 pub(crate) use state::active_workspace;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use state::bound;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use state::bound_with_adopt;
 pub(crate) use state::busy;
 pub(crate) use state::contains_project;
