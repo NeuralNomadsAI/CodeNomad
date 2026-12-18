@@ -6,6 +6,9 @@
 //! `plugins/` with automatic rollback on failure.
 mod api;
 mod archive;
+mod free;
+#[cfg(test)]
+mod free_tests;
 mod minisign;
 #[cfg(test)]
 mod tests;
@@ -310,6 +313,20 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
     }
 }
 
+/// Shared redirect policy: bounded hops, every target re-validated by `validate_url`
+/// (HTTPS-only, loopback http only for fixtures, no embedded credentials).
+fn redirect_policy(allow_loopback_http: bool) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error("too many HTTP redirects");
+        }
+        match validate_url(attempt.url().as_str(), allow_loopback_http) {
+            Ok(_) => attempt.follow(),
+            Err(err) => attempt.error(err),
+        }
+    })
+}
+
 async fn run(ctx: &Context) -> Result<Outcome, String> {
     let pubkey = PublicKey::parse(&ctx.pubkey_raw)?;
     let (owner, repo_name) = parse_repository(&ctx.repo)?;
@@ -322,45 +339,59 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     }
 
     let allow_http = ctx.allow_loopback_http;
-    let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= MAX_REDIRECTS {
-            return attempt.error("too many HTTP redirects");
-        }
-        match validate_url(attempt.url().as_str(), allow_http) {
-            Ok(_) => attempt.follow(),
-            Err(err) => attempt.error(err),
-        }
-    });
     let mut client_builder = Client::builder()
         .user_agent(format!("codenomad-rs/{}", ctx.current_version))
         .timeout(Duration::from_secs(120))
-        .redirect(redirect_policy);
+        .redirect(redirect_policy(allow_http));
     if allow_http {
         client_builder = client_builder.no_proxy();
     }
     let client = client_builder.build().map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
-    let releases = fetch_releases(&client, &ctx.api_base, owner, repo_name, ctx.feed, ctx.allow_loopback_http).await?;
-    let Some(newest) = newest_eligible_release(&releases, ctx.feed) else {
-        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
-    };
-    if newest.version() == Some(ctx.current_version.as_str()) {
-        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
-    }
-    let installed_record = if matches!(ctx.feed, Feed::Preview | Feed::Alpha)
-        && !releases
-            .iter()
-            .any(|r| r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(ctx.current_version.as_str()))
-    {
-        fetch_installed_release(&client, &ctx.api_base, owner, repo_name, &ctx.current_version, ctx.allow_loopback_http)
-            .await?
-    } else {
-        None
-    };
-    let Some(candidate) =
-        select_candidate_with_installed(&releases, installed_record.as_ref(), &ctx.current_version, ctx.feed)?
-    else {
-        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
+    let free = free::discover(
+        &client,
+        &ctx.api_base,
+        owner,
+        repo_name,
+        &ctx.current_version,
+        ctx.feed,
+        ctx.allow_loopback_http,
+    )
+    .await?;
+    let candidate: ReleaseRecord = match free {
+        free::FreeDiscovery::Decided(Some(record)) => record,
+        free::FreeDiscovery::Decided(None) => return Ok(Outcome::UpToDate(ctx.current_version.clone())),
+        free::FreeDiscovery::Miss => {
+            let releases =
+                fetch_releases(&client, &ctx.api_base, owner, repo_name, ctx.feed, ctx.allow_loopback_http).await?;
+            let Some(newest) = newest_eligible_release(&releases, ctx.feed) else {
+                return Ok(Outcome::UpToDate(ctx.current_version.clone()));
+            };
+            if newest.version() == Some(ctx.current_version.as_str()) {
+                return Ok(Outcome::UpToDate(ctx.current_version.clone()));
+            }
+            let installed_record = if matches!(ctx.feed, Feed::Preview | Feed::Alpha)
+                && !releases.iter().any(|r| {
+                    r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(ctx.current_version.as_str())
+                }) {
+                fetch_installed_release(
+                    &client,
+                    &ctx.api_base,
+                    owner,
+                    repo_name,
+                    &ctx.current_version,
+                    ctx.allow_loopback_http,
+                )
+                .await?
+            } else {
+                None
+            };
+            match select_candidate_with_installed(&releases, installed_record.as_ref(), &ctx.current_version, ctx.feed)?
+            {
+                Some(candidate) => candidate.clone(),
+                None => return Ok(Outcome::UpToDate(ctx.current_version.clone())),
+            }
+        }
     };
 
     let manifest_url = release_asset_url(&ctx.download_base, owner, repo_name, &candidate.tag_name, MANIFEST_NAME)?;
