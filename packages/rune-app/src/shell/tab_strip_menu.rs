@@ -92,7 +92,6 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         t("settings.title").to_owned(),
         settings::is_preferences_open(s),
         screen::action_tx(&scope, |s, tx| {
-            close(s);
             Panels::dismiss_outside(s, tx);
             settings::open_preferences(s);
         }),
@@ -109,7 +108,6 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         bell_label,
         notifications::history_open(s),
         screen::action_tx(&scope, |s, tx| {
-            close(s);
             Panels::dismiss_outside(s, tx);
             notifications::open_history(s, tx);
         }),
@@ -122,7 +120,6 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
             t("instanceTabs.remote.ariaLabel").to_owned(),
             false,
             screen::action_tx(&scope, |s, tx| {
-                close(s);
                 Panels::dismiss_outside(s, tx);
                 settings::open_remote(s);
             }),
@@ -135,6 +132,7 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
         TRIGGER,
         SurfaceOptions {
             bounds: Some("application-shell"),
+            viewport_width: Some(s.shell.width()),
             min_width: Some(action_menu::HEADER_MIN_WIDTH),
             ..Default::default()
         },
@@ -147,7 +145,7 @@ pub(crate) fn overlay(s: &State, overlays: &mut Vec<El>) {
 mod tests {
     use super::*;
     use crate::gallery::shell::fixture;
-    use rune::{Cx, Env, Runtime};
+    use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
     fn english(s: &State, cx: &mut Cx<State>) -> El {
         crate::strings::with_locale("en", || crate::view(s, cx))
@@ -168,17 +166,39 @@ mod tests {
         settle(rt);
     }
 
+    fn press_key(rt: &mut Runtime<State>, key: Key) {
+        let event = KeyEvent {
+            key,
+            mods: Mods::default(),
+        };
+        rt.key(event.clone());
+        settle(rt);
+        rt.key_up(event);
+    }
+
+    fn focused_key(rt: &Runtime<State>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+    }
+
+    fn narrow_runtime(touch: bool, size: (f32, f32)) -> Runtime<State> {
+        let mut state = crate::init();
+        fixture(&mut state);
+        state.shell.touch_override = touch;
+        let project = state.screen.launcher().unwrap().project.clone().unwrap();
+        state.workspace = Some(crate::workspace::Ui::new());
+        crate::workspace::opened(&mut state, &project);
+        let mut rt = Runtime::new(state, english, size, Env::new(false, 1.0));
+        settle(&mut rt);
+        rt
+    }
+
     #[test]
     fn narrow_project_tab_strip_collapses_actions_into_overflow_menu() {
-        for (touch, size) in [(false, (600.0, 800.0)), (true, (390.0, 844.0))] {
-            let mut state = crate::init();
-            fixture(&mut state);
-            state.shell.touch_override = touch;
-            let project = state.screen.launcher().unwrap().project.clone().unwrap();
-            state.workspace = Some(crate::workspace::Ui::new());
-            crate::workspace::opened(&mut state, &project);
-            let mut rt = Runtime::new(state, english, size, Env::new(false, 1.0));
-            settle(&mut rt);
+        for (touch, size) in [(false, (639.0, 800.0)), (true, (390.0, 844.0))] {
+            let mut rt = narrow_runtime(touch, size);
 
             assert!(
                 rt.find(TRIGGER).is_some(),
@@ -190,6 +210,8 @@ mod tests {
 
             click(&mut rt, TRIGGER);
             assert!(rt.state.shell.tab_strip_menu_open);
+            assert!(super::super::shortcuts::overlay_open(&rt.state));
+            assert!(super::super::shortcuts::occludes_preview(&rt.state));
             assert!(rt.find(POPOVER).is_some());
             assert!(rt.find(ITEM_PREFERENCES).is_some());
             assert!(rt.find(ITEM_NOTIFICATIONS).is_some());
@@ -200,23 +222,62 @@ mod tests {
             assert!(notifications::history_open(&rt.state));
             click(&mut rt, "notification-history-close");
             assert!(!notifications::history_open(&rt.state));
+            assert_eq!(
+                focused_key(&rt).as_deref(),
+                Some(TRIGGER),
+                "closing notification history while collapsed must return focus to overflow trigger"
+            );
         }
     }
 
     #[test]
-    fn widening_viewport_restores_inline_actions_and_closes_overflow_menu() {
-        let mut state = crate::init();
-        fixture(&mut state);
-        let project = state.screen.launcher().unwrap().project.clone().unwrap();
-        state.workspace = Some(crate::workspace::Ui::new());
-        crate::workspace::opened(&mut state, &project);
-        let mut rt = Runtime::new(state, english, (600.0, 800.0), Env::new(false, 1.0));
+    fn overflow_menu_keyboard_and_unread_badge_work_when_collapsed() {
+        let mut rt = narrow_runtime(false, (600.0, 800.0));
+        rt.update(|s, tx| {
+            s.notifications.apply_config_json(
+                serde_json::json!({"settings":{"notificationRouting":{
+                    "settings":{"screen":false,"history":true,"system":false}
+                }}}),
+            );
+            s.notifications.record();
+            notifications::emit_outcome(
+                s,
+                notifications::Category::Settings,
+                None,
+                "Unread tab strip notice",
+                true,
+            );
+            notifications::poll(s, tx);
+            tx.focus(TRIGGER);
+        });
         settle(&mut rt);
+
+        assert!(rt.find("notification-bell-badge").is_some());
+        assert!(rt.a11y_json().contains("More actions · 1 unread"));
+        assert_eq!(focused_key(&rt).as_deref(), Some(TRIGGER));
+
+        press_key(&mut rt, Key::Down);
+        assert!(rt.state.shell.tab_strip_menu_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some(ITEM_PREFERENCES));
+        assert!(rt.a11y_json().contains("Notification History · 1 unread"));
+
+        press_key(&mut rt, Key::Escape);
+        assert!(!rt.state.shell.tab_strip_menu_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some(TRIGGER));
+
+        press_key(&mut rt, Key::Up);
+        assert!(rt.state.shell.tab_strip_menu_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some(ITEM_REMOTE));
+    }
+
+    #[test]
+    fn widening_viewport_restores_inline_actions_and_closes_overflow_menu() {
+        let mut rt = narrow_runtime(false, (639.0, 800.0));
 
         click(&mut rt, TRIGGER);
         assert!(rt.state.shell.tab_strip_menu_open);
 
-        rt.set_viewport((900.0, 800.0), 1.0);
+        rt.set_viewport((640.0, 800.0), 1.0);
         settle(&mut rt);
         assert!(!rt.state.shell.tab_strip_menu_open);
         assert!(rt.find(TRIGGER).is_none());

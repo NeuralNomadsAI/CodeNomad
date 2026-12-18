@@ -375,10 +375,14 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     await leftRegion.waitFor({state: 'detached'})
     proof.phone.outsideTabDismissed = true
 
-    // Outside modal top-bar action (Notifications bell) dismisses floating left drawer without stealing focus from Notifications.
+    // Outside modal top-bar action (tab-strip overflow -> Notifications) dismisses floating left drawer without stealing focus from Notifications.
     await press(left)
     await waitExpanded(left, true)
-    await press(button(page, m['toastHistory.title']))
+    await press(button(page, m['messageItem.actions.more']).first())
+    await flush(page)
+    const overflowMenu = mirror(page).getByRole('menu', {name: m['messageItem.actions.more'], exact: true})
+    await overflowMenu.waitFor({state: 'attached'})
+    await press(overflowMenu.getByRole('menuitem', {name: m['toastHistory.title'], exact: true}))
     await flush(page)
     const notifDialog = mirror(page).getByRole('dialog', {name: m['toastHistory.title'], exact: true})
     await notifDialog.waitFor({state: 'attached'})
@@ -387,13 +391,13 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     await notifDialog.waitFor({state: 'detached'})
     await waitExpanded(left, false)
     await leftRegion.waitFor({state: 'detached'})
-    // Pressing Enter right after closing Notifications must reopen Notifications (not left drawer), proving focus returned to the bell.
+    // Pressing Enter right after closing Notifications must reopen the tab-strip overflow menu (not left drawer), proving focus returned to the overflow trigger.
     await page.keyboard.press('Enter')
     await flush(page)
-    await notifDialog.waitFor({state: 'attached'})
+    await overflowMenu.waitFor({state: 'attached'})
     await page.keyboard.press('Escape')
     await flush(page)
-    await notifDialog.waitFor({state: 'detached'})
+    await overflowMenu.waitFor({state: 'detached'})
     await waitExpanded(left, false)
     proof.phone.outsideTopBarDismissed = true
 

@@ -178,7 +178,7 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
 
 export async function mobileTabBar(page, labels) {
   const viewport = page.viewportSize()
-  const buttons = labels.map(name => page.getByRole('button', {name, exact: true}))
+  const buttons = labels.map(name => page.getByRole('button', {name, exact: true}).first())
   await Promise.all(buttons.map(button => button.waitFor({state: 'attached'})))
   const rtl = await page.locator('html').getAttribute('dir') === 'rtl'
   const rounding = 0.5 // Rune's mirror projects subpixel bounds at fractional DPR.

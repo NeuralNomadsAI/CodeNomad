@@ -72,6 +72,7 @@ fn other_modal_open(s: &State) -> bool {
 
 pub(crate) fn overlay_open(s: &State) -> bool {
     s.titlebar_menu.is_open()
+        || s.shell.has_menu_open()
         || s.status_services.customize.popover_open
         || s.composer.picker.open()
         || s.composer.agent_picker.is_some()

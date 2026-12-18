@@ -623,6 +623,7 @@ try {
   // The canvas also exposes a separate active-descendant proxy for the focused control.
   const controls = page.locator('[data-rune-a11y]')
   const click = name => activateControl(page,controls.getByRole('button',{name,exact:true}),{timeout:15000})
+  const openSettings = () => activateControl(page,controls.getByRole('button',{name:/^More actions/}).first(),{timeout:15000}).then(() => activateControl(page,controls.getByRole('menuitem',{name:'Settings',exact:true}),{timeout:15000}))
   const afterPaint = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const radio = name => page.getByRole('radio',{name,exact:true})
@@ -678,7 +679,7 @@ try {
       await release.promise
       await route.fulfill({json:patch})
     })
-    await click('Settings')
+    await openSettings()
     await page.getByRole('combobox',{name:'Settings sections'}).press('Enter')
     await page.getByRole('option',{name:'Providers',exact:true}).press('Enter')
     await click('Manage models')
@@ -717,7 +718,7 @@ try {
       await page.keyboard.insertText(key)
       await connect.last().and(enabled).waitFor({state:'attached'})
     }
-    await click('Settings')
+    await openSettings()
     await section('Providers')
     // Close Models so the Web search action is the only Connect button.
     await click('Models')
@@ -752,7 +753,7 @@ try {
     await open()
     await typeKey('discard-on-settings-close')
     await click('Close settings')
-    await click('Settings')
+    await openSettings()
     await open()
     await typeKey(fixtureSearchKey)
     const saved = page.waitForResponse(response=>new URL(response.url()).pathname===searchConnect)
@@ -770,7 +771,7 @@ try {
       await page.getByRole('combobox',{name:'File',exact:true}).press('Enter')
       await page.getByRole('option',{name:'OpenCode Global Config — ~/.config/opencode/opencode.json',exact:true}).press('Enter')
     }
-    await click('Settings')
+    await openSettings()
     await section('Config Files')
     const draft = '{ "my draft": true }\n'
     await fillField('Config Files',draft)
@@ -849,7 +850,7 @@ try {
   }
 
   async function checkInfo() {
-    await click('Settings')
+    await openSettings()
     await section('Info')
     await visible('9.0.1')
     await visible('9.0.2')
@@ -927,7 +928,7 @@ try {
         }
       }).observe(document.body,{childList:true,subtree:true})
     })
-    await click('Settings')
+    await openSettings()
     await section('Keyboard shortcuts')
     const save = page.getByRole('group',{name:'Save file',exact:true})
     const edit = save.getByRole('button',{name:'Edit',exact:true})
@@ -1028,7 +1029,7 @@ try {
     const model = id => page.getByRole('rowheader',{name:`fixture/${id} · fast`,exact:true})
     const dialog = page.getByRole('dialog',{name:'Settings',exact:true})
     const stale = dialog.getByText('Previous statistics · awaiting refresh',{exact:true})
-    await click('Settings')
+    await openSettings()
     assert.equal(aggregates.length,0)
     await Promise.all([
       page.waitForRequest(request=>new URL(request.url()).pathname===usageRoute),
@@ -1109,8 +1110,7 @@ try {
     assert.equal(await live.textContent(),`Fixture toast\n${message}`)
     const bubble = page.getByText(message,{exact:true})
     await bubble.waitFor({state:'attached'})
-    const unreadBell = 'Notification History · 1 unread'
-    const bell = controls.getByRole('button',{name:unreadBell,exact:true})
+    const bell = controls.getByRole('button',{name:'More actions · 1 unread',exact:true})
     await bell.waitFor({state:'attached'})
     assert.equal(await favicon.getAttribute('href'),unreadIcon)
     await page.evaluate(async src => {
@@ -1122,7 +1122,7 @@ try {
     assert.equal(await bell.count(),1,'Expiration leaves the history entry unread')
     assert.equal(await favicon.getAttribute('href'),unreadIcon)
 
-    await click('Settings')
+    await openSettings()
     await section('Notifications')
     const switcher = page.getByRole('checkbox',{name:'Notify when the app is focused',exact:true})
     const table = page.getByRole('table',{name:'Where each notification appears',exact:true})
@@ -1176,7 +1176,7 @@ try {
   }
 
   async function checkRemoteAccess() {
-    await click('Settings')
+    await openSettings()
     await section('Remote Access')
     if (noDeviceRegistry) {
       await visible('Remote Control is off')
@@ -1237,7 +1237,7 @@ try {
   async function checkOpenCode() {
     await Promise.all([
       page.waitForResponse(response=>new URL(response.url()).pathname==='/api/meta'),
-      click('Settings'),
+      openSettings(),
     ])
     const sections = page.getByRole('combobox',{name:'Settings sections',exact:true})
     await sections.press('Enter')
@@ -1280,7 +1280,7 @@ try {
       releaseInstall()
       await reread
       assert.deepEqual(opencodeRequests,['GET','GET','POST','GET?recheck=1'])
-      await click('Settings')
+      await openSettings()
       await Promise.all([
         page.waitForResponse(response=>new URL(response.url()).pathname==='/api/opencode/update'),
         section('OpenCode'),
@@ -1304,7 +1304,7 @@ try {
   }
 
   async function checkProviders() {
-  await click('Settings')
+  await openSettings()
   const memory = page.getByRole('switch',{name:'Memory',exact:true})
   await memory.and(page.locator(':not([disabled], [aria-disabled="true"])')).waitFor({state:'attached'})
   assert.equal(await memory.getAttribute('aria-checked'),'false')
@@ -1317,7 +1317,7 @@ try {
   await click('Entries 1/200 New Needs review')
   await page.getByText('Needs review',{exact:true}).last().waitFor({state:'attached'})
   await click('Close settings')
-  await click('Settings')
+  await openSettings()
   await page.getByRole('button',{name:'Entries 1/200 Needs review',exact:true}).waitFor({state:'attached'})
   await click('Project memory')
   await visible('Excluded from agent context')

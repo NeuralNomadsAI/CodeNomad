@@ -215,10 +215,15 @@ pub fn overflow_trigger<S: 'static>(
         .center_y()
         .child(button)
         .children(unread.map(|(count, _)| {
+            let color = if open {
+                crate::kit(layout::dark()).c.icon_contrast
+            } else {
+                t.color("accent-primary")
+            };
             text(count)
                 .key("notification-bell-badge")
                 .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
-                .color(t.color("accent-primary"))
+                .color(color)
                 .pin(None, Some(2.0), Some(2.0), None)
                 .inert()
                 .a11y_hidden()
