@@ -486,7 +486,7 @@ void codenomad_ios_start_qr_scan(const char *title_utf8,
                 case AVAuthorizationStatusAuthorized:
                     codenomad_present_scanner(title, cancelTitle, completion);
                     break;
-                case AVAuthorizationStatusNotDetermined:
+                case AVAuthorizationStatusNotDetermined: {
                     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
                                              completionHandler:^(BOOL granted) {
                                                  dispatch_async(dispatch_get_main_queue(), ^{
@@ -502,6 +502,7 @@ void codenomad_ios_start_qr_scan(const char *title_utf8,
                                                  });
                                              }];
                     break;
+                }
                 case AVAuthorizationStatusDenied:
                 case AVAuthorizationStatusRestricted:
                 default:
