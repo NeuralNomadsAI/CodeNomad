@@ -29,7 +29,22 @@ use crate::{
 use rune::edit::TextEdit;
 
 /// Fallback viewport height used for composer resize clamping before a layout pass measures the host.
-pub(crate) const FALLBACK_RESIZE_VIEWPORT_HEIGHT: f32 = 640.0;
+const FALLBACK_RESIZE_VIEWPORT_HEIGHT: f32 = 640.0;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ChatHooks {
+    pub(crate) reconcile: fn(&mut State),
+    pub(crate) confirm_unconfirmed_id: fn(&mut State, &str) -> bool,
+    pub(crate) acknowledge: fn(&mut State, &str, PromptOutcome),
+    pub(crate) observe_shell: fn(&mut State, &str),
+    pub(crate) settle_pending: fn(&mut State, PromptOutcome),
+    pub(crate) prune_stale_recall: fn(&mut State) -> bool,
+    pub(crate) record_undo_prefill: fn(&mut State),
+    pub(crate) clear_undo_prefill: fn(&mut State),
+    pub(crate) insert_literal_block: fn(&mut State, String, &mut rune::Tx) -> bool,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) poll_menu: fn(&mut State, &mut rune::Tx) -> bool,
+}
 
 pub struct Owner {
     pub device: super::device::Device,
@@ -408,7 +423,49 @@ impl Owner {
     pub(crate) fn editing_locked(&self) -> bool {
         self.sending.as_ref().is_some_and(|send| !send.recallable)
     }
-    pub(crate) fn set_resize_viewport_height(&self, height: f32) {
+    pub(crate) const fn chat_hooks(&self) -> ChatHooks {
+        ChatHooks {
+            reconcile,
+            confirm_unconfirmed_id,
+            acknowledge,
+            observe_shell,
+            settle_pending,
+            prune_stale_recall: super::recall::prune_stale,
+            record_undo_prefill,
+            clear_undo_prefill,
+            insert_literal_block: super::literal::insert_block,
+            #[cfg(target_arch = "wasm32")]
+            poll_menu: super::menu::poll,
+        }
+    }
+    pub(crate) fn can_insert_text(&self, s: &State) -> bool {
+        super::can_insert_text(s)
+    }
+    pub(crate) fn menu_view(&self, s: &State) -> (rune::El, Option<rune::El>) {
+        super::menu::view(s)
+    }
+    pub(crate) fn view(
+        &self,
+        s: &State,
+        bounds: rune_theme_codenomad::interruption::SessionLayout,
+        caret_pins: crate::chat::ComposerCaretPins,
+        worktree: Option<rune::El>,
+        more: rune::El,
+    ) -> rune::El {
+        super::view::view(s, bounds, caret_pins, worktree, more)
+    }
+    pub(crate) fn draft_unchanged_check(&self, draft: &TextEdit) -> Box<dyn Fn(&State) -> bool> {
+        let text = draft.text.clone();
+        let attachments = self.draft.attachments.clone();
+        let shell_mode = self.shell_mode;
+        Box::new(move |s: &State| {
+            s.draft.text == text
+                && s.composer.draft.attachments == attachments
+                && s.composer.shell_mode == shell_mode
+        })
+    }
+    pub(crate) fn set_resize_viewport_height(&self, height: Option<f32>) {
+        let height = height.unwrap_or(FALLBACK_RESIZE_VIEWPORT_HEIGHT);
         if height.is_finite() && height > 0.0 {
             self.resize_viewport_height.set(height);
         }

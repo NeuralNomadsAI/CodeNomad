@@ -258,7 +258,11 @@ impl Queue {
             cancel,
             returned,
             suspended: false,
-            draft_at_start: Default::default(),
+            draft_at_start: Box::new(|s: &State| {
+                s.draft.text.is_empty()
+                    && s.composer.draft.attachments.is_empty()
+                    && !s.composer.shell_mode
+            }),
         });
     }
 }

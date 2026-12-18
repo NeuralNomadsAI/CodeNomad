@@ -245,7 +245,7 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             press: Rc::new(copy(s, id)),
         });
     }
-    if !user && message.completed && copyable && crate::composer::speech::tts_available(s) {
+    if !user && message.completed && copyable && s.composer.voice.tts_available(s) {
         let playback_state = owner.speech.state_for(id);
         let loading = playback_state == crate::chat::speech::MessagePlaybackState::Loading;
         let playing = playback_state == crate::chat::speech::MessagePlaybackState::Playing;

@@ -4,7 +4,7 @@ use crate::platform;
 use crate::{
     Phase, State, agent,
     backend::Backend,
-    chat, composer, git, settings,
+    chat, git, settings,
     transport::{self, Event},
     workspace,
 };
@@ -104,7 +104,7 @@ pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferen
     s.transcript_display.queue.bind(backend.clone());
     s.attachments.bind(backend.clone());
     s.composer.picker.bind(backend.clone());
-    composer::recall::prune_stale(s);
+    (s.composer.chat_hooks().prune_stale_recall)(s);
     git::connected(s, &backend);
     if affects_preferences {
         settings::connected(s, &backend);
@@ -376,7 +376,7 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
         // The transport emits exact refusals for undispatched commands before auth expires.
         // Any attempt still pending has no receipt.
         if s.composer.deferred_prompt_receipt.is_none() {
-            composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
+            (s.composer.chat_hooks().settle_pending)(s, transport::PromptOutcome::Unconfirmed);
         }
     }
     if is_auth {
@@ -441,7 +441,7 @@ pub(super) fn handle_incoming_closed(s: &mut State) -> bool {
         s.stream_offline = true;
         s.transcript_display.tool_clock.pause();
         if s.composer.pending() && s.composer.deferred_prompt_receipt.is_none() {
-            composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
+            (s.composer.chat_hooks().settle_pending)(s, transport::PromptOutcome::Unconfirmed);
         }
         s.composer.picker.set_attachments_supported(false);
         s.status_permissions.online(false);
@@ -502,7 +502,7 @@ pub(crate) fn poll_pairing(s: &mut State, tx: &mut rune::Tx) -> bool {
         |s, tx| {
             crate::chat::events::poll_chat(s, 64);
             s.composer.picker.set_attachments_supported(false);
-            let _ = crate::composer::menu::poll(s, tx);
+            let _ = (s.composer.chat_hooks().poll_menu)(s, tx);
         },
         crate::chat::reader::cancel_page,
     );

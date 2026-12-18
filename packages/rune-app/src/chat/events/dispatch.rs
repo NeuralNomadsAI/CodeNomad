@@ -1,5 +1,5 @@
 use super::{Step, connection, content, sync, workspace};
-use crate::{Phase, State, chat, composer, transport::Event};
+use crate::{Phase, State, chat, transport::Event};
 
 #[derive(Clone, Copy)]
 pub(super) struct DispatchContext {
@@ -245,7 +245,7 @@ pub(super) fn dispatch_event(
             Step::Applied
         }
         Event::ShellObserved { id } => {
-            composer::observe_shell(s, &id);
+            (s.composer.chat_hooks().observe_shell)(s, &id);
             Step::Applied
         }
         Event::Text(id, event) => content::handle_text(s, id, event, ctx.visible, ctx.clock),

@@ -17,7 +17,7 @@ pub(crate) fn loaded_capabilities(s: &State) -> Option<&SpeechCapabilities> {
     }
 }
 
-pub(crate) fn tts_available(s: &State) -> bool {
+pub(super) fn tts_available(s: &State) -> bool {
     if !platform::speech::playback_available() {
         return false;
     }

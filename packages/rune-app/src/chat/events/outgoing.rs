@@ -1,5 +1,5 @@
 use super::{confirms_prompt, defer_prompt_receipt};
-use crate::{State, chat, composer, transport::Event};
+use crate::{State, chat, transport::Event};
 
 /// Drains queued prompt confirmations and `Event::SessionDeleted` from the outgoing session's
 /// incoming and reader channels before leaving or rebinding that session, without starting new
@@ -80,11 +80,11 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
             ) => s.status_services.event(&event),
             Event::InboxDelta(delta) => match &delta {
                 codenomad_client::inbox::InboxDelta::Upsert(item) => {
-                    composer::confirm_unconfirmed_id(s, &item.id);
+                    (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &item.id);
                 }
                 codenomad_client::inbox::InboxDelta::Delivery { id, .. }
                 | codenomad_client::inbox::InboxDelta::Removed(id) => {
-                    composer::confirm_unconfirmed_id(s, id);
+                    (s.composer.chat_hooks().confirm_unconfirmed_id)(s, id);
                 }
             },
             Event::Inbox {
@@ -93,7 +93,7 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
                 ..
             } => {
                 for item in &items {
-                    composer::confirm_unconfirmed_id(s, &item.id);
+                    (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &item.id);
                 }
             }
             Event::PromptAcknowledged { attempted, outcome } => {
@@ -102,32 +102,32 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
                 {
                     receipt = Some((attempted, outcome));
                 } else {
-                    composer::acknowledge(s, &attempted, outcome);
+                    (s.composer.chat_hooks().acknowledge)(s, &attempted, outcome);
                 }
             }
             Event::Message(m) => {
                 if m.role == "user" {
-                    composer::confirm_unconfirmed_id(s, &m.id);
+                    (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &m.id);
                 }
             }
             Event::History(messages) => {
                 for m in &messages {
                     if m.role == "user" {
-                        composer::confirm_unconfirmed_id(s, &m.id);
+                        (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &m.id);
                     }
                 }
             }
             Event::Sync(page) | Event::ReaderSync { page, .. } => {
                 for m in &page.rows {
                     if m.role == "user" {
-                        composer::confirm_unconfirmed_id(s, &m.id);
+                        (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &m.id);
                     }
                 }
             }
             Event::GuardedReaderSync { page, fence, .. } if fence.is_current() => {
                 for m in &page.rows {
                     if m.role == "user" {
-                        composer::confirm_unconfirmed_id(s, &m.id);
+                        (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &m.id);
                     }
                 }
             }
@@ -136,10 +136,10 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
     }
     let _ = chat::reader::settle_discarded_inbox(s);
     if shell_seen && let Some(id) = shell_id {
-        composer::observe_shell(s, &id);
+        (s.composer.chat_hooks().observe_shell)(s, &id);
     }
     if let Some((attempted, outcome)) = receipt {
-        composer::acknowledge(s, &attempted, outcome);
+        (s.composer.chat_hooks().acknowledge)(s, &attempted, outcome);
     }
     session_deleted
 }

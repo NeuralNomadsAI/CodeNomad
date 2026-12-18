@@ -108,7 +108,7 @@ fn start(s: &mut State, intent: Intent) {
     {
         return;
     }
-    let draft_at_start = super::super::message_actions::draft_snapshot(&s.draft, &s.composer);
+    let draft_at_start = s.composer.draft_unchanged_check(&s.draft);
     let owner = &mut s.transcript_display.queue;
     let Some(backend) = owner.backend.clone() else {
         return;

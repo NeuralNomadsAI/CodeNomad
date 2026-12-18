@@ -8,9 +8,7 @@ mod recovery;
 mod view;
 
 pub(super) use availability::capabilities_failed;
-pub(crate) use availability::{
-    dictation_opens_settings, loaded_capabilities, tts_available, unavailable_reason,
-};
+pub(crate) use availability::{dictation_opens_settings, loaded_capabilities, unavailable_reason};
 pub(crate) use dictation::handle_escape;
 pub(crate) use poll::poll;
 pub(crate) use recovery::{
@@ -197,6 +195,10 @@ impl Voice {
                 ..
             } | DictationState::Transcribing(_)
         )
+    }
+
+    pub(crate) fn tts_available(&self, s: &State) -> bool {
+        availability::tts_available(s)
     }
 
     #[cfg(test)]
