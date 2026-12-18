@@ -3,18 +3,7 @@ use crate::{Phase, State, platform, strings::t};
 use codenomad_client::{Receiver, bounded};
 use std::{collections::VecDeque, sync::Arc};
 
-#[derive(Clone, Copy, Debug)]
-pub enum Error {
-    TooLarge,
-    Limit,
-    Unreadable,
-}
-
-pub struct Offer {
-    pub name: String,
-    pub mime: String,
-    pub source: platform::device_picker::Source,
-}
+pub use platform::device_picker::{Error, Offer};
 
 type Read = Receiver<(Offer, Result<Arc<[u8]>, Error>)>;
 
@@ -118,7 +107,7 @@ impl Device {
 
 /// Attaches `content`'s files or image; returns whether that consumed the paste.
 pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool {
-    platform::device_picker::paste(s, content)
+    super::device_picker::paste(s, content)
 }
 
 pub fn available(s: &State) -> bool {
@@ -275,7 +264,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         s.composer.device.read = Some((input, target));
         let wake = s.wake.clone();
         platform::spawn(async move {
-            let bytes = platform::device_picker::read(&offer.source, limit).await;
+            let bytes = platform::device_picker::read(&offer.source, limit, MAX_FILE).await;
             if out.send((offer, bytes)).await.is_ok() {
                 wake();
             }

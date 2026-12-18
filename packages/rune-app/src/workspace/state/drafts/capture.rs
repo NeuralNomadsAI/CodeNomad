@@ -368,6 +368,10 @@ pub fn draft_changed(s: &mut State, _: &mut Tx) {
     capture(s);
 }
 
+pub fn settle_unconfirmed_pending(s: &mut State) {
+    crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
+}
+
 pub(in crate::workspace::state) struct OutgoingPrompt {
     scope: crate::workspace::state::ProjectScope,
     session: String,

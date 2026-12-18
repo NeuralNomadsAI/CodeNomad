@@ -236,11 +236,9 @@ impl Store {
                 let outlines_ok = profile_control
                     .is_none_or(|profile| profile.remove_file("outlines-v1.json").is_ok())
                     && outlines_ok;
-                let transcripts_ok = files.remove_file(crate::chat::session_cache::FILE).is_ok();
+                let transcripts_ok = files.remove_file(super::TRANSCRIPTS_CACHE_FILE).is_ok();
                 let transcripts_ok = profile_control.is_none_or(|profile| {
-                    profile
-                        .remove_file(crate::chat::session_cache::FILE)
-                        .is_ok()
+                    profile.remove_file(super::TRANSCRIPTS_CACHE_FILE).is_ok()
                 }) && transcripts_ok;
                 (state_ok, outlines_ok, transcripts_ok)
             }

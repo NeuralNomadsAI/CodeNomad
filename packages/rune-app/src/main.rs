@@ -224,6 +224,8 @@ fn titlebar_hooks() -> platform::titlebar::Hooks {
             preview::attach_window(s, window);
         },
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        apply_composer_edit: composer::clipboard::apply_edit_action,
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         menu: settings::titlebar_menu_hooks(),
     }
 }

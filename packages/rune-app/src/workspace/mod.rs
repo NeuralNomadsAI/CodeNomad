@@ -30,6 +30,8 @@ pub(crate) use state::Tracker;
 pub(crate) use state::active_workspace;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use state::bound;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use state::bound_with_adopt;
 pub(crate) use state::busy;
 pub(crate) use state::contains_project;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
@@ -51,15 +53,15 @@ pub(crate) use state::{
     StashedTemporary, TemporaryTabInfo, Ui, active_has_clearable_badges, active_project_title,
     active_session, active_sidecar_tab_key, active_temporary_workspace, allows_active_sidecar,
     attachment_draft_admissible, auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
-    auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session, bound_with_adopt,
-    can_close_active, can_new, can_switch_for_notification, can_switch_tabs,
-    cancel_saved_server_restore, capture, capture_files_mode, catalogue_refresh_in_flight,
-    check_notification, check_restored_draft_sessions, clear_failed_background_restore,
-    clear_session_badge, clear_temporary_mark, close, close_after_keep, close_mission_reader,
-    close_ordinary, close_unlisted_sidecar_tabs, confirm_unconfirmed, connected,
-    conversation_stream_clients_for, deliver_detached_events, detach_dead_temporary,
-    detach_stopped_temporary, detached_workspace_ids, draft_changed, event_workspace_id,
-    file_draft_status, file_wrap, finish_discarded, finish_saved_command,
+    auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session,
+    bound_with_adopt_and_checkout, can_close_active, can_new, can_switch_for_notification,
+    can_switch_tabs, cancel_saved_server_restore, capture, capture_files_mode,
+    catalogue_refresh_in_flight, check_notification, check_restored_draft_sessions,
+    clear_failed_background_restore, clear_session_badge, clear_temporary_mark, close,
+    close_after_keep, close_mission_reader, close_ordinary, close_unlisted_sidecar_tabs,
+    confirm_unconfirmed, connected, conversation_stream_clients_for, deliver_detached_events,
+    detach_dead_temporary, detach_stopped_temporary, detached_workspace_ids, draft_changed,
+    event_workspace_id, file_draft_status, file_wrap, finish_discarded, finish_saved_command,
     forget_deleted_session_markers, has_conversation_stream_for, has_detached_panels,
     has_saved_command, has_tab_key, has_temporary_tabs, has_unconfirmed,
     has_unopened_detached_panels, hidden_temporary_recent_folders, icon_session_status,
@@ -81,13 +83,13 @@ pub(crate) use state::{
     schedule_catalogue_refresh, select, select_index, select_relative, server_browse_slot,
     session_badge_state, session_children_ids, session_cleanup_protected, session_deleted_hook,
     session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
-    session_status_version, set_detached_online, set_right_panel_tab, sidecar_tab_active,
-    stash_for_discard, stashed_has_in_memory_state, status, stop_unlisted_detached,
-    suspend_missions, switch_tab_for_child, sync_no_session_draft, tab_folder,
-    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, temporary_tab_info,
-    toggle_file_wrap, unconfirmed_drafts_full, unselect_missing, unselect_session, viewed_session,
-    waiting_saved_server, window_inline_usage_without_history, workspace_notification,
-    workspace_recent_folders,
+    session_status_version, set_detached_online, set_right_panel_tab, settle_unconfirmed_pending,
+    sidecar_tab_active, stash_for_discard, stashed_has_in_memory_state, status,
+    stop_unlisted_detached, suspend_missions, switch_tab_for_child, sync_no_session_draft,
+    tab_folder, tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection,
+    temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full, unselect_missing,
+    unselect_session, viewed_session, waiting_saved_server, window_inline_usage_without_history,
+    workspace_notification, workspace_recent_folders,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) use state::{TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state};
@@ -158,6 +160,77 @@ pub struct Snapshot {
     pub file_wrap: Option<bool>,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MAX_DRAFT_BLOB_FILE: usize = crate::composer::draft::MAX_FILE;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn valid_draft_blob_digest(digest: &str) -> bool {
+    crate::composer::draft_storage::valid_digest(digest)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Snapshot {
+    fn draft_attachment_parts(&self) -> impl Iterator<Item = &SavedParts> {
+        // Keep the selected tab first if a snapshot reaches the aggregate budget.
+        self.active
+            .into_iter()
+            .chain((0..self.tabs.len()).filter(|index| Some(*index) != self.active))
+            .filter_map(|index| match self.tabs.get(index)? {
+                Tab::Workspace(workspace) => Some(workspace.attachment_parts.values()),
+                Tab::Blank | Tab::SideCar(_) => None,
+            })
+            .flatten()
+    }
+
+    pub(crate) fn draft_blob_payloads(&self) -> BTreeMap<String, std::sync::Arc<[u8]>> {
+        self.draft_attachment_parts()
+            .flat_map(SavedParts::blobs)
+            .filter_map(|blob| Some((blob.digest.clone(), blob.bytes.as_ref()?.clone())))
+            .collect()
+    }
+
+    pub(crate) fn draft_blob_digests(&self) -> impl Iterator<Item = &str> {
+        self.draft_attachment_parts()
+            .flat_map(SavedParts::blobs)
+            .map(|blob| blob.digest.as_str())
+    }
+
+    pub(crate) fn admitted_draft_blobs(
+        &self,
+        mut read: impl FnMut(&str, usize) -> Option<std::sync::Arc<[u8]>>,
+    ) -> BTreeMap<String, std::sync::Arc<[u8]>> {
+        let mut payloads = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let mut remaining = crate::composer::draft_storage::MAX_DEVICE_BYTES;
+        for blob in self.draft_attachment_parts().flat_map(SavedParts::blobs) {
+            if payloads.len() == crate::composer::draft_storage::MAX_DEVICE_FILES {
+                break;
+            }
+            if seen.insert(blob.digest.as_str())
+                && let Some(bytes) = read(&blob.digest, remaining.min(MAX_DRAFT_BLOB_FILE))
+            {
+                remaining -= bytes.len();
+                payloads.insert(blob.digest.clone(), bytes);
+            }
+        }
+        payloads
+    }
+
+    pub(crate) fn attach_draft_blob_bytes(
+        &mut self,
+        payloads: &BTreeMap<String, std::sync::Arc<[u8]>>,
+    ) {
+        for workspace in self.tabs.iter_mut().filter_map(|tab| match tab {
+            Tab::Workspace(workspace) => Some(workspace),
+            Tab::Blank | Tab::SideCar(_) => None,
+        }) {
+            for parts in workspace.attachment_parts.values_mut() {
+                parts.set_blob_bytes(|digest| payloads.get(digest).cloned());
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

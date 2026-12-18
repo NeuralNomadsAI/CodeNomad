@@ -7,6 +7,22 @@ use rune::{El, Tx};
 use std::rc::Rc;
 
 impl Reading {
+    pub(crate) fn restore_position(
+        &mut self,
+        reader: Option<&crate::chat::reader::Reader>,
+        history_bounds: [f32; 4],
+        tx: &mut Tx,
+    ) {
+        tx.instant();
+        self.frame_restore = None;
+        self.note_programmatic_scroll();
+        let bookmark = reader.map_or_else(
+            || self.live_bookmark(history_bounds, false),
+            |reader| reader.bookmark_at(self, history_bounds),
+        );
+        Self::restore(&bookmark, tx);
+    }
+
     pub(crate) fn apply_restored(&mut self, bookmark: &Bookmark, revision: u64, width_grew: bool) {
         match bookmark {
             Bookmark::Latest => self.reset_to_latest(revision),
@@ -494,16 +510,10 @@ pub(crate) fn preserve_on_resize(
 }
 
 pub(crate) fn restore_position(s: &mut State, tx: &mut Tx) {
-    tx.instant();
     let history_bounds = s.tool_diff_preferences.history_bounds.get();
-    let reading = s.transcript_display.reading_mut();
-    reading.frame_restore = None;
-    reading.note_programmatic_scroll();
-    let bookmark = s.reader.as_ref().map_or_else(
-        || reading.live_bookmark(history_bounds, false),
-        |reader| reader.bookmark_at(reading, history_bounds),
-    );
-    Reading::restore(&bookmark, tx);
+    s.transcript_display
+        .reading_mut()
+        .restore_position(s.reader.as_ref(), history_bounds, tx);
 }
 
 pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {

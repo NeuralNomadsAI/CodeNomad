@@ -428,10 +428,7 @@ pub(super) fn apply_connected_with_meta(
         crate::workspace::resume_restored_draft_checks(s, live_ids.as_ref());
         if has_project && let Some(id) = selected {
             if s.composer.pending() && s.incoming.is_none() {
-                crate::composer::settle_pending(
-                    s,
-                    codenomad_client::transport::PromptOutcome::Unconfirmed,
-                );
+                crate::workspace::settle_unconfirmed_pending(s);
             }
             if (s.composer.pending() && s.incoming.is_some())
                 || s.status_permissions.writing()

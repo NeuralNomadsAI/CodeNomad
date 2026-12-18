@@ -275,11 +275,51 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     match result {
         Ok(bytes) => {
             let token = s.attachments.begin_save(request.source);
-            platform::export_attachment(s, tx, token, &request.name, bytes);
+            export_attachment(s, tx, token, &request.name, bytes);
         }
         Err(_) => s.attachments.error = true,
     }
     true
+}
+
+fn export_attachment(s: &mut State, tx: &mut Tx, token: u64, name: &str, bytes: Arc<Vec<u8>>) {
+    let name = name
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !matches!(*name, "" | "." | ".."))
+        .unwrap_or_else(|| t("messageItem.attachment.defaultName"));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let scope = s.input_scope.clone();
+        tx.pick_save_file(
+            rune::file_dialog::FileDialogOptions {
+                file_name: Some(name.into()),
+                ..Default::default()
+            },
+            move |s: &mut State, result, _| {
+                if !s.current_scope(&scope) {
+                    return;
+                }
+                match result {
+                    Ok(Some(file)) => {
+                        if !Reader::confirm_save_dialog(s, token) {
+                            return;
+                        }
+                        s.attachments.write =
+                            Some(platform::write_picked_file(file, bytes, s.wake.clone()));
+                    }
+                    Ok(None) => Reader::dismiss_save_dialog(s, token, false),
+                    Err(_) => Reader::dismiss_save_dialog(s, token, true),
+                }
+            },
+        );
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (tx, token);
+        s.attachments
+            .finish_immediate_save(platform::download_file(name, bytes.as_slice()).is_err());
+    }
 }
 
 pub fn download_label(name: &str) -> String {

@@ -108,7 +108,10 @@ pub(crate) fn session_directory(s: &State) -> SessionDirectory {
     if s.screen.is_launcher() {
         return SessionDirectory::Root;
     }
-    let active = crate::workspace::active_session(s)
+    let active = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.active_session())
         .map(str::to_owned)
         .or_else(|| {
             s.git
@@ -125,108 +128,6 @@ pub(crate) fn is_composing(s: &State) -> bool {
         .owner
         .as_ref()
         .is_some_and(|ui| ui.changes.draft.is_composing() || ui.filter.is_composing())
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_commit_preedit(s: &mut State, text: &str) {
-    if let Some(ui) = &mut s.git.owner {
-        ui.changes
-            .draft
-            .ime(&rune::edit::Ime::Preedit(text.to_owned(), None, Vec::new()));
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_commit_draft(s: &mut State, text: Option<&str>) -> Option<String> {
-    let ui = s.git.owner.as_mut()?;
-    if let Some(text) = text {
-        ui.changes.draft.replace_text(text);
-    }
-    Some(ui.changes.draft.text.clone())
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_open_picker(s: &mut State) {
-    if s.git
-        .owner
-        .as_ref()
-        .is_some_and(|ui| ui.inventory.is_none())
-    {
-        let shown = s.git.owner.as_ref().is_some_and(|ui| ui.shown);
-        fixture_worktrees(s);
-        if let Some(ui) = s.git.owner.as_mut() {
-            ui.shown = shown;
-        }
-    }
-    if let Some(ui) = s.git.owner.as_mut() {
-        ui.online = true;
-        ui.picker = true;
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_worktrees(s: &mut State) {
-    if let Some(ui) = s.git.owner.as_mut() {
-        ui.online = true;
-        ui.shown = true;
-        ui.inventory = Some(codenomad_client::git::Worktrees {
-            repository: codenomad_client::git::Repository::Git,
-            default_directory: None,
-            non_removable: Default::default(),
-            trees: vec![
-                codenomad_client::git::Worktree {
-                    slug: "root".into(),
-                    label: None,
-                    directory: "D:/repo".into(),
-                    service_directory: None,
-                    branch: Some("main".into()),
-                    head: None,
-                    missing: false,
-                },
-                codenomad_client::git::Worktree {
-                    slug: "review".into(),
-                    label: None,
-                    directory: "D:/repo-review".into(),
-                    service_directory: None,
-                    branch: Some("feature".into()),
-                    head: None,
-                    missing: false,
-                },
-            ],
-        });
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_online(s: &State) -> Option<bool> {
-    s.git.owner.as_ref().map(|ui| ui.online)
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_unstaged_change(s: &mut State, path: &str) {
-    if let Some(ui) = s.git.owner.as_mut() {
-        ui.changes.replace(
-            vec![codenomad_client::git::Status {
-                path: path.into(),
-                original_path: None,
-                staged: None,
-                unstaged: Some(codenomad_client::git::Change {
-                    kind: "modified".into(),
-                    additions: 1,
-                    deletions: 0,
-                }),
-                whitespace_only: false,
-            }],
-            false,
-        );
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_open_placement_picker(s: &mut State) {
-    if let Some(ui) = s.git.owner.as_mut() {
-        ui.placement_picker = Some(vec![("review".into(), "review · feature".into())]);
-    }
 }
 
 pub(crate) fn set_diff_preferences(s: &mut State, preference: DiffPreferences) {
@@ -294,7 +195,6 @@ pub(crate) fn detach_session_owner(s: &mut State, backend: Option<&Backend>, is_
     } else if let Some(backend) = backend {
         connected(s, backend);
         online(s, is_online);
-        crate::workspace::restore_files_mode(s);
     }
 }
 
@@ -431,7 +331,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         None
     };
     if let Some((workspace_id, sessions)) = init_sessions {
-        let selected = crate::workspace::active_session(s).map(str::to_owned);
+        let selected = s
+            .workspace
+            .as_ref()
+            .and_then(|ui| ui.active_session())
+            .map(str::to_owned);
         let protected = crate::launcher::protected_session_ids(s);
         let applied = if let Some(launcher) = s.screen.launcher_mut()
             && launcher
@@ -444,8 +348,8 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         } else {
             false
         };
-        if applied {
-            crate::workspace::schedule_catalogue(s);
+        if applied && let Some(ui) = &mut s.workspace {
+            ui.schedule_catalogue();
         }
     }
     let closed_by_event = event_closed && !has_preview(s);
@@ -576,7 +480,9 @@ pub(crate) fn file_link_scope(s: &State) -> Option<(&Backend, &str)> {
         || owner.stopped
         || placement_unconfirmed(s)
         || owner.session_checkout_removed()
-        || s.workspace.is_some() && crate::workspace::active_session(s) != Some(&backend.session)
+        || s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.active_session() != Some(&backend.session))
     {
         return None;
     }
@@ -625,15 +531,6 @@ pub(crate) fn fence_older_worktree_read(s: &mut State, backend: &Backend) {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn fixture_inventory(s: &mut State, worktrees: codenomad_client::git::Worktrees) {
-    if let Some(ui) = &mut s.git.owner {
-        ui.online = true;
-        ui.inventory = Some(worktrees);
-        ui.inventory_revision = ui.inventory_revision.wrapping_add(1);
-    }
-}
-
 pub(crate) fn placement(s: &State) -> Option<&str> {
     s.git
         .owner
@@ -653,7 +550,8 @@ pub(crate) fn can_open_worktree_menu(s: &State) -> bool {
                 && owner.online
                 && !owner.stopped
                 && owner.repository() == super::Repository::Git
-                && crate::workspace::active_session(s) == Some(owner.backend.session.as_str())
+                && s.workspace.as_ref().and_then(|ui| ui.active_session())
+                    == Some(owner.backend.session.as_str())
         })
 }
 
@@ -770,29 +668,4 @@ pub(crate) fn restore_reading_if_closed(s: &mut State, had_preview: bool, tx: &m
     {
         crate::shell::restore_reading_position(s, tx);
     }
-}
-
-#[cfg(test)]
-pub(crate) fn fixture_open_preview(s: &mut State) {
-    let backend = crate::backend::Backend {
-        client: codenomad_client::http::Http::new().unwrap(),
-        base: "http://127.0.0.1:9/".into(),
-        workspace: "test".into(),
-        session: "s".into(),
-        client_id: "c".into(),
-        session_directory: None,
-        fresh_mode: false,
-    };
-    let mut owner = Ui::new(
-        backend,
-        Some("/synthetic".into()),
-        s.reads.clone(),
-        s.wake.clone(),
-    );
-    owner.replace_preview(super::preview::Preview {
-        source: super::preview::Source::Local(codenomad_client::git::Section::Unstaged),
-        path: "diff.rs".into(),
-        original_path: None,
-    });
-    s.git.owner = Some(owner);
 }

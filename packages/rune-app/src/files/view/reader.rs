@@ -226,7 +226,10 @@ pub(super) fn content(s: &State) -> El {
     let close = document_state_action_tx(s, |s, tx| {
         if let Some(ui) = &mut s.files {
             ui.close_reader();
-            crate::chat::reading::restore_position(s, tx);
+            let bounds = s.tool_diff_preferences.history_bounds.get();
+            s.transcript_display
+                .reading_mut()
+                .restore_position(s.reader.as_ref(), bounds, tx);
             tx.focus("composer", tx.focus_visible());
         }
     });

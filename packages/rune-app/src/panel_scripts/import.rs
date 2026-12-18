@@ -139,13 +139,13 @@ async fn read(file: FileHandle) -> Result<Arc<[u8]>, &'static str> {
             .js_file()
             .and_then(|value| value.dyn_into::<web_sys::File>().ok())
             .ok_or(READ_FAILED)?;
-        device_picker::read(&device_picker::Source::File(file), ZIP_BYTES)
+        device_picker::read(&device_picker::Source::File(file), ZIP_BYTES, ZIP_BYTES)
             .await
             .map_err(map_error)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        device_picker::read(&device_picker::Source::Document(file), ZIP_BYTES)
+        device_picker::read(&device_picker::Source::Document(file), ZIP_BYTES, ZIP_BYTES)
             .await
             .map_err(map_error)
     }

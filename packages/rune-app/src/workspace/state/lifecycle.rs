@@ -166,12 +166,23 @@ pub(crate) fn native_window_store(s: &State) -> Option<platform::storage::Store>
     s.workspace.as_ref()?.persistence.store.clone()
 }
 
-pub fn active_session(s: &State) -> Option<&str> {
-    let ui = s.workspace.as_ref()?;
-    match &ui.entries[ui.active].saved {
-        Tab::Workspace(w) => w.active_session_id.as_deref(),
-        Tab::Blank | Tab::SideCar(_) => None,
+impl Ui {
+    pub(crate) fn active_session(&self) -> Option<&str> {
+        match &self.entries[self.active].saved {
+            Tab::Workspace(w) => w.active_session_id.as_deref(),
+            Tab::Blank | Tab::SideCar(_) => None,
+        }
     }
+
+    pub(crate) fn schedule_catalogue(&mut self) {
+        if cfg!(not(target_arch = "wasm32")) {
+            self.entries[self.active].catalogue.schedule(self.clock);
+        }
+    }
+}
+
+pub fn active_session(s: &State) -> Option<&str> {
+    s.workspace.as_ref()?.active_session()
 }
 
 pub fn unselect_session(s: &mut State, id: &str) -> bool {
@@ -645,10 +656,8 @@ pub(crate) fn clear_failed_background_restore(s: &mut State) {
 }
 
 pub fn schedule_catalogue(s: &mut State) {
-    if cfg!(not(target_arch = "wasm32"))
-        && let Some(ui) = &mut s.workspace
-    {
-        ui.entries[ui.active].catalogue.schedule(ui.clock);
+    if let Some(ui) = &mut s.workspace {
+        ui.schedule_catalogue();
     }
 }
 

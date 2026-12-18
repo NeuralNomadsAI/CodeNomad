@@ -249,7 +249,9 @@ fn body(
         _ if crate::launcher::pending_selection(s).is_some() => {
             crate::chat::view::pending_selection_view(s, cx)
         }
-        Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
+        Screen::Launcher(_) if crate::git::has_preview(s) => {
+            crate::git::reader(s, crate::workspace::draft_changed)
+        }
         Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
@@ -297,7 +299,7 @@ pub fn reader(
             compact_preview,
         )
     } else if crate::git::has_preview(s) {
-        crate::git::reader(s)
+        crate::git::reader(s, crate::workspace::draft_changed)
     } else if crate::files::has_preview(s) {
         crate::files::view::in_shell(s)
     } else if workspace::mission_has_reader(s) {

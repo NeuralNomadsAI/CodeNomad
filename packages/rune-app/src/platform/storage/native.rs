@@ -36,7 +36,7 @@ const WINDOW_FILES: [&str; 4] = [
     "state.json",
     "outlines-v1.json",
     "workspace-file-drafts.json",
-    crate::chat::session_cache::FILE,
+    TRANSCRIPTS_CACHE_FILE,
 ];
 
 pub(super) struct WriteGate {
