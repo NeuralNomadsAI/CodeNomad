@@ -130,7 +130,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        sent = tokio::time::timeout(crate::opencode::PROXY_IDLE, upstream.send()) => match sent {
+        sent = tokio::time::timeout(crate::opencode::PROXY_IDLE, crate::opencode::send_idempotent_with_retry(upstream)) => match sent {
             Ok(Ok(response)) => response,
             Ok(Err(err)) => {
                 app.native.handle_transport_error(endpoint, &err);

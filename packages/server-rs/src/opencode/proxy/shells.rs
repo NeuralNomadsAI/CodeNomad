@@ -385,11 +385,13 @@ pub(super) async fn handle(
             _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-            res = app.native.client_for(endpoint)
-                .get(url)
-                .basic_auth("opencode", Some(&endpoint.password))
-                .timeout(SHELL_TIMEOUT)
-                .send() => res.map_err(|_| upstream_error())?,
+            res = crate::opencode::send_idempotent_with_retry(
+                app.native
+                    .client_for(endpoint)
+                    .get(url)
+                    .basic_auth("opencode", Some(&endpoint.password))
+                    .timeout(SHELL_TIMEOUT),
+            ) => res.map_err(|_| upstream_error())?,
         };
         let status = response.status();
         if !status.is_success() {
@@ -447,11 +449,13 @@ pub(super) async fn handle(
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-        res = app.native.client_for(endpoint)
-            .get(inspect_url)
-            .basic_auth("opencode", Some(&endpoint.password))
-            .timeout(SHELL_TIMEOUT)
-            .send() => res.map_err(|_| upstream_error())?,
+        res = crate::opencode::send_idempotent_with_retry(
+            app.native
+                .client_for(endpoint)
+                .get(inspect_url)
+                .basic_auth("opencode", Some(&endpoint.password))
+                .timeout(SHELL_TIMEOUT),
+        ) => res.map_err(|_| upstream_error())?,
     };
     let inspect_status = inspect.status();
     if inspect_status == Status::NOT_FOUND {
@@ -541,7 +545,7 @@ pub(super) async fn handle(
         _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = app.wait_workspace_closed(workspace) => return Err(not_found()),
-        res = upstream.send() => res.map_err(|_| upstream_error())?,
+        res = crate::opencode::send_idempotent_with_retry(upstream) => res.map_err(|_| upstream_error())?,
     };
     let status = response.status();
     let builder = relayed(&response);

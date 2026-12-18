@@ -102,7 +102,7 @@ fn parse_agent(row: &Value) -> Option<Agent> {
     })
 }
 
-fn with_timeout(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+fn with_timeout(request: crate::http::RequestBuilder) -> crate::http::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     {
         request.timeout(AGENT_TIMEOUT)

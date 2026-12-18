@@ -57,7 +57,7 @@ pub fn format_btw_prompt(question: &str) -> String {
     format!("{BTW_INSTRUCTIONS}\n\n{}", question.trim())
 }
 
-fn with_timeout(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+fn with_timeout(request: crate::http::RequestBuilder) -> crate::http::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     {
         request.timeout(GENERATE_TIMEOUT)

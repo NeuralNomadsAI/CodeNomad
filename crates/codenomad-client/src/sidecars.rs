@@ -263,7 +263,7 @@ impl std::fmt::Display for MutationError {
 impl std::error::Error for MutationError {}
 
 async fn send_mutation(
-    request: reqwest::RequestBuilder,
+    request: crate::http::RequestBuilder,
 ) -> std::result::Result<reqwest::Response, MutationError> {
     let response = request.send().await.map_err(MutationError::from_send)?;
     let status = response.status();
@@ -282,7 +282,7 @@ async fn send_mutation(
     Ok(response)
 }
 
-async fn save(request: reqwest::RequestBuilder) -> std::result::Result<SideCar, MutationError> {
+async fn save(request: crate::http::RequestBuilder) -> std::result::Result<SideCar, MutationError> {
     let value = read_json(send_mutation(request).await?)
         .await
         .map_err(|err| MutationError::Uncertain(err.to_string()))?;

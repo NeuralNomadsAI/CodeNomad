@@ -333,3 +333,81 @@ async fn mcp_slash_named_servers_preserve_encoded_segment_and_reject_traversal()
         Status::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn catalog_proxy_forwards_if_none_match_etag_vary_and_304_without_invalidating_endpoint() {
+    use axum::{
+        Router,
+        body::Body,
+        extract::Request,
+        http::{HeaderValue, Method, header},
+        response::Response,
+        routing::any,
+    };
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("catalog-etag-304").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let endpoint = h.app.native.endpoint().unwrap();
+
+    let router = Router::new().fallback(any({
+        let native = h.native.clone();
+        move |request: Request| {
+            let native = native.clone();
+            async move {
+                if request.method() == Method::GET && request.uri().path() == "/api/model" {
+                    let matched = request.headers().get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok())
+                        == Some(r#"W/"model-v1""#);
+                    if matched {
+                        return Response::builder()
+                            .status(Status::NOT_MODIFIED)
+                            .header(header::ETAG, r#"W/"model-v1""#)
+                            .header(header::CACHE_CONTROL, "no-cache")
+                            .header(header::VARY, "Accept-Encoding")
+                            .header(header::VARY, "x-opencode-directory")
+                            .body(Body::empty())
+                            .unwrap();
+                    }
+                    return Response::builder()
+                        .status(Status::OK)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .header(header::ETAG, r#"W/"model-v1""#)
+                        .header(header::VARY, "Accept-Encoding")
+                        .header(header::VARY, "x-opencode-directory")
+                        .body(Body::from(r#"{"data":[{"id":"m1"}]}"#))
+                        .unwrap();
+                }
+                super::fake_native(State(native), request).await
+            }
+        }
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let first = proxy::relay(State(h.app.clone()), h.get_req("/api/model", None, None)).await.unwrap();
+    assert_eq!(first.status(), Status::OK);
+    assert_eq!(first.headers().get(header::ETAG).and_then(|v| v.to_str().ok()), Some(r#"W/"model-v1""#));
+    assert_eq!(
+        first.headers().get(header::VARY).and_then(|v| v.to_str().ok()),
+        Some("Accept-Encoding, x-opencode-directory")
+    );
+    let body = axum::body::to_bytes(first.into_body(), 4096).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"data": [{"id": "m1"}]}));
+    assert!(h.app.native.current(&endpoint));
+
+    let mut conditional = h.get_req("/api/model", None, None);
+    conditional.headers_mut().insert(header::IF_NONE_MATCH, HeaderValue::from_static(r#"W/"model-v1""#));
+    let second = proxy::relay(State(h.app.clone()), conditional).await.unwrap();
+    assert_eq!(second.status(), Status::NOT_MODIFIED);
+    assert_eq!(second.headers().get(header::ETAG).and_then(|v| v.to_str().ok()), Some(r#"W/"model-v1""#));
+    assert_eq!(second.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-cache"));
+    assert_eq!(
+        second.headers().get(header::VARY).and_then(|v| v.to_str().ok()),
+        Some("Accept-Encoding, x-opencode-directory")
+    );
+    let empty = axum::body::to_bytes(second.into_body(), 4096).await.unwrap();
+    assert!(empty.is_empty(), "304 Not Modified must have an empty body");
+    assert!(h.app.native.current(&endpoint), "304 Not Modified on catalog route must not invalidate endpoint");
+
+    server.abort();
+}

@@ -295,7 +295,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 _ = principal.0.cancelled(), if !dispatched_mutation => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(&endpoint), if !dispatched_mutation => return Err(upstream_error()),
                 _ = ws_closed_headers, if !dispatched_mutation && !message_list => return Err(not_found()),
-                response = tokio::time::timeout_at(headers_deadline, upstream.send()) => match response {
+                response = tokio::time::timeout_at(headers_deadline, crate::opencode::send_idempotent_with_retry(upstream)) => match response {
                     Ok(Ok(response)) => response,
                     Ok(Err(err)) => {
                         app.native.handle_transport_error(&endpoint, &err);
@@ -522,6 +522,9 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             let status = response.status();
             let unauthorized = status == Status::UNAUTHORIZED;
             let builder = relayed(&response);
+            if status == Status::NOT_MODIFIED {
+                return builder.extension(NativeBody).body(Body::empty()).map_err(|_| upstream_error());
+            }
             let builder = if dispatched_mutation {
                 builder
             } else if unauthorized {

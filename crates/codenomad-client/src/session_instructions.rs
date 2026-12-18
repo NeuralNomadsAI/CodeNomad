@@ -63,8 +63,8 @@ impl Backend {
 
     fn apply_instruction_scope(
         &self,
-        mut request: reqwest::RequestBuilder,
-    ) -> reqwest::RequestBuilder {
+        mut request: crate::http::RequestBuilder,
+    ) -> crate::http::RequestBuilder {
         #[cfg(not(target_arch = "wasm32"))]
         {
             request = request.timeout(crate::http::REQUEST_TIMEOUT);

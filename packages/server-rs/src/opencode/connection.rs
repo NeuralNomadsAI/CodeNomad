@@ -424,6 +424,59 @@ pub(crate) fn is_connect_transport_error(err: &reqwest::Error) -> bool {
     false
 }
 
+/// Returns `true` only when a request failed before receiving any HTTP response due to a stale
+/// reused keep-alive connection closing (never on timeouts, fresh connect failures, or HTTP status errors).
+pub(crate) fn is_stale_reused_socket_error(err: &reqwest::Error) -> bool {
+    if !err.is_request()
+        || err.is_timeout()
+        || err.is_connect()
+        || err.is_status()
+        || err.is_builder()
+        || err.is_redirect()
+    {
+        return false;
+    }
+    let mut matched = false;
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
+    while let Some(cause) = source {
+        if let Some(io_err) = cause.downcast_ref::<std::io::Error>() {
+            match io_err.kind() {
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut => return false,
+                std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::UnexpectedEof => matched = true,
+                _ => {}
+            }
+        } else if let Some(hyper_err) = cause.downcast_ref::<hyper::Error>() {
+            if hyper_err.is_timeout() || hyper_err.is_canceled() {
+                return false;
+            }
+            if hyper_err.is_incomplete_message() || hyper_err.is_closed() {
+                matched = true;
+            }
+        }
+        source = cause.source();
+    }
+    matched
+}
+
+/// Sends an upstream request, retrying **once** on a fresh connection when an idempotent
+/// `GET` or `HEAD` fails before receiving any HTTP response due to a stale reused keep-alive socket.
+pub(crate) async fn send_idempotent_with_retry(request: RequestBuilder) -> Result<reqwest::Response, reqwest::Error> {
+    let (client, built) = request.build_split();
+    let req = built?;
+    let retry = matches!(*req.method(), Method::GET | Method::HEAD).then(|| req.try_clone()).flatten();
+    match client.execute(req).await {
+        Ok(response) => Ok(response),
+        Err(err) if is_stale_reused_socket_error(&err) => match retry {
+            Some(retry_req) => client.execute(retry_req).await,
+            None => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
 fn update_workspace_binaries(app: &App) {
     let mut store = app.inner.lock().unwrap();
     let path = app.current_binary();

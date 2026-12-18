@@ -218,4 +218,151 @@ mod adopt_tests {
         }
         assert!(std::ptr::eq(native.http_client(), &native.inner.client));
     }
+
+    #[tokio::test]
+    async fn send_idempotent_with_retry_retries_get_and_head_once_and_never_retries_post() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let post_hits = Arc::new(AtomicUsize::new(0));
+
+        let server = tokio::spawn({
+            let connections = Arc::clone(&connections);
+            let requests = Arc::clone(&requests);
+            let post_hits = Arc::clone(&post_hits);
+            async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let requests = Arc::clone(&requests);
+                    let post_hits = Arc::clone(&post_hits);
+                    connections.fetch_add(1, Ordering::SeqCst);
+                    tokio::spawn(async move {
+                        let mut reqs_on_socket = 0usize;
+                        loop {
+                            let mut head = Vec::new();
+                            let mut byte = [0u8; 1];
+                            while !head.ends_with(b"\r\n\r\n") {
+                                match socket.read(&mut byte).await {
+                                    Ok(1) => head.push(byte[0]),
+                                    _ => return,
+                                }
+                            }
+                            reqs_on_socket += 1;
+                            requests.fetch_add(1, Ordering::SeqCst);
+                            let head_lc = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                            if head_lc.starts_with("post ") {
+                                post_hits.fetch_add(1, Ordering::SeqCst);
+                            }
+                            if reqs_on_socket == 1 {
+                                let reply = if head_lc.starts_with("head ") {
+                                    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: keep-alive\r\n\r\n"
+                                } else {
+                                    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: keep-alive\r\n\r\n{}"
+                                };
+                                if socket.write_all(reply.as_bytes()).await.is_err() || socket.flush().await.is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            // Drop the reused keep-alive connection before sending any HTTP response.
+                            drop(socket);
+                            return;
+                        }
+                    });
+                }
+            }
+        });
+
+        let client = Client::builder().no_proxy().pool_idle_timeout(Duration::from_secs(30)).build().unwrap();
+        let url = format!("http://{addr}/api/model");
+
+        // Prime socket #1 with an initial GET.
+        let primed = crate::opencode::send_idempotent_with_retry(client.get(&url)).await.unwrap();
+        assert_eq!(primed.status(), reqwest::StatusCode::OK);
+        assert_eq!(primed.text().await.unwrap(), "{}");
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+        // Second GET reuses socket #1, hits peer EOF, retries once on fresh socket #2, and succeeds.
+        let retried_get = crate::opencode::send_idempotent_with_retry(client.get(&url)).await.unwrap();
+        assert_eq!(retried_get.status(), reqwest::StatusCode::OK);
+        assert_eq!(retried_get.text().await.unwrap(), "{}");
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
+
+        // HEAD reuses socket #2, hits peer EOF, retries once on fresh socket #3, and succeeds.
+        let retried_head = crate::opencode::send_idempotent_with_retry(client.head(&url)).await.unwrap();
+        assert_eq!(retried_head.status(), reqwest::StatusCode::OK);
+        let _ = retried_head.bytes().await.unwrap();
+        assert_eq!(connections.load(Ordering::SeqCst), 3);
+        assert_eq!(requests.load(Ordering::SeqCst), 5);
+
+        // POST reuses socket #3, hits peer EOF, and must NEVER retry.
+        let post_err = crate::opencode::send_idempotent_with_retry(client.post(&url).body("{}"))
+            .await
+            .expect_err("POST must never retry on closed reused socket");
+        assert!(
+            crate::opencode::is_stale_reused_socket_error(&post_err),
+            "closed reused socket error should classify as stale socket: {post_err}"
+        );
+        assert_eq!(post_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(connections.load(Ordering::SeqCst), 3);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn send_idempotent_with_retry_never_retries_timeout_or_connect_refused() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::AsyncReadExt;
+
+        let client = Client::builder().no_proxy().build().unwrap();
+
+        // 1. Fresh connection refused must not classify as stale socket or retry.
+        let dead = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_addr = dead.local_addr().unwrap();
+        drop(dead);
+        let connect_err =
+            crate::opencode::send_idempotent_with_retry(client.get(format!("http://{dead_addr}/api/model")))
+                .await
+                .expect_err("closed port must fail");
+        assert!(
+            !crate::opencode::is_stale_reused_socket_error(&connect_err),
+            "connect refused must not classify as stale reused socket: {connect_err}"
+        );
+
+        // 2. Request timeout must never retry.
+        let slow = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let slow_addr = slow.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let hits = Arc::clone(&hits);
+            async move {
+                while let Ok((mut socket, _)) = slow.accept().await {
+                    let hits = Arc::clone(&hits);
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 256];
+                        let _ = socket.read(&mut buf).await;
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    });
+                }
+            }
+        });
+        let timeout_err = crate::opencode::send_idempotent_with_retry(
+            client.get(format!("http://{slow_addr}/api/model")).timeout(Duration::from_millis(120)),
+        )
+        .await
+        .expect_err("stalled upstream must time out");
+        assert!(timeout_err.is_timeout(), "expected timeout error, got: {timeout_err}");
+        assert!(
+            !crate::opencode::is_stale_reused_socket_error(&timeout_err),
+            "timeout must not classify as stale reused socket: {timeout_err}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "timeout must not trigger a retry");
+
+        server.abort();
+    }
 }

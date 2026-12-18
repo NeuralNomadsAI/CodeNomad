@@ -17,7 +17,7 @@ pub(super) fn get_request(
     backend: &Backend,
     url: &str,
     query: &[(&str, &str)],
-) -> reqwest::RequestBuilder {
+) -> crate::http::RequestBuilder {
     let request = backend
         .client
         .get(url)

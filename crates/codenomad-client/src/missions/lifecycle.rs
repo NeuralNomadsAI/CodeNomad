@@ -236,7 +236,7 @@ fn control_post(
     backend: &Backend,
     url: reqwest::Url,
     request: &LifecycleRequest,
-) -> reqwest::RequestBuilder {
+) -> crate::http::RequestBuilder {
     backend
         .client
         .post(url)
