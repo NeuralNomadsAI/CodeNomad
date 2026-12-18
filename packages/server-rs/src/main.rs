@@ -27,6 +27,7 @@ mod opencode_wire;
 mod plugin_controls;
 mod previews;
 mod provider_usage;
+mod release_sources;
 mod remote_control;
 mod search;
 mod service;

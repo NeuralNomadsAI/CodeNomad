@@ -3,9 +3,9 @@ use std::time::{Duration, SystemTime};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
-use super::free;
 use super::version::{is_rune_stable_tag, listed, tag, timestamp, version};
 use super::{OfferResult, compare_versions, is_alpha};
+use crate::release_sources as free;
 
 const MAX_RELEASE_PAGES: usize = 20;
 const PAGE_SIZE: usize = 30;

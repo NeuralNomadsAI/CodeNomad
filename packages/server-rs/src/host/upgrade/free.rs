@@ -5,7 +5,7 @@
 //! feed miss, unusable versions) falls back silently to the existing API page walk.
 //!
 //! The transport primitives (free client, redirect validation, status-only probes, atom
-//! feed/parse, probe deadline) are the crate-shared `meta::releases::free` module; this file
+//! feed/parse, probe deadline) are the crate-shared `release_sources` module; this file
 //! owns only the self-updater's discovery decisions on top of them.
 
 use std::collections::HashMap;
@@ -19,8 +19,8 @@ use super::{
     Context, Feed, MANIFEST_NAME, MANIFEST_SIG_NAME, ReleaseRecord, fetch_installed_release, fetch_releases,
     is_alpha_label, is_loopback_host, release_asset_url, tag_version,
 };
-pub(super) use crate::meta::releases::free::WALK_PROBE_BUDGET;
-use crate::meta::releases::free::{FreeSources, ProbeDeadline};
+pub(super) use crate::release_sources::WALK_PROBE_BUDGET;
+use crate::release_sources::{FreeSources, ProbeDeadline};
 
 pub(super) enum FreeDiscovery {
     /// Free path missed (404, invalid redirect, transport, non-stable tag, incomplete

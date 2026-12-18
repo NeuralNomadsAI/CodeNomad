@@ -23,9 +23,9 @@ use tokio_util::sync::CancellationToken;
 use super::{
     INTERVAL, backoff_sleep,
     fetch::{latest, latest_stable_only, walk_atom_entries},
-    free::{self, parse_atom},
     run_with_base,
 };
+use crate::release_sources::{self as free, parse_atom};
 use crate::settings::Settings;
 
 async fn serve(routes: Router) -> (Url, tokio::task::JoinHandle<()>) {
