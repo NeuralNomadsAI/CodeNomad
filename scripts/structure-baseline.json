@@ -76,7 +76,6 @@
     "packages/server-rs/src/opencode_settings/tests.rs": 1528,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
     "packages/server-rs/src/provider_usage/selection_tests.rs": 1234,
-    "packages/server-rs/src/remote_control/tests.rs": 2038,
     "packages/server-rs/src/sessions/pruning_tests.rs": 1807,
     "packages/server-rs/src/settings/tests.rs": 1600,
     "packages/server-rs/src/speech/tests.rs": 1065,
