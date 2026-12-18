@@ -1,7 +1,8 @@
 //! Free release discovery for the self-updater (github.com without the api.github.com quota):
-//! the `releases/latest` redirect plus a status-only manifest probe decide the stable check
-//! with zero API requests. Every miss (invalid redirect, transport error, non-stable tag,
-//! probe 404, unusable versions) falls back silently to the existing API page walk.
+//! the stable check follows the `releases/latest` redirect plus a status-only manifest probe,
+//! and Preview|Alpha walk `releases.atom` with the same probes — zero API requests on the
+//! happy path. Every miss (invalid redirect, transport error, non-matching tag, probe 404,
+//! feed miss, unusable versions) falls back silently to the existing API page walk.
 
 use std::time::Duration;
 
@@ -9,7 +10,10 @@ use reqwest::Client;
 use semver::Version;
 use url::Url;
 
-use super::{Feed, MANIFEST_NAME, ReleaseRecord, is_loopback_host, redirect_policy, release_asset_url, validate_url};
+use super::{
+    Feed, MANIFEST_NAME, MANIFEST_SIG_NAME, ReleaseRecord, fetch_installed_release, is_alpha_label, is_loopback_host,
+    redirect_policy, release_asset_url, select_candidate_with_installed, tag_version, validate_url,
+};
 
 /// Free-path request budgets, independent of run()'s 120 s overall timeout (which keeps
 /// bounding the actual manifest download and verify): connect ≈5 s, total ≈10 s per request.
@@ -24,11 +28,11 @@ pub(super) enum FreeDiscovery {
     Decided(Option<ReleaseRecord>),
 }
 
-/// Free-source discovery for `feed`. Stage 1 implements the Stable arm; Preview|Alpha
-/// return Miss until the releases.atom arm lands. `client` is run()'s API client, used only
-/// for the by-tag installed-release fallback probe of that arm.
+/// Free-source discovery for `feed`: the Stable arm decides via the `releases/latest`
+/// redirect, Preview|Alpha via the `releases.atom` walk. `client` is run()'s API client,
+/// used only for the by-tag installed-release fallback probe of the atom arm.
 pub(super) async fn discover(
-    _client: &Client,
+    client: &Client,
     api_base: &str,
     owner: &str,
     repo: &str,
@@ -36,15 +40,26 @@ pub(super) async fn discover(
     feed: Feed,
     allow_loopback_http: bool,
 ) -> Result<FreeDiscovery, String> {
-    if !matches!(feed, Feed::Stable) {
-        return Ok(FreeDiscovery::Miss);
-    }
     let Some(origin) = free_origin(api_base, allow_loopback_http) else {
         return Ok(FreeDiscovery::Miss);
     };
     let Ok(free) = free_client(current_version, allow_loopback_http) else {
         return Ok(FreeDiscovery::Miss);
     };
+    if !matches!(feed, Feed::Stable) {
+        return atom_discover(
+            client,
+            &free,
+            &origin,
+            api_base,
+            owner,
+            repo,
+            current_version,
+            feed,
+            allow_loopback_http,
+        )
+        .await;
+    }
     let Some(latest) = origin_url(&origin, owner, repo, &["releases", "latest"]) else {
         return Ok(FreeDiscovery::Miss);
     };
@@ -52,8 +67,7 @@ pub(super) async fn discover(
         return Ok(FreeDiscovery::Miss);
     };
     // Stable tags only: plain (or rune-prefixed) vX.Y.Z. Anything else is the API walk's job.
-    let Some(candidate_version) =
-        stable_tag_version(&tag).and_then(|v| Version::parse(v).ok().filter(|v| v.pre.is_empty()))
+    let Some(candidate_version) = tag_version(&tag).and_then(|v| Version::parse(v).ok().filter(|v| v.pre.is_empty()))
     else {
         return Ok(FreeDiscovery::Miss);
     };
@@ -134,8 +148,11 @@ async fn redirect_tag(
     let final_url = response.url();
     let tag = final_url.path().strip_prefix(&format!("/{owner}/{repo}/releases/tag/"))?;
     let scheme_ok = final_url.scheme() == "https" || (allow_loopback_http && final_url.scheme() == "http");
-    (scheme_ok && final_url.host_str() == origin.host_str() && !tag.is_empty() && !tag.contains(['/', '%']))
-        .then(|| tag.to_owned())
+    // Pin the final URL to the origin by host and effective port (loopback fixtures run on
+    // exact ports; a same-host cross-port redirect would land on a different server).
+    let same_endpoint =
+        final_url.host() == origin.host() && final_url.port_or_known_default() == origin.port_or_known_default();
+    (scheme_ok && same_endpoint && !tag.is_empty() && !tag.contains(['/', '%'])).then(|| tag.to_owned())
 }
 
 /// Status-only GET: 2xx = true; the body is dropped unread.
@@ -146,13 +163,187 @@ async fn probe(client: &Client, url: &Url, allow_loopback_http: bool) -> bool {
     matches!(client.get(url.clone()).send().await, Ok(response) if response.status().is_success())
 }
 
-/// Version embedded in a release tag — the same `rune-v`/`v` stripping as
-/// `ReleaseRecord::version()` (kept in sync with it).
-fn stable_tag_version(tag: &str) -> Option<&str> {
-    let stripped = tag
-        .strip_prefix("rune-v")
-        .or_else(|| tag.strip_prefix("rune-V"))
-        .or_else(|| tag.strip_prefix(['v', 'V']))
-        .unwrap_or(tag);
-    stripped.starts_with(|c: char| c.is_ascii_digit()).then_some(stripped)
+// --- Preview|Alpha arm: the releases.atom walk ---
+
+/// 1 MiB bound for the atom feed body.
+const ATOM_LIMIT: usize = 1 << 20;
+
+/// One `releases.atom` entry: the release tag from its tag link and its `<updated>` stamp.
+/// host/upgrade never surfaces release notes, so entries carry no content.
+struct AtomEntry {
+    tag: String,
+    updated: Option<String>,
+}
+
+/// Preview|Alpha arm: walk `releases.atom` newest-first, probing each channel match's
+/// manifest asset (status-only; a probe miss skips the entry, mirroring the API walk's page
+/// behavior), and stop at the first complete match. The installed baseline comes from the
+/// feed window when the running version's tag is in it, else the existing by-tag API probe;
+/// selection stays single-sourced in `select_candidate_with_installed`. Any miss (fetch,
+/// parse, no channel match) → Miss → the API page walk.
+async fn atom_discover(
+    client: &Client,
+    free: &Client,
+    origin: &Url,
+    api_base: &str,
+    owner: &str,
+    repo: &str,
+    current_version: &str,
+    feed: Feed,
+    allow_loopback_http: bool,
+) -> Result<FreeDiscovery, String> {
+    let Some(entries) = atom_feed(free, origin, owner, repo).await else {
+        return Ok(FreeDiscovery::Miss);
+    };
+    let mut matched = None;
+    for entry in &entries {
+        // Channel predicate: Alpha takes any tag; Preview skips alpha-labeled tags before
+        // any probe is spent on them.
+        if matches!(feed, Feed::Preview) && is_alpha_label(&entry.tag) {
+            continue;
+        }
+        let Ok(manifest_url) = release_asset_url(origin.as_str(), owner, repo, &entry.tag, MANIFEST_NAME) else {
+            continue;
+        };
+        if probe(free, &manifest_url, allow_loopback_http).await {
+            matched = Some(entry);
+            break;
+        }
+    }
+    let Some(entry) = matched else {
+        return Ok(FreeDiscovery::Miss);
+    };
+    let mut assets = vec![MANIFEST_NAME.to_owned()];
+    // "Verify when present": record the detached signature only when its probe answers 200,
+    // so run()'s verify tail treats the record exactly like an API-sourced one.
+    if let Ok(sig_url) = release_asset_url(origin.as_str(), owner, repo, &entry.tag, MANIFEST_SIG_NAME) {
+        if probe(free, &sig_url, allow_loopback_http).await {
+            assets.push(MANIFEST_SIG_NAME.to_owned());
+        }
+    }
+    let candidate = ReleaseRecord {
+        tag_name: entry.tag.clone(),
+        draft: false,
+        prerelease: tag_prerelease(&entry.tag),
+        published_at: entry.updated.clone(),
+        assets,
+    };
+    // Installed baseline: the window's entry for the running version, else the API by-tag
+    // probe (resolved only now that a candidate exists, so a feed with no channel match
+    // never spends an API request).
+    let installed_in_window =
+        entries.iter().find(|e| tag_version(&e.tag) == Some(current_version)).map(|e| ReleaseRecord {
+            tag_name: e.tag.clone(),
+            draft: false,
+            prerelease: tag_prerelease(&e.tag),
+            published_at: e.updated.clone(),
+            assets: vec![MANIFEST_NAME.to_owned()],
+        });
+    let installed = if installed_in_window.is_some() {
+        None
+    } else {
+        fetch_installed_release(client, api_base, owner, repo, current_version, allow_loopback_http).await?
+    };
+    let mut window = vec![candidate];
+    if let Some(record) = installed_in_window {
+        window.push(record);
+    }
+    match select_candidate_with_installed(&window, installed.as_ref(), current_version, feed)? {
+        Some(record) => Ok(FreeDiscovery::Decided(Some(record.clone()))),
+        None => Ok(FreeDiscovery::Decided(None)),
+    }
+}
+
+/// Prerelease flag from tag shape (spec Stage 2): a version with a pre-release segment
+/// (dev/alpha/…) is a prerelease; an unversioned tag counts as one (fail-closed).
+fn tag_prerelease(tag: &str) -> bool {
+    tag_version(tag).is_none_or(|v| Version::parse(v).is_ok_and(|parsed| !parsed.pre.is_empty()))
+}
+
+/// Entries of GET {origin}/{owner}/{repo}/releases.atom (1 MiB bound) — None on any
+/// transport, non-2xx, oversize, or parse miss (fail-closed: the caller falls back).
+async fn atom_feed(client: &Client, origin: &Url, owner: &str, repo: &str) -> Option<Vec<AtomEntry>> {
+    let url = origin_url(origin, owner, repo, &["releases.atom"])?;
+    let mut response = client.get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if body.len() + chunk.len() > ATOM_LIMIT {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    parse_atom(&body)
+}
+
+/// Hand-rolled, fail-closed parser: None when the bytes are not a feed; Some(entries)
+/// (possibly empty) otherwise, preserving document order (newest-first). Entries without a
+/// usable tag link are skipped. Same rules as the monitor's parser, minus content parsing
+/// (host/upgrade never surfaces notes) and unescaping (tags and timestamps carry no XML
+/// entities; an exotic value fails closed downstream — unknown tag link, unparsable stamp).
+fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if !text.contains("<feed") {
+        return None;
+    }
+    let mut entries = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<entry>") {
+        let block_end = rest[start..].find("</entry>")? + start;
+        let block = &rest[start + "<entry>".len()..block_end];
+        rest = &rest[block_end + "</entry>".len()..];
+        let Some(tag) = link_tag(block) else { continue };
+        entries.push(AtomEntry { tag, updated: element_text(block, "updated").map(str::to_owned) });
+    }
+    Some(entries)
+}
+
+/// Tag from the entry's first `<link … href="…">` containing `/releases/tag/`: the path suffix
+/// after the last `/releases/tag/`, trimmed of a trailing `/`.
+fn link_tag(block: &str) -> Option<String> {
+    let mut rest = block;
+    while let Some(start) = rest.find("<link") {
+        let after = &rest[start + "<link".len()..];
+        let Some(close) = after.find('>') else { break };
+        let element = &after[..close];
+        rest = &after[close + 1..];
+        if let Some(href) = attr_value(element, "href")
+            && let Some((_, tag)) = href.rsplit_once("/releases/tag/")
+        {
+            let tag = tag.trim_end_matches('/');
+            if !tag.is_empty() {
+                return Some(tag.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Value of a double- or single-quoted `name="…"` attribute in an element's attribute text.
+fn attr_value<'a>(element: &'a str, name: &str) -> Option<&'a str> {
+    for attr in element.split_ascii_whitespace() {
+        let Some((key, value)) = attr.split_once('=') else { continue };
+        if key != name {
+            continue;
+        }
+        let Some(quote) = value.chars().next() else { continue };
+        if quote != '"' && quote != '\'' {
+            continue;
+        }
+        let end = value[1..].find(quote)?;
+        return Some(&value[1..1 + end]);
+    }
+    None
+}
+
+/// Raw inner text of the first `<name…>…</name>` element in `block`.
+fn element_text<'a>(block: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}");
+    let start = block.find(&open)?;
+    let after = &block[start + open.len()..];
+    let inner = &after[after.find('>')? + 1..];
+    let end = inner.find(&format!("</{name}>"))?;
+    Some(&inner[..end])
 }

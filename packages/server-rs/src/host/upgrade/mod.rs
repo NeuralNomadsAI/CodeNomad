@@ -219,13 +219,7 @@ struct ReleaseRecord {
 
 impl ReleaseRecord {
     fn version(&self) -> Option<&str> {
-        let stripped = self
-            .tag_name
-            .strip_prefix("rune-v")
-            .or_else(|| self.tag_name.strip_prefix("rune-V"))
-            .or_else(|| self.tag_name.strip_prefix(['v', 'V']))
-            .unwrap_or(&self.tag_name);
-        stripped.starts_with(|c: char| c.is_ascii_digit()).then_some(stripped)
+        tag_version(self.tag_name.as_str())
     }
 
     fn has_asset(&self, name: &str) -> bool {
@@ -243,6 +237,16 @@ impl ReleaseRecord {
     fn is_listed(&self) -> bool {
         !self.draft && self.version().is_some() && self.published_utc().is_some()
     }
+}
+
+/// Version embedded in a release tag — the `rune-v`/`v` stripping shared by every consumer.
+fn tag_version(tag: &str) -> Option<&str> {
+    let stripped = tag
+        .strip_prefix("rune-v")
+        .or_else(|| tag.strip_prefix("rune-V"))
+        .or_else(|| tag.strip_prefix(['v', 'V']))
+        .unwrap_or(tag);
+    stripped.starts_with(|c: char| c.is_ascii_digit()).then_some(stripped)
 }
 
 fn parse_repository(repo: &str) -> Result<(&str, &str), String> {
@@ -361,37 +365,10 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     let candidate: ReleaseRecord = match free {
         free::FreeDiscovery::Decided(Some(record)) => record,
         free::FreeDiscovery::Decided(None) => return Ok(Outcome::UpToDate(ctx.current_version.clone())),
-        free::FreeDiscovery::Miss => {
-            let releases =
-                fetch_releases(&client, &ctx.api_base, owner, repo_name, ctx.feed, ctx.allow_loopback_http).await?;
-            let Some(newest) = newest_eligible_release(&releases, ctx.feed) else {
-                return Ok(Outcome::UpToDate(ctx.current_version.clone()));
-            };
-            if newest.version() == Some(ctx.current_version.as_str()) {
-                return Ok(Outcome::UpToDate(ctx.current_version.clone()));
-            }
-            let installed_record = if matches!(ctx.feed, Feed::Preview | Feed::Alpha)
-                && !releases.iter().any(|r| {
-                    r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(ctx.current_version.as_str())
-                }) {
-                fetch_installed_release(
-                    &client,
-                    &ctx.api_base,
-                    owner,
-                    repo_name,
-                    &ctx.current_version,
-                    ctx.allow_loopback_http,
-                )
-                .await?
-            } else {
-                None
-            };
-            match select_candidate_with_installed(&releases, installed_record.as_ref(), &ctx.current_version, ctx.feed)?
-            {
-                Some(candidate) => candidate.clone(),
-                None => return Ok(Outcome::UpToDate(ctx.current_version.clone())),
-            }
-        }
+        free::FreeDiscovery::Miss => match api_walk_candidate(&client, ctx, owner, repo_name).await? {
+            Some(candidate) => candidate,
+            None => return Ok(Outcome::UpToDate(ctx.current_version.clone())),
+        },
     };
 
     let manifest_url = release_asset_url(&ctx.download_base, owner, repo_name, &candidate.tag_name, MANIFEST_NAME)?;
@@ -442,6 +419,35 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
         .await
         .map_err(|e| format!("upgrade install task failed: {e}"))??;
     Ok(Outcome::Upgraded { from: ctx.current_version.clone(), to: entry.version, tag: candidate.tag_name.clone() })
+}
+
+/// The free-path miss fallback: the existing API page walk — newest eligible release, the
+/// Preview|Alpha installed baseline (the by-tag probe when the pages lack the running
+/// version), gated through the shared `select_candidate_with_installed`. `Ok(None)` = up to date.
+async fn api_walk_candidate(
+    client: &Client,
+    ctx: &Context,
+    owner: &str,
+    repo_name: &str,
+) -> Result<Option<ReleaseRecord>, String> {
+    let releases = fetch_releases(client, &ctx.api_base, owner, repo_name, ctx.feed, ctx.allow_loopback_http).await?;
+    let Some(newest) = newest_eligible_release(&releases, ctx.feed) else {
+        return Ok(None);
+    };
+    if newest.version() == Some(ctx.current_version.as_str()) {
+        return Ok(None);
+    }
+    let installed_record = if matches!(ctx.feed, Feed::Preview | Feed::Alpha)
+        && !releases
+            .iter()
+            .any(|r| r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(ctx.current_version.as_str()))
+    {
+        fetch_installed_release(client, &ctx.api_base, owner, repo_name, &ctx.current_version, ctx.allow_loopback_http)
+            .await?
+    } else {
+        None
+    };
+    Ok(select_candidate_with_installed(&releases, installed_record.as_ref(), &ctx.current_version, ctx.feed)?.cloned())
 }
 
 struct TargetEntry {
