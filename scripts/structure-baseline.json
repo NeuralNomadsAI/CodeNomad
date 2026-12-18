@@ -40,7 +40,6 @@
     "packages/rune-app/src/chat/reader/tests.rs": 1101,
     "packages/rune-app/src/chat/reading/tests.rs": 1221,
     "packages/rune-app/src/chat/reasoning/tests.rs": 1221,
-    "packages/rune-app/src/chat/tools/children/copy.rs": 824,
     "packages/rune-app/src/chat/tools/render/tests.rs": 1018,
     "packages/rune-app/src/chat/tools/task/anchor_tests.rs": 1268,
     "packages/rune-app/src/chat/transcript/first_frame_tests.rs": 1214,
