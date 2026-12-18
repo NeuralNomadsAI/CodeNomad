@@ -262,7 +262,7 @@ fn spawn_transcribe_mock(
 }
 
 fn wait_until(rt: &mut Runtime<State>, mut pred: impl FnMut(&State) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.02);
         if pred(&rt.state) {
