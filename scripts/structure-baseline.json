@@ -7,7 +7,6 @@
     "packages/rune-app/src/settings/preferences/tests.rs": 1014,
     "packages/rune-app/src/settings/preferences/tests/missions_regressions.rs": 1002,
     "packages/rune-app/src/settings/sidecars/tests.rs": 1004,
-    "packages/rune-app/src/shell/status_permissions/tests.rs": 1013,
     "packages/server-rs/src/memory/tests.rs": 1022,
     "packages/server-rs/src/previews/backend/tests.rs": 1009
   },
