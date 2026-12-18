@@ -27,7 +27,7 @@ fn capture(rt: &Runtime<State>, case: &str, key: &str) {
     assert!(root.is_absolute());
     std::fs::write(
         root.join(format!("{case}.a11y.json")),
-        serde_json::to_vec_pretty(&rt.accessibility_json()).unwrap(),
+        rt.accessibility_json().to_string_pretty().unwrap(),
     )
     .unwrap();
     println!(

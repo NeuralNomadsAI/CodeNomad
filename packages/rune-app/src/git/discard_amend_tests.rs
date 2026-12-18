@@ -131,9 +131,9 @@ fn press_key(rt: &mut Runtime<crate::State>, key: Key) {
 }
 
 pub(super) fn find_node<'a>(
-    node: &'a serde_json::Value,
+    node: &'a rune::rune_json::Value,
     key: &str,
-) -> Option<&'a serde_json::Value> {
+) -> Option<&'a rune::rune_json::Value> {
     if node.get("key").and_then(|v| v.as_str()) == Some(key) {
         return Some(node);
     }
@@ -143,7 +143,7 @@ pub(super) fn find_node<'a>(
         .find_map(|child| find_node(child, key))
 }
 
-fn collect_text(node: &serde_json::Value, out: &mut Vec<String>) {
+fn collect_text(node: &rune::rune_json::Value, out: &mut Vec<String>) {
     for field in ["name", "label", "value"] {
         if let Some(s) = node.get(field).and_then(|v| v.as_str())
             && !s.is_empty()
@@ -158,7 +158,7 @@ fn collect_text(node: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
-pub(super) fn has_state(node: &serde_json::Value, flag: &str) -> bool {
+pub(super) fn has_state(node: &rune::rune_json::Value, flag: &str) -> bool {
     node.get("states")
         .and_then(|v| v.as_array())
         .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(flag)))

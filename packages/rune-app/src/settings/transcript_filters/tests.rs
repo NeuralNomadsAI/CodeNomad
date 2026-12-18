@@ -99,7 +99,10 @@ fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
         assert!(rt.find("transcript-filters").is_some());
         assert!(rt.find("filters-preset-trigger").is_some());
         let tree = rt.accessibility_json();
-        fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        fn find<'a>(
+            node: &'a rune::rune_json::Value,
+            key: &str,
+        ) -> Option<&'a rune::rune_json::Value> {
             if node["key"] == key {
                 return Some(node);
             }
@@ -234,7 +237,10 @@ fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
 fn preset_exposes_accessible_value_and_escape_closes_list_before_popup() {
     use rune::{Env, Key, KeyEvent, Runtime};
 
-    fn a11y_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    fn a11y_node<'a>(
+        node: &'a rune::rune_json::Value,
+        key: &str,
+    ) -> Option<&'a rune::rune_json::Value> {
         if node["key"] == key {
             return Some(node);
         }

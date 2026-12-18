@@ -614,7 +614,7 @@ mod tests {
 
     #[test]
     fn audit_prefs_delete_distinguishes_profiles_with_the_same_name() {
-        fn dialog(node: &serde_json::Value) -> Option<&str> {
+        fn dialog(node: &rune::rune_json::Value) -> Option<&str> {
             if node["role"] == "alert-dialog" {
                 return node["name"].as_str();
             }

@@ -158,7 +158,10 @@ fn click<S: 'static>(rt: &mut Runtime<S>, key: &str, t: f64) {
     rt.frame(t);
 }
 
-fn find_a11y_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn find_a11y_node<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if node["key"] == key {
         return Some(node);
     }

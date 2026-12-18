@@ -334,7 +334,7 @@ fn failed_remove_preserves_pending_install_fences_move_and_ui_guards_stay_valid(
         s.status_services.plugins.online(true);
         s.status_services.plugins.open_add();
         layout::with_source_palette(|| {
-            let is_disabled = |el: &Value| {
+            let is_disabled = |el: &rune::rune_json::Value| {
                 el["states"]
                     .as_array()
                     .is_some_and(|states| states.iter().any(|s| s == "disabled"))

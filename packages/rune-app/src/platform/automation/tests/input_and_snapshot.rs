@@ -8,7 +8,6 @@ use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
 };
-use serde_json::json;
 
 /// Real `rune::Runtime<RealUiState>` harness proving `Tx::focus`, `Tx::send_key` (both `press`
 /// and `type`), `Tx::scroll_to`, and `rt.accessibility_json()` work end-to-end.
@@ -89,7 +88,7 @@ fn chord_parser_maps_named_keys_modifiers_and_refuses_unknown() {
 
 #[test]
 fn snapshot_renders_outline_expands_ref_filters_query_and_collapses_budget() {
-    let sample = json!({
+    let sample = rune::rune_json::json!({
         "role": "window",
         "name": "CodeNomad Rune",
         "children": [

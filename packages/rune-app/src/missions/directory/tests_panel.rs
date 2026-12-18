@@ -544,7 +544,7 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     rt.pointer_down(sx, sy);
     rt.pointer_up(sx, sy);
     rt.frame(0.02);
-    fn is_disabled(node: &serde_json::Value) -> bool {
+    fn is_disabled(node: &rune::rune_json::Value) -> bool {
         node["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|s| s == "disabled"))
@@ -676,7 +676,7 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
         fallback: TextEdit,
     }
 
-    fn is_disabled(node: &serde_json::Value) -> bool {
+    fn is_disabled(node: &rune::rune_json::Value) -> bool {
         node["states"]
             .as_array()
             .is_some_and(|states| states.iter().any(|s| s == "disabled"))

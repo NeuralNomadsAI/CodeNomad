@@ -8,8 +8,8 @@ mod tree_and_archive;
 use crate::{
     State, backend::Backend, catalog::Session, gallery::shell::fixture, init, strings, workspace,
 };
+use rune::rune_json::Value;
 use rune::{Cx, El, Runtime};
-use serde_json::Value;
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))

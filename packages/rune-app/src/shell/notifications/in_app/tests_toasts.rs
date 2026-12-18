@@ -48,7 +48,7 @@ fn active_bubble_keeps_a_single_logical_wake_deadline_across_idle_frames() {
     );
 }
 
-fn find_a11y<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+fn find_a11y<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if v["key"] == key {
         return Some(v);
     }
@@ -58,7 +58,7 @@ fn find_a11y<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::
         .find_map(|child| find_a11y(child, key))
 }
 
-fn has_a11y_state(node: &serde_json::Value, state: &str) -> bool {
+fn has_a11y_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]
         .as_array()
         .is_some_and(|arr| arr.iter().any(|item| item == state))

@@ -234,11 +234,11 @@ fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     rt.frame(0.02);
 }
 
-fn find_text(node: &Value, needle: &str) -> bool {
+fn find_text(node: &rune::rune_json::Value, needle: &str) -> bool {
     node.to_string().contains(needle)
 }
 
-fn count_text(tree: &Value, needle: &str) -> usize {
+fn count_text(tree: &rune::rune_json::Value, needle: &str) -> usize {
     let here = usize::from(
         tree["name"]
             .as_str()

@@ -397,7 +397,7 @@ fn failed_memory_reads_keep_the_last_confirmed_switch_value() {
         assert!(
             switch["states"]
                 .as_array()
-                .is_some_and(|states| states.contains(&json!("checked")))
+                .is_some_and(|states| states.iter().any(|state| state == "checked"))
         );
         assert!(find_role_name(&tree, "alert", "Memory is unavailable.").is_some());
         assert!(find_role_name(&tree, "button", "Try again").is_some());
@@ -903,7 +903,11 @@ fn failed_pre_write_refresh_surfaces_read_error_instead_of_false_conflict() {
     });
 }
 
-fn find_role_name<'a>(tree: &'a Value, role: &str, name: &str) -> Option<&'a Value> {
+fn find_role_name<'a>(
+    tree: &'a rune::rune_json::Value,
+    role: &str,
+    name: &str,
+) -> Option<&'a rune::rune_json::Value> {
     if tree["role"] == role && tree["name"] == name {
         return Some(tree);
     }

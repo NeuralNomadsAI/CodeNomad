@@ -151,8 +151,8 @@ pub fn link<S: 'static>(label: &str, help: &str, open: impl Fn(&mut S, &mut Tx) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::rune_json::Value;
     use rune::{Env, Key, KeyEvent, Mods, Runtime, col};
-    use serde_json::Value;
 
     fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
         if node["key"] == key {

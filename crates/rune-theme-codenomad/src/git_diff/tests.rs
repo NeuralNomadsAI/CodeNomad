@@ -355,7 +355,7 @@ fn split_unwrapped_view_scrolls_to_measured_end() {
 
 #[test]
 fn single_file_view_omits_header_and_multi_file_view_keeps_headers() {
-    fn count_headings(node: &serde_json::Value) -> usize {
+    fn count_headings(node: &rune::rune_json::Value) -> usize {
         let own = usize::from(node.get("role").and_then(|v| v.as_str()) == Some("heading"));
         let kids = node
             .get("children")

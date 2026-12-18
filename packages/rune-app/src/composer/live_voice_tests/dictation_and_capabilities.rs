@@ -1,6 +1,6 @@
 use codenomad_client::settings::speech::{VoiceConversationEngine, parse_speech_capabilities};
 use rune::{Env, Runtime};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{
     composer::{live_voice::LivePhase, speech},
@@ -134,12 +134,15 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
         "missing hardware must keep conversation footer button keyboard-focusable so its explanation stays reachable"
     );
     let a11y = rt.accessibility_json();
-    fn find_node<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-        if node.get("key").and_then(Value::as_str) == Some(key) {
+    fn find_node<'a>(
+        node: &'a rune::rune_json::Value,
+        key: &str,
+    ) -> Option<&'a rune::rune_json::Value> {
+        if node.get("key").and_then(rune::rune_json::Value::as_str) == Some(key) {
             return Some(node);
         }
         node.get("children")
-            .and_then(Value::as_array)
+            .and_then(rune::rune_json::Value::as_array)
             .and_then(|children| children.iter().find_map(|c| find_node(c, key)))
     }
     let btn_a11y = find_node(&a11y, "composer-conversation")
@@ -147,7 +150,7 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
     assert!(
         btn_a11y
             .get("states")
-            .and_then(Value::as_array)
+            .and_then(rune::rune_json::Value::as_array)
             .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("disabled"))),
         "missing hardware must mark conversation footer button aria-disabled: {btn_a11y}"
     );

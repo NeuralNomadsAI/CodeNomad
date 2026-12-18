@@ -121,7 +121,7 @@ fn is_focused(rt: &Runtime<Harness>, key: &str) -> bool {
         .any(|e| e.focused && e.key.as_deref() == Some(key))
 }
 
-fn has_focused_descendant(node: &Value) -> bool {
+fn has_focused_descendant(node: &rune::rune_json::Value) -> bool {
     if node["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|s| s == "focused"))
@@ -133,7 +133,7 @@ fn has_focused_descendant(node: &Value) -> bool {
         .is_some_and(|children| children.iter().any(has_focused_descendant))
 }
 
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+fn node<'a>(tree: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
     if tree["key"].as_str() == Some(key) {
         return Some(tree);
     }

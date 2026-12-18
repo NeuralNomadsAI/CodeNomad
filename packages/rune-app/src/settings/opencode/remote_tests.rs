@@ -258,7 +258,7 @@ pub(super) fn seed_prefs(
 
 pub(super) async fn pump_until(
     rt: &mut rune::Runtime<Harness>,
-    mut predicate: impl FnMut(&Harness, &serde_json::Value) -> bool,
+    mut predicate: impl FnMut(&Harness, &rune::rune_json::Value) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {

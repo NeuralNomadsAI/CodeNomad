@@ -1,6 +1,6 @@
 use super::*;
+use rune::rune_json::Value;
 use rune::{Direction, Env, Runtime, col};
-use serde_json::Value;
 
 #[derive(Default)]
 struct MenuApp {

@@ -140,7 +140,7 @@ fn composer_resize_handle_exposes_separator_aria_keyboard_bounds_and_escape_canc
     assert_eq!(handle["orientation"], "horizontal");
     let range = handle["range"].as_array().expect("composer splitter range");
     assert_eq!(range.len(), 4);
-    assert_eq!(range[3], json!(24.0));
+    assert_eq!(range[3], 24.0);
     assert!(range[1].as_f64().unwrap() < range[2].as_f64().unwrap());
 
     // Keyboard Up / Shift+Up / End / Home step and reset composer height ratio.

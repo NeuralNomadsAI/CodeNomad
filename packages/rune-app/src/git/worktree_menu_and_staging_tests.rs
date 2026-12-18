@@ -5,8 +5,8 @@ use codenomad_client::{
     git::{Change, Repository, Status, Worktree, Worktrees},
     http::Http,
 };
+use rune::rune_json::Value as Json;
 use rune::{Cx, El, Env, Runtime};
-use serde_json::Value as Json;
 use std::sync::Arc;
 
 fn find_node<'a>(tree: &'a Json, key: &str) -> Option<&'a Json> {

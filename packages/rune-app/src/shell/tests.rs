@@ -1,5 +1,5 @@
 use crate::{State, gallery::shell::fixture, init, strings};
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, rune_json::Value as A11y};
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))
@@ -821,8 +821,8 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
     ] {
         assert!(rt.find(key).is_some(), "BA16 View menu must contain {key}");
     }
-    fn find_a11y_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-        if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+    fn find_a11y_node<'a>(node: &'a A11y, key: &str) -> Option<&'a A11y> {
+        if node.get("key").and_then(A11y::as_str) == Some(key) {
             return Some(node);
         }
         node.get("children")?
