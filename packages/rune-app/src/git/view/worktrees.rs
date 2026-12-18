@@ -1,7 +1,27 @@
 use super::{Ui, basename};
-use crate::{State, git, launcher, strings::t};
+use crate::{State, git, strings::t};
 use rune::{El, Tx};
 use rune_theme_codenomad::git_panel as theme;
+
+fn request_place(s: &mut State, target: String) {
+    if !git::can_place(s) || !git::placeable(s, &target) {
+        return;
+    }
+    let Some(id) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.active_session())
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let Some(current) = git::placement(s).map(str::to_owned) else {
+        return;
+    };
+    if let Some(l) = s.screen.launcher_mut() {
+        l.start_place(id, current, target);
+    }
+}
 
 fn format_choice_label(ui: &Ui, tree: &codenomad_client::git::Worktree) -> String {
     let name = basename(&tree.directory);
@@ -426,7 +446,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                     ui.session_slug.clone()
                 });
                 if current.as_deref() != Some(slug.as_str()) && git::can_place(s) {
-                    launcher::place(s, slug);
+                    request_place(s, slug);
                 }
             },
             move |s: &mut State, tx: &mut Tx| {
@@ -557,7 +577,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 }
             });
             if let Some(slug) = chosen {
-                launcher::place(s, slug);
+                request_place(s, slug);
             }
             tx.instant();
         },

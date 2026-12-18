@@ -301,7 +301,13 @@ pub fn reader(
     } else if crate::git::has_preview(s) {
         crate::git::reader(s, crate::workspace::draft_changed)
     } else if crate::files::has_preview(s) {
-        crate::files::view::in_shell(s)
+        crate::files::view::in_shell(
+            s,
+            crate::files::view::AttachHooks {
+                draft_admissible: crate::workspace::attachment_draft_admissible,
+                draft_changed: crate::workspace::draft_changed,
+            },
+        )
     } else if workspace::mission_has_reader(s) {
         workspace::mission_reader(s).remaining()
     } else {

@@ -11,6 +11,12 @@ fn native_close_request(s: &mut State, tx: &mut Tx) -> shell::CloseResponse {
     (s.titlebar_menu.hooks.close_request)(s, tx)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
+    let f = s.titlebar_menu.hooks.open_url;
+    f(s, url, tx);
+}
+
 pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
@@ -23,7 +29,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     };
     #[cfg(not(target_arch = "wasm32"))]
     let app = crate::platform::automation::attach(app)
-        .on_open_url(crate::launcher::open_url)
+        .on_open_url(open_url)
         .on_popup_menu(crate::shell::render::open_popup_fallback);
     #[cfg(windows)]
     let app = app.on_window_event(super::hooks::handle_dead_key);

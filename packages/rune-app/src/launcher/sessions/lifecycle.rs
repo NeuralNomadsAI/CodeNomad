@@ -280,7 +280,9 @@ pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
     if s.git.owner.is_some() {
         crate::git::online(s, false);
     }
-    crate::files::detach_session(s);
+    if crate::files::detach_session(s) {
+        crate::workspace::restore_files_mode(s);
+    }
     crate::workspace::schedule_catalogue_refresh(s);
     tx.instant();
     true

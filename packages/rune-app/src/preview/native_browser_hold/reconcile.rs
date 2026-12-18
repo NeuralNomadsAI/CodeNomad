@@ -21,7 +21,7 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
     let launcher = s.screen.launcher()?;
     let project = launcher.project.as_ref()?;
     let backend = launcher.connection.as_ref()?;
-    let (_, saved) = crate::workspace::active_workspace(s)?;
+    let (_, saved) = s.workspace.as_ref().and_then(|ui| ui.active_workspace())?;
     let session = saved
         .active_session_id
         .as_ref()
@@ -70,9 +70,13 @@ pub(in crate::preview) fn docked_target(
             continue;
         }
         let chosen = owner.map_or(tab.as_str(), |owner| owner.instance_id.as_str());
-        if crate::workspace::browser_projects(s).any(|(key, backend)| {
-            key == chosen && same_target(&scoped_backend(&backend, session), &active.backend)
-        }) {
+        if s.workspace
+            .iter()
+            .flat_map(|ui| ui.browser_projects(s))
+            .any(|(key, backend)| {
+                key == chosen && same_target(&scoped_backend(&backend, session), &active.backend)
+            })
+        {
             return Some((active.backend.clone(), chosen.to_owned()));
         }
     }
@@ -123,9 +127,17 @@ pub(crate) fn sync(s: &mut State) {
     {
         admit(&detached.tab_key, backend.clone(), false);
     }
-    let projects: Vec<_> = crate::workspace::browser_projects(s).collect();
+    let projects: Vec<_> = s
+        .workspace
+        .iter()
+        .flat_map(|ui| ui.browser_projects(s))
+        .collect();
     for (tab, project) in &projects {
-        let mut sessions: Vec<_> = crate::workspace::browser_sessions(s, tab).collect();
+        let mut sessions: Vec<_> = s
+            .workspace
+            .iter()
+            .flat_map(|ui| ui.browser_sessions(tab))
+            .collect();
         sessions.sort_unstable();
         sessions.dedup();
         for session in sessions {

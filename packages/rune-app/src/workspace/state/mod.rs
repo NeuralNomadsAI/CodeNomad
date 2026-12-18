@@ -73,7 +73,7 @@ pub(crate) use drafts::{
     pasted_draft_admissible, pending_prompt_ids, prompt_post_pending, prompt_receipts_full,
     reconcile_saved_shells, recover_missing_session_draft, release_prompt,
     resume_restored_draft_checks, session_deleted_hook, settle_unconfirmed_pending,
-    sync_no_session_draft, unconfirmed_drafts_full, window_inline_usage_without_history,
+    sync_no_session_draft, window_inline_usage_without_history,
 };
 pub(crate) use lifecycle::busy;
 #[cfg(not(target_arch = "wasm32"))]
@@ -82,10 +82,6 @@ pub(crate) use lifecycle::native_window_store;
 pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use lifecycle::revoke_cached_sessions;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) use lifecycle::{
-    TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state,
-};
 pub use lifecycle::{
     active_session, connected, conversation_stream_clients_for, has_conversation_stream_for,
     input_ready, opened, prepare_open, resume, retry, schedule_catalogue,
@@ -105,13 +101,15 @@ pub(crate) use notification::{
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use observation::poll_cached_notifications;
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+pub use panel_state::file_wrap;
 #[cfg(test)]
 pub(crate) use panel_state::files_tab;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use panel_state::set_files_tab;
-pub use panel_state::{
-    capture_files_mode, file_wrap, panel_width, restore_files_mode, toggle_file_wrap,
-};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub use panel_state::toggle_file_wrap;
+pub use panel_state::{capture_files_mode, panel_width, restore_files_mode};
 pub(crate) use panel_state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, has_detached_panels,
     has_unopened_detached_panels, mission_confirmation, mission_delete_open, mission_event,

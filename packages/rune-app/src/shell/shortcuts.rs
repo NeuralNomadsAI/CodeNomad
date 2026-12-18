@@ -491,7 +491,7 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
                 workspace::input_ready(s) && s.screen.launcher().is_some_and(|l| !l.pending);
             if ready {
                 if crate::launcher::local_picker(s) {
-                    crate::platform::browse(s, tx);
+                    crate::launcher::browse_local(s, tx);
                 } else {
                     super::directory_browser::open(s, None, tx);
                 }

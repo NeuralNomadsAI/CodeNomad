@@ -69,11 +69,13 @@ use crate::{
     history::Result,
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
-pub(crate) use connection::watch_catalogue;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) use connection::titlebar_hooks;
 #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use connection::{
     ANDROID_QR_SCAN_MIME, apply_qr_scan_payload, finish_qr_scan_pick, qr_scan_error_key,
 };
+pub(crate) use connection::{browse_local, watch_catalogue};
 pub use connection::{connect, refresh_projects};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use connection::{
@@ -85,6 +87,7 @@ pub(crate) use menus::{
     remember_kept_recent, remember_sidecar_recent, remove_recent, remove_sidecar_recent,
     rename_recent,
 };
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use placement::place;
 #[cfg(test)]
 use poll::apply_connected;
@@ -109,7 +112,7 @@ pub use sessions::{
     create_blank, list, reload_session, visit,
 };
 use std::{collections::HashSet, future::Future};
-pub(crate) use stream::{can_retry_detached_workspace, retry_detached_reconcile};
+pub(crate) use stream::retry_detached_reconcile;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use version::UpdateOffer;
 pub(crate) use version::{VersionMeta, server_update_offer, update_backend, update_offer};
@@ -146,7 +149,7 @@ pub fn browse(s: &mut State, tx: &mut Tx) {
         return;
     }
     if local_picker(s) {
-        crate::platform::browse(s, tx);
+        connection::browse_local(s, tx);
     } else if crate::shell::directory_browser::is_open(s) {
         crate::shell::directory_browser::close(s, tx);
     } else {

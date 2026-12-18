@@ -58,13 +58,17 @@ pub(super) fn reload_view(s: &mut State, force: bool, tx: &mut Tx) {
         }
     }
     if let Some(id) = workspace::active_session(s).map(str::to_owned) {
-        crate::launcher::reload_session(s, id, tx);
-        crate::launcher::refresh_projects(s);
+        let reload = s.titlebar_menu.hooks.launcher.reload_session;
+        let refresh = s.titlebar_menu.hooks.launcher.refresh_projects;
+        reload(s, id, tx);
+        refresh(s);
     } else if s.commands.is_some() || s.phase == crate::Phase::Failed {
         crate::retry_connection(s, tx);
     } else {
-        crate::launcher::list(s, false);
-        crate::launcher::refresh_projects(s);
+        let list = s.titlebar_menu.hooks.launcher.list;
+        let refresh = s.titlebar_menu.hooks.launcher.refresh_projects;
+        list(s, false);
+        refresh(s);
         tx.instant();
     }
 }

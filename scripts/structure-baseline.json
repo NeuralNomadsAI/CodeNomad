@@ -12,14 +12,10 @@
       "chat <-> timeline",
       "chat <-> workspace",
       "composer <-> workspace",
-      "files <-> workspace",
-      "git <-> launcher",
-      "launcher <-> platform",
       "launcher <-> shell",
       "launcher <-> workspace",
       "platform <-> shell",
       "platform <-> workspace",
-      "preview <-> workspace",
       "settings <-> workspace"
     ],
     "packages/server-rs/src": []

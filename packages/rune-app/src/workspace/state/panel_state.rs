@@ -19,17 +19,23 @@ pub(crate) use mission_sync::{mission_event, mission_observation_project, suspen
 use super::{State, Tab, Ui};
 use crate::workspace::RightPanelTab;
 
+impl Ui {
+    pub(crate) fn set_file_wrap(&mut self, wrap: bool) {
+        self.file_wrap = Some(wrap);
+        self.changed();
+    }
+}
+
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
 pub fn file_wrap(s: &State) -> bool {
     s.shell.file_wrap
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub fn toggle_file_wrap(s: &mut State) {
     s.shell.file_wrap = !s.shell.file_wrap;
-    #[cfg(target_arch = "wasm32")]
-    crate::platform::storage::set_browser_file_wrap(s.shell.file_wrap);
     if let Some(ui) = &mut s.workspace {
-        ui.file_wrap = Some(s.shell.file_wrap);
-        ui.changed();
+        ui.set_file_wrap(s.shell.file_wrap);
     }
 }
 

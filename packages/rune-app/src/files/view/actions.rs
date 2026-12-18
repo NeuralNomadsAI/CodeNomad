@@ -170,7 +170,9 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                         #[cfg(target_arch = "wasm32")]
                         super::refresh_browser_file_wrap(s);
                         crate::git::close_preview(s);
-                        crate::workspace::close_mission_reader(s);
+                        if let Some(ui) = &mut s.workspace {
+                            ui.close_mission_reader();
+                        }
                     }
                     Some(false) => {
                         let bounds = s.tool_diff_preferences.history_bounds.get();
@@ -353,7 +355,10 @@ fn owns(ui: &Ui, directory: &str, path: &str) -> bool {
 
 pub(super) fn has_session(s: &State) -> bool {
     !s.screen.is_launcher()
-        && crate::workspace::active_session(s).is_some_and(|id| !matches!(id, "" | "info"))
+        && s.workspace
+            .as_ref()
+            .and_then(|ui| ui.active_session())
+            .is_some_and(|id| !matches!(id, "" | "info"))
         && !s
             .git
             .owner
@@ -405,6 +410,8 @@ fn native_actions(s: &State, ui: &Ui) -> bool {
     workspace_open::AVAILABLE
         && ui.local
         && (cfg!(windows)
-            || crate::workspace::active_workspace(s)
+            || s.workspace
+                .as_ref()
+                .and_then(|ui| ui.active_workspace())
                 .is_none_or(|(_, saved)| saved.backend_id.is_none()))
 }

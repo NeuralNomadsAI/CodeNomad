@@ -57,6 +57,16 @@ impl Ui {
         &self.backend.workspace
     }
 
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+    pub(crate) fn fixture_backend(&self) -> Backend {
+        self.backend.clone()
+    }
+
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+    pub(crate) fn set_shell_managed(&mut self, managed: bool) {
+        self.shell_managed = managed;
+    }
+
     pub(crate) fn is_online(&self) -> bool {
         self.online
     }

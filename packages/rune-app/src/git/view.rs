@@ -42,8 +42,10 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
     let selector =
         theme::fit_modes(&MODE_NAMES.map(t), title, mode, width, set_mode).key("git-mode");
     let mut overlay = Vec::new();
-    let can_retry_detached =
-        !ui.online && crate::launcher::can_retry_detached_workspace(s, ui.workspace_id());
+    let can_retry_detached = !ui.online
+        && s.screen
+            .launcher()
+            .is_some_and(|l| l.can_retry_detached_workspace(s, ui.workspace_id()));
     let context = theme::context()
         .key("git-context")
         .child(
@@ -58,12 +60,13 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
                         run(s, |s, _| {
                             if s.git.owner.as_ref().is_some_and(|ui| {
                                 !ui.online
-                                    && crate::launcher::can_retry_detached_workspace(
-                                        s,
-                                        ui.workspace_id(),
-                                    )
+                                    && s.screen.launcher().is_some_and(|l| {
+                                        l.can_retry_detached_workspace(s, ui.workspace_id())
+                                    })
                             }) {
-                                crate::launcher::retry_detached_reconcile(s);
+                                if let Some(l) = s.screen.launcher_mut() {
+                                    l.retry_detached_reconcile_when(true);
+                                }
                                 return;
                             }
                             if let Some(ui) = &mut s.git.owner {
