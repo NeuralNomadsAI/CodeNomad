@@ -14,7 +14,7 @@ pub(crate) use poll::poll_reveal;
 pub(super) use poll::reveal_active;
 
 use super::{Marker, owner};
-use crate::{State, chat::reader};
+use crate::State;
 use codenomad_client::Sender;
 use rune::Tx;
 
@@ -90,8 +90,23 @@ impl Navigation {
     }
 }
 
+fn keep_search_position(s: &mut State) {
+    if !s
+        .transcript_display
+        .search_highlight
+        .as_ref()
+        .is_some_and(|hit| s.transcript_display.timeline.resuming_search(hit.id))
+    {
+        return;
+    }
+    let top = s.tool_diff_preferences.history_bounds.get()[1];
+    if let Some(reader) = &mut s.reader {
+        reader.keep_search_position(s.transcript_display.reading(), top);
+    }
+}
+
 pub(crate) fn cancel_jump(s: &mut State) {
-    reader::Reader::keep_search_position(s);
+    keep_search_position(s);
     let reading = s.transcript_display.reading_mut();
     reading.cancel_user_lookup();
     reading.clear_jump_in_flight();
@@ -123,7 +138,7 @@ pub(crate) fn input_precedes_admission(s: &State, tx: &mut Tx) -> bool {
 
 pub(super) fn cancel_search(s: &mut State) {
     // The match may have finished centering since the filter request was issued.
-    reader::Reader::keep_search_position(s);
+    keep_search_position(s);
     let jump = &mut owner(s).jump;
     jump.resume_hit = None;
     if matches!(

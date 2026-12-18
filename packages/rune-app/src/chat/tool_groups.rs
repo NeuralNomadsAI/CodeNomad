@@ -135,6 +135,12 @@ pub(crate) struct Groups {
     pub(super) waiting_fingerprint: u64,
 }
 
+impl Display {
+    pub(crate) fn project_groups(&self, s: &State) -> Rc<Groups> {
+        Groups::project(s)
+    }
+}
+
 impl Groups {
     pub(crate) fn project(s: &State) -> Rc<Self> {
         let rows = s.transcript_display.messages.visible(&s.messages);

@@ -1,9 +1,6 @@
-use super::super::{conversation_shown, owner};
+use super::super::{conversation_shown, owner, search_hit::Landing};
 use super::{Alignment, refuse_filtered};
-use crate::{
-    State,
-    chat::{anchors, reader, search_hit::Landing},
-};
+use crate::State;
 use rune::Tx;
 
 pub(crate) fn restore_search(s: &mut State) {
@@ -19,10 +16,10 @@ pub(crate) fn restore_search(s: &mut State) {
     let hit = hit.clone();
     owner(s).jump.align = None;
     let landing = {
-        let visible = anchors::visible_rows(s);
+        let visible = s.transcript_display.messages.visible(&s.messages);
         let infer = if s.history_detached { &[] } else { visible };
         if let Some(row) = visible.iter().find(|row| row.id == hit.message) {
-            hit.landing(s, infer, row, anchors::steps(s, &row.id))
+            hit.landing(s, infer, row, s.transcript_display.message_steps(&row.id))
         } else if s.messages.iter().any(|row| row.id == hit.message) {
             Landing::Filtered
         } else {
@@ -31,7 +28,8 @@ pub(crate) fn restore_search(s: &mut State) {
     };
     match landing {
         Landing::Visible(key, steps) => {
-            anchors::reveal_parts(s, &hit.message, steps);
+            s.transcript_display
+                .reveal_parts(&hit.message, steps, &mut s.revision);
             s.transcript_display.mark_search_revealed(&key);
             s.transcript_display.reading_mut().discard_passage();
             let j = &mut owner(s).jump;
@@ -57,7 +55,7 @@ pub(in crate::timeline) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
     if !matches!(alignment, Alignment::Row(_, _, None))
         && s.reader
             .as_ref()
-            .is_some_and(reader::Reader::has_pending_scroll)
+            .is_some_and(|reader| reader.has_pending_scroll())
     {
         owner(s).jump.align = Some(alignment);
         tx.wake_after(std::time::Duration::ZERO);
@@ -112,6 +110,6 @@ pub(in crate::timeline) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
     s.transcript_display
         .reading_mut()
         .note_programmatic_scroll();
-    reader::set_timeline_position(s, message);
+    s.transcript_display.reading_mut().hold(message);
     true
 }

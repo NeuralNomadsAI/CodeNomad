@@ -31,6 +31,27 @@ impl Default for TaskStepsState {
     }
 }
 
+pub(crate) struct TimelineHooks(&'static crate::timeline::ChatHooks);
+
+impl TimelineHooks {
+    pub(crate) fn get(&self) -> &'static crate::timeline::ChatHooks {
+        self.0
+    }
+}
+
+impl Default for TimelineHooks {
+    fn default() -> Self {
+        Self(&CHAT_HOOKS)
+    }
+}
+
+static CHAT_HOOKS: crate::timeline::ChatHooks = crate::timeline::ChatHooks {
+    request_page: super::reader::request_page,
+    oldest: super::reader::oldest,
+    install_anchor: super::reader::install_anchor,
+    handle_forwarded_history_wheel: super::reading::handle_forwarded_history_wheel,
+};
+
 #[derive(Default)]
 pub struct Display {
     workspace: Option<(String, String)>,
@@ -41,6 +62,7 @@ pub struct Display {
     live_ansi: RefCell<VecDeque<(String, rune_theme_codenomad::ansi::Stream)>>,
     pub(super) diffs: super::tool_diff::Cache,
     pub(crate) timeline: crate::timeline::Timeline,
+    pub(crate) timeline_hooks: TimelineHooks,
     pub(crate) search_highlight: Option<super::search_hit::SearchHit>,
     pub(super) children: Box<super::tools::children::Children>,
     pub(super) task_deliveries: RefCell<super::tools::task::DeliveryCache>,

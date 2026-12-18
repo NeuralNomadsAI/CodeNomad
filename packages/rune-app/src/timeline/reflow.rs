@@ -39,7 +39,7 @@ pub(super) fn on_rail_visibility_change(
         if instant {
             tx.instant();
         }
-        crate::chat::reading::keep_passage(s, tx);
+        s.transcript_display.keep_passage(s, tx);
     }
 }
 
@@ -70,7 +70,7 @@ pub(super) fn defer_keep_passage(s: &mut State, tx: &mut rune::Tx) {
     if s.paging
         || s.reader
             .as_ref()
-            .is_some_and(crate::chat::reader::Reader::defers_scroll)
+            .is_some_and(|reader| reader.defers_scroll())
         || s.transcript_display.reading().awaiting_wheel_replay()
         || s.transcript_display.reading().has_pending_user_jump()
         || s.transcript_display.reading().has_paging_key_at(tx.clock())
@@ -79,7 +79,7 @@ pub(super) fn defer_keep_passage(s: &mut State, tx: &mut rune::Tx) {
         return;
     }
     if s.transcript_display.reading().deferred_passage.is_none()
-        && let Some(target) = crate::chat::reading::passage_target(s)
+        && let Some(target) = s.transcript_display.passage_target(s)
     {
         s.transcript_display
             .reading_mut()
@@ -106,7 +106,7 @@ pub(super) fn flush_deferred_keep_passage(
     let deferring = s.paging
         || s.reader
             .as_ref()
-            .is_some_and(crate::chat::reader::Reader::defers_scroll)
+            .is_some_and(|reader| reader.defers_scroll())
         || s.transcript_display.reading().awaiting_wheel_replay()
         || s.transcript_display.reading().has_pending_user_jump();
     let manual_moved = manual_seq

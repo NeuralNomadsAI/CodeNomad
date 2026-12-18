@@ -7,9 +7,9 @@ mod view;
 pub(super) use markers::{marker_match, marker_version};
 pub(crate) use view::{HOST, overlay, toggle, trigger};
 
+use super::search_hit::{Landing, SearchHit};
 use crate::{
     State,
-    chat::search_hit::Landing,
     history::{Result, Row},
     platform,
 };
@@ -22,13 +22,7 @@ use rune::{Key, KeyEvent, Tx, edit::TextEdit};
 const DEBOUNCE: f64 = 0.250;
 const FIELD: &str = "history-search-query";
 const FOCUS: &str = "history-search-query/value/input";
-type Destination = (
-    crate::backend::Backend,
-    String,
-    String,
-    crate::chat::search_hit::SearchHit,
-    Row,
-);
+type Destination = (crate::backend::Backend, String, String, SearchHit, Row);
 
 struct Flight {
     _cancel: Sender<()>,
@@ -211,7 +205,7 @@ pub(crate) fn invalidate(s: &mut State) {
     }
 }
 
-fn set_highlight(s: &mut State, next: Option<crate::chat::search_hit::SearchHit>) {
+fn set_highlight(s: &mut State, next: Option<SearchHit>) {
     if next.is_some() || s.transcript_display.search_highlight.is_some() {
         super::structure_changed(s);
         s.revision += 1;
@@ -569,7 +563,7 @@ fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
         || s.paging
         || s.reader
             .as_ref()
-            .is_some_and(crate::chat::reader::Reader::defers_scroll)
+            .is_some_and(|reader| reader.defers_scroll())
         || s.transcript_display.timeline.has_pending_jump()
         || s.transcript_display.reading().has_pending_user_jump()
     {
@@ -600,14 +594,14 @@ fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
     }
     let candidate = {
         let model = &s.transcript_display.timeline.search;
-        crate::chat::search_hit::SearchHit::new(&hit, &model.text, model.ranked)
+        SearchHit::new(&hit, &model.text, model.ranked)
     };
-    let visible = crate::chat::anchors::visible_rows(s);
+    let visible = s.transcript_display.messages.visible(&s.messages);
     let infer = if s.history_detached { &[] } else { visible };
     let Some(row) = visible.iter().find(|row| row.id == hit.message) else {
         return;
     };
-    let steps = crate::chat::anchors::steps(s, &row.id);
+    let steps = s.transcript_display.message_steps(&row.id);
     if matches!(
         candidate.landing(s, infer, row, steps),
         Landing::Visible(..)
@@ -664,7 +658,7 @@ fn select(s: &mut State, index: usize, tx: &mut Tx) {
             crate::preview::show_chat(s, tx);
             let highlight = {
                 let model = state(s);
-                crate::chat::search_hit::SearchHit::new(&hit, &model.text, model.ranked)
+                SearchHit::new(&hit, &model.text, model.ranked)
             };
             set_highlight(s, Some(highlight));
             super::navigation::seek_message(s, &hit.message, tx);
@@ -688,14 +682,13 @@ fn open_result(s: &mut State, _: &mut Tx) {
         .and_then(|i| model.page()?.hits.get(i))
         .cloned();
     let Some(hit) = hit else { return };
-    if !crate::chat::anchors::context_visible(s, &hit.role)
-        || hit.kind == codenomad_client::search::Kind::Reasoning
-            && !crate::chat::anchors::reasoning_visible(s)
+    if !super::context_visible(s, &hit.role)
+        || hit.kind == codenomad_client::search::Kind::Reasoning && !super::reasoning_visible(s)
     {
         super::navigation::refuse_filtered(s);
         return;
     }
-    let target = crate::chat::search_hit::SearchHit::new(&hit, &state(s).text, true);
+    let target = SearchHit::new(&hit, &state(s).text, true);
     let Some(backend) = s.transcript_display.timeline.backend.clone() else {
         return;
     };

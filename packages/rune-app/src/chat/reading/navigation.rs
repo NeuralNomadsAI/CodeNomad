@@ -43,6 +43,10 @@ pub(crate) fn passage_target(s: &State) -> Option<(String, f32)> {
 }
 
 impl crate::transcript_state::Display {
+    pub(crate) fn passage_target(&self, s: &State) -> Option<(String, f32)> {
+        passage_target(s)
+    }
+
     pub(crate) fn keep_passage(&self, s: &State, tx: &mut Tx) {
         keep_passage(s, tx);
     }

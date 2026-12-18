@@ -10,9 +10,11 @@ mod projection;
 mod reading_line;
 mod reflow;
 pub(crate) mod search;
+pub(crate) mod search_hit;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;
+pub(crate) use filters::{context_visible, inferred_websearch, reasoning_visible};
 pub(super) use lifecycle::bump_width_probe;
 pub(crate) use lifecycle::{
     conversation_shown, demanded, filters_changed, first_window_visible, go_offline, observe,
@@ -34,8 +36,8 @@ pub(in crate::timeline) use reflow::defer_keep_passage;
 #[cfg(test)]
 pub(crate) use view::first_disabled;
 pub(crate) use view::{
-    notice_key, observe_history_scroll, observe_history_wheel, poll_edge, transcript_area,
-    wrap_session_with_rail,
+    announce_paging, notice_key, observe_history_scroll, observe_history_wheel, poll_edge,
+    transcript_area, wrap_session_with_rail,
 };
 
 use crate::{State, backend::Backend};
@@ -49,6 +51,59 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+pub(crate) struct Block<'a> {
+    pub marker: timeline::Marker<'a>,
+    pub key: String,
+    pub reveal: usize,
+    pub text: &'a str,
+    pub part: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ChatHooks {
+    pub(crate) request_page: fn(&mut State, crate::transport::HistoryEdge) -> bool,
+    pub(crate) oldest: fn(&mut State, &mut rune::Tx) -> bool,
+    pub(crate) install_anchor: fn(&mut State, crate::history::Page),
+    pub(crate) handle_forwarded_history_wheel:
+        fn(&mut State, &rune::WheelEvent, &mut rune::Tx) -> bool,
+}
+
+pub(super) fn request_page(s: &mut State, edge: crate::transport::HistoryEdge) -> bool {
+    let f = s.transcript_display.timeline_hooks.get().request_page;
+    f(s, edge)
+}
+
+pub(super) fn oldest(s: &mut State, tx: &mut rune::Tx) -> bool {
+    let f = s.transcript_display.timeline_hooks.get().oldest;
+    f(s, tx)
+}
+
+pub(super) fn install_anchor(s: &mut State, page: crate::history::Page) {
+    let f = s.transcript_display.timeline_hooks.get().install_anchor;
+    f(s, page);
+}
+
+pub(super) fn handle_forwarded_history_wheel(
+    s: &mut State,
+    event: &rune::WheelEvent,
+    tx: &mut rune::Tx,
+) -> bool {
+    let f = s
+        .transcript_display
+        .timeline_hooks
+        .get()
+        .handle_forwarded_history_wheel;
+    f(s, event, tx)
+}
+
+pub(crate) fn cancel_page(s: &mut State) {
+    let timeline = &mut s.transcript_display.timeline;
+    timeline.page_retry = None;
+    if timeline.paging.take().is_some() {
+        s.paging = false;
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct Marker {
@@ -168,6 +223,10 @@ pub(crate) struct Timeline {
 }
 
 impl Timeline {
+    pub(crate) fn mark_structure_changed(&mut self) {
+        self.changed = true;
+    }
+
     pub(crate) fn excerpt_scope(&self) -> Option<u64> {
         self.previews.cache_scope()
     }

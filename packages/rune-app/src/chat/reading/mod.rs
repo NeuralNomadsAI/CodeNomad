@@ -27,9 +27,9 @@ pub(super) use long_reply::{
 };
 pub(crate) use long_reply::{poll as poll_long_reply, probe as long_reply_probe};
 pub(super) use navigation::passage;
-pub(crate) use navigation::{
-    can_jump_user, jump_commit_probe, jump_user, keep_passage, passage_target, poll_jump,
-};
+#[cfg(test)]
+pub(crate) use navigation::passage_target;
+pub(crate) use navigation::{can_jump_user, jump_commit_probe, jump_user, keep_passage, poll_jump};
 pub(crate) use replay::{flush_wheel_replay, rearm_replay_on_layout_change, wheel_restore_probe};
 pub(crate) use viewport::{
     InnerScrollRegion, handle_forwarded_history_wheel, history_paging_key, inner_diff_scroller,
@@ -633,7 +633,7 @@ impl Reading {
         }
     }
 
-    pub(super) fn hold(&mut self, message: String) {
+    pub(crate) fn hold(&mut self, message: String) {
         self.discard_passage();
         self.following = false;
         self.top = Some((message, 0.0, 0.0));
