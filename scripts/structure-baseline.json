@@ -13,7 +13,6 @@
       "composer <-> workspace",
       "launcher <-> shell",
       "launcher <-> workspace",
-      "platform <-> shell",
       "platform <-> workspace",
       "settings <-> workspace"
     ],

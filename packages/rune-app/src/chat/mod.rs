@@ -17,8 +17,6 @@ mod media;
 pub(crate) use media::browser_fixture as images_fixture;
 pub(crate) mod message_actions;
 pub(crate) mod queue;
-#[cfg(feature = "test-support")]
-pub(crate) use links::SAMPLE as LOOPBACK_LINK_SCENE;
 pub(crate) mod reader;
 pub(crate) mod reading;
 mod receipts;

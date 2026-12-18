@@ -51,8 +51,8 @@ pub(crate) struct Host {
     incoming: Receiver<(u64, Option<String>, String)>,
     local_out: Sender<LocalPathOutcome>,
     local_incoming: Receiver<LocalPathOutcome>,
-    copy_out: Sender<(notifications::Category, bool, String)>,
-    copy_incoming: Receiver<(notifications::Category, bool, String)>,
+    copy_out: Sender<(bool, String)>,
+    copy_incoming: Receiver<(bool, String)>,
     #[cfg(test)]
     local_open_hook: Option<LocalOpenHook>,
     #[cfg(test)]
@@ -88,7 +88,13 @@ impl Host {
     }
 
     pub(crate) fn copy_path(&self, path: &str, wake: &codenomad_client::Wake, tx: &mut rune::Tx) {
-        workspace_open::copy_path(path, self.copy_out.clone(), wake.clone(), tx);
+        workspace_open::copy_path(
+            path,
+            self.copy_out.clone(),
+            wake.clone(),
+            |copied, message| (copied, message),
+            tx,
+        );
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -361,8 +367,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
             }
         }
     }
-    while let Ok((category, copied, message)) = s.workspace_open.copy_incoming.try_recv() {
-        notifications::emit_outcome(s, category, None, message, !copied);
+    while let Ok((copied, message)) = s.workspace_open.copy_incoming.try_recv() {
+        notifications::emit_outcome(s, notifications::Category::Copy, None, message, !copied);
         changed = true;
     }
     changed

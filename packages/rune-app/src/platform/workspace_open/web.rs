@@ -1,9 +1,10 @@
 use wasm_bindgen::JsCast;
 
-pub(super) fn copy_path(
+pub(super) fn copy_path<T: 'static>(
     path: &str,
-    out: codenomad_client::Sender<(crate::shell::notifications::Category, bool, String)>,
+    out: codenomad_client::Sender<T>,
     wake: codenomad_client::Wake,
+    into_notice: fn(bool, String) -> T,
 ) {
     let Some(window) = web_sys::window() else {
         return;
@@ -23,7 +24,8 @@ pub(super) fn copy_path(
             }
             None => fallback.unwrap_or(false),
         };
-        if out.try_send(super::copy_feedback(&locale, copied)).is_ok() {
+        let (copied, message) = super::copy_feedback(&locale, copied);
+        if out.try_send(into_notice(copied, message)).is_ok() {
             wake();
         }
     });

@@ -258,6 +258,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                     &copy_path,
                     ui.actions.out.clone(),
                     ui.wake.clone(),
+                    |copied, message| (Category::Copy, copied, message),
                     tx,
                 );
             }
