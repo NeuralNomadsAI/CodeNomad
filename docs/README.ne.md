@@ -70,7 +70,7 @@ codenomad-rs serve --remote-control
 
 ## आवश्यकताहरू
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: न्यूनतम **2.4.2**, सिफारिस गरिएको **2.5.1**।
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: न्यूनतम **2.4.2**, सिफारिस गरिएको **2.6.3**।
 - **[Git](https://git-scm.com/downloads)**: रिपोजिटरी र वर्कट्रीका लागि ब्याकएन्डको `PATH` मा आवश्यक (Git बिना फोल्डर-मात्र मोडमा चल्छ)।
 
 ---

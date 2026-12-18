@@ -70,7 +70,7 @@ Alle CLI-Optionen und TLS-Details stehen im [Server-Leitfaden](help/de/server.md
 
 ## Voraussetzungen
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: mindestens **2.4.2**, empfohlen **2.5.1**.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: mindestens **2.4.2**, empfohlen **2.6.3**.
 - **[Git](https://git-scm.com/downloads)**: im `PATH` des Backends für Git-Diffs und Worktrees (ohne Git läuft CodeNomad im reinen Ordnermodus).
 
 ---

@@ -70,7 +70,7 @@ CLI オプションと TLS の詳細は[独立サーバーガイド](help/ja/ser
 
 ## 動作要件
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** 以上必須、**2.5.1** 推奨。
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** 以上必須、**2.6.3** 推奨。
 - **[Git](https://git-scm.com/downloads)**: リポジトリ操作とワークツリーに必要（Git なしでもフォルダー単独モードで動作します）。
 
 ---
