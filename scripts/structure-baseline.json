@@ -121,7 +121,6 @@
     "packages/server-rs/src/opencode/proxy/p95_contracts_tests.rs": 1002,
     "packages/server-rs/src/opencode/proxy/session_list_tests.rs": 1080,
     "packages/server-rs/src/opencode_settings/tests.rs": 1528,
-    "packages/server-rs/src/plugin_controls/spec.rs": 822,
     "packages/server-rs/src/previews/backend/tests.rs": 1009,
     "packages/server-rs/src/provider_usage/selection_tests.rs": 1234,
     "packages/server-rs/src/remote_control/tests.rs": 2038,
