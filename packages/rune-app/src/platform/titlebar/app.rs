@@ -78,9 +78,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             crate::platform::window_restore::ready(window);
             let window = window.clone();
             handle.update(move |s, _| {
-                (s.titlebar_menu.hooks.on_main_window_ready)(s, window.clone());
                 s.notifications.attach_window(window.clone());
-                crate::preview::attach_window(s, window);
+                (s.titlebar_menu.hooks.on_main_window_ready)(s, window);
             });
         })
     };
@@ -102,10 +101,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             handle.update(move |s, _| {
                 #[cfg(target_os = "macos")]
                 super::native_macos::attach(s, bar);
-                #[cfg(not(mobile))]
-                (s.titlebar_menu.hooks.on_main_window_ready)(s, window.clone());
                 s.notifications.attach_window(window.clone());
-                crate::preview::attach_window(s, window);
+                (s.titlebar_menu.hooks.on_main_window_ready)(s, window);
             });
         })
     };

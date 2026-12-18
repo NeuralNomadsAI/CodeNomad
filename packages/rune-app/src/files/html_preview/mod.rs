@@ -120,7 +120,7 @@ fn active_html_snapshot(s: &State) -> Option<(RenderKey, String, String)> {
     let files_in_shell = crate::files::has_preview(s)
         && !crate::preview::has_active_preview(s)
         && !crate::git::has_preview(s);
-    if !supported() || crate::shell::launcher_replaces_project(s) || !files_in_shell {
+    if !supported() || s.launcher_replaces_project() || !files_in_shell {
         return None;
     }
     let ui = s.files.as_ref()?;

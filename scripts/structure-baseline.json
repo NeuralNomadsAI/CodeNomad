@@ -6,7 +6,6 @@
   "oversizedFiles": {},
   "cycles": {
     "packages/rune-app/src": [
-      "agent <-> chat",
       "chat <-> composer",
       "chat <-> files",
       "chat <-> launcher",
@@ -19,7 +18,6 @@
       "composer <-> platform",
       "composer <-> shell",
       "composer <-> workspace",
-      "files <-> shell",
       "files <-> workspace",
       "git <-> launcher",
       "git <-> shell",
@@ -27,18 +25,13 @@
       "launcher <-> platform",
       "launcher <-> settings",
       "launcher <-> shell",
-      "launcher <-> timeline",
       "launcher <-> workspace",
-      "panel_scripts <-> shell",
-      "platform <-> preview",
       "platform <-> shell",
       "platform <-> workspace",
-      "preview <-> shell",
       "preview <-> workspace",
       "settings <-> shell",
       "settings <-> workspace",
-      "shell <-> timeline",
-      "timeline <-> workspace"
+      "shell <-> timeline"
     ],
     "packages/server-rs/src": [
       "auth <-> host",

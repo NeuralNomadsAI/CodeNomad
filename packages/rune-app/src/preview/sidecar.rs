@@ -25,7 +25,7 @@ pub(crate) fn open_sidecar_with_backend(
     backend: Backend,
     tx: &mut Tx,
 ) {
-    crate::shell::close_timeline_search(s);
+    s.close_timeline_search();
     let preview = SideCarPreview::new(sidecar, backend);
     // Only the initial mount gets a layout report at unchanged dimensions.
     s.preview.viewport_bounds = None;

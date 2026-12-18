@@ -272,13 +272,13 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         .role("search")
         .label_static(t("messageSection.search.ariaLabel"));
     let body_scroll = model.body_scroll.0.clone();
-    let mut frame = crate::chat::reading::track_other_scroller_hover(
+    let mut frame = crate::scroll_hover::track_other_scroller_hover(
         search::body(has_body)
             .key(BODY)
             .on_scroll_offset(move |at| {
                 body_scroll.set(at);
             }),
-        crate::chat::reading::HOVER_SEARCH_BODY,
+        crate::scroll_hover::HOVER_SEARCH_BODY,
     );
     if pending {
         frame = frame.child(search::status_banner(

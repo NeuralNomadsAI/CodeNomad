@@ -197,7 +197,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
     #[cfg(target_arch = "wasm32")]
     let detach_btn: Option<El> = None;
 
-    crate::chat::reading::track_other_scroller_hover(
+    crate::scroll_hover::track_other_scroller_hover(
         col()
             .full_width()
             .full_height()
@@ -240,7 +240,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 }
             })
             .children(popover),
-        crate::chat::reading::HOVER_RIGHT_PANEL,
+        crate::scroll_hover::HOVER_RIGHT_PANEL,
     )
 }
 

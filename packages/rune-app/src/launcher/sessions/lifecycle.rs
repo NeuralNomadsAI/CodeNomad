@@ -179,7 +179,7 @@ pub(super) fn active_rebinding_failed(s: &State, id: &str) -> bool {
 }
 
 fn session_switch_allowed(s: &State) -> bool {
-    crate::workspace::input_ready(s) && !crate::workspace::unconfirmed_drafts_full(s)
+    crate::workspace::can_change_session(s)
 }
 
 pub fn can_change_session(s: &State) -> bool {

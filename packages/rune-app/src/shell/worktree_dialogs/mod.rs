@@ -109,6 +109,16 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn is_open(&self, scope: &Rc<()>) -> bool {
+        self.create
+            .as_ref()
+            .is_some_and(|d| Rc::ptr_eq(&d.scope, scope))
+            || self
+                .delete
+                .as_ref()
+                .is_some_and(|d| Rc::ptr_eq(&d.scope, scope))
+    }
+
     pub(crate) fn placement_pending(&self, backend: &Backend) -> bool {
         self.create.as_ref().is_some_and(|dialog| {
             dialog
@@ -283,14 +293,7 @@ fn sync_inventory_from_git(s: &mut State) {
 }
 
 pub(crate) fn is_open(s: &State) -> bool {
-    let host = &s.shell.worktree_dialogs;
-    host.create
-        .as_ref()
-        .is_some_and(|d| s.current_scope(&d.scope))
-        || host
-            .delete
-            .as_ref()
-            .is_some_and(|d| s.current_scope(&d.scope))
+    s.shell.worktree_dialogs.is_open(&s.input_scope)
 }
 
 pub(crate) fn is_composing(s: &State) -> bool {

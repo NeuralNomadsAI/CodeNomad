@@ -75,50 +75,24 @@ impl Preferences {
         tx.live_only();
     }
 
-    pub(crate) fn pending_content_layout(s: &mut State, [_, _, w, h]: [f32; 4], tx: &mut Tx) {
+    pub(crate) fn record_pending_content_size(&mut self, [_, _, w, h]: [f32; 4]) -> Option<bool> {
         if !valid_extent(w, h) {
-            tx.live_only();
-            return;
+            return None;
         }
-        let p = &mut s.tool_diff_preferences;
-        let [prev_w, prev_h] = p.pending_content_size;
-        p.pending_content_size = [w, h];
-        let resized = valid_extent(prev_w, prev_h);
-        if resized && (h < prev_h - 0.5 || (w - prev_w).abs() > 0.5) {
-            let stack_scrolled = p.stack_scrolled;
-            if let Some((field_key, inner_scroll)) = Self::focused_agent_control(s) {
-                tx.instant();
-                tx.scroll_into_view(field_key);
-                if stack_scrolled && let Some(scroll_key) = inner_scroll {
-                    tx.scroll_into_view(scroll_key);
-                }
-                return;
-            }
-        }
-        tx.live_only();
+        let [prev_w, prev_h] = self.pending_content_size;
+        self.pending_content_size = [w, h];
+        (valid_extent(prev_w, prev_h) && (h < prev_h - 0.5 || (w - prev_w).abs() > 0.5))
+            .then_some(self.stack_scrolled)
     }
 
-    pub(crate) fn pending_fields_layout(s: &mut State, [_, _, w, h]: [f32; 4], tx: &mut Tx) {
+    pub(crate) fn record_pending_fields_size(&mut self, [_, _, w, h]: [f32; 4]) -> Option<bool> {
         if !valid_extent(w, h) {
-            tx.live_only();
-            return;
+            return None;
         }
-        let p = &mut s.tool_diff_preferences;
-        let [prev_w, prev_h] = p.pending_fields_size;
-        p.pending_fields_size = [w, h];
-        let resized = valid_extent(prev_w, prev_h);
-        if resized && ((h - prev_h).abs() > 0.5 || (w - prev_w).abs() > 0.5) {
-            let stack_scrolled = p.stack_scrolled;
-            if let Some((field_key, inner_scroll)) = Self::focused_agent_control(s) {
-                tx.instant();
-                tx.scroll_into_view(field_key);
-                if stack_scrolled && let Some(scroll_key) = inner_scroll {
-                    tx.scroll_into_view(scroll_key);
-                }
-                return;
-            }
-        }
-        tx.live_only();
+        let [prev_w, prev_h] = self.pending_fields_size;
+        self.pending_fields_size = [w, h];
+        (valid_extent(prev_w, prev_h) && ((h - prev_h).abs() > 0.5 || (w - prev_w).abs() > 0.5))
+            .then_some(self.stack_scrolled)
     }
 
     pub(crate) fn agent_panel_layout(

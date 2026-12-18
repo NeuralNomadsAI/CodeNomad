@@ -42,7 +42,7 @@ pub(in crate::chat) fn reveal_header_actions_global(s: &State, touch: bool) -> b
         || s.shell.touch()
         || cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
-        || crate::shell::breakpoints::is_narrow_viewport(s.shell.width())
+        || crate::breakpoints::is_narrow_viewport(s.shell.width())
 }
 
 pub(super) fn reveal_header_actions(s: &State, key: &str, touch: bool) -> bool {

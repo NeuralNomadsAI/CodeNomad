@@ -96,6 +96,10 @@ pub(crate) use state::{conversation_stream_clients, files_tab, open_tab_for_work
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
 
+pub(crate) fn can_change_session(s: &crate::State) -> bool {
+    input_ready(s) && !unconfirmed_drafts_full(s)
+}
+
 use crate::composer::draft_storage::SavedParts;
 use save_snapshot::encode_for_save;
 #[cfg(test)]

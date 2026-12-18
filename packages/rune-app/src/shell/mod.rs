@@ -1,5 +1,4 @@
 pub(crate) mod blank_cleanup;
-pub(crate) mod breakpoints;
 pub(crate) mod command_palette;
 pub(crate) mod directory_browser;
 pub(crate) mod new_instance_launcher;
@@ -52,10 +51,6 @@ pub(crate) fn choose_session(s: &mut State, session_id: String, tx: &mut Tx) {
         return;
     }
     crate::launcher::choose(s, session_id, tx);
-}
-
-pub(crate) fn close_timeline_search(s: &mut State) {
-    crate::timeline::search::close(s);
 }
 
 pub(crate) fn apply_sidecar_preview_events(
@@ -276,10 +271,7 @@ pub(crate) fn panel_reads_deferred(s: &State) -> bool {
 }
 
 pub(crate) fn launcher_replaces_project(s: &State) -> bool {
-    s.screen
-        .launcher()
-        .is_some_and(|l| l.authentication_required && !l.renewing_managed_session())
-        || matches!(&s.screen, Screen::Launcher(l) if l.project.is_none())
+    s.launcher_replaces_project()
 }
 
 pub(crate) fn right_panel_visible(s: &State) -> bool {

@@ -709,31 +709,33 @@ pub fn view(
                 inner = inner.child(row);
             }
             inner = inner
-                .child(crate::chat::reading::track_other_scroller_hover(
+                .child(crate::scroll_hover::track_other_scroller_hover(
                     interruption::scroll_region()
                         .key(format!("pending-content-{}", a.selected))
                         .on_layout_tx(|s: &mut State, rect, tx| {
-                            if !s.screen.is_launcher() {
-                                crate::chat::ToolDiffPreferences::pending_content_layout(
-                                    s, rect, tx,
-                                );
+                            if !s.screen.is_launcher()
+                                && let Some(stack_scrolled) =
+                                    s.tool_diff_preferences.record_pending_content_size(rect)
+                            {
+                                reveal_focused_control(s, stack_scrolled, tx);
                             } else {
                                 tx.live_only();
                             }
                         })
                         .child(content.key("pending-fields").on_layout_tx(
                             |s: &mut State, rect, tx| {
-                                if !s.screen.is_launcher() {
-                                    crate::chat::ToolDiffPreferences::pending_fields_layout(
-                                        s, rect, tx,
-                                    );
+                                if !s.screen.is_launcher()
+                                    && let Some(stack_scrolled) =
+                                        s.tool_diff_preferences.record_pending_fields_size(rect)
+                                {
+                                    reveal_focused_control(s, stack_scrolled, tx);
                                 } else {
                                     tx.live_only();
                                 }
                             },
                         ))
                         .hover_scrollbar(),
-                    crate::chat::reading::HOVER_PENDING_FIELDS,
+                    crate::scroll_hover::HOVER_PENDING_FIELDS,
                 ))
                 .child(footer.key("pending-actions"));
             body = body.child(inner);
@@ -766,4 +768,18 @@ pub fn view(
             tx.live_only();
         }),
     )
+}
+
+fn reveal_focused_control(s: &State, stack_scrolled: bool, tx: &mut Tx) {
+    if let Some((field_key, inner_scroll)) =
+        super::focused_control_key(s, s.tool_diff_preferences.focused_agent_control_key())
+    {
+        tx.instant();
+        tx.scroll_into_view(field_key);
+        if stack_scrolled && let Some(scroll_key) = inner_scroll {
+            tx.scroll_into_view(scroll_key);
+        }
+        return;
+    }
+    tx.live_only();
 }

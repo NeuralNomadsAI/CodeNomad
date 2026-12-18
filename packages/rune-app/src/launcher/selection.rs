@@ -205,17 +205,22 @@ pub(super) fn cold_from_proof(proof: PlacementProof) -> Option<ColdHistory> {
     })
 }
 
+impl Launcher {
+    pub(crate) fn visible_pending_selection(&self, ticket: u64) -> Option<(&str, &str)> {
+        let pending = self.pending_selection.as_ref()?;
+        pending
+            .is_visible(
+                ticket,
+                self.connection_generation,
+                self.authentication_required,
+            )
+            .then(|| pending.cold_identity())
+            .flatten()
+    }
+}
+
 pub(crate) fn pending_selection(s: &State) -> Option<(&str, &str)> {
-    let l = s.screen.launcher()?;
-    let pending = l.pending_selection.as_ref()?;
-    pending
-        .is_visible(
-            s.notifications.navigation_ticket(),
-            l.connection_generation,
-            l.authentication_required,
-        )
-        .then(|| pending.cold_identity())
-        .flatten()
+    s.pending_selection()
 }
 
 #[cfg(test)]

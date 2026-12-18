@@ -309,7 +309,7 @@ impl Panels {
         let prev_floating = self.floating;
         let sessions_were_visible = self.visible(0);
         self.width = width;
-        if !super::breakpoints::tab_strip_actions_collapsed(width) {
+        if !crate::breakpoints::tab_strip_actions_collapsed(width) {
             self.tab_strip_menu_open = false;
         }
         self.touch = touch;

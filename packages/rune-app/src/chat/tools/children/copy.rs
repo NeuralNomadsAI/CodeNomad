@@ -2,32 +2,9 @@ mod actions;
 mod fetch;
 
 use super::*;
-
-fn clipboard_epoch<T>(read: impl FnOnce(&AtomicU64) -> T) -> T {
-    #[cfg(not(test))]
-    {
-        static EPOCH: AtomicU64 = AtomicU64::new(0);
-        read(&EPOCH)
-    }
-    #[cfg(test)]
-    {
-        // Each harness thread drives its own in-memory clipboard.
-        std::thread_local! { static EPOCH: AtomicU64 = const { AtomicU64::new(0) }; }
-        EPOCH.with(read)
-    }
-}
-
-pub(crate) fn note_clipboard_write() {
-    next_clipboard_epoch();
-}
-
-fn next_clipboard_epoch() -> u64 {
-    clipboard_epoch(|epoch| epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1))
-}
-
-fn current_clipboard_epoch() -> u64 {
-    clipboard_epoch(|epoch| epoch.load(Ordering::SeqCst))
-}
+use crate::clipboard_epoch::{
+    current as current_clipboard_epoch, next as next_clipboard_epoch, note_clipboard_write,
+};
 
 enum CopySource {
     Child(CopyRevocation),

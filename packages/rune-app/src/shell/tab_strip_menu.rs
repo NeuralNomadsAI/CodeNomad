@@ -1,5 +1,5 @@
-use super::{Panels, breakpoints, host_supports_remote_control, notifications};
-use crate::{State, screen, settings, strings::t};
+use super::{Panels, host_supports_remote_control, notifications};
+use crate::{State, breakpoints, screen, settings, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
     action_menu::{self, Item, SurfaceOptions},

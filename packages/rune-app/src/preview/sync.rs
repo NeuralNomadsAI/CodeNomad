@@ -73,7 +73,7 @@ pub(crate) fn sync(s: &mut State) {
                 (!remote).then(|| (sidecar.backend.clone(), sidecar.sidecar.proxy_base_path())),
             )
         })
-    } else if !crate::shell::launcher_replaces_project(s)
+    } else if !s.launcher_replaces_project()
         && crate::launcher::pending_selection(s).is_none()
         && is_showing_for_active_session(s)
         && let Some(session_id) = active_session_id(s)

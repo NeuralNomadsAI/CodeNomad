@@ -482,6 +482,7 @@ impl Bridge {
         let (sender, inbox) = bounded(CAPACITY);
         let delivery = Delivery(sender, wake);
         *CHANNEL.lock().unwrap() = Some(delivery.clone());
+        crate::platform::host::register_browser_bridge(accept);
         Self {
             delivery,
             inbox,

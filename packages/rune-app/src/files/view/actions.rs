@@ -15,7 +15,7 @@ use rune_theme_codenomad::{
 };
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
-use crate::shell::notifications::{Category, emit_outcome};
+use crate::settings::notification_routing::Category;
 type Notice = (Category, bool, String);
 
 pub(in crate::files) struct Actions {
@@ -119,8 +119,11 @@ pub(in crate::files) fn poll_notices(s: &mut State) -> bool {
         notices.push((category, success, message));
     }
     let changed = !notices.is_empty();
-    for (category, success, message) in notices {
-        emit_outcome(s, category, None, message, !success);
+    if let Some(source) = crate::settings::notification_source(s) {
+        for (category, success, message) in notices {
+            s.notifications
+                .enqueue_outcome(source.clone(), category, None, message, !success);
+        }
     }
     changed
 }
@@ -282,7 +285,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
     let reveal_at_rest = touch
         || cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
-        || crate::shell::breakpoints::is_narrow_viewport(s.shell.width());
+        || crate::breakpoints::is_narrow_viewport(s.shell.width());
     let (buttons, popup) = controls::view(
         ui.actions.rows.get(&row_key).unwrap_or(&empty),
         row_at,

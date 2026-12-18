@@ -18,7 +18,7 @@ pub(crate) struct MenuHooks {
 #[derive(Clone, Copy)]
 pub(crate) struct Hooks {
     pub(crate) close_request: fn(&mut State, &mut Tx) -> shell::CloseResponse,
-    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) on_main_window_ready: fn(&mut State, rune::WindowHandle),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) menu: MenuHooks,

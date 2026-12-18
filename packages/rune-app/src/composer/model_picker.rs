@@ -593,9 +593,9 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         list = list.child(model_picker::model_picker_empty(t("unifiedPicker.empty")));
     }
 
-    let list = crate::chat::reading::track_other_scroller_hover(
+    let list = crate::scroll_hover::track_other_scroller_hover(
         list,
-        crate::chat::reading::HOVER_MODEL_LIST,
+        crate::scroll_hover::HOVER_MODEL_LIST,
     );
 
     let footer_scope = scope.clone();

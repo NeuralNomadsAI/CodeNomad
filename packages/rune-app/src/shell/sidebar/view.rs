@@ -373,7 +373,7 @@ pub fn view(
             surface
         });
     let list_scroll = s.tool_diff_preferences.session_list_scroll.clone();
-    pane.child(crate::chat::reading::track_other_scroller_hover(
+    pane.child(crate::scroll_hover::track_other_scroller_hover(
         layout::thin_scroll_bar(
             col()
                 .full_width()
@@ -387,7 +387,7 @@ pub fn view(
                 })
                 .child(items),
         ),
-        crate::chat::reading::HOVER_SESSION_LIST,
+        crate::scroll_hover::HOVER_SESSION_LIST,
     ))
     .children(open_menu_overlay)
 }
