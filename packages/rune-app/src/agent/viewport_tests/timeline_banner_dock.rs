@@ -1,4 +1,4 @@
-use super::{reveal, state};
+use super::{reveal_element, state};
 use crate::{State, agent_api::Permission, view};
 use rune::{Env, Runtime, edit::TextEdit};
 
@@ -575,8 +575,8 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
         tx.scroll_key_to("row-40", -14.0);
     });
     settle_all(&mut rt);
-    reveal(&mut rt, "reason-perm-banner");
-    reveal(&mut rt, "history");
+    reveal_element(&mut rt, "reason-perm-banner");
+    reveal_element(&mut rt, "history");
 
     rt.update(|s, _| crate::timeline::tests::set_outline_error(s, 800.0, false));
     settle_all(&mut rt);
@@ -593,8 +593,8 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
     assert!(restored_history[1] + restored_history[3] <= restored_dock[1] + 0.5);
     assert_rail_clickable(&mut rt, restored_rail, "after banner");
 
-    reveal(&mut rt, "history");
-    reveal(&mut rt, "reason-perm-banner");
+    reveal_element(&mut rt, "history");
+    reveal_element(&mut rt, "reason-perm-banner");
 
     // Compare geometry of the same dock with a short (2-marker) rail vs the 150-marker rail,
     // both with and without the banner, proving rail markers never inflate history height.

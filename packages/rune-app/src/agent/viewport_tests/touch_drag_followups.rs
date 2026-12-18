@@ -1,4 +1,4 @@
-use super::{element_rect, resize, reveal, seed_passages, settle, state};
+use super::{element_rect, resize, reveal_element, seed_passages, settle, state};
 use crate::{
     agent_api::{Model, Permission},
     view,
@@ -220,7 +220,7 @@ pub(super) fn ultra_short_touch_drag_cases_14_to_17() {
     let mut rt = Runtime::new(s, view, (360.0, 260.0), Env::new(false, 1.0));
     settle(&mut rt);
     for key in ["agent-error", "allow_once", "allow_always", "reject"] {
-        reveal(&mut rt, key);
+        reveal_element(&mut rt, key);
     }
 
     // 15. A live streaming SSE arrival through poll_chat during bottom-clamped resize restoration

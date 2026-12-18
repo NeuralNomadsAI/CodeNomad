@@ -1,4 +1,4 @@
-use super::{element_rect, resize, reveal, seed_passages, settle, state, visible};
+use super::{element_rect, resize, reveal_element, seed_passages, settle, state, visible};
 use crate::{
     Phase,
     agent_api::{Form, Permission},
@@ -81,7 +81,7 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                 (before_offset + 12.0).abs() <= 2.0,
                 "{original:?} ({permission}): expected anchor near -12, got {before_offset}"
             );
-            reveal(&mut rt, "composer");
+            reveal_element(&mut rt, "composer");
             let (cx, cy) = rt.find("composer").unwrap();
             rt.pointer_down(cx, cy);
             rt.pointer_up(cx, cy);
@@ -107,7 +107,7 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                 &["answer-question", "cancel-question"]
             };
             for key in actions {
-                reveal(&mut rt, key);
+                reveal_element(&mut rt, key);
             }
             let input_key = if permission {
                 "reason-perm-1"
@@ -119,10 +119,10 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                 tx.instant();
             });
             settle(&mut rt);
-            reveal(&mut rt, input_key);
-            reveal(&mut rt, "composer");
-            reveal(&mut rt, "send");
-            reveal(&mut rt, "history");
+            reveal_element(&mut rt, input_key);
+            reveal_element(&mut rt, "composer");
+            reveal_element(&mut rt, "send");
+            reveal_element(&mut rt, "history");
             let stack_h = element_rect(&rt, "session-stack")[3];
             let history_h = element_rect(&rt, "history")[3];
             // The outer stack keeps a 28 px touch handle before reserving up to 64 px for reading.
@@ -147,7 +147,7 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                 rt.state.draft.focused,
                 "{original:?} ({permission}): composer must keep focus after restore"
             );
-            reveal(&mut rt, "history");
+            reveal_element(&mut rt, "history");
             let after_history = element_rect(&rt, "history");
             let after_row = element_rect(&rt, "passage-18");
             let after_offset = after_row[1] - after_history[1];
@@ -392,7 +392,7 @@ fn rotation_clamps_shortened_long_message_and_attachment_error_keeps_send_reacha
     );
     for size in [(760.0, 360.0), (720.0, 320.0), (320.0, 380.0)] {
         resize(&mut rt, size);
-        reveal(&mut rt, "send");
+        reveal_element(&mut rt, "send");
         visible(&rt, "send");
     }
 }

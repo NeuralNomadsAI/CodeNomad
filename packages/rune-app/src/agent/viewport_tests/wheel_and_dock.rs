@@ -1,4 +1,4 @@
-use super::{element_rect, resize, reveal, seed_passages, settle, state};
+use super::{element_rect, resize, reveal_element, seed_passages, settle, state};
 use crate::{State, agent_api::Permission, view};
 use rune::{Env, Runtime, edit::TextEdit};
 
@@ -175,8 +175,8 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     settle(&mut rt);
     let header_23 = 260.0 - element_rect(&rt, "session-stack")[3];
     resize(&mut rt, (720.0, header_23 + 56.0));
-    reveal(&mut rt, "pending-content-perm-r2b3-1");
-    reveal(&mut rt, "reason-perm-r2b3-1");
+    reveal_element(&mut rt, "pending-content-perm-r2b3-1");
+    reveal_element(&mut rt, "reason-perm-r2b3-1");
     let (rx, ry) = rt.find("reason-perm-r2b3-1").unwrap();
     rt.pointer_down(rx, ry);
     rt.pointer_up(rx, ry);
@@ -251,7 +251,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     let mut rt = Runtime::new(s, view, (160.0, 373.0), Env::new(false, 1.0));
     settle(&mut rt);
     let error_narrow = element_rect(&rt, "agent-error-row");
-    reveal(&mut rt, "reason-perm-24");
+    reveal_element(&mut rt, "reason-perm-24");
     let (mx, my) = rt.find("reason-perm-24").unwrap();
     rt.pointer_down(mx, my);
     rt.pointer_up(mx, my);
@@ -319,7 +319,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     ui.reasons.insert("perm-r1m3".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (390.0, 220.0), Env::new(false, 1.0));
     settle(&mut rt);
-    reveal(&mut rt, "composer");
+    reveal_element(&mut rt, "composer");
     let (cx, cy) = rt.find("composer").unwrap();
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);

@@ -1,4 +1,4 @@
-use super::{composer_element, element_rect, resize, reveal, seed_passages, settle, state};
+use super::{composer_element, element_rect, resize, reveal_element, seed_passages, settle, state};
 use crate::{
     agent_api::{Form, Permission},
     agent_forms, view,
@@ -33,7 +33,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     agent_forms::seed(&ui.forms, &mut ui.drafts);
     let mut rt = Runtime::new(s, view, (320.0, 720.0), Env::new(false, 1.0));
     settle(&mut rt);
-    reveal(&mut rt, "field-q5");
+    reveal_element(&mut rt, "field-q5");
     let (fx, fy) = rt.find("field-q5").unwrap();
     rt.pointer_down(fx, fy);
     rt.pointer_up(fx, fy);
@@ -76,7 +76,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     let mut rt = Runtime::new(s, view, (720.0, 173.0), Env::new(false, 1.0));
     settle(&mut rt);
     assert!(rt.scroll_at_bottom("session-stack").is_some());
-    reveal(&mut rt, "composer");
+    reveal_element(&mut rt, "composer");
     let (cx, cy) = rt.find("composer").unwrap();
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);
@@ -192,7 +192,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
         .insert("perm-ultra-caret".into(), TextEdit::new(""));
     let mut rt = Runtime::new(s, view, (720.0, 320.0), Env::new(false, 1.0));
     settle(&mut rt);
-    reveal(&mut rt, "composer");
+    reveal_element(&mut rt, "composer");
     let (cx, cy) = rt.find("composer").unwrap();
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);
