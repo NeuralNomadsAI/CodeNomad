@@ -146,7 +146,9 @@ impl FreeSources {
 }
 
 /// Hand-rolled, fail-closed parser: None when the bytes are not a feed; Some(entries)
-/// (possibly empty) otherwise, preserving document order (newest-first).
+/// (possibly empty) otherwise, ordered newest-first by parsed `<updated>` timestamp
+/// (GitHub's `releases.atom` is not guaranteed to be sorted by publication time), with
+/// missing or unparseable timestamps last and document order preserved on ties.
 pub(crate) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
     let text = std::str::from_utf8(bytes).ok()?;
     if !text.contains("<feed") {
@@ -167,6 +169,10 @@ pub(crate) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
             content: element_text(block, "content"),
         });
     }
+    entries.sort_by(|a, b| {
+        let ts = |e: &AtomEntry| e.updated.as_deref().and_then(|raw| raw.trim().parse::<jiff::Timestamp>().ok());
+        ts(b).cmp(&ts(a))
+    });
     Some(entries)
 }
 
@@ -281,4 +287,27 @@ fn numeric_ref(entity: &str) -> Option<(char, &str)> {
         digits.parse::<u32>().ok()?
     };
     Some((char::from_u32(code)?, tail))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_atom;
+
+    #[test]
+    fn parse_atom_orders_entries_by_updated_timestamp_newest_first() {
+        let feed = concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<feed xmlns=\"http://www.w3.org/2005/Atom\">",
+            "<entry><updated>not-a-timestamp</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0\"/></entry>",
+            "<entry><updated>2026-12-19T02:19:01Z</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.1\"/></entry>",
+            "<entry><updated>2026-12-19T07:36:45Z</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.1-dev-20261219-054144-03657331\"/></entry>",
+            "</feed>",
+        );
+        let entries = parse_atom(feed.as_bytes()).expect("feed parses");
+        let tags: Vec<&str> = entries.iter().map(|e| e.tag.as_str()).collect();
+        assert_eq!(tags, vec!["v2.0.1-dev-20261219-054144-03657331", "v2.0.1", "v2.0.0"]);
+    }
 }

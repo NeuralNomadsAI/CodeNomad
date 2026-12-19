@@ -477,7 +477,7 @@ fn optional_string(
     }
 }
 
-fn is_valid_utc_timestamp(value: &str) -> bool {
+pub(crate) fn is_valid_utc_timestamp(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 20 || bytes[19] != b'Z' {
         return false;
