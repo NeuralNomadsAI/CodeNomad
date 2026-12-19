@@ -71,7 +71,11 @@ pub(in crate::auth) fn cors(mut response: Response, origin: Option<HeaderValue>)
         None => {
             h.insert(header::VARY, HeaderValue::from_static("Origin"));
         }
-        Some(existing) if existing.split(',').any(|part| part.trim().eq_ignore_ascii_case("origin")) => {}
+        Some(existing)
+            if existing.split(',').any(|part| {
+                let token = part.trim();
+                token == "*" || token.eq_ignore_ascii_case("origin")
+            }) => {}
         Some(existing) => {
             if let Ok(merged) = HeaderValue::from_str(&format!("{existing}, Origin")) {
                 h.insert(header::VARY, merged);

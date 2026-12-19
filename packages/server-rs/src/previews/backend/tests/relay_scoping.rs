@@ -325,3 +325,149 @@ fn outline_tools_relay_forwards_only_one_supported_option_on_outline_posts() {
         assert!(forwarded(Method::POST, path, &["1"]).is_empty());
     }
 }
+
+#[tokio::test]
+async fn saved_relay_preserves_etag_revalidation_for_opencode_catalog_routes() {
+    use axum::{Json, Router, body::Body, response::IntoResponse, routing::get};
+
+    const MODEL: &str = "/workspaces/fixture/instance/api/model";
+    const AGENT: &str = "/workspaces/fixture/instance/api/agent";
+    const PROVIDER: &str = "/workspaces/fixture/instance/api/provider";
+    const CONFIG: &str = "/workspaces/fixture/instance/api/config";
+    const SESSION: &str = "/workspaces/fixture/instance/api/session";
+    const TAG: &str = r#"W/"models-v1""#;
+
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer_addr = peer.local_addr().unwrap();
+    let upstream = Router::new()
+        .route("/api/meta", get(|| async { Json(json!({"serverId":"fake-ssh","capabilities":[]})) }))
+        .route("/api/auth/status", get(|| async { Json(json!({"authenticated":true})) }))
+        .route(
+            MODEL,
+            get(|headers: HeaderMap| async move {
+                let mut reply = HeaderMap::new();
+                reply.insert(header::ETAG, TAG.parse().unwrap());
+                reply.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+                reply.insert(header::VARY, "Accept-Encoding, Authorization, X-OpenCode-Directory".parse().unwrap());
+                if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(TAG) {
+                    (Status::NOT_MODIFIED, reply, Body::empty()).into_response()
+                } else {
+                    (Status::OK, reply, Json(json!({"models":["m1"]}))).into_response()
+                }
+            }),
+        )
+        .route(
+            AGENT,
+            get(|| async {
+                let mut reply = HeaderMap::new();
+                reply.insert(header::ETAG, TAG.parse().unwrap());
+                reply.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+                reply.insert(header::VARY, "*".parse().unwrap());
+                (Status::OK, reply, Json(json!([]))).into_response()
+            }),
+        )
+        .route(
+            PROVIDER,
+            get(|| async {
+                let mut reply = HeaderMap::new();
+                reply.insert(header::ETAG, TAG.parse().unwrap());
+                reply.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+                reply.insert(header::VARY, "Accept-Encoding".parse().unwrap());
+                (Status::INTERNAL_SERVER_ERROR, reply, Json(json!({"error":"boom"}))).into_response()
+            }),
+        )
+        .route(
+            CONFIG,
+            get(|| async {
+                let mut reply = HeaderMap::new();
+                reply.insert(header::ETAG, TAG.parse().unwrap());
+                reply.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+                reply.insert(header::VARY, "Accept-Encoding".parse().unwrap());
+                (Status::OK, reply, Json(json!({}))).into_response()
+            }),
+        )
+        .route(
+            SESSION,
+            get(|| async {
+                let mut reply = HeaderMap::new();
+                reply.insert(header::ETAG, TAG.parse().unwrap());
+                reply.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+                reply.insert(header::VARY, "Accept-Encoding".parse().unwrap());
+                (Status::OK, reply, Json(json!([]))).into_response()
+            }),
+        );
+    let peer_task = tokio::spawn(async move { axum::serve(peer, upstream).await.unwrap() });
+
+    let directory = crate::shared::test_dir("relay-etag");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (app, expected) = ssh_relay_app(&directory, address.port(), peer_addr);
+    let host =
+        routes().layer(axum::middleware::from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let task = tokio::spawn(async move { axum::serve(listener, host).await.unwrap() });
+    let base = format!("http://{address}");
+    let client = Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+    let connected = client
+        .post(format!("{base}/api/remote-servers/build/connect"))
+        .header(header::ORIGIN, &base)
+        .json(&json!({"expected":expected}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(connected.status(), Status::OK);
+    let proof = connected.headers()[PROOF].clone();
+    let relay = format!("{base}/api/backends/build");
+
+    let first = client.get(format!("{relay}{MODEL}")).header(PROOF, &proof).send().await.unwrap();
+    assert_eq!(first.status(), Status::OK);
+    assert_eq!(first.headers()[header::ETAG], TAG);
+    assert_eq!(first.headers()[header::CACHE_CONTROL], "private, no-cache");
+    assert_eq!(
+        first.headers()[header::VARY],
+        "Accept-Encoding, Authorization, X-OpenCode-Directory, X-CodeNomad-Backend-Authority, Origin"
+    );
+    assert_eq!(first.json::<Value>().await.unwrap(), json!({"models":["m1"]}));
+
+    let head = client.head(format!("{relay}{MODEL}")).header(PROOF, &proof).send().await.unwrap();
+    assert_eq!(head.status(), Status::OK);
+    assert_eq!(head.headers()[header::ETAG], TAG);
+    assert_eq!(head.headers()[header::CACHE_CONTROL], "private, no-cache");
+    assert!(head.bytes().await.unwrap().is_empty());
+
+    let revalidated = client
+        .get(format!("{relay}{MODEL}"))
+        .header(PROOF, &proof)
+        .header(header::IF_NONE_MATCH, TAG)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revalidated.status(), Status::NOT_MODIFIED);
+    assert_eq!(revalidated.headers()[header::ETAG], TAG);
+    assert_eq!(revalidated.headers()[header::CACHE_CONTROL], "private, no-cache");
+    assert_eq!(
+        revalidated.headers()[header::VARY],
+        "Accept-Encoding, Authorization, X-OpenCode-Directory, X-CodeNomad-Backend-Authority, Origin"
+    );
+    assert!(revalidated.bytes().await.unwrap().is_empty());
+
+    // Wildcard Vary stays `*` on the wire even after the outer CORS layer runs.
+    let star = client.get(format!("{relay}{AGENT}")).header(PROOF, &proof).send().await.unwrap();
+    assert_eq!(star.status(), Status::OK);
+    assert_eq!(star.headers()[header::CACHE_CONTROL], "private, no-cache");
+    assert_eq!(star.headers()[header::VARY], "*");
+
+    // Error responses, upstream no-store, and non-catalog routes stay Cache-Control: no-store.
+    for (path, expected_status) in
+        [(PROVIDER, Status::INTERNAL_SERVER_ERROR), (CONFIG, Status::OK), (SESSION, Status::OK)]
+    {
+        let res = client.get(format!("{relay}{path}")).header(PROOF, &proof).send().await.unwrap();
+        assert_eq!(res.status(), expected_status, "{path}");
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store", "{path}");
+        assert_eq!(res.headers()[header::VARY], "Origin", "{path}");
+    }
+
+    assert!(app.previews.close().await);
+    task.abort();
+    peer_task.abort();
+    let _ = std::fs::remove_dir_all(directory);
+}
