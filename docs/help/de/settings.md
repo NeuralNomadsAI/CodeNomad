@@ -33,7 +33,7 @@ Der ausgewählte Tab im rechten Panel und der Dateien-Modus werden für jeden Pr
 
 Kontrast wird sofort angewendet und gespeichert, unabhängig vom **Speichern** der Farben. Die Darstellung wird angepasst; ausgewählte Palette, bearbeitbare Farben und Unterhaltungsentwurf bleiben erhalten. Das **i** zeigt bei Auto den aktuellen Kontrastzustand.
 
-Die Oberfläche aktualisiert sich ohne Unterhaltungsneustart. Hebräisch verwendet Rechts-nach-links-Layout; Code und technische Werte bleiben in ihrer eigenen Richtung lesbar. Die Sprachauswahl ändert Oberflächentexte, nicht die Sprache vorhandener Nachrichten oder Agentenanweisungen. Native Desktop-Menüs wechseln in die Oberflächensprache, sobald ein CodeNomad-Fenster geladen ist.
+Die Oberfläche aktualisiert sich ohne Unterhaltungsneustart. Hebräisch verwendet Rechts-nach-links-Layout; Code und technische Werte bleiben in ihrer eigenen Richtung lesbar. Die Sprachauswahl ändert Oberflächentexte, nicht die Sprache vorhandener Nachrichten oder Agentenanweisungen. Native Desktop-Menüs wechseln in die Oberflächensprache, sobald ein CodeNomad-Fenster geladen ist. In der Web-App folgt die Oberfläche der Browsersprache, bis in den Einstellungen eine Sprache gewählt wird; die Wahl ist schon vor der Anmeldung möglich und bleibt auf dem Gerät, bis die Einstellungen eines verbundenen Servers gelten, und ein angehängtes `?locale=<code>` in der Adresse setzt dies außer Kraft.
 
 Werden Farben schwer lesbar, wählen Sie **Kontrast → Ein**. Sie können auch eine integrierte Palette wählen oder die bearbeitete zurücksetzen. Ein Palettenwechsel kann zum Verwerfen ungespeicherter Farbänderungen auffordern; Ihr Unterhaltungsentwurf bleibt erhalten.
 

@@ -33,7 +33,7 @@ L’onglet sélectionné du panneau droit et le mode Fichiers sont enregistrés 
 
 Le contraste s’applique et s’enregistre immédiatement, indépendamment d’**Enregistrer** pour les couleurs. Il adapte le rendu en conservant la palette sélectionnée, les couleurs éditables et le brouillon de conversation. Le **i** indique l’état actuel du contraste en Auto.
 
-L’interface se met à jour sans redémarrer de conversation. L’hébreu utilise une disposition de droite à gauche ; code et valeurs techniques restent lisibles dans leur propre sens. La sélection de langue change les textes d’interface, pas la langue des messages existants ou instructions d’agent. Les menus natifs du bureau passent à la langue de l’interface dès qu’une fenêtre CodeNomad est chargée.
+L’interface se met à jour sans redémarrer de conversation. L’hébreu utilise une disposition de droite à gauche ; code et valeurs techniques restent lisibles dans leur propre sens. La sélection de langue change les textes d’interface, pas la langue des messages existants ou instructions d’agent. Les menus natifs du bureau passent à la langue de l’interface dès qu’une fenêtre CodeNomad est chargée. Dans l’application web, l’interface suit la langue du navigateur jusqu’au choix d’une langue dans les paramètres, un choix possible avant la connexion et conservé sur l’appareil jusqu’à ce que les réglages d’un serveur connecté prennent le relais ; l’ajout de `?locale=<code>` à l’adresse l’emporte sur elle.
 
 Si les couleurs deviennent difficiles à lire, choisissez **Contraste → Activé**. Vous pouvez aussi sélectionner une palette intégrée ou réinitialiser celle modifiée. Changer de palette peut demander d’abandonner les modifications de couleur non enregistrées ; votre brouillon de conversation est conservé.
 

@@ -56,6 +56,12 @@ La sonde `packages/rune-app/tests/probes/collation_web.rs` inclut le `src/platfo
 CARGO_TARGET_DIR=<cache absolu> node scripts/rune/files-collation.mjs --bindgen ~/.cargo/bin/wasm-bindgen
 ```
 
+La sonde `packages/rune-app/tests/probes/strings_web.rs` inclut le `src/strings.rs` réel via `#[path]` et expose `ui_locale()` ; le pilote `scripts/rune/strings-locale.mjs --bindgen <wasm-bindgen-absolu>` qualifie dans Chromium headless la résolution de locale réelle de l’application web : `CARGO_TARGET_DIR` absolu et existant, `wasm-bindgen` à la version de `Cargo.lock`, build hors ligne et verrouillé, CSP stricte. Quatre scénarios sur des pages fraîches (la locale du produit se met en cache dans une `OnceLock`) vérifient que le paramètre `?locale=` l’emporte, que le choix enregistré dans `localStorage` (`codenomad.locale`) passe devant la langue du navigateur, que `zh-CN` donne `zh-Hans` et qu’une langue sans correspondance retombe sur `en` :
+
+```sh
+CARGO_TARGET_DIR=<cache absolu> node scripts/rune/strings-locale.mjs --bindgen ~/.cargo/bin/wasm-bindgen
+```
+
 Les tests Windows vérifient l'ordre natif de l'index, les curseurs et les sauts par fenêtre `around`. La sonde Chromium rejoue les mêmes lectures avec le cookie de la même origine, y compris le saut résident sans requête :
 
 ```sh
