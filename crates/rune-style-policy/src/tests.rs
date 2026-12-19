@@ -342,13 +342,9 @@ fn pinned_visual_api_manifest_is_complete() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|package| package["name"] == "rune")
+        .filter(|package| matches!(package["name"].as_str(), Some("rune" | "rune-el")))
         .collect();
-    assert_eq!(packages.len(), 1);
-    let base = std::path::Path::new(packages[0]["manifest_path"].as_str().unwrap())
-        .parent()
-        .unwrap()
-        .join("src");
+    assert_eq!(packages.len(), 2, "expected both rune and rune-el packages");
     let semantic = [
         "key",
         "key_ref",
@@ -602,6 +598,46 @@ fn pinned_visual_api_manifest_is_complete() {
         "reveal_caret_into",
         "freeze_while_selected",
         "retained",
+        "large_content_spec",
+        "aria_disabled_pressable",
+        "lang",
+        "set_lang",
+        "lang_ref",
+        "span_lang",
+        "span_langs",
+        "focus_group_memory",
+        "focus_group_active",
+        "directional_focus_wrap",
+        "focus_group_item",
+        "no_focus_follows",
+        "no_press_on_return",
+        "press_on_space_release",
+        "space_activates_on_release",
+        "landmark_entry",
+        "chain_on_background_press",
+        "chain_on_middle_press",
+        "drawn_rect_and_layout_width_into",
+        "drag_selection",
+        "accepts_text_drop",
+        "coalesce_edits",
+        "multi_caret_click",
+        "enter_key_hint",
+        "autocapitalize",
+        "autocorrect",
+        "text_substitutions",
+        "smart_quotes",
+        "smart_dashes",
+        "smart_period",
+        "text_replacement",
+        "text_replacements",
+        "scroll_anchor_off_top",
+        "scroll_drag_pointer_kinds",
+        "set_scroll_drag_pointer_kinds",
+        "scroll_mouse_drag",
+        "set_scroll_mouse_drag",
+        "keyboard_dismiss_mode",
+        "set_keyboard_dismiss_mode",
+        "keyboard_dismiss_mode_value",
     ];
     fn collect(root: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(root).unwrap() {
@@ -613,38 +649,156 @@ fn pinned_visual_api_manifest_is_complete() {
             }
         }
     }
-    let mut files = Vec::new();
-    collect(&base, &mut files);
-    files.sort();
+    fn has_doc_hidden(attrs: &[Attribute]) -> bool {
+        attrs.iter().any(|attr| {
+            if !attr.path().is_ident("doc") {
+                return false;
+            }
+            let Meta::List(list) = &attr.meta else {
+                return false;
+            };
+            list.tokens
+                .clone()
+                .into_iter()
+                .any(|tt| matches!(tt, TokenTree::Ident(id) if id == "hidden"))
+        })
+    }
+    fn skip_outer_attrs(tokens: &[TokenTree], mut i: usize) -> (usize, bool) {
+        let mut hidden = false;
+        while i + 1 < tokens.len() {
+            let TokenTree::Punct(p) = &tokens[i] else {
+                break;
+            };
+            if p.as_char() != '#' {
+                break;
+            }
+            let TokenTree::Group(g) = &tokens[i + 1] else {
+                break;
+            };
+            if g.delimiter() != proc_macro2::Delimiter::Bracket {
+                break;
+            }
+            let inner: Vec<_> = g.stream().into_iter().collect();
+            if let [TokenTree::Ident(doc), TokenTree::Group(args)] = inner.as_slice()
+                && doc == "doc"
+                && args.delimiter() == proc_macro2::Delimiter::Parenthesis
+                && args
+                    .stream()
+                    .into_iter()
+                    .any(|tt| matches!(tt, TokenTree::Ident(id) if id == "hidden"))
+            {
+                hidden = true;
+            }
+            i += 2;
+        }
+        (i, hidden)
+    }
+    fn macro_el_methods(mac: &ImplItemMacro) -> Vec<String> {
+        let Some(macro_name) = mac.mac.path.segments.last().map(|s| ident_name(&s.ident)) else {
+            return Vec::new();
+        };
+        if !matches!(
+            macro_name.as_str(),
+            "el_setter_pairs" | "el_cold_setters" | "live_binding_setters"
+        ) {
+            return Vec::new();
+        }
+        let tokens: Vec<_> = mac.mac.tokens.clone().into_iter().collect();
+        let mut out = Vec::new();
+        for entry in tokens.split(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == ';')) {
+            if entry.is_empty() {
+                continue;
+            }
+            let (mut i, hidden) = skip_outer_attrs(entry, 0);
+            if macro_name == "live_binding_setters" {
+                if !hidden && let Some(TokenTree::Ident(id)) = entry.get(i) {
+                    out.push(ident_name(id));
+                }
+                continue;
+            }
+            let Some(TokenTree::Group(spec)) = entry.get(i) else {
+                continue;
+            };
+            if spec.delimiter() != proc_macro2::Delimiter::Bracket {
+                continue;
+            }
+            i += 1;
+            if macro_name == "el_cold_setters" {
+                if !hidden && let Some(TokenTree::Ident(id)) = entry.get(i) {
+                    out.push(ident_name(id));
+                }
+                continue;
+            }
+            if let Some(TokenTree::Ident(first)) = entry.get(i) {
+                if !hidden {
+                    out.push(ident_name(first));
+                }
+                i += 1;
+                if matches!(entry.get(i), Some(TokenTree::Punct(p)) if p.as_char() == '/') {
+                    let (next, set_hidden) = skip_outer_attrs(entry, i + 1);
+                    if !hidden
+                        && !set_hidden
+                        && let Some(TokenTree::Ident(second)) = entry.get(next)
+                    {
+                        out.push(ident_name(second));
+                    }
+                }
+            }
+        }
+        out
+    }
     let mut missing = Vec::new();
-    for path in files {
-        let name = path.strip_prefix(&base).unwrap().display().to_string();
-        let source = std::fs::read_to_string(&path).unwrap();
-        let file = syn::parse_file(&source).unwrap();
-        for item in file.items {
-            if let Item::Impl(item) = item {
-                if let Type::Path(path) = item.self_ty.as_ref() {
-                    let is_el = is_ident(&path.path, "El")
-                        || (path.path.segments.len() == 2
-                            && path.path.segments[0].ident == "crate"
-                            && path.path.segments[1].ident.unraw() == "El");
-                    if !is_el {
+    let mut checked = 0usize;
+    for package in packages {
+        let pkg_name = package["name"].as_str().unwrap();
+        let base = std::path::Path::new(package["manifest_path"].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .join("src");
+        let mut files = Vec::new();
+        collect(&base, &mut files);
+        files.sort();
+        for path in files {
+            let name = format!("{pkg_name}/{}", path.strip_prefix(&base).unwrap().display());
+            let source = std::fs::read_to_string(&path).unwrap();
+            let file = syn::parse_file(&source).unwrap();
+            for item in file.items {
+                if let Item::Impl(item) = item {
+                    if item.trait_.is_some() {
                         continue;
                     }
-                } else {
-                    continue;
-                }
-                for item in item.items {
-                    if let ImplItem::Fn(method) = item {
-                        if !matches!(method.vis, Visibility::Public(_)) {
+                    if let Type::Path(path) = item.self_ty.as_ref() {
+                        let is_el = is_ident(&path.path, "El")
+                            || (path.path.segments.len() == 2
+                                && path.path.segments[0].ident == "crate"
+                                && path.path.segments[1].ident.unraw() == "El");
+                        if !is_el {
                             continue;
                         }
-                        let ident = ident_name(&method.sig.ident);
-                        if !forbidden(&ident)
-                            && !semantic.contains(&ident.as_str())
-                            && !ident.starts_with("on_")
-                        {
-                            missing.push(format!("{name}::{ident}"));
+                    } else {
+                        continue;
+                    }
+                    for item in item.items {
+                        let methods = match item {
+                            ImplItem::Fn(method) => {
+                                if !matches!(method.vis, Visibility::Public(_))
+                                    || has_doc_hidden(&method.attrs)
+                                {
+                                    continue;
+                                }
+                                vec![ident_name(&method.sig.ident)]
+                            }
+                            ImplItem::Macro(mac) => macro_el_methods(&mac),
+                            _ => continue,
+                        };
+                        for ident in methods {
+                            checked += 1;
+                            if !forbidden(&ident)
+                                && !semantic.contains(&ident.as_str())
+                                && !ident.starts_with("on_")
+                            {
+                                missing.push(format!("{name}::{ident}"));
+                            }
                         }
                     }
                 }
@@ -652,8 +806,33 @@ fn pinned_visual_api_manifest_is_complete() {
         }
     }
     assert!(
+        checked >= 200,
+        "expected pinned rune/rune-el scan to cover El APIs, found only {checked}"
+    );
+    assert!(
         missing.is_empty(),
         "unclassified Rune APIs: {}",
         missing.join(", ")
     );
+}
+
+#[test]
+fn rune_el_visual_and_semantic_apis_respect_boundary() {
+    for rejected in [
+        "fn v(el: rune::El) { let _ = el.border_bottom_color(); }",
+        "fn v(el: rune::El) { let _ = el.animated_width(120.0, anim); }",
+        "fn v(el: rune::El) { let _ = el.live_rotate_x(&angle); }",
+        "fn v(el: rune::El) { let _ = el.press_scale_inset(2.0, 2.0); }",
+        "fn v(el: rune::El) { let _ = el.truncate_middle_options(opts); }",
+        "fn v(el: rune::El) { let _ = el.mount_whole(); }",
+        "fn v(mut el: rune::El) { let _ = el.cold_mut(); }",
+    ] {
+        assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
+    }
+    for allowed in [
+        "fn v(el: rune::El) { let _ = el.lang(\"fr\").focus_group_memory(true); }",
+        "fn v(el: rune::El) { let _ = el.keyboard_dismiss_mode(mode); }",
+    ] {
+        assert!(check(allowed).unwrap().is_empty(), "rejected {allowed}");
+    }
 }
