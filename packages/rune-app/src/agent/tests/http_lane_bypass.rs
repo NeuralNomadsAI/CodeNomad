@@ -58,7 +58,13 @@ fn stop_bypasses_blocked_catalogue_read_on_its_own_lane() {
                 panic!("unexpected initial request: {}", req.header);
             }
         }
-        while !ui.known || !ui.pending_known {
+        while !ui.known
+            || !ui.pending_known
+            || ui.reading
+            || ui.permissions_lane.reading
+            || ui.session_forms_reading
+            || ui.forms_lane.reading
+        {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
@@ -138,7 +144,12 @@ fn stop_bypasses_blocked_catalogue_read_on_its_own_lane() {
                 panic!("unexpected post-stop request: {}", req.header);
             }
         }
-        while ui.running || ui.reading || ui.permissions_lane.reading || ui.forms_lane.reading {
+        while ui.running
+            || ui.reading
+            || ui.permissions_lane.reading
+            || ui.session_forms_reading
+            || ui.forms_lane.reading
+        {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
@@ -222,7 +233,13 @@ fn permission_and_form_reply_bypass_blocked_catalogue_read() {
                 panic!("unexpected initial request: {}", req.header);
             }
         }
-        while !ui.known || !ui.pending_known {
+        while !ui.known
+            || !ui.pending_known
+            || ui.reading
+            || ui.permissions_lane.reading
+            || ui.session_forms_reading
+            || ui.forms_lane.reading
+        {
             wait(wake_rx.recv()).await.unwrap();
             ui.poll();
         }
