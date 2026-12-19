@@ -472,10 +472,10 @@ impl<'ast> Visit<'ast> for Policy {
         self.bindings.bind(local);
     }
     fn visit_expr_field(&mut self, node: &'ast ExprField) {
-        if let Member::Named(member) = &node.member {
-            if visual_field(member) {
-                self.reject(member.span(), "application visual configuration access");
-            }
+        if let Member::Named(member) = &node.member
+            && visual_field(member)
+        {
+            self.reject(member.span(), "application visual configuration access");
         }
         visit::visit_expr_field(self, node);
     }
@@ -499,20 +499,19 @@ impl<'ast> Visit<'ast> for Policy {
         self.reject(node.ident.span(), "unreviewed extern crate alias");
     }
     fn visit_item_type(&mut self, node: &'ast ItemType) {
-        if let Type::Path(path) = node.ty.as_ref() {
-            if mentions_app_spec(&path.path) {
-                self.reject(node.ident.span(), "AppSpec type alias");
-            }
+        if let Type::Path(path) = node.ty.as_ref()
+            && mentions_app_spec(&path.path)
+        {
+            self.reject(node.ident.span(), "AppSpec type alias");
         }
         visit::visit_item_type(self, node);
     }
     fn visit_expr_assign(&mut self, node: &'ast ExprAssign) {
-        if let Expr::Field(field) = node.left.as_ref() {
-            if let Member::Named(member) = &field.member {
-                if visual_field(member) {
-                    self.reject(member.span(), "application visual configuration mutation");
-                }
-            }
+        if let Expr::Field(field) = node.left.as_ref()
+            && let Member::Named(member) = &field.member
+            && visual_field(member)
+        {
+            self.reject(member.span(), "application visual configuration mutation");
         }
         visit::visit_expr_assign(self, node);
         if let Expr::Path(p) = node.left.as_ref()
