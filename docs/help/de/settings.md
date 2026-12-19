@@ -29,6 +29,7 @@ Der ausgewählte Tab im rechten Panel und der Dateien-Modus werden für jeden Pr
 3. Wählen Sie neben **Modus** den **Kontrast**: **Auto** (Standard) folgt der Kontrasteinstellung des Systems; **Ein** erhöht den Kontrast jeder Palette; **Aus** verwendet normalen Kontrast.
 4. Wählen Sie eine Palette für die angezeigte Darstellung. Helle und dunkle Auswahl werden getrennt gespeichert; Auto verwendet die passende.
 5. Verwenden Sie für eigene Farben die Farbfelder und **Speichern**; **Zurücksetzen** stellt die Farben einer integrierten Palette wieder her. Mit **Neu** benennen Sie eine separate Palette, mit **Löschen** entfernen Sie eine selbst erstellte.
+6. Geben Sie unter **Schriftarten** optional durch Kommas getrennte Schriftartnamen für **Oberflächenschrift** und **Festbreitenschrift** ein und wählen Sie **Speichern** (oder drücken Sie die Eingabetaste). **Zurücksetzen** stellt die Standardschriften wieder her.
 
 Kontrast wird sofort angewendet und gespeichert, unabhängig vom **Speichern** der Farben. Die Darstellung wird angepasst; ausgewählte Palette, bearbeitbare Farben und Unterhaltungsentwurf bleiben erhalten. Das **i** zeigt bei Auto den aktuellen Kontrastzustand.
 

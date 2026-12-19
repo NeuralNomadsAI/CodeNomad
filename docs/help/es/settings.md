@@ -29,6 +29,7 @@ La pestaña seleccionada del panel derecho y el modo de Archivos se guardan por 
 3. Junto a **Modo**, elige **Contraste**: **Auto** (predeterminado) sigue la preferencia de contraste del sistema; **Activado** aumenta el contraste de cualquier paleta; **Desactivado** usa el contraste normal.
 4. Elige una paleta para la apariencia mostrada. Las selecciones clara y oscura se guardan por separado; Auto usa la correspondiente.
 5. Para colores personalizados, usa las muestras y **Guardar**; **Restablecer** restaura los colores de una paleta integrada. Usa **Nuevo** para dar nombre a otra paleta y **Eliminar** para quitar una que hayas creado.
+6. En **Fuentes**, introduce opcionalmente nombres de fuente separados por comas en **Fuente de la interfaz** y **Fuente monoespaciada**, y selecciona **Guardar** (o pulsa Intro). Usa **Restablecer** para volver a las fuentes predeterminadas.
 
 El contraste se aplica y guarda inmediatamente, independientemente de **Guardar** los colores. Adapta la visualización y conserva la paleta seleccionada, los colores editables y el borrador de conversación. La **i** muestra el estado actual del contraste en Auto.
 

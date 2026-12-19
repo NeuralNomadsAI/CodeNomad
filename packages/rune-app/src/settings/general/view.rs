@@ -453,5 +453,8 @@ impl Controls {
                 name_editor,
                 error,
             )))
+            .child(self.font_controls.view(shared, &prefs, move |s: &mut S| {
+                &mut access(s).font_controls
+            }))
     }
 }

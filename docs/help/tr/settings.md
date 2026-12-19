@@ -29,6 +29,7 @@ Seçilen sağ panel sekmesi ve Dosyalar modu her proje sekmesi için ayrı kayde
 3. **Mod** yanındaki **Kontrast** seçimini yapın: **Otomatik** (varsayılan) sistemin kontrast tercihini izler; **Açık** tüm paletlerde kontrastı artırır; **Kapalı** normal kontrastı kullanır.
 4. Görüntülenen görünüm için bir palet seçin. Açık ve koyu seçimler bağımsız olarak kaydedilir; Otomatik eşleşeni kullanır.
 5. Özel renkler için renk örneklerini ve **Kaydet** öğesini kullanın; **Sıfırla** yerleşik bir paletin renklerini geri yükler. Ayrı bir paleti adlandırmak için **Yeni**, oluşturduğunuz bir paleti kaldırmak için **Sil** öğesini kullanın.
+6. **Yazı tipleri** bölümünde isteğe bağlı olarak **Arayüz yazı tipi** ve **Eş aralıklı yazı tipi** için virgülle ayrılmış yazı tipi adları girip **Kaydet** öğesini seçin (veya Enter tuşuna basın). **Sıfırla** varsayılan yazı tiplerine döner.
 
 Kontrast, renkler için **Kaydet** işleminden bağımsız olarak hemen uygulanır ve kaydedilir. Seçili paleti, düzenlenebilir renkleri ve konuşma taslağını koruyarak görünümü uyarlar. **i**, Otomatik modunda geçerli kontrast durumunu gösterir.
 
