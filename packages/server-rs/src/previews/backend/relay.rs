@@ -658,7 +658,7 @@ pub(super) async fn business(
     {
         super::relay_cache::apply_catalog_cache_headers(response.headers(), &mut headers);
     }
-    if status == Status::NOT_MODIFIED {
+    if status == Status::NOT_MODIFIED || method == Method::HEAD {
         return super::super::proxy::make(status, headers, Body::empty());
     }
     let body = response.bytes_stream().take_until(async move {

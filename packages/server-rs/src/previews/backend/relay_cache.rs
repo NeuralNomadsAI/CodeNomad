@@ -1,5 +1,8 @@
 //! Conditional-GET cache-header policy for relayed OpenCode catalog routes.
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{
+    HeaderMap, HeaderValue,
+    header::{self, HeaderName},
+};
 
 use super::PROOF;
 
@@ -30,14 +33,43 @@ fn has_valid_etag(headers: &reqwest::header::HeaderMap) -> bool {
     if values.next().is_some() {
         return false;
     }
-    first.to_str().ok().is_some_and(|raw| {
-        let s = raw.trim();
-        if s.is_empty() || s.len() > MAX_ETAG_BYTES {
-            return false;
+    let trimmed = first.as_bytes().trim_ascii();
+    if trimmed.is_empty() || trimmed.len() > MAX_ETAG_BYTES {
+        return false;
+    }
+    let quoted = trimmed.strip_prefix(b"W/").unwrap_or(trimmed);
+    quoted.len() >= 2
+        && quoted.first() == Some(&b'"')
+        && quoted.last() == Some(&b'"')
+        && quoted[1..quoted.len() - 1].iter().all(|&b| b == 0x21 || (0x23..=0x7e).contains(&b) || b >= 0x80)
+}
+
+fn split_cache_control(raw: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in raw.char_indices() {
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quotes = false;
+            }
+        } else if ch == '"' {
+            in_quotes = true;
+        } else if ch == ',' {
+            parts.push(&raw[start..idx]);
+            start = idx + 1;
         }
-        let quoted = s.strip_prefix("W/").unwrap_or(s);
-        quoted.len() >= 2 && quoted.starts_with('"') && quoted.ends_with('"')
-    })
+    }
+    if in_quotes {
+        return None;
+    }
+    parts.push(&raw[start..]);
+    Some(parts)
 }
 
 fn upstream_allows_revalidation(headers: &reqwest::header::HeaderMap) -> bool {
@@ -46,7 +78,10 @@ fn upstream_allows_revalidation(headers: &reqwest::header::HeaderMap) -> bool {
         let Ok(raw) = value.to_str() else {
             return false;
         };
-        for directive in raw.split(',') {
+        let Some(directives) = split_cache_control(raw) else {
+            return false;
+        };
+        for directive in directives {
             let token = directive.trim();
             if token.is_empty() {
                 continue;
@@ -70,7 +105,7 @@ fn merged_vary(headers: &reqwest::header::HeaderMap) -> HeaderValue {
             return HeaderValue::from_static("*");
         };
         for token in raw.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-            if token == "*" {
+            if token == "*" || HeaderName::from_bytes(token.as_bytes()).is_err() {
                 return HeaderValue::from_static("*");
             }
             if !tokens.iter().any(|existing| existing.eq_ignore_ascii_case(token)) {
@@ -125,15 +160,33 @@ mod tests {
             "Accept-Encoding, Authorization, X-OpenCode-Directory, x-codenomad-backend-authority"
         );
 
+        // Escaped backslash before closing quote still parses following `no-cache`.
+        let mut escaped = reqwest::header::HeaderMap::new();
+        escaped.insert(header::ETAG, HeaderValue::from_static(r#"W/"ok""#));
+        escaped.insert(header::CACHE_CONTROL, HeaderValue::from_static(r#"ext="a\\", no-cache"#));
+        let mut out_escaped = HeaderMap::new();
+        out_escaped.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        apply_catalog_cache_headers(&escaped, &mut out_escaped);
+        assert_eq!(out_escaped[header::CACHE_CONTROL], "private, no-cache");
+        assert_eq!(out_escaped[header::VARY], "X-CodeNomad-Backend-Authority");
+
         // Counter-proofs keep Cache-Control: no-store and omit Vary.
         for bad in [
             vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, "no-cache, no-store")],
             vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, "no-store")],
             vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, r#"no-cache="set-cookie""#)],
+            vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, r#"private="x, no-cache, y""#)],
+            vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, r#"no-cache="x, no-cache, y""#)],
+            vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, r#"ext="a\"b, no-cache""#)],
+            vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, r#"private="unclosed, no-cache"#)],
             vec![(header::ETAG, r#"W/"abc""#), (header::CACHE_CONTROL, "public, max-age=60")],
             vec![(header::ETAG, r#"W/"abc""#)],
             vec![(header::CACHE_CONTROL, "no-cache")],
             vec![(header::ETAG, "not-quoted"), (header::CACHE_CONTROL, "no-cache")],
+            vec![(header::ETAG, r#"w/"lowercase""#), (header::CACHE_CONTROL, "no-cache")],
+            vec![(header::ETAG, r#"W/"a", W/"b""#), (header::CACHE_CONTROL, "no-cache")],
+            vec![(header::ETAG, r#""has space""#), (header::CACHE_CONTROL, "no-cache")],
+            vec![(header::ETAG, r#""inner"quote""#), (header::CACHE_CONTROL, "no-cache")],
             vec![(header::ETAG, r#"W/"a""#), (header::ETAG, r#"W/"b""#), (header::CACHE_CONTROL, "no-cache")],
         ] {
             let mut up = reqwest::header::HeaderMap::new();
@@ -147,15 +200,17 @@ mod tests {
             assert!(!res.contains_key(header::VARY));
         }
 
-        // Wildcard Vary is preserved as `*`.
-        let mut star = reqwest::header::HeaderMap::new();
-        star.insert(header::ETAG, HeaderValue::from_static(r#""strong""#));
-        star.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
-        star.insert(header::VARY, HeaderValue::from_static("Accept-Encoding, *"));
-        let mut out_star = HeaderMap::new();
-        out_star.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        apply_catalog_cache_headers(&star, &mut out_star);
-        assert_eq!(out_star[header::CACHE_CONTROL], "private, no-cache");
-        assert_eq!(out_star[header::VARY], "*");
+        // Wildcard or malformed Vary tokens collapse to `*`.
+        for vary in ["Accept-Encoding, *", "Accept-Encoding, bad token"] {
+            let mut star = reqwest::header::HeaderMap::new();
+            star.insert(header::ETAG, HeaderValue::from_static(r#""strong""#));
+            star.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+            star.insert(header::VARY, HeaderValue::from_static(vary));
+            let mut out_star = HeaderMap::new();
+            out_star.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            apply_catalog_cache_headers(&star, &mut out_star);
+            assert_eq!(out_star[header::CACHE_CONTROL], "private, no-cache");
+            assert_eq!(out_star[header::VARY], "*");
+        }
     }
 }

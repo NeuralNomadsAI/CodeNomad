@@ -331,6 +331,8 @@ async fn saved_relay_preserves_etag_revalidation_for_opencode_catalog_routes() {
     use axum::{Json, Router, body::Body, response::IntoResponse, routing::get};
 
     const MODEL: &str = "/workspaces/fixture/instance/api/model";
+    const AGENT: &str = "/workspaces/fixture/instance/api/agent";
+    const PROVIDER: &str = "/workspaces/fixture/instance/api/provider";
     const CONFIG: &str = "/workspaces/fixture/instance/api/config";
     const SESSION: &str = "/workspaces/fixture/instance/api/session";
     const TAG: &str = r#"W/"models-v1""#;
@@ -352,6 +354,26 @@ async fn saved_relay_preserves_etag_revalidation_for_opencode_catalog_routes() {
                 } else {
                     (Status::OK, reply, Json(json!({"models":["m1"]}))).into_response()
                 }
+            }),
+        )
+        .route(
+            AGENT,
+            get(|| async {
+                let mut reply = HeaderMap::new();
+                reply.insert(header::ETAG, TAG.parse().unwrap());
+                reply.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+                reply.insert(header::VARY, "*".parse().unwrap());
+                (Status::OK, reply, Json(json!([]))).into_response()
+            }),
+        )
+        .route(
+            PROVIDER,
+            get(|| async {
+                let mut reply = HeaderMap::new();
+                reply.insert(header::ETAG, TAG.parse().unwrap());
+                reply.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+                reply.insert(header::VARY, "Accept-Encoding".parse().unwrap());
+                (Status::INTERNAL_SERVER_ERROR, reply, Json(json!({"error":"boom"}))).into_response()
             }),
         )
         .route(
@@ -406,6 +428,12 @@ async fn saved_relay_preserves_etag_revalidation_for_opencode_catalog_routes() {
     );
     assert_eq!(first.json::<Value>().await.unwrap(), json!({"models":["m1"]}));
 
+    let head = client.head(format!("{relay}{MODEL}")).header(PROOF, &proof).send().await.unwrap();
+    assert_eq!(head.status(), Status::OK);
+    assert_eq!(head.headers()[header::ETAG], TAG);
+    assert_eq!(head.headers()[header::CACHE_CONTROL], "private, no-cache");
+    assert!(head.bytes().await.unwrap().is_empty());
+
     let revalidated = client
         .get(format!("{relay}{MODEL}"))
         .header(PROOF, &proof)
@@ -422,10 +450,18 @@ async fn saved_relay_preserves_etag_revalidation_for_opencode_catalog_routes() {
     );
     assert!(revalidated.bytes().await.unwrap().is_empty());
 
-    // Upstream no-store and non-catalog routes stay Cache-Control: no-store without upstream Vary.
-    for path in [CONFIG, SESSION] {
+    // Wildcard Vary stays `*` on the wire even after the outer CORS layer runs.
+    let star = client.get(format!("{relay}{AGENT}")).header(PROOF, &proof).send().await.unwrap();
+    assert_eq!(star.status(), Status::OK);
+    assert_eq!(star.headers()[header::CACHE_CONTROL], "private, no-cache");
+    assert_eq!(star.headers()[header::VARY], "*");
+
+    // Error responses, upstream no-store, and non-catalog routes stay Cache-Control: no-store.
+    for (path, expected_status) in
+        [(PROVIDER, Status::INTERNAL_SERVER_ERROR), (CONFIG, Status::OK), (SESSION, Status::OK)]
+    {
         let res = client.get(format!("{relay}{path}")).header(PROOF, &proof).send().await.unwrap();
-        assert_eq!(res.status(), Status::OK);
+        assert_eq!(res.status(), expected_status, "{path}");
         assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store", "{path}");
         assert_eq!(res.headers()[header::VARY], "Origin", "{path}");
     }
