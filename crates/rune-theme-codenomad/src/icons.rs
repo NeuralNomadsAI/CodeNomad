@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn shared_catalogue_icons_have_unique_names_and_valid_geometry() {
-        let all: [&Icon; 62] = [
+        let all: [&Icon; 64] = [
             &ARROW_LEFT,
             &BOOK_OPEN,
             &BOT,
@@ -234,6 +234,8 @@ mod tests {
             &FOLDER_OPEN,
             &GIT_BRANCH,
             &GIT_COMMIT_HORIZONTAL,
+            &APP_WINDOW,
+            &SMARTPHONE,
             &GLOBE,
             &GRADUATION_CAP,
             &HELP_CIRCLE,

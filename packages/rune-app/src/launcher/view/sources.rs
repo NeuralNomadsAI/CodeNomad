@@ -50,10 +50,11 @@ pub(crate) fn host_display(
 }
 
 pub(super) fn device_icon(device: &launcher::device_tabs::Device) -> &'static theme::SourceIcon {
-    if device.browser {
-        &theme::GLOBE
-    } else {
-        &theme::SMARTPHONE
+    use launcher::device_tabs::ClientKind;
+    match device.kind {
+        ClientKind::Browser => &theme::GLOBE,
+        ClientKind::Phone => &theme::SMARTPHONE,
+        ClientKind::Desktop => &theme::LAPTOP,
     }
 }
 

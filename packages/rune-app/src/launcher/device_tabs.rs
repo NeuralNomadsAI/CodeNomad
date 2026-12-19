@@ -254,11 +254,47 @@ pub(super) fn remember_sidecar(s: &mut State, backend: Option<&Backend>, id: &st
     );
 }
 
+pub(super) enum ClientKind {
+    Phone,
+    Browser,
+    Desktop,
+}
+
 pub(super) struct Device {
     pub id: String,
     pub label: String,
     pub home: bool,
-    pub browser: bool,
+    pub kind: ClientKind,
+}
+
+fn client_os() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "web"
+    } else {
+        std::env::consts::OS
+    }
+}
+
+fn client(id: &str, home: bool, os: &str, snapshot: &Value) -> Option<Device> {
+    let (kind, fallback) = match os {
+        "android" => (ClientKind::Phone, "Android"),
+        "ios" => (ClientKind::Phone, "iOS"),
+        "web" => (ClientKind::Browser, "CodeNomad Web"),
+        "windows" => (ClientKind::Desktop, "Windows"),
+        "macos" => (ClientKind::Desktop, "macOS"),
+        "linux" => (ClientKind::Desktop, "Linux"),
+        _ => return None,
+    };
+    let name = snapshot["deviceName"]
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    Some(Device {
+        id: id.into(),
+        label: name.unwrap_or(fallback).into(),
+        home,
+        kind,
+    })
 }
 
 pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
@@ -283,32 +319,31 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
                 .flatten()
                 .filter(|(id, _)| !home.is_some_and(|rows| rows.contains_key(*id))),
         )
-        .filter(|(id, _)| {
-            (id.as_str() == "mobile"
-                && paired(l)
-                && home.is_some_and(|rows| rows.contains_key(*id)))
-                || (id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
-        })
+        .filter(|(id, _)| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .filter_map(|(id, v)| {
-            let device_name = v["deviceName"]
-                .as_str()
-                .map(str::trim)
-                .filter(|name| !name.is_empty());
-            let os = v["os"].as_str()?;
-            let name = match os {
-                "android" => device_name.unwrap_or("Android"),
-                "ios" => device_name.unwrap_or("iOS"),
-                "web" => device_name?,
-                _ => return None,
-            };
-            Some(Device {
-                id: id.clone(),
-                label: name.to_owned(),
-                home: home.is_some_and(|rows| rows.contains_key(id)),
-                browser: os == "web",
-            })
+            client(
+                id,
+                home.is_some_and(|rows| rows.contains_key(id)),
+                v["os"].as_str()?,
+                v,
+            )
         })
         .collect();
+    if paired(l)
+        && let Some(host) = saved_server::host(l)
+    {
+        let snapshot = home
+            .and_then(|rows| rows.get("mobile"))
+            .filter(|_| supports_history(l, host));
+        let history = &l.device_tabs;
+        if snapshot.is_some()
+            || (history.owns(host) && (!history.pending.is_empty() || !history.sent.is_empty()))
+        {
+            let data = snapshot.unwrap_or(&Value::Null);
+            let os = data["os"].as_str().unwrap_or(client_os());
+            entries.extend(client("mobile", true, os, data));
+        }
+    }
     let mut counts: std::collections::HashMap<(bool, String), usize> =
         std::collections::HashMap::with_capacity(entries.len());
     for d in &entries {
