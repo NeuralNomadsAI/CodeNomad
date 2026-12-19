@@ -331,8 +331,8 @@ object ApkInstaller {
     /** The cache folder the native updater stages updates in. */
     private const val STAGING = "codenomad-rune-updates"
 
-    /** [CodeNomadActivity.onActivityResult] request code of the system installer's page. */
-    const val REQUEST_CODE = 0x5258
+    /** [DistributionActivity.onActivityResult] request code of the system installer's page. */
+    const val REQUEST_CODE = 0x4350
     private const val MIME_APK = "application/vnd.android.package-archive"
     private const val HYPEROS_REFUSAL = "INSTALL_FAILED_ABORTED: Permission denied"
 
