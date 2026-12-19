@@ -105,7 +105,7 @@ try {
   const dot = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="25" cy="7" r="6" fill="#dc2626" stroke="#fff" stroke-width="2"/></svg>')
   await copyFile(icon, path.join(staging, 'favicon.png'))
   await sharp(icon).composite([{input:dot}]).png().toFile(path.join(staging, 'favicon-unread.png'))
-  await writeFile(path.join(staging, 'index.html'), shell(messages.fr, index.directions.fr))
+  await writeFile(path.join(staging, 'index.html'), shell(messages.en, index.directions.en, 'en'))
   const uiVersion = process.env.CODENOMAD_RUNE_VERSION?.trim()
   if (uiVersion) await writeFile(path.join(staging, 'ui-version.json'), JSON.stringify({uiVersion}) + '\n')
   const pair = await readFile(new URL('./web-pair.mjs', import.meta.url), 'utf8')

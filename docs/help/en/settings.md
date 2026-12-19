@@ -29,6 +29,7 @@ The selected right-panel tab and Files mode are saved separately for each projec
 3. Beside **Mode**, choose **Contrast**: **Auto** (the default) follows the system's contrast preference; **On** increases contrast with any palette; **Off** uses normal contrast.
 4. Choose a palette for the displayed appearance. Light and dark selections are saved independently; Auto uses the matching one.
 5. For custom colors, use the swatches and **Save**; **Reset** restores a built-in palette's colors. Use **New** to name a separate palette and **Delete** to remove one you created.
+6. In **Fonts**, optionally enter comma-separated font names for **Interface font** and **Monospace font**, then choose **Save** (or press Enter). Use **Reset** to return to the default fonts.
 
 Contrast applies and saves immediately, independently of **Save** for colors. It adapts rendering while preserving your selected palette, editable colors and conversation draft. The **i** shows the current contrast state in Auto.
 

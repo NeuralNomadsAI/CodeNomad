@@ -80,6 +80,7 @@ pub(super) struct Controls {
     palette_choice: Cell<Option<String>>,
     contrast_help: bool,
     pub(super) startup_help: bool,
+    font_controls: super::fonts::Controls,
     name_input: TextEdit,
     hex_input: TextEdit,
     draft: RefCell<Draft>,
@@ -105,10 +106,15 @@ impl Controls {
         self.palette_choice.set(None);
         self.contrast_help = false;
         self.startup_help = false;
+        self.font_controls.close();
         let draft = self.draft.get_mut();
         draft.active_swatch = None;
         draft.pending_delete = None;
         draft.pending_discard = None;
+    }
+
+    pub(in crate::settings) fn sync_fonts(&mut self, prefs: &Preferences) -> bool {
+        self.font_controls.sync(prefs)
     }
 
     pub(super) fn dirty(&self) -> bool {

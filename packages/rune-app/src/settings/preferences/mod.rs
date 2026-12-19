@@ -542,7 +542,11 @@ impl Preferences {
 fn general_config(choice: Choice) -> bool {
     matches!(
         choice,
-        Choice::Locale | Choice::Contrast | Choice::GeneralBehavior(_)
+        Choice::Locale
+            | Choice::Contrast
+            | Choice::UiFontFamily
+            | Choice::MonoFontFamily
+            | Choice::GeneralBehavior(_)
     )
 }
 

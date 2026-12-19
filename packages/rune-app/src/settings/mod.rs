@@ -16,6 +16,7 @@ mod delivery;
 mod external_link;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod fonts;
 mod general;
 mod host_support;
 mod info;
@@ -216,6 +217,7 @@ pub(crate) struct Host {
     #[cfg(target_arch = "wasm32")]
     last_contrast: bool,
     last_display: Option<([&'static str; 3], String, String, bool, bool, bool)>,
+    last_fonts: Option<(String, String)>,
     last_revision: u64,
     last_transcript: Option<[&'static str; transcript_preset::ROW_COUNT]>,
     last_window_filter: Option<Option<String>>,
@@ -245,6 +247,7 @@ impl Host {
             #[cfg(target_arch = "wasm32")]
             last_contrast: false,
             last_display: None,
+            last_fonts: None,
             last_revision: 0,
             last_transcript: None,
             last_window_filter: None,

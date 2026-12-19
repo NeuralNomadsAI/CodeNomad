@@ -204,7 +204,7 @@ impl Panel {
             self.speech.suspend_for_auth();
             false
         };
-        let mut palette_settled = self.general.settle_save(prefs);
+        let mut palette_settled = self.general.settle_save(prefs) | self.general.sync_fonts(prefs);
         if !self.general.dirty() {
             if self.confirm_palette_close || self.pending_section.is_some() {
                 self.confirm_palette_close = false;

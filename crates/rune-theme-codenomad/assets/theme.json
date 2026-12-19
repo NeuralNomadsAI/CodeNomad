@@ -514,7 +514,7 @@
       "button-padding-y": "0.5rem",
       "button-radius": "0",
       "control-height": "28px",
-      "font-family-mono": "ui-monospace, SFMono-Regular, \"SF Mono\", Menlo, Consolas, \"Liberation Mono\", monospace",
+      "font-family-mono": "ui-monospace, SFMono-Regular, \"SF Mono\", Menlo, Consolas, \"Liberation Mono\", \"IBM Plex Mono\", system-ui, sans-serif, monospace",
       "font-family-sans": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
       "font-size-base": "13px",
       "font-size-lg": "16px",

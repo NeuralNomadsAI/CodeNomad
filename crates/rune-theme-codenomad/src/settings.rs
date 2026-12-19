@@ -58,7 +58,7 @@ pub use rows::{
 };
 pub use sections::{
     binary_list, binary_row_item, code_editor, color_scheme, config_files_toolbar,
-    contrast_controls, memory_badge, memory_tidy_group, memory_toolbar,
+    contrast_controls, fonts_card, memory_badge, memory_tidy_group, memory_toolbar,
     startup_state_card_with_profiles,
 };
 #[cfg(not(target_arch = "wasm32"))]

@@ -254,6 +254,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let locale = shared.locale().unwrap_or_else(strings::locale);
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     appearance::sync_non_desktop_locale(s, locale);
+    let fonts = shared.resolved_font_families();
     let display = Some((
         [locale, shared.mode(), shared.contrast()],
         shared.palette_display_signature(false),
@@ -444,6 +445,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     let filters_changed =
         preferences_changed && s.settings.transcript_filters.is_open(&s.input_scope);
+    let fonts_changed = s.settings.last_fonts.as_ref() != Some(&fonts);
+    if fonts_changed {
+        tx.set_font_families(fonts.0.clone(), fonts.1.clone());
+        s.settings.last_fonts = Some(fonts);
+    }
     let display_changed = s.settings.last_display != display;
     s.settings.last_display = display;
     preferences_changed
@@ -457,5 +463,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | transcript_changed
         | diff_changed
         | display_changed
+        | fonts_changed
         | previous_exit_unconfirmed
 }

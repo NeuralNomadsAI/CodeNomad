@@ -68,9 +68,9 @@ export function themeCss(theme) {
   return `:root{color-scheme:light;${format(root)}}\n@media(prefers-color-scheme:dark){:root{color-scheme:dark;${format(dark)}}}\n`
 }
 export const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
-export function shell(messages, direction) {
+export function shell(messages, direction, locale = 'en') {
   return `<!doctype html>
-<html lang="fr" dir="${escapeHtml(direction)}">
+<html lang="${escapeHtml(locale)}" dir="${escapeHtml(direction)}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark"><title>${escapeHtml(messages.title)}</title>
 <link id="rune-favicon" rel="icon" type="image/png" href="./favicon.png" data-unread-href="./favicon-unread.png">

@@ -29,6 +29,7 @@ L’onglet sélectionné du panneau droit et le mode Fichiers sont enregistrés 
 3. À côté de **Mode**, choisissez **Contraste** : **Auto** (par défaut) suit la préférence de contraste du système ; **Activé** renforce le contraste de toute palette ; **Désactivé** utilise le contraste normal.
 4. Choisissez une palette pour l’apparence affichée. Les sélections claire et sombre sont enregistrées indépendamment ; Auto utilise celle qui correspond.
 5. Pour des couleurs personnalisées, utilisez les échantillons et **Enregistrer** ; **Réinitialiser** restaure les couleurs d’une palette intégrée. Utilisez **Nouveau** pour nommer une palette distincte et **Supprimer** pour retirer une palette que vous avez créée.
+6. Dans **Polices**, indiquez si besoin un ou plusieurs noms de police séparés par des virgules pour **Police de l’interface** et **Police à chasse fixe**, puis cliquez sur **Enregistrer** (ou appuyez sur Entrée). **Réinitialiser** rétablit les polices par défaut.
 
 Le contraste s’applique et s’enregistre immédiatement, indépendamment d’**Enregistrer** pour les couleurs. Il adapte le rendu en conservant la palette sélectionnée, les couleurs éditables et le brouillon de conversation. Le **i** indique l’état actuel du contraste en Auto.
 
