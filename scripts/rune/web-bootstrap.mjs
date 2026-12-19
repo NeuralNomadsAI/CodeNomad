@@ -1,6 +1,8 @@
 // Replaced from the generated shared catalogues by bundle-web.mjs.
 const messages = __RUNE_WEB_MESSAGES__
-const requested = [new URL(location.href).searchParams.get('locale'), ...(navigator.languages ?? []), 'en']
+let savedLocale = null
+try { savedLocale = localStorage.getItem('codenomad.locale') } catch {}
+const requested = [new URL(location.href).searchParams.get('locale'), savedLocale, ...(navigator.languages ?? []), navigator.language, 'en']
 const locales = Object.keys(messages)
 const locale = requested.filter(Boolean).map(candidate => {
   const normalized = candidate.trim().replaceAll('_', '-').toLowerCase()

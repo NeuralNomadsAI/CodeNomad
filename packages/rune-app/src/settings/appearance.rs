@@ -130,6 +130,7 @@ pub(super) fn sync_non_desktop_locale(s: &State, locale: &'static str) {
             .and_then(|document| document.document_element())
         {
             let _ = root.set_attribute("lang", locale);
+            let _ = root.set_attribute("dir", rune_theme_codenomad::catalogue::direction(locale));
         }
     }
 }

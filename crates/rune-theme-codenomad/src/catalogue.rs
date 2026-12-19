@@ -20,8 +20,11 @@ pub fn with_locale<T>(locale: &'static str, render: impl FnOnce() -> T) -> T {
     render()
 }
 
-fn index(locale: &str) -> usize {
+fn matched_index(locale: &str) -> Option<usize> {
     let locale = locale.trim();
+    if locale.is_empty() {
+        return None;
+    }
     SOURCES
         .iter()
         .position(|(tag, _, _)| tag.eq_ignore_ascii_case(locale))
@@ -36,12 +39,19 @@ fn index(locale: &str) -> usize {
                 .iter()
                 .position(|(id, _, _)| id.eq_ignore_ascii_case(tag))
         })
-        .unwrap_or_else(|| {
-            SOURCES
-                .iter()
-                .position(|(tag, _, _)| *tag == "en")
-                .expect("English catalogue")
-        })
+}
+
+fn index(locale: &str) -> usize {
+    matched_index(locale).unwrap_or_else(|| {
+        SOURCES
+            .iter()
+            .position(|(tag, _, _)| *tag == "en")
+            .expect("English catalogue")
+    })
+}
+
+pub fn match_locale(locale: &str) -> Option<&'static str> {
+    matched_index(locale).map(|i| SOURCES[i].0)
 }
 fn messages(i: usize) -> &'static [Option<String>] {
     static CATALOGUES: [OnceLock<Vec<Option<String>>>; SOURCES.len()] =
@@ -270,6 +280,10 @@ mod tests {
         assert_eq!(canonical_locale(" HE_il "), "he");
         assert_eq!(canonical_locale("fr-CA"), "fr");
         assert_eq!(canonical_locale("xx_YY"), "en");
+        assert_eq!(match_locale("zh-TW"), Some("zh-Hans"));
+        assert_eq!(match_locale("fr-CA"), Some("fr"));
+        assert_eq!(match_locale("xx_YY"), None);
+        assert_eq!(match_locale("   "), None);
     }
 
     #[test]
