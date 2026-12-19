@@ -89,7 +89,7 @@ fn status(on: bool) -> Json<Value> {
 }
 
 fn host_owner() -> Option<platform::Owner> {
-    if crate::bench::isolated_opencode() { None } else { platform::Owner::host() }
+    if cfg!(test) || crate::bench::isolated_opencode() { None } else { platform::Owner::host() }
 }
 
 pub(super) async fn read() -> Result<Json<Value>, Error> {
@@ -222,5 +222,17 @@ mod selection_tests {
         assert_eq!(selection(&app).await, "/pinned/opencode");
 
         let _ = std::fs::remove_dir_all(&data);
+    }
+}
+
+#[cfg(test)]
+mod host_owner_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_builds_never_touch_the_host_login_unit() {
+        assert!(host_owner().is_none());
+        let Json(state) = read().await.unwrap();
+        assert_eq!(state, json!({"state":"unavailable"}));
     }
 }
