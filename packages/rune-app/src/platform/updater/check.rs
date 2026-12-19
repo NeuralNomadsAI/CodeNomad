@@ -176,9 +176,9 @@ async fn run_check(
     let Ok(_lease) = acquire_update_lease() else {
         return CheckResult::Busy;
     };
-    // Shortcut: iOS installs come from outside the app (Sideloadly, later the App Store), so it
-    // checks no feed; an iOS check comes with a signed distribution channel.
-    if cfg!(target_os = "ios") {
+    // Only the directly distributed APK attaches an installer. Store builds use store updates.
+    #[cfg(mobile)]
+    if !supported_for_current_install() {
         return CheckResult::UpToDate;
     }
     let result = if cfg!(target_os = "android") {

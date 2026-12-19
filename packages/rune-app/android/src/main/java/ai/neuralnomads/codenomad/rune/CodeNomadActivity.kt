@@ -10,16 +10,15 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import dev.rune.RuneActivity
 
 /**
- * CodeNomad host activity extending [RuneActivity] to handle:
+ * CodeNomad host activity extending [DistributionActivity] to handle:
  * - on-demand QR pairing scans via Rune's handle-based pick bridge without requesting camera
  *   permission at app startup;
  * - native [android.webkit.WebView] overlays for session Web Previews and SideCars;
- * - in-app updates installed over the running app by [ApkInstaller].
+ * - distribution-specific update hooks from [DistributionActivity].
  */
-class CodeNomadActivity : RuneActivity() {
+class CodeNomadActivity : DistributionActivity() {
 
     private var pendingQrRequestId: Long? = null
     private var webViewHost: WebViewHost? = null
@@ -33,7 +32,6 @@ class CodeNomadActivity : RuneActivity() {
             host.attachNative()
             webViewHost = host
         }
-        ApkInstaller.onCreate(this)
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = OnBackInvokedCallback {
                 if (webViewHost?.tryGoBack() == true) {
@@ -54,12 +52,10 @@ class CodeNomadActivity : RuneActivity() {
     override fun onResume() {
         super.onResume()
         webViewHost?.onResume()
-        ApkInstaller.onResume(this)
     }
 
     override fun onPause() {
         webViewHost?.onPause()
-        ApkInstaller.onPause(this)
         super.onPause()
     }
 
@@ -135,10 +131,6 @@ class CodeNomadActivity : RuneActivity() {
     @Suppress("DEPRECATION")
     @Deprecated("Matches RuneActivity.onActivityResult to stay free of AndroidX.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == ApkInstaller.REQUEST_CODE) {
-            ApkInstaller.onInstallResult(resultCode)
-            return
-        }
         if (requestCode == REQUEST_CODE_QR_SCAN) {
             val requestId = pendingQrRequestId
             pendingQrRequestId = null
@@ -181,7 +173,6 @@ class CodeNomadActivity : RuneActivity() {
         }
         webViewHost?.destroyAndDetach()
         webViewHost = null
-        ApkInstaller.onDestroy(this)
         pendingQrRequestId = null
         QrResultProvider.clear()
         super.onDestroy()

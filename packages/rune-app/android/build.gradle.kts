@@ -1,6 +1,6 @@
-// The APK of the native Android client. scripts/rune/bundle-android.mjs passes Rune's Kotlin host
-// from the locked Rune checkout, the compiled application library, the staged launcher icon
-// resources and the output directory.
+// Packages the native Android client as a direct APK or a Google Play App Bundle.
+// scripts/rune/bundle-android.mjs passes Rune's Kotlin host from the locked Rune checkout,
+// the compiled application library, the staged launcher icon resources and the output directory.
 plugins {
     id("com.android.application") version "9.5.3"
 }
@@ -10,6 +10,7 @@ val appLibraries = providers.gradleProperty("appLibraries").get()
 val appResources = requireNotNull(providers.gradleProperty("appResources").orNull) {
     "appResources must point at the staged res directory with the launcher icon"
 }
+val playStore = providers.gradleProperty("playStore").orElse("false").get().toBooleanStrict()
 val appVersionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
 val appVersionCode = providers.gradleProperty("appVersionCode")
     .map { raw ->
@@ -33,7 +34,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ai.neuralnomads.codenomad"
+        applicationId = if (playStore) "org.neuralnomadsai.codenomad" else "ai.neuralnomads.codenomad"
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode
@@ -42,8 +43,14 @@ android {
 
     sourceSets.getByName("main") {
         kotlin.directories.add(runeKotlin)
+        kotlin.directories.add(if (playStore) "src/play/kotlin" else "src/direct/kotlin")
         jniLibs.directories.add(appLibraries)
         res.directories.add(appResources)
+    }
+    if (!playStore) {
+        for (variant in listOf("debug", "release")) {
+            sourceSets.getByName(variant).manifest.srcFile("src/direct/AndroidManifest.xml")
+        }
     }
 }
 

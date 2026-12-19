@@ -66,6 +66,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let changed = result.is_some() || revoked;
     if cfg!(mobile)
+        && updater::supported_for_current_install()
         && let Some((_, confirmed, result)) = &result
     {
         let delay =
@@ -164,6 +165,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     let apk_due = cfg!(all(target_os = "android", not(test)))
+        && updater::supported_for_current_install()
         && updates.apk_refresh.is_none_or(|due| Instant::now() >= due)
         && !rune_theme_codenomad::shell::is_headless();
     if updates.check.is_none() && (updates.manual || apk_due) {

@@ -60,7 +60,10 @@ const stagePackage = async iconBuffer => {
     const fixtureRoot = path.dirname(fileURLToPath(import.meta.url))
     const output = args.find(arg => arg.startsWith('-Poutput=')).slice('-Poutput='.length)
     const task = args.at(-1)
-    const relativeApk = task === 'assembleRelease'
+    if (!args.includes('-PplayStore=' + (task === 'bundleRelease'))) throw Error('channel mismatch')
+    const relativeApk = task === 'bundleRelease'
+      ? 'outputs/bundle/release/codenomad-rune-android-release.aab'
+      : task === 'assembleRelease'
       ? 'outputs/apk/release/codenomad-rune-android-release-unsigned.apk'
       : 'outputs/apk/debug/codenomad-rune-android-debug.apk'
     const apkPath = path.join(output, relativeApk)
@@ -93,7 +96,9 @@ const stagePackage = async iconBuffer => {
       windowsHide: true,
     })
     const [gradle, apk] = output.trim().split(/\r?\n/)
-    const expectedApk = extraArgs.includes('--release')
+    const expectedApk = extraArgs.includes('--play')
+      ? 'codenomad-rune-android-release.aab'
+      : extraArgs.includes('--release')
       ? 'codenomad-rune-android-release-unsigned.apk'
       : 'codenomad-rune-android-debug.apk'
     assert.ok(apk.endsWith(expectedApk), `unexpected APK path: ${apk}`)
@@ -135,6 +140,14 @@ test('Android packaging forwards release metadata, stages the launcher icon and 
       ],
       appResources: 'target/rune-android/res',
     })
+    assert.deepEqual(packageWith('--play', '--release', '--version', '2.0.0', '--version-code', '1'), {
+      task: 'bundleRelease',
+      versionArgs: [
+        '-PappVersionName=2.0.0',
+        '-PappVersionCode=1',
+      ],
+      appResources: 'target/rune-play/res',
+    })
   } finally {
     await rm(root, {recursive: true, force: true})
   }
@@ -151,12 +164,26 @@ test('Android packaging refuses invalid metadata before invoking Gradle', () => 
       assert.ok(result.stderr.includes(`Pass ${option} with`), result.stderr)
     }
   }
+  for (const args of [
+    ['--play', '--abi', 'arm64-v8a', '--version', '2.0.0', '--version-code', '1'],
+    ['--play', '--release', '--abi', 'x86_64', '--version', '2.0.0', '--version-code', '1'],
+    ['--play', '--release', '--abi', 'arm64-v8a', '--version', '2.0.0'],
+  ]) {
+    const result = spawnSync(process.execPath, [script, ...args], {encoding: 'utf8', windowsHide: true})
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('Play requires --release, --version, --version-code and --abi arm64-v8a'), result.stderr)
+  }
 })
 
-test('the Android application declares the adaptive launcher icon', async () => {
-  const manifest = await readFile(fileURLToPath(new URL('../../packages/rune-app/android/src/main/AndroidManifest.xml', import.meta.url)), 'utf8')
-  assert.match(manifest, /android:icon="@mipmap\/ic_launcher"/)
-  assert.match(manifest, /android:roundIcon="@mipmap\/ic_launcher"/)
+test('the Android application declares the adaptive launcher icon and keeps APK installer permissions in direct builds only', async () => {
+  const mainManifest = await readFile(fileURLToPath(new URL('../../packages/rune-app/android/src/main/AndroidManifest.xml', import.meta.url)), 'utf8')
+  assert.match(mainManifest, /android:icon="@mipmap\/ic_launcher"/)
+  assert.match(mainManifest, /android:roundIcon="@mipmap\/ic_launcher"/)
+  assert.doesNotMatch(mainManifest, /REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION|ApkUpdateProvider|ApkInstallReceiver/)
+  const directManifest = await readFile(fileURLToPath(new URL('../../packages/rune-app/android/src/direct/AndroidManifest.xml', import.meta.url)), 'utf8')
+  assert.match(directManifest, /REQUEST_INSTALL_PACKAGES/)
+  assert.match(directManifest, /ApkUpdateProvider/)
+  assert.match(directManifest, /ApkInstallReceiver/)
 })
 
 test('Android packaging stages an opaque icon source without flattening it onto the background', async () => {
