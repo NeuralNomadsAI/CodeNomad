@@ -33,7 +33,7 @@ Seçilen sağ panel sekmesi ve Dosyalar modu her proje sekmesi için ayrı kayde
 
 Kontrast, renkler için **Kaydet** işleminden bağımsız olarak hemen uygulanır ve kaydedilir. Seçili paleti, düzenlenebilir renkleri ve konuşma taslağını koruyarak görünümü uyarlar. **i**, Otomatik modunda geçerli kontrast durumunu gösterir.
 
-Kullanıcı arayüzü, bir konuşmayı yeniden başlatmadan güncellenir. İbranice sağdan sola düzeni kullanır; kod ve teknik değerler kendi yönlerinde okunabilir durumda kalır. Dil seçimi, mevcut mesajların veya aracı talimatlarının dilini değil, arayüz metnini değiştirir. Yerel masaüstü menüleri, bir CodeNomad penceresi yüklendikten sonra arayüz diline geçer.
+Kullanıcı arayüzü, bir konuşmayı yeniden başlatmadan güncellenir. İbranice sağdan sola düzeni kullanır; kod ve teknik değerler kendi yönlerinde okunabilir durumda kalır. Dil seçimi, mevcut mesajların veya aracı talimatlarının dilini değil, arayüz metnini değiştirir. Yerel masaüstü menüleri, bir CodeNomad penceresi yüklendikten sonra arayüz diline geçer. Web uygulamasında, Ayarlar'da bir dil seçilene kadar arayüz tarayıcının dilini izler; bu seçim oturum açmadan önce de yapılabilir ve bağlı bir sunucunun ayarları geçerli olana kadar cihazda saklanır; adrese `?locale=<code>` eklemek bu davranışı geçersiz kılar.
 
 Renklerin okunması zorlaşırsa **Kontrast → Açık** seçin. Yerleşik bir palet seçebilir veya düzenlenen paleti sıfırlayabilirsiniz. Paletler arasında geçiş yapmak, kaydedilmemiş renk düzenlemelerini iptal etmenizi isteyebilir; konuşma taslağınız korunur.
 

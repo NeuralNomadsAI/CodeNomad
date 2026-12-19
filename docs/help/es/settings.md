@@ -33,7 +33,7 @@ La pestaña seleccionada del panel derecho y el modo de Archivos se guardan por 
 
 El contraste se aplica y guarda inmediatamente, independientemente de **Guardar** los colores. Adapta la visualización y conserva la paleta seleccionada, los colores editables y el borrador de conversación. La **i** muestra el estado actual del contraste en Auto.
 
-La interfaz se actualiza sin reiniciar una conversación. El hebreo usa disposición de derecha a izquierda; el código y los valores técnicos siguen legibles en su propia dirección. La selección de idioma cambia el texto de la interfaz, no el idioma de los mensajes existentes ni las instrucciones del agente. Los menús nativos de escritorio pasan al idioma de la interfaz en cuanto se ha cargado una ventana de CodeNomad.
+La interfaz se actualiza sin reiniciar una conversación. El hebreo usa disposición de derecha a izquierda; el código y los valores técnicos siguen legibles en su propia dirección. La selección de idioma cambia el texto de la interfaz, no el idioma de los mensajes existentes ni las instrucciones del agente. Los menús nativos de escritorio pasan al idioma de la interfaz en cuanto se ha cargado una ventana de CodeNomad. En la aplicación web, la interfaz sigue el idioma del navegador hasta que se elige un idioma en los ajustes, una elección posible antes de iniciar sesión y conservada en el dispositivo hasta que prevalezcan los ajustes de un servidor conectado; añadir `?locale=<code>` a la dirección lo sustituye.
 
 Si los colores se vuelven difíciles de leer, elige **Contraste → Activado**. También puedes seleccionar una paleta integrada o restablecer la editada. Cambiar de paleta puede pedir que descartes ediciones de color sin guardar; el borrador de conversación se conserva.
 
