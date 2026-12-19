@@ -3,6 +3,7 @@
 [README](../README.md): installation and usage.
 [architecture](architecture.md): ownership and code locations.
 [AGENTS.md](../AGENTS.md): global rules and binding area-document index.
+[Quality investigations](QUALITY.md): structural checks, three-domain cycles, duplicate code, dependency and performance measurements.
 
 ## Runtime and ownership
 
