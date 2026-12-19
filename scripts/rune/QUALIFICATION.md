@@ -50,6 +50,12 @@ wasm-bindgen --target web --out-name probe --out-dir "$CARGO_TARGET_DIR/browser-
 node packages/rune-app/fixtures/browser-notifications.mjs "$CARGO_TARGET_DIR/browser-notifications"
 ```
 
+La sonde `packages/rune-app/tests/probes/collation_web.rs` inclut le `src/platform/collation.rs` réel via `#[path]` et expose `sort_files` ; le pilote `scripts/rune/files-collation.mjs --bindgen <wasm-bindgen-absolu>` qualifie dans Chromium headless le tri des fichiers par le WASM : `CARGO_TARGET_DIR` absolu et existant, `wasm-bindgen` à la version de `Cargo.lock`, build hors ligne et verrouillé, CSP stricte. Chaque contexte (par défaut, en-US, fr-FR, sv-SE, tr-TR, de-DE) compare l’ordre renvoyé au tri de référence `localeCompare` du même navigateur et aligne la locale résolue du WASM sur celle de `Intl.Collator`, conserve les cas Unicode sensibles à la locale, puis rejette un environnement `Intl` ou un `Array.prototype.sort` dégradés :
+
+```sh
+CARGO_TARGET_DIR=<cache absolu> node scripts/rune/files-collation.mjs --bindgen ~/.cargo/bin/wasm-bindgen
+```
+
 La sonde `packages/rune-app/tests/probes/strings_web.rs` inclut le `src/strings.rs` réel via `#[path]` et expose `ui_locale()` ; le pilote `scripts/rune/strings-locale.mjs --bindgen <wasm-bindgen-absolu>` qualifie dans Chromium headless la résolution de locale réelle de l’application web : `CARGO_TARGET_DIR` absolu et existant, `wasm-bindgen` à la version de `Cargo.lock`, build hors ligne et verrouillé, CSP stricte. Quatre scénarios sur des pages fraîches (la locale du produit se met en cache dans une `OnceLock`) vérifient que le paramètre `?locale=` l’emporte, que le choix enregistré dans `localStorage` (`codenomad.locale`) passe devant la langue du navigateur, que `zh-CN` donne `zh-Hans` et qu’une langue sans correspondance retombe sur `en` :
 
 ```sh
