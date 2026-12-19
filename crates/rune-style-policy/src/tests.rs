@@ -60,6 +60,8 @@ fn rejects_literals_aliases_calculations_ufcs_structs_and_macros() {
         "fn v(rt: &mut rune::Runtime<()>) { rt.set_visible_viewport(Some([0., 0., 320., 480.])); }",
         "fn v(rt: &mut rune::Runtime<()>) { rt.set_unoccluded_viewport_size(Some((320., 480.))); }",
         "fn v(rt: &mut rune::Runtime<()>) { rt.set_keyboard_resizes_viewport(true); }",
+        "fn v(cx: &mut rune::Cx<()>) { cx.keyboard_shift(Default::default()); }",
+        "fn v(){ rune::row().window_drag_thresholded(); }",
         "fn v(){ el.on_edge_drag(edge, 24., handler); }",
         "fn v(){ el.line_widget_auto(0, child); }",
         "fn v(){ el.line_widget_with_height(0, height, child); }",
