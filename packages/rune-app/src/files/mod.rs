@@ -2,6 +2,7 @@ pub mod document;
 mod errors;
 pub(crate) mod html_preview;
 mod layout;
+mod links;
 mod markdown_images;
 mod presentation;
 pub mod reader;

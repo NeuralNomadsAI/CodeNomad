@@ -244,7 +244,17 @@ pub(super) fn help_for_scope(
     path_in_scope(native, host, href).map(|_| t("markdown.link.fileOpens").into())
 }
 
+/// The href as a path relative to the absolute `base`, when the destination stays
+/// lexically inside `base`: `file:` URLs decode to a host path, absolute paths must
+/// share the base's root, and scheme-like hrefs (`http:`, `javascript:`, …) are rejected.
 fn resolve(href: &str, base: &str) -> Option<String> {
+    resolve_scoped(href, base, base)
+}
+
+/// [`resolve`] with the resolution base and the containment root apart: the href resolves
+/// against `base` (at or under the absolute `scope`) and the destination must stay inside
+/// `scope`, so a document's `..` can climb to the scope without leaving it.
+pub(crate) fn resolve_scoped(href: &str, base: &str, scope: &str) -> Option<String> {
     let trimmed = href.trim();
     if trimmed.len() > 32768 || trimmed.is_empty() {
         return None;
@@ -277,26 +287,29 @@ fn resolve(href: &str, base: &str) -> Option<String> {
     if root.is_empty() || base.starts_with('/') {
         return None;
     }
+    let scope = scope.replace('\\', "/");
+    let (scope_root, scope) = prefix(&scope);
+    if !root.eq_ignore_ascii_case(scope_root) || scope.starts_with('/') {
+        return None;
+    }
     let (other_root, path) = prefix(&path);
-    let (base, resolved) = if other_root.is_empty() {
-        (
-            normalize(base.split('/')),
-            normalize(base.split('/').chain(path.split('/'))),
-        )
+    let resolved = if other_root.is_empty() {
+        normalize(base.split('/').chain(path.split('/')))
     } else if root.eq_ignore_ascii_case(other_root) {
-        (normalize(base.split('/')), normalize(path.split('/')))
+        normalize(path.split('/'))
     } else {
         return None;
     };
-    let inside = resolved.len() > base.len()
-        && base.iter().zip(&resolved).all(|(a, b)| {
+    let scope = normalize(scope.split('/'));
+    let inside = resolved.len() > scope.len()
+        && scope.iter().zip(&resolved).all(|(a, b)| {
             if root == "/" {
                 a == b
             } else {
                 a.to_lowercase() == b.to_lowercase()
             }
         });
-    inside.then(|| resolved[base.len()..].join("/"))
+    inside.then(|| resolved[scope.len()..].join("/"))
 }
 
 fn is_windows_drive(path: &str) -> bool {

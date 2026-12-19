@@ -109,6 +109,14 @@ in place; session previews stay open. Hiding the panel leaves the reader open.
 Local content refreshes with owned filesystem events, while a commit diff
 is bound to its commit and path (`packages/rune-app/src/files/reader.rs`,
 `packages/rune-app/src/files/ui.rs`, `packages/rune-app/src/git/preview.rs`).
+Rendered Markdown links dispatch like transcript links
+(`packages/rune-app/src/files/links.rs`): a plain click opens validated
+`http`/`https`/`mailto` destinations in the system browser and workspace
+destinations inside the reader, resolved against the document's directory and
+then the browsed directory while staying inside it. Middle or Ctrl/Cmd clicks
+open the backend-resolved URL externally; Shift/Alt and other clicks,
+same-document anchors, `file:` URLs and destinations that leave the browsed
+scope do nothing.
 Stage, unstage and commit settlement invalidate shared Changes, History and
 Files data. A local Git preview refresh or action UI update requires the
 original checkout and tree epoch (`packages/rune-app/src/git/settle.rs`).

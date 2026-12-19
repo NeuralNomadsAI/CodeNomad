@@ -5,6 +5,7 @@ use std::{borrow::Cow, rc::Rc};
 pub(in crate::chat) mod bare_paths;
 mod project;
 pub(crate) use project::display_path;
+pub(crate) use project::resolve_scoped;
 pub(super) use project::{native_file, open_native};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -64,10 +65,13 @@ fn help_for_origin(href: &str, origin: Option<&str>) -> Option<String> {
     .then(|| crate::strings::t("markdown.link.loopbackOnHost").into())
 }
 
-pub(crate) fn open_external(href: &str, tx: &mut Tx) {
-    if let Some(url) = openable_external(href) {
-        let _ = tx.open_url(&url);
-    }
+/// Opens a validated external `http`/`https`/`mailto` destination; returns whether it opened.
+pub(crate) fn open_external(href: &str, tx: &mut Tx) -> bool {
+    let Some(url) = openable_external(href) else {
+        return false;
+    };
+    let _ = tx.open_url(&url);
+    true
 }
 
 fn openable_external(href: &str) -> Option<String> {

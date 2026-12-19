@@ -516,10 +516,8 @@ impl Ui {
         }
         false
     }
-    pub fn reader_link(&self, target: &str, tx: &mut rune::Tx) {
-        if let Some(url) = self.backend.file_link(target) {
-            let _ = tx.open_url(&url);
-        }
+    pub fn reader_link(&mut self, href: &str, tx: &mut rune::Tx) {
+        super::links::open(self, href, tx);
     }
     pub fn close_reader(&mut self) {
         self.session_preview = false;
