@@ -95,7 +95,7 @@ compiled ARM64 library. It stages an unsigned AAB under `target/rune-play`
 with application ID `org.neuralnomadsai.codenomad`. The Play activity uses
 Rune directly (`packages/rune-app/android/src/play/kotlin/DistributionActivity.kt`),
 and store builds skip the GitHub updater (`packages/rune-app/src/platform/updater/check.rs`,
-`packages/rune-app/src/settings/info.rs`). Only direct APK builds include the
+`packages/rune-app/src/settings/info.rs`, `packages/rune-app/src/launcher/desktop_updates/poll.rs`). Only direct APK builds include the
 installer activity hooks, permissions, receiver and update provider from
 `packages/rune-app/android/src/direct`.
 
