@@ -88,3 +88,14 @@ test("errors never retry mutations; native error envelopes, abort and origin fen
   await assert.rejects(fetch(`${endpoint.url}/api/session/s`, { method: "PATCH", signal: controller.signal }), { name: "AbortError" })
   await assert.rejects(fetch("http://127.0.0.1:4322/api/session"), /origin mismatch/)
 })
+
+test("304 Not Modified conditional GET responses pass through without throwing or synthesizing JSON", async () => {
+  const endpoint = { url: "http://127.0.0.1:4321" }
+  rememberRuntime(endpoint, { version: MINIMUM, pid: 3, discovery: "info" })
+  const etag = 'W/"catalog-etag-264"'
+  const fetch = createRuntimeFetch(endpoint, async () => new Response(null, { status: 304, headers: { etag } }))
+  const response = await fetch(`${endpoint.url}/api/agent`, { headers: { "if-none-match": etag } })
+  assert.equal(response.status, 304)
+  assert.equal(response.headers.get("etag"), etag)
+  assert.equal(response.body, null)
+})

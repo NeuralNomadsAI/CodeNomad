@@ -93,7 +93,12 @@ export async function forwardRuntimeRequest(args: {
       const value = response.headers.get(name)
       if (value !== null) args.reply.header(name, value)
     }
-    if (!response.body) { confirmed = definitive; release(); return args.reply.send() }
+    if (!response.body || response.status === 204 || response.status === 205 || response.status === 304) {
+      void response.body?.cancel().catch(() => {})
+      confirmed = definitive
+      release()
+      return args.reply.send()
+    }
     if (args.transform && response.ok && /^application\/json\b/i.test(response.headers.get("content-type") ?? "")) {
       let text: string
       try { text = await response.text() } catch {

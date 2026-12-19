@@ -65,3 +65,40 @@ test("a transform rewrites only successful JSON responses and releases each requ
     assert.equal(invalidations, 0)
   } finally { await app.close(); await upstream.close() }
 })
+
+test("304 Not Modified conditional responses preserve ETag without invalidating the shared connection", async () => {
+  const etag = 'W/"agent-catalog-264"'
+  const upstream = Fastify()
+  upstream.get("/api/agent", async (request, reply) => {
+    if (request.headers["if-none-match"] === etag) {
+      return reply.code(304).header("etag", etag).send()
+    }
+    return reply.header("etag", etag).send({ data: [{ name: "build" }] })
+  })
+  await upstream.listen({ host: "127.0.0.1", port: 0 })
+  const endpoint = { url: `http://127.0.0.1:${(upstream.server.address() as { port: number }).port}` }
+  const service = new OpenCodeSharedService()
+  await service.client({ kind: "lifecycle", identity: "fixture-304", lifecycle: { discover: async () => endpoint, ensure: async () => endpoint } })
+  const connection = await service.acquire()
+  const app = Fastify()
+  let releases = 0, invalidations = 0
+  app.get("/agent", (request, reply) => forwardRuntimeRequest({
+    request, reply, url: `${endpoint.url}/api/agent`, body: undefined,
+    headers: request.headers["if-none-match"] ? { "if-none-match": request.headers["if-none-match"] } : {},
+    fetch: connection.fetch,
+    invalidate: () => { invalidations++; connection.invalidate() },
+    release: () => { releases++ },
+  }))
+  try {
+    const first = await app.inject("/agent")
+    assert.equal(first.statusCode, 200)
+    assert.equal(first.headers.etag, etag)
+    const second = await app.inject({ method: "GET", url: "/agent", headers: { "if-none-match": etag } })
+    assert.equal(second.statusCode, 304)
+    assert.equal(second.headers.etag, etag)
+    assert.equal(second.body, "")
+    assert.equal(releases, 2)
+    assert.equal(invalidations, 0)
+    assert.doesNotThrow(connection.assertCurrent)
+  } finally { await service.shutdown(); await app.close(); await upstream.close() }
+})
