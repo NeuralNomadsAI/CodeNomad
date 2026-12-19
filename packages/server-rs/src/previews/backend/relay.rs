@@ -652,6 +652,15 @@ pub(super) async fn business(
         headers.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
         return super::super::proxy::make(status, headers, Json(value).into_response().into_body());
     }
+    if matches!(method, Method::GET | Method::HEAD)
+        && matches!(status, Status::OK | Status::NOT_MODIFIED)
+        && super::relay_cache::is_opencode_catalog_route(workspace_route)
+    {
+        super::relay_cache::apply_catalog_cache_headers(response.headers(), &mut headers);
+    }
+    if status == Status::NOT_MODIFIED {
+        return super::super::proxy::make(status, headers, Body::empty());
+    }
     let body = response.bytes_stream().take_until(async move {
         tokio::select! { _ = principal.cancelled() => {}, _ = g.signal.cancelled() => {} }
     });
