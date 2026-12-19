@@ -24,8 +24,12 @@ impl Fixture {
     }
 
     async fn with_origins(enabled: bool, origins: Vec<String>) -> Self {
+        Self::with_port(enabled, origins, 0).await
+    }
+
+    async fn with_port(enabled: bool, origins: Vec<String>, port: u16) -> Self {
         let dir = crate::shared::test_dir("rc-approval");
-        let app = build_app(&dir, 0, origins, false, enabled);
+        let app = build_app(&dir, port, origins, false, enabled);
         app.remote_control.set_opener(Arc::new(|req| {
             Box::pin(async move {
                 let (tunnel, _) = FakeTunnel::live(&req.route);
@@ -487,6 +491,7 @@ async fn device_approval_direct_https_isolated_from_other_origins_and_tunnel() {
     let fx = Fixture::with_origins(true, origins.to_vec()).await;
     let tunnel_device = fx.pair(&fx.first_link).await;
     let direct = Router::new()
+        .merge(auth::routes())
         .merge(auth::remote_routes())
         .layer(from_fn_with_state((fx.app.clone(), None), auth::remote::admit))
         .layer(axum::middleware::from_fn(move |mut req: axum::extract::Request, next: axum::middleware::Next| {
@@ -611,4 +616,103 @@ async fn device_approval_bench_refuses_even_on_an_active_tunnel() {
     assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE);
     assert_eq!(response.json::<Value>().await.unwrap()["code"], "approval_unavailable");
     stop_route(State(fx.app.clone())).await;
+}
+
+#[tokio::test]
+async fn device_approval_local_host_can_approve_and_refuse_pending_requests() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let fx = Fixture::with_port(true, vec![], addr.port()).await;
+    let _paired = fx.pair(&fx.first_link).await;
+    let local = Router::new()
+        .merge(crate::meta::routes())
+        .merge(auth::routes())
+        .merge(auth::local_routes())
+        .layer(from_fn_with_state(fx.app.clone(), auth::admit))
+        .with_state(fx.app.clone());
+    let base = format!("http://{addr}");
+    let local_task = tokio::spawn(async move { axum::serve(listener, local).await.unwrap() });
+
+    let meta: Value = fx.client.get(format!("{base}/api/meta")).send().await.unwrap().json().await.unwrap();
+    assert!(meta["capabilities"].as_array().unwrap().iter().any(|cap| cap == "device-approval"));
+
+    // Requester routes remain HTTPS-only and never open on loopback.
+    assert_eq!(fx.client.post(format!("{base}{ROOT}")).send().await.unwrap().status(), Status::NOT_FOUND);
+    assert_eq!(
+        fx.client.post(format!("{base}{CLAIM}")).json(&json!({"proof":"x"})).send().await.unwrap().status(),
+        Status::NOT_FOUND
+    );
+    assert_eq!(
+        fx.client.post(format!("{base}{CANCEL}")).json(&json!({"proof":"x"})).send().await.unwrap().status(),
+        Status::NOT_FOUND
+    );
+
+    let idle: Value = fx.client.get(format!("{base}{ROOT}")).send().await.unwrap().json().await.unwrap();
+    assert!(idle["pending"].is_null());
+    assert_eq!(idle["devices"], json!([]));
+
+    // Approve a pending tunnel request from the local host.
+    let ticket = fx.create().await;
+    let pending: Value = fx.client.get(format!("{base}{ROOT}")).send().await.unwrap().json().await.unwrap();
+    let id = pending["pending"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        fx.client
+            .post(format!("{base}{DECISION}"))
+            .json(&json!({"action":"approve","id":id,"code":"222222"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        fx.client
+            .post(format!("{base}{DECISION}"))
+            .json(&json!({"action":"approve","id":id,"code":ticket["code"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT
+    );
+    let claimed = fx.claim(&ticket["proof"]).await;
+    assert_eq!(claimed.status(), Status::OK);
+    let cookie = Fixture::cookie(&claimed);
+    assert_eq!(claimed.json::<Value>().await.unwrap()["state"], "approved");
+    let inventory = fx.snapshot(&cookie).await;
+    assert_eq!(inventory["devices"].as_array().unwrap().len(), 2);
+    assert!(inventory["devices"][1].get("approvedBy").is_none());
+
+    local_task.abort();
+    stop_route(State(fx.app.clone())).await;
+
+    // Refuse a pending tunnel request from the local host.
+    let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = listener2.local_addr().unwrap();
+    let fx2 = Fixture::with_port(true, vec![], addr2.port()).await;
+    let _paired2 = fx2.pair(&fx2.first_link).await;
+    let local2 = Router::new()
+        .merge(auth::routes())
+        .merge(auth::local_routes())
+        .layer(from_fn_with_state(fx2.app.clone(), auth::admit))
+        .with_state(fx2.app.clone());
+    let base2 = format!("http://{addr2}");
+    let local_task2 = tokio::spawn(async move { axum::serve(listener2, local2).await.unwrap() });
+    let second = fx2.create().await;
+    let pending: Value = fx2.client.get(format!("{base2}{ROOT}")).send().await.unwrap().json().await.unwrap();
+    let second_id = pending["pending"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        fx2.client
+            .post(format!("{base2}{DECISION}"))
+            .json(&json!({"action":"refuse","id":second_id}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT
+    );
+    assert_eq!(fx2.claim(&second["proof"]).await.json::<Value>().await.unwrap()["state"], "refused");
+
+    local_task2.abort();
+    stop_route(State(fx2.app.clone())).await;
 }

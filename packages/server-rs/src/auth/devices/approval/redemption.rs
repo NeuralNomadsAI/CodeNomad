@@ -88,13 +88,16 @@ fn write_device(
     file: &std::path::Path,
     doc: &mut Document,
 ) -> Result<(Value, String), Refusal> {
-    let Approval { approver, principal, name } = approval;
-    let approved_by = persisted_approver(doc, approver.id, channel)?.name.clone();
+    let Approval { approver, name } = approval;
+    let approved_by = match &approver {
+        Approver::Host => None,
+        Approver::Device { admission, .. } => Some(persisted_approver(doc, admission.id, channel)?.name.clone()),
+    };
     doc.devices.retain(Device::live);
     if doc.devices.len() >= MAX_DEVICES {
         return Err(Refusal::Full);
     }
-    let (device, token) = make_device(name, device_origin(channel), ticket.saved_server, Some(approved_by))
+    let (device, token) = make_device(name, device_origin(channel), ticket.saved_server, approved_by)
         .map_err(|_| Refusal::Unavailable)?;
     let visible = device.public();
     doc.devices.push(device);
@@ -102,8 +105,10 @@ fn write_device(
     persist_doc_with(file, doc, |temporary, target| {
         // The disk lock is already held. Hold the live authority locks only across the atomic
         // rename, after writing and syncing the temporary file.
-        match with_approver(app, channel, approver, &principal, |d| {
-            persisted_approver(doc, approver.id, channel)?;
+        let finish = |d: &mut Devices| {
+            if let Approver::Device { admission, .. } = &approver {
+                persisted_approver(doc, admission.id, channel)?;
+            }
             let Some(index) = d
                 .approvals
                 .receipts
@@ -115,7 +120,12 @@ fn write_device(
             fs::rename(temporary, target).map_err(|_| Refusal::Unavailable)?;
             d.approvals.receipts.remove(index);
             Ok(())
-        }) {
+        };
+        let outcome = match &approver {
+            Approver::Host => with_channel(app, channel, finish),
+            Approver::Device { admission, principal } => with_approver(app, channel, *admission, principal, finish),
+        };
+        match outcome {
             Ok(()) => Ok(()),
             Err(error) => {
                 refusal = error;

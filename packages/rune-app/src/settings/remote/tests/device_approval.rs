@@ -307,3 +307,87 @@ fn saved_device_approval_requires_a_code_and_dispatches_to_the_saved_profile() {
         );
     });
 }
+
+#[test]
+fn local_host_embeds_pending_approval_in_devices_card_and_copies_tunnel_url() {
+    platform::block_on(async {
+        let pending = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let server_pending = pending.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let body = match (method, path) {
+                ("GET", "/api/meta") => json!({
+                    "serverId":"local-host","apiContract":1,"localRequest":true,
+                    "capabilities":["remote-control","device-approval"]
+                }),
+                ("GET", "/api/remote-control/status") => json!({
+                    "enabled":true,"state":"connected","remoteUrl":"https://demo.opentunnel.xyz",
+                    "manageable":true,"pairedDevices":1,"previews":false,"directOrigins":[]
+                }),
+                ("GET", "/api/remote-control/devices") => json!({
+                    "devices":[{
+                        "id":"dev-1","name":"Phone · Safari","createdAt":"2026-12-07T03:04:05Z",
+                        "lastSeenAt":"2026-12-07T03:04:05Z"
+                    }]
+                }),
+                ("GET", "/api/remote-control/device-requests") => {
+                    let req = server_pending.load(std::sync::atomic::Ordering::Acquire).then(|| {
+                        json!({
+                            "id":"req-local","device":"Tablet · Chrome","createdAt":"2026-12-07T03:04:05Z"
+                        })
+                    });
+                    json!({"pending":req,"devices":[]})
+                }
+                ("POST", "/api/remote-control/device-requests/decision") => {
+                    server_pending.store(false, std::sync::atomic::Ordering::Release);
+                    return (204, "application/json", String::new());
+                }
+                _ => json!({}),
+            };
+            (200, "application/json", body.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        let backend = rt.state.shared.borrow().backend.clone().unwrap();
+        backend.attest_server().await.unwrap();
+        rt.state.shared.borrow_mut().main_wake = Some(rt.state.wake.clone());
+        let tick = |rt: &mut Runtime<Harness>| {
+            rt.update(|s, _| {
+                let mut prefs = s.shared.borrow_mut();
+                prefs.poll();
+                prefs
+                    .device_approval
+                    .poll(Some(&backend), None, true, &s.wake);
+                s.remote.poll(&prefs, &s.wake);
+            });
+            rt.frame(0.02);
+        };
+        for _ in 0..100 {
+            tick(&mut rt);
+            if rt.find("remote-control-copy-url").is_some()
+                && rt.find("device-approval-code-req-local").is_some()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(rt.find("remote-control-copy-url").is_some());
+        assert!(rt.find("device-approval-code-req-local").is_some());
+        let a11y = rt.a11y_json();
+        let heading =
+            crate::strings::with_locale("en", || crate::strings::t("remoteControl.devices.title"));
+        assert_eq!(a11y.matches(heading).count(), 1);
+        click(&mut rt, "device-approval-code-req-local");
+        rt.paste("H6P3WD");
+        rt.frame(0.02);
+        click(&mut rt, "device-approve");
+        for _ in 0..100 {
+            tick(&mut rt);
+            if rt.find("device-approval-code-req-local").is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(rt.find("device-approval-code-req-local").is_none());
+        assert_eq!(rt.a11y_json().matches(heading).count(), 1);
+    });
+}

@@ -36,9 +36,9 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 ## Eşleştirilmiş bir cihazdan yeni cihaz ekleyin {#add-device-from-paired-one}
 
 1. Yeni cihazda Uzaktan Kontrol adresini veya [doğrulanmış doğrudan HTTPS adresini](#direct-https) tarayıcıda açın ya da CodeNomad’da **Gözat → Sunucu adresi veya bağlantısı** alanına girin. **Erişim iste** seçeneğini kullanın. CodeNomad’ın ilk bağlantı ekranında **Sunucu adresi veya bağlantısı** alanını kullanın.
-2. Bir isteği onaylamak veya reddetmek için aynı adrese bağlı eşleştirilmiş cihazda CodeNomad uygulamasını ya da CodeNomad web istemcisini kullanın. **Ayarlar → Uzak Erişim → Eşleştirilmiş cihazlar** bölümünü açın. **Cihaz erişim isteği** altında yeni cihazdaki **Onay kodu**nu yazıp **Onayla**’yı seçin. Onay vermemek için **Reddet**’i seçin. Kayıtlı sunucuyu ayarları açmadan önce **Gözat** bölümünden seçin.
+2. Bir isteği onaylamak veya reddetmek için ana bilgisayarda CodeNomad’u (masaüstü uygulaması veya yerel loopback web arayüzü) ya da aynı adrese bağlı eşleştirilmiş cihazda CodeNomad’u kullanın. **Ayarlar → Uzak Erişim → Eşleştirilmiş cihazlar** bölümünü açın. **Cihaz erişim isteği** altında yeni cihazdaki **Onay kodu**nu yazıp **Onayla**’yı seçin. Onay vermemek için **Reddet**’i seçin. Kayıtlı sunucuyu ayarları açmadan önce **Gözat** bölümünden seçin.
 
-İsteği yalnızca aynı bağlantıda eşleştirilmiş bir cihaz onaylayabilir. Her iki cihazda aynı tüneli veya aynı doğrudan HTTPS adresini kullanın. İsteklerin süresi üç dakikada dolar. Bekleyen isteği geri çekmek için eşleştirme sayfasında veya CodeNomad’da **İptal**’i seçin. Uygulama içi bildirimi görmek için eşleştirilmiş cihazda CodeNomad’u açık tutun.
+İsteği yalnızca ana bilgisayar veya aynı bağlantıda eşleştirilmiş bir cihaz onaylayabilir: uzaktan onaylayan cihazların istek gönderen cihazla aynı tüneli veya aynı doğrudan HTTPS adresini kullanması gerekir. İsteklerin süresi üç dakikada dolar. Bekleyen isteği geri çekmek için eşleştirme sayfasında veya CodeNomad’da **İptal**’i seçin. Uygulama içi bildirimi görmek için ana bilgisayarda veya eşleştirilmiş cihazda CodeNomad’u açık tutun.
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
