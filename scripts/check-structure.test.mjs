@@ -218,6 +218,29 @@ describe("check-structure ratchet", () => {
     ])
   })
 
+  test("reports a directed triangle once with source paths, outside the bidirectional baseline", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "cn-structure-"))
+    const root = "packages/server-rs/src"
+    try {
+      const files = [
+        write(dir, `${root}/c.rs`, "use crate::a::x;\n#[cfg(test)] mod helper;\n"),
+        write(dir, `${root}/c/helper.rs`, "use crate::d::x;\n"),
+        write(dir, `${root}/d.rs`, "use crate::b::x;\n"),
+        write(dir, `${root}/b.rs`, "use crate::c::x;\n"),
+        write(dir, `${root}/a/z.rs`, "use crate::b::x;\n"),
+        write(dir, `${root}/a/mod.rs`, "use crate::b::y;\n#[cfg(test)] use crate::c::y;\n"),
+        write(dir, `${root}/b/extra.rs`, "use crate::a::x;\n"),
+      ]
+      const triangles = []
+      const metrics = collectMetrics(dir, files, triangles)
+      expect(metrics.cycles[root]).toEqual(["a <-> b"])
+      expect(triangles).toEqual([`${root}: a -> b -> c -> a\n  ${root}/a/mod.rs\n  ${root}/b.rs\n  ${root}/c.rs`])
+      expect(metrics).toEqual(collectMetrics(dir, files))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("excludes external cfg(test), #[path], inline-mod, and crate-root test submodules while protecting dual-included prod mods", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "cn-structure-"))
     try {

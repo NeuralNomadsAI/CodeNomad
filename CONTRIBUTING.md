@@ -73,6 +73,8 @@ Examples: `fix/question-queue-ordering`, `feat/retry-tool-call`, `docs/contribut
 
 Run the checks matching the area you touched. [Rune CI](.github/workflows/rune-native.yml) runs the matrix for outside-contributor PRs to `dev` or `main` that match its path filters, and on pushes to `dev`. Root documentation and `dev-docs/` changes alone fall outside those PR path filters.
 
+For structural changes, run `bun run check:structure`. Add `--triangles` to list three-domain cycles in the app and server with one source file per dependency. The CI limit applies to reciprocal pairs; the three-domain report is informational. See [quality investigations](dev-docs/QUALITY.md) for scope and interpretation.
+
 ```bash
 # Formatting, lints, and style policy
 cargo +1.99.1 fmt --all -- --check
