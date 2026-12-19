@@ -33,3 +33,12 @@ test('overlapping web bundles keep their own Mermaid module while sharing the bu
     await rm(root, {recursive: true, force: true})
   }
 })
+
+test('web boot self-heal allowlist stays empty and reads worker slots for ownership', async () => {
+  const bootstrap = await readFile(new URL('./web-bootstrap.mjs', import.meta.url), 'utf8')
+  assert.equal(bootstrap.split('__RUNE_WEB_MESSAGES__').length, 2)
+  assert.match(bootstrap, /OWN_SERVICE_WORKERS\s*=\s*\[\]/) // no first-party worker is declared today
+  // scriptURL lives on the worker slots, never on the registration itself
+  assert.match(bootstrap, /active\?\.scriptURL \?\? waiting\?\.scriptURL \?\? installing\?\.scriptURL/)
+  assert.match(bootstrap, /if \(!url\) return false/) // own() tolerates slot-less registrations
+})
