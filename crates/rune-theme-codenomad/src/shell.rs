@@ -657,6 +657,9 @@ pub fn toggle<S: 'static>(
         .on_press_tx(activate)
         .build();
     let size = control_size(touch);
+    // Keep the fixed toggle above sibling columns and floating drawers inside
+    // `session-shell`, without lifting it into Rune's global raised pass above
+    // popovers, menus, and overlays.
     row()
         .size(size, size)
         .center()
@@ -666,7 +669,7 @@ pub fn toggle<S: 'static>(
             (!leading).then_some(side),
             None,
         )
-        .raise()
+        .paint_order(1)
         .child(button)
 }
 

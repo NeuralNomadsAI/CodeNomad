@@ -386,3 +386,103 @@ fn nested_select_inside_non_blocking_popover_closes_inner_before_outer() {
     assert!(!rt.state.outer_open);
     assert_eq!(focused_key(&mut rt).as_deref(), Some("outer-trigger"));
 }
+
+#[test]
+fn anchored_popover_paints_and_hit_tests_above_shell_panel_toggles() {
+    #[derive(Default)]
+    struct State {
+        popover_open: bool,
+        toggle_hits: usize,
+        popover_hits: usize,
+    }
+
+    let mut rt = Runtime::new(
+        State::default(),
+        |s, cx| {
+            layout::render(cx, |_| {
+                let frame = crate::shell::frame()
+                    .child(crate::shell::toggle(
+                        &crate::shell::icons::RIGHT,
+                        "Right panel",
+                        "right-panel-toggle",
+                        false,
+                        false,
+                        true,
+                        |s: &mut State, _| s.toggle_hits += 1,
+                    ))
+                    .child(
+                        crate::shell::columns().child(
+                            col()
+                                .w_full()
+                                .h_full()
+                                .pt(108.0)
+                                .items_end()
+                                .pr(12.0)
+                                .child(
+                                    layout::button("Info", false, |s: &mut State| {
+                                        s.popover_open = !s.popover_open;
+                                    })
+                                    .key("status-info-anchor"),
+                                ),
+                        ),
+                    );
+                let mut layers = Vec::new();
+                if s.popover_open {
+                    let surface = overlay_chrome(
+                        col()
+                            .key("status-info-popover")
+                            .w(260.0)
+                            .h(96.0)
+                            .on_press(|s: &mut State| s.popover_hits += 1)
+                            .child(text("Usage details")),
+                        true,
+                        PopoverBorder::Base,
+                        true,
+                    );
+                    layers.push(anchor_surface(
+                        surface,
+                        "status-info-anchor",
+                        Placement::Top,
+                        4.0,
+                        None,
+                        PopoverElevation::Floating,
+                        PopoverTransition::Identity,
+                    ));
+                }
+                layout::with_overlays(frame, layers)
+            })
+        },
+        (360.0, 240.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Without the popover open, the fixed toggle stays clickable above its sibling columns.
+    let (rx, ry) = rt.find("right-panel-toggle").expect("right-panel-toggle");
+    rt.pointer_down(rx, ry);
+    rt.pointer_up(rx, ry);
+    rt.frame(0.02);
+    assert_eq!(rt.state.toggle_hits, 1);
+
+    // Open the anchored top popover so it overlaps the right-panel toggle rect.
+    click(&mut rt, "status-info-anchor");
+    assert!(rt.state.popover_open);
+    let popover = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("status-info-popover"))
+        .expect("status-info-popover");
+    let [px, py, pw, ph] = popover.rect;
+    assert!(
+        rx >= px && rx <= px + pw && ry >= py && ry <= py + ph,
+        "popover ({px}, {py}, {pw}x{ph}) must overlap right-panel-toggle ({rx}, {ry})"
+    );
+
+    // Clicking at the toggle coordinates while covered by the popover must hit the popover, not
+    // the panel toggle underneath.
+    rt.pointer_down(rx, ry);
+    rt.pointer_up(rx, ry);
+    rt.frame(0.04);
+    assert_eq!(rt.state.popover_hits, 1);
+    assert_eq!(rt.state.toggle_hits, 1);
+}
