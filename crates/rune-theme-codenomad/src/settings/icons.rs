@@ -91,7 +91,7 @@ pub(super) fn section_icon(key: &str) -> &'static rune::Icon {
         "settings-providers" => &PLUG_ZAP,
         "settings-missions" => &FLAG,
         "settings-stats" => &BAR_CHART_3,
-        "settings-sidecars" => &GLOBE,
+        "settings-sidecars" => &crate::icons::APP_WINDOW,
         "settings-integrations" => &PUZZLE,
         "settings-config-files" => &FILE_COG,
         "settings-advanced" => &crate::shell::icons::SETTINGS,

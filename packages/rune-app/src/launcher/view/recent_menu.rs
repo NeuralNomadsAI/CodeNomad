@@ -21,6 +21,9 @@ pub(super) fn build_recent_menu(
     let Some(l) = s.screen.launcher() else {
         return (rune::el(), None);
     };
+    if l.saved_server.is_none() && !launcher::device_tabs::own_history(l) {
+        return (rune::el(), None);
+    }
     let scope = s.input_scope.clone();
     let key = entry.menu_key();
     let label = format!(
@@ -32,7 +35,7 @@ pub(super) fn build_recent_menu(
 
     let items = match &entry.kind {
         recent::RecentKind::Device(target) => {
-            if l.device_tabs.selected.is_some() {
+            if l.saved_server.is_some() {
                 return (rune::el(), None);
             }
             let id = target.key.clone();

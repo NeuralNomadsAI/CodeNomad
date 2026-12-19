@@ -424,10 +424,11 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     }
 
     if l.saved_server.is_none() || l.device_tabs.selected.is_some() {
-        if super::device_tabs::paired(l) || l.device_tabs.selected.is_some() {
+        if l.device_tabs.selected.is_some() {
             entries.clear();
         }
-        super::device_tabs::append(s, l, &mut entries, l.device_tabs.selected.as_deref());
+        let source = l.device_tabs.selected.as_deref().unwrap_or("computer");
+        super::device_tabs::append(s, l, &mut entries, Some(source));
     }
     // Sort newest-accessed entries first; entries without a timestamp preserve insertion order.
     entries.sort_by(|a, b| match (a.last_accessed, b.last_accessed) {

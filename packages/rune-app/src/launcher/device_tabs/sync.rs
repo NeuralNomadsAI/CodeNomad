@@ -148,12 +148,7 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         return changed;
     }
-    patch["os"] = if cfg!(target_arch = "wasm32") {
-        "web"
-    } else {
-        std::env::consts::OS
-    }
-    .into();
+    patch["os"] = super::client_os().into();
     h.sent = std::mem::take(&mut h.pending);
     for item in &h.sent {
         let Some(key) = item["key"].as_str() else {

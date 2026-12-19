@@ -177,10 +177,10 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
                 .launcher()
                 .is_some_and(|l| l.saved_server.is_none() && launcher::remote_host(l))
             {
-                // This fixture has no device-tabs capability. Only this client's opens are visible.
-                assert!(recent::collect_recent_entries(&s).is_empty());
-                launcher::menus::remember_recent(&mut s, path, 5000);
-                assert_eq!(recent::collect_recent_entries(&s).len(), 1);
+                launcher::menus::remember_recent(&mut s, "/phone-only", 6000);
+                let rows = recent::collect_recent_entries(&s);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].path, path);
             }
             let mut rt = Runtime::new(s, crate::view, (1120.0, 800.0), Env::new(false, 1.0));
             rt.frame(0.0);
