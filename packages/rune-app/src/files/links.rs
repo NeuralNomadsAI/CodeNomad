@@ -13,7 +13,7 @@ pub(super) fn open(ui: &mut Ui, href: &str, tx: &mut Tx) {
         LinkClick::Other => {}
         // Middle and Ctrl/Cmd clicks open outside the app, like the transcript.
         LinkClick::External => {
-            if !crate::chat::open_external(href, tx)
+            if !crate::links::open_external(href, tx)
                 && let Some(url) = ui.backend.file_link(href)
             {
                 let _ = tx.open_url(&url);
@@ -52,7 +52,7 @@ fn plain(ui: &mut Ui, href: &str, tx: &mut Tx) {
         }
         // Relative or out-of-scope paths that resolve to no workspace file stay put.
         None => {
-            crate::chat::open_external(href, tx);
+            crate::links::open_external(href, tx);
         }
     }
 }
@@ -71,7 +71,7 @@ fn scoped_path(target: &Target, href: &str) -> Option<String> {
             )
         })
         .unwrap_or_else(|| target.directory.clone());
-    crate::chat::links::resolve_scoped(href, &document_directory, &target.directory)
+    crate::links::resolve_scoped(href, &document_directory, &target.directory)
 }
 
 #[cfg(test)]

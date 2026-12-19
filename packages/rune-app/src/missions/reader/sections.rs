@@ -303,7 +303,7 @@ fn render_page<S: 'static>(
         true,
         None,
         |_, href, tx| {
-            crate::chat::open_external(href, tx);
+            crate::links::open_external(href, tx);
         },
         |_, _, _, _| {},
         |_| None,

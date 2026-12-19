@@ -17,6 +17,7 @@ mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::host;
 mod launcher;
+mod links;
 mod mission_seen;
 mod missions;
 mod panel_layout;

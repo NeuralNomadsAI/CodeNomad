@@ -94,7 +94,7 @@ pub(super) fn view(s: &State, output: &str) -> Option<El> {
                         Button::link(result.title)
                             .navigation_link(true)
                             .on_press_tx(screen::action_tx(&s.input_scope, move |_, tx| {
-                                super::super::links::open_external(&result.url, tx);
+                                crate::links::open_external(&result.url, tx);
                             }))
                             .build(),
                     )
