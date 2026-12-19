@@ -1,6 +1,6 @@
 {
   "name": "codenomad-workspace",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "description": "CodeNomad monorepo workspace",
   "license": "MIT",
