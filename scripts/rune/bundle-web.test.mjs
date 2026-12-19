@@ -49,7 +49,10 @@ test('web boot self-heals from a legacy service worker before importing the bund
   const reloadIndex = bootstrap.lastIndexOf('location.reload()') // the heal's reload; an earlier one belongs to the retry button
   const guardCheck = bootstrap.indexOf('sessionStorage.getItem')
   assert.ok(guardIndex >= 0 && reloadIndex > guardCheck && guardCheck > guardIndex, 'guard check must precede reload')
-  // availability guards: silent skip when serviceWorker or caches are missing
+  // availability guards: silent skip when serviceWorker or caches are missing;
+  // caches must go through globalThis so an unexposed global cannot throw a
+  // ReferenceError that aborts the heal between unregister and reload
   assert.match(bootstrap, /serviceWorker\?\./)
-  assert.match(bootstrap, /caches\s*&&/)
+  assert.match(bootstrap, /globalThis\.caches\?\./)
+  assert.doesNotMatch(bootstrap, /[^.\w'"]caches\s*&&/)
 })

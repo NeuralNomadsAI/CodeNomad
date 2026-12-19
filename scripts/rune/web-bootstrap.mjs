@@ -34,7 +34,7 @@ try {
     const foreign = registrations.filter(({scriptURL}) => !own(scriptURL))
     const controlled = sw.controller && !own(sw.controller.scriptURL)
     for (const registration of foreign) await registration.unregister()
-    if (foreign.length && caches && caches.keys) for (const key of await caches.keys()) await caches.delete(key)
+    if (foreign.length && globalThis.caches?.keys) for (const key of await caches.keys()) await caches.delete(key)
     if ((foreign.length || controlled) && !sessionStorage.getItem(healed)) {
       sessionStorage.setItem(healed, '1')
       location.reload()
