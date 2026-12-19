@@ -52,7 +52,7 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
 
         // Settle ses-warm and scroll up to mid-history.
         rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-warm")
             || rt.state.messages.len() != 24
             || rt
@@ -74,7 +74,7 @@ fn choose_child_ticket_and_mission_conversation_restore_warm_bookmark_on_frame_z
 
         // Switch away to ses-a so ses-warm is cached with its mid-history bookmark.
         rt.update(|s, tx| super::super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -139,7 +139,7 @@ fn choose_after_opens_a_late_result_only_when_nothing_navigated_since() {
                     .is_some_and(|reader| !reader.provisional() && reader.has_visible_window())
         };
         rt.update(|s, tx| super::super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while !settle(&mut rt, "ses-a") {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-a");
@@ -165,7 +165,7 @@ fn choose_after_opens_a_late_result_only_when_nothing_navigated_since() {
             Some("ses-warm")
         );
         drop(release_placement);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while !settle(&mut rt, "ses-warm") {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "could not settle ses-warm");
@@ -175,7 +175,7 @@ fn choose_after_opens_a_late_result_only_when_nothing_navigated_since() {
         // Otherwise the result opens, holding the ticket it was dispatched with.
         let ticket = rt.state.notifications.navigation_ticket();
         rt.update(|s, tx| super::super::choose_after(s, "ses-a".into(), ticket, tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while !settle(&mut rt, "ses-a") {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "the late result did not open");

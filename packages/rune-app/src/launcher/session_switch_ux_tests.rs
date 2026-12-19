@@ -3,12 +3,17 @@ use crate::{Phase, State, files::test_http::Http};
 use serde_json::json;
 use std::{
     sync::{Arc, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 mod cold_progressive;
 mod selection;
 mod warm_preview;
+
+/// Hang guard for one fixture settle loop (matches `files::test_http::FIXTURE_DEADLINE`).
+/// Settling finishes in milliseconds locally, but loaded shared CI builders can exceed 20 s
+/// while still making progress.
+const SETTLE_DEADLINE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Default)]
 struct Gates {

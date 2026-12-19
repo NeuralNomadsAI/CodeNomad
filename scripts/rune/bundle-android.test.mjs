@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFileSync, spawnSync} from 'node:child_process'
+import {existsSync} from 'node:fs'
 import {copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,7 +10,15 @@ import sharp from 'sharp'
 
 const script = fileURLToPath(new URL('./bundle-android.mjs', import.meta.url))
 const icon = fileURLToPath(new URL('../../images/CodeNomad-Icon.png', import.meta.url))
-const modules = fileURLToPath(new URL('../../node_modules', import.meta.url))
+// Linked worktrees inherit dependencies from the main checkout's node_modules above them.
+const findNodeModules = () => {
+  for (let dir = path.dirname(fileURLToPath(import.meta.url)); ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, 'node_modules')
+    if (existsSync(path.join(candidate, 'sharp'))) return candidate
+    if (path.dirname(dir) === dir) return fileURLToPath(new URL('../../node_modules', import.meta.url))
+  }
+}
+const modules = findNodeModules()
 const densities = {mdpi: [108, 68], hdpi: [162, 102], xhdpi: [216, 136], xxhdpi: [324, 204], xxxhdpi: [432, 272]}
 
 const alphaBounds = async file => {
