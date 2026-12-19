@@ -215,6 +215,18 @@ pub(super) fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error>
                 return Err(Error::Malformed);
             }
         }
+        if let Some(file) = &workspace.view.open_file {
+            take(&file.directory, 4096, false, &mut remaining)?;
+            if !codenomad_client::absolute_server_path(&file.directory)
+                || file.directory.chars().any(char::is_control)
+            {
+                return Err(Error::Malformed);
+            }
+            take(&file.path, 4096, false, &mut remaining)?;
+            if file.path.chars().any(char::is_control) {
+                return Err(Error::Malformed);
+            }
+        }
         if workspace
             .attachment_parts
             .iter()

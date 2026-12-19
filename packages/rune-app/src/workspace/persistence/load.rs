@@ -67,7 +67,7 @@ impl Persistence {
                 #[cfg(target_arch = "wasm32")]
                 let store = Store::open().await?;
                 let restore_enabled = store.restore_enabled().await.ok();
-                let (snapshot, drafts) = match restore_enabled {
+                let (snapshot, drafts, preview_history) = match restore_enabled {
                     Some(true) => {
                         #[cfg(all(not(test), not(any(target_arch = "wasm32", mobile))))]
                         let snapshot = {
@@ -84,12 +84,14 @@ impl Persistence {
                         #[cfg(any(test, target_arch = "wasm32", mobile))]
                         let snapshot = load_snapshot(&store).await;
                         let drafts = store.load_file_drafts().await;
-                        (snapshot, drafts)
+                        let preview_history = store.load_preview_history().await.ok().flatten();
+                        (snapshot, drafts, preview_history)
                     }
-                    Some(false) => (Ok(None), Ok(None)),
+                    Some(false) => (Ok(None), Ok(None), None),
                     None => (
                         Err("invalid restore preference".into()),
                         Err("invalid restore preference".into()),
+                        None,
                     ),
                 };
                 #[cfg(not(target_arch = "wasm32"))]
@@ -107,7 +109,14 @@ impl Persistence {
                     panel_layout::load_native_with_fallback(&layout_dir, snapshot_widths);
                 #[cfg(target_arch = "wasm32")]
                 let panel_widths = [None; 2];
-                Ok((store, restore_enabled, snapshot, panel_widths, drafts))
+                Ok((
+                    store,
+                    restore_enabled,
+                    snapshot,
+                    panel_widths,
+                    drafts,
+                    preview_history,
+                ))
             }
             .await;
             let _ = out.send(result).await;
@@ -127,7 +136,7 @@ impl Persistence {
         self.loaded = None;
         self.loading = false;
         match result {
-            Ok((store, restore_enabled, snapshot, panel_widths, drafts)) => {
+            Ok((store, restore_enabled, snapshot, panel_widths, drafts, preview_history)) => {
                 self.restore_read_error = restore_enabled.is_none();
                 let enabled = restore_enabled.unwrap_or(false);
                 self.restore_enabled = enabled;
@@ -137,6 +146,7 @@ impl Persistence {
                 } else {
                     None
                 };
+                self.loaded_preview_history = if enabled { preview_history } else { None };
                 let merged_widths = panel_layout::merge_widths(
                     panel_widths,
                     snapshot.as_ref().map_or([None; 2], |s| s.panel_widths),
@@ -174,7 +184,7 @@ impl Persistence {
         crate::platform::spawn(async move {
             let result = async {
                 let restore_enabled = store.restore_enabled().await.ok();
-                let (snapshot, drafts) = match restore_enabled {
+                let (snapshot, drafts, preview_history) = match restore_enabled {
                     Some(true) => {
                         let snapshot = load_snapshot(&store).await;
                         let drafts = if reload_drafts {
@@ -182,12 +192,14 @@ impl Persistence {
                         } else {
                             Ok(None)
                         };
-                        (snapshot, drafts)
+                        let preview_history = store.load_preview_history().await.ok().flatten();
+                        (snapshot, drafts, preview_history)
                     }
-                    Some(false) => (Ok(None), Ok(None)),
+                    Some(false) => (Ok(None), Ok(None), None),
                     None => (
                         Err("invalid restore preference".into()),
                         Err("invalid restore preference".into()),
+                        None,
                     ),
                 };
                 #[cfg(not(target_arch = "wasm32"))]
@@ -207,7 +219,14 @@ impl Persistence {
                     .unwrap_or(snapshot_widths);
                 #[cfg(target_arch = "wasm32")]
                 let panel_widths = [None; 2];
-                Ok((store, restore_enabled, snapshot, panel_widths, drafts))
+                Ok((
+                    store,
+                    restore_enabled,
+                    snapshot,
+                    panel_widths,
+                    drafts,
+                    preview_history,
+                ))
             }
             .await;
             let _ = out.send(result).await;

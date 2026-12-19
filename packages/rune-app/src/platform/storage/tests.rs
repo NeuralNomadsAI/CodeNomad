@@ -548,6 +548,7 @@ fn web_set_restore_enabled_keeps_open_drafts_only_after_disabled_purge_and_prese
         released: "released",
         file_drafts: "file-drafts",
         outlines: "outlines",
+        preview_history: "preview-history",
         restore_disabled: "restore-disabled",
     };
     let both_drafts = r#"[{"path":"open.rs","text":"open"},{"path":"unopened.rs","text":"saved"}]"#;

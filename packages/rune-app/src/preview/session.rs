@@ -105,11 +105,13 @@ pub(super) fn open_docked_preview(
                 strings::t(key).to_owned()
             })
         });
+        let mut inserted = false;
         let entry = s
             .preview
             .sessions
             .entry(session_id.to_owned())
             .or_insert_with(|| {
+                inserted = true;
                 let initial = match &target {
                     Ok(Some(url)) => url.as_str(),
                     _ => DEFAULT_PREVIEW_URL,
@@ -120,8 +122,18 @@ pub(super) fn open_docked_preview(
                 )
             });
         match target {
-            Ok(url) => navigate_session(s, session_id, url.as_deref(), backend),
-            Err(error) => entry.error = Some(error),
+            Ok(url) => {
+                if inserted && url.is_none() {
+                    s.preview.note_history_changed(session_id);
+                }
+                navigate_session(s, session_id, url.as_deref(), backend);
+            }
+            Err(error) => {
+                entry.error = Some(error);
+                if inserted {
+                    s.preview.note_history_changed(session_id);
+                }
+            }
         }
     }
     sync(s);
@@ -153,6 +165,7 @@ pub(super) fn navigate_session(
         entry.target_url = url.to_owned();
         entry.visit(url.to_owned());
     }
+    let history_changed = url.is_some();
     entry.restricted = remote.is_some();
     if let Some(resolved) = resolved {
         entry.resolved_url = resolved;
@@ -164,6 +177,9 @@ pub(super) fn navigate_session(
         }
         if entry.restricted {
             let target = entry.target_url.clone();
+            if history_changed {
+                s.preview.note_history_changed(session_id);
+            }
             start_proxy_preview_on(s, session_id, &target, backend);
             return;
         }
@@ -171,6 +187,9 @@ pub(super) fn navigate_session(
     }
     entry.loading = false;
     let resolved = entry.resolved_url.clone();
+    if history_changed {
+        s.preview.note_history_changed(session_id);
+    }
     cancel_session_proxy_flight(s, session_id);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let host = if detached::is_detached(s, session_id) {
@@ -361,6 +380,10 @@ pub(crate) fn on_catalogue_session_deleted(
     let _ = backend;
     if owns_session_preview(s, session_id, tab) {
         remove_session_preview(s, session_id);
+    } else if s.preview.owners.get(session_id).is_none()
+        && s.preview.sessions.remove(session_id).is_some()
+    {
+        s.preview.note_history_removed(session_id);
     }
 }
 
@@ -371,7 +394,9 @@ fn remove_session_preview(s: &mut State, session_id: &str) {
     }
     s.preview.owners.release_session(session_id);
     close_session_content(s, session_id);
-    s.preview.sessions.remove(session_id);
+    if s.preview.sessions.remove(session_id).is_some() {
+        s.preview.note_history_removed(session_id);
+    }
 }
 
 pub(crate) fn close_all(s: &mut State) {

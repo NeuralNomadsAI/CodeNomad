@@ -81,6 +81,8 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
+            preview_open: false,
+            open_file: None,
             seen_interruptions: BTreeMap::new(),
             expanded_session_ids: BTreeSet::new(),
             pending_prompts: BTreeMap::new(),
@@ -385,5 +387,108 @@ fn source_wrap_round_trips_the_solid_layout_key_without_affecting_window_state()
             value(&input)["layout"][FILE_WRAP_KEY].as_str(),
             wrap.map(|_| value_on_disk)
         );
+    }
+}
+
+#[test]
+fn preview_open_and_open_file_round_trip_and_validate() {
+    let mut preview_only = workspace();
+    preview_only.view.preview_open = true;
+    let preview_json = value(&snapshot(preview_only.clone()));
+    assert_eq!(
+        preview_json["session"]["tabs"][0]["viewState"],
+        json!({
+            "version": 1,
+            "rightPanelTab": "files",
+            "filesMode": "workspace",
+            "previewOpen": true
+        })
+    );
+    assert_eq!(from_value(&preview_json).unwrap(), snapshot(preview_only));
+
+    let mut minimal_file = workspace();
+    minimal_file.view.open_file = Some(SavedOpenFile {
+        directory: "/trial/project".into(),
+        path: "README.md".into(),
+        source: false,
+        session_preview: false,
+        scroll_y: 0,
+    });
+    let minimal_json = value(&snapshot(minimal_file.clone()));
+    assert_eq!(
+        minimal_json["session"]["tabs"][0]["viewState"]["openFile"],
+        json!({
+            "directory": "/trial/project",
+            "path": "README.md"
+        })
+    );
+    assert_eq!(from_value(&minimal_json).unwrap(), snapshot(minimal_file));
+
+    let mut full = workspace();
+    full.view.preview_open = true;
+    full.view.open_file = Some(SavedOpenFile {
+        directory: "C:\\trial\\project".into(),
+        path: "docs/guide.md".into(),
+        source: true,
+        session_preview: true,
+        scroll_y: 340,
+    });
+    let full_json = value(&snapshot(full.clone()));
+    assert_eq!(
+        full_json["session"]["tabs"][0]["viewState"],
+        json!({
+            "version": 1,
+            "rightPanelTab": "files",
+            "filesMode": "workspace",
+            "previewOpen": true,
+            "openFile": {
+                "directory": "C:\\trial\\project",
+                "path": "docs/guide.md",
+                "source": true,
+                "sessionPreview": true,
+                "scrollY": 340
+            }
+        })
+    );
+    assert_eq!(from_value(&full_json).unwrap(), snapshot(full));
+
+    let base = value(&snapshot(workspace()));
+    for (view_state, expected) in [
+        (
+            json!({"version": 1, "previewOpen": "yes"}),
+            Error::Malformed,
+        ),
+        (
+            json!({"version": 1, "openFile": {"directory": "relative/dir", "path": "a.md"}}),
+            Error::Malformed,
+        ),
+        (
+            json!({"version": 1, "openFile": {"directory": "/ok\0dir", "path": "a.md"}}),
+            Error::Malformed,
+        ),
+        (
+            json!({"version": 1, "openFile": {"directory": "/ok", "path": "   "}}),
+            Error::Malformed,
+        ),
+        (
+            json!({"version": 1, "openFile": {"directory": "/ok", "path": "bad\nname.md"}}),
+            Error::Malformed,
+        ),
+        (
+            json!({"version": 1, "openFile": {"directory": "/ok", "path": "a.md", "scrollY": -5}}),
+            Error::Malformed,
+        ),
+        (
+            json!({"version": 1, "openFile": {"directory": "/ok", "path": "a.md", "scrollY": 5_000_000_000u64}}),
+            Error::Limit,
+        ),
+        (
+            json!({"version": 1, "openFile": {"directory": "/ok", "path": "a.md", "extra": 1}}),
+            Error::Unsupported,
+        ),
+    ] {
+        let mut raw = base.clone();
+        raw["session"]["tabs"][0]["viewState"] = view_state;
+        assert_eq!(from_value(&raw), Err(expected));
     }
 }

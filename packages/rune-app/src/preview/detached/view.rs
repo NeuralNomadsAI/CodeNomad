@@ -50,7 +50,8 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
         return;
     };
     let native = detached.platform.is_native_active();
-    let Some(entry) = s.preview.sessions.get_mut(&detached.session_id) else {
+    let session_id = detached.session_id.clone();
+    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
         return;
     };
     let url = if native && entry.native_history_known {
@@ -62,12 +63,15 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
         if native_step {
             entry.error = None;
             detached.viewport_picker_open = false;
-            if forward {
-                entry.history.forward();
+            let moved = if forward {
                 detached.platform.go_forward();
+                entry.history.forward().is_some()
             } else {
-                entry.history.back();
                 detached.platform.go_back();
+                entry.history.back().is_some()
+            };
+            if moved {
+                s.preview.note_history_changed(&session_id);
             }
             super::super::sync(s);
             tx.instant();

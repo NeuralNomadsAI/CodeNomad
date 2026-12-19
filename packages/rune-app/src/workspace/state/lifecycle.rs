@@ -268,6 +268,14 @@ pub fn unselect_session(s: &mut State, id: &str) -> bool {
         };
         saved.active_session_id = None;
         saved.view.restore_parent_session = None;
+        entry.restore_preview = false;
+        if entry
+            .restore_open_file
+            .as_ref()
+            .is_some_and(|file| file.session_preview)
+        {
+            entry.restore_open_file = None;
+        }
         let pending = entry.pending_deleted.remove(id) || stream_deleted;
         ui.changed();
         ui.stage_with_stashed(s.temporary.stashed_for_snapshot());
@@ -295,6 +303,14 @@ pub fn unselect_missing(s: &mut State, id: &str) -> bool {
         };
         saved.active_session_id = None;
         saved.view.restore_parent_session = None;
+        entry.restore_preview = false;
+        if entry
+            .restore_open_file
+            .as_ref()
+            .is_some_and(|file| file.session_preview)
+        {
+            entry.restore_open_file = None;
+        }
         entry.pending_deleted.remove(id);
         ui.changed();
         ui.stage_with_stashed(stashed);

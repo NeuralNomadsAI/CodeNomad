@@ -182,13 +182,17 @@ impl Ui {
         self.tree_visible() && self.active && self.online && !self.stopped
     }
     pub fn activate(&mut self, active: bool) {
+        let was_active = self.active;
         self.active = active;
         if !active {
             self.host_width = None;
             self.reader_width = None;
             self.tree_scroll.retain_for_remount();
+            self.presentation.rendered_scroll.retain_for_remount();
             self.pictures.suspend();
             self.actions.revoke();
+        } else if !was_active {
+            self.presentation.rendered_scroll.retain_for_remount();
         }
         self.document.activate(active);
         self.reader.activate(active);
@@ -482,6 +486,54 @@ impl Ui {
             Some(true)
         }
     }
+    pub(crate) fn active_scroll_y(&self) -> u32 {
+        let uses_rendered = !self.presentation.source
+            && self.reader.target().is_some_and(|target| {
+                matches!(
+                    super::document::text_format(&target.path),
+                    super::document::Format::Markdown | super::document::Format::Mermaid
+                )
+            });
+        let y = if uses_rendered {
+            self.presentation.rendered_scroll.offset()
+        } else {
+            self.document.source_viewport().captured_scroll()[1]
+        };
+        if y.is_finite() && y > 0.0 {
+            y.round().min(u32::MAX as f32) as u32
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn open_restored(
+        &mut self,
+        directory: String,
+        path: String,
+        session_preview: bool,
+        source: bool,
+        scroll_y: u32,
+    ) -> bool {
+        let uses_rendered = !source
+            && matches!(
+                super::document::text_format(&path),
+                super::document::Format::Markdown | super::document::Format::Mermaid
+            );
+        if !self.open_at(directory, path, session_preview, None) {
+            return false;
+        }
+        self.presentation.source = source;
+        if scroll_y > 0 {
+            let y = scroll_y as f32;
+            if uses_rendered {
+                self.presentation.rendered_scroll.set_for_remount(y);
+            } else {
+                self.document.set_initial_scroll_y(y);
+            }
+        }
+        true
+    }
+
     pub fn open(&mut self, path: String) {
         self.open_at(self.tree.directory().into(), path, false, None);
     }

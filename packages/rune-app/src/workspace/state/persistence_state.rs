@@ -83,6 +83,8 @@ impl Ui {
             let Tab::Workspace(saved) = &item.saved else {
                 continue;
             };
+            item.restore_open_file = saved.view.open_file.clone();
+            item.restore_preview = saved.view.preview_open && saved.active_session_id.is_some();
             for archive in self
                 .closed
                 .iter()
@@ -316,6 +318,11 @@ impl Ui {
         }
         self.staged_revision = None;
         self.stage_with_stashed(stashed);
+    }
+
+    pub(crate) fn mark_preview_history_cleared(&mut self, current_revision: u64) {
+        self.persistence
+            .mark_preview_history_cleared(current_revision);
     }
 
     pub(crate) fn apply_startup_cleared(

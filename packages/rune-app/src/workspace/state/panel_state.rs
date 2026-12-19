@@ -142,19 +142,112 @@ pub fn restore_files_mode(s: &mut State) {
     {
         crate::git::set_mode(s, mode);
     }
+    let pending = if let (Some(ui), Some(files)) = (s.workspace.as_mut(), s.files.as_ref())
+        && !files.stopped
+        && let Some(entry) = ui.entries.get_mut(ui.active)
+        && let Tab::Workspace(saved) = &entry.saved
+        && entry.restore_open_file.is_some()
+    {
+        if files.reader.target().is_some() {
+            entry.restore_open_file = None;
+            None
+        } else if saved.active_session_id.as_deref().is_none_or(|expected| {
+            entry
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.session == expected)
+        }) {
+            entry.restore_open_file.take()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(file) = pending
+        && let Some(files) = s.files.as_mut()
+    {
+        files.open_restored(
+            file.directory,
+            file.path,
+            file.session_preview,
+            file.source,
+            file.scroll_y,
+        );
+    }
 }
 
 pub fn capture_files_mode(s: &mut State) {
-    if s.git.owner.is_none() {
+    let git_mode = s.git.owner.is_some().then(|| crate::git::mode(s));
+    let launcher = s.screen.is_launcher();
+    if git_mode.is_none() && s.files.is_none() && launcher {
         return;
     }
-    let mode = crate::git::mode(s);
-    let Some(ui) = &mut s.workspace else { return };
-    if let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
-        && (saved.view.files_mode.is_some() || mode != crate::git::Mode::Workspace)
-        && saved.view.files_mode != Some(mode.key())
+    let Some(mut ui) = s.workspace.take() else {
+        return;
+    };
+    let mut changed = false;
+    if let Some(entry) = ui.entries.get_mut(ui.active)
+        && let Tab::Workspace(saved) = &mut entry.saved
     {
-        saved.view.files_mode = Some(mode.key());
+        if let Some(mode) = git_mode
+            && (saved.view.files_mode.is_some() || mode != crate::git::Mode::Workspace)
+            && saved.view.files_mode != Some(mode.key())
+        {
+            saved.view.files_mode = Some(mode.key());
+            changed = true;
+        }
+        if let Some(files) = s.files.as_ref()
+            && !files.stopped
+            && entry.restore_open_file.is_none()
+        {
+            let target = files.reader.target().filter(|target| {
+                codenomad_client::absolute_server_path(&target.directory)
+                    && !target.directory.chars().any(char::is_control)
+                    && !target.path.trim().is_empty()
+                    && !target.path.chars().any(char::is_control)
+            });
+            let scroll_y = if target.is_some() {
+                files.active_scroll_y()
+            } else {
+                0
+            };
+            let session_preview = files.session_preview();
+            let same = match (target, saved.view.open_file.as_ref()) {
+                (None, None) => true,
+                (Some(target), Some(existing)) => {
+                    existing.directory == target.directory
+                        && existing.path == target.path
+                        && existing.source == files.presentation.source
+                        && existing.session_preview == session_preview
+                        && existing.scroll_y == scroll_y
+                }
+                _ => false,
+            };
+            if !same {
+                saved.view.open_file = target.map(|target| super::super::SavedOpenFile {
+                    directory: target.directory.clone(),
+                    path: target.path.clone(),
+                    source: files.presentation.source,
+                    session_preview,
+                    scroll_y,
+                });
+                changed = true;
+            }
+        }
+        if !launcher && !entry.restore_preview {
+            let preview_open = saved
+                .active_session_id
+                .as_deref()
+                .is_some_and(|sid| crate::preview::is_open_for_session(s, sid, &entry.key));
+            if saved.view.preview_open != preview_open {
+                saved.view.preview_open = preview_open;
+                changed = true;
+            }
+        }
+    }
+    if changed {
         ui.changed();
     }
+    s.workspace = Some(ui);
 }

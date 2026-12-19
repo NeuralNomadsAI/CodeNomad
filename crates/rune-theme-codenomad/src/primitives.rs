@@ -261,7 +261,7 @@ pub fn scroll() -> El {
 }
 
 /// Scroll-offset bookmark preserved across view remounts.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ScrollBookmark(pub(crate) Rc<Cell<(f32, bool)>>);
 
 impl ScrollBookmark {
@@ -269,22 +269,40 @@ impl ScrollBookmark {
         self.0.set((self.0.get().0, true));
     }
 
+    pub fn set_for_remount(&self, offset: f32) {
+        if offset.is_finite() {
+            self.0.set((offset.max(0.0), true));
+        }
+    }
+
+    pub fn offset(&self) -> f32 {
+        self.0.get().0
+    }
+
+    pub fn observe(&self, offset: f32) {
+        if !self.0.get().1 && offset.is_finite() {
+            self.0.set((offset, false));
+        }
+    }
+
+    pub fn restore(&self, key: &'static str, tx: &mut rune::Tx) -> bool {
+        let (offset, queued) = self.0.get();
+        if queued {
+            self.0.set((offset, false));
+            tx.scroll_to_instant(key, 0.0, offset);
+            return true;
+        }
+        false
+    }
+
     pub fn apply<S: 'static>(&self, viewport: El, key: &'static str) -> El {
-        let save = self.0.clone();
-        let restore = self.0.clone();
+        let save = self.clone();
+        let restore = self.clone();
         viewport
             .key(key)
-            .on_scroll_offset(move |position| {
-                if !save.get().1 {
-                    save.set((position.offset[1], false));
-                }
-            })
+            .on_scroll_offset(move |position| save.observe(position.offset[1]))
             .on_layout_tx(move |_: &mut S, _, tx| {
-                let (offset, queued) = restore.get();
-                if queued {
-                    restore.set((offset, false));
-                    tx.scroll_to_instant(key, 0.0, offset);
-                }
+                let _ = restore.restore(key, tx);
             })
     }
 }

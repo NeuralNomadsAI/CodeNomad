@@ -335,6 +335,56 @@ impl BrowserHistory {
         self.entries.get(self.index).map(|(url, _)| url.as_str())
     }
 
+    pub fn urls(&self) -> Vec<String> {
+        self.entries.iter().map(|(url, _)| url.clone()).collect()
+    }
+
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn from_urls(urls: Vec<String>, index: usize) -> Option<Self> {
+        if urls.is_empty() {
+            return None;
+        }
+        let target = index.min(urls.len() - 1);
+        let mut kept = Vec::new();
+        let mut mapped = 0;
+        for (i, url) in urls.into_iter().enumerate() {
+            if url.len() > MAX_URL_LEN || !is_allowed_url(&url) {
+                continue;
+            }
+            if i <= target {
+                mapped = kept.len();
+            }
+            kept.push(url);
+        }
+        if kept.is_empty() {
+            return None;
+        }
+        if kept.len() > MAX_HISTORY_ENTRIES {
+            let max_start = kept.len() - MAX_HISTORY_ENTRIES;
+            let start = mapped
+                .saturating_sub(MAX_HISTORY_ENTRIES / 2)
+                .min(max_start);
+            kept.drain(..start);
+            kept.truncate(MAX_HISTORY_ENTRIES);
+            mapped -= start;
+        }
+        Some(Self {
+            entries: kept.into_iter().map(|url| (url, None)).collect(),
+            index: mapped,
+        })
+    }
+
     pub fn can_back(&self) -> bool {
         self.index > 0 && !self.entries.is_empty()
     }
@@ -535,6 +585,54 @@ mod tests {
         history.visit("http://localhost:3000/c");
         assert!(!history.can_forward());
         assert_eq!(history.current(), Some("http://localhost:3000/c"));
+    }
+
+    #[test]
+    fn from_urls_filters_invalid_entries_and_bounds_window_around_index() {
+        assert!(BrowserHistory::from_urls(Vec::new(), 0).is_none());
+        assert!(
+            BrowserHistory::from_urls(
+                vec!["javascript:alert(1)".into(), "file:///etc/passwd".into()],
+                0
+            )
+            .is_none()
+        );
+
+        let restored = BrowserHistory::from_urls(
+            vec![
+                "http://localhost:3000/a".into(),
+                "javascript:alert(1)".into(),
+                "http://localhost:3000/b".into(),
+                "https://user:pass@example.com/secret".into(),
+                "https://example.com/c".into(),
+            ],
+            2,
+        )
+        .unwrap();
+        assert_eq!(
+            restored.urls(),
+            vec![
+                "http://localhost:3000/a",
+                "http://localhost:3000/b",
+                "https://example.com/c",
+            ]
+        );
+        assert_eq!(restored.index(), 1);
+        assert_eq!(restored.current(), Some("http://localhost:3000/b"));
+        assert!(restored.can_back());
+        assert!(restored.can_forward());
+
+        let many: Vec<String> = (0..100)
+            .map(|i| format!("http://localhost:3000/page/{i}"))
+            .collect();
+        for target in [0, 50, 99] {
+            let bounded = BrowserHistory::from_urls(many.clone(), target).unwrap();
+            assert_eq!(bounded.len(), MAX_HISTORY_ENTRIES);
+            assert_eq!(
+                bounded.current(),
+                Some(format!("http://localhost:3000/page/{target}").as_str())
+            );
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

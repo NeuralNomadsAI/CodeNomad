@@ -88,9 +88,12 @@ pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
         if native && entry.native_history_known {
             if entry.native_can_back {
                 entry.error = None;
-                entry.history.back();
+                let moved = entry.history.back().is_some();
                 s.preview.viewport_picker_scope = None;
                 s.preview.platform.go_back();
+                if moved {
+                    s.preview.note_history_changed(&session_id);
+                }
                 tx.instant();
                 return;
             }
@@ -141,9 +144,12 @@ pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
         if native && entry.native_history_known {
             if entry.native_can_forward {
                 entry.error = None;
-                entry.history.forward();
+                let moved = entry.history.forward().is_some();
                 s.preview.viewport_picker_scope = None;
                 s.preview.platform.go_forward();
+                if moved {
+                    s.preview.note_history_changed(&session_id);
+                }
                 tx.instant();
                 return;
             }

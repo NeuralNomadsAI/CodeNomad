@@ -327,11 +327,22 @@ pub struct Workspace {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedOpenFile {
+    pub(crate) directory: String,
+    pub(crate) path: String,
+    pub(crate) source: bool,
+    pub(crate) session_preview: bool,
+    pub(crate) scroll_y: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewState {
     pub(crate) restore_parent_session: Option<String>,
     right_panel: RightPanelTab,
     files_mode: Option<&'static str>,
     selected_mission: Option<String>,
+    pub(crate) preview_open: bool,
+    pub(crate) open_file: Option<SavedOpenFile>,
     pub(crate) seen_interruptions: BTreeMap<String, u64>,
     pub(crate) expanded_session_ids: BTreeSet<String>,
     pending_prompts: BTreeMap<String, SavedPrompt>,
@@ -362,6 +373,8 @@ impl Default for ViewState {
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
+            preview_open: false,
+            open_file: None,
             seen_interruptions: BTreeMap::new(),
             expanded_session_ids: BTreeSet::new(),
             pending_prompts: BTreeMap::new(),
@@ -378,6 +391,8 @@ impl ViewState {
         self.right_panel != RightPanelTab::Files
             || self.files_mode != Some("workspace")
             || self.selected_mission.is_some()
+            || self.preview_open
+            || self.open_file.is_some()
     }
 }
 

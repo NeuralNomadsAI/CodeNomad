@@ -32,10 +32,11 @@ use std::fs;
 #[cfg(not(mobile))]
 const TAURI_IMPORT_BLOCKED: &str = "tauri-import-blocked";
 #[cfg(not(mobile))]
-const WINDOW_FILES: [&str; 4] = [
+const WINDOW_FILES: [&str; 5] = [
     "state.json",
     "outlines-v1.json",
     "workspace-file-drafts.json",
+    PREVIEW_HISTORY_FILE,
     TRANSCRIPTS_CACHE_FILE,
 ];
 

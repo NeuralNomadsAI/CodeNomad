@@ -10,6 +10,7 @@ pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
         let snapshot = ui.snapshot_with_stashed(stashed);
         #[cfg(not(target_arch = "wasm32"))]
         ui.persistence.flush_panel_widths(snapshot.panel_widths);
+        ui.persistence.flush_preview_history(&s.preview);
         let drafts_saved = ui.persistence.flush_file_drafts(&s.documents);
         #[cfg(not(target_arch = "wasm32"))]
         {

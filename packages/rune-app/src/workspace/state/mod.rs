@@ -18,6 +18,8 @@ mod background_restore;
 mod background_restore_tests;
 mod blank_cleanup;
 mod cleanup;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod surface_restore_tests;
 pub(crate) use cleanup::{remove_cleaned_session, session_cleanup_protected};
 mod drafts;
 mod idle_markers;
@@ -175,6 +177,8 @@ pub(super) struct Entry {
     background_only: bool,
     background_restore: Option<background_restore::InFlight>,
     background_restore_attempted: Option<u64>,
+    restore_open_file: Option<super::SavedOpenFile>,
+    restore_preview: bool,
 }
 impl Entry {
     pub(in crate::workspace) fn key_str(&self) -> &str {
@@ -743,6 +747,8 @@ fn entry(key: String, mut saved: Tab) -> Entry {
         background_only: false,
         background_restore: None,
         background_restore_attempted: None,
+        restore_open_file: None,
+        restore_preview: false,
     }
 }
 

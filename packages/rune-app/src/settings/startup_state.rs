@@ -97,6 +97,9 @@ impl StartupState {
                     let forget_saved = s.settings.hooks.forget_saved_transcripts;
                     forget_saved(s, cleanup_ok);
                 }
+                if enabled {
+                    s.preview.mark_history_dirty_if_nonempty();
+                }
                 if let Some(ui) = s.workspace.as_mut() {
                     ui.apply_restore_enabled(
                         enabled,
@@ -135,6 +138,9 @@ impl StartupState {
                     forget_saved(s, outcome.transcripts_ok);
                 }
                 if let Some(ui) = s.workspace.as_mut() {
+                    if outcome.preview_history_ok {
+                        ui.mark_preview_history_cleared(s.preview.history_revision());
+                    }
                     ui.apply_startup_cleared(
                         outcome,
                         &s.documents,

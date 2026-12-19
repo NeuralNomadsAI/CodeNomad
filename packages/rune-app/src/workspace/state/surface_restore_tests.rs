@@ -1,0 +1,206 @@
+use super::super::{SavedOpenFile, ViewState};
+use super::*;
+use crate::{
+    files::{document::store::Store as FileStore, test_http::Http},
+    preview::persistence::{SavedSession, encode as encode_preview_history},
+};
+use codenomad_client::previews::BrowserHistory;
+use rune::{Env, Runtime};
+
+fn saved_tab(
+    session_id: Option<&str>,
+    open_file: Option<SavedOpenFile>,
+    preview_open: bool,
+) -> Snapshot {
+    Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![Tab::Workspace(Workspace {
+            backend_id: None,
+            server_id: None,
+            folder: "/private".into(),
+            project_name: None,
+            temporary: false,
+            occurrence: 0,
+            workspace_id: Some("owned".into()),
+            active_session_id: session_id.map(str::to_owned),
+            drafts: Default::default(),
+            attachment_drafts: Default::default(),
+            attachment_parts: Default::default(),
+            view: ViewState {
+                preview_open,
+                open_file,
+                ..ViewState::default()
+            },
+        })],
+        active: Some(0),
+    }
+}
+
+#[test]
+fn restoring_tab_reopens_markdown_scroll_and_web_preview_history() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_restore".into();
+
+        let mut history = BrowserHistory::new("http://localhost:4173/one");
+        history.visit("http://localhost:4173/two");
+        history.visit("http://localhost:4173/three");
+        assert_eq!(history.back(), Some("http://localhost:4173/two"));
+        let history_bytes = encode_preview_history(&[SavedSession {
+            session_id: "ses_restore".into(),
+            entries: history.urls(),
+            index: history.index(),
+            updated_at: 100,
+        }]);
+
+        let expected_file = SavedOpenFile {
+            directory: "/private".into(),
+            path: "guide.md".into(),
+            source: false,
+            session_preview: false,
+            scroll_y: 280,
+        };
+        let mut s = crate::init();
+        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let mut ui = Ui::new();
+        ui.hydrate(saved_tab(
+            Some("ses_restore"),
+            Some(expected_file.clone()),
+            true,
+        ));
+        ui.mark_ready();
+        s.workspace = Some(ui);
+        s.preview.hydrate_history(&history_bytes);
+        s.files = Some(http.ui(FileStore::default(), "restore-tab"));
+
+        // Before session bind, capture must preserve pending restore state and restore must wait.
+        capture_files_mode(&mut s);
+        restore_files_mode(&mut s);
+        assert!(s.files.as_ref().unwrap().reader.target().is_none());
+        let Tab::Workspace(saved) = s.workspace.as_ref().unwrap().fixture_tab_saved(0).unwrap()
+        else {
+            panic!("expected workspace tab");
+        };
+        assert_eq!(saved.view.open_file.as_ref(), Some(&expected_file));
+        assert!(saved.view.preview_open);
+
+        // Once the saved session binds, restore_files_mode opens the Markdown document + scroll.
+        let _ = bound(&mut s, &backend);
+        restore_files_mode(&mut s);
+        let files = s.files.as_ref().unwrap();
+        let target = files
+            .reader
+            .target()
+            .expect("restored file must open after bind");
+        assert_eq!(target.directory, "/private");
+        assert_eq!(target.path, "guide.md");
+        assert!(!files.presentation.source);
+        assert!(!files.session_preview());
+        assert_eq!(files.presentation.rendered_scroll.offset(), 280.0);
+
+        // Showing chat and polling workspace reopens the web preview with hydrated URL & history.
+        s.show_chat();
+        let mut rt = Runtime::new(s, |_, _| rune::el(), (800.0, 600.0), Env::new(true, 1.0));
+        rt.update(|s, tx| {
+            assert!(poll(s, 1.0, tx));
+        });
+        let tab_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+        assert!(crate::preview::is_open_for_session(
+            &rt.state,
+            "ses_restore",
+            &tab_key
+        ));
+        let entry = &rt.state.preview.sessions["ses_restore"];
+        assert_eq!(entry.target_url, "http://localhost:4173/two");
+        assert!(entry.history.can_back());
+        assert!(entry.history.can_forward());
+
+        // Subsequent capture keeps both surfaces recorded accurately.
+        capture_files_mode(&mut rt.state);
+        let Tab::Workspace(saved) = rt
+            .state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .fixture_tab_saved(0)
+            .unwrap()
+        else {
+            panic!("expected workspace tab");
+        };
+        assert!(saved.view.preview_open);
+        assert_eq!(saved.view.open_file.as_ref(), Some(&expected_file));
+    });
+}
+
+#[test]
+fn source_mode_restores_scroll_and_manual_session_switch_cancels_pending_restore() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+
+        // Without an active session, a workspace file restores immediately in source mode.
+        let mut s = crate::init();
+        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let mut ui = Ui::new();
+        ui.hydrate(saved_tab(
+            None,
+            Some(SavedOpenFile {
+                directory: "/private".into(),
+                path: "notes.md".into(),
+                source: true,
+                session_preview: false,
+                scroll_y: 410,
+            }),
+            false,
+        ));
+        ui.mark_ready();
+        s.workspace = Some(ui);
+        s.files = Some(http.ui(FileStore::default(), "source-restore"));
+        restore_files_mode(&mut s);
+        let files = s.files.as_ref().unwrap();
+        assert!(files.presentation.source);
+        assert_eq!(files.document.source_viewport().captured_scroll()[1], 410.0);
+
+        // Manually binding another session before restoration finishes cancels pending restores.
+        let mut s = crate::init();
+        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let mut ui = Ui::new();
+        ui.hydrate(saved_tab(
+            Some("ses_old"),
+            Some(SavedOpenFile {
+                directory: "/private".into(),
+                path: "guide.md".into(),
+                source: false,
+                session_preview: true,
+                scroll_y: 120,
+            }),
+            true,
+        ));
+        ui.mark_ready();
+        s.workspace = Some(ui);
+        s.files = Some(http.ui(FileStore::default(), "cancel-restore"));
+
+        let mut other = http.backend.clone();
+        other.session = "ses_other".into();
+        let _ = bound(&mut s, &other);
+        restore_files_mode(&mut s);
+        assert!(s.files.as_ref().unwrap().reader.target().is_none());
+        s.show_chat();
+        let mut rt = Runtime::new(s, |_, _| rune::el(), (800.0, 600.0), Env::new(true, 1.0));
+        rt.update(|s, tx| {
+            let _ = poll(s, 1.0, tx);
+        });
+        let tab_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+        assert!(!crate::preview::is_open_for_session(
+            &rt.state,
+            "ses_other",
+            &tab_key
+        ));
+        assert!(!crate::preview::is_open_for_session(
+            &rt.state, "ses_old", &tab_key
+        ));
+    });
+}

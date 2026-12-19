@@ -1,5 +1,8 @@
 use super::web_departure::Departure;
-use super::{ClearOutcome, FILE_DRAFT_BYTES, MAX_BYTES, OUTLINE_BYTES, RestoreMode, Result};
+use super::{
+    ClearOutcome, FILE_DRAFT_BYTES, MAX_BYTES, OUTLINE_BYTES, PREVIEW_HISTORY_BYTES, RestoreMode,
+    Result,
+};
 use crate::backend::Backend;
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
@@ -216,6 +219,7 @@ impl Store {
     const KEY: &'static str = "codenomad.rune.alpha.client-state.v1";
     const FILE_DRAFTS: &'static str = "codenomad.rune.alpha.workspace-file-drafts.v1";
     const OUTLINES: &'static str = "codenomad.rune.alpha.outlines.v1";
+    const PREVIEW_HISTORY: &'static str = "codenomad.previewHistory.v1";
     const RELEASED: &'static str = "codenomad.rune.alpha.records-released";
     const RESTORE_DISABLED: &'static str = "codenomad.rune.alpha.restore-disabled";
     pub async fn open() -> Result<Self> {
@@ -311,6 +315,7 @@ impl Store {
             released: Self::RELEASED,
             file_drafts: Self::FILE_DRAFTS,
             outlines: Self::OUTLINES,
+            preview_history: Self::PREVIEW_HISTORY,
             restore_disabled: Self::RESTORE_DISABLED,
         }
     }
@@ -390,6 +395,50 @@ impl Store {
         Ok(raw
             .filter(|text| text.len() <= OUTLINE_BYTES)
             .map(String::into_bytes))
+    }
+    pub async fn load_preview_history(&self) -> Result<Option<Vec<u8>>> {
+        let raw = self
+            .storage
+            .get_item(Self::PREVIEW_HISTORY)
+            .map_err(|_| "preview history read failed")?;
+        Ok(raw
+            .filter(|text| text.len() <= PREVIEW_HISTORY_BYTES)
+            .map(String::into_bytes))
+    }
+    pub fn start_save_preview_history_with(
+        &self,
+        encode: impl FnOnce() -> Vec<u8> + 'static,
+    ) -> impl std::future::Future<Output = Result<bool>> + 'static {
+        let generation = self.staged.admit();
+        let storage = self.storage.clone();
+        let staged = self.staged.clone();
+        async move {
+            let Some(generation) = generation else {
+                return Ok(false);
+            };
+            if !staged.allows(generation) {
+                return Ok(false);
+            }
+            let bytes = encode();
+            if bytes.len() > PREVIEW_HISTORY_BYTES || staged.departing.get() {
+                return Err("preview history store unavailable".into());
+            }
+            storage
+                .set_item(Self::PREVIEW_HISTORY, std::str::from_utf8(&bytes)?)
+                .map(|()| true)
+                .map_err(|_| "preview history write failed".into())
+        }
+    }
+    pub fn save_preview_history_exit(&self, bytes: Vec<u8>) -> Result<()> {
+        if self.staged.admit().is_none() || self.staged.departing.get() {
+            return Err("preview history store unavailable".into());
+        }
+        if bytes.len() > PREVIEW_HISTORY_BYTES {
+            return Err("preview history too large".into());
+        }
+        self.storage
+            .set_item(Self::PREVIEW_HISTORY, std::str::from_utf8(&bytes)?)
+            .map_err(|_| "preview history write failed".into())
     }
     #[cfg(test)]
     pub fn start_save_outlines(

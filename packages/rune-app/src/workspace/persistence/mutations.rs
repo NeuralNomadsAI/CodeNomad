@@ -14,6 +14,8 @@ impl Persistence {
         self.loaded = None;
         self.loading = false;
         self.saving = None;
+        self.saving_preview_history = None;
+        self.loaded_preview_history = None;
         self.retrying_file_drafts = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -46,6 +48,7 @@ impl Persistence {
             outlines_ok: false,
             transcripts_ok: false,
             drafts_ok: false,
+            preview_history_ok: false,
         };
         let mut changed = false;
         if let Some(reset) = &self.resetting_profile {
@@ -136,6 +139,8 @@ impl Persistence {
         self.restore_enabled = enabled;
         self.restore_read_error = false;
         self.saving = None;
+        self.saving_preview_history = None;
+        self.loaded_preview_history = None;
         self.retrying_file_drafts = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -166,6 +171,9 @@ impl Persistence {
             documents.mark_file_drafts_dirty_if_nonempty();
             outlines.mark_dirty_if_nonempty();
             self.saved = 0;
+            self.saved_preview_history = 0;
+            self.preview_history_dirty_revision = 0;
+            self.preview_history_due = 0.0;
             self.saved_file_drafts = 0;
             self.attempted_file_drafts = 0;
             self.due = 0.0;
@@ -203,6 +211,8 @@ impl Persistence {
     ) {
         self.mutating = false;
         self.saving = None;
+        self.saving_preview_history = None;
+        self.loaded_preview_history = None;
         self.retrying_file_drafts = None;
         #[cfg(not(target_arch = "wasm32"))]
         {

@@ -124,9 +124,11 @@ impl Editor {
                 changed = true;
                 if let (Ok(project), Some(key)) = (result, self.key.clone()) {
                     let pending_target = self.pending_target;
+                    let pending_scroll_y = self.pending_scroll_y;
                     self.close();
                     self.native_project = Some(project);
                     self.pending_target = pending_target;
+                    self.pending_scroll_y = pending_scroll_y;
                     self.attach(key.directory, key.path);
                 }
             }
@@ -181,6 +183,7 @@ impl Editor {
             }
             if self.project.is_none() || self.native_project.is_some() {
                 self.pending_target = None;
+                self.pending_scroll_y = None;
             }
             changed = true;
         }
