@@ -5,7 +5,9 @@
 use semver::Version;
 use url::Url;
 
-use super::{GithubRelease, RUNE_MANIFEST_FILENAME, free::tag_version};
+use super::{
+    GithubRelease, RUNE_MANIFEST_FILENAME, free::tag_version, manifest::is_valid_utc_timestamp,
+};
 
 /// Maximum accepted `releases.atom` byte count.
 const MAX_ATOM_BYTES: usize = 1024 * 1024;
@@ -37,7 +39,9 @@ pub(crate) async fn fetch_atom(client: &reqwest::Client, url: Url) -> Option<Vec
 }
 
 /// Hand-rolled, fail-closed parser: None when the bytes are not a feed; Some(entries)
-/// (possibly empty) otherwise, preserving document order (newest-first).
+/// (possibly empty) otherwise, ordered newest-first by valid UTC `<updated>` timestamp
+/// (GitHub's `releases.atom` is not guaranteed to be sorted by publication time), with
+/// missing or unparseable timestamps last and document order preserved on ties.
 fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
     let text = std::str::from_utf8(bytes).ok()?;
     if !text.contains("<feed") {
@@ -57,6 +61,14 @@ fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
             updated: element_text(block, "updated"),
         });
     }
+    fn valid_updated(entry: &AtomEntry) -> Option<&str> {
+        entry
+            .updated
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| is_valid_utc_timestamp(v))
+    }
+    entries.sort_by(|a, b| valid_updated(b).cmp(&valid_updated(a)));
     Some(entries)
 }
 
@@ -178,5 +190,26 @@ mod tests {
         assert_eq!(entries[0].updated.as_deref(), Some("2026-12-17T09:00:00Z"));
         assert_eq!(entries[1].tag, "v1.2.9");
         assert_eq!(entries[1].updated.as_deref(), Some("2026-12-10T09:00:00Z"));
+    }
+
+    #[test]
+    fn parse_atom_orders_entries_by_updated_timestamp_newest_first() {
+        let feed = concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<feed xmlns=\"http://www.w3.org/2005/Atom\">",
+            "<entry><updated>not-a-timestamp</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0\"/></entry>",
+            "<entry><updated>2026-12-19T02:19:01Z</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.1\"/></entry>",
+            "<entry><updated>2026-12-19T07:36:45Z</updated>",
+            "<link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.1-dev-20261219-054144-03657331\"/></entry>",
+            "</feed>",
+        );
+        let entries = parse_atom(feed.as_bytes()).expect("feed parses");
+        let tags: Vec<&str> = entries.iter().map(|e| e.tag.as_str()).collect();
+        assert_eq!(
+            tags,
+            vec!["v2.0.1-dev-20261219-054144-03657331", "v2.0.1", "v2.0.0"]
+        );
     }
 }

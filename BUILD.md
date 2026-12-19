@@ -188,6 +188,20 @@ rustup run 1.99.1 bun scripts/rune/bundle-android.mjs \
   --release
 ```
 
+For Google Play, pass `--play` with the same ARM64 library and a strictly increasing `--version-code` for each upload:
+
+```bash
+rustup run 1.99.1 bun scripts/rune/bundle-android.mjs \
+  --lib "$CARGO_TARGET_DIR/aarch64-linux-android/dist/examples/libandroid.so" \
+  --abi arm64-v8a \
+  --play \
+  --release \
+  --version "$version" \
+  --version-code "$version_code"
+```
+
+The unsigned bundle is `target/rune-play/build/outputs/bundle/release/codenomad-rune-android-release.aab`. It uses `applicationId = "org.neuralnomadsai.codenomad"`, omits `REQUEST_INSTALL_PACKAGES` and the GitHub updater, and relies on Google Play for updates. Sign it with the upload key before submission.
+
 `scripts/rune/bundle-android.mjs` stages `libmain.so` (and `libc++_shared.so` from the NDK when linked by `codenomad-panel-script`), resolves Rune's Kotlin host from the locked Cargo checkout, and invokes Gradle on `packages/rune-app/android` (`applicationId = "ai.neuralnomads.codenomad"`, `minSdk = 26`, `targetSdk = 36`). Passing `--release` outputs an unsigned APK at `target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk` (omitting `--release` builds a debug-signed APK); the release workflow aligns and signs release APKs separately in `reusable-rune-release.yml`.
 
 ### iOS app (`arm64`)

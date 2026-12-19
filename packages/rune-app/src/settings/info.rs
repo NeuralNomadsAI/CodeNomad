@@ -174,9 +174,12 @@ impl Info {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let start_check = |feed| platform::updater::check_async(feed, wake.clone());
-            // iOS installs come from outside the app: no update check or status there.
-            let enabled =
-                !cfg!(any(test, target_os = "ios")) && !rune_theme_codenomad::shell::is_headless();
+            // Store and iOS installs update outside the app: only direct mobile APKs attach an installer.
+            let mobile_updates_disabled =
+                cfg!(mobile) && !platform::updater::supported_for_current_install();
+            let enabled = !cfg!(test)
+                && !mobile_updates_disabled
+                && !rune_theme_codenomad::shell::is_headless();
             changed |= self.poll_desktop_updater(wake, enabled.then_some(start_check), backend);
         }
         changed

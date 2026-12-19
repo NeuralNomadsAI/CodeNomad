@@ -1,4 +1,4 @@
-// Package the compiled application library into the Android APK without Cargo compiling anything.
+// Package the compiled application library for direct APK distribution or Google Play.
 import assert from 'node:assert/strict'
 import {execFileSync, execSync} from 'node:child_process'
 import {access, copyFile, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises'
@@ -12,7 +12,8 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const {values} = parseArgs({options: {
   lib: {type: 'string'},
   abi: {type: 'string'},
-  out: {type: 'string', default: 'target/rune-android'},
+  out: {type: 'string'},
+  play: {type: 'boolean', default: false},
   version: {type: 'string'},
   'version-code': {type: 'string'},
   release: {type: 'boolean', default: false},
@@ -20,6 +21,9 @@ const {values} = parseArgs({options: {
 const version = values.version
 const versionCode = values['version-code']
 const release = values.release
+const play = values.play
+assert(!play || (release && version && versionCode && values.abi === 'arm64-v8a'),
+  'Play requires --release, --version, --version-code and --abi arm64-v8a')
 // Keep version names safe to forward through the Windows Gradle batch launcher.
 assert(version === undefined || /^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version), 'Pass --version with a valid release label (e.g. 1.2.3-alpha.4)')
 assert(versionCode === undefined || (/^[1-9]\d*$/.test(versionCode) && Number(versionCode) <= 2_100_000_000),
@@ -32,7 +36,7 @@ const triples = {'arm64-v8a': 'aarch64-linux-android', x86_64: 'x86_64-linux-and
 assert(Object.hasOwn(triples, values.abi), 'Pass --abi arm64-v8a or x86_64, matching the library target')
 assert.equal(path.basename(values.lib), 'libandroid.so', 'Package the application library the android example builds')
 assert(path.relative(target, values.lib).split(path.sep).includes(triples[values.abi]), `--abi ${values.abi} packages a library built for ${triples[values.abi]}`)
-const out = path.resolve(root, values.out)
+const out = path.resolve(root, values.out ?? (play ? 'target/rune-play' : 'target/rune-android'))
 assert(within(path.join(root, 'target'), out), 'Bundle output must stay inside this checkout target directory')
 
 const libraries = path.join(out, 'jniLibs')
@@ -107,14 +111,16 @@ const args = ['--quiet', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in
   `-PruneKotlin=${kotlin}`, `-PappLibraries=${libraries}`, `-PappResources=${resources}`, `-Poutput=${path.join(out, 'build')}`]
 if (version !== undefined) args.push(`-PappVersionName=${version}`)
 if (versionCode !== undefined) args.push(`-PappVersionCode=${versionCode}`)
-args.push(release ? 'assembleRelease' : 'assembleDebug')
+args.push(`-PplayStore=${play}`, play ? 'bundleRelease' : release ? 'assembleRelease' : 'assembleDebug')
 // Gradle's Windows launcher is a batch file, which Node starts only through a shell. A bare
 // name stays unquoted: quoted, the batch file resolves its own directory from the current one.
 const quote = text => `"${text}"`
 if (process.platform === 'win32') execSync([gradle.includes(' ') ? quote(gradle) : gradle, ...args.map(quote)].join(' '), {cwd: root, stdio: 'inherit', windowsHide: true})
 else execFileSync(gradle, args, {cwd: root, stdio: 'inherit'})
-const apk = path.join(out, release
+const artifact = path.join(out, play
+  ? 'build/outputs/bundle/release/codenomad-rune-android-release.aab'
+  : release
   ? 'build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk'
   : 'build/outputs/apk/debug/codenomad-rune-android-debug.apk')
-await access(apk).catch(() => assert.fail('Gradle produced no APK'))
-console.log(apk)
+await access(artifact).catch(() => assert.fail(`Missing Android artifact: ${artifact}`))
+console.log(artifact)

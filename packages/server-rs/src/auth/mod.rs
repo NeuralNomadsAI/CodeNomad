@@ -46,6 +46,7 @@ pub fn routes() -> Router<Shared> {
             delete(devices::revoke).patch(devices::rename).layer(DefaultBodyLimit::max(4096)),
         )
         .route("/api/remote-control/previews", put(devices::set_previews_route).layer(DefaultBodyLimit::max(4096)))
+        .merge(devices::approval::routes())
 }
 /// Pairing, served on the HTTPS listener only.
 pub fn remote_routes() -> Router<Shared> {
@@ -53,7 +54,6 @@ pub fn remote_routes() -> Router<Shared> {
         .route("/api/remote-control/pair", post(devices::exchange))
         .route("/api/remote-control/server-pair", post(devices::exchange))
         .route("/remote-pair", get(devices::page))
-        .merge(devices::approval::routes())
 }
 async fn remote_control_start(State(app): State<Shared>, headers: HeaderMap) -> Response {
     app.start_remote_control(headers).await

@@ -47,6 +47,8 @@ pub fn remote_status_card(
     info: Option<El>,
     subtitle: &str,
     subtitle_mono: bool,
+    trailing: Option<El>,
+    error: Option<El>,
 ) -> El {
     let t = tokens(layout::dark());
     let dot_tone = match tone {
@@ -55,8 +57,9 @@ pub fn remote_status_card(
         "error" => DotTone::Danger,
         _ => DotTone::Stopped,
     };
-    let content = row()
-        .full_width()
+    let status_body = row()
+        .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .separate(Space::Sm)
         .child(
@@ -90,16 +93,38 @@ pub fn remote_status_card(
                             TextRole::Small
                         })
                         .color(t.color("text-muted"))
+                        .selectable(subtitle_mono)
                         .wrap()
                         .literal_direction(),
                 ),
         );
-    Card::inset()
+    let stacked = super::stacked_controls() && trailing.is_some();
+    let content = if stacked {
+        col()
+            .full_width()
+            .min_w(0.0)
+            .separate(Space::Xs)
+            .child(status_body)
+            .children(trailing.map(|action| layout::action_row().child(action)))
+    } else {
+        row()
+            .full_width()
+            .min_w(0.0)
+            .center_y()
+            .justify_between()
+            .separate(Space::Sm)
+            .child(status_body)
+            .children(trailing)
+    };
+    let mut card = Card::inset()
         .key("remote-control-status-card")
-        .pad_style(CardPadding::Compact)
-        .no_gap()
-        .child(content)
-        .build()
+        .pad_style(CardPadding::Compact);
+    if error.is_none() {
+        card = card.no_gap();
+    } else {
+        card = card.separate(Space::Xs);
+    }
+    card.child(content).children(error).build()
 }
 
 /// Square icon button for Servers & Data Profile actions matching Solid `.window-icon-button` / `.selector-button-secondary`.

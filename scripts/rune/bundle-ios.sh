@@ -136,3 +136,11 @@ test -f "$app/Assets.car"
 icon_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$plist_abs")"
 test "$icon_name" = "AppIcon"
 plutil -lint "$plist_abs"
+
+privacy_manifest="$repo_root/packages/rune-app/ios/PrivacyInfo.xcprivacy"
+if [ ! -f "$privacy_manifest" ]; then
+  echo "Missing iOS privacy manifest: $privacy_manifest" >&2
+  exit 1
+fi
+cp "$privacy_manifest" "$app/PrivacyInfo.xcprivacy"
+plutil -lint "$app/PrivacyInfo.xcprivacy"

@@ -143,6 +143,30 @@ impl Remote {
             } else {
                 (t("remoteControl.status.localOnly"), false)
             };
+            let copy_url = subtitle_is_url.then(|| {
+                let url = subtitle.to_owned();
+                let copy_label = t(if self.copy.copied(subtitle) {
+                    "remoteControl.pairing.copied"
+                } else {
+                    "remoteControl.pairing.copy"
+                });
+                let copy_shared = shared.clone();
+                chrome::secondary_action_tx(copy_label, false, move |s: &mut S, tx| {
+                    let Some(state) = access(s) else { return };
+                    let prefs = copy_shared.borrow();
+                    state.copy.write(&url, &prefs, tx);
+                })
+                .label(&format!("{copy_label} · {subtitle}"))
+                .key("remote-control-copy-url")
+            });
+            let copy_error = subtitle_is_url
+                .then(|| self.copy.failed(subtitle))
+                .filter(|failed| *failed)
+                .map(|_| {
+                    rune_theme_codenomad::feedback::inline_error(t(
+                        "messageSection.quote.copyFailed",
+                    ))
+                });
             let tone = if status.disabled_by_administrator {
                 "stopped"
             } else if display_state == TunnelState::Connected {
@@ -160,6 +184,8 @@ impl Remote {
                 disabled_info,
                 subtitle,
                 subtitle_is_url,
+                copy_url,
+                copy_error,
             ));
             if let Some(err) = status.error.as_deref().filter(|err| {
                 display_state == TunnelState::Error
@@ -302,6 +328,10 @@ impl Remote {
                             "shield-check",
                             t("remoteControl.devices.title"),
                         ));
+                if is_local && !prefs.device_approval.is_saved_server() {
+                    list =
+                        list.children(approval::inline_view(self, shared, approval_access, edit));
+                }
                 if devices.is_empty() {
                     list = list.child(rune_theme_codenomad::feedback::empty_box(t(
                         "remoteControl.devices.empty",
@@ -381,6 +411,7 @@ impl Remote {
             )));
         }
 
+        let has_devices_card = devices_card.is_some();
         // REMOTE_CONTROL.md: Remote Control comes first; Direct/LAN access sits below in one
         // collapsed disclosure that opens automatically while the server listens beyond localhost.
         col()
@@ -398,7 +429,7 @@ impl Remote {
             }))
             .children(devices_card)
             .children(
-                is_local
+                (is_local && (!has_devices_card || prefs.device_approval.is_saved_server()))
                     .then(|| approval::view(self, shared, approval_access, edit))
                     .flatten(),
             )

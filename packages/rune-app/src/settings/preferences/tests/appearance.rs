@@ -294,6 +294,45 @@ fn rune_theme_override_switches_effective_dark_in_memory_without_writing_prefere
 }
 
 #[test]
+fn locale_selection_works_locally_when_disconnected_or_unauthenticated() {
+    let mut prefs = Preferences::default();
+    assert!(!prefs.locale_ready());
+    assert!(prefs.locale_local_only());
+    assert!(prefs.can_select_locale());
+    assert_eq!(prefs.locale(), None);
+    assert_eq!(prefs.locale_display(), None);
+
+    prefs.select_locale("zh-Hans");
+    assert_eq!(prefs.locale(), Some("zh-Hans"));
+    assert_eq!(prefs.locale_display(), Some("zh-Hans"));
+    assert_eq!(prefs.config.requested(Choice::Locale), None);
+
+    // Server config takes precedence once loaded.
+    prefs.config.snapshot = Some(json!({"settings": {"locale": "ja"}}));
+    assert_eq!(prefs.locale(), Some("ja"));
+    assert_eq!(prefs.locale_display(), Some("ja"));
+
+    // Session expiry after a server snapshot loaded keeps the picker disabled instead of no-oping.
+    prefs.backend = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    prefs.authentication_required = true;
+    assert!(!prefs.locale_ready());
+    assert!(!prefs.locale_local_only());
+    assert!(!prefs.can_select_locale());
+
+    // Unauthenticated state before any server snapshot keeps local selection available.
+    prefs.config.snapshot = None;
+    assert!(!prefs.locale_ready());
+    assert!(prefs.can_select_locale());
+    prefs.select_locale("en");
+    assert_eq!(prefs.locale(), Some("en"));
+    assert_eq!(prefs.config.requested(Choice::Locale), None);
+
+    // Disconnecting from a previously bound backend clears stale local_locale.
+    prefs.bind(None);
+    assert_eq!(prefs.locale(), None);
+}
+
+#[test]
 fn th1_theme_override_blocks_all_appearance_patches_even_alongside_other_state_writes() {
     platform::block_on(async {
         let (listener, mut prefs) = fixture().await;

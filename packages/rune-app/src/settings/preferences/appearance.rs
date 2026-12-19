@@ -33,8 +33,10 @@ pub(super) fn env_theme_override() -> Option<bool> {
 
 impl Preferences {
     pub fn locale(&self) -> Option<&'static str> {
-        let id = self.saved(Owner::Config)?["settings"]["locale"].as_str()?;
-        Some(rune_theme_codenomad::catalogue::canonical_locale(id))
+        self.saved(Owner::Config)
+            .and_then(|doc| doc["settings"]["locale"].as_str())
+            .map(rune_theme_codenomad::catalogue::canonical_locale)
+            .or(self.local_locale)
     }
 
     pub fn contrast(&self) -> &'static str {
@@ -132,9 +134,35 @@ impl Preferences {
             && !self.config.read_failed()
     }
 
+    pub fn locale_local_only(&self) -> bool {
+        self.backend.is_none() || (self.authentication_required && self.config.snapshot.is_none())
+    }
+
+    pub fn can_select_locale(&self) -> bool {
+        self.locale_ready() || self.locale_local_only()
+    }
+
     pub fn set_locale(&mut self, locale: &'static str) {
         if self.locale_ready() && self.backend.is_some() && Some(locale) != self.locale_display() {
+            self.local_locale = None;
             self.config.stage(Choice::Locale, locale);
+            crate::strings::remember_web_locale(locale);
+        }
+    }
+
+    pub fn select_locale(&mut self, locale: &'static str) {
+        if self.locale_ready() && self.backend.is_some() {
+            self.set_locale(locale);
+        } else if self.locale_local_only() {
+            let canonical = rune_theme_codenomad::catalogue::canonical_locale(locale);
+            if self.local_locale != Some(canonical) {
+                self.local_locale = Some(canonical);
+                crate::strings::remember_web_locale(canonical);
+                self.revision += 1;
+                for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+                    wake();
+                }
+            }
         }
     }
 
