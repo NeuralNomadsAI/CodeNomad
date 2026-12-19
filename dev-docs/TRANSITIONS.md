@@ -2,7 +2,7 @@
 
 Find the last user action, then identify the state that authorized it. For a late result, compare the server, checkout, session, window, operation ID and revision as applicable at both request and publication. Switching from A to B and back to A can produce the same visible address with a different owner.
 
-Start with the closest case below. The links open the contract and its regression fixture. Reproduce the triggering order and the opposite order, count external effects, then check what the user can do after reloading. Keep the fixture link current when splitting a module. See [quality investigations](QUALITY.md) for measurements and [test conventions](TEST_CONVENTIONS.md) for drivers.
+Start with the closest case below. Each row links to a developer guide and a regression fixture. Reproduce the triggering order and the opposite order, count external effects, then check what the user can do after reloading. Keep the fixture link current when splitting a module. See [quality investigations](QUALITY.md) for measurements and [test conventions](TEST_CONVENTIONS.md) for drivers.
 
 ## Editing and navigation
 
@@ -10,8 +10,8 @@ Start with the closest case below. The links open the contract and its regressio
 |---|---|---|
 | [Composer](RUNE.md) | Start dictation, edit the draft, attach a file and switch sessions twice. | The original draft retains the edits and attachment. The late transcript is discarded. [Cold switch and recall](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs) |
 | [Reading position](SESSION_HISTORY_NAVIGATION.md) | Cancel a search jump after centering a result, then scroll manually. | The centered passage survives cancellation; manual scrolling takes priority over deferred restoration. [Passage tests](../packages/rune-app/src/chat/reading/passage_tests.rs) |
-| [Git and worktrees](WORKTREE_SESSION_PLACEMENT.md) | Recreate a linked branch and keep another branch at the same commit. | The work item follows branch provenance. The unrelated recreation is excluded. [Branch listing](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs) |
-| [Launcher](PROJECTS.md) | Check for updates with no local backend, then with an offline saved server selected. | Both can show an offer. Only the local case can confirm installation from that check. [Offline selection](../packages/rune-app/src/launcher/desktop_updates/tests.rs) |
+| [Git work item links](PANEL_EXTENSIONS.md) | Recreate a linked branch and keep another branch at the same commit. | The work item follows branch provenance. The unrelated recreation is excluded. [Branch listing](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs) |
+| [Launcher updates](TAURI_UPDATER.md#agent-conventions) | Check for updates with no local backend, then with an offline saved server selected. | Both can show an offer. Only the local case can confirm installation from that check. [Offline selection](../packages/rune-app/src/launcher/desktop_updates/tests.rs) |
 | [Settings](SETTINGS.md) | Return a partial SideCar list after a deletion request. | Missing entries remain unconfirmed; preserve valid tools and open tabs. [SideCar readback](../packages/rune-app/src/settings/sidecars/tests/audit.rs) |
 
 ## Background work and ownership
@@ -19,7 +19,7 @@ Start with the closest case below. The links open the contract and its regressio
 | Where to start | Race to reproduce | Expected result and regression case |
 |---|---|---|
 | [Shared client](SESSION_RECOVERY.md) | Evict text, receive an execution end, then catch up with the live tail. | The final history settles even when a cached part is missing. [Late tail](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs) |
-| [Desktop plugin](BROWSER_AUTOMATION.md) | Replace a request or acknowledgement while a previous writer cleans up. | Cleanup only removes files belonging to that writer. [Ownership collisions](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts) |
+| [Desktop plugin readiness](OPENCODE_COMPATIBILITY.md#agent-conventions) | Replace a request or acknowledgement while a previous writer cleans up. | Cleanup only removes files belonging to that writer. [Ownership collisions](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts) |
 | [Missions](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics) | Start a manual pass during a branch read, or replace the rule before the read returns. | The manual pass leaves the event pending. A superseded rule cannot run its command or advance the replacement's checkpoint. [Schedule races](../packages/opencode-plugins/src/missions-v3/events-schedule.test.ts) |
 | [Desktop profiles](DESKTOP_DATA_PROFILES.md) | Request deletion between profile selection and window registration. | The opening window already owns the profile. Recheck availability when it closes. [Selection and presence](../packages/rune-app/src/platform/data_profiles/selection/tests.rs) |
 | [Workspace search](SESSION_HISTORY_QUERIES.md) | Move a session while ranking results, or exhaust the scan budget during setup. | Revalidate placement before publishing. A continuation must make progress or require a restart. [Ranked publication](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked.test.ts) |
