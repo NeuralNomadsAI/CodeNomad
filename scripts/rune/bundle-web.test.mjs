@@ -34,31 +34,11 @@ test('overlapping web bundles keep their own Mermaid module while sharing the bu
   }
 })
 
-test('web boot self-heals from a legacy service worker before importing the bundle', async () => {
+test('web boot self-heal allowlist stays empty and reads worker slots for ownership', async () => {
   const bootstrap = await readFile(new URL('./web-bootstrap.mjs', import.meta.url), 'utf8')
   assert.equal(bootstrap.split('__RUNE_WEB_MESSAGES__').length, 2)
-  assert.match(bootstrap, /OWN_SERVICE_WORKERS\s*=\s*\[\]/) // allowlist constant, empty today
-  assert.match(bootstrap, /codenomadRuneSwHeal/) // sessionStorage loop guard key
-  assert.match(bootstrap, /getRegistrations\(\)/) // enumerates registrations
-  assert.match(bootstrap, /\.unregister\(\)/) // removes each foreign registration
-  assert.match(bootstrap, /caches\.keys\(\)/) // clears legacy CacheStorage
-  assert.match(bootstrap, /caches\.delete\(/)
-  assert.match(bootstrap, /controller[^]*?scriptURL/) // foreign controller check feeds the reload decision
-  // guard ordering: the reload is skipped once the guard key is set
-  const guardIndex = bootstrap.indexOf('codenomadRuneSwHeal')
-  const reloadIndex = bootstrap.lastIndexOf('location.reload()') // the heal's reload; an earlier one belongs to the retry button
-  const guardCheck = bootstrap.indexOf('sessionStorage.getItem')
-  assert.ok(guardIndex >= 0 && reloadIndex > guardCheck && guardCheck > guardIndex, 'guard check must precede reload')
-  // availability guards: silent skip when serviceWorker or caches are missing;
-  // caches must go through globalThis so an unexposed global cannot throw a
-  // ReferenceError that aborts the heal between unregister and reload
-  assert.match(bootstrap, /serviceWorker\?\./)
-  assert.match(bootstrap, /globalThis\.caches\?\./)
-  assert.doesNotMatch(bootstrap, /[^.\w'"]caches\s*&&/)
-  // final-review minors: resilient unregistration, the full reload condition,
-  // the owned-worker cache gate, and an escape from the reload parking
-  assert.match(bootstrap, /Promise\.allSettled\(/)
-  assert.match(bootstrap, /\(foreign\.length \|\| controlled\) && !ownedRegistrations\.length && globalThis\.caches\?\./)
-  assert.match(bootstrap, /!ownedRegistrations\.length && globalThis\.caches\?\./)
-  assert.match(bootstrap, /setTimeout\(resolve, 5000\)/)
+  assert.match(bootstrap, /OWN_SERVICE_WORKERS\s*=\s*\[\]/) // no first-party worker is declared today
+  // scriptURL lives on the worker slots, never on the registration itself
+  assert.match(bootstrap, /active\?\.scriptURL \?\? waiting\?\.scriptURL \?\? installing\?\.scriptURL/)
+  assert.match(bootstrap, /if \(!url\) return false/) // own() tolerates slot-less registrations
 })

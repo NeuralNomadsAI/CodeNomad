@@ -31,9 +31,12 @@ function fakeServiceWorker(registrations, controllerScriptURL = '/sw.js') {
   }
 }
 
+// Real ServiceWorkerRegistration shape: scriptURL lives on the worker slots,
+// never on the registration itself.
 function registration(scriptURL, state, failUnregister = false) {
+  const worker = scriptURL ? {scriptURL} : null
   return {
-    scriptURL,
+    ...(worker ? {active: worker, waiting: null, installing: null} : {active: null, waiting: null, installing: null}),
     unregister: async () => {
       if (failUnregister) throw new Error('denied')
       state.unregistered.push(scriptURL)
@@ -62,10 +65,12 @@ async function boot({serviceWorker, caches} = {}) {
     __importApp: async () => ({default: async () => {}}),
   }
   runInNewContext(`(async () => {${script}\n})()`, sandbox)
-  const observed = await new Promise(resolve => {
+  const observed = await new Promise((resolve, reject) => {
+    const deadline = Date.now() + 5000
     const poll = () => {
       const boot = sandbox.__codenomadRuneBoot
       if (boot && (boot.state === 'ready' || boot.state === 'failed')) resolve(boot)
+      else if (Date.now() > deadline) reject(new Error(`bootstrap did not settle (state: ${boot?.state ?? 'absent'})`))
       else setTimeout(poll, 10)
     }
     poll()
@@ -132,4 +137,20 @@ test('web boot clears caches for a foreign controller without a registration ent
   assert.equal(reloadState.reloads, 1)
   assert.equal(guard, '1')
   assert.deepEqual(state.cleared, ['workbox-precache-v2'])
+})
+
+test('web boot still reloads when the cache sweep rejects', async () => {
+  const state = {unregistered: [], cleared: []}
+  const {observed, state: reloadState, guard} = await boot({
+    serviceWorker: fakeServiceWorker([registration('/sw.js', state)]),
+    caches: {
+      keys: async () => { throw new DOMException('denied', 'SecurityError') },
+      delete: async () => {},
+    },
+  })
+  assert.equal(observed.state, 'ready')
+  assert.equal(state.unregistered.length, 1)
+  assert.equal(state.cleared.length, 0)
+  assert.equal(guard, '1')
+  assert.equal(reloadState.reloads, 1)
 })

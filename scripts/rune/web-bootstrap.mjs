@@ -29,17 +29,25 @@ const healed = 'codenomadRuneSwHeal'
 try {
   if (navigator.serviceWorker?.getRegistrations) {
     const sw = navigator.serviceWorker
-    const own = url => OWN_SERVICE_WORKERS.some(candidate => new URL(candidate, location.href).href === new URL(url, location.href).href)
     const registrations = await sw.getRegistrations()
-    const foreign = registrations.filter(({scriptURL}) => !own(scriptURL))
-    const ownedRegistrations = registrations.filter(({scriptURL}) => own(scriptURL))
+    const scriptUrl = ({active, waiting, installing}) => active?.scriptURL ?? waiting?.scriptURL ?? installing?.scriptURL
+    const own = url => {
+      if (!url) return false
+      return OWN_SERVICE_WORKERS.some(candidate => new URL(candidate, location.href).href === new URL(url, location.href).href)
+    }
+    const foreign = registrations.filter(entry => !own(scriptUrl(entry)))
+    const ownedRegistrations = registrations.filter(entry => own(scriptUrl(entry)))
     const controlled = sw.controller && !own(sw.controller.scriptURL)
     // one wedged registration must not strand the others unhealed
     await Promise.allSettled(foreign.map(registration => registration.unregister()))
     // a foreign controller without a registration entry reloads too, and an
     // owned worker keeps its own caches out of the sweep
     if ((foreign.length || controlled) && !ownedRegistrations.length && globalThis.caches?.keys) {
-      for (const key of await caches.keys()) await caches.delete(key)
+      // a rejecting sweep (SecurityError in private browsing, for example)
+      // must not abort the heal before the guarded reload
+      try {
+        for (const key of await caches.keys()) await caches.delete(key)
+      } catch {}
     }
     if ((foreign.length || controlled) && !sessionStorage.getItem(healed)) {
       sessionStorage.setItem(healed, '1')
