@@ -36,9 +36,9 @@ To pair again, paste the new link into the connection form on the server or proj
 ## Add a device from a paired one {#add-device-from-paired-one}
 
 1. On the new device, open the Remote Control address or a [verified direct HTTPS address](#direct-https) in a browser, or enter it in CodeNomad under **Browse → Server address or link**, then choose **Request access**. If CodeNomad is at its initial connection screen, use **Server address or link**.
-2. To approve or refuse a request, use the CodeNomad app or CodeNomad web client on a paired device connected to the same address. Open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline. For a saved server, select it in **Browse** before opening Settings.
+2. To approve or refuse a request, use CodeNomad on the host (desktop app or local loopback web UI) or a paired device connected to the same address. Open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline. For a saved server, select it in **Browse** before opening Settings.
 
-Only a device paired on the same connection can approve: use the same tunnel or the same direct HTTPS address on both devices. Requests expire after three minutes. Choose **Cancel** on the pairing page or in CodeNomad to withdraw a waiting request. Keep CodeNomad open on a paired device to see the in-app notice.
+Only the host or a device paired on the same connection can approve: remote approvers must use the same tunnel or the same direct HTTPS address as the requesting device. Requests expire after three minutes. Choose **Cancel** on the pairing page or in CodeNomad to withdraw a waiting request. Keep CodeNomad open on the host or a paired device to see the in-app notice.
 
 ## Pair over direct HTTPS {#direct-https}
 

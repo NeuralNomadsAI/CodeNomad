@@ -48,6 +48,10 @@ impl Approval {
         self.backend.is_some() && self.online
     }
 
+    pub(super) fn is_saved_server(&self) -> bool {
+        self.saved_name.is_some()
+    }
+
     pub(in crate::settings) fn invalidate(&mut self) {
         self.dirty = true;
     }
@@ -183,6 +187,126 @@ pub(super) struct Draft {
     code: TextEdit,
 }
 
+fn pending_card<S: 'static>(
+    remote: &super::Remote,
+    prefs: &Preferences,
+    state: &Approval,
+    backend: &Backend,
+    shared: &Rc<RefCell<Preferences>>,
+    access: fn(&mut S) -> Option<&mut super::Remote>,
+    edit: fn(&mut S) -> &mut super::Remote,
+) -> Option<El> {
+    let pending = state.snapshot.as_ref()?.pending.as_ref()?;
+    let ready = prefs.can_retry() && !prefs.transport_lost() && state.ready(backend, &pending.id);
+    let id = pending.id.clone();
+    let owner = stamp(backend);
+    let edit_id = id.clone();
+    let empty = TextEdit::default();
+    let code = if remote.approval_draft.id == id {
+        &remote.approval_draft.code
+    } else {
+        &empty
+    };
+    let field = form_controls::build_text_input(
+        literal_field(code)
+            .label(t("remoteControl.approval.code"))
+            .disabled(!ready)
+            .on_edit(move |s: &mut S| {
+                let draft = &mut edit(s).approval_draft;
+                if draft.id != edit_id {
+                    *draft = Draft {
+                        id: edit_id.clone(),
+                        ..Default::default()
+                    };
+                }
+                &mut draft.code
+            }),
+    )
+    .key(&format!("device-approval-code-{id}"));
+    let control = |approve, label, disabled| {
+        let shared = shared.clone();
+        let id = id.clone();
+        let owner = owner.clone();
+        let click = move |s: &mut S| {
+            let Some(remote) = access(s) else { return };
+            let code = if approve {
+                if remote.approval_draft.id != id
+                    || remote.approval_draft.code.text.trim().len() != 6
+                {
+                    return;
+                }
+                Some(std::mem::take(&mut remote.approval_draft.code.text))
+            } else {
+                None
+            };
+            remote.approval_draft = Draft::default();
+            let mut prefs = shared.borrow_mut();
+            if prefs.can_retry()
+                && !prefs.transport_lost()
+                && let (Some(backend), Some(wake)) = (
+                    prefs.device_approval.backend.clone(),
+                    prefs.main_wake.clone(),
+                )
+                && stamp(&backend) == owner
+            {
+                prefs.device_approval.decide(&backend, &wake, &id, code);
+            }
+        };
+        if approve {
+            chrome::primary_action(label, disabled, click).key("device-approve")
+        } else {
+            chrome::secondary_action(label, disabled, click).key("device-refuse")
+        }
+    };
+    Some(
+        rune_theme_codenomad::card::Card::inset()
+            .separate(Space::Xs)
+            .child(section_header::heading(
+                t("remoteControl.approval.title"),
+                HeaderScale::Title,
+            ))
+            .child(text(&pending.device).literal_direction().wrap())
+            .child(text(&last_seen(&pending.created_at)))
+            .child(field)
+            .child(
+                layout::action_row()
+                    .child(control(
+                        true,
+                        t("remoteControl.approval.approve"),
+                        !ready || code.text.trim().len() != 6,
+                    ))
+                    .child(control(false, t("remoteControl.approval.refuse"), !ready)),
+            )
+            .build(),
+    )
+}
+
+pub(super) fn inline_view<S: 'static>(
+    remote: &super::Remote,
+    shared: &Rc<RefCell<Preferences>>,
+    access: fn(&mut S) -> Option<&mut super::Remote>,
+    edit: fn(&mut S) -> &mut super::Remote,
+) -> Vec<El> {
+    let prefs = shared.borrow();
+    let state = &prefs.device_approval;
+    if state.saved_name.is_some() {
+        return Vec::new();
+    }
+    let Some(backend) = state.backend.as_ref() else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    if let Some(card) = pending_card(remote, &prefs, state, backend, shared, access, edit) {
+        items.push(card);
+    }
+    if let Some(error) = state.error {
+        items.push(rune_theme_codenomad::feedback::inline_error(t(
+            error.message_key()
+        )));
+    }
+    items
+}
+
 pub(super) fn view<S: 'static>(
     remote: &super::Remote,
     shared: &Rc<RefCell<Preferences>>,
@@ -205,92 +329,10 @@ pub(super) fn view<S: 'static>(
             "shield-check",
             t("remoteControl.devices.title"),
         ));
+    if let Some(card) = pending_card(remote, &prefs, state, backend, shared, access, edit) {
+        list = list.child(card);
+    }
     if let Some(snapshot) = &state.snapshot {
-        if let Some(pending) = &snapshot.pending {
-            let ready =
-                prefs.can_retry() && !prefs.transport_lost() && state.ready(backend, &pending.id);
-            let id = pending.id.clone();
-            let owner = stamp(backend);
-            let edit_id = id.clone();
-            let empty = TextEdit::default();
-            let code = if remote.approval_draft.id == id {
-                &remote.approval_draft.code
-            } else {
-                &empty
-            };
-            let field = form_controls::build_text_input(
-                literal_field(code)
-                    .label(t("remoteControl.approval.code"))
-                    .disabled(!ready)
-                    .on_edit(move |s: &mut S| {
-                        let draft = &mut edit(s).approval_draft;
-                        if draft.id != edit_id {
-                            *draft = Draft {
-                                id: edit_id.clone(),
-                                ..Default::default()
-                            };
-                        }
-                        &mut draft.code
-                    }),
-            )
-            .key(&format!("device-approval-code-{id}"));
-            let control = |approve, label, disabled| {
-                let shared = shared.clone();
-                let id = id.clone();
-                let owner = owner.clone();
-                let click = move |s: &mut S| {
-                    let Some(remote) = access(s) else { return };
-                    let code = if approve {
-                        if remote.approval_draft.id != id
-                            || remote.approval_draft.code.text.trim().len() != 6
-                        {
-                            return;
-                        }
-                        Some(std::mem::take(&mut remote.approval_draft.code.text))
-                    } else {
-                        None
-                    };
-                    remote.approval_draft = Draft::default();
-                    let mut prefs = shared.borrow_mut();
-                    if prefs.can_retry()
-                        && !prefs.transport_lost()
-                        && let (Some(backend), Some(wake)) = (
-                            prefs.device_approval.backend.clone(),
-                            prefs.main_wake.clone(),
-                        )
-                        && stamp(&backend) == owner
-                    {
-                        prefs.device_approval.decide(&backend, &wake, &id, code);
-                    }
-                };
-                if approve {
-                    chrome::primary_action(label, disabled, click).key("device-approve")
-                } else {
-                    chrome::secondary_action(label, disabled, click).key("device-refuse")
-                }
-            };
-            list = list.child(
-                rune_theme_codenomad::card::Card::inset()
-                    .separate(Space::Xs)
-                    .child(section_header::heading(
-                        t("remoteControl.approval.title"),
-                        HeaderScale::Title,
-                    ))
-                    .child(text(&pending.device).literal_direction().wrap())
-                    .child(text(&last_seen(&pending.created_at)))
-                    .child(field)
-                    .child(
-                        layout::action_row()
-                            .child(control(
-                                true,
-                                t("remoteControl.approval.approve"),
-                                !ready || code.text.trim().len() != 6,
-                            ))
-                            .child(control(false, t("remoteControl.approval.refuse"), !ready)),
-                    )
-                    .build(),
-            );
-        }
         for device in &snapshot.devices {
             let detail = device.approved_by.as_ref().map(|name| approved_by(name));
             list = list.child(

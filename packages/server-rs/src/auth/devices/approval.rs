@@ -94,9 +94,14 @@ struct Receipt {
 }
 
 #[derive(Clone)]
+enum Approver {
+    Device { admission: DeviceAdmission, principal: Principal },
+    Host,
+}
+
+#[derive(Clone)]
 struct Approval {
-    approver: DeviceAdmission,
-    principal: Principal,
+    approver: Approver,
     name: String,
 }
 
@@ -212,6 +217,10 @@ pub(crate) fn enabled(app: &Shared, channel: &Channel) -> bool {
     with_channel(app, channel, |_| Ok(())).is_ok()
 }
 
+pub(crate) fn host_enabled(app: &Shared) -> bool {
+    with_host_devices(app, |_| Ok(())).is_ok()
+}
+
 pub(in crate::auth) fn can_request(app: &Shared, channel: &Channel) -> bool {
     with_channel(app, channel, |d| {
         Ok(d.doc.devices.iter().any(|d| d.origin.as_deref() == device_origin(channel) && d.live()))
@@ -226,6 +235,35 @@ pub(crate) fn deciding_for_test(app: &Shared) -> bool {
 
 fn device_origin(channel: &Channel) -> Option<&str> {
     (!channel.ingress).then_some(channel.origin.as_str())
+}
+
+fn with_host_devices<T>(app: &Shared, action: impl FnOnce(&mut Devices) -> Result<T, Refusal>) -> Result<T, Refusal> {
+    let Some(devices) = app.devices.as_ref().filter(|_| app.device_approval_enabled) else {
+        return Err(Refusal::Unavailable);
+    };
+    let mut d = devices.lock().unwrap();
+    if d.disabled_by_admin || d.revocation_locked {
+        return Err(Refusal::Unavailable);
+    }
+    action(&mut d)
+}
+
+fn with_host_channel<T>(
+    app: &Shared,
+    ingress: bool,
+    origin: &str,
+    action: impl FnOnce(&mut Devices) -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
+    let run = || {
+        with_host_devices(app, |d| {
+            if !ingress && (!super::direct_origin(origin) || !d.origins.iter().any(|o| o == origin)) {
+                return Err(Refusal::Expired);
+            }
+            action(d)
+        })
+    };
+    // Keep the manager -> devices order used by tunnel lifecycle and CLI pairing.
+    if ingress { app.remote_control.with_active_tunnel(origin, run).unwrap_or(Err(Refusal::Expired)) } else { run() }
 }
 
 fn with_channel<T>(
@@ -284,10 +322,13 @@ pub(super) fn changed(app: &Shared) {
 
 async fn create(
     State(app): State<Shared>,
-    Extension(channel): Extension<Channel>,
+    channel: Option<Extension<Channel>>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    let Some(Extension(channel)) = channel else {
+        return crate::error(Status::NOT_FOUND, "Not found").into_response();
+    };
     let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let explicit_name = (!body.is_empty())
         .then(|| serde_json::from_slice::<Value>(&body).ok())
@@ -324,11 +365,10 @@ struct Claim {
     proof: String,
 }
 
-async fn cancel(
-    State(app): State<Shared>,
-    Extension(channel): Extension<Channel>,
-    Json(input): Json<Claim>,
-) -> Response {
+async fn cancel(State(app): State<Shared>, channel: Option<Extension<Channel>>, Json(input): Json<Claim>) -> Response {
+    let Some(Extension(channel)) = channel else {
+        return crate::error(Status::NOT_FOUND, "Not found").into_response();
+    };
     let proof = hash(&input.proof);
     let result = with_channel(&app, &channel, |d| {
         let now = Instant::now();
@@ -350,11 +390,10 @@ async fn cancel(
     }
 }
 
-async fn claim(
-    State(app): State<Shared>,
-    Extension(channel): Extension<Channel>,
-    Json(input): Json<Claim>,
-) -> Response {
+async fn claim(State(app): State<Shared>, channel: Option<Extension<Channel>>, Json(input): Json<Claim>) -> Response {
+    let Some(Extension(channel)) = channel else {
+        return crate::error(Status::NOT_FOUND, "Not found").into_response();
+    };
     if !matches!(input.proof.len(), 32 | 43) {
         return Refusal::Expired.into_response();
     }
@@ -370,16 +409,15 @@ async fn claim(
             return Ok(Some("refused"));
         };
         Ok(if receipt.ticket.saved_server {
-            Some(
-                if approval.principal.live().is_ok()
-                    && d.is_paired(approval.approver.id, device_origin(&channel))
-                    && app.previews.logout_epoch(approval.approver.id) == approval.approver.logout_epoch
-                {
-                    "approvedForServer"
-                } else {
-                    "refused"
-                },
-            )
+            let valid = match &approval.approver {
+                Approver::Host => true,
+                Approver::Device { admission, principal } => {
+                    principal.live().is_ok()
+                        && d.is_paired(admission.id, device_origin(&channel))
+                        && app.previews.logout_epoch(admission.id) == admission.logout_epoch
+                }
+            };
+            Some(if valid { "approvedForServer" } else { "refused" })
         } else {
             None
         })
@@ -410,10 +448,52 @@ fn persisted_approver<'a>(doc: &'a Document, id: Uuid, channel: &Channel) -> Res
 
 async fn snapshot(
     State(app): State<Shared>,
-    Extension(channel): Extension<Channel>,
-    Extension(admission): Extension<DeviceAdmission>,
-    Extension(principal): Extension<Principal>,
+    channel: Option<Extension<Channel>>,
+    admission: Option<Extension<DeviceAdmission>>,
+    principal: Option<Extension<Principal>>,
 ) -> Response {
+    let Some(Extension(channel)) = channel else {
+        if admission.is_some() {
+            return Refusal::Unauthorized.into_response();
+        }
+        let target = match with_host_devices(&app, |d| {
+            let now = Instant::now();
+            d.approvals.prune(now);
+            Ok(d.approvals
+                .pending
+                .as_ref()
+                .filter(|p| !p.deciding && p.ticket.until > now)
+                .map(|p| (p.details.id, p.ticket.ingress, p.ticket.origin.clone())))
+        }) {
+            Ok(target) => target,
+            Err(error) => return error.into_response(),
+        };
+        let pending = match target {
+            None => None,
+            Some((id, ingress, origin)) => match with_host_channel(&app, ingress, &origin, |d| {
+                let now = Instant::now();
+                Ok(d.approvals
+                    .pending
+                    .as_ref()
+                    .filter(|p| {
+                        p.details.id == id
+                            && p.ticket.ingress == ingress
+                            && p.ticket.origin == origin
+                            && p.ticket.until > now
+                            && !p.deciding
+                    })
+                    .map(|p| p.details.clone()))
+            }) {
+                Ok(pending) => pending,
+                Err(Refusal::Expired) => None,
+                Err(error) => return error.into_response(),
+            },
+        };
+        return json_response(json!({"pending":pending, "devices":[]}));
+    };
+    let (Some(Extension(admission)), Some(Extension(principal))) = (admission, principal) else {
+        return Refusal::Unauthorized.into_response();
+    };
     let Some(devices) = app.devices.as_ref().filter(|_| enabled(&app, &channel)).cloned() else {
         return Refusal::Unavailable.into_response();
     };
@@ -489,8 +569,10 @@ fn device_approval_unclaimed_receipt_expires_at_the_request_deadline() {
     requests.finish(
         id,
         Some(Approval {
-            approver: DeviceAdmission { id: Uuid::new_v4(), logout_epoch: 0 },
-            principal: Principal(Default::default()),
+            approver: Approver::Device {
+                admission: DeviceAdmission { id: Uuid::new_v4(), logout_epoch: 0 },
+                principal: Principal(Default::default()),
+            },
             name: "Test device".into(),
         }),
     );

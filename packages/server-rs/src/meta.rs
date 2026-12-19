@@ -59,10 +59,12 @@ async fn read(
             crate::auth::remote::strip_server_admin_meta(&mut meta);
         }
     }
-    if device.is_some()
-        && channel.as_ref().is_some_and(|channel| crate::auth::devices::approval::enabled(&app, &channel.0))
-        && let Some(capabilities) = meta["capabilities"].as_array_mut()
-    {
+    let device_approval = if let Some(channel) = channel.as_ref() {
+        device.is_some() && crate::auth::devices::approval::enabled(&app, &channel.0)
+    } else {
+        crate::auth::devices::approval::host_enabled(&app)
+    };
+    if device_approval && let Some(capabilities) = meta["capabilities"].as_array_mut() {
         capabilities.push(json!("device-approval"));
     }
     Json(meta)
