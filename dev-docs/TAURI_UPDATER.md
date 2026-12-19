@@ -41,9 +41,10 @@ probe of `latest-rune.json` answers; a redirect tag proven not newer (equal
 to or older than the installed version) is a decided no-offer with zero API
 requests, not a fallback. The happy path spends zero
 `api.github.com` requests and the offer omits `publishedAt` and notes.
-Preview and Alpha walk `releases.atom` newest-first with status-only asset
-probes, taking publication timestamps from the entries when present (the
-server monitor also takes release notes from them). On Android, free-path
+Preview and Alpha sort `releases.atom` entries newest-first by `<updated>`
+publication timestamp (missing or unparseable timestamps last) before walking
+with status-only asset probes, taking publication timestamps from the entries
+when present (the server monitor also takes release notes from them). On Android, free-path
 eligibility probes the exact expected APK asset names and
 `latest-rune.json.sig`; an incomplete probe set is a miss (the atom walk
 skips such entries and keeps scanning), so the `run_check` APK cross-check
