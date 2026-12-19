@@ -4,6 +4,7 @@
 [architecture](architecture.md): ownership and code locations.
 [AGENTS.md](../AGENTS.md): global rules and binding area-document index.
 [Quality investigations](QUALITY.md): structural checks, three-domain cycles, duplicate code, dependency and performance measurements.
+[Debugging state transitions](TRANSITIONS.md): find the relevant owner, race and regression fixture by symptom.
 
 ## Runtime and ownership
 

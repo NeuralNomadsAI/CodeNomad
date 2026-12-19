@@ -36,7 +36,7 @@ The root [`Cargo.toml`](../Cargo.toml) pins Rune. Qualify browser adapters on th
 
 Isolate Rune defects in a minimal scene before filing upstream. Keep application fixes with the owning CodeNomad module.
 
-Project tabs expose separate selection and close controls. Shared action menus explicitly supply a menu role (`crates/rune-theme-codenomad/src/action_menu.rs`). Keyboard interaction routes through Rune's focus handling; mirror buttons supply assistive activation. Exercise both paths.
+Project tabs expose separate selection and close controls. Shared action menus explicitly supply a menu role (`crates/rune-theme-codenomad/src/action_menu/surface.rs`). Keyboard interaction routes through Rune's focus handling; mirror buttons supply assistive activation. Exercise both paths.
 
 On touch layouts, fixed project-bar controls need non-overlapping targets of at least 44 × 44 CSS px (`crates/rune-theme-codenomad/src/tabs/actions.rs`). `crates/rune-theme-codenomad/src/tabs/tests.rs` checks that the targets fit and do not overlap at widths of 320, 390 and 430 px.
 

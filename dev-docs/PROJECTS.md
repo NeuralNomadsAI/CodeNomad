@@ -18,7 +18,7 @@ Restoration keeps the original descriptor, drafts and tab position until it
 can validate the saved backend and installation. Retry repeats that admission.
 On the verified backend it can rebind a surviving record or create a fresh
 occurrence, then read the saved conversation and its fallback ancestry.
-`packages/rune-app/src/workspace/opening.rs` tracks pending creation by
+`packages/rune-app/src/platform/opening.rs` tracks pending creation by
 request ID and revokes an obsolete opening against the original backend.
 An unattached record is released; transferred ownership goes to the tab.
 Uncertain creation is reconciled through its original request.

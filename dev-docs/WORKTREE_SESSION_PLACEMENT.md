@@ -144,20 +144,20 @@ For Git workspaces the proof checks the native Location and project against
 the opened physical checkout. It verifies the common Git directory and
 live identities of the opened and main checkouts independently of sibling
 inventory size
-(`packages/server-rs/src/opencode/proxy/prepare.rs`,
+(`packages/server-rs/src/opencode_proxy/prepare.rs`,
 `packages/server-rs/src/worktrees/inventory.rs`).
 Before dispatch, the proxy reacquires any admitted checkout proof under the
 mutation fence and compares it with the original proof. It rereads native
 session placement and rechecks the physical directory identity and live
 checkout. A change to the target blocks dispatch
-(`packages/server-rs/src/opencode/proxy/mutation.rs`).
+(`packages/server-rs/src/opencode_proxy/mutation/recheck.rs`).
 
 Directories named by prompt inputs have a separate ownership fence, including
 prospective subfolders. The proxy resolves them again before admission,
 includes their checkout keys in the deletion permit, and rechecks the
 resolved paths and captured ownership authority before forwarding
-(`packages/server-rs/src/opencode/proxy/mutation.rs`,
-`packages/server-rs/src/opencode/proxy/dispatch.rs`).
+(`packages/server-rs/src/opencode_proxy/mutation/pre_send.rs`,
+`packages/server-rs/src/opencode_proxy/dispatch.rs`).
 
 The Rust proxy returns exact registered placement on an opted-in session GET.
 A proven foreign placement uses `session_located_elsewhere`; a failed
@@ -245,7 +245,7 @@ The shared physical-checkout deletion fence drains admitted operations and
 holds the removal target against overlapping opens. An admitted proxy write
 holds its permit while draining the native response, up to 60 seconds after
 the observer detaches (`packages/server-rs/src/worktrees/fence.rs`,
-`packages/server-rs/src/opencode/proxy_write.rs`).
+`packages/server-rs/src/opencode_proxy/proxy_write.rs`).
 
 On observing a move away from the session's bound directory, the client
 cancels the old transport and rejects queued commands. Rune suspends the
