@@ -63,7 +63,57 @@ fn scoped_path(target: &Target, href: &str) -> Option<String> {
     let document_directory = target
         .path
         .rsplit_once('/')
-        .map(|(parent, _)| format!("{}/{}", target.directory.trim_end_matches('/'), parent))
+        .map(|(parent, _)| {
+            format!(
+                "{}/{}",
+                target.directory.trim_end_matches(['/', '\\']),
+                parent
+            )
+        })
         .unwrap_or_else(|| target.directory.clone());
     crate::chat::links::resolve_scoped(href, &document_directory, &target.directory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_paths_compose_document_directories_from_drive_and_unc_roots() {
+        for (directory, path, href, want) in [
+            (r"C:\", "docs/api.md", "./auth.md", Some("docs/auth.md")),
+            (r"C:\", "api.md", "./auth.md", Some("auth.md")),
+            (
+                r"\\server\share\repo",
+                "docs/api.md",
+                "./auth.md",
+                Some("docs/auth.md"),
+            ),
+            (r"\\server\share", "README.md", "./auth.md", Some("auth.md")),
+            (
+                "//server/share/repo",
+                "docs/api.md",
+                "../root.md#L2",
+                Some("root.md"),
+            ),
+            ("/private", "docs/api.md", "./auth.md", Some("docs/auth.md")),
+            (
+                "//server/share/repo",
+                "docs/api.md",
+                "../../escape.md",
+                None,
+            ),
+        ] {
+            let target = Target {
+                session: "session".into(),
+                directory: directory.into(),
+                path: path.into(),
+            };
+            assert_eq!(
+                scoped_path(&target, href).as_deref(),
+                want,
+                "{href} from {path} in {directory}"
+            );
+        }
+    }
 }

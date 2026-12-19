@@ -117,6 +117,165 @@ fn local_markdown_links_resolve_inside_the_exact_native_checkout() {
     }
 }
 
+#[test]
+fn scoped_resolution_treats_unc_shares_and_drive_roots_as_containment_roots() {
+    for (href, base, scope, want) in [
+        // A UNC share is the containment root; relative links resolve below it.
+        (
+            "./auth.md",
+            "//server/share/repo/docs",
+            "//server/share/repo",
+            Some("docs/auth.md"),
+        ),
+        (
+            "../root.md#L2",
+            "//server/share/repo/docs",
+            "//server/share/repo",
+            Some("root.md"),
+        ),
+        (
+            r".\notes\a.md",
+            r"\\server\share\repo",
+            r"\\server\share\repo",
+            Some("notes/a.md"),
+        ),
+        // `..` clamps at the share, like a drive or POSIX root.
+        (
+            "../../../outside.md",
+            "//server/share/repo/docs",
+            "//server/share",
+            Some("outside.md"),
+        ),
+        // The share itself scopes like a drive root.
+        ("./a.md", "//server/share", "//server/share", Some("a.md")),
+        (
+            "./a.md",
+            r"\\server\share\",
+            r"\\server\share",
+            Some("a.md"),
+        ),
+        // A drive root scopes the whole drive.
+        ("./a.md", "C:/docs", "C:/", Some("docs/a.md")),
+        ("../../x.md", r"C:\docs", r"C:\", Some("x.md")),
+        // Windows roots match case-insensitively; POSIX roots stay case-sensitive.
+        (
+            "./AUTH.md",
+            "//Server/Share/repo/Docs",
+            "//SERVER/SHARE/repo",
+            Some("Docs/AUTH.md"),
+        ),
+        ("../root.md", "/work/Linked/docs", "/work/linked", None),
+        (
+            "../root.md",
+            "/work/linked/docs",
+            "/work/linked",
+            Some("root.md"),
+        ),
+        // Escapes, foreign roots and scheme-like hrefs stay refused.
+        (
+            "../../escape.md",
+            "//server/share/repo/docs",
+            "//server/share/repo",
+            None,
+        ),
+        (
+            "//server/share/a.md",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        (
+            "//other/share/a.md",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        (
+            r"\\server\share\repo\a.md",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        (
+            "%2F%2Fother/share/a.md",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        (
+            "d:/x/a.md",
+            "//server/share/repo/docs",
+            "//server/share/repo",
+            None,
+        ),
+        ("/etc/passwd", "//server/share/repo", "//server/share", None),
+        (
+            "file:///server/share/repo/a.md",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        (
+            "https://example.org/x",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        (
+            "javascript:alert(1)",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        (
+            "data:text/plain,x",
+            "//server/share/repo",
+            "//server/share",
+            None,
+        ),
+        // Malformed or mismatched roots fail closed.
+        ("./a.md", "//server/share/repo", "//server", None),
+        ("./a.md", "//server/share/repo", "//", None),
+        ("./a.md", "//server/share/repo", "/work/linked", None),
+        ("./a.md", "/work/linked", "//server/share/repo", None),
+        ("./a.md", "//server/share/repo", "C:/", None),
+    ] {
+        assert_eq!(
+            resolve_scoped(href, base, scope).as_deref(),
+            want,
+            "{href} against {base} in {scope}"
+        );
+    }
+}
+
+#[test]
+fn transcript_scope_resolution_excludes_unc_roots() {
+    // The transcript resolves links against its session and worktree scope
+    // directories, which are POSIX- or drive-rooted; a UNC-rooted scope
+    // directory resolves nothing there, while the reader's scoped resolution
+    // admits UNC shares.
+    for (native, host) in [
+        ("//server/share/repo", "//server/share/repo"),
+        (r"\\server\share\repo", r"\\server\share\repo"),
+    ] {
+        assert_eq!(path_in_scope(native, host, "./src/a.md"), None, "{native}");
+    }
+    // A drive-mapped host scope still resolves through the service scope.
+    assert_eq!(
+        path_in_scope("/mnt/c/repo", "//server/share/repo", "README.md").as_deref(),
+        Some("README.md")
+    );
+    // POSIX and drive scopes resolve as before.
+    assert_eq!(
+        path_in_scope("/work/linked", "/work/linked", "src/a.md").as_deref(),
+        Some("src/a.md")
+    );
+    assert_eq!(
+        path_in_scope("D:/repo", r"D:\repo", "src/a.md").as_deref(),
+        Some("src/a.md")
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn clicking_non_ascii_and_confined_file_links_opens_only_checkout_files() {

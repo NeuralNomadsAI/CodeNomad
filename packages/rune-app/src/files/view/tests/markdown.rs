@@ -480,6 +480,45 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
                 "{url}"
             );
         }
+        // External gestures never open scheme-gated destinations: neither the
+        // system browser nor the backend-resolved URL.
+        for url in [
+            "javascript:alert%281%29",
+            "file:///C:/private.txt",
+            "data:text/html,payload",
+        ] {
+            {
+                let (x, y) = rt.find(url).unwrap();
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                }));
+                rt.frame(0.0);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.02);
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+                rt.frame(0.0);
+            }
+            {
+                let (x, y) = rt.find(url).unwrap();
+                rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
+                rt.frame(0.02);
+            }
+            assert!(rt.take_url_requests().is_empty(), "{url}");
+            assert_eq!(
+                rt.state
+                    .files
+                    .as_ref()
+                    .unwrap()
+                    .reader
+                    .target()
+                    .unwrap()
+                    .path,
+                "markup.md",
+                "{url}"
+            );
+        }
         // Ctrl/Cmd and middle clicks open the backend-resolved URL externally.
         let external = format!("{}notes.md", http.backend.base);
         {

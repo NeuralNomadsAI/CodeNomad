@@ -121,12 +121,20 @@ fn open_resolved(s: &mut State, href: &str) -> bool {
     files::open_session_path(s, &backend, directory, path)
 }
 
+/// The href as a scope-relative path for the transcript's session and worktree
+/// directories. Transcript scopes are POSIX- or drive-rooted: a UNC-rooted scope
+/// directory resolves nothing, while the reader's scoped resolution admits UNC
+/// shares.
 pub(super) fn path_in_scope(native: &str, directory: &str, href: &str) -> Option<String> {
-    resolve(href, native).or_else(|| {
-        (directory != native)
-            .then(|| resolve(href, directory))
-            .flatten()
-    })
+    let unc_rooted = |scope: &str| scope.replace('\\', "/").starts_with("//");
+    if !unc_rooted(native)
+        && let Some(path) = resolve(href, native)
+    {
+        return Some(path);
+    }
+    (!unc_rooted(directory) && directory != native)
+        .then(|| resolve(href, directory))
+        .flatten()
 }
 
 fn trim_trailing_slashes(path: &str) -> String {
@@ -253,7 +261,8 @@ fn resolve(href: &str, base: &str) -> Option<String> {
 
 /// [`resolve`] with the resolution base and the containment root apart: the href resolves
 /// against `base` (at or under the absolute `scope`) and the destination must stay inside
-/// `scope`, so a document's `..` can climb to the scope without leaving it.
+/// `scope`, so a document's `..` can climb to the scope without leaving it. The containment
+/// root is the filesystem root, a drive, or a UNC share; `..` clamps at it.
 pub(crate) fn resolve_scoped(href: &str, base: &str, scope: &str) -> Option<String> {
     let trimmed = href.trim();
     if trimmed.len() > 32768 || trimmed.is_empty() {
@@ -283,12 +292,12 @@ pub(crate) fn resolve_scoped(href: &str, base: &str, scope: &str) -> Option<Stri
     };
 
     let base = base.replace('\\', "/");
-    let (root, base) = prefix(&base);
+    let (root, base) = scope_prefix(&base);
     if root.is_empty() || base.starts_with('/') {
         return None;
     }
     let scope = scope.replace('\\', "/");
-    let (scope_root, scope) = prefix(&scope);
+    let (scope_root, scope) = scope_prefix(&scope);
     if !root.eq_ignore_ascii_case(scope_root) || scope.starts_with('/') {
         return None;
     }
@@ -394,6 +403,25 @@ fn prefix(path: &str) -> (&str, &str) {
     } else {
         ("", path)
     }
+}
+
+/// The containment root of an absolute base or scope: `//server/share` for a UNC
+/// path, otherwise [`prefix`]'s POSIX or drive root. A malformed UNC root (`//`,
+/// `//server`) yields an empty root, which [`resolve_scoped`] rejects.
+fn scope_prefix(path: &str) -> (&str, &str) {
+    let Some(tail) = path.strip_prefix("//") else {
+        return prefix(path);
+    };
+    let mut parts = tail.splitn(3, '/');
+    let (Some(server), Some(share)) = (parts.next(), parts.next()) else {
+        return ("", path);
+    };
+    if server.is_empty() || share.is_empty() {
+        return ("", path);
+    }
+    let end = 2 + server.len() + 1 + share.len();
+    let rest = path[end..].strip_prefix('/').unwrap_or(&path[end..]);
+    (&path[..end], rest)
 }
 
 fn non_file(path: &str) -> bool {
