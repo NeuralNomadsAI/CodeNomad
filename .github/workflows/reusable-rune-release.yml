@@ -1548,15 +1548,12 @@ jobs:
           bash .github/scripts/upload-rune-draft-assets.sh
 
   build-rune-macos-arm64:
-    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
+    needs: [gate, prepare-release, build-rune-web]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
       && needs.prepare-release.result == 'success'
-      && needs.build-rune-web.result == 'success'
-      && needs.upload-rune-windows.result == 'success'
-      && (needs.upload-rune-android.result == 'success'
-          || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
+      && needs.build-rune-web.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 120
     permissions:
@@ -1753,15 +1750,12 @@ jobs:
           retention-days: 7
 
   build-rune-macos-x64:
-    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
+    needs: [gate, prepare-release, build-rune-web]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
       && needs.prepare-release.result == 'success'
-      && needs.build-rune-web.result == 'success'
-      && needs.upload-rune-windows.result == 'success'
-      && (needs.upload-rune-android.result == 'success'
-          || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
+      && needs.build-rune-web.result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 120
     permissions:
@@ -2212,15 +2206,12 @@ jobs:
           bash .github/scripts/upload-rune-draft-assets.sh
 
   build-rune-linux-x64:
-    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
+    needs: [gate, prepare-release, build-rune-web]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
       && needs.prepare-release.result == 'success'
-      && needs.build-rune-web.result == 'success'
-      && needs.upload-rune-windows.result == 'success'
-      && (needs.upload-rune-android.result == 'success'
-          || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
+      && needs.build-rune-web.result == 'success' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     permissions:
@@ -2499,15 +2490,12 @@ jobs:
           bash .github/scripts/upload-rune-draft-assets.sh
 
   build-rune-linux-arm64:
-    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android]
+    needs: [gate, prepare-release, build-rune-web]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
       && needs.prepare-release.result == 'success'
-      && needs.build-rune-web.result == 'success'
-      && needs.upload-rune-windows.result == 'success'
-      && (needs.upload-rune-android.result == 'success'
-          || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
+      && needs.build-rune-web.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
@@ -2789,17 +2777,13 @@ jobs:
   # source commit packs it (gate's ios_release).
   build-rune-ios:
     # Serialize after build-rune-macos-arm64 so a release never competes for two macos-15 runners at once.
-    needs: [gate, prepare-release, build-rune-web, upload-rune-windows, upload-rune-android, build-rune-macos-arm64]
+    needs: [gate, prepare-release, build-rune-macos-arm64]
     if: >-
       ${{ !cancelled()
       && needs.gate.outputs.run == 'true'
       && needs.gate.outputs.ios_release == 'true'
       && needs.prepare-release.result == 'success'
-      && needs.build-rune-web.result == 'success'
-      && needs.upload-rune-windows.result == 'success'
-      && needs.build-rune-macos-arm64.result == 'success'
-      && (needs.upload-rune-android.result == 'success'
-          || (inputs.include_android == false && needs.upload-rune-android.result == 'skipped')) }}
+      && needs.build-rune-macos-arm64.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 90
     permissions:
@@ -2915,7 +2899,7 @@ jobs:
           bash .github/scripts/upload-rune-draft-assets.sh
 
   build-rune-android:
-    needs: [gate, prepare-release, upload-rune-windows]
+    needs: [gate, prepare-release]
     if: ${{ needs.gate.outputs.run == 'true' && inputs.include_android != false }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
