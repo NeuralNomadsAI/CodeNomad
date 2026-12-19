@@ -223,6 +223,8 @@ fn forbidden(name: &str) -> bool {
             "set_virtual_rows",
             "set_virtual_cols",
             "set_virtual_grid",
+            "layer_filter",
+            "layer_mips",
         ]
         .contains(&name)
 }

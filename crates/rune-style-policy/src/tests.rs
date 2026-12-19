@@ -638,6 +638,10 @@ fn pinned_visual_api_manifest_is_complete() {
         "keyboard_dismiss_mode",
         "set_keyboard_dismiss_mode",
         "keyboard_dismiss_mode_value",
+        "a11y_text_actions",
+        "modal_exempt",
+        "indent_with_tab",
+        "writing_tools",
     ];
     fn collect(root: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(root).unwrap() {
@@ -826,12 +830,16 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.truncate_middle_options(opts); }",
         "fn v(el: rune::El) { let _ = el.mount_whole(); }",
         "fn v(mut el: rune::El) { let _ = el.cold_mut(); }",
+        "fn v(el: rune::El) { let _ = el.layer_filter(filter); }",
+        "fn v(el: rune::El) { let _ = el.layer_mips(true); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }
     for allowed in [
         "fn v(el: rune::El) { let _ = el.lang(\"fr\").focus_group_memory(true); }",
         "fn v(el: rune::El) { let _ = el.keyboard_dismiss_mode(mode); }",
+        "fn v(el: rune::El) { let _ = el.modal_exempt(true).indent_with_tab(false).writing_tools(mode); }",
+        "fn v(el: rune::El) { let _ = el.a11y_text_actions(&[]); }",
     ] {
         assert!(check(allowed).unwrap().is_empty(), "rejected {allowed}");
     }
