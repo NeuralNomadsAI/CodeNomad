@@ -8,7 +8,9 @@ const WINDOW: (f32, f32) = (960.0, 800.0);
 /// Mounts an expanded completed `subagent` card with one installed child step inside a
 /// `tool_pane` scroller keyed `scroller`, mirrors the scroller viewport into
 /// `history_bounds`, and returns the runtime plus the keys the assertions probe.
-fn mount_clipped_card(prompt: &str, in_passage: bool) -> (Runtime<crate::State>, String, String) {
+fn mount_clipped_card<const IN_PASSAGE: bool>(
+    prompt: &str,
+) -> (Runtime<crate::State>, String, String) {
     let parent = history::decode_message(&json!({
         "id": "parent", "type": "assistant", "time": {"completed": 1}, "content": [{
             "type": "tool", "id": "launch", "name": "subagent", "state": {
@@ -30,7 +32,7 @@ fn mount_clipped_card(prompt: &str, in_passage: bool) -> (Runtime<crate::State>,
     state.messages.push(parent.into());
     let mut rt = Runtime::new(
         state,
-        move |s, _| {
+        |s, _| {
             with_locale("en", || {
                 let Some(crate::content::Part::Tool(tool)) =
                     s.messages.first().and_then(|row| row.parts.first())
@@ -38,7 +40,7 @@ fn mount_clipped_card(prompt: &str, in_passage: bool) -> (Runtime<crate::State>,
                     return rune::col();
                 };
                 let card = super::super::super::view(s, "parent", tool, false);
-                let card = if in_passage {
+                let card = if IN_PASSAGE {
                     let key = super::super::super::tool_key("parent", &tool.id);
                     crate::chat::reading::passage(
                         s,
@@ -103,7 +105,7 @@ fn mount_clipped_card(prompt: &str, in_passage: bool) -> (Runtime<crate::State>,
 }
 
 fn mounted_clipped_card(prompt: &str) -> (Runtime<crate::State>, String, String) {
-    mount_clipped_card(prompt, false)
+    mount_clipped_card::<false>(prompt)
 }
 
 fn element_rect(rt: &Runtime<crate::State>, key: &str) -> Option<[f32; 4]> {
@@ -219,7 +221,7 @@ fn fully_scrolled_out_card_releases_child_entry() {
 
 #[test]
 fn partially_clipped_card_inside_passage_and_timeline_keeps_child_steps_stable() {
-    let (mut rt, task_key, step0_key) = mount_clipped_card(&"word ".repeat(900), true);
+    let (mut rt, task_key, step0_key) = mount_clipped_card::<true>(&"word ".repeat(900));
     let scroller = require_element(&rt, "scroller");
     let card = require_element(&rt, &task_key);
     let [_, sy, _, sh] = scroller;
