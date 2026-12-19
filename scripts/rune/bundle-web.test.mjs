@@ -55,4 +55,10 @@ test('web boot self-heals from a legacy service worker before importing the bund
   assert.match(bootstrap, /serviceWorker\?\./)
   assert.match(bootstrap, /globalThis\.caches\?\./)
   assert.doesNotMatch(bootstrap, /[^.\w'"]caches\s*&&/)
+  // final-review minors: resilient unregistration, the full reload condition,
+  // the owned-worker cache gate, and an escape from the reload parking
+  assert.match(bootstrap, /Promise\.allSettled\(/)
+  assert.match(bootstrap, /\(foreign\.length \|\| controlled\) && !ownedRegistrations\.length && globalThis\.caches\?\./)
+  assert.match(bootstrap, /!ownedRegistrations\.length && globalThis\.caches\?\./)
+  assert.match(bootstrap, /setTimeout\(resolve, 5000\)/)
 })

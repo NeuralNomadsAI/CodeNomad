@@ -32,13 +32,21 @@ try {
     const own = url => OWN_SERVICE_WORKERS.some(candidate => new URL(candidate, location.href).href === new URL(url, location.href).href)
     const registrations = await sw.getRegistrations()
     const foreign = registrations.filter(({scriptURL}) => !own(scriptURL))
+    const ownedRegistrations = registrations.filter(({scriptURL}) => own(scriptURL))
     const controlled = sw.controller && !own(sw.controller.scriptURL)
-    for (const registration of foreign) await registration.unregister()
-    if (foreign.length && globalThis.caches?.keys) for (const key of await caches.keys()) await caches.delete(key)
+    // one wedged registration must not strand the others unhealed
+    await Promise.allSettled(foreign.map(registration => registration.unregister()))
+    // a foreign controller without a registration entry reloads too, and an
+    // owned worker keeps its own caches out of the sweep
+    if ((foreign.length || controlled) && !ownedRegistrations.length && globalThis.caches?.keys) {
+      for (const key of await caches.keys()) await caches.delete(key)
+    }
     if ((foreign.length || controlled) && !sessionStorage.getItem(healed)) {
       sessionStorage.setItem(healed, '1')
       location.reload()
-      await new Promise(() => {})
+      // the navigation tears the page down; the timeout is an escape for
+      // contexts that suppress reloads rather than parking forever
+      await new Promise(resolve => setTimeout(resolve, 5000))
     }
   }
 } catch {}
