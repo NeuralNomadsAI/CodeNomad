@@ -6,7 +6,7 @@ use super::{
     valid_revision,
 };
 use crate::{
-    backend::{Backend, read_json_limited},
+    backend::{Backend, optional_route, read_error_text, read_json_limited, route_not_found},
     history::{Result, valid_id},
 };
 use serde_json::{Value, json};
@@ -14,25 +14,7 @@ use serde_json::{Value, json};
 pub(crate) async fn route_unavailable(
     response: reqwest::Response,
 ) -> Result<Option<reqwest::Response>> {
-    match response.status() {
-        reqwest::StatusCode::NOT_IMPLEMENTED => Ok(None),
-        reqwest::StatusCode::NOT_FOUND => {
-            let text = read_bounded_utf8(response, 8 * 1024).await?;
-            if is_route_not_found_body(&text) {
-                return Ok(None);
-            }
-            if let Ok(value) = serde_json::from_str::<Value>(&text)
-                && let Some(message) = value["error"]
-                    .as_str()
-                    .or_else(|| value["message"].as_str())
-                    .filter(|msg| !msg.is_empty())
-            {
-                return Err(message.into());
-            }
-            Err("Resource not found".into())
-        }
-        _ => Ok(Some(response.error_for_status()?)),
-    }
+    optional_route(response, is_route_not_found_body).await
 }
 
 pub(crate) async fn classify_action_error(response: reqwest::Response) -> ActionError {
@@ -40,9 +22,7 @@ pub(crate) async fn classify_action_error(response: reqwest::Response) -> Action
     if status == reqwest::StatusCode::NOT_IMPLEMENTED {
         return ActionError::Unsupported;
     }
-    let text = read_bounded_utf8(response, 8 * 1024)
-        .await
-        .unwrap_or_default();
+    let text = read_error_text(response).await.unwrap_or_default();
     if status == reqwest::StatusCode::NOT_FOUND && is_route_not_found_body(&text) {
         return ActionError::Unsupported;
     }
@@ -60,48 +40,8 @@ pub(crate) async fn classify_action_error(response: reqwest::Response) -> Action
     }
 }
 
-async fn read_bounded_utf8(response: reqwest::Response, limit: usize) -> Result<String> {
-    use futures_lite::StreamExt;
-    let mut bytes = Vec::new();
-    let mut chunks = response.bytes_stream();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk?;
-        if chunk.len() > limit.saturating_sub(bytes.len()) {
-            return Err("Response body too large".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    String::from_utf8(bytes).map_err(|_| "Invalid UTF-8 response".into())
-}
-
 pub(crate) fn is_route_not_found_body(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.eq_ignore_ascii_case("404 not found") {
-        return true;
-    }
-    let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-        return false;
-    };
-    if let Some(object) = value.as_object()
-        && object.len() == 1
-        && (object
-            .get("message")
-            .and_then(Value::as_str)
-            .is_some_and(|msg| msg.eq_ignore_ascii_case("Not Found"))
-            || object
-                .get("error")
-                .and_then(Value::as_str)
-                .is_some_and(|msg| msg.eq_ignore_ascii_case("Not Found")))
-    {
-        return true;
-    }
-    value["statusCode"].as_u64() == Some(404)
-        && value["error"]
-            .as_str()
-            .is_some_and(|err| err.eq_ignore_ascii_case("Not Found"))
-        && value["message"]
-            .as_str()
-            .is_some_and(|msg| msg.starts_with("Route "))
+    route_not_found(text, &["message", "error"])
 }
 
 pub(crate) async fn resolve_directory(

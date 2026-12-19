@@ -21,7 +21,8 @@ pub(crate) use prompt::send_prompt_with_idle_timeout;
 pub(crate) use prompt::{before_dispatch, send_transport_error};
 pub use response::read_json;
 pub(crate) use response::{
-    OversizedResponse, read_bytes_limited, read_json_limited, read_json_typed_limited,
+    OversizedResponse, optional_route, read_bytes_limited, read_error_text, read_json_limited,
+    read_json_typed_limited, route_not_found,
 };
 
 use crate::history::Result;
