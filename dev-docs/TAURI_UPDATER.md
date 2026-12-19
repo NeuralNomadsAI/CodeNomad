@@ -89,6 +89,16 @@ checks its SHA-256 and verifies its Authenticode signature against the
 release-signing policy. Submission requires that verification job to succeed.
 See [WinGet release automation](../docs/guides/winget-release-automation.md).
 
+For Google Play, `scripts/rune/bundle-android.mjs --play --release` requires
+`--version`, `--version-code`, `--abi arm64-v8a` and `--lib` pointing to the
+compiled ARM64 library. It stages an unsigned AAB under `target/rune-play`
+with application ID `org.neuralnomadsai.codenomad`. The Play activity uses
+Rune directly (`packages/rune-app/android/src/play/kotlin/DistributionActivity.kt`),
+and store builds skip the GitHub updater (`packages/rune-app/src/platform/updater/check.rs`,
+`packages/rune-app/src/settings/info.rs`). Only direct APK builds include the
+installer activity hooks, permissions, receiver and update provider from
+`packages/rune-app/android/src/direct`.
+
 The release pipeline signs eligible `android-arm64` APKs with the Android
 release keystore. Discovery probes the expected APK asset names and
 `latest-rune.json.sig` (`crates/codenomad-desktop-updater/src/free.rs`; the
@@ -98,7 +108,7 @@ release asset (`packages/rune-app/src/platform/updater.rs`). **Install and resta
 is available for an installable offer in the update notification and in Settings → Info
 (`packages/rune-app/src/shell/notifications/in_app.rs`, `packages/rune-app/src/settings/info.rs`).
 The app verifies the download into private cache.
-`packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/ApkInstaller.kt`
+`packages/rune-app/android/src/direct/kotlin/ApkInstaller.kt`
 owns the process-wide `PackageInstaller` attempt. When Android requires permission,
 the foreground activity opens the app's install-unknown-apps settings. On resume,
 it rechecks permission, committing the staged APK if granted and ending the
@@ -112,7 +122,7 @@ current session ID. If the session reports `PackageInstaller.STATUS_FAILURE_ABOR
 before confirmation with the exact message `INSTALL_FAILED_ABORTED: Permission denied`,
 the installer rechecks the staged digest and publishes a
 single-attempt URI through the non-exported `ApkUpdateProvider`
-(`packages/rune-app/android/src/main/AndroidManifest.xml`). The provider serves
+(`packages/rune-app/android/src/direct/AndroidManifest.xml`). The provider serves
 only the staged APK named by the URI's fresh random token and opens it read-only
 (`ApkUpdateProvider.kt`). The installer resolves an
 exported system installer activity and directs `ACTION_INSTALL_PACKAGE` and the
