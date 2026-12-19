@@ -99,7 +99,11 @@ export function createExplicitTransport(options: {
         responseHeaders.delete("content-length")
       }
       const owner = agent
-      if (!response.body) { void owner.destroy().catch(() => {}); return new Response(null, { status: response.status, headers: responseHeaders }) }
+      if (!response.body || response.status === 204 || response.status === 205 || response.status === 304) {
+        void response.body?.cancel().catch(() => {})
+        void owner.destroy().catch(() => {})
+        return new Response(null, { status: response.status, headers: responseHeaders })
+      }
       const reader = response.body.getReader()
       let cleaned = false
       const cleanup = () => { if (cleaned) return; cleaned = true; reader.releaseLock(); void owner.destroy().catch(() => {}) }

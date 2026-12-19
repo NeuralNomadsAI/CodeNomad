@@ -41,7 +41,8 @@ async function consume(response: Response, signal: AbortSignal, assertCurrent: (
     const headers = new Headers(response.headers)
     headers.delete("content-encoding")
     headers.delete("content-length")
-    const body = reader ? Buffer.concat(chunks, size) : null
+    const nullBody = response.status === 204 || response.status === 205 || response.status === 304
+    const body = !nullBody && reader ? Buffer.concat(chunks, size) : null
     current()
     return new Response(body, { status: response.status, statusText: response.statusText, headers })
   } catch (error) { cancelOnce(error); throw error }

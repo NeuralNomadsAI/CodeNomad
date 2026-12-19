@@ -56,7 +56,7 @@ export function createRuntimeTransport(endpoint: Endpoint, fetcher: typeof fetch
     }
     let response = await fetcher(url, options)
     if (mediaResponseProcessor) response = await mediaResponseProcessor(response, signal)
-    if (!response.ok && !response.headers.get("content-type")?.includes("application/json")) {
+    if (!response.ok && response.status !== 304 && !response.headers.get("content-type")?.includes("application/json")) {
       void response.body?.cancel().catch(() => {})
       return Response.json({
         _tag: "OpenCodeContractError", message: `OpenCode ${identity?.version ?? profile}: ${request.method} ${url.pathname} returned HTTP ${response.status}`,
