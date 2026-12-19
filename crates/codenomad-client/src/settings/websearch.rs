@@ -469,6 +469,9 @@ mod tests {
             r#"{"error":"Workspace not found"}"#
         ));
         assert!(!super::super::providers::is_route_not_found_body(
+            r#"{"error":"Not Found"}"#
+        ));
+        assert!(!super::super::providers::is_route_not_found_body(
             r#"{"message":"Workspace not found"}"#
         ));
         assert!(!super::super::providers::is_route_not_found_body(""));
