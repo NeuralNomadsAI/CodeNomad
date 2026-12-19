@@ -61,15 +61,14 @@ fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
             updated: element_text(block, "updated"),
         });
     }
-    entries.sort_by(|a, b| {
-        let ts = |e: &AtomEntry| {
-            e.updated
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| is_valid_utc_timestamp(v))
-        };
-        ts(b).cmp(&ts(a))
-    });
+    fn valid_updated(entry: &AtomEntry) -> Option<&str> {
+        entry
+            .updated
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| is_valid_utc_timestamp(v))
+    }
+    entries.sort_by(|a, b| valid_updated(b).cmp(&valid_updated(a)));
     Some(entries)
 }
 
