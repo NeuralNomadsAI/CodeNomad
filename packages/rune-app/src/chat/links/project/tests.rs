@@ -148,6 +148,7 @@ fn scoped_resolution_treats_unc_shares_and_drive_roots_as_containment_roots() {
         ),
         // The share itself scopes like a drive root.
         ("./a.md", "//server/share", "//server/share", Some("a.md")),
+        ("./a.md", "//server/share", "//server/share/", Some("a.md")),
         (
             "./a.md",
             r"\\server\share\",
@@ -236,6 +237,7 @@ fn scoped_resolution_treats_unc_shares_and_drive_roots_as_containment_roots() {
         // Malformed or mismatched roots fail closed.
         ("./a.md", "//server/share/repo", "//server", None),
         ("./a.md", "//server/share/repo", "//", None),
+        ("./a.md", "//server/", "//server/share", None),
         ("./a.md", "//server/share/repo", "/work/linked", None),
         ("./a.md", "/work/linked", "//server/share/repo", None),
         ("./a.md", "//server/share/repo", "C:/", None),
