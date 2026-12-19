@@ -24,11 +24,11 @@ use crate::{
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue,
-    layout::{self, DrawnRect, Layout},
+    layout::{self, Layout},
     timeline::search::Query,
     tool_card,
 };
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 pub(super) const PANE_LIMIT: usize = 20_000;
 pub(in crate::chat) const MAX_DEPTH: usize = 12;
@@ -353,14 +353,14 @@ pub(super) fn observe(s: &State, key: &str, parent: Option<&str>, tool: &Tool, c
     let Some(id) = watched_child(tool) else {
         return card;
     };
+    let watch_key = format!("{key}-watch-{id}");
     if crate::launcher::pending_selection(s).is_some() {
         return col()
             .full_width()
-            .key(format!("{key}-watch-{id}"))
-            .child(card);
+            .child(col().full_width().key(watch_key).child(card));
     }
     let lease = s.transcript_display.children.lease(parent, id, key);
-    let drawn = Rc::new(DrawnRect::new([0.0; 4]));
+    let drawn = s.transcript_display.children.card_rect(&watch_key);
     let clip = s.transcript_display.tool_clock.current_clip();
     let (id, parent, key, scope) = (
         id.to_owned(),
@@ -377,9 +377,13 @@ pub(super) fn observe(s: &State, key: &str, parent: Option<&str>, tool: &Tool, c
     let layout_clip = clip.clone();
     let visible_drawn = drawn.clone();
     let visible_clip = clip;
-    col()
+    // Isolate the observer one layer inside the returned root: `tools::view`,
+    // `reading::passage`, and `timeline::watch_block` attach a key, drawn-rect
+    // sink, and drawn-layout callback to the root element, which in Rune
+    // overwrite prior hooks on the same node.
+    let observer = col()
         .full_width()
-        .key(format!("{key}-watch-{id}"))
+        .key(watch_key)
         .drawn_rect_into(&drawn)
         .child(card)
         .on_drawn_layout_tx(move |s: &mut State, _, tx| {
@@ -422,5 +426,6 @@ pub(super) fn observe(s: &State, key: &str, parent: Option<&str>, tool: &Tool, c
                 Children::demand(s, parent.as_deref(), &id, &key, &lease, effective);
             }
             tx.live_only();
-        })
+        });
+    col().full_width().child(observer)
 }
