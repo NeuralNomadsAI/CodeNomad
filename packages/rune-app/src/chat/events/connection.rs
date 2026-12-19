@@ -4,9 +4,8 @@ use crate::platform;
 use crate::{
     Phase, State, agent,
     backend::Backend,
-    chat, composer, git, settings,
+    chat, git, settings,
     transport::{self, Event},
-    workspace,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -104,12 +103,13 @@ pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferen
     s.transcript_display.queue.bind(backend.clone());
     s.attachments.bind(backend.clone());
     s.composer.picker.bind(backend.clone());
-    composer::recall::prune_stale(s);
+    (s.composer.chat_hooks().prune_stale_recall)(s);
     git::connected(s, &backend);
     if affects_preferences {
         settings::connected(s, &backend);
     }
-    workspace::restore_files_mode(s);
+    let restore_files_mode = s.workspace_hooks.chat().restore_files_mode;
+    restore_files_mode(s);
     if s.agent.is_none() {
         let mut ui = agent::Ui::new(agent::start(backend.clone(), s.wake.clone()));
         if let Some((drafts, reasons)) =
@@ -155,7 +155,7 @@ pub(super) fn handle_agent_hint(s: &mut State, catalog: bool) {
         s.transcript_display.messages.refresh();
         s.status_permissions.online(true);
         s.status_services.online(true);
-        workspace::mission_event(s, None);
+        chat::mission_event(s, None);
         s.transcript_display.receipts.reconnect();
         s.transcript_display.pictures.retry_interrupted_in_view(
             &s.transcript_display.tool_clock,
@@ -376,7 +376,7 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
         // The transport emits exact refusals for undispatched commands before auth expires.
         // Any attempt still pending has no receipt.
         if s.composer.deferred_prompt_receipt.is_none() {
-            composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
+            (s.composer.chat_hooks().settle_pending)(s, transport::PromptOutcome::Unconfirmed);
         }
     }
     if is_auth {
@@ -441,7 +441,7 @@ pub(super) fn handle_incoming_closed(s: &mut State) -> bool {
         s.stream_offline = true;
         s.transcript_display.tool_clock.pause();
         if s.composer.pending() && s.composer.deferred_prompt_receipt.is_none() {
-            composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
+            (s.composer.chat_hooks().settle_pending)(s, transport::PromptOutcome::Unconfirmed);
         }
         s.composer.picker.set_attachments_supported(false);
         s.status_permissions.online(false);
@@ -496,7 +496,16 @@ pub(crate) fn on_pairing_lost(s: &mut State) {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn poll_pairing(s: &mut State, tx: &mut rune::Tx) -> bool {
     let was_pairing_required = platform::pairing::required(s);
-    let changed = platform::pairing::poll(s, tx);
+    let changed = platform::pairing::poll(
+        s,
+        tx,
+        |s, tx| {
+            crate::chat::events::poll_chat(s, 64);
+            s.composer.picker.set_attachments_supported(false);
+            let _ = (s.composer.chat_hooks().poll_menu)(s, tx);
+        },
+        crate::chat::reader::cancel_page,
+    );
     if !was_pairing_required && platform::pairing::required(s) {
         on_pairing_lost(s);
     }

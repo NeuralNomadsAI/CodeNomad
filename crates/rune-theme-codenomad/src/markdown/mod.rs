@@ -160,6 +160,7 @@ fn prose_markdown_flags(md: Box<Markdown>, streaming: bool) -> Box<Markdown> {
             .selectable(true)
             .tasks_read_only()
             .scroll_wide(true)
+            .stable_block_paths(true)
             .streaming(streaming),
     )
 }

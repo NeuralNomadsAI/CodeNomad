@@ -4,11 +4,12 @@ mod icons;
 mod recent_row;
 mod remote;
 mod stacked;
+pub use crate::icons::{APP_WINDOW as SIDECAR, SMARTPHONE};
 pub use crate::settings::icons::SERVER;
 pub use crate::shell::icons::{GLOBE, PENCIL};
 pub use icons::{
     ARROW_LEFT, ARROW_RIGHT, ARROW_UP, BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH,
-    GITHUB, HEART, LAPTOP, MONITOR_SMARTPHONE, PLUS, REFRESH_CW, SCAN_QR_CODE, TRASH,
+    GITHUB, HEART, LAPTOP, PLUS, REFRESH_CW, SCAN_QR_CODE, TRASH,
 };
 pub use recent_row::{RecentRow, open_badge_button, recent_option_row, recent_row};
 pub use remote::{

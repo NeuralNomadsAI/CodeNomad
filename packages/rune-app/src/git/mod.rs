@@ -6,16 +6,19 @@ mod diff;
 mod history;
 mod lifecycle;
 mod menu;
+mod placement;
 mod preview;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 mod probes;
 mod refresh;
 mod request;
 mod settle;
+#[cfg(test)]
+mod test_fixtures;
 mod view;
 pub(crate) use binding::fence_older_worktree_read;
 #[cfg(test)]
-pub(crate) use binding::fixture_open_preview;
+pub(crate) use binding::hold_placement;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use binding::poll_notices;
 pub(crate) use binding::{
@@ -27,16 +30,36 @@ pub(crate) use binding::{
     restore_reading_if_closed, session_directory, set_diff_preferences, set_mode, show,
     worktrees_inventory,
 };
-#[cfg(test)]
-pub(crate) use binding::{
-    fixture_commit_draft, fixture_commit_preedit, fixture_inventory, fixture_online,
-    fixture_open_picker, fixture_open_placement_picker, fixture_unstaged_change, fixture_worktrees,
-    hold_placement,
-};
 pub(crate) use diff::DiffPreferences;
+pub(crate) use placement::{PlacementServer, can_reconcile_placement, placement_server};
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use probes::{probe_observable_error, probe_slots_diagnostic};
+#[cfg(test)]
+pub(crate) use test_fixtures::{
+    fixture_commit_draft, fixture_commit_preedit, fixture_inventory, fixture_online,
+    fixture_open_picker, fixture_open_placement_picker, fixture_open_preview,
+    fixture_unstaged_change, fixture_worktrees,
+};
 pub(crate) use view::{discard_overlay, panel, reader, session_worktree};
+
+pub(crate) struct ShellHooks {
+    pub(crate) observe_git_inventory: fn(&mut crate::State, &mut rune::Tx),
+    pub(crate) restore_reading_position: fn(&mut crate::State, &mut rune::Tx),
+    pub(crate) open_worktree_create: fn(&mut crate::State, Option<String>, &mut rune::Tx) -> bool,
+    pub(crate) open_worktree_folder: fn(&mut crate::State, String, String) -> bool,
+    pub(crate) open_worktree_delete:
+        fn(&mut crate::State, String, Option<String>, &mut rune::Tx) -> bool,
+}
+
+pub(super) fn observe_git_inventory(s: &mut crate::State, tx: &mut rune::Tx) {
+    let f = s.git.hooks.observe_git_inventory;
+    f(s, tx);
+}
+
+pub(super) fn restore_reading_position(s: &mut crate::State, tx: &mut rune::Tx) {
+    let f = s.git.hooks.restore_reading_position;
+    f(s, tx);
+}
 
 /// Whether the Changes panel's discard confirmation covers the window.
 pub(crate) fn modal_open(s: &crate::State) -> bool {

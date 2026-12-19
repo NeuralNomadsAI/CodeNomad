@@ -54,17 +54,27 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
 }
 
 pub(crate) fn mission_has_reader(s: &State) -> bool {
-    !crate::workspace::hooks::launcher_replaces_project(s)
-        && mission_owner(s).is_some_and(missions::Panel::has_reader)
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.mission_has_reader(s))
+}
+
+impl super::super::Ui {
+    pub(crate) fn mission_has_reader(&self, s: &State) -> bool {
+        !crate::workspace::hooks::launcher_replaces_project(s)
+            && self.entries[self.active]
+                .missions
+                .as_ref()
+                .is_some_and(missions::Panel::has_reader)
+    }
+
+    pub(crate) fn close_mission_reader(&mut self) -> Option<String> {
+        self.entries[self.active].missions.as_mut()?.close_reader()
+    }
 }
 
 pub(crate) fn close_mission_reader(s: &mut State) -> Option<String> {
-    if let Some(ui) = &mut s.workspace
-        && let Some(panel) = &mut ui.entries[ui.active].missions
-    {
-        return panel.close_reader();
-    }
-    None
+    s.workspace.as_mut()?.close_mission_reader()
 }
 
 pub(crate) fn restore_mission_reader_focus(s: &State, back: Option<String>, tx: &mut rune::Tx) {
@@ -369,8 +379,8 @@ fn open_mission_target(
         && s.phase != crate::Phase::Failed;
     let can_switch = !already_active
         && !launcher.pending
-        && (crate::launcher::can_rebind_session(s, &session_id)
-            || crate::launcher::can_open_child_session(s));
+        && (crate::workspace::can_rebind_session(s, &session_id)
+            || crate::workspace::can_change_session(s));
     if !already_active && !can_switch {
         return;
     }
@@ -385,7 +395,13 @@ fn open_mission_target(
         crate::chat::reading::restore_position(s, tx);
         s.shell.close_floating(tx);
     }
-    crate::launcher::choose_mission_conversation(s, session_id, Some(panel_epoch), question, tx);
+    crate::workspace::hooks::launcher_choose_mission_conversation(
+        s,
+        session_id,
+        Some(panel_epoch),
+        question,
+        tx,
+    );
     tx.instant();
 }
 

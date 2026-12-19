@@ -392,7 +392,7 @@ mod tests {
         rt.frame(0.0);
         assert!(!rt.state.composer.device.busy());
         assert_eq!(rt.state.draft.text, "same");
-        crate::composer::confirm_unconfirmed_id(&mut rt.state, "msg_same");
+        super::super::actions::confirm_unconfirmed_id(&mut rt.state, "msg_same");
         assert!(rt.state.draft.text.is_empty());
     }
 

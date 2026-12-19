@@ -72,7 +72,7 @@ fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     tx.focus("composer", false);
-    crate::workspace::capture(s);
+    super::capture_workspace(s);
 }
 
 impl Queue {
@@ -258,7 +258,11 @@ impl Queue {
             cancel,
             returned,
             suspended: false,
-            draft_at_start: Default::default(),
+            draft_at_start: Box::new(|s: &State| {
+                s.draft.text.is_empty()
+                    && s.composer.draft.attachments.is_empty()
+                    && !s.composer.shell_mode
+            }),
         });
     }
 }

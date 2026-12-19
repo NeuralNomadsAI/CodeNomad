@@ -1,7 +1,6 @@
 use crate::{
     State, files, git,
     platform::workspace_open::{self, LocalPathKeep},
-    shell::workspace_open::LocalPathFallback,
 };
 use rune_theme_codenomad::markdown::bare_paths::split_line_anchor;
 use std::borrow::Cow;
@@ -12,9 +11,10 @@ pub(super) fn can_open_local_paths(s: &State) -> bool {
         && s.screen
             .launcher()
             .is_none_or(|l| l.local_connection() && !l.authentication_required)
-        && (s.workspace.is_none()
-            || crate::workspace::active_workspace(s)
-                .is_some_and(|(_, saved)| saved.backend_id.is_none()))
+        && s.workspace.as_ref().is_none_or(|ui| {
+            ui.active_workspace()
+                .is_some_and(|(_, saved)| saved.backend_id.is_none())
+        })
 }
 
 pub(super) fn scope_dirs(s: &State) -> Option<(String, String)> {
@@ -62,20 +62,15 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
             let (backend, _, host) = scope?;
             let path = worktree_path?;
             let can_preview = files::can_preview_backend(s, &backend);
-            can_preview.then_some(LocalPathFallback {
-                backend,
-                directory: host,
-                path,
-                line_target,
-            })
+            can_preview.then_some((backend, host, path, line_target))
         })
         .flatten();
     let keep = match &fallback {
         None => LocalPathKeep::None,
-        Some(target) if is_preview_image(&target.path) => LocalPathKeep::Files,
+        Some((_, _, path, _)) if is_preview_image(path) => LocalPathKeep::Files,
         Some(_) => LocalPathKeep::Text,
     };
-    crate::shell::workspace_open::open_local_path(s, local_path, keep, fallback);
+    (s.workspace_open.open_local_path_fn())(s, local_path, keep, fallback);
     true
 }
 

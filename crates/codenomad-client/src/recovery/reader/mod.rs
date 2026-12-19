@@ -9,6 +9,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
+use dedup::OverlapSnapshot;
 pub(crate) use dedup::Seen;
 pub(super) use dedup::{can_restart, same_synthetic_report};
 pub use events::ReadingLane;
@@ -78,7 +79,7 @@ pub(super) struct Reader {
     pub(super) terminal: bool,
     pub(super) fence: u64,
     pub(super) overlap_fence: Option<u64>,
-    pub(super) overlap_snapshot_ids: HashSet<String>,
+    pub(super) overlap_snapshot: OverlapSnapshot,
     pub(super) streaming_reconcile: bool,
     pub(super) inbox: Vec<crate::inbox::QueuedPrompt>,
     pub(super) inbox_dirty: bool,
@@ -95,6 +96,11 @@ pub(super) struct Reader {
 impl Reader {
     pub(super) fn latest_snapshot_pending(&self) -> bool {
         self.anchored == Some(demand::Target::JumpLatest)
+    }
+
+    pub(super) fn clear_overlap(&mut self) {
+        self.overlap_fence = None;
+        self.overlap_snapshot.clear();
     }
 
     pub(super) fn needs_settlement(&self) -> bool {
@@ -185,7 +191,7 @@ impl Reader {
             terminal: false,
             fence: 0,
             overlap_fence: None,
-            overlap_snapshot_ids: HashSet::new(),
+            overlap_snapshot: OverlapSnapshot::default(),
             streaming_reconcile: false,
             inbox: Vec::new(),
             inbox_dirty: true,
@@ -243,8 +249,7 @@ impl Reader {
                 self.dirty = self.active_reader;
                 self.parked = false;
                 self.quiet = Instant::now();
-                self.overlap_fence = None;
-                self.overlap_snapshot_ids.clear();
+                self.clear_overlap();
                 self.streaming_reconcile = false;
                 self.inbox.clear();
                 self.invalidate_inbox_flight();
@@ -276,8 +281,7 @@ impl Reader {
         self.frozen_tools.clear();
         self.execution_settlement = 0;
         self.execution_ended_at = None;
-        self.overlap_fence = None;
-        self.overlap_snapshot_ids.clear();
+        self.clear_overlap();
         self.streaming_reconcile = false;
     }
 
@@ -296,8 +300,7 @@ impl Reader {
         self.frozen_tools.clear();
         self.execution_settlement = 0;
         self.execution_ended_at = None;
-        self.overlap_fence = None;
-        self.overlap_snapshot_ids.clear();
+        self.clear_overlap();
         self.streaming_reconcile = false;
         self.schedule_inbox_sync(Duration::ZERO);
     }

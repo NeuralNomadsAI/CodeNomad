@@ -1,0 +1,77 @@
+//! Pure session snapshot, scope, and reading bookmark data shared across domains.
+use codenomad_client::{backend::Backend, history::Row};
+use rune::Tx;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Bookmark {
+    Latest,
+    Message { id: String, offset: f32 },
+}
+
+impl Bookmark {
+    pub(crate) fn restore(&self, tx: &mut Tx) {
+        tx.instant();
+        match self {
+            Self::Latest => {
+                tx.scroll_to_bottom_instant("history");
+                // Also append to scroll_offsets so Latest beats an earlier same-frame scroll_key_to.
+                tx.scroll_to_y("history", f32::MAX);
+            }
+            Self::Message { id, offset } => tx.scroll_key_to(id, *offset),
+        }
+    }
+}
+
+pub(crate) fn valid_row_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Scope {
+    pub(crate) server: String,
+    pub(crate) root: String,
+    pub(crate) session: String,
+    pub(crate) placement: String,
+}
+
+impl Scope {
+    pub(crate) fn new(backend: &Backend, root: &str, placement: &str) -> Option<Self> {
+        let scope = Self {
+            server: backend.client.server_identity()?.into(),
+            root: root.into(),
+            session: backend.session.clone(),
+            placement: placement.into(),
+        };
+        scope.valid().then_some(scope)
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        !self.server.is_empty()
+            && self.server.len() <= 256
+            && self.root.len() <= 16 * 1024
+            && codenomad_client::absolute_server_path(&self.root)
+            && valid_row_id(&self.session)
+            && self.placement.len() == 64
+            && self.placement.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    pub(crate) fn same_session(&self, other: &Self) -> bool {
+        self.server == other.server
+            && self.session == other.session
+            && codenomad_client::same_server_path(&self.root, &other.root)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    pub(crate) messages: Vec<Row>,
+    pub(crate) can_older: bool,
+    pub(crate) avail_tokens: Option<u64>,
+    pub(crate) hydrated: bool,
+    pub(crate) bookmark: Bookmark,
+    pub(crate) filter_header: Option<String>,
+}

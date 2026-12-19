@@ -14,9 +14,9 @@ pub(crate) use dialogs::{handle_key, overlay};
 pub(crate) use filters::{
     archive_changed, archive_filter, archive_filter_open, clear_selection, close_archive_filter,
     close_filter_bar, close_sort, close_worktree_filter, compare_locale, favorites_only,
-    include_main_sessions, include_subsessions, is_selected, prune_filtered_selection,
-    reset_filter_bar, set_archive_filter, set_sort_by, set_worktree_filter, show_hidden_matches,
-    sort_by, sort_open, toggle_archive_filter_open, toggle_expanded, toggle_favorites_only,
+    include_main_sessions, include_subsessions, is_selected, reset_filter_bar, set_archive_filter,
+    set_sort_by, set_worktree_filter, show_hidden_matches, sort_by, sort_open,
+    toggle_archive_filter_open, toggle_expanded, toggle_favorites_only,
     toggle_include_main_sessions, toggle_include_subsessions, toggle_select_all,
     toggle_selected_many, toggle_sort_open, toggle_worktree_filter_open, worktree_filter,
     worktree_filter_open,
@@ -415,8 +415,22 @@ pub(in crate::shell) fn favorites_version(s: &State) -> u64 {
     s.session_actions.favorites_version
 }
 
-pub(crate) fn favorite_ids(s: &State) -> HashSet<String> {
-    s.session_actions.favorites.clone()
+impl Host {
+    pub(crate) fn favorite_ids(&self) -> HashSet<String> {
+        self.favorites.clone()
+    }
+
+    pub(crate) fn worktree_filter(&self) -> &str {
+        &self.filters.worktree_directory
+    }
+
+    pub(crate) fn archive_constraint(&self) -> Option<bool> {
+        self.filters.archive_filter.constraint()
+    }
+
+    pub(crate) const fn prune_filtered_selection_fn(&self) -> fn(&mut State) -> bool {
+        filters::prune_filtered_selection
+    }
 }
 
 pub(crate) fn is_expanded(s: &State, session_id: &str) -> bool {

@@ -4,7 +4,7 @@ use super::tokens::{mention_start, whitespace};
 use rune::edit::TextEdit;
 use std::{ops::Range, sync::Arc};
 
-pub const MAX_FILE: usize = 5 * 1024 * 1024;
+pub const MAX_FILE: usize = crate::platform::storage::MAX_DRAFT_BLOB_FILE;
 pub const MAX_FILES: usize = 10;
 pub const MAX_TOTAL: usize = 20 * 1024 * 1024;
 pub const MAX_PARTS: usize = 64;
@@ -80,6 +80,10 @@ pub struct Draft {
     pub(crate) literal_spans: Vec<Range<usize>>,
 }
 impl Draft {
+    pub(crate) fn restore_literal_marks(&self, edit: &mut TextEdit) {
+        super::literal::restore(edit, &self.literal_spans);
+    }
+
     pub(crate) fn retained_bytes(&self, seen: &mut std::collections::HashSet<usize>) -> usize {
         self.attachments.iter().fold(0usize, |total, attachment| {
             let weight = match attachment {

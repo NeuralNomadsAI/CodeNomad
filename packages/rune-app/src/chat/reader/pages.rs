@@ -1,6 +1,11 @@
 //! Page gestures, admission and installation for the visible conversation.
 use super::*;
-use crate::{State, chat::transcript::paints_message, transport::HistoryEdge};
+pub(crate) use crate::timeline::{announce_paging, cancel_page};
+use crate::{
+    State,
+    chat::{reading::Reading, transcript::paints_message},
+    transport::HistoryEdge,
+};
 use codenomad_client::recovery::demand::Target;
 use rune::Tx;
 
@@ -11,13 +16,6 @@ pub(crate) fn older(s: &mut State) -> bool {
         .page_retry
         .unwrap_or(HistoryEdge::Before);
     request_page(s, edge)
-}
-
-pub(crate) fn announce_paging(tx: &mut Tx) {
-    rune_theme_codenomad::layout::announce_polite(
-        tx,
-        crate::strings::t("history.navigation.loading"),
-    );
 }
 
 pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
@@ -139,21 +137,6 @@ pub(crate) fn request_page(s: &mut State, edge: HistoryEdge) -> bool {
     queued
 }
 
-pub(crate) fn cancel_page(s: &mut State) {
-    let timeline = &mut s.transcript_display.timeline;
-    timeline.page_retry = None;
-    if timeline.paging.take().is_some() {
-        s.paging = false;
-    }
-}
-
-pub(crate) fn cancel_oldest_resume(s: &mut State) {
-    let bookmark = s.transcript_display.reading().bookmark(s.history_detached);
-    if let Some(reader) = s.reader.as_mut().filter(|reader| reader.resuming_oldest()) {
-        reader.resume_watching(bookmark, s.transcript_display.reading());
-    }
-}
-
 pub(crate) fn fail_pending_page(s: &mut State) {
     let timeline = &mut s.transcript_display.timeline;
     if let Some((_ticket, edge)) = timeline.paging.take() {
@@ -239,7 +222,7 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
         } else {
             s.transcript_display.tool_clock.resume();
         }
-        crate::composer::reconcile(s);
+        (s.composer.chat_hooks().reconcile)(s);
     }
     s.can_older = page.older.is_some();
     s.history_error = false;
@@ -290,7 +273,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
     s.messages = page.rows;
     s.transcript_display.messages.admit_window(&s.messages);
     s.transcript_display.note_session_candidates_changed();
-    crate::composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
     if s.history_detached {
         s.transcript_display.tool_clock.pause();
     } else {
@@ -298,30 +281,37 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
     }
 }
 
-pub(crate) fn set_timeline_position(s: &mut State, message: String) {
-    s.transcript_display.reading_mut().hold(message);
-}
+impl Reader {
+    pub(crate) fn cancel_oldest_resume(&mut self, reading: &Reading, history_detached: bool) {
+        if self.resuming_oldest() {
+            let bookmark = reading.bookmark(history_detached);
+            self.resume_watching(bookmark, reading);
+        }
+    }
 
-pub(crate) fn retarget_pending_resume(s: &mut State, message: &str) {
-    if let Some(reader) = &mut s.reader
-        && reader.resume_pending
-    {
-        reader.resume_watching(
-            Bookmark::Message {
-                id: message.into(),
-                offset: 0.0,
-            },
-            s.transcript_display.reading(),
-        );
+    pub(crate) fn retarget_pending_resume(&mut self, message: &str, reading: &Reading) {
+        if self.resume_pending {
+            self.resume_watching(
+                Bookmark::Message {
+                    id: message.into(),
+                    offset: 0.0,
+                },
+                reading,
+            );
+        }
+    }
+
+    pub(crate) fn await_pending_anchor(&mut self) {
+        if self.resume_pending {
+            let manual_seq = self.resume_manual_seq;
+            self.resume_at(self.bookmark.clone(), Target::AwaitAnchor);
+            self.resume_manual_seq = manual_seq;
+        }
     }
 }
 
-pub(crate) fn await_pending_anchor(s: &mut State) {
-    if let Some(reader) = &mut s.reader
-        && reader.resume_pending
-    {
-        let manual_seq = reader.resume_manual_seq;
-        reader.resume_at(reader.bookmark.clone(), Target::AwaitAnchor);
-        reader.resume_manual_seq = manual_seq;
+pub(crate) fn retarget_pending_resume(s: &mut State, message: &str) {
+    if let Some(reader) = &mut s.reader {
+        reader.retarget_pending_resume(message, s.transcript_display.reading());
     }
 }

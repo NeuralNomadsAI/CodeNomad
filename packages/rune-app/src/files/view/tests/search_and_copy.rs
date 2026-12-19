@@ -84,7 +84,7 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
             rt.elements()
                 .into_iter()
                 .find(|el| el.key.as_deref() == Some("file-search-count"))
-                .and_then(|el| el.text)
+                .and_then(|el| el.label.or(el.text))
                 .unwrap_or_default()
         };
         assert_eq!(count_text(&rt), "1 / 3");
@@ -154,6 +154,19 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
         );
         assert_eq!(count_text(&rt), "3 / 3");
 
+        // Clicking Clear empties the query, hides file-search-count, and returns focus to the input.
+        click(&mut rt, "file-search-input-clear");
+        assert!(
+            rt.find("file-search-count").is_none(),
+            "clearing the query must omit file-search-count"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.focused && el.path.contains("file-search-input")),
+            "clicking file-search-input-clear must return focus to file-search-input"
+        );
+
         // Escape closes the search bar cleanly and returns focus to file-search-toggle.
         press(&mut rt, Key::Escape, Mods::default());
         assert!(rt.find("file-search-bar").is_none());
@@ -180,8 +193,12 @@ fn reader_attachments_distinguish_the_same_path_in_two_checkouts() {
         rt.update(|s, tx| {
             s.draft = rune::TextEdit::new("");
             s.composer.picker.set_attachments_supported(true);
+            let hooks = AttachHooks {
+                draft_admissible: crate::workspace::attachment_draft_admissible,
+                draft_changed: crate::workspace::draft_changed,
+            };
             for directory in ["/private", "/review", "/review"] {
-                attach_path_to_composer(s, directory, "lib.rs", false, tx);
+                attach_path_to_composer(s, directory, "lib.rs", false, hooks, tx);
             }
         });
         let s = &rt.state;

@@ -47,10 +47,10 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::directory_browser::append_overlay(s, cx, &mut layer);
         shell::status_services::integration_layers(s, &mut layer);
         #[cfg(not(any(target_arch = "wasm32", mobile)))]
-        layer.extend(chat::authentication::dialog(s));
+        layer.extend(s.direct_authentication.dialog(s));
         // Phones add it above Settings and sign-in recovery, outside the safe area.
         #[cfg(not(mobile))]
-        popup_fallback(s, cx, &mut layer);
+        s.shell.popup_fallback(s, cx, &mut layer);
         let body = layout::with_overlays(base, layer);
         // Android draws the window under its system bars and keyboard: settings::render wraps the
         // shell and the in-app Settings overlay in safe_area, so measure runs in what those leave.
@@ -75,17 +75,19 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Elsewhere the shell fills the window.
     #[cfg(not(mobile))]
     let shell = shell.on_layout_tx(measure);
-    settings::transcript_filters::dismiss_on_escape(s, cx, shell)
+    settings::transcript_filters::dismiss_on_escape(s, cx, shell, super::HEADER_MENU_TRIGGER)
 }
 
-/// Adds the open in-window menu to `layer`; its request is in view points from the window's origin.
-pub(crate) fn popup_fallback(s: &State, cx: &Cx<State>, layer: &mut Vec<El>) {
-    rune_theme_codenomad::shell::popup_fallback(
-        cx.popup_menu_fallback_open(),
-        s.popup_fallback.as_deref(),
-        |s: &mut State| s.popup_fallback = None,
-        layer,
-    );
+impl super::Panels {
+    /// Adds the open in-window menu to `layer`; its request is in view points from the window's origin.
+    pub(crate) fn popup_fallback(&self, s: &State, cx: &Cx<State>, layer: &mut Vec<El>) {
+        rune_theme_codenomad::shell::popup_fallback(
+            cx.popup_menu_fallback_open(),
+            s.popup_fallback.as_deref(),
+            |s: &mut State| s.popup_fallback = None,
+            layer,
+        );
+    }
 }
 
 /// Opens a menu the platform has no native pop-up for (Linux, phones), text fields' included.

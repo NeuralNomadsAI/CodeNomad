@@ -1,10 +1,10 @@
-use crate::{State, composer, strings::t};
+use crate::{State, strings::t};
 use rune::{Cx, El, Tx};
 use rune_theme_codenomad::transcript::selection::{self, Action};
 use std::rc::Rc;
 
 fn can_insert(s: &State) -> bool {
-    composer::can_insert_text(s)
+    s.composer.can_insert_text(s)
         && !s.composer.device.busy()
         && crate::launcher::pending_selection(s).is_none()
 }
@@ -41,7 +41,8 @@ fn apply(s: &mut State, action: Action, text: &str, tx: &mut Tx) {
             s.transcript_display.children.cancel_copy();
             tx.copy(text);
         }
-        _ if can_insert(s) && composer::literal::insert_block(s, block(text, action), tx) => {}
+        _ if can_insert(s)
+            && (s.composer.chat_hooks().insert_literal_block)(s, block(text, action), tx) => {}
         _ => return,
     }
     tx.clear_text_selection();

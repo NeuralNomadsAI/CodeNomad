@@ -5,20 +5,8 @@ use super::super::{
 };
 use crate::Phase;
 
-/// Pure guard deciding whether a failed active session may be rebound in place.
-pub(super) fn can_rebind_from(
-    is_launcher: bool,
-    phase: Phase,
-    composer_pending: bool,
-    permissions_writing: bool,
-    active_matches: bool,
-) -> bool {
-    !is_launcher
-        && phase == Phase::Failed
-        && !composer_pending
-        && !permissions_writing
-        && active_matches
-}
+#[cfg(test)]
+pub(super) use crate::workspace::can_rebind_from;
 
 #[derive(Clone, Copy)]
 pub(super) struct CloseSessionInput {
@@ -190,18 +178,8 @@ pub fn can_open_child_session(s: &State) -> bool {
     s.screen.launcher().is_some() && session_switch_allowed(s)
 }
 
-pub(crate) fn can_rebind_session(s: &State, id: &str) -> bool {
-    can_rebind(s, id)
-}
-
 pub(in crate::launcher) fn can_rebind(s: &State, id: &str) -> bool {
-    can_rebind_from(
-        s.screen.is_launcher(),
-        s.phase,
-        s.composer.pending(),
-        s.status_permissions.writing(),
-        crate::workspace::active_session(s) == Some(id),
-    )
+    crate::workspace::can_rebind_session(s, id)
 }
 
 fn clear_conversation_only(s: &mut State, forget_display: bool) {
@@ -280,7 +258,9 @@ pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
     if s.git.owner.is_some() {
         crate::git::online(s, false);
     }
-    crate::files::detach_session(s);
+    if crate::files::detach_session(s) {
+        crate::workspace::restore_files_mode(s);
+    }
     crate::workspace::schedule_catalogue_refresh(s);
     tx.instant();
     true

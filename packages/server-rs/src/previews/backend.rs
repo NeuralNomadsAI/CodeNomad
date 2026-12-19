@@ -31,6 +31,7 @@ mod pairing;
 mod pairing_tests;
 mod relay;
 mod relay_admin;
+mod relay_cache;
 #[cfg(test)]
 mod tests;
 mod upstream;

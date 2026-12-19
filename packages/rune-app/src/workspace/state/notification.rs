@@ -1,28 +1,9 @@
-use super::{Backend, Entry, State, Tab};
+use super::{Backend, Entry, State, Tab, Ui};
 use codenomad_client::settings::servers::{display_name, same_destination};
 use codenomad_client::{Receiver, bounded};
 use rune::Tx;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NotificationTarget {
-    pub tab: Option<String>,
-    pub backend_url: String,
-    pub server: Option<String>,
-    pub occurrence: u64,
-    pub workspace: String,
-    pub session: String,
-}
-
-impl NotificationTarget {
-    pub(crate) fn same_event_scope(&self, other: &Self) -> bool {
-        self.session == other.session
-            && match (&self.server, &other.server) {
-                (Some(a), Some(b)) => a == b,
-                (None, None) => self.backend_url == other.backend_url,
-                _ => false,
-            }
-    }
-}
+pub(crate) use crate::settings::NotificationTarget;
 
 type Target = NotificationTarget;
 
@@ -160,46 +141,58 @@ fn backend(s: &State, target: &Target) -> Option<Backend> {
     })
 }
 
+impl Ui {
+    pub(crate) fn workspace_notification(
+        &self,
+        s: &State,
+        workspace: &str,
+        session: &str,
+    ) -> Option<(Target, String, Backend)> {
+        let launcher = s.screen.launcher()?;
+        let source = launcher.connection.as_ref()?;
+        // Catalogue hints carry workspace IDs local to the watched server.
+        let (entry, saved) = self.entries.iter().find_map(|entry| match &entry.saved {
+            Tab::Workspace(saved)
+                if saved.workspace_id.as_deref() == Some(workspace)
+                    && launcher.matches_saved_backend(saved) =>
+            {
+                Some((entry, saved))
+            }
+            _ => None,
+        })?;
+        let target = Target {
+            tab: Some(entry.key.clone()),
+            backend_url: source.base.clone(),
+            server: source
+                .client
+                .server_identity()
+                .map(str::to_owned)
+                .or_else(|| saved.server_id.clone()),
+            occurrence: saved.occurrence,
+            workspace: workspace.into(),
+            session: session.into(),
+        };
+        let backend = backend(s, &target)?;
+        let title = saved
+            .folder
+            .trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&saved.folder)
+            .into();
+        Some((target, title, backend))
+    }
+}
+
 pub(crate) fn workspace_notification(
     s: &State,
     workspace: &str,
     session: &str,
 ) -> Option<(Target, String, Backend)> {
-    let ui = s.workspace.as_ref()?;
-    let launcher = s.screen.launcher()?;
-    let source = launcher.connection.as_ref()?;
-    // Catalogue hints carry workspace IDs local to the watched server.
-    let (entry, saved) = ui.entries.iter().find_map(|entry| match &entry.saved {
-        Tab::Workspace(saved)
-            if saved.workspace_id.as_deref() == Some(workspace)
-                && crate::launcher::matches_saved_backend(launcher, saved) =>
-        {
-            Some((entry, saved))
-        }
-        _ => None,
-    })?;
-    let target = Target {
-        tab: Some(entry.key.clone()),
-        backend_url: source.base.clone(),
-        server: source
-            .client
-            .server_identity()
-            .map(str::to_owned)
-            .or_else(|| saved.server_id.clone()),
-        occurrence: saved.occurrence,
-        workspace: workspace.into(),
-        session: session.into(),
-    };
-    let backend = backend(s, &target)?;
-    let title = saved
-        .folder
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(&saved.folder)
-        .into();
-    Some((target, title, backend))
+    s.workspace
+        .as_ref()?
+        .workspace_notification(s, workspace, session)
 }
 
 pub(crate) fn check_notification(s: &State, target: &Target) -> Option<Receiver<bool>> {
@@ -292,53 +285,56 @@ pub(crate) fn can_switch_for_notification(s: &State, target: &Target) -> bool {
     })
 }
 
-pub(crate) fn open_session_tab_target(
-    s: &State,
-    current: &Backend,
-    session: &str,
-) -> Option<(String, Backend)> {
-    let ui = s.workspace.as_ref()?;
-    let current_server = current.client.server_identity();
-    for (index, entry) in ui.entries.iter().enumerate() {
-        if index == ui.active {
-            continue;
+impl Ui {
+    pub(crate) fn open_session_tab_target(
+        &self,
+        s: &State,
+        current: &Backend,
+        session: &str,
+    ) -> Option<(String, Backend)> {
+        let current_server = current.client.server_identity();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if index == self.active {
+                continue;
+            }
+            let Tab::Workspace(saved) = &entry.saved else {
+                continue;
+            };
+            let Some(workspace_id) = saved.workspace_id.as_deref() else {
+                continue;
+            };
+            let known = saved.active_session_id.as_deref() == Some(session)
+                || entry.listed_sessions.contains(session)
+                || entry.sessions.iter().any(|row| row.id == session);
+            if !known {
+                continue;
+            }
+            let source = entry
+                .binding
+                .as_ref()
+                .or_else(|| s.screen.launcher()?.connection.as_ref())?;
+            if source.base != current.base {
+                continue;
+            }
+            let entry_server = source
+                .client
+                .server_identity()
+                .or(saved.server_id.as_deref());
+            if current_server.is_some() && entry_server.is_some() && current_server != entry_server
+            {
+                continue;
+            }
+            return Some((
+                entry.key.clone(),
+                Backend {
+                    workspace: workspace_id.into(),
+                    session: session.into(),
+                    ..source.clone()
+                },
+            ));
         }
-        let Tab::Workspace(saved) = &entry.saved else {
-            continue;
-        };
-        let Some(workspace_id) = saved.workspace_id.as_deref() else {
-            continue;
-        };
-        let known = saved.active_session_id.as_deref() == Some(session)
-            || entry.listed_sessions.contains(session)
-            || entry.sessions.iter().any(|row| row.id == session);
-        if !known {
-            continue;
-        }
-        let source = entry
-            .binding
-            .as_ref()
-            .or_else(|| s.screen.launcher()?.connection.as_ref())?;
-        if source.base != current.base {
-            continue;
-        }
-        let entry_server = source
-            .client
-            .server_identity()
-            .or(saved.server_id.as_deref());
-        if current_server.is_some() && entry_server.is_some() && current_server != entry_server {
-            continue;
-        }
-        return Some((
-            entry.key.clone(),
-            Backend {
-                workspace: workspace_id.into(),
-                session: session.into(),
-                ..source.clone()
-            },
-        ));
+        None
     }
-    None
 }
 
 pub(crate) fn switch_tab_for_child(
@@ -357,7 +353,7 @@ pub(crate) fn switch_tab_for_child(
         return false;
     }
     if s.screen.is_launcher() || super::active_session(s) != Some(child_id.as_str()) {
-        crate::launcher::choose_child_ticket(s, child_id, Some(ticket), tx);
+        crate::workspace::hooks::launcher_choose_child_ticket(s, child_id, Some(ticket), tx);
     }
     true
 }
@@ -391,7 +387,7 @@ pub(crate) fn open_notification(
         let Some(launcher) = s.screen.launcher() else {
             return Activation::Gone;
         };
-        if launcher.pending || !crate::launcher::can_change_session(s) {
+        if launcher.pending || !crate::workspace::can_change_session(s) {
             return Activation::Wait;
         }
         if launcher.connection.is_none() || launcher.project.is_none() {
@@ -400,7 +396,12 @@ pub(crate) fn open_notification(
         if launcher.error.is_some() && (*started || s.screen.is_launcher()) {
             return Activation::Gone;
         }
-        crate::launcher::choose_destination(s, target.session.clone(), Some(ticket), tx);
+        crate::workspace::hooks::launcher_choose_destination(
+            s,
+            target.session.clone(),
+            Some(ticket),
+            tx,
+        );
         *started = true;
         return Activation::Wait;
     }
@@ -418,7 +419,12 @@ pub(crate) fn open_notification(
     crate::preview::show_chat(s, tx);
     crate::chat::reading::restore_position(s, tx);
     if target.tab.is_some() {
-        crate::launcher::choose_destination(s, target.session.clone(), Some(ticket), tx);
+        crate::workspace::hooks::launcher_choose_destination(
+            s,
+            target.session.clone(),
+            Some(ticket),
+            tx,
+        );
     }
     tx.instant();
     Activation::Opened

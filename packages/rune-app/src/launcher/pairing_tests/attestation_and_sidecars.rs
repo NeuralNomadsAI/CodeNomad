@@ -227,10 +227,12 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
     let open_key = format!("device-open-{row_id}");
     crate::settings::fixture_state(
         &mut s,
-        serde_json::from_str(&format!(
-            r#"{{"deviceTabs":{{"mobile":{{"rows":{{"{row_id}":{{"key":"{row_id}","profile":"","server":"srv-direct","path":"docs","sidecar":true,"name":"Docs","time":4001}}}}}}}}}}"#
-        ))
-        .unwrap(),
+        serde_json::json!({"deviceTabs":{"mobile":{
+            "os":"web","deviceName":"Firefox","rows":{(row_id.clone()):{
+                "key":row_id,"profile":"","server":"srv-direct","path":"docs",
+                "sidecar":true,"name":"Docs","time":4001
+            }}
+        }}}),
     );
     let docs = codenomad_client::sidecars::parse_sidecar(&serde_json::json!({
         "id":"docs","kind":"port","name":"Docs","port":4100,
@@ -248,6 +250,8 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
             "{key}"
         );
     };
+    assert!(rt.find(&row_key).is_none());
+    click_key(&mut rt, "launcher-device-mobile");
     assert!(rt.find(&row_key).is_some());
     assert_refused(&mut rt, &row_key);
 
@@ -269,6 +273,9 @@ fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
     // even before the next metadata poll can replace those controls.
     rt.poll = None;
     rt.frame(0.02);
+    if rt.find(&row_key).is_none() {
+        click_key(&mut rt, "launcher-device-mobile");
+    }
     fn disabled(node: &rune::rune_json::Value, key: &str) -> bool {
         (node["key"] == key
             && node["states"]

@@ -11,12 +11,23 @@ use crate::workspace::state::{Backend, State, Tab, Ui, same_project};
 
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub fn bound(s: &mut State, backend: &Backend) -> String {
-    bound_with_adopt(s, backend, false)
+    bound_with_adopt_and_checkout(s, backend, false, false)
 }
 
+#[cfg(test)]
 pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool) -> String {
+    bound_with_adopt_and_checkout(s, backend, adopt_recovered, false)
+}
+
+pub fn bound_with_adopt_and_checkout(
+    s: &mut State,
+    backend: &Backend,
+    adopt_recovered: bool,
+    reuse_checkout: bool,
+) -> String {
     crate::workspace::hooks::abort_blank_cleanup_for_session(s, &backend.session);
     crate::composer::recall::restore(s);
+    let picker = reuse_checkout.then(|| std::mem::take(&mut s.composer.picker));
     let previous = crate::workspace::state::active_session(s).map(str::to_owned);
     // A snapshot can select a session before its composer has been bound.
     let same_session = !s.screen.is_launcher()
@@ -69,6 +80,9 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
         s.composer = Default::default();
     } else {
         s.composer.draft.literal_spans = crate::composer::literal::ranges(&s.draft).collect();
+    }
+    if let Some(picker) = picker {
+        s.composer.picker.reuse_checkout(picker, backend);
     }
     let Some(ui) = &mut s.workspace else {
         return String::new();

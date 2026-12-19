@@ -20,7 +20,7 @@ pub(super) struct ColdSelection {
     pub(super) stamp: codenomad_client::Receiver<(String, Option<String>)>,
     pub(super) window: Option<WindowPrefetch>,
     pub(super) fast_tail: Option<FastTailPrefetch>,
-    pub(super) warm: Option<crate::chat::session_cache::Snapshot>,
+    pub(super) warm: Option<crate::session_snapshot::Snapshot>,
     pub(super) candidate: Backend,
     pub(super) fence: codenomad_client::backend::HistoryFence,
     pub(super) retried: bool,
@@ -138,7 +138,7 @@ impl PendingSelection {
         Some((&cold.id, &cold.title))
     }
 
-    pub(super) fn warm_preview(&self) -> Option<(&crate::chat::session_cache::Snapshot, &Backend)> {
+    pub(super) fn warm_preview(&self) -> Option<(&crate::session_snapshot::Snapshot, &Backend)> {
         let cold = self.cold.as_ref()?;
         cold.fence
             .is_current()
@@ -261,7 +261,7 @@ pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
 
 pub(crate) fn pending_warm_preview(
     s: &State,
-) -> Option<(&crate::chat::session_cache::Snapshot, &Backend)> {
+) -> Option<(&crate::session_snapshot::Snapshot, &Backend)> {
     if !s
         .workspace
         .as_ref()
@@ -281,11 +281,17 @@ pub(crate) fn pending_warm_preview(
         .flatten()
 }
 
+impl Launcher {
+    pub(crate) fn clear_pending_warm_preview(&mut self, session_id: Option<&str>) {
+        if let Some(pending) = self.pending_selection.as_mut() {
+            pending.clear_warm(session_id);
+        }
+    }
+}
+
 pub(crate) fn clear_pending_warm_preview(s: &mut State, session_id: Option<&str>) {
-    if let Some(l) = s.screen.launcher_mut()
-        && let Some(pending) = l.pending_selection.as_mut()
-    {
-        pending.clear_warm(session_id);
+    if let Some(l) = s.screen.launcher_mut() {
+        l.clear_pending_warm_preview(session_id);
     }
 }
 
@@ -302,7 +308,8 @@ pub(super) fn cancel_pending_selection_for_active(s: &mut State, tx: &mut rune::
         .and_then(Launcher::cancel_pending_selection);
     if cancelled.is_some() {
         s.renew_scope();
-        crate::chat::reading::restore_position(s, tx);
+        let hooks = s.transcript_display.launcher_hooks();
+        (hooks.restore_reading_position)(s, tx);
         (s.wake)();
         tx.wake_after(std::time::Duration::ZERO);
     }
@@ -310,6 +317,7 @@ pub(super) fn cancel_pending_selection_for_active(s: &mut State, tx: &mut rune::
 
 pub(super) fn restore_aborted_warm_preview(s: &mut State, had_warm: bool, tx: &mut rune::Tx) {
     if had_warm && !s.screen.is_launcher() && pending_warm_preview(s).is_none() {
-        crate::chat::reading::restore_position(s, tx);
+        let hooks = s.transcript_display.launcher_hooks();
+        (hooks.restore_reading_position)(s, tx);
     }
 }

@@ -890,7 +890,7 @@ fn detach_entry_evicts_workspace_warm_snapshots_only_when_last_tab_closes() {
     );
     rt.update(|s, _| {
         if let Some(l) = s.screen.launcher_mut() {
-            crate::launcher::set_project(l, Some(project_a.clone()));
+            l.set_project(Some(project_a.clone()));
         }
         crate::workspace::opened(s, &project_a);
     });
@@ -898,7 +898,7 @@ fn detach_entry_evicts_workspace_warm_snapshots_only_when_last_tab_closes() {
     rt.update(|s, tx| crate::workspace::new_tab(s, tx));
     rt.update(|s, _| {
         if let Some(l) = s.screen.launcher_mut() {
-            crate::launcher::set_project(l, Some(project_a.clone()));
+            l.set_project(Some(project_a.clone()));
         }
         crate::workspace::opened(s, &project_a);
     });
@@ -907,7 +907,7 @@ fn detach_entry_evicts_workspace_warm_snapshots_only_when_last_tab_closes() {
     rt.update(|s, tx| crate::workspace::new_tab(s, tx));
     rt.update(|s, _| {
         if let Some(l) = s.screen.launcher_mut() {
-            crate::launcher::set_project(l, Some(project_b.clone()));
+            l.set_project(Some(project_b.clone()));
         }
         crate::workspace::opened(s, &project_b);
     });

@@ -14,7 +14,7 @@ pub(crate) fn enter_shell_mode(s: &mut State, tx: &mut Tx) {
     s.composer.bump_draft_epoch(&s.draft);
     s.composer.picker.reset();
     layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
-    crate::workspace::draft_changed(s, tx);
+    super::super::draft_changed(s, tx);
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -53,7 +53,7 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     } else {
         s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     }
-    crate::workspace::draft_changed(s, tx);
+    super::super::draft_changed(s, tx);
 }
 
 pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_only: bool) {
@@ -73,7 +73,7 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
         .choose(&mut s.draft, &mut s.composer.draft, index, tab, path_only)
     {
         if let Some((edit, draft)) = previous
-            && !crate::workspace::attachment_draft_admissible(s)
+            && !super::super::attachment_draft_admissible(s)
         {
             s.draft = edit;
             s.composer.draft = draft;
@@ -87,7 +87,7 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
             #[cfg(not(target_arch = "wasm32"))]
             s.composer.device.cancel_clipboard();
             s.composer.bump_draft_epoch(&s.draft);
-            crate::workspace::draft_changed(s, tx);
+            super::super::draft_changed(s, tx);
         }
     }
 }
@@ -98,7 +98,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if !s.screen.is_launcher()
-        && crate::shell::shortcuts::is_session_busy(s)
+        && super::super::shortcuts::is_session_busy(s)
         && Action::Background.matches(s, event, tx)
     {
         if !tx.key_repeat() {
@@ -222,15 +222,15 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if !s.screen.is_launcher()
-        && crate::shell::shortcuts::is_session_busy(s)
+        && super::super::shortcuts::is_session_busy(s)
         && Action::SessionAbort.matches(s, event, tx)
     {
         if !tx.key_repeat() {
-            crate::shell::shortcuts::confirm_escape_abort(s, tx);
+            super::super::shortcuts::confirm_escape_abort(s, tx);
         }
         return true;
     }
-    if !crate::shell::shortcuts::is_session_busy(s) && Action::Blur.matches(s, event, tx) {
+    if !super::super::shortcuts::is_session_busy(s) && Action::Blur.matches(s, event, tx) {
         if !tx.key_repeat() {
             s.composer.escape_abort_at = None;
             s.draft.focused = false;

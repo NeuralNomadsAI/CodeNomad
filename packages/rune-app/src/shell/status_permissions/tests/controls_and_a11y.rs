@@ -252,7 +252,11 @@ fn reload_button_stays_disabled_while_write_is_in_flight() {
 
     fn render(s: &State, cx: &mut rune::Cx<State>) -> El {
         layout::render(cx, |_| {
-            crate::strings::with_locale("en", || col().full_width().children(confirmation(s)))
+            crate::strings::with_locale("en", || {
+                col()
+                    .full_width()
+                    .children(s.status_permissions.confirmation(&s.input_scope))
+            })
         })
     }
 

@@ -8,7 +8,7 @@ use super::{
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use super::{detached, native_browser_views};
-use crate::{State, backend::Backend, platform, strings, workspace};
+use crate::{State, backend::Backend, platform, strings};
 use codenomad_client::{
     bounded,
     previews::{self, DEFAULT_PREVIEW_URL},
@@ -213,7 +213,8 @@ pub(crate) fn focus_active_owner(s: &mut State, tx: &mut Tx) {
         return;
     }
     if owner.window == MAIN_WINDOW_ID {
-        workspace::select(s, &owner.instance_id, tx);
+        let select_tab = s.preview.hooks.select_tab;
+        select_tab(s, &owner.instance_id, tx);
         if active_tab_key(s) == owner.instance_id {
             if active_session_id(s).as_ref() == Some(&session_id) {
                 open_session_preview(s, &session_id, &owner.instance_id, None, None, tx);
@@ -241,8 +242,13 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
         s.preview.comment = Default::default();
     }
     if s.preview.active_sidecar.is_some() {
-        if let Some(tab_key) = crate::workspace::active_sidecar_tab_key(s) {
-            crate::workspace::close(s, &tab_key, tx);
+        if let Some(tab_key) = s
+            .workspace
+            .as_ref()
+            .and_then(|ui| ui.active_sidecar_tab_key())
+        {
+            let close_tab = s.preview.hooks.close_tab;
+            close_tab(s, &tab_key, tx);
             return;
         }
         close_sidecar_preview(s, tx);

@@ -11,7 +11,6 @@ use crate::{
         workspace_open::{Editor, WorkspaceTarget},
     },
     strings::t,
-    workspace,
 };
 use rune::Tx;
 use rune_theme_codenomad::shell::{self, TitlebarMenuEntry};
@@ -56,9 +55,9 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
     let hint = |action: Action| action.hint(desktop);
     match menu {
         Menu::File => {
-            let can_open = crate::shell::workspace_open::can_open(s);
-            let can_browse =
-                desktop != Desktop::Windows && !crate::shell::shortcut_blocked_for_menu(s);
+            let can_open = (s.titlebar_menu.hooks.shell.can_open_workspace)(s);
+            let can_browse = desktop != Desktop::Windows
+                && !(s.titlebar_menu.hooks.shell.shortcut_blocked_for_menu)(s);
             let editor_items = Editor::ALL
                 .into_iter()
                 .map(|editor| {
@@ -75,7 +74,10 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                         None,
                         None,
                         move |s, _tx| {
-                            crate::shell::workspace_open::open(s, WorkspaceTarget::Editor(editor));
+                            (s.titlebar_menu.hooks.shell.open_workspace)(
+                                s,
+                                WorkspaceTarget::Editor(editor),
+                            );
                         },
                     )
                 })
@@ -88,10 +90,14 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     None,
                     None,
                     move |s, tx| {
-                        if crate::shell::workspace_open::can_open(s) {
-                            crate::shell::workspace_open::open(s, WorkspaceTarget::Folder);
+                        if (s.titlebar_menu.hooks.shell.can_open_workspace)(s) {
+                            (s.titlebar_menu.hooks.shell.open_workspace)(
+                                s,
+                                WorkspaceTarget::Folder,
+                            );
                         } else if can_browse {
-                            crate::launcher::browse(s, tx);
+                            let browse = s.titlebar_menu.hooks.launcher.browse;
+                            browse(s, tx);
                         }
                     },
                 ),
@@ -102,7 +108,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     None,
                     None,
                     |s, _tx| {
-                        crate::shell::workspace_open::open(s, WorkspaceTarget::Terminal);
+                        (s.titlebar_menu.hooks.shell.open_workspace)(s, WorkspaceTarget::Terminal);
                     },
                 ),
                 TitlebarMenuEntry::Submenu {
@@ -161,7 +167,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                 move |s: &mut State, tx: &mut Tx| match target.clone() {
                     Some(EditTarget::Composer) => {
                         tx.focus("composer", false);
-                        crate::composer::clipboard::apply_edit_action(s, command, tx);
+                        (s.titlebar_menu.hooks.apply_composer_edit)(s, command, tx);
                     }
                     Some(EditTarget::Field { anchor, path }) => {
                         if let Some(event) = event.clone() {
@@ -225,7 +231,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
             ]
         }
         Menu::View => {
-            let project = !crate::shell::launcher_replaces_project(s)
+            let project = !(s.titlebar_menu.hooks.shell.launcher_replaces_project)(s)
                 && s.screen.launcher().is_some_and(|l| l.project.is_some());
             let timeline_enabled = project && !s.screen.is_launcher();
             vec![
@@ -235,7 +241,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     project,
                     Some(s.shell.visible(0)),
                     None,
-                    |s, tx| crate::shell::toggle_panel(s, 0, tx),
+                    |s, tx| (s.titlebar_menu.hooks.shell.toggle_panel)(s, 0, tx),
                 ),
                 menu_item(
                     "titlebar-menu-right",
@@ -243,7 +249,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     project,
                     Some(s.shell.visible(1)),
                     None,
-                    |s, tx| crate::shell::toggle_panel(s, 1, tx),
+                    |s, tx| (s.titlebar_menu.hooks.shell.toggle_panel)(s, 1, tx),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -301,7 +307,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     true,
                     None,
                     hint(Action::ResetZoom),
-                    crate::shell::zoom_reset,
+                    |s, tx| (s.titlebar_menu.hooks.shell.zoom_reset)(s, tx),
                 ),
                 menu_item(
                     "titlebar-menu-zoom-in",
@@ -309,7 +315,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     s.ui_zoom < shell::MAX_UI_ZOOM - 1e-3,
                     None,
                     hint(Action::ZoomIn),
-                    crate::shell::zoom_in,
+                    |s, tx| (s.titlebar_menu.hooks.shell.zoom_in)(s, tx),
                 ),
                 menu_item(
                     "titlebar-menu-zoom-out",
@@ -317,7 +323,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     s.ui_zoom > shell::MIN_UI_ZOOM + 1e-3,
                     None,
                     hint(Action::ZoomOut),
-                    crate::shell::zoom_out,
+                    |s, tx| (s.titlebar_menu.hooks.shell.zoom_out)(s, tx),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -331,7 +337,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
             ]
         }
         Menu::Window => {
-            let blocked = crate::shell::shortcut_blocked_for_menu(s);
+            let blocked = (s.titlebar_menu.hooks.shell.shortcut_blocked_for_menu)(s);
             vec![
                 menu_item(
                     "titlebar-menu-new-window",
@@ -344,10 +350,13 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                 menu_item(
                     "titlebar-menu-new",
                     t("commands.newInstance.label"),
-                    workspace::can_new(s) && !blocked,
+                    s.workspace_hooks.can_new_tab(s) && !blocked,
                     None,
                     hotkey_hint(s, "new-instance"),
-                    workspace::new_tab,
+                    |s, tx| {
+                        let hooks = s.workspace_hooks;
+                        hooks.new_tab(s, tx);
+                    },
                 ),
                 menu_item(
                     "titlebar-menu-palette",
@@ -355,7 +364,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     !blocked,
                     None,
                     hotkey_hint(s, "open-command-palette"),
-                    crate::shell::command_palette::toggle,
+                    |s, tx| (s.titlebar_menu.hooks.shell.toggle_command_palette)(s, tx),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -401,7 +410,7 @@ pub(super) fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             true,
             None,
             None,
-            crate::shell::open_help_home,
+            |s, tx| (s.titlebar_menu.hooks.shell.open_help_home)(s, tx),
         ),
         menu_item(
             "titlebar-menu-sponsor",
@@ -409,7 +418,7 @@ pub(super) fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             true,
             None,
             None,
-            crate::shell::open_sponsor_page,
+            |s, tx| (s.titlebar_menu.hooks.shell.open_sponsor_page)(s, tx),
         ),
         menu_item(
             "titlebar-menu-get-updates",
@@ -417,7 +426,10 @@ pub(super) fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             true,
             None,
             None,
-            crate::launcher::trigger_desktop_update_check,
+            |s, tx| {
+                let check = s.titlebar_menu.hooks.launcher.trigger_desktop_update_check;
+                check(s, tx);
+            },
         ),
         TitlebarMenuEntry::Separator,
         menu_item(

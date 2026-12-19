@@ -28,7 +28,7 @@ pub(super) fn view_with_width(s: &crate::State, width: f32) -> rune::El {
                 .remaining()
                 .child(
                     git_panel::conversation_column()
-                        .child(crate::git::reader(s))
+                        .child(crate::git::reader(s, crate::workspace::draft_changed))
                         .child(crate::composer::view::view(
                             s,
                             rune_theme_codenomad::interruption::SessionLayout::default(),

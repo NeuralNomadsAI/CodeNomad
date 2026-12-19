@@ -4,8 +4,9 @@ import {test} from 'node:test'
 import {pairShell, shell, themeCss, themeMetric, themeNumbers} from './web-shell.mjs'
 
 test('HTML escapes catalogue values, enables viewport-fit=cover, and preserves browser zoom', () => {
-  const html = shell({title: '<title>', failed: '"<error>', loading: '<loading>', retry: '<retry>'}, 'rtl')
-  assert(html.includes('dir="rtl"'))
+  const html = shell({title: '<title>', failed: '"<error>', loading: '<loading>', retry: '<retry>'}, 'rtl', 'he')
+  assert(html.includes('lang="he"') && html.includes('dir="rtl"'))
+  assert(shell({title: 'CodeNomad'}, 'ltr').includes('lang="en"'))
   assert(html.includes('&lt;title&gt;') && html.includes('&quot;&lt;error&gt;'))
   assert(html.includes('content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"'))
   assert(!html.includes('user-scalable=no') && !html.includes('maximum-scale=1'))

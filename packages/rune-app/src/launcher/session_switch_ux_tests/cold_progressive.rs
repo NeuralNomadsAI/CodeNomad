@@ -27,7 +27,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
 
         // Settle ses-a first so SSE hub is active and initial preferences bootstrap has finished.
         rt.update(|s, tx| super::super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -72,7 +72,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
 
         // Stage 1: release placement while /session-history/window remains gated.
         drop(release_placement);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-cold")
             || rt.state.messages.len() != codenomad_client::backend::FAST_TAIL_LIMIT
         {
@@ -119,7 +119,7 @@ fn cold_session_switch_shows_non_black_skeleton_streams_fast_tail_and_backfills_
         // Stage 2: release /session-history/window (all 36 messages) and verify backfill above
         // without scroll jump and with Arc reuse on the 12 Stage-1 tail rows.
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while rt.state.messages.len() != 36
             || rt
                 .state
@@ -177,7 +177,7 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
         };
 
         rt.update(|s, tx| super::super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -194,7 +194,7 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
         let (release_window, window_gate) = bounded(1);
         *gates.window.lock().unwrap() = Some(window_gate);
         rt.update(|s, tx| super::super::choose(s, "ses-cold".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-cold")
             || rt.state.messages.len() != codenomad_client::backend::FAST_TAIL_LIMIT
         {
@@ -234,7 +234,7 @@ fn cold_stage2_backfill_preserves_manual_scroll_anchor_when_user_scrolls_up_duri
 
         // Release Stage-2 full window (24 older messages prepended above the 12 tail messages).
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while rt.state.messages.len() != 36
             || rt
                 .state
@@ -293,7 +293,7 @@ fn cold_hot_streaming_session_keeps_fast_tail_preview_and_settles_without_livelo
 
         // Settle ses-a first so the shared SSE hub is open and observing live events.
         rt.update(|s, tx| super::super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -335,7 +335,7 @@ fn cold_hot_streaming_session_keeps_fast_tail_preview_and_settles_without_livelo
 
         // Release placement: Stage-1 fast_tail must still land despite the live SSE deltas.
         drop(release_placement);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-cold")
             || rt.state.messages.len() != codenomad_client::backend::FAST_TAIL_LIMIT
         {
@@ -375,7 +375,7 @@ fn cold_hot_streaming_session_keeps_fast_tail_preview_and_settles_without_livelo
         // Release Stage-2 window while continuing to stream: the full 36-row authoritative
         // window must install without livelocking on in-flight deltas.
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         let mut tick = 0usize;
         while rt.state.messages.len() != 36
             || rt
@@ -430,7 +430,7 @@ fn unhydrated_disk_preview_upgrades_via_fast_tail_and_survives_live_sse_without_
         // Visit ses-warm (24 rows) then ses-a so ses-warm has both warm and disk snapshots.
         for id in ["ses-warm", "ses-a"] {
             rt.update(|s, tx| super::super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + super::SETTLE_DEADLINE;
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -462,7 +462,7 @@ fn unhydrated_disk_preview_upgrades_via_fast_tail_and_survives_live_sse_without_
 
         // Stage-1 fast_tail must upgrade the unhydrated disk stub to rich rows (with parts!)
         // even while /session-history/window is gated.
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-warm")
             || !rt
                 .state
@@ -485,7 +485,7 @@ fn unhydrated_disk_preview_upgrades_via_fast_tail_and_survives_live_sse_without_
         // Emit live SSE deltas and release /session-history/window: messages must never drop to 0
         // (black flash) and must settle with all 24 full rows.
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         let mut tick = 0usize;
         while rt.state.messages.len() != 24
             || rt

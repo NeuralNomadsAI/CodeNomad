@@ -24,7 +24,7 @@ impl ViewportIcon {
             Self::Responsive => &EXPAND,
             Self::Desktop => &MONITOR,
             Self::Tablet => &TABLET,
-            Self::Mobile => &SMARTPHONE,
+            Self::Mobile => &crate::icons::SMARTPHONE,
             Self::Landscape => &ROTATE_CW,
         }
     }
@@ -44,11 +44,6 @@ static TABLET: Icon = Icon {
     name: "lucide-tablet",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/></g>"#,
-};
-static SMARTPHONE: Icon = Icon {
-    name: "lucide-smartphone",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></g>"#,
 };
 
 pub(super) const VIEWPORT_TRIGGER: &str = "web-preview-viewport-picker-trigger";

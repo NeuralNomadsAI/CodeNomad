@@ -290,6 +290,7 @@ impl Reader {
                 &mut self.frozen_tools,
             );
         }
+        let raw_overlap = (!is_quiescent).then(|| dedup::OverlapSnapshot::from_rows(&page.rows));
         content::merge_page_if_needed(&self.resident, &mut page.rows);
         dedup::reconcile_owed_synthetics(&self.resident, &mut page, &mut self.owed_synthetics);
         dedup::apply_frozen_tool_end_times(&mut page.rows, &self.frozen_tools);
@@ -308,18 +309,14 @@ impl Reader {
         self.replace_resident(page.rows.clone());
         if is_quiescent {
             self.dirty = false;
-            self.overlap_fence = None;
-            self.overlap_snapshot_ids.clear();
+            self.clear_overlap();
             self.streaming_reconcile = false;
         } else {
             let live_version = wire.version.load(SeqCst);
             self.overlap_fence = (live_version > stamp).then_some(live_version);
-            self.overlap_snapshot_ids = page
-                .rows
-                .iter()
-                .filter(|row| row.role == "assistant" && !row.completed)
-                .map(|row| row.id.clone())
-                .collect();
+            self.overlap_snapshot = raw_overlap
+                .filter(|_| self.overlap_fence.is_some())
+                .unwrap_or_default();
             self.streaming_reconcile = true;
             self.dirty = true;
             self.quiet = Instant::now() + Duration::from_millis(1500);

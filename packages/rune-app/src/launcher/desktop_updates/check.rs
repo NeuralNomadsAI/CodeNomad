@@ -1,9 +1,9 @@
 use super::super::{VersionMeta, update_backend, version::update_meta};
+use super::{DesktopNotice, desktop_notice};
 use crate::{
     State,
     backend::Backend,
     platform::updater::{self, CheckResult},
-    shell::notifications::{DesktopNotice, desktop_notice},
 };
 use codenomad_client::bounded;
 use rune::Tx;

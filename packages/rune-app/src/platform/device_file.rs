@@ -1,18 +1,18 @@
-use crate::composer::device::Error;
+use super::device_picker::Error;
 use rune::file_dialog::FileHandle;
 use std::path::Path;
 use std::sync::Arc;
 
-pub async fn read(file: FileHandle, limit: usize) -> Result<Arc<[u8]>, Error> {
-    tokio::task::spawn_blocking(move || read_bounded(&file, limit))
+pub async fn read(file: FileHandle, limit: usize, max_file: usize) -> Result<Arc<[u8]>, Error> {
+    tokio::task::spawn_blocking(move || read_bounded(&file, limit, max_file))
         .await
         .map_err(|_| Error::Unreadable)?
 }
 
-fn read_bounded(handle: &FileHandle, limit: usize) -> Result<Arc<[u8]>, Error> {
+fn read_bounded(handle: &FileHandle, limit: usize, max_file: usize) -> Result<Arc<[u8]>, Error> {
     use std::io::Read;
-    let limit = limit.min(crate::composer::draft::MAX_FILE);
-    let over = if limit == crate::composer::draft::MAX_FILE {
+    let limit = limit.min(max_file);
+    let over = if limit == max_file {
         Error::TooLarge
     } else {
         Error::Limit

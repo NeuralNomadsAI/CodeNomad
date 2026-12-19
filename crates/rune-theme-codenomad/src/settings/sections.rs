@@ -277,3 +277,27 @@ pub fn contrast_controls<S: 'static>(
         .child(crate::info_trigger::tip(label, help, help_open, toggle).key("contrast-info"))
         .child(controls)
 }
+
+pub fn fonts_card<S: 'static>(
+    title: &str,
+    info: &str,
+    help_open: bool,
+    toggle_help: impl Fn(&mut S) + 'static,
+    ui_row: El,
+    mono_row: El,
+    actions: Option<El>,
+) -> El {
+    let header = row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .separate(Space::Xs)
+        .child(card_title(title))
+        .child(crate::info_trigger::tip(title, info, help_open, toggle_help).key("fonts-info"));
+    col()
+        .full_width()
+        .separate(Space::Sm)
+        .child(header)
+        .child(super::divided_rows([ui_row, mono_row]))
+        .children(actions)
+}

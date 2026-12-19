@@ -107,7 +107,10 @@ fn launch(
             if placement.is_some() {
                 reader.cold_start();
             }
-            lane.on_session_deleted = crate::workspace::session_deleted_hook(s, &backend.session);
+            lane.on_session_deleted = s
+                .workspace
+                .as_ref()
+                .and_then(|ui| ui.session_deleted_hook(&s.wake, &backend.session));
             if let Some(id) = anchor {
                 reader.resume(super::reading::Bookmark::Message { id, offset: 0.0 });
             } else if let Some(previous) = &s.reader {

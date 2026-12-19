@@ -77,11 +77,7 @@ pub static PLUGIN_PACKAGE: Icon = Icon {
     body: r#"<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5m-9 5L3 8m9 5v8m-4.5-15.5 9 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-pub static PLUGIN_APP_WINDOW: Icon = Icon {
-    name: "lucide-app-window",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M6 6.5h.01M10 6.5h.01"/></g>"#,
-};
+pub use crate::icons::APP_WINDOW as PLUGIN_APP_WINDOW;
 
 pub static ZAP: Icon = Icon {
     name: "lucide-zap",

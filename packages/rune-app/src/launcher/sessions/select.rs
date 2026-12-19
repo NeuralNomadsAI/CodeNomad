@@ -154,7 +154,8 @@ pub(crate) fn choose_after(s: &mut State, id: String, ticket: u64, tx: &mut Tx) 
 
 pub fn reload_session(s: &mut State, id: String, tx: &mut Tx) {
     s.notifications.supersede_navigation();
-    crate::shell::blank_cleanup::abort_for_session(s, &id);
+    let abort = s.workspace_hooks.abort_blank_cleanup_for_session;
+    abort(s, &id);
     if !s.screen.is_launcher() && crate::workspace::active_session(s) == Some(id.as_str()) {
         choose_from(s, vec![(id, None)], s.shell.floating_sessions(), None);
     } else {
@@ -165,8 +166,7 @@ pub fn reload_session(s: &mut State, id: String, tx: &mut Tx) {
 fn finish_session_switch(s: &State, tx: &mut Tx) {
     tx.instant();
     if let Some((warm, _)) = pending_warm_preview(s) {
-        let bookmark = warm.bookmark.clone();
-        crate::chat::reading::Reading::restore(&bookmark, tx);
+        warm.bookmark.restore(tx);
     }
 }
 
@@ -278,7 +278,8 @@ pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>,
     if ticket.is_some_and(|t| t != s.notifications.navigation_ticket()) {
         return;
     }
-    crate::shell::blank_cleanup::abort_for_session(s, &id);
+    let abort = s.workspace_hooks.abort_blank_cleanup_for_session;
+    abort(s, &id);
     match decide_choose_action(
         true,
         s.screen.is_launcher(),
@@ -308,12 +309,18 @@ fn choose_from(
     choose_from_inner(s, candidates, dismiss, ticket, false, None);
 }
 
+async fn wait_goal_drain(pending: Vec<codenomad_client::Receiver<()>>) {
+    for done in pending {
+        let _ = done.recv().await;
+    }
+}
+
 fn spawn_cold_prefetch(
     candidate: &Backend,
     fence: &codenomad_client::backend::HistoryFence,
     wake: &rune::Waker,
     is_warm: bool,
-    goal_drain: Option<crate::shell::status_goal::ReadDrain>,
+    goal_drain: Vec<codenomad_client::Receiver<()>>,
     prefetch_done: Option<codenomad_client::Sender<()>>,
 ) -> (Option<WindowPrefetch>, Option<FastTailPrefetch>) {
     if !candidate.client.supports("history-prefetch") {
@@ -327,9 +334,7 @@ fn spawn_cold_prefetch(
     let window_candidate = candidate.clone();
     let window_wake = wake.clone();
     crate::platform::spawn(async move {
-        if let Some(drain) = goal_drain_window {
-            drain.wait().await;
-        }
+        wait_goal_drain(goal_drain_window).await;
         if let Some(Some(outcome)) = codenomad_client::runtime::until_closed(
             &window_out,
             window_candidate.prefetch_window_for(&current),
@@ -351,9 +356,7 @@ fn spawn_cold_prefetch(
         let tail_goal_drain = goal_drain;
         let tail_wake = wake.clone();
         crate::platform::spawn(async move {
-            if let Some(drain) = tail_goal_drain {
-                drain.wait().await;
-            }
+            wait_goal_drain(tail_goal_drain).await;
             if let Some(Some(tail)) = codenomad_client::runtime::until_closed(
                 &tail_out,
                 tail_candidate.prefetch_fast_tail(&tail_fence),
@@ -406,7 +409,10 @@ fn choose_from_inner(
     if !l.can_select_session() {
         return;
     }
-    candidates.retain(|(id, _)| !crate::shell::blank_cleanup::is_deleting_session(s, &p.id, id));
+    candidates.retain(|(id, _)| {
+        !s.blank_cleanup.is_deleting_session(&p.id, id)
+            && !crate::workspace::auto_cleanup_is_deleting_session(s, &p.id, id)
+    });
     if candidates.is_empty() {
         return;
     }
@@ -434,15 +440,19 @@ fn choose_from_inner(
             .cloned()
         })
         .and_then(|row| Some((b.history_selection_candidate(&p, &row.id)?, row)));
+    let abort = s.workspace_hooks.abort_blank_cleanup_for_session;
     for (id, _) in &candidates {
-        crate::shell::blank_cleanup::abort_for_session(s, id);
+        abort(s, id);
     }
     crate::timeline::search::cancel_destination(s);
     // Both cold startup paths wait for the displaced Status request to release its read.
     if known.is_some() {
         s.status_services.hide_goal();
     }
-    let goal_drain = known.is_some().then(|| s.goal_read_drain.clone());
+    let goal_drain = known
+        .is_some()
+        .then(|| s.goal_read_drain.pending())
+        .unwrap_or_default();
     let prefetch_done = known.is_some().then(|| {
         let (done, completion) = bounded(1);
         s.goal_read_drain.track_prefetch(completion);
@@ -459,18 +469,17 @@ fn choose_from_inner(
             && !s
                 .reader
                 .as_ref()
-                .is_some_and(crate::chat::reader::Reader::defers_scroll)
+                .is_some_and(|reader| reader.defers_scroll())
         {
             let history_bounds = s.tool_diff_preferences.history_bounds.get();
-            let gap = s.history_detached
-                || s.reader
-                    .as_ref()
-                    .is_some_and(crate::chat::reader::Reader::has_gap);
+            let gap =
+                s.history_detached || s.reader.as_ref().is_some_and(|reader| reader.has_gap());
             s.transcript_display
                 .reading_mut()
                 .snapshot_for_unmount(history_bounds, gap);
         }
-        crate::chat::session_cache::remember(s);
+        let hooks = s.transcript_display.launcher_hooks();
+        (hooks.remember_snapshot)(s);
         if let Some(reader) = &mut s.reader {
             reader.suspend_initial_for_selection();
         }
@@ -555,9 +564,7 @@ fn choose_from_inner(
         rebinding_failed: recovery,
     });
     l.launch_job("sessionList.reload.error", true, async move {
-        if let Some(drain) = goal_drain {
-            drain.wait().await;
-        }
+        wait_goal_drain(goal_drain).await;
         let mut missing = Vec::new();
         for (id, step) in candidates {
             let started = Instant::now();

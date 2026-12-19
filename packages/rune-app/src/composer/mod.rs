@@ -12,6 +12,7 @@ mod chrome_tests;
 pub(crate) mod clipboard;
 pub(crate) mod command_receipts;
 pub(crate) mod device;
+pub(crate) mod device_picker;
 pub(crate) mod draft;
 pub(crate) mod draft_storage;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -35,6 +36,7 @@ mod selectors;
 #[cfg(test)]
 mod shell_mode_tests;
 mod shortcuts;
+pub(crate) use shortcuts::{confirm_escape_abort, is_session_busy};
 #[cfg(test)]
 mod shortcuts_tests;
 pub(crate) mod slash_builtin;
@@ -51,18 +53,43 @@ mod web_bang;
 pub(crate) use actions::command_held;
 pub(crate) use actions::recover_draft::poll as poll_draft_check;
 pub(crate) use actions::{
-    FALLBACK_RESIZE_VIEWPORT_HEIGHT, Owner, UnconfirmedPrompt, acknowledge, can_send,
-    cancel_queued_input, clear_undo_prefill, confirm_shell, confirm_unconfirmed_id, confirmed_rows,
-    current_session_instructions, interrupt, observe_shell, poll_queued_input, reconcile,
+    Owner, UnconfirmedPrompt, acknowledge, can_send, cancel_queued_input, clear_undo_prefill,
+    confirm_shell, confirmed_rows, current_session_instructions, interrupt, poll_queued_input,
     record_undo_prefill, send, settle_pending,
 };
+#[cfg(test)]
+pub(crate) use actions::{observe_shell, reconcile};
 pub(crate) use auto_session::{
     AutoSession, cancel as cancel_auto_session, poll as poll_auto_session,
 };
 
-pub(crate) fn can_insert_text(s: &crate::State) -> bool {
+pub(in crate::composer) fn can_insert_text(s: &crate::State) -> bool {
     !s.screen.is_launcher()
         && !s.composer.shell_mode
         && !s.composer_editing_locked()
         && !s.draft.is_composing()
+}
+
+pub(in crate::composer) fn capture_workspace(s: &mut crate::State) {
+    let f = s.workspace_hooks.composer().capture;
+    f(s);
+}
+
+pub(in crate::composer) fn draft_changed(s: &mut crate::State, tx: &mut rune::Tx) {
+    let f = s.workspace_hooks.composer().draft_changed;
+    f(s, tx);
+}
+
+pub(in crate::composer) fn attachment_draft_admissible(s: &crate::State) -> bool {
+    (s.workspace_hooks.composer().attachment_draft_admissible)(s)
+}
+
+pub(in crate::composer) fn has_unconfirmed(s: &crate::State) -> bool {
+    s.workspace.as_ref().is_some_and(|ui| ui.has_unconfirmed())
+}
+
+pub(in crate::composer) fn prompt_receipts_full(s: &crate::State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.prompt_receipts_full(s))
 }

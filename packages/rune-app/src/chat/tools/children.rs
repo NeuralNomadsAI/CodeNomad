@@ -11,8 +11,9 @@ use crate::{
     content::{Part, SubagentReport, Tool},
 };
 use codenomad_client::{Receiver, bounded, runtime};
+use rune_theme_codenomad::layout::DrawnRect;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
     sync::Arc,
@@ -260,6 +261,7 @@ pub(crate) struct Children {
         Receiver<NavOutcome>,
     )>,
     background_pending: Option<(codenomad_client::Sender<()>, Receiver<bool>)>,
+    card_rects: RefCell<HashMap<String, Weak<DrawnRect>>>,
     #[cfg(test)]
     started_entries: Vec<(Option<String>, String, String)>,
 }
@@ -339,6 +341,18 @@ impl Children {
         self.failed_report = None;
         self.pending_nav = None;
         self.background_pending = None;
+        self.card_rects.get_mut().clear();
+    }
+
+    pub(super) fn card_rect(&self, key: &str) -> Rc<DrawnRect> {
+        let mut rects = self.card_rects.borrow_mut();
+        rects.retain(|_, rect| rect.strong_count() > 0);
+        if let Some(rect) = rects.get(key).and_then(Weak::upgrade) {
+            return rect;
+        }
+        let rect = Rc::new(DrawnRect::new([0.0; 4]));
+        rects.insert(key.into(), Rc::downgrade(&rect));
+        rect
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -381,9 +395,9 @@ impl Children {
     }
 
     pub(super) fn has_open_tab_fallback(&self, s: &State, id: &str) -> bool {
-        self.backend.as_ref().is_some_and(|backend| {
-            crate::workspace::open_session_tab_target(s, backend, id).is_some()
-        })
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| crate::chat::open_session_tab_target(s, backend, id).is_some())
     }
 
     pub(super) fn is_waiting(&self, parent: Option<&str>, id: &str) -> bool {

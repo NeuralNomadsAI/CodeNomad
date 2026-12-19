@@ -26,14 +26,31 @@ fn deliver_android_startup_unconfirmed_warning(s: &mut State, locale: &'static s
     let Some(source) = s.settings.shared.borrow().backend.clone() else {
         return false;
     };
+    let (mut route, allow_focused) = match super::notification_route(
+        s,
+        &source,
+        super::notification_routing::Category::Settings,
+    ) {
+        super::ConfirmedRoute::Missing => (
+            super::notification_routing::Route {
+                screen: true,
+                history: true,
+                system: false,
+            },
+            false,
+        ),
+        super::ConfirmedRoute::Ready(route, allow_focused) => (route, allow_focused),
+        super::ConfirmedRoute::Unavailable | super::ConfirmedRoute::Refreshing => return false,
+    };
+    route.screen = true;
+    route.history = true;
     strings::with_locale(locale, || {
-        crate::shell::notifications::deliver_error_now(
-            s,
-            &source,
-            crate::shell::notifications::Category::Settings,
-            strings::t("settings.preferenceSaveFailed"),
-        )
-    })
+        let title = strings::t("window.title.main");
+        let body = strings::t("settings.preferenceSaveFailed");
+        s.notifications
+            .deliver_error_now(title, body, route, allow_focused, &s.wake);
+    });
+    true
 }
 
 pub(super) fn sync_android_unconfirmed(s: &State) {
@@ -49,7 +66,7 @@ pub(super) fn sync_android_unconfirmed(s: &State) {
 
 pub(super) fn poll_android_unconfirmed_startup(s: &mut State, locale: &'static str) -> bool {
     if !s.settings.shared.borrow().memory.has_seen_store()
-        && let Some(store) = crate::workspace::native_window_store(s)
+        && let Some(store) = s.workspace.as_ref().and_then(|ui| ui.native_window_store())
     {
         s.settings.shared.borrow_mut().memory.bind_seen(Some(store));
     }

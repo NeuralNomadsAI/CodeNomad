@@ -44,3 +44,29 @@ impl Action {
         crate::settings::matches_shortcut(s, self.id(), event, tx)
     }
 }
+
+pub(crate) fn is_session_busy(s: &State) -> bool {
+    !s.screen.is_launcher()
+        && !crate::chat::reader::placement_pending(s)
+        && (s.phase.running() || s.agent.as_ref().is_some_and(|a| a.running))
+}
+
+pub(crate) fn confirm_escape_abort(s: &mut State, tx: &mut Tx) {
+    if crate::chat::reader::placement_pending(s) {
+        return;
+    }
+    const ESCAPE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(1000);
+    let now = codenomad_client::runtime::Instant::now();
+    if let Some(first) = s.composer.escape_abort_at
+        && now.duration_since(first) <= ESCAPE_DEBOUNCE
+    {
+        s.composer.escape_abort_at = None;
+        super::interrupt(s, tx);
+    } else {
+        s.composer.escape_abort_at = Some(now);
+        rune_theme_codenomad::layout::announce_polite(
+            tx,
+            crate::strings::t("hotkeys.action.session-abort"),
+        );
+    }
+}

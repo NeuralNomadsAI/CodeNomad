@@ -33,7 +33,7 @@ fn message_content_is_a_named_non_modal_popover() {
                     ),
                     layers,
                 );
-                dismiss_on_escape(s, cx, body)
+                dismiss_on_escape(s, cx, body, crate::shell::HEADER_MENU_TRIGGER)
             })
         },
         (960.0, 760.0),

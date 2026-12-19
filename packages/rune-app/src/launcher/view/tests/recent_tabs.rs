@@ -155,7 +155,10 @@ fn remote_open_records_only_on_the_opening_computer() {
         launcher::device_tabs::rename(&mut s, &app_key, "My studio");
         launcher::menus::remember_recent(&mut s, "/srv/app", 124);
         assert_eq!(
-            launcher::device_tabs::folder_name(&s, "/srv/app").as_deref(),
+            s.screen
+                .launcher()
+                .and_then(|l| l.device_folder_name(&s, "/srv/app"))
+                .as_deref(),
             Some("My studio")
         );
         let phone = "01234567-1234-4321-8000-0123456789ab";

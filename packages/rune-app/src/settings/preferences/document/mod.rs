@@ -345,7 +345,8 @@ impl Document {
             | ChoiceValue::OpenCodeBinaries(_)
             | ChoiceValue::ModelList(_)
             | ChoiceValue::Bool(_)
-            | ChoiceValue::OwnedText(_) => None,
+            | ChoiceValue::OwnedText(_)
+            | ChoiceValue::OptionalText(_) => None,
         }
     }
 

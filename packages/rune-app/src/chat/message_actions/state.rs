@@ -203,13 +203,13 @@ impl Actions {
 
     // The broker already filters by native sequence. Random prompt IDs do not
     // sort in that order. Still honor an exact boundary while a refresh settles.
-    pub(in crate::chat) fn broker_rows<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
+    pub(crate) fn broker_rows<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
         self.boundary()
             .and_then(|id| rows.iter().position(|row| row.id == id))
             .map_or(rows, |cut| &rows[..cut])
     }
 
-    pub(in crate::chat) fn visible<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
+    pub(crate) fn visible<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
         if matches!(self.window, Window::Invalidated) {
             return &[];
         }
@@ -254,7 +254,7 @@ impl Actions {
             pruning_parts: Vec::new(),
             return_focus: None,
             navigation: 0,
-            draft_at_start: Default::default(),
+            draft_at_start: super::empty_draft_snapshot(),
         });
     }
 
@@ -327,7 +327,7 @@ impl Actions {
             pruning_parts: Vec::new(),
             return_focus: None,
             navigation: 0,
-            draft_at_start: Default::default(),
+            draft_at_start: super::empty_draft_snapshot(),
         });
     }
 
@@ -360,7 +360,7 @@ fn settled(s: &State) -> bool {
         && !s.composer.pending()
         && s.composer.unconfirmed_id().is_none()
         && !crate::git::placement_unconfirmed(s)
-        && crate::workspace::input_ready(s)
+        && crate::chat::input_ready(s)
         && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && !s.transcript_display.messages.pending()
 }

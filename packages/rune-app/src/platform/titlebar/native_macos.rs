@@ -112,7 +112,8 @@ fn shown_entries(s: &State, menu: Menu) -> Vec<TitlebarMenuEntry<State>> {
 /// The entries act on the main window: they wait while a modal covers it or another window
 /// (Preferences) has focus, since the menu bar stays the main window's.
 fn blocked(s: &State) -> bool {
-    crate::shell::shortcut_blocked_for_menu(s) || !s.notifications.main_window_focused()
+    (s.titlebar_menu.hooks.shell.shortcut_blocked_for_menu)(s)
+        || !s.notifications.main_window_focused()
 }
 
 fn disable(entry: &mut TitlebarMenuEntry<State>) {

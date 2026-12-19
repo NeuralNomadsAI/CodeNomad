@@ -96,10 +96,11 @@ fn is_loopback_url(base: &str) -> bool {
             .unwrap_or(false)
 }
 
-pub fn copy_path(
+pub fn copy_path<T: 'static>(
     path: &str,
-    out: codenomad_client::Sender<(crate::shell::notifications::Category, bool, String)>,
+    out: codenomad_client::Sender<T>,
     wake: codenomad_client::Wake,
+    into_notice: fn(bool, String) -> T,
     tx: &mut rune::Tx,
 ) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -110,7 +111,8 @@ pub fn copy_path(
         let locale = crate::strings::locale();
         tx.read_clipboard(move |_: &mut crate::State, content, _| {
             let copied = content.text() == path;
-            let _ = out.try_send(copy_feedback(locale, copied));
+            let (copied, message) = copy_feedback(locale, copied);
+            let _ = out.try_send(into_notice(copied, message));
             wake();
         });
     }
@@ -118,21 +120,17 @@ pub fn copy_path(
     {
         let _ = tx;
         crate::clipboard_epoch::note_clipboard_write();
-        web::copy_path(path, out, wake);
+        web::copy_path(path, out, wake, into_notice);
     }
 }
 
-fn copy_feedback(
-    locale: &str,
-    copied: bool,
-) -> (crate::shell::notifications::Category, bool, String) {
+fn copy_feedback(locale: &str, copied: bool) -> (bool, String) {
     let key = if copied {
         "instanceShell.filesShell.toast.copyPathSuccess"
     } else {
         "instanceShell.filesShell.toast.copyPathError"
     };
     (
-        crate::shell::notifications::Category::Copy,
         copied,
         rune_theme_codenomad::catalogue::format(locale, key, &[]),
     )

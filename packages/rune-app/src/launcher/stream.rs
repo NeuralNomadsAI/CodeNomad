@@ -55,28 +55,32 @@ pub(super) fn spawn_detached_reconcile_with(
     });
 }
 
-pub(crate) fn can_retry_detached_workspace(s: &State, workspace_id: &str) -> bool {
-    crate::workspace::has_detached_panels(s)
-        && s.screen.launcher().is_some_and(|l| {
-            l.failed_detached_workspaces.contains(workspace_id)
-                && l.detached_reconcile.is_none()
-                && !l.authentication_required
-                && l.workspace_stream_generation % 2 == 1
-        })
+impl Launcher {
+    pub(crate) fn can_retry_detached_workspace(&self, s: &State, workspace_id: &str) -> bool {
+        crate::workspace::has_detached_panels(s)
+            && self.failed_detached_workspaces.contains(workspace_id)
+            && self.detached_reconcile.is_none()
+            && !self.authentication_required
+            && self.workspace_stream_generation % 2 == 1
+    }
+
+    pub(crate) fn retry_detached_reconcile_when(&mut self, has_detached_panels: bool) {
+        if has_detached_panels
+            && !self.failed_detached_workspaces.is_empty()
+            && self.detached_reconcile.is_none()
+            && !self.authentication_required
+            && self.workspace_stream_generation % 2 == 1
+        {
+            let generation = self.workspace_stream_generation;
+            spawn_detached_reconcile(self, generation);
+        }
+    }
 }
 
 pub(crate) fn retry_detached_reconcile(s: &mut State) {
-    if !crate::workspace::has_detached_panels(s) {
-        return;
-    }
-    if let Some(l) = s.screen.launcher_mut()
-        && !l.failed_detached_workspaces.is_empty()
-        && l.detached_reconcile.is_none()
-        && !l.authentication_required
-        && l.workspace_stream_generation % 2 == 1
-    {
-        let generation = l.workspace_stream_generation;
-        spawn_detached_reconcile(l, generation);
+    let has_detached = crate::workspace::has_detached_panels(s);
+    if let Some(l) = s.screen.launcher_mut() {
+        l.retry_detached_reconcile_when(has_detached);
     }
 }
 
@@ -204,7 +208,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                     temporary_retained,
                 } = event
                 {
-                    let active_non_temp = if !crate::shell::launcher_replaces_project(s) {
+                    let active_non_temp = if !s.launcher_replaces_project() {
                         s.screen
                             .launcher()
                             .and_then(|l| l.project.as_ref())
@@ -257,7 +261,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
         if let Some(folders) = temporary_folders
             && !relayed_server
         {
-            crate::shell::temporary::bump_reconcile_epoch(s);
+            s.temporary.bump_reconcile_epoch();
             relayed |= crate::workspace::reconcile_temporary_folders(s, &folders);
         }
         #[cfg(target_arch = "wasm32")]
@@ -295,7 +299,8 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         if reconcile_temporary && !relayed_server {
-            crate::shell::temporary::trigger_reconnect_reconcile(s);
+            let reconcile = s.temporary.trigger_reconnect_reconcile_fn();
+            reconcile(s);
         }
         if let Some(reconcile_generation) = start_reconcile
             && crate::workspace::has_detached_panels(s)

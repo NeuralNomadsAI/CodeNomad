@@ -1,5 +1,5 @@
 use super::{Step, defer_prompt_receipt};
-use crate::{Phase, State, chat, composer, content, transport, workspace};
+use crate::{Phase, State, chat, content, transport};
 use std::sync::Arc;
 
 pub(super) fn handle_history(s: &mut State, messages: Vec<crate::history::Row>) {
@@ -15,7 +15,7 @@ pub(super) fn handle_history(s: &mut State, messages: Vec<crate::history::Row>) 
     s.transcript_display
         .reading_mut()
         .note_content_layout_change();
-    composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
     s.phase = Phase::Ready;
     s.loading_from_connected_workspace = false;
     s.stream_offline = false;
@@ -41,7 +41,7 @@ pub(super) fn handle_message(s: &mut State, m: crate::Message) {
     s.transcript_display
         .reading_mut()
         .note_content_layout_change();
-    composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
 }
 
 pub(super) fn handle_inbox(
@@ -77,7 +77,7 @@ pub(super) fn handle_inbox_delta(
             ) {
                 backend.record_message_created_if_absent(&item.id, created);
             }
-            local_changed |= composer::confirm_unconfirmed_id(s, &item.id);
+            local_changed |= (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &item.id);
             if s.composer.is_optimistic(&item.id) {
                 s.composer.clear_optimistic(Some(&item.id));
                 if let Some(index) = s.messages.iter().rposition(|row| row.id == item.id) {
@@ -95,10 +95,10 @@ pub(super) fn handle_inbox_delta(
             }
         }
         codenomad_client::inbox::InboxDelta::Delivery { id, .. } => {
-            local_changed |= composer::confirm_unconfirmed_id(s, id);
+            local_changed |= (s.composer.chat_hooks().confirm_unconfirmed_id)(s, id);
         }
         codenomad_client::inbox::InboxDelta::Removed(id) => {
-            local_changed |= composer::confirm_unconfirmed_id(s, id);
+            local_changed |= (s.composer.chat_hooks().confirm_unconfirmed_id)(s, id);
             if s.composer.is_optimistic(id) {
                 s.composer.clear_optimistic(Some(id));
                 if let Some(index) = s.messages.iter().rposition(|row| row.id == *id) {
@@ -133,7 +133,7 @@ pub(super) fn handle_inbox_delta(
     s.transcript_display
         .reading_mut()
         .note_queue_layout_change(replay_replacement);
-    composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
     Step::Applied
 }
 
@@ -150,9 +150,9 @@ pub(super) fn handle_prompt_acknowledged(
         // Settle after the reader lane has applied any already-available proof.
         s.composer.deferred_prompt_receipt = Some((attempted, outcome));
     } else {
-        composer::acknowledge(s, &attempted, outcome);
+        (s.composer.chat_hooks().acknowledge)(s, &attempted, outcome);
         if s.workspace.is_some() && (std::mem::take(&mut s.composer.restored) || pending) {
-            workspace::capture(s);
+            chat::capture_workspace(s);
         }
     }
 }

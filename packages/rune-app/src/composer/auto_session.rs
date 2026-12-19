@@ -1,6 +1,6 @@
 //! Auto-creates a session when submitting from a project without an active session.
 use super::draft::Draft;
-use crate::{Phase, State, workspace};
+use crate::{Phase, State};
 use rune::{Tx, edit::TextEdit};
 
 enum Stage {
@@ -73,7 +73,7 @@ pub(crate) fn start(s: &mut State, alternate: bool) {
         return;
     };
     s.composer.no_session_bound = true;
-    workspace::capture(s);
+    super::capture_workspace(s);
     let edit = s.draft.clone();
     let draft = s.composer.draft.clone();
     let shell_mode = s.composer.shell_mode;
@@ -114,12 +114,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     match &pending.stage {
         Stage::Creating => {
             if !s.screen.is_launcher() {
-                let session_id = workspace::active_session(s).unwrap_or_default().to_owned();
+                let session_id = s
+                    .workspace
+                    .as_ref()
+                    .and_then(|ui| ui.active_session())
+                    .unwrap_or_default()
+                    .to_owned();
                 let mut pending = s.pending_auto_session.take().unwrap();
                 if s.draft.text.is_empty() && s.composer.draft.attachments.is_empty() {
                     s.draft = pending.edit.clone();
                     s.composer.draft = pending.draft.clone();
-                    workspace::capture(s);
+                    super::capture_workspace(s);
                 }
                 if pending.shell_mode {
                     s.composer.shell_mode = true;
@@ -140,7 +145,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.composer.shell_mode = pending.shell_mode;
             }
             s.composer.no_session_bound = true;
-            workspace::capture(s);
+            super::capture_workspace(s);
             super::actions::refuse_send(s);
             true
         }
@@ -156,7 +161,8 @@ fn settle_ready(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     if s.screen.is_launcher()
-        || (!session_id.is_empty() && workspace::active_session(s) != Some(session_id.as_str()))
+        || (!session_id.is_empty()
+            && s.workspace.as_ref().and_then(|ui| ui.active_session()) != Some(session_id.as_str()))
     {
         s.pending_auto_session = None;
         super::actions::refuse_send(s);

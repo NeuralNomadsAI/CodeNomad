@@ -2,7 +2,6 @@ use super::source_action;
 use crate::{
     State,
     launcher::{self, recent},
-    shell::tab_rename,
     strings::t,
     workspace,
 };
@@ -22,6 +21,9 @@ pub(super) fn build_recent_menu(
     let Some(l) = s.screen.launcher() else {
         return (rune::el(), None);
     };
+    if l.saved_server.is_none() && !launcher::device_tabs::own_history(l) {
+        return (rune::el(), None);
+    }
     let scope = s.input_scope.clone();
     let key = entry.menu_key();
     let label = format!(
@@ -33,7 +35,7 @@ pub(super) fn build_recent_menu(
 
     let items = match &entry.kind {
         recent::RecentKind::Device(target) => {
-            if l.device_tabs.selected.is_some() {
+            if l.saved_server.is_some() {
                 return (rune::el(), None);
             }
             let id = target.key.clone();
@@ -55,14 +57,8 @@ pub(super) fn build_recent_menu(
                     "rename",
                     t("folderSelection.recent.rename"),
                     source_action(&scope, l, move |s, tx| {
-                        tab_rename::open_for_device(
-                            s,
-                            &id,
-                            tab.clone(),
-                            &seed,
-                            trigger_key.clone(),
-                            tx,
-                        );
+                        let open = s.tab_rename.open_for_device_fn();
+                        open(s, &id, tab.clone(), &seed, trigger_key.clone(), tx);
                     }),
                 );
                 rename.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
@@ -80,7 +76,8 @@ pub(super) fn build_recent_menu(
                 "rename",
                 t("folderSelection.recent.rename"),
                 source_action(&scope, l, move |s, tx| {
-                    tab_rename::open_for_folder(
+                    let open = s.tab_rename.open_for_folder_fn();
+                    open(
                         s,
                         &rename_path,
                         &rename_seed,

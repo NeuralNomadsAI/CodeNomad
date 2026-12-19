@@ -29,6 +29,7 @@ mod preview;
 mod probes;
 mod screen;
 mod scroll_hover;
+mod session_snapshot;
 mod settings;
 mod shell;
 use shell::render::view;
@@ -223,6 +224,14 @@ fn titlebar_hooks() -> platform::titlebar::Hooks {
             }
             preview::attach_window(s, window);
         },
+        #[cfg(not(target_arch = "wasm32"))]
+        open_url: launcher::open_url,
+        #[cfg(not(target_arch = "wasm32"))]
+        shell: shell::titlebar_hooks(),
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        launcher: launcher::titlebar_hooks(),
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        apply_composer_edit: composer::clipboard::apply_edit_action,
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         menu: settings::titlebar_menu_hooks(),
     }
@@ -233,7 +242,7 @@ fn init() -> State {
         wake: std::sync::Arc::new(|| {}),
         agent: None,
         files: None,
-        git: Default::default(),
+        git: Box::new(git::Binding::new(shell::git_hooks())),
         documents: Default::default(),
         reads: Default::default(),
         attachments: Default::default(),
@@ -248,7 +257,7 @@ fn init() -> State {
         titlebar_menu: Box::new(platform::titlebar::MenuState::new(titlebar_hooks())),
         tool_diff_preferences: Default::default(),
         screen: Screen::Chat { launcher: None },
-        settings: Default::default(),
+        settings: Box::new(settings::Host::new(shell::settings_hooks())),
         notifications: Default::default(),
         version_refresh: Default::default(),
         #[cfg(not(target_arch = "wasm32"))]
@@ -285,7 +294,7 @@ fn init() -> State {
         loading_from_connected_workspace: false,
         draft: TextEdit::new(""),
         composer: Default::default(),
-        preview: Default::default(),
+        preview: Box::new(preview::Host::new(workspace::preview_hooks())),
         html_preview: Default::default(),
         pending_auto_session: None,
         prompt_history: Default::default(),
@@ -308,21 +317,6 @@ fn init() -> State {
         popup_fallback_frame: None,
     }
 }
-#[cfg(feature = "test-support")]
-fn load_loopback_scene(s: &mut State) {
-    s.messages.push(
-        Message {
-            id: "loopback-fixture".into(),
-            role: "assistant".into(),
-            completed: true,
-            parts: vec![],
-            usage: None,
-            body: chat::LOOPBACK_LINK_SCENE.into(),
-        }
-        .into(),
-    );
-    s.phase = Phase::Ready;
-}
 fn setup(s: &mut State, wake: rune::Waker) {
     platform::web_form_cap::install();
     #[cfg(target_arch = "wasm32")]
@@ -340,7 +334,7 @@ fn setup(s: &mut State, wake: rune::Waker) {
     #[cfg(feature = "test-support")]
     if platform::scene_is("transcript-loopback") {
         #[cfg(target_arch = "wasm32")]
-        load_loopback_scene(s);
+        transcript::load_loopback_scene(s);
         return;
     }
     #[cfg(feature = "test-support")]
@@ -747,7 +741,7 @@ fn run_app() {
                 #[cfg(not(target_arch = "wasm32"))]
                 ("transcript", transcript::load_scene),
                 #[cfg(not(target_arch = "wasm32"))]
-                ("transcript-loopback", load_loopback_scene),
+                ("transcript-loopback", transcript::load_loopback_scene),
                 #[cfg(not(target_arch = "wasm32"))]
                 ("git-changes", probes::git_scene::changes),
                 #[cfg(not(target_arch = "wasm32"))]

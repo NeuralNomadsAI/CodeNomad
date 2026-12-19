@@ -8,12 +8,61 @@ pub(crate) fn has_restorable_home(l: &Launcher) -> bool {
     }
 }
 
-pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
-    if l.saved_server.is_some() {
-        l.home_server.as_ref().map(|connection| &connection.backend)
-    } else {
-        l.connection.as_ref()
+impl Launcher {
+    pub(crate) fn host(&self) -> Option<&Backend> {
+        if self.saved_server.is_some() {
+            self.home_server
+                .as_ref()
+                .map(|connection| &connection.backend)
+        } else {
+            self.connection.as_ref()
+        }
     }
+
+    pub(crate) fn host_projects(&self) -> &[Project] {
+        if self.saved_server.is_some() {
+            self.home_server
+                .as_ref()
+                .map_or(&[], |connection| connection.projects.as_slice())
+        } else {
+            self.projects.as_slice()
+        }
+    }
+
+    pub(crate) fn host_server_id(&self) -> Option<&str> {
+        if self.saved_server.is_some() {
+            self.home_server
+                .as_ref()
+                .map(|connection| connection.server.as_str())
+        } else {
+            self.server_id.as_deref()
+        }
+    }
+
+    pub(crate) fn primary_backend_scope(&self) -> (Option<String>, Option<String>) {
+        if self.has_local_host() {
+            (None, None)
+        } else {
+            let backend_id = Some(if cfg!(target_arch = "wasm32") {
+                "web".into()
+            } else {
+                "external".into()
+            });
+            let server_id = self.host_server_id().map(str::to_owned);
+            (backend_id, server_id)
+        }
+    }
+
+    pub(crate) fn backend_scope(&self) -> (Option<String>, Option<String>) {
+        if let Some(selected) = &self.saved_server {
+            return (Some(selected.profile.id.clone()), self.server_id.clone());
+        }
+        self.primary_backend_scope()
+    }
+}
+
+pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
+    l.host()
 }
 
 pub(crate) fn host_version_meta(l: &Launcher) -> Option<&VersionMeta> {
@@ -57,23 +106,11 @@ pub(in crate::launcher) fn set_home_version_meta(
 }
 
 pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
-    if l.saved_server.is_some() {
-        l.home_server
-            .as_ref()
-            .map_or(&[], |connection| connection.projects.as_slice())
-    } else {
-        l.projects.as_slice()
-    }
+    l.host_projects()
 }
 
 pub(crate) fn host_server_id(l: &Launcher) -> Option<&str> {
-    if l.saved_server.is_some() {
-        l.home_server
-            .as_ref()
-            .map(|connection| connection.server.as_str())
-    } else {
-        l.server_id.as_deref()
-    }
+    l.host_server_id()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

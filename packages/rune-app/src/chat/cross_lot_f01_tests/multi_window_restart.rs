@@ -170,7 +170,8 @@ fn second_window_snapshot_and_draft_blobs_survive_stale_write_and_restore_on_res
 
     // Start the stale async save future before advancing the staged snapshot (C03 fence).
     store.stage(&stale_bytes, &[]);
-    let stale_write = store.start_save_draft_snapshot(stale_bytes, stale_payloads);
+    let stale_write =
+        store.start_save_draft_snapshot::<crate::workspace::Snapshot>(stale_bytes, stale_payloads);
 
     // Now apply newer text, newer attachment, and a preference change (file_wrap = true).
     crate::workspace::toggle_file_wrap(&mut s);
@@ -191,14 +192,14 @@ fn second_window_snapshot_and_draft_blobs_survive_stale_write_and_restore_on_res
     let stale_published = block_on(stale_write).unwrap();
     assert!(!stale_published);
     store
-        .save_draft_snapshot_exit(fresh_bytes, fresh_payloads)
+        .save_draft_snapshot_exit::<crate::workspace::Snapshot>(fresh_bytes, fresh_payloads)
         .unwrap();
     drop((store, win));
 
     // Simulate restart: reopen the profile window, hydrate snapshot + blobs, verify draft/attachment/pref/reading.
     let restarted_win = profile.open_window(Start::Ordinary);
     let restarted_store = block_on(TempProfile::open_store(&restarted_win));
-    let loaded = block_on(restarted_store.load_draft_snapshot())
+    let loaded = block_on(restarted_store.load_draft_snapshot::<crate::workspace::Snapshot>())
         .unwrap()
         .expect("restarted snapshot loaded");
     assert_eq!(loaded.file_wrap, Some(true));

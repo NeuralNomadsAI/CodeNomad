@@ -1,5 +1,5 @@
 use super::{can_send, device, recall, send};
-use crate::{State, platform, screen, strings::t};
+use crate::{State, screen, strings::t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
@@ -112,7 +112,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
         } else {
             "promptInput.attachFiles.title"
         }),
-        screen::action_tx(scope, platform::device_picker::choose),
+        screen::action_tx(scope, super::device_picker::choose),
     );
     let attach_glyph = if device_busy {
         &shell_icons::HOURGLASS

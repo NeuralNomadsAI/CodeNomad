@@ -37,7 +37,7 @@ impl Children {
         let Some(backend) = s.transcript_display.children.backend.clone() else {
             return;
         };
-        let fallback_tab = crate::workspace::open_session_tab_target(s, &backend, child);
+        let fallback_tab = crate::chat::open_session_tab_target(s, &backend, child);
         s.notifications.supersede_navigation();
         let ticket = s.notifications.navigation_ticket();
         let ck = child_key(parent, child);
@@ -97,12 +97,9 @@ impl Children {
         if let Some(ok) = bg {
             s.transcript_display.children.background_pending = None;
             if !ok {
-                crate::shell::notifications::emit_outcome(
+                super::super::notify_sessions_error(
                     s,
-                    crate::shell::notifications::Category::Sessions,
-                    None,
                     crate::strings::t("promptInput.background.error.message"),
-                    true,
                 );
                 changed = true;
             }
@@ -140,7 +137,8 @@ impl Children {
                 }
                 NavOutcome::VerifiedInTab(tab_key, child_id) => {
                     s.transcript_display.children.unavailable.remove(&ck);
-                    if crate::workspace::switch_tab_for_child(s, &tab_key, child_id, ticket, tx) {
+                    let switch_tab = s.workspace_hooks.chat().switch_tab_for_child;
+                    if switch_tab(s, &tab_key, child_id, ticket, tx) {
                         changed = true;
                     }
                 }
@@ -148,22 +146,16 @@ impl Children {
                     if s.transcript_display.children.entries.contains_key(&ck) {
                         s.transcript_display.children.mark_unavailable(ck);
                     }
-                    crate::shell::notifications::emit_outcome(
+                    super::super::notify_sessions_error(
                         s,
-                        crate::shell::notifications::Category::Sessions,
-                        None,
                         crate::strings::t("sessionList.reload.error"),
-                        true,
                     );
                     changed = true;
                 }
                 NavOutcome::Error => {
-                    crate::shell::notifications::emit_outcome(
+                    super::super::notify_sessions_error(
                         s,
-                        crate::shell::notifications::Category::Sessions,
-                        None,
                         crate::strings::t("sessionList.reload.error"),
-                        true,
                     );
                     changed = true;
                 }

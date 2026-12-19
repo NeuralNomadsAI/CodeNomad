@@ -7,7 +7,7 @@ use rune_theme_codenomad::{
     git_panel::ButtonLook::Flat,
 };
 
-pub(crate) fn reader(s: &State) -> El {
+pub(crate) fn reader(s: &State, on_draft_changed: fn(&mut State, &mut Tx)) -> El {
     let Some(ui) = &s.git.owner else {
         return el();
     };
@@ -184,7 +184,7 @@ pub(crate) fn reader(s: &State) -> El {
         Some(Diff::Text { .. }) => {
             let can_insert = !s.screen.is_launcher();
             let selected = can_insert.then(|| ui.reader.state.selection()).flatten();
-            let comment = run_for_lines(s, target.clone());
+            let comment = run_for_lines(s, target.clone(), on_draft_changed);
             let action = selected
                 .filter(|range| range.start.side == Side::New && range.end.side == Side::New)
                 .map(|range| {
@@ -218,7 +218,7 @@ pub(crate) fn reader(s: &State) -> El {
                             .map_or(&mut s.git.detached_diff, |ui| &mut ui.reader.state)
                     },
                     if can_insert {
-                        Some(std::rc::Rc::new(run_for_lines(s, target)))
+                        Some(std::rc::Rc::new(run_for_lines(s, target, on_draft_changed)))
                     } else {
                         None
                     },
@@ -234,6 +234,7 @@ pub(crate) fn reader(s: &State) -> El {
 fn run_for_lines(
     s: &State,
     target: Preview,
+    on_draft_changed: fn(&mut State, &mut Tx),
 ) -> impl Fn(&mut State, LineRange, &mut Tx) + Clone + 'static {
     action(s, move |s, range: LineRange, tx| {
         if s.screen.is_launcher() {
@@ -267,7 +268,7 @@ fn run_for_lines(
         );
         let separator = if s.draft.text.is_empty() { "" } else { "\n" };
         s.draft.insert(&format!("{separator}{location}\n"));
-        crate::workspace::draft_changed(s, tx);
+        on_draft_changed(s, tx);
         tx.focus("composer", false);
     })
 }

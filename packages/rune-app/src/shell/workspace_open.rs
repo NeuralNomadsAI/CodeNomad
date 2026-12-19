@@ -9,11 +9,11 @@ use codenomad_client::{Receiver, Sender, bounded};
 use rune_theme_codenomad::catalogue;
 use std::sync::Arc;
 
-pub(crate) struct LocalPathFallback {
-    pub(crate) backend: crate::backend::Backend,
-    pub(crate) directory: String,
-    pub(crate) path: String,
-    pub(crate) line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+struct LocalPathFallback {
+    backend: crate::backend::Backend,
+    directory: String,
+    path: String,
+    line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
 }
 
 struct PendingFallback {
@@ -51,8 +51,8 @@ pub(crate) struct Host {
     incoming: Receiver<(u64, Option<String>, String)>,
     local_out: Sender<LocalPathOutcome>,
     local_incoming: Receiver<LocalPathOutcome>,
-    copy_out: Sender<(notifications::Category, bool, String)>,
-    copy_incoming: Receiver<(notifications::Category, bool, String)>,
+    copy_out: Sender<(bool, String)>,
+    copy_incoming: Receiver<(bool, String)>,
     #[cfg(test)]
     local_open_hook: Option<LocalOpenHook>,
     #[cfg(test)]
@@ -83,6 +83,36 @@ impl Default for Host {
 }
 
 impl Host {
+    pub(crate) const fn open_local_path_fn(
+        &self,
+    ) -> fn(
+        &mut State,
+        String,
+        LocalPathKeep,
+        Option<(
+            crate::backend::Backend,
+            String,
+            String,
+            Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+        )>,
+    ) {
+        open_local_path
+    }
+
+    pub(crate) fn can_open_worktree(&self, s: &State) -> bool {
+        local_project_backend(s).is_some()
+    }
+
+    pub(crate) fn copy_path(&self, path: &str, wake: &codenomad_client::Wake, tx: &mut rune::Tx) {
+        workspace_open::copy_path(
+            path,
+            self.copy_out.clone(),
+            wake.clone(),
+            |copied, message| (copied, message),
+            tx,
+        );
+    }
+
     pub(crate) fn cancel(&mut self) {
         self.owner = Arc::new(());
         self.generation = self.generation.wrapping_add(1);
@@ -124,10 +154,6 @@ fn local_project_backend(
         return None;
     }
     Some((backend, project))
-}
-
-pub(crate) fn can_open_worktree(s: &State) -> bool {
-    local_project_backend(s).is_some()
 }
 
 pub(crate) fn can_open(s: &State) -> bool {
@@ -209,25 +235,32 @@ pub(crate) fn open_worktree_folder(s: &mut State, slug: String, expected_dir: St
     true
 }
 
-pub(crate) fn copy_path(s: &State, path: &str, tx: &mut rune::Tx) {
-    workspace_open::copy_path(path, s.workspace_open.copy_out.clone(), s.wake.clone(), tx);
-}
-
-pub(crate) fn open_local_path(
+fn open_local_path(
     s: &mut State,
     path: String,
     keep: LocalPathKeep,
-    fallback: Option<LocalPathFallback>,
+    fallback: Option<(
+        crate::backend::Backend,
+        String,
+        String,
+        Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    )>,
 ) {
     s.workspace_open.local_open_seq = s.workspace_open.local_open_seq.wrapping_add(1);
     let seq = s.workspace_open.local_open_seq;
     let generation = s.workspace_open.generation;
     let language = locale().to_owned();
-    let pending_fallback = fallback.map(|target| PendingFallback {
-        target,
-        reader_before: current_reader_target(s),
-        web_preview_before: crate::preview::is_showing_for_active_session(s),
-    });
+    let pending_fallback =
+        fallback.map(|(backend, directory, path, line_target)| PendingFallback {
+            target: LocalPathFallback {
+                backend,
+                directory,
+                path,
+                line_target,
+            },
+            reader_before: current_reader_target(s),
+            web_preview_before: crate::preview::is_showing_for_active_session(s),
+        });
 
     #[cfg(test)]
     if let Some(mut hook) = s.workspace_open.local_open_hook.take() {
@@ -361,8 +394,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
             }
         }
     }
-    while let Ok((category, copied, message)) = s.workspace_open.copy_incoming.try_recv() {
-        notifications::emit_outcome(s, category, None, message, !copied);
+    while let Ok((copied, message)) = s.workspace_open.copy_incoming.try_recv() {
+        notifications::emit_outcome(s, notifications::Category::Copy, None, message, !copied);
         changed = true;
     }
     changed

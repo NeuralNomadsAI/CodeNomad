@@ -92,10 +92,46 @@ static HOOKS: ShellHooks = ShellHooks {
     temporary_queue_close_after_restore: super::temporary::queue_close_after_restore,
     temporary_dismiss_for_tab: super::temporary::dismiss_for_tab,
     temporary_bump_reconcile_epoch: super::temporary::bump_reconcile_epoch,
+    launcher_restore: crate::launcher::restore,
+    launcher_restore_opened: crate::launcher::restore_opened,
+    launcher_choose_child_ticket: crate::launcher::choose_child_ticket,
+    launcher_choose_destination: crate::launcher::choose_destination,
+    launcher_choose_mission_conversation: crate::launcher::choose_mission_conversation,
+    launcher_remember_sidecar_recent: crate::launcher::remember_sidecar_recent,
+    launcher_remember_remote_sidecar: crate::launcher::remote_sidecars::remember,
 };
 
 pub(crate) fn workspace_hooks() -> &'static ShellHooks {
     &HOOKS
+}
+
+static SETTINGS_HOOKS: crate::settings::Hooks = crate::settings::Hooks {
+    apply_sidecar_preview_events: super::apply_sidecar_preview_events,
+    refresh_chat_for_filter_change: crate::chat::reader::refresh_for_filter_change,
+    #[cfg(not(target_arch = "wasm32"))]
+    forget_saved_transcripts: crate::chat::session_cache::forget_saved,
+    #[cfg(not(target_arch = "wasm32"))]
+    expire_direct_authentication: crate::chat::authentication::expired,
+    choose_session_after: crate::launcher::choose_after,
+    invalidate_saved_server: crate::launcher::saved_server::invalidate_selection,
+    restore_saved_server: crate::launcher::saved_server::restore,
+    select_saved_server: crate::launcher::saved_server::select,
+};
+
+pub(crate) fn settings_hooks() -> &'static crate::settings::Hooks {
+    &SETTINGS_HOOKS
+}
+
+static GIT_HOOKS: crate::git::ShellHooks = crate::git::ShellHooks {
+    observe_git_inventory: super::worktree_dialogs::observe_git_inventory,
+    restore_reading_position: super::restore_reading_position,
+    open_worktree_create: super::worktree_dialogs::open_create,
+    open_worktree_folder: super::workspace_open::open_worktree_folder,
+    open_worktree_delete: super::worktree_dialogs::open_delete,
+};
+
+pub(crate) fn git_hooks() -> &'static crate::git::ShellHooks {
+    &GIT_HOOKS
 }
 
 #[cfg(test)]

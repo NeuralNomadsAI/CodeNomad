@@ -90,8 +90,8 @@ fn placement_store(
     s: &crate::State,
     direct_directory: impl FnOnce() -> Option<std::path::PathBuf>,
 ) -> Option<Store> {
-    if s.workspace.is_some() {
-        return crate::workspace::native_window_store(s);
+    if let Some(ui) = s.workspace.as_ref() {
+        return ui.native_window_store();
     }
     let directory = direct_directory()?;
     let store = super::block_on(Store::open(directory)).ok()?;

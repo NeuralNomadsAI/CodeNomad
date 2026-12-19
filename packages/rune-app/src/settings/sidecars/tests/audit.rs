@@ -328,7 +328,9 @@ fn audit_prefs_sidecar_session_stream_updates_host_list() {
     s.transcript_display.messages.seed_backend(session);
     let (events, rx) = bounded(1);
     s.incoming = Some(rx);
-    assert!(crate::workspace::has_conversation_stream_for(&s, &host));
+    assert!(crate::settings::connection::has_conversation_stream_for(
+        &s, &host
+    ));
     assert!(
         events
             .try_send(crate::transport::Event::Workspace(removed))

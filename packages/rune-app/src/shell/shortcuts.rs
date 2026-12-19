@@ -208,29 +208,9 @@ pub(super) fn has_project(s: &State) -> bool {
     !launcher_replaces_project(s) && s.screen.launcher().is_some_and(|l| l.project.is_some())
 }
 
-pub(crate) fn is_session_busy(s: &State) -> bool {
-    !s.screen.is_launcher()
-        && !crate::chat::reader::placement_pending(s)
-        && (s.phase.running() || s.agent.as_ref().is_some_and(|a| a.running))
-}
-
-pub(crate) fn confirm_escape_abort(s: &mut State, tx: &mut Tx) {
-    if crate::chat::reader::placement_pending(s) {
-        return;
-    }
-    const ESCAPE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(1000);
-    let now = codenomad_client::runtime::Instant::now();
-    if let Some(first) = s.composer.escape_abort_at
-        && now.duration_since(first) <= ESCAPE_DEBOUNCE
-    {
-        s.composer.escape_abort_at = None;
-        crate::composer::interrupt(s, tx);
-    } else {
-        s.composer.escape_abort_at = Some(now);
-        rune_theme_codenomad::layout::announce_polite(
-            tx,
-            crate::strings::t("hotkeys.action.session-abort"),
-        );
+impl super::Panels {
+    pub(crate) fn blocks_btw_escape(&self, s: &State) -> bool {
+        modal_open(s) || overlay_open(s) || any_editor_composing(s)
     }
 }
 
@@ -343,7 +323,7 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
         in_chat && (s.workspace.is_none() || workspace::active_session(s).is_some());
     let cold_switching = crate::launcher::pending_selection(s).is_some();
     let composer_visible = !launcher_replaces_project(s) && s.composer_active() && !cold_switching;
-    let session_busy = conversation_open && is_session_busy(s);
+    let session_busy = conversation_open && crate::composer::is_session_busy(s);
     let composer_focused = composer_visible && s.draft.focused;
     let opencode_admin = s
         .screen
@@ -511,7 +491,7 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
                 workspace::input_ready(s) && s.screen.launcher().is_some_and(|l| !l.pending);
             if ready {
                 if crate::launcher::local_picker(s) {
-                    crate::platform::browse(s, tx);
+                    crate::launcher::browse_local(s, tx);
                 } else {
                     super::directory_browser::open(s, None, tx);
                 }
@@ -544,7 +524,7 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
         Action::SessionPrev => select_relative_session(s, false, tx),
         Action::SessionNext => select_relative_session(s, true, tx),
         Action::SwitchToInfo => settings::open_opencode(s),
-        Action::SessionAbort => confirm_escape_abort(s, tx),
+        Action::SessionAbort => crate::composer::confirm_escape_abort(s, tx),
         Action::PromptBlur => {
             s.composer.escape_abort_at = None;
             s.draft.focused = false;
@@ -688,7 +668,7 @@ pub(crate) fn open_help_home(s: &mut State, tx: &mut Tx) {
     open_help_page(s, tx, HelpPage::Home);
 }
 
-pub(crate) fn open_sponsor_page(s: &mut State, tx: &mut Tx) {
+pub(super) fn open_sponsor_page(s: &mut State, tx: &mut Tx) {
     open_help_page(s, tx, HelpPage::Sponsor);
 }
 

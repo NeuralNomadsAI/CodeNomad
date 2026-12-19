@@ -224,9 +224,7 @@ fn eligible_for_takeover_coordinator(s: &State, desktop_managed: bool) -> bool {
     if desktop_managed || is_attached_secondary_window(s) {
         return false;
     }
-    !s.screen
-        .launcher()
-        .is_some_and(crate::launcher::Launcher::booting)
+    !s.screen.launcher().is_some_and(|l| l.booting())
 }
 
 #[cfg(not(mobile))]

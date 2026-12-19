@@ -45,28 +45,16 @@ pub(crate) fn host_display(
     host: Option<&crate::backend::Backend>,
     local_request: Option<bool>,
 ) -> (&'static theme::SourceIcon, String) {
-    let host_paired = host.is_some_and(|backend| backend.client.is_paired_device());
-    let host_remote = match local_request {
-        Some(local) => !local,
-        None => {
-            host.is_some_and(|backend| !codenomad_client::http::is_loopback_http_url(&backend.base))
-        }
-    };
-    if host_paired {
-        (
-            &theme::MONITOR_SMARTPHONE,
-            t("folderSelection.browseMenu.pairedComputer").to_owned(),
-        )
-    } else if host_remote {
-        (
-            &theme::LAPTOP,
-            t("folderSelection.browseMenu.remoteComputer").to_owned(),
-        )
-    } else {
-        (
-            &theme::LAPTOP,
-            t("folderSelection.browseMenu.thisComputer").to_owned(),
-        )
+    let kind = settings::HostKind::classify(host, local_request);
+    (&theme::LAPTOP, kind.label().to_owned())
+}
+
+pub(super) fn device_icon(device: &launcher::device_tabs::Device) -> &'static theme::SourceIcon {
+    use launcher::device_tabs::ClientKind;
+    match device.kind {
+        ClientKind::Browser => &theme::GLOBE,
+        ClientKind::Phone => &theme::SMARTPHONE,
+        ClientKind::Desktop => &theme::LAPTOP,
     }
 }
 
@@ -141,7 +129,7 @@ pub(super) fn device_row(
     let home = device.home;
     theme::source_row(
         &format!("launcher-device-{id}"),
-        &theme::MONITOR_SMARTPHONE,
+        device_icon(device),
         &device.label,
         None,
         None,
@@ -301,7 +289,7 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
             .child(theme::source_separator())
             .child(theme::browse_row(
                 "launcher-browse-sidecars",
-                &theme::GLOBE,
+                &theme::SIDECAR,
                 t("settings.nav.sidecars"),
                 None,
                 None,

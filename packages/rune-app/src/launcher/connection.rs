@@ -27,18 +27,39 @@ pub(super) use renewal::{ManagedRenewal, poll_managed_renewal, start_managed_ren
 use super::TextEdit;
 use super::{Backend, Launcher, Reply, State, Tx, VersionMeta};
 
-pub(crate) fn watch_catalogue(l: &mut Launcher) {
-    if l.catalogue_watch.is_none()
-        && let Some(backend) = &l.connection
-    {
-        let (watch, task) =
-            codenomad_client::stream::CatalogueWatch::new(backend.clone(), l.wake.clone());
-        l.catalogue_watch = Some(watch);
-        l.workspace_stream_generation = 0;
-        l.detached_reconcile = None;
-        l.detached_reconcile_trailing = false;
-        l.failed_detached_workspaces.clear();
-        crate::platform::spawn(task);
+impl Launcher {
+    pub(crate) fn watch_catalogue(&mut self) {
+        if self.catalogue_watch.is_none()
+            && let Some(backend) = &self.connection
+        {
+            let (watch, task) =
+                codenomad_client::stream::CatalogueWatch::new(backend.clone(), self.wake.clone());
+            self.catalogue_watch = Some(watch);
+            self.workspace_stream_generation = 0;
+            self.detached_reconcile = None;
+            self.detached_reconcile_trailing = false;
+            self.failed_detached_workspaces.clear();
+            crate::platform::spawn(task);
+        }
+    }
+}
+
+pub(super) fn watch_catalogue(l: &mut Launcher) {
+    l.watch_catalogue();
+}
+
+pub(crate) fn browse_local(s: &mut State, tx: &mut Tx) {
+    crate::platform::pick_folder(s, tx, super::open);
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) fn titlebar_hooks() -> crate::platform::titlebar::LauncherHooks {
+    crate::platform::titlebar::LauncherHooks {
+        browse: super::browse,
+        trigger_desktop_update_check: super::trigger_desktop_update_check,
+        reload_session: super::reload_session,
+        refresh_projects: super::refresh_projects,
+        list: super::list,
     }
 }
 

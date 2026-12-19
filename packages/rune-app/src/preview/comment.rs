@@ -204,7 +204,8 @@ fn confirm(s: &mut App, tx: &mut Tx) {
     super::show_chat(s, tx);
     s.draft.set_caret(s.draft.text.len());
     s.draft.insert(&markdown);
-    crate::workspace::draft_changed(s, tx);
+    let draft_changed = s.preview.hooks.draft_changed;
+    draft_changed(s, tx);
     tx.focus_when_shown("composer", tx.focus_visible());
     tx.instant();
 }

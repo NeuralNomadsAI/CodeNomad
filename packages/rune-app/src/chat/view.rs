@@ -1,10 +1,15 @@
-use crate::{Phase, State, agent_view, chat, composer, git, shell, strings::t, transcript};
+use crate::{Phase, State, agent_view, chat, git, strings::t, transcript};
 use rune::{Cx, El};
 use rune_theme_codenomad::{
     empty_state::{self, EmptyStateCopy},
     interruption, layout,
     layout::Layout,
 };
+
+fn history_loading() -> El {
+    let loading = t("history.navigation.loading");
+    rune_theme_codenomad::shell::loading_conversation(loading)
+}
 
 fn branded_empty_state(s: &State, cx: &Cx<State>, no_session: bool, viewport_key: &str) -> El {
     let width = cx
@@ -85,11 +90,8 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer.set_resize_viewport_height(
-        reference_height
-            .or(visible_viewport)
-            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
-    );
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport));
     let layout = interruption::session_layout_with_height(
         cx,
         false,
@@ -103,7 +105,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         s.composer.height_ratio,
         None,
     );
-    let (more, menu) = composer::menu::view(s);
+    let (more, menu) = s.composer.menu_view(s);
     let mut overlays = Vec::new();
     overlays.extend(menu);
     let scroll_stack = layout.scrolls_stack();
@@ -124,7 +126,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
                 ))
                 .hover_scrollbar(),
         )
-        .child(composer::view::view(s, layout, caret_pins, None, more));
+        .child(s.composer.view(s, layout, caret_pins, None, more));
     let body = interruption::session_viewport(layout, body);
     layout::with_overlays(body, overlays)
 }
@@ -141,11 +143,8 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer.set_resize_viewport_height(
-        reference_height
-            .or(visible_viewport)
-            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
-    );
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport));
     let layout = interruption::session_layout_with_height(
         cx,
         false,
@@ -176,7 +175,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
             ))
         }
     } else {
-        history.child(shell::history_loading())
+        history.child(history_loading())
     };
     let surface = interruption::session_surface(layout)
         .child(layout::thin_scroll_bar(history))
@@ -197,11 +196,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
-    s.composer.set_resize_viewport_height(
-        reference_height
-            .or(visible_viewport)
-            .unwrap_or(composer::FALLBACK_RESIZE_VIEWPORT_HEIGHT),
-    );
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport));
     let composer_width = cx
         .layout_size("session-composer")
         .or_else(|| cx.layout_size("session-stack"))
@@ -234,7 +230,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(super::media::preview(s, cx.is_reduced_motion()));
     super::message_actions::overlays(s, &mut overlays);
     let has_controls =
-        !crate::shell::header_mounted(s) && crate::settings::transcript_filters::available(s);
+        !s.shell.header_mounted(s) && crate::settings::transcript_filters::available(s);
     let controls = if has_controls {
         crate::settings::transcript_filters::overlay(s, &mut overlays, cx.touch_controls(), 0.0);
         crate::settings::transcript_filters::trigger(s, cx.touch_controls()).map(|button| {
@@ -271,7 +267,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         showing_web
             .then(|| rune_theme_codenomad::web_preview::minimum_session_height(compact_preview)),
     );
-    let (more, menu) = composer::menu::view(s);
+    let (more, menu) = s.composer.menu_view(s);
     overlays.extend(menu);
     let scroll_stack = layout.scrolls_stack();
     let stack_scroll = s.tool_diff_preferences.stack_scroll.clone();
@@ -336,7 +332,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(chat::reading::jump_commit_probe(s))
             .children(controls)
             .children(restore)
-            .child(shell::reader(s, layout, compact_preview, || {
+            .child(s.shell.reader(s, layout, compact_preview, || {
                 let empty = session_is_empty(s);
                 let touch = cx.touch_controls();
                 let history = super::tools::duration::observe_clip(
@@ -348,7 +344,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .children(super::receipts::session(s))
                         .children(
                             (s.messages.is_empty() && awaiting_first_window(s))
-                                .then(shell::history_loading),
+                                .then(history_loading),
                         )
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
                         .child(
@@ -368,8 +364,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 )
             }))
             .child(
-                agent_view::view(s, cx, crate::workspace::active_session(s), |id| {
-                    crate::workspace::session_parent_id(s, id)
+                agent_view::view(s, cx, chat::active_session(s), |id| {
+                    (s.workspace_hooks.chat().session_parent_id)(s, id)
                 })
                 .on_layout_tx(move |s: &mut State, rect, tx| {
                     if !s.screen.is_launcher() {
@@ -381,15 +377,15 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             )
             .children(chat::attachments::error(s))
             .child(
-                composer::view::view(s, layout, caret_pins, worktree, more).on_layout_tx(
-                    move |s: &mut State, _, tx| {
+                s.composer
+                    .view(s, layout, caret_pins, worktree, more)
+                    .on_layout_tx(move |s: &mut State, _, tx| {
                         if !s.screen.is_launcher() {
                             chat::ToolDiffPreferences::composer_layout(s, scroll_stack, tx);
                         } else {
                             tx.live_only();
                         }
-                    },
-                ),
+                    }),
             ),
     );
     let body = interruption::session_viewport(layout, body);

@@ -244,6 +244,7 @@ impl Layout for El {
         } else {
             rune::Direction::Ltr
         })
+        .lang(locale)
     }
     fn literal_direction(self) -> Self {
         self.dir(rune::Direction::Ltr)

@@ -20,14 +20,14 @@ use rune_theme_codenomad::{
 
 const COPY_FEEDBACK_SECONDS: f64 = 2.0;
 
-pub(super) fn content(s: &State) -> El {
+pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
     let Some(ui) = &s.files else {
         return rune::el();
     };
     let Some(target) = ui.reader.target() else {
         return rune::el();
     };
-    let wrap = crate::workspace::file_wrap(s);
+    let wrap = s.shell.file_wrap;
     let scope = ui.document.scope();
     let view_width = reader_view_width(ui);
     let mut actions = vec![reader_action(
@@ -165,14 +165,21 @@ pub(super) fn content(s: &State) -> El {
                         theme::attach_button(
                             t("instanceShell.gitChanges.actions.insertContext"),
                             document_state_action_tx(s, move |s, tx| {
-                                attach_path_to_composer(s, &attach_dir, &attach_path, false, tx);
+                                attach_path_to_composer(
+                                    s,
+                                    &attach_dir,
+                                    &attach_path,
+                                    false,
+                                    attach,
+                                    tx,
+                                );
                             }),
                         )
                         .key("file-attach-composer"),
                     );
                 }
                 if source {
-                    let wrap = crate::workspace::file_wrap(s);
+                    let wrap = s.shell.file_wrap;
                     actions.push(
                         theme::wrap_button(
                             t(if wrap {
@@ -181,9 +188,7 @@ pub(super) fn content(s: &State) -> El {
                                 "instanceShell.filesShell.enableWordWrap"
                             }),
                             wrap,
-                            document_state_action_tx(s, |s, _| {
-                                crate::workspace::toggle_file_wrap(s)
-                            }),
+                            document_state_action_tx(s, |s, _| super::toggle_file_wrap(s)),
                         )
                         .key("file-wrap"),
                     );
@@ -226,7 +231,10 @@ pub(super) fn content(s: &State) -> El {
     let close = document_state_action_tx(s, |s, tx| {
         if let Some(ui) = &mut s.files {
             ui.close_reader();
-            crate::chat::reading::restore_position(s, tx);
+            let bounds = s.tool_diff_preferences.history_bounds.get();
+            s.transcript_display
+                .reading_mut()
+                .restore_position(s.reader.as_ref(), bounds, tx);
             tx.focus("composer", tx.focus_visible());
         }
     });

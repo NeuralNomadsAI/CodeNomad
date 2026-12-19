@@ -9,24 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 const ERROR: &str = "sessionList.worktreeMove.error";
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(crate) enum PlacementServer {
-    Attested(String),
-    Address(String),
-}
-
-pub(crate) fn server(backend: &Backend) -> PlacementServer {
-    // The pinned identity continues to scope restrictions while the stream is down.
-    match backend.client.server_identity() {
-        Some(id) => PlacementServer::Attested(id.to_owned()),
-        None => PlacementServer::Address(backend.base.clone()),
-    }
-}
-
-pub(crate) fn can_reconcile(backend: &Backend) -> bool {
-    !backend.client.server_identity_mismatch()
-        && crate::settings::ServerOwner::backend_verified(backend)
-}
+pub(crate) use crate::git::{
+    PlacementServer, can_reconcile_placement as can_reconcile, placement_server as server,
+};
 
 pub(crate) enum Placement {
     Verified {
@@ -64,6 +49,30 @@ impl Placement {
     }
 }
 
+impl super::Launcher {
+    pub(crate) fn start_place(&mut self, id: String, current: String, target: String) {
+        let (Some(backend), Some(project)) = (self.connection.clone(), self.project.clone()) else {
+            return;
+        };
+        let origin = server(&backend);
+        self.job(ERROR, async move {
+            let placement =
+                move_family(origin, &backend, &project, &id, &current, &target, |_| {}).await?;
+            Ok(match placement {
+                Placement::Verified {
+                    bound,
+                    title,
+                    actual,
+                    confirmed,
+                    attempted,
+                } => Reply::Placed(bound, title, actual, confirmed, attempted),
+                Placement::Held(origin, hold) => Reply::PlacementUnconfirmed(origin, hold),
+            })
+        });
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn place(s: &mut State, target: String) {
     if !git::can_place(s) || !git::placeable(s, &target) {
         return;
@@ -77,24 +86,7 @@ pub(crate) fn place(s: &mut State, target: String) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    let (Some(backend), Some(project)) = (l.connection.clone(), l.project.clone()) else {
-        return;
-    };
-    let origin = server(&backend);
-    l.job(ERROR, async move {
-        let placement =
-            move_family(origin, &backend, &project, &id, &current, &target, |_| {}).await?;
-        Ok(match placement {
-            Placement::Verified {
-                bound,
-                title,
-                actual,
-                confirmed,
-                attempted,
-            } => Reply::Placed(bound, title, actual, confirmed, attempted),
-            Placement::Held(origin, hold) => Reply::PlacementUnconfirmed(origin, hold),
-        })
-    });
+    l.start_place(id, current, target);
 }
 
 pub(crate) async fn move_family(

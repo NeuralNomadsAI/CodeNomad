@@ -3,6 +3,7 @@ use super::accessors::{sync_window_filter, window_filter_from_shared};
 use super::android_unconfirmed::poll_android_unconfirmed_startup;
 use super::appearance;
 use super::catalogue_sync::poll_provider_catalogue;
+use super::connection::{conversation_stream_clients_for, has_conversation_stream_for};
 #[cfg(any(target_arch = "wasm32", mobile))]
 use super::web;
 #[cfg(target_arch = "wasm32")]
@@ -43,9 +44,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.settings.contrast = web_contrast::Watch::new(s.wake.clone());
         }
     }
-    let bound = s.screen.launcher().is_some_and(|launcher| {
-        shared.bind(crate::launcher::saved_server::host(launcher).cloned())
-    });
+    let bound = s
+        .screen
+        .launcher()
+        .is_some_and(|launcher| shared.bind(launcher.host().cloned()));
     let expired_backend = shared.observe_authentication_backend();
     let expired_sidecar_owner = expired_backend.as_ref().map(|b| b.client_id.clone());
     let mut expired = false;
@@ -70,7 +72,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 }
                 renewing = !pin_mismatch && launcher.start_managed_renewal(&expired_backend);
             } else if launcher.saved_server.is_some()
-                && crate::launcher::saved_server::host(launcher)
+                && launcher
+                    .host()
                     .is_some_and(|h| h.client.same_connection(&expired_backend.client))
             {
                 // Recover home server A in place without touching saved server B's connection
@@ -107,13 +110,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let stream_clients = shared
         .backend
         .as_ref()
-        .map(|b| crate::workspace::conversation_stream_clients_for(s, b))
+        .map(|b| conversation_stream_clients_for(s, b))
         .unwrap_or_default();
     shared.observe_conversation_clients(&stream_clients);
     let same_conn_stream = shared
         .backend
         .as_ref()
-        .is_some_and(|b| crate::workspace::has_conversation_stream_for(s, b));
+        .is_some_and(|b| has_conversation_stream_for(s, b));
     let launcher_auth_blocks_settings = s.screen.launcher().is_some_and(|launcher| {
         launcher.authentication_required
             && shared.backend.as_ref().is_none_or(|bound| {
@@ -123,13 +126,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     .is_some_and(|conn| conn.client.same_connection(&bound.client))
             })
     });
-    let mission_project = crate::workspace::mission_observation_project(s).filter(|_| {
-        s.screen
-            .launcher()
-            .and_then(|l| l.connection.as_ref())
-            .zip(shared.backend.as_ref())
-            .is_some_and(|(conn, bound)| conn.client.same_connection(&bound.client))
-    });
+    let mission_project = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.mission_observation_project(s))
+        .filter(|_| {
+            s.screen
+                .launcher()
+                .and_then(|l| l.connection.as_ref())
+                .zip(shared.backend.as_ref())
+                .is_some_and(|(conn, bound)| conn.client.same_connection(&bound.client))
+        });
     let keep_sidecar_watch = s.preview.sidecar_owner().is_some_and(|owner| {
         shared
             .backend
@@ -147,7 +154,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         shared.watch(&s.wake);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let home_reopen_available = crate::chat::authentication::can_reopen_home_server(s);
+    let home_reopen_available = s.direct_authentication.can_reopen_home_server();
     #[cfg(target_arch = "wasm32")]
     let home_reopen_available = false;
     let home_reopen_changed = shared.set_home_auth_reopen_available(home_reopen_available);
@@ -190,14 +197,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let settings_open = s.settings.window.is_some();
     #[cfg(any(target_arch = "wasm32", mobile))]
     let settings_open = s.settings.web.shown();
-    let browsing = crate::shell::new_instance_launcher::is_open(s)
-        || (crate::shell::launcher_replaces_project(s)
-            && !(s.preview.active_sidecar.is_some() && crate::workspace::allows_active_sidecar(s))
+    let browsing = s.shell.new_instance_launcher.is_open(&s.input_scope)
+        || (s.launcher_replaces_project()
+            && !(s.preview.active_sidecar.is_some()
+                && s.workspace
+                    .as_ref()
+                    .is_none_or(|ui| ui.allows_active_sidecar()))
             && s.screen
                 .launcher()
                 .is_some_and(|l| l.saved_server.is_none()));
     let sidecar_demand = shared.sidecars_backend().is_some()
-        && (settings_open || browsing || crate::workspace::sidecar_tab_active(s));
+        && (settings_open
+            || browsing
+            || s.workspace
+                .as_ref()
+                .is_some_and(|ui| ui.sidecar_tab_active()));
     // A service can start or stop without any edit to its registration.
     let managed = settings_open && shared.showing_sidecars() && shared.managed_backend().is_some();
     if (browsing && sidecar_demand || managed) && !shared.transport_lost() {
@@ -240,6 +254,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let locale = shared.locale().unwrap_or_else(strings::locale);
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     appearance::sync_non_desktop_locale(s, locale);
+    let fonts = shared.resolved_font_families();
     let display = Some((
         [locale, shared.mode(), shared.contrast()],
         shared.palette_display_signature(false),
@@ -300,12 +315,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let sidecars_changed = !sidecar_preview_events.is_empty();
     drop(shared);
     sync_window_filter(s);
-    crate::shell::apply_sidecar_preview_events(
-        s,
-        expired_sidecar_owner,
-        sidecar_preview_events,
-        tx,
-    );
+    let apply_sidecar_events = s.settings.hooks.apply_sidecar_preview_events;
+    apply_sidecar_events(s, expired_sidecar_owner, sidecar_preview_events, tx);
     #[cfg(mobile)]
     let previous_exit_unconfirmed = poll_android_unconfirmed_startup(s, locale);
     #[cfg(not(mobile))]
@@ -314,18 +325,29 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let hidden_sidecar_failure = s.settings.web.take_sidecar_hidden_failure();
     #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
     let hidden_sidecar_failure: Option<String> = None;
-    let diff_changed = crate::chat::ToolDiffPreferences::sync_default(s, split_diff);
+    let diff_changed = s.tool_diff_preferences.sync_default_into(
+        &mut s.transcript_display,
+        &mut s.revision,
+        split_diff,
+    );
     let startup_changed = startup_state::StartupState::poll_main(s);
     let startup_notice =
         startup_notice.or_else(|| s.settings.shared.borrow_mut().startup.take_notice());
     strings::with_locale(locale, || {
-        use crate::shell::notifications::{Category, emit, emit_outcome};
+        use super::notification_routing::Category;
+        let emit_outcome =
+            |s: &mut State, category, title: Option<String>, body: String, error: bool| {
+                if let Some(source) = super::notification_source(s) {
+                    s.notifications
+                        .enqueue_outcome(source, category, title, body, error);
+                }
+            };
         if notice && let Some(backend) = home {
             let label = strings::t("remoteControl.approval.title");
-            crate::shell::notifications::emit_from(
-                s,
+            s.notifications.enqueue_outcome(
                 backend,
                 Category::Settings,
+                None,
                 approval_name
                     .as_ref()
                     .map_or_else(|| label.to_owned(), |name| format!("{label} · {name}")),
@@ -337,7 +359,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 s,
                 Category::Settings,
                 None,
-                strings::t("settings.preferenceSaveFailed"),
+                strings::t("settings.preferenceSaveFailed").into(),
                 true,
             );
         }
@@ -345,20 +367,27 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             emit_outcome(s, Category::Settings, None, message, true);
         }
         if let Some((key, failed)) = startup_notice {
-            emit_outcome(s, Category::Settings, None, strings::t(key), failed);
+            emit_outcome(s, Category::Settings, None, strings::t(key).into(), failed);
         }
         if let Some(version) = update {
-            emit(
+            emit_outcome(
                 s,
                 Category::Updates,
                 Some(strings::t("releases.devUpdateAvailable.title").into()),
                 strings::t("settings.opencode.update.available").replace("{version}", &version),
+                false,
             );
         }
     });
     #[cfg(not(target_arch = "wasm32"))]
     if reopen_home_auth {
-        crate::chat::authentication::reopen_home_server(s);
+        let managed_rx = s
+            .direct_authentication
+            .needs_managed_home_renewal()
+            .then(|| s.screen.launcher().and_then(|l| l.renew_managed_host()))
+            .flatten();
+        s.direct_authentication
+            .reopen_home_server(managed_rx, &s.wake);
         #[cfg(not(mobile))]
         if let Some(opener) = &s.settings.opener {
             opener.focus();
@@ -372,9 +401,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(expired_backend) = direct_auth_expired
-            && !crate::chat::authentication::active(s)
+            && !s.direct_authentication.active()
         {
-            crate::chat::authentication::expired(
+            let expire = s.settings.hooks.expire_direct_authentication;
+            expire(
                 s,
                 codenomad_client::transport::Authentication {
                     backend: expired_backend,
@@ -382,27 +412,44 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 },
             );
         }
-        crate::workspace::suspend_missions(s);
+        if let Some(ui) = &mut s.workspace {
+            ui.suspend_missions();
+        }
     } else {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(expired_backend) = home_auth_expired {
-            crate::chat::authentication::expired_home_server(s, expired_backend);
+        if let Some(expired_backend) = home_auth_expired
+            && let Some(launcher) = s.screen.launcher()
+            && launcher.saved_server.is_some()
+        {
+            s.direct_authentication.expired_home_server(
+                expired_backend,
+                || launcher.renew_managed_host(),
+                &s.wake,
+            );
         }
         if window_filter_changed {
-            crate::chat::reader::refresh_for_filter_change(s);
+            let refresh_chat = s.settings.hooks.refresh_chat_for_filter_change;
+            refresh_chat(s);
         }
         if keep_passage || diff_changed {
-            crate::chat::reading::keep_passage(s, tx);
+            s.transcript_display.keep_passage(s, tx);
         }
-        if reconnected {
-            crate::workspace::mission_event(s, None);
-        }
-        for event in &missions {
-            crate::workspace::mission_event(s, Some(event));
+        if let Some(dispatch) = s.workspace.as_ref().map(|ui| ui.mission_event_hook()) {
+            if reconnected {
+                dispatch(s, None);
+            }
+            for event in &missions {
+                dispatch(s, Some(event));
+            }
         }
     }
     let filters_changed =
         preferences_changed && s.settings.transcript_filters.is_open(&s.input_scope);
+    let fonts_changed = s.settings.last_fonts.as_ref() != Some(&fonts);
+    if fonts_changed {
+        tx.set_font_families(fonts.0.clone(), fonts.1.clone());
+        s.settings.last_fonts = Some(fonts);
+    }
     let display_changed = s.settings.last_display != display;
     s.settings.last_display = display;
     preferences_changed
@@ -416,5 +463,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | transcript_changed
         | diff_changed
         | display_changed
+        | fonts_changed
         | previous_exit_unconfirmed
 }

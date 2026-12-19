@@ -191,7 +191,12 @@ pub fn observe_conversation_authenticated(s: &mut State, newly_connected: bool) 
     }
 }
 
-pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+pub fn poll(
+    s: &mut State,
+    tx: &mut Tx,
+    on_required: impl FnOnce(&mut State, &mut Tx),
+    on_recovered: impl FnOnce(&mut State),
+) -> bool {
     if let Some(target) = &s.pairing.retry_pending {
         if let Some(key) = target.as_deref()
             && !s.workspace.as_ref().is_some_and(|ui| ui.has_tab_key(key))
@@ -262,9 +267,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.pairing.paused_connection = Some((connection.client.clone(), watched));
                 }
             }
-            crate::chat::events::poll_chat(s, 64);
-            s.composer.picker.set_attachments_supported(false);
-            let _ = crate::composer::menu::poll(s, tx);
+            on_required(s, tx);
             s.renew_scope();
             s.blank_cleanup.cancel();
             if let Some(reader) = &s.reader {
@@ -280,7 +283,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.phase = crate::Phase::Failed;
             }
             s.stream_offline = true;
-            crate::workspace::revoke_cached_sessions(s);
+            if let Some(ui) = s.workspace.as_mut() {
+                ui.revoke_cached_sessions();
+            }
             if s.pairing.focus.is_none() {
                 s.pairing.focus = FocusCheck::new(s.wake.clone());
             }
@@ -301,10 +306,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             {
                 l.authentication_required = false;
                 if watched {
-                    crate::launcher::watch_catalogue(l);
+                    l.watch_catalogue();
                 }
             }
-            crate::chat::reader::cancel_page(s);
+            on_recovered(s);
             s.history_error = false;
             let target_tab = observed_tab
                 .unwrap_or_else(|| s.workspace.as_ref().map(|ui| ui.active_key().to_owned()));

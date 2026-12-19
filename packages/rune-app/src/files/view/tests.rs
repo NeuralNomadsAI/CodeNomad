@@ -44,7 +44,7 @@ fn shell_runtime_with(
 ) -> Runtime<State> {
     let mut s = crate::init();
     crate::gallery::shell::fixture(&mut s);
-    crate::files::attach_to_shell_fixture(&mut s, ui);
+    crate::workspace::attach_files_to_shell_fixture(&mut s, ui);
     let mut rt = Runtime::new(s, view, (1000.0, 700.0), Env::new(false, 1.0));
     for _ in 0..30 {
         rt.frame(0.02);

@@ -1,16 +1,35 @@
 # Privacy policy
 
-CodeNomad is open-source software that runs on your own computer. It has no
-accounts, telemetry, analytics or advertising. The CodeNomad maintainer does not
-collect, receive, store or sell personal data from people who use it.
+CodeNomad is open-source software maintained by NEURALNOMADSAI that runs on your
+own computer and connects from your mobile devices to your own CodeNomad server.
+It has no CodeNomad accounts, telemetry, analytics or advertising. NEURALNOMADSAI
+does not collect, receive, store or sell personal data from people who use it.
 
-## Data on your computer
+## Data on your devices
 
-Projects, conversations, settings, credentials and logs stay on the machines
-you run CodeNomad and OpenCode on. OpenCode is separate software that
-CodeNomad connects to; it stores conversations and sends them to the AI model
-providers you configure, under those providers' terms. CodeNomad does not send
-your conversations, files or credentials anywhere else.
+Projects, conversations, settings, credentials and logs stay on the machines you
+run CodeNomad and OpenCode on. OpenCode is separate software that CodeNomad
+connects to; it stores conversations and sends them to the AI model providers
+you configure, under those providers' terms. CodeNomad does not send your
+conversations, files or credentials anywhere else.
+
+## Mobile apps (Android and iOS)
+
+The CodeNomad mobile apps connect directly over HTTPS to the CodeNomad server
+you pair them with:
+
+- **Local device storage**: paired server addresses, device identifiers, pairing
+  credentials and pinned TLS certificate fingerprints stay on the phone and are
+  removed when you forget a server or uninstall the app.
+- **Data exchanged with your paired server**: recent and open workspace tabs,
+  messages, code snippets, attachments and permission replies are exchanged only
+  between the app and your paired CodeNomad server (and visible to other devices
+  paired to that same server until revoked).
+- **Camera (optional)**: used only on demand to scan a server pairing QR code.
+  Camera frames are processed on device and never saved or uploaded.
+- **App updates**: builds distributed through Google Play and the App Store are
+  updated by those stores and do not check GitHub for app updates. Direct APK
+  builds distributed on GitHub check `api.github.com` for newer releases.
 
 ## Automatic connections
 
@@ -21,8 +40,8 @@ standard request details, handled under its own privacy policy.
 
 | Service | When | Purpose |
 |---|---|---|
-| `api.github.com` | At startup and while running | Check for new CodeNomad releases and show the repository's star count |
-| `registry.npmjs.org` | When CodeNomad checks your OpenCode installation | Find the latest OpenCode version |
+| `api.github.com` | At startup and while running | Show the repository's star count and, on desktop and direct APK builds, check for new CodeNomad releases |
+| `registry.npmjs.org` | When CodeNomad checks your OpenCode installation (desktop) | Find the latest OpenCode version |
 | `raw.githubusercontent.com` | While Settings → Info is open | Prepare the bug-report form |
 
 ## Connections you start
@@ -43,6 +62,7 @@ standard request details, handled under its own privacy policy.
 - **Report a bug** opens a prefilled GitHub issue in your browser. Nothing is
   sent until you submit it on GitHub yourself.
 
-## Questions
+## Questions and privacy contact
 
-Open an issue at <https://github.com/NeuralNomadsAI/CodeNomad/issues>.
+Contact NEURALNOMADSAI at <mailto:contact@neuralnomadsai.org> or open an issue
+at <https://github.com/NeuralNomadsAI/CodeNomad/issues>.

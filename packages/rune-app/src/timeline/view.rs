@@ -64,16 +64,22 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     if !s.history_error
         && let Some(edge) = edge
-        && crate::chat::reader::request_page(s, edge)
+        && super::request_page(s, edge)
     {
-        crate::chat::reader::announce_paging(tx);
+        announce_paging(tx);
     }
     edges_changed || s.paging != was_paging
 }
 
+pub(crate) fn announce_paging(tx: &mut rune::Tx) {
+    layout::announce_polite(tx, crate::strings::t("history.navigation.loading"));
+}
+
 fn turn_page_gesture(s: &mut State, direction: HistoryEdge) {
-    if direction == After {
-        crate::chat::reader::cancel_oldest_resume(s);
+    if direction == After
+        && let Some(reader) = &mut s.reader
+    {
+        reader.cancel_oldest_resume(s.transcript_display.reading(), s.history_detached);
     }
     if s.transcript_display
         .timeline
@@ -83,7 +89,7 @@ fn turn_page_gesture(s: &mut State, direction: HistoryEdge) {
             matches!(pending, Before | HistoryEdge::Oldest) != (direction == Before)
         })
     {
-        crate::chat::reader::cancel_page(s);
+        super::cancel_page(s);
     }
 }
 fn boundary(pos: timeline::ScrollPosition, direction: f32) -> Option<HistoryEdge> {
@@ -165,7 +171,7 @@ pub(crate) fn observe_history_wheel(
     }
     let wheel_scroll = s.transcript_display.timeline.scroll.clone();
     let mut state = wheel_scroll.get();
-    let (dx, dy) = crate::chat::reading::effective_wheel_delta(event);
+    let (dx, dy) = crate::scroll_hover::effective_wheel_delta(event);
     state.last_hand_rail = false;
     if dy != 0.0 {
         state.wheel_last_rail = Some(false);
@@ -180,9 +186,9 @@ pub(crate) fn observe_history_wheel(
             && !s.history_error
             && !event.momentum
             && let Some(edge) = boundary(wheel_scroll.get().viewport, -dy)
-            && crate::chat::reader::request_page(s, edge)
+            && super::request_page(s, edge)
         {
-            crate::chat::reader::announce_paging(tx);
+            announce_paging(tx);
         }
     }
 }
@@ -211,7 +217,7 @@ pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
             && ((measured && not_at_top)
                 || s.reader
                     .as_ref()
-                    .is_some_and(crate::chat::reader::Reader::resuming_latest)));
+                    .is_some_and(|reader| reader.resuming_latest())));
     let show_latest = s.history_detached || (has_items && measured && not_at_bottom);
     (show_oldest, show_latest)
 }
@@ -323,7 +329,7 @@ fn rail_scroll(s: &State, el: El) -> El {
                     return false;
                 }
                 if state.at.viewport[1] > 0.0 && state.at.max[1] <= 0.5 {
-                    let (dx, dy) = crate::chat::reading::effective_wheel_delta(&event);
+                    let (dx, dy) = crate::scroll_hover::effective_wheel_delta(&event);
                     if !event.touch && dy != 0.0 && dy.abs() > dx.abs() {
                         state.rail_wheel.clear_frame();
                         #[cfg(test)]
@@ -331,8 +337,7 @@ fn rail_scroll(s: &State, el: El) -> El {
                             state.last_rail_wheel_taken = false;
                         }
                         wheel_scroll.set(state);
-                        let handled =
-                            crate::chat::reading::handle_forwarded_history_wheel(s, &event, tx);
+                        let handled = super::handle_forwarded_history_wheel(s, &event, tx);
                         observe_history_wheel(s, &scope, &event, tx, !handled);
                         if handled {
                             return true;
@@ -418,7 +423,7 @@ pub(crate) fn first_disabled(s: &State) -> bool {
                 || s.stream_offline
                 || s.reader
                     .as_ref()
-                    .is_some_and(crate::chat::reader::Reader::reconnect_sync_pending)))
+                    .is_some_and(|reader| reader.reconnect_sync_pending())))
 }
 
 pub(crate) fn transcript_area(
@@ -438,7 +443,7 @@ pub(crate) fn transcript_area(
                 true,
                 first_disabled(s),
                 screen::action_tx(&s.input_scope, |s, tx| {
-                    crate::chat::reader::oldest(s, tx);
+                    super::oldest(s, tx);
                 }),
             )
         });
@@ -543,7 +548,7 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
                         !show_first,
                         first_disabled(s),
                         screen::action_tx(&s.input_scope, |s, tx| {
-                            crate::chat::reader::oldest(s, tx);
+                            super::oldest(s, tx);
                         }),
                         crate::strings::t("messageSection.scroll.toLatestAriaLabel"),
                         !show_latest,

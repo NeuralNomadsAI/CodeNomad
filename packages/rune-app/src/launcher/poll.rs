@@ -7,18 +7,9 @@ use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
 use std::collections::HashSet;
 
-pub(crate) fn session_loaded(s: &State) -> bool {
-    s.files.is_some()
-        || s.agent.is_some()
-        || s.commands.is_some()
-        || s.incoming.is_some()
-        || s.composer.pending()
-        || s.status_permissions.writing()
-}
-
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let meta_changed = meta::poll(s);
-    let menu_unavailable = !crate::shell::launcher_replaces_project(s)
+    let menu_unavailable = !s.launcher_replaces_project()
         || s.screen
             .launcher()
             .is_none_or(|l| l.connection.is_none() || l.authentication_required);
@@ -35,7 +26,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let home_visible = !menu_unavailable;
     #[cfg(target_arch = "wasm32")]
     let home_visible = home_visible && !crate::platform::notifications_web::hidden();
-    let catalogue_visible = home_visible || crate::shell::new_instance_launcher::is_open(s);
+    let catalogue_visible = home_visible || s.shell.new_instance_launcher.is_open(&s.input_scope);
     let remote_sidecars_changed = s
         .screen
         .launcher_mut()
@@ -67,7 +58,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let search_changed = search::poll(s);
     if search_changed {
-        crate::shell::session_actions::prune_filtered_selection(s);
+        let prune = s.session_actions.prune_filtered_selection_fn();
+        prune(s);
     }
     let browser_changed = super::remote_sidecars::poll_device_tabs(s, tx)
         | menu_changed
@@ -78,7 +70,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         | (cfg!(target_arch = "wasm32") && linked::poll(s));
     let selected = crate::workspace::active_session(s).map(str::to_owned);
     let mut relayed = stream::poll_catalogue_stream(s, tx);
-    let loaded = session_loaded(s);
+    let loaded = crate::workspace::session_loaded(s);
     let deferred_rebind = s.screen.launcher().and_then(|l| {
         let id = l.rebind_after_send.as_ref()?;
         if l.authentication_required
@@ -258,7 +250,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             crate::workspace::resume(s, tx);
         }
         if let Some((backend, path, req_id)) = temporary_cleanup {
-            crate::shell::temporary::queue_abandon(s, backend, path, req_id);
+            let abandon = s.temporary.queue_abandon_fn();
+            abandon(s, backend, path, req_id);
         }
         if let Some((epoch, ticket)) = retry_mission {
             crate::workspace::retry_stale_mission_follow(s, epoch, ticket);
@@ -428,10 +421,7 @@ pub(super) fn apply_connected_with_meta(
         crate::workspace::resume_restored_draft_checks(s, live_ids.as_ref());
         if has_project && let Some(id) = selected {
             if s.composer.pending() && s.incoming.is_none() {
-                crate::composer::settle_pending(
-                    s,
-                    codenomad_client::transport::PromptOutcome::Unconfirmed,
-                );
+                crate::workspace::settle_unconfirmed_pending(s);
             }
             if (s.composer.pending() && s.incoming.is_some())
                 || s.status_permissions.writing()
@@ -442,7 +432,7 @@ pub(super) fn apply_connected_with_meta(
                 }
                 s.phase = Phase::Failed;
                 s.show_chat();
-            } else if session_loaded(s) {
+            } else if crate::workspace::session_loaded(s) {
                 s.incoming = None;
                 s.phase = Phase::Failed;
                 s.show_chat();

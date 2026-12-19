@@ -35,6 +35,18 @@ pub(crate) struct Rename {
 }
 
 impl Rename {
+    pub(crate) const fn open_for_device_fn(
+        &self,
+    ) -> fn(&mut State, &str, Option<String>, &str, String, &mut Tx) {
+        open_for_device
+    }
+
+    pub(crate) const fn open_for_folder_fn(
+        &self,
+    ) -> fn(&mut State, &str, &str, Option<String>, &mut Tx) -> bool {
+        open_for_folder
+    }
+
     pub(crate) fn dismiss(&mut self) {
         self.open = false;
         self.scope = None;
@@ -156,7 +168,7 @@ pub(crate) fn open_for_tab_with_return_focus(
     true
 }
 
-pub(crate) fn open_for_device(
+fn open_for_device(
     s: &mut State,
     key: &str,
     tab: Option<String>,

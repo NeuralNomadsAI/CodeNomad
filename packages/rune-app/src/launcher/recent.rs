@@ -148,9 +148,33 @@ fn abbreviate_home(original: &str, after_users: &str, sep: char) -> String {
     }
 }
 
+pub(crate) fn normalize_folder_key(path: &str) -> String {
+    if path.trim().is_empty() {
+        return String::new();
+    }
+    let bytes = path.as_bytes();
+    let is_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if is_drive || path.starts_with("\\\\") {
+        let stripped = path.trim_end_matches(['/', '\\']);
+        if stripped.is_empty() {
+            return "\\".to_owned();
+        }
+        if is_drive && stripped.len() == 2 {
+            return format!("{stripped}\\").to_ascii_lowercase();
+        }
+        stripped.replace('/', "\\").to_ascii_lowercase()
+    } else {
+        let stripped = path.trim_end_matches('/');
+        if stripped.is_empty() {
+            return "/".to_owned();
+        }
+        stripped.to_owned()
+    }
+}
+
 fn path_hash(path: &str) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in crate::shell::directory_browser::normalize_folder_key(path).bytes() {
+    for byte in normalize_folder_key(path).bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -264,18 +288,7 @@ pub(crate) fn matches_query(query: &str, fields: &[&str]) -> bool {
             .any(|field| field.to_lowercase().contains(&needle))
 }
 
-pub(crate) fn now_epoch_ms() -> u64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        js_sys::Date::now().max(0.0) as u64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64)
-    }
-}
+pub(crate) use crate::workspace::now_epoch_ms;
 
 fn path_index_key(path: &str) -> Option<(bool, String)> {
     codenomad_client::server_path_comparison_key(path)
@@ -411,10 +424,11 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     }
 
     if l.saved_server.is_none() || l.device_tabs.selected.is_some() {
-        if super::device_tabs::paired(l) || l.device_tabs.selected.is_some() {
+        if l.device_tabs.selected.is_some() {
             entries.clear();
         }
-        super::device_tabs::append(s, l, &mut entries, l.device_tabs.selected.as_deref());
+        let source = l.device_tabs.selected.as_deref().unwrap_or("computer");
+        super::device_tabs::append(s, l, &mut entries, Some(source));
     }
     // Sort newest-accessed entries first; entries without a timestamp preserve insertion order.
     entries.sort_by(|a, b| match (a.last_accessed, b.last_accessed) {
@@ -567,7 +581,6 @@ mod tests {
 
     #[test]
     fn folder_paths_quick_launcher_keeps_posix_neighbors() {
-        use crate::shell::directory_browser::normalize_folder_key;
         let keys = NEIGHBORS.map(normalize_folder_key);
         assert_eq!(keys, NEIGHBORS);
         assert_eq!(normalize_folder_key(r"/repo\/"), r"/repo\");

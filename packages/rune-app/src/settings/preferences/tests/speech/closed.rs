@@ -16,7 +16,7 @@ async fn refresh_closed_playback(
         codenomad_client::settings::speech::parse_speech_capabilities(&caps).unwrap(),
     );
     *root.settings.shared.borrow_mut() = prefs;
-    assert!(!crate::composer::speech::tts_available(&root));
+    assert!(!root.composer.voice.tts_available(&root));
     crate::settings::invalidate(&root, Owner::Server);
     root.settings.shared.borrow_mut().poll();
     let get = request(&listener).await;
@@ -45,7 +45,7 @@ fn audit_prefs_voice_playback_observes_server_changes_with_settings_closed() {
             json!({"playbackMode":"buffered","ttsFormat":"wav"}),
         )
         .await;
-        assert!(crate::composer::speech::tts_available(&root));
+        assert!(root.composer.voice.tts_available(&root));
     });
 }
 
@@ -70,7 +70,7 @@ fn audit_prefs_voice_server_key_change_refreshes_composer_capabilities_with_sett
         .await;
         wait_until(|| {
             crate::composer::speech::poll(&mut root, &mut rune::Tx::default());
-            crate::composer::speech::tts_available(&root)
+            root.composer.voice.tts_available(&root)
         })
         .await;
     });
@@ -101,7 +101,7 @@ fn audit_prefs_voice_unrelated_server_bump_and_old_server_reply_do_not_clobber_c
         other.invalidate_from_sse(Owner::Server);
         wait_until(|| {
             crate::composer::speech::poll(&mut root, &mut rune::Tx::default());
-            crate::composer::speech::tts_available(&root)
+            root.composer.voice.tts_available(&root)
         })
         .await;
 
@@ -135,7 +135,7 @@ fn audit_prefs_voice_unrelated_server_bump_and_old_server_reply_do_not_clobber_c
                 && crate::composer::speech::loaded_capabilities(&root).is_some()
         })
         .await;
-        assert!(!crate::composer::speech::tts_available(&root));
+        assert!(!root.composer.voice.tts_available(&root));
         assert!(
             crate::composer::speech::loaded_capabilities(&root)
                 .is_some_and(|c| !c.configured && c.tts_voice == "nova")

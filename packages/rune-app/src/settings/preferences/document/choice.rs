@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::settings::preferences) enum Choice {
     Locale,
     Contrast,
+    UiFontFamily,
+    MonoFontFamily,
     Shortcut(&'static str),
     ShortcutReset,
     GeneralBehavior(crate::settings::preferences::behavior::GeneralToggle),
@@ -112,6 +114,17 @@ impl Choice {
             }
             return;
         }
+        if matches!(self, Self::UiFontFamily | Self::MonoFontFamily) {
+            if let ChoiceValue::OptionalText(family) = value {
+                let key = match self {
+                    Self::UiFontFamily => "uiFontFamily",
+                    Self::MonoFontFamily => "monoFontFamily",
+                    _ => unreachable!(),
+                };
+                patch["settings"][key] = family.clone().map_or(Value::Null, Value::String);
+            }
+            return;
+        }
         if let Self::Shortcut(id) = self {
             if let ChoiceValue::Shortcut(binding) = value {
                 patch["settings"]["hotkeyOverrides"][id] = binding.clone();
@@ -199,7 +212,9 @@ impl Choice {
             | Self::ModelFavorites
             | Self::ModelFavoritesOnly
             | Self::ModelRecents
-            | Self::LastCloneParent => (),
+            | Self::LastCloneParent
+            | Self::UiFontFamily
+            | Self::MonoFontFamily => (),
             Self::Palette(dark) => {
                 let legacy = crate::settings::palettes::legacy_scheme(snapshot, &Value::Null);
                 crate::settings::palettes::migrate_active_builtin_override(
@@ -242,6 +257,20 @@ impl Choice {
             return matches!(
                 value,
                 ChoiceValue::OwnedText(expected) if actual == Some(expected.as_str())
+            );
+        }
+        if matches!(self, Self::UiFontFamily | Self::MonoFontFamily) {
+            let key = match self {
+                Self::UiFontFamily => "uiFontFamily",
+                Self::MonoFontFamily => "monoFontFamily",
+                _ => unreachable!(),
+            };
+            let actual = snapshot["settings"][key]
+                .as_str()
+                .and_then(crate::settings::fonts::normalize_font_family);
+            return matches!(
+                value,
+                ChoiceValue::OptionalText(expected) if actual == *expected
             );
         }
         if let Self::Shortcut(id) = self {
@@ -351,7 +380,9 @@ impl Choice {
             | Self::ModelFavorites
             | Self::ModelFavoritesOnly
             | Self::ModelRecents
-            | Self::LastCloneParent => false,
+            | Self::LastCloneParent
+            | Self::UiFontFamily
+            | Self::MonoFontFamily => false,
             Self::Palette(dark) => {
                 let mode = if dark { "dark" } else { "light" };
                 let slot = &appearance[mode];
@@ -591,6 +622,7 @@ pub(super) enum ChoiceValue {
     ModelList(ModelList),
     Bool(bool),
     OwnedText(String),
+    OptionalText(Option<String>),
 }
 
 impl ChoiceValue {

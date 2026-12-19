@@ -42,6 +42,16 @@ pub(crate) fn passage_target(s: &State) -> Option<(String, f32)> {
     }
 }
 
+impl crate::transcript_state::Display {
+    pub(crate) fn passage_target(&self, s: &State) -> Option<(String, f32)> {
+        passage_target(s)
+    }
+
+    pub(crate) fn keep_passage(&self, s: &State, tx: &mut Tx) {
+        keep_passage(s, tx);
+    }
+}
+
 pub(crate) fn keep_passage(s: &State, tx: &mut Tx) {
     if s.paging
         || s.reader
@@ -172,7 +182,7 @@ fn can_read(s: &State) -> bool {
     !s.screen.is_launcher()
         && !crate::git::has_preview(s)
         && !crate::files::has_preview(s)
-        && !crate::workspace::mission_has_reader(s)
+        && !crate::chat::mission_has_reader(s)
         && matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
         && s.reader
             .as_ref()

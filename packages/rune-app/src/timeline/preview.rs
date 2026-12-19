@@ -464,9 +464,11 @@ fn excerpt_prefix(text: &str) -> &str {
 pub(super) fn resident<'a>(
     s: &'a State,
     marker: &Marker,
-) -> Option<(crate::chat::anchors::Block<'a>, &'a crate::history::Row)> {
+) -> Option<(super::Block<'a>, &'a crate::history::Row)> {
     let row = s.messages.iter().find(|row| row.id == marker.message)?;
-    let block = crate::chat::anchors::blocks(row, crate::chat::anchors::steps(s, &row.id), false)
+    let block = s
+        .transcript_display
+        .anchor_blocks(row, s.transcript_display.message_steps(&row.id), false)
         .into_iter()
         .find(|block| {
             block.marker.kind == marker.kind

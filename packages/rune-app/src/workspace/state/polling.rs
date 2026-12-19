@@ -68,10 +68,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.shell.restore_widths(widths);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let booting = s
-        .screen
-        .launcher()
-        .is_some_and(crate::launcher::Launcher::booting);
+    let booting = s.screen.launcher().is_some_and(|l| l.booting());
     #[cfg(target_arch = "wasm32")]
     let booting = false;
     let became_ready = loading && !ui.persistence.loading;

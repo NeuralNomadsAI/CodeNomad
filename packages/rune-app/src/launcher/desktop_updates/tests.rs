@@ -63,7 +63,7 @@ fn offline_saved_server_cannot_confirm_a_desktop_install() {
                 Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
                 "studio".into(),
             ));
-            l.saved_server = saved_server::capture(&l);
+            l.saved_server = l.capture_saved_server();
         }
         assert_eq!(l.saved_server.is_some(), remote);
         s.screen = crate::Screen::Launcher(Box::new(l));

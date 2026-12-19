@@ -6,6 +6,7 @@ pub(crate) fn attach_path_to_composer(
     directory: &str,
     path: &str,
     folder: bool,
+    hooks: super::AttachHooks,
     tx: &mut rune::Tx,
 ) {
     if s.screen.is_launcher() {
@@ -61,7 +62,7 @@ pub(crate) fn attach_path_to_composer(
         } else {
             let previous = (s.draft.clone(), s.composer.draft.clone());
             if s.composer.draft.attach_for(&s.draft, attachment) {
-                if !crate::workspace::attachment_draft_admissible(s) {
+                if !(hooks.draft_admissible)(s) {
                     s.draft = previous.0;
                     s.composer.draft = previous.1;
                     layout::announce_polite(tx, t("promptInput.attachFiles.errorTitle"));
@@ -95,6 +96,6 @@ pub(crate) fn attach_path_to_composer(
         format!("{prefix}{normalized} ")
     };
     s.draft.insert(&token);
-    crate::workspace::draft_changed(s, tx);
+    (hooks.draft_changed)(s, tx);
     tx.focus("composer", false);
 }

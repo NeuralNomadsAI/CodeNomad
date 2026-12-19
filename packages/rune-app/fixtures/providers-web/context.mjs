@@ -64,7 +64,7 @@ export function parseFixtureFlags(argv) {
 }
 
 export function createFixtureContext(flags, files) {
-  const recentProject = flags.local ? `project · ${directory}` : `project · Remote computer · ${directory}`
+  const recentProject = `project · ${directory}`
   const key = createHash('sha256').update(JSON.stringify(['',serverId,directory,false])).digest('hex')
   const recent = {key,profile:'',server:serverId,path:directory,sidecar:false,time:Date.now()}
   const entry = {id:'project-entry',title:'Project memory',type:'fact',text:'Project-only entry text',revision:'a'.repeat(64),createdAt:date,updatedAt:date,flagged:true}
@@ -78,8 +78,8 @@ export function createFixtureContext(flags, files) {
     ...flags,
     files,
     recentProject,
-    recentFolders: flags.local ? [{path:directory,lastAccessed:recent.time}] : [],
-    deviceTabs: {mobile:{os:'web',rows:{[key]:recent}}},
+    recentFolders: [{path:directory,lastAccessed:recent.time}],
+    deviceTabs: {mobile:{os:'web',deviceName:'Firefox',rows:{[key]:recent}}},
     streams: new Map(),
     unexpected: [],
     reads: [],

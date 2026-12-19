@@ -14,7 +14,7 @@ pub(in crate::chat) fn available(s: &State) -> bool {
         && !s.screen.is_launcher()
         && !s.history_detached
         && !crate::git::placement_unconfirmed(s)
-        && crate::workspace::input_ready(s)
+        && crate::chat::input_ready(s)
         && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && !s.transcript_display.queue.stale
         && !s.transcript_display.queue.pending()
@@ -108,7 +108,7 @@ fn start(s: &mut State, intent: Intent) {
     {
         return;
     }
-    let draft_at_start = super::super::message_actions::draft_snapshot(&s.draft, &s.composer);
+    let draft_at_start = s.composer.draft_unchanged_check(&s.draft);
     let owner = &mut s.transcript_display.queue;
     let Some(backend) = owner.backend.clone() else {
         return;

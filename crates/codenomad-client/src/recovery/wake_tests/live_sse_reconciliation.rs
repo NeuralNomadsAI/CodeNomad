@@ -574,3 +574,223 @@ fn hot_streaming_session_installs_window_without_abort_livelock_and_reconciles_o
         .expect("hot streaming session test timed out");
     });
 }
+
+#[test]
+fn streaming_sync_with_empty_assistant_snapshot_preserves_overlap_deltas() {
+    async fn send_frame(stream: &mut BufReader<tokio::net::TcpStream>, frame: &serde_json::Value) {
+        stream
+            .get_mut()
+            .write_all(format!("data: {frame}\n\n").as_bytes())
+            .await
+            .unwrap();
+        stream.get_mut().flush().await.unwrap();
+    }
+
+    run(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut backend =
+                Backend::unauthenticated(&format!("http://{}", listener.local_addr().unwrap()))
+                    .unwrap();
+            backend.workspace = "workspace".into();
+            backend.session = "session".into();
+            let (out, events) = bounded(64);
+            let (commands, input) = bounded(4);
+            let (demand_tx, observer) = demand::open();
+            let (content, snapshots) = bounded(32);
+            demand_tx.publish(None);
+            let task = tokio::spawn(crate::transport::run_backend_reading(
+                backend,
+                out,
+                input,
+                Arc::new(|| {}),
+                ReadingLane {
+                    demand: observer,
+                    events: content,
+                    connection: Default::default(),
+                    on_session_deleted: None,
+                    revoked: Default::default(),
+                },
+            ));
+
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut sse = BufReader::new(socket);
+            read_request_with_body(&mut sse).await.unwrap();
+            sse.get_mut()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                .await
+                .unwrap();
+            send_frame(
+                &mut sse,
+                &serde_json::json!({
+                    "type": "instance.eventStatus",
+                    "instanceId": "workspace",
+                    "status": "connected"
+                }),
+            )
+            .await;
+            while !matches!(events.recv().await.unwrap(), Event::AgentHint(true)) {}
+
+            let generation = demand_tx.publish(Some(demand::Target::Latest));
+            let (mut window_sock, route, body) = accept_window(&listener).await;
+            assert!(
+                route.contains("session-history/window") && body.contains("\"kind\":\"latest\""),
+                "unexpected request: {route} {body}"
+            );
+
+            // Queue overlap deltas while the HTTP window read is in flight (stamp < v <= live_version):
+            // - msg_persisted already has persisted text "AB", so its overlap delta "B" must drop.
+            // - msg_live has empty persisted text and no reasoning yet, so its overlap deltas must apply.
+            for event in [
+                serde_json::json!({
+                    "id": "evt_persisted_overlap",
+                    "type": "session.text.delta",
+                    "data": {
+                        "sessionID": "session",
+                        "assistantMessageID": "msg_persisted",
+                        "ordinal": 0,
+                        "delta": "B"
+                    }
+                }),
+                serde_json::json!({
+                    "id": "evt_empty_chunk0",
+                    "type": "session.text.delta",
+                    "data": {
+                        "sessionID": "session",
+                        "assistantMessageID": "msg_live",
+                        "ordinal": 0,
+                        "delta": "Chunk0 "
+                    }
+                }),
+                serde_json::json!({
+                    "id": "evt_reasoning_start",
+                    "type": "session.reasoning.started",
+                    "created": 11,
+                    "data": {
+                        "sessionID": "session",
+                        "assistantMessageID": "msg_live",
+                        "ordinal": 0
+                    }
+                }),
+                serde_json::json!({
+                    "id": "evt_reasoning_chunk0",
+                    "type": "session.reasoning.delta",
+                    "data": {
+                        "sessionID": "session",
+                        "assistantMessageID": "msg_live",
+                        "ordinal": 0,
+                        "delta": "Reason0"
+                    }
+                }),
+            ] {
+                send_frame(
+                    &mut sse,
+                    &serde_json::json!({
+                        "type": "instance.event",
+                        "instanceId": "workspace",
+                        "event": event
+                    }),
+                )
+                .await;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+
+            write_json(
+                &mut window_sock,
+                r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"msg_user","type":"user","text":"hello"},{"id":"msg_persisted","type":"assistant","content":[{"type":"text","text":"AB"}]},{"id":"msg_live","type":"assistant","content":[{"type":"text","text":""}]}]}"#,
+            )
+            .await;
+            let (mut status_sock, req, _) = accept_window(&listener).await;
+            assert!(
+                req.starts_with("GET /workspaces/workspace/instance/api/session/session"),
+                "unexpected status request: {req}"
+            );
+            write_json(&mut status_sock, r#"{"id":"session","time":{"busy":10}}"#).await;
+
+            let sync_page = loop {
+                let (seen_gen, _, ev) = snapshots.recv().await.unwrap();
+                if matches!(ev, Event::Inbox { .. }) {
+                    continue;
+                }
+                assert_eq!(seen_gen, generation);
+                match ev {
+                    Event::ReaderSync { page, .. } => break page,
+                    other => panic!("expected ReaderSync, got {other:?}"),
+                }
+            };
+            assert_eq!(sync_page.rows.len(), 3);
+            assert_eq!(sync_page.rows[1].body, "AB");
+            assert_eq!(sync_page.rows[2].body, "");
+
+            // Chunk0 and Reason0 from the overlap window must render immediately, while
+            // msg_persisted's overlapping "B" is suppressed.
+            async fn next_non_inbox(snapshots: &crate::Receiver<(u64, u64, Event)>) -> Event {
+                loop {
+                    let (_, _, ev) = snapshots.recv().await.unwrap();
+                    if !matches!(ev, Event::Inbox { .. }) {
+                        return ev;
+                    }
+                }
+            }
+            match next_non_inbox(&snapshots).await {
+                Event::Text(id, crate::content::TextEvent::Delta { ordinal, text }) => {
+                    assert_eq!(id, "msg_live");
+                    assert_eq!(ordinal, Some(0));
+                    assert_eq!(text, "Chunk0 ");
+                }
+                other => panic!("expected preserved overlap text chunk 'Chunk0 ', got {other:?}"),
+            }
+            match next_non_inbox(&snapshots).await {
+                Event::Reasoning(id, crate::content::ReasoningEvent::Start { ordinal, at }) => {
+                    assert_eq!(id, "msg_live");
+                    assert_eq!(ordinal, 0);
+                    assert_eq!(at, 11);
+                }
+                other => panic!("expected reasoning start, got {other:?}"),
+            }
+            match next_non_inbox(&snapshots).await {
+                Event::Reasoning(id, crate::content::ReasoningEvent::Delta { ordinal, text }) => {
+                    assert_eq!(id, "msg_live");
+                    assert_eq!(ordinal, 0);
+                    assert_eq!(text, "Reason0");
+                }
+                other => panic!("expected preserved overlap reasoning 'Reason0', got {other:?}"),
+            }
+
+            // Post-overlap deltas continue flowing normally.
+            send_frame(
+                &mut sse,
+                &serde_json::json!({
+                    "type": "instance.event",
+                    "instanceId": "workspace",
+                    "event": {
+                        "id": "evt_after_overlap",
+                        "type": "session.text.delta",
+                        "data": {
+                            "sessionID": "session",
+                            "assistantMessageID": "msg_live",
+                            "ordinal": 0,
+                            "delta": "Chunk1"
+                        }
+                    }
+                }),
+            )
+            .await;
+            match next_non_inbox(&snapshots).await {
+                Event::Text(id, crate::content::TextEvent::Delta { ordinal, text }) => {
+                    assert_eq!(id, "msg_live");
+                    assert_eq!(ordinal, Some(0));
+                    assert_eq!(text, "Chunk1");
+                }
+                other => panic!("expected post-overlap delta 'Chunk1', got {other:?}"),
+            }
+
+            drop(demand_tx);
+            commands.send(Command::Close).await.unwrap();
+            task.await.unwrap().unwrap();
+            drop(sse);
+        })
+        .await
+        .expect("empty assistant overlap test timed out");
+    });
+}

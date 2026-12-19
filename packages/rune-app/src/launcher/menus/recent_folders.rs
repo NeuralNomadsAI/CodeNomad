@@ -407,13 +407,15 @@ pub(in crate::launcher) fn poll_recent_save(s: &mut State) -> bool {
     if failed {
         let loc = crate::settings::app_locale(s);
         crate::strings::with_locale(loc, || {
-            crate::shell::notifications::emit_outcome(
-                s,
-                crate::shell::notifications::Category::Settings,
-                None,
-                crate::strings::t("settings.preferenceSaveFailed"),
-                true,
-            );
+            if let Some(source) = crate::settings::notification_source(s) {
+                s.notifications.enqueue_outcome(
+                    source,
+                    crate::settings::notification_routing::Category::Settings,
+                    None,
+                    crate::strings::t("settings.preferenceSaveFailed"),
+                    true,
+                );
+            }
         });
     }
     changed

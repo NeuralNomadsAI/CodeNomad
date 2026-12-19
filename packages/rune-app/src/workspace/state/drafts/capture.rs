@@ -103,33 +103,43 @@ pub(crate) fn sync_no_session_draft(s: &mut State) -> bool {
     loaded
 }
 
-pub fn unconfirmed_drafts_full(s: &State) -> bool {
-    if s.composer.unconfirmed_id().is_none() && !s.composer.blocks_navigation() {
-        return false;
+impl Ui {
+    pub(crate) fn unconfirmed_drafts_full(&self, s: &State) -> bool {
+        if s.composer.unconfirmed_id().is_none() && !s.composer.blocks_navigation() {
+            return false;
+        }
+        let Some(item) = self.entries.get(self.active) else {
+            return false;
+        };
+        let Tab::Workspace(saved) = &item.saved else {
+            return false;
+        };
+        let key = saved
+            .active_session_id
+            .as_deref()
+            .unwrap_or(NO_SESSION_DRAFT_ID);
+        let closed_full = self.closed_unconfirmed_count()
+            >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
+            && !self.has_closed_unconfirmed_for(saved, key);
+        closed_full
+            || item
+                .live_drafts
+                .iter()
+                .filter(|(existing, draft)| existing.as_str() != key && draft.unconfirmed.is_some())
+                .count()
+                >= crate::workspace::MAX_DRAFTS
     }
-    let Some(ui) = &s.workspace else {
-        return false;
-    };
-    let Some(item) = ui.entries.get(ui.active) else {
-        return false;
-    };
-    let Tab::Workspace(saved) = &item.saved else {
-        return false;
-    };
-    let key = saved
-        .active_session_id
-        .as_deref()
-        .unwrap_or(NO_SESSION_DRAFT_ID);
-    let closed_full = ui.closed_unconfirmed_count()
-        >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
-        && !ui.has_closed_unconfirmed_for(saved, key);
-    closed_full
-        || item
-            .live_drafts
-            .iter()
-            .filter(|(existing, draft)| existing.as_str() != key && draft.unconfirmed.is_some())
-            .count()
-            >= crate::workspace::MAX_DRAFTS
+
+    pub(crate) fn can_change_session(&self, s: &State) -> bool {
+        self.ready && !self.unconfirmed_drafts_full(s)
+    }
+}
+
+#[cfg(test)]
+pub fn unconfirmed_drafts_full(s: &State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.unconfirmed_drafts_full(s))
 }
 
 pub(in crate::workspace::state) fn capture_draft(
@@ -368,6 +378,10 @@ pub fn draft_changed(s: &mut State, _: &mut Tx) {
     capture(s);
 }
 
+pub fn settle_unconfirmed_pending(s: &mut State) {
+    crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
+}
+
 pub(in crate::workspace::state) struct OutgoingPrompt {
     scope: crate::workspace::state::ProjectScope,
     session: String,
@@ -381,19 +395,26 @@ pub(in crate::workspace::state) struct OutgoingPrompt {
     retain_after_post: bool,
 }
 
+impl Ui {
+    pub(crate) fn prompt_post_pending(&self, id: &str) -> bool {
+        self.outgoing_prompts
+            .iter()
+            .any(|prompt| prompt.id == id && prompt.awaiting_user_post)
+            || self.entries.iter().any(|entry| {
+                entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.may_post_prompt(id))
+            })
+    }
+}
+
+#[cfg(test)]
 pub fn prompt_post_pending(s: &State, id: &str) -> bool {
     s.composer.pending()
-        || s.workspace.as_ref().is_some_and(|ui| {
-            ui.outgoing_prompts
-                .iter()
-                .any(|prompt| prompt.id == id && prompt.awaiting_user_post)
-                || ui.entries.iter().any(|entry| {
-                    entry
-                        .cache
-                        .as_ref()
-                        .is_some_and(|cache| cache.may_post_prompt(id))
-                })
-        })
+        || s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.prompt_post_pending(id))
 }
 
 pub(in crate::workspace::state) fn settle_outgoing_prompt(s: &mut State) {

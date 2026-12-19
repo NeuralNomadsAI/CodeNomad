@@ -11,6 +11,34 @@ fn native_close_request(s: &mut State, tx: &mut Tx) -> shell::CloseResponse {
     (s.titlebar_menu.hooks.close_request)(s, tx)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
+    let f = s.titlebar_menu.hooks.open_url;
+    f(s, url, tx);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_popup_fallback(s: &mut State, request: shell::PopupMenuRequest, tx: &mut Tx) {
+    (s.titlebar_menu.hooks.shell.open_popup_fallback)(s, request, tx);
+}
+
+#[cfg(target_os = "windows")]
+fn native_notification_delivery() -> Option<crate::platform::notifications::Delivery> {
+    if !shell::live_caption() || cfg!(any(test, feature = "test-support")) {
+        return None;
+    }
+    let profile = crate::platform::data_profiles::active().ok()?;
+    let key = (profile.key != codenomad_desktop_webview::DEFAULT_PROFILE_KEY)
+        .then_some(profile.key.as_str());
+    match crate::platform::notifications::Delivery::for_rune_profile(key) {
+        Ok(delivery) => Some(delivery),
+        Err(error) => {
+            eprintln!("Windows notification initialization failed: {error}");
+            None
+        }
+    }
+}
+
 pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
@@ -23,8 +51,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     };
     #[cfg(not(target_arch = "wasm32"))]
     let app = crate::platform::automation::attach(app)
-        .on_open_url(crate::launcher::open_url)
-        .on_popup_menu(crate::shell::render::open_popup_fallback);
+        .on_open_url(open_url)
+        .on_popup_menu(open_popup_fallback);
     #[cfg(windows)]
     let app = app.on_window_event(super::hooks::handle_dead_key);
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -56,7 +84,9 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             move |policy| {
                 updates.update(move |s, _| {
                     crate::platform::window_placement::profile_policy_changed(&policy.generation);
-                    crate::workspace::profile_policy_changed(s, policy);
+                    if let Some(ui) = s.workspace.as_mut() {
+                        ui.profile_policy_changed(policy);
+                    }
                 });
             },
         );
@@ -65,7 +95,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     let app = app.app_id(crate::platform::notifications_desktop::desktop_id());
     #[cfg(target_os = "windows")]
     let app = {
-        let delivery = crate::shell::notifications::native_delivery();
+        let delivery = native_notification_delivery();
         let handle = app.handle();
         app.init(move || {
             let mut s = init();

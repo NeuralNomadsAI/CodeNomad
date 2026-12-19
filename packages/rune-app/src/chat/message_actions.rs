@@ -35,14 +35,20 @@ pub(in crate::chat) use pruning::{
     can_delete_parts, delete_parts_with_focus, has_backend, reasoning_target, show_delete_parts,
     tool_target,
 };
-pub(super) use revert::draft_snapshot;
 pub(crate) use revert::{read_revert, undo_last};
 use state::available;
 pub(crate) use state::has_authoritative_history;
 pub(in crate::chat) use state::{can_fork, can_revert};
 
 /// Entering Shell consumes `!` and can leave the text unchanged.
-pub(super) type DraftSnapshot = (String, Vec<crate::composer::draft::Attachment>, bool);
+pub(super) type DraftSnapshot = Box<dyn Fn(&State) -> bool>;
+
+#[cfg(test)]
+pub(super) fn empty_draft_snapshot() -> DraftSnapshot {
+    Box::new(|s: &State| {
+        s.draft.text.is_empty() && s.composer.draft.attachments.is_empty() && !s.composer.shell_mode
+    })
+}
 
 pub(super) enum PruneConfirmation {
     Single(PrunePreview),

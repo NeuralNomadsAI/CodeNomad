@@ -81,7 +81,7 @@ use stub::PlatformHost;
 #[cfg(target_arch = "wasm32")]
 use web::PlatformHost;
 
-use crate::{State, backend::Backend, workspace};
+use crate::{State, backend::Backend};
 #[cfg(all(
     test,
     any(target_os = "windows", target_os = "macos", target_os = "linux")
@@ -98,6 +98,8 @@ use codenomad_client::{
 };
 #[cfg(test)]
 use codenomad_client::{previews::DEFAULT_PREVIEW_URL, sidecars::SideCar};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) use detached::TabHoldState;
 pub(crate) use navigation::{go_back, go_forward, open_external, reload, submit_address};
 use owners::{BrowserPreviewOwners, PreviewOwner};
 #[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -141,8 +143,22 @@ struct ProxyFlight {
     rx: Receiver<Result<PreviewSession, PreviewError>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
+pub(crate) struct WorkspaceHooks {
+    #[cfg(any(
+        test,
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    pub(crate) draft_changed: fn(&mut State, &mut Tx),
+    pub(crate) select_tab: fn(&mut State, &str, &mut Tx),
+    pub(crate) close_tab: fn(&mut State, &str, &mut Tx),
+}
+
 pub(crate) struct Host {
+    pub(super) hooks: WorkspaceHooks,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) native_browser_hold: native_browser_hold::SessionHolds,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -190,6 +206,47 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn new(hooks: WorkspaceHooks) -> Self {
+        Self {
+            hooks,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            native_browser_hold: Default::default(),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            native_browser_bridge: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            parked: Default::default(),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            detached: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            detached_window: None,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            detached_bounds: None,
+            owners: Default::default(),
+            window: None,
+            sessions: HashMap::new(),
+            shown: HashSet::new(),
+            active_sidecar: None,
+            sidecar_flight: None,
+            viewport_bounds: None,
+            session_stack_bounds: None,
+            viewport_picker_scope: None,
+            #[cfg(any(
+                test,
+                target_arch = "wasm32",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
+            comment: Default::default(),
+            proxy_seq: 0,
+            proxy_flights: HashMap::new(),
+            draining_proxy_flights: Vec::new(),
+            platform: Default::default(),
+            #[cfg(test)]
+            last_visible_for_test: false,
+        }
+    }
+
     pub(crate) fn is_native_active(&self) -> bool {
         self.platform.is_native_active()
     }
@@ -224,9 +281,13 @@ pub(crate) fn active_tab_key(s: &State) -> String {
 }
 
 pub(crate) fn active_session_id(s: &State) -> Option<String> {
-    workspace::active_session(s).map(str::to_owned).or_else(|| {
-        (!s.screen.is_launcher() && s.workspace.is_none()).then(|| "direct-session".to_owned())
-    })
+    s.workspace
+        .as_ref()
+        .and_then(|ui| ui.active_session())
+        .map(str::to_owned)
+        .or_else(|| {
+            (!s.screen.is_launcher() && s.workspace.is_none()).then(|| "direct-session".to_owned())
+        })
 }
 
 pub(crate) fn active_backend(s: &State) -> Option<Backend> {
@@ -257,7 +318,10 @@ pub(crate) fn has_sidecar_preview(s: &State) -> bool {
 }
 
 pub(crate) fn is_active_sidecar(s: &State) -> bool {
-    s.preview.active_sidecar.is_some() && crate::workspace::allows_active_sidecar(s)
+    s.preview.active_sidecar.is_some()
+        && s.workspace
+            .as_ref()
+            .is_none_or(|ui| ui.allows_active_sidecar())
 }
 
 impl Host {

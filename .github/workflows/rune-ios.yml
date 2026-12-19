@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios-sim
-          cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios --release
+          cargo build --locked --profile dist -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios
           cargo build --manifest-path packages/server-rs/Cargo.toml --bin codenomad-rs
       - name: Bundle
         run: |
@@ -67,7 +67,7 @@ jobs:
           version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="codenomad-rune-app"))')
           bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios-sim/debug/codenomad-rune iPhoneSimulator sim/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
           codesign --force --sign - sim/CodeNomad.app
-          bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/release/codenomad-rune iPhoneOS Payload/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
+          bash scripts/rune/bundle-ios.sh target/aarch64-apple-ios/dist/codenomad-rune iPhoneOS Payload/CodeNomad.app "$version" "$GITHUB_RUN_NUMBER"
           mkdir -p dist
           zip -qry "dist/CodeNomad-ios-unsigned-$version.ipa" Payload
           ls -la dist

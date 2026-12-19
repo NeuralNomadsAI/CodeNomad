@@ -27,6 +27,7 @@ pub(crate) mod notification_permission;
     test
 ))]
 pub(crate) mod notifications_desktop;
+pub(crate) mod opening;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) mod window_restore;
 #[cfg(target_os = "windows")]
@@ -216,65 +217,22 @@ pub fn attachment_export_available() -> bool {
     }
 }
 
-pub fn export_attachment(
-    s: &mut crate::State,
-    tx: &mut rune::Tx,
-    token: u64,
-    name: &str,
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_picked_file(
+    file: rune::file_dialog::FileHandle,
     bytes: std::sync::Arc<Vec<u8>>,
-) {
-    let name = name
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|name| !matches!(*name, "" | "." | ".."))
-        .unwrap_or_else(|| crate::strings::t("messageItem.attachment.defaultName"));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let scope = s.input_scope.clone();
-        tx.pick_save_file(
-            rune::file_dialog::FileDialogOptions {
-                file_name: Some(name.into()),
-                ..Default::default()
-            },
-            move |s: &mut crate::State, result, _| {
-                if !s.current_scope(&scope) {
-                    return;
-                }
-                match result {
-                    Ok(Some(file)) => {
-                        if !crate::chat::attachments::Reader::confirm_save_dialog(s, token) {
-                            return;
-                        }
-                        let (out, input) = codenomad_client::bounded(1);
-                        s.attachments.write = Some(input);
-                        let wake = s.wake.clone();
-                        spawn(async move {
-                            let ok = tokio::task::spawn_blocking(move || {
-                                file.write_bytes(bytes.as_slice())
-                            })
-                            .await
-                            .is_ok_and(|result| result.is_ok());
-                            if out.send(ok).await.is_ok() {
-                                wake();
-                            }
-                        });
-                    }
-                    Ok(None) => {
-                        crate::chat::attachments::Reader::dismiss_save_dialog(s, token, false);
-                    }
-                    Err(_) => {
-                        crate::chat::attachments::Reader::dismiss_save_dialog(s, token, true);
-                    }
-                }
-            },
-        );
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (tx, token);
-        s.attachments
-            .finish_immediate_save(web_attachment::download(name, bytes.as_slice()).is_err());
-    }
+    wake: codenomad_client::Wake,
+) -> codenomad_client::Receiver<bool> {
+    let (out, input) = codenomad_client::bounded(1);
+    spawn(async move {
+        let ok = tokio::task::spawn_blocking(move || file.write_bytes(bytes.as_slice()))
+            .await
+            .is_ok_and(|result| result.is_ok());
+        if out.send(ok).await.is_ok() {
+            wake();
+        }
+    });
+    input
 }
 /// Called after Rune releases the event loop; process waits remain outside active UI work.
 pub fn finish() {
@@ -286,7 +244,7 @@ pub fn finish() {
 }
 pub fn release_records_on_exit(
     records: Vec<(crate::backend::Backend, String)>,
-    openings: crate::workspace::opening::Openings,
+    openings: opening::Openings,
 ) {
     #[cfg(not(target_arch = "wasm32"))]
     block_on(async move {
@@ -482,7 +440,11 @@ pub fn scene_is(name: &str) -> bool {
 pub fn folder_picker_available() -> bool {
     cfg!(not(any(target_arch = "wasm32", mobile)))
 }
-pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
+pub fn pick_folder(
+    s: &mut crate::State,
+    tx: &mut rune::Tx,
+    on_open: fn(&mut crate::State, &mut rune::Tx),
+) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();
@@ -501,7 +463,7 @@ pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
                 match result {
                     Ok(Some(path)) => {
                         l.folder = rune::edit::TextEdit::new(path.to_string_lossy());
-                        crate::launcher::open(s, tx);
+                        on_open(s, tx);
                     }
                     Ok(None) => {}
                     Err(_) => l.error = Some("rune.open_error"),
@@ -511,7 +473,7 @@ pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = tx;
+        let _ = (tx, on_open);
         if let Some(launcher) = s.screen.launcher_mut() {
             launcher.error = Some("rune.open_error");
         }

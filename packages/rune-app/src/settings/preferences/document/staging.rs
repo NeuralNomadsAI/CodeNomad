@@ -176,6 +176,36 @@ impl Document {
         self.stage_value(Choice::LastCloneParent, ChoiceValue::OwnedText(path));
     }
 
+    pub(in crate::settings::preferences) fn stage_optional_text(
+        &mut self,
+        choice: Choice,
+        value: Option<String>,
+    ) {
+        self.stage_value(choice, ChoiceValue::OptionalText(value));
+    }
+
+    pub(in crate::settings::preferences) fn requested_optional_text(
+        &self,
+        choice: Choice,
+    ) -> Option<Option<&str>> {
+        if !self.choice_failed(choice)
+            && let Some(ChoiceValue::OptionalText(value)) = self.write.requested.get(&choice)
+        {
+            return Some(value.as_deref());
+        }
+        for flight in [self.flight.as_ref(), self.barrier.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Operation::Write(sent) = &flight.operation
+                && let Some(ChoiceValue::OptionalText(value)) = sent.get(&choice)
+            {
+                return Some(value.as_deref());
+            }
+        }
+        None
+    }
+
     pub(in crate::settings::preferences) fn requested_last_clone_parent(&self) -> Option<&str> {
         if !self.choice_failed(Choice::LastCloneParent)
             && let Some(ChoiceValue::OwnedText(path)) =

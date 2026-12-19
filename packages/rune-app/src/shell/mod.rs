@@ -10,13 +10,9 @@ mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
 pub(crate) mod shortcuts;
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub(crate) use shortcuts::open_help_home;
-pub(crate) use shortcuts::{
-    global_blocked as shortcut_blocked, occludes_preview, open_sponsor_page,
-};
+pub(crate) use shortcuts::occludes_preview;
 mod sidebar;
-pub(crate) use sidebar::row_has_compact_desktop_trigger as sidebar_row_has_compact_desktop_trigger;
+#[cfg(test)]
 pub(crate) use sidebar::row_visible as sidebar_row_visible;
 #[cfg(test)]
 mod sidebar_filters_tests;
@@ -31,10 +27,14 @@ pub(crate) mod tab_strip;
 pub(crate) mod tab_strip_menu;
 pub(crate) use tab_strip_menu::TRIGGER as TAB_STRIP_MENU_TRIGGER;
 pub(crate) mod temporary;
+#[cfg(not(target_arch = "wasm32"))]
+mod titlebar_hooks;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use titlebar_hooks::titlebar_hooks;
 #[cfg(target_arch = "wasm32")]
 mod web_orientation;
 mod workspace_hooks;
-pub(crate) use workspace_hooks::workspace_hooks;
+pub(crate) use workspace_hooks::{git_hooks, settings_hooks, workspace_hooks};
 pub(crate) mod workspace_open;
 pub(crate) mod worktree_dialogs;
 
@@ -120,7 +120,7 @@ pub(crate) fn handle_unauthorized(s: &mut State, backend: &crate::backend::Backe
     }
 }
 
-pub(crate) use panels::{Panels, header_mounted, toggle as toggle_panel};
+pub(crate) use panels::{Panels, toggle as toggle_panel};
 pub(crate) use right_panel::effective_active_tab as right_panel_shown_tab;
 
 pub(crate) fn host_supports_remote_control(s: &State) -> bool {
@@ -249,17 +249,14 @@ fn body(
         _ if crate::launcher::pending_selection(s).is_some() => {
             crate::chat::view::pending_selection_view(s, cx)
         }
-        Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
+        Screen::Launcher(_) if crate::git::has_preview(s) => {
+            crate::git::reader(s, crate::workspace::draft_changed)
+        }
         Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
     };
     panels::view(s, touch_controls(s, cx), has_project, body)
-}
-
-pub(crate) fn history_loading() -> El {
-    let loading = t("history.navigation.loading");
-    rune_theme_codenomad::shell::loading_conversation(loading)
 }
 
 pub(crate) fn panel_reads_deferred(s: &State) -> bool {
@@ -284,26 +281,51 @@ pub(crate) fn right_panel_visible(s: &State) -> bool {
         && s.shell.visible(1)
 }
 
-pub fn reader(
-    s: &State,
-    layout: rune_theme_codenomad::interruption::SessionLayout,
-    compact_preview: bool,
-    history: impl FnOnce() -> El,
-) -> El {
-    if crate::preview::has_active_preview(s) {
-        rune_theme_codenomad::web_preview::in_session(
-            crate::preview::view::view_with_toolbar(s, compact_preview),
-            layout,
-            compact_preview,
-        )
-    } else if crate::git::has_preview(s) {
-        crate::git::reader(s)
-    } else if crate::files::has_preview(s) {
-        crate::files::view::in_shell(s)
-    } else if workspace::mission_has_reader(s) {
-        workspace::mission_reader(s).remaining()
-    } else {
-        history()
+impl Panels {
+    pub(crate) const fn open_sponsor_page_fn(&self) -> fn(&mut State, &mut Tx) {
+        shortcuts::open_sponsor_page
+    }
+
+    pub(crate) const fn shortcut_blocked_fn(&self) -> fn(&State, &rune::KeyEvent, &Tx) -> bool {
+        shortcuts::global_blocked
+    }
+
+    pub(crate) fn sidebar_row_visible(&self, s: &State, id: &str) -> bool {
+        sidebar::row_visible(s, id)
+    }
+
+    pub(crate) fn sidebar_row_has_compact_desktop_trigger(&self, s: &State, id: &str) -> bool {
+        sidebar::row_has_compact_desktop_trigger(s, id)
+    }
+
+    pub(crate) fn reader(
+        &self,
+        s: &State,
+        layout: rune_theme_codenomad::interruption::SessionLayout,
+        compact_preview: bool,
+        history: impl FnOnce() -> El,
+    ) -> El {
+        if crate::preview::has_active_preview(s) {
+            rune_theme_codenomad::web_preview::in_session(
+                crate::preview::view::view_with_toolbar(s, compact_preview),
+                layout,
+                compact_preview,
+            )
+        } else if crate::git::has_preview(s) {
+            crate::git::reader(s, crate::workspace::draft_changed)
+        } else if crate::files::has_preview(s) {
+            crate::files::view::in_shell(
+                s,
+                crate::files::view::AttachHooks {
+                    draft_admissible: crate::workspace::attachment_draft_admissible,
+                    draft_changed: crate::workspace::draft_changed,
+                },
+            )
+        } else if workspace::mission_has_reader(s) {
+            workspace::mission_reader(s).remaining()
+        } else {
+            history()
+        }
     }
 }
 
@@ -328,8 +350,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed |= command_palette::poll(s, tx);
     changed
 }
-
-pub(crate) use panels::context_avail_tokens;
 
 fn connection(s: &State) -> &'static str {
     t(match s.phase {
@@ -550,7 +570,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if crate::timeline::search::open_key(s, event, tx) {
+    if !shortcuts::global_blocked(s, event, tx) && crate::timeline::search::open_key(s, event, tx) {
         return true;
     }
     let window_accelerators_blocked = shortcuts::accelerators_blocked(s);

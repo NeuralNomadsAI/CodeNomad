@@ -1,5 +1,28 @@
 use super::notification_routing;
-use crate::{State, backend::Backend, shell::notifications::Target, strings};
+use crate::{State, backend::Backend, strings};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NotificationTarget {
+    pub tab: Option<String>,
+    pub backend_url: String,
+    pub server: Option<String>,
+    pub occurrence: u64,
+    pub workspace: String,
+    pub session: String,
+}
+
+impl NotificationTarget {
+    pub(crate) fn same_event_scope(&self, other: &Self) -> bool {
+        self.session == other.session
+            && match (&self.server, &other.server) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => self.backend_url == other.backend_url,
+                _ => false,
+            }
+    }
+}
+
+type Target = NotificationTarget;
 
 pub(crate) enum Delivery {
     Suppressed,
@@ -20,7 +43,10 @@ fn relayed_project(
     workspace: &str,
     session: &str,
 ) -> Option<(Target, Backend)> {
-    let (target, _, backend) = crate::workspace::workspace_notification(s, workspace, session)?;
+    let (target, _, backend) = s
+        .workspace
+        .as_ref()?
+        .workspace_notification(s, workspace, session)?;
     (backend.client.relayed()
         && backend.host_base() == host.base
         && super::ServerOwner::backend_verified(&backend))

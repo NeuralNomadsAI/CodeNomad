@@ -360,7 +360,7 @@ pub(crate) fn undo_sync_for_manual_scroll(s: &mut State, min_scroll_seq: u64, tx
     s.transcript_display.note_session_candidates_changed();
     s.can_older = undo.can_older;
     s.history_detached = undo.history_detached;
-    crate::composer::reconcile(s);
+    (s.composer.chat_hooks().reconcile)(s);
     if let Some(reader) = &mut s.reader {
         reader.bookmark = undo.bookmark;
         reader.bookmark_width = undo.bookmark_width;
@@ -400,7 +400,7 @@ pub(crate) fn settle_discarded_inbox(s: &mut State) -> bool {
     };
     let mut changed = false;
     for id in inbox_ids {
-        changed |= crate::composer::confirm_unconfirmed_id(s, &id);
+        changed |= (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &id);
         if s.composer.is_optimistic(&id) {
             s.composer.clear_optimistic(Some(&id));
             if let Some(index) = s.messages.iter().position(|row| row.id == id) {
@@ -412,7 +412,7 @@ pub(crate) fn settle_discarded_inbox(s: &mut State) -> bool {
         }
     }
     for id in confirmation_ids {
-        changed |= crate::composer::confirm_unconfirmed_id(s, &id);
+        changed |= (s.composer.chat_hooks().confirm_unconfirmed_id)(s, &id);
     }
     changed
 }

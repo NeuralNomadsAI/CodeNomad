@@ -13,23 +13,35 @@ pub(crate) use mission_panel::{
     mission_navigation_still_valid, mission_panel, mission_reader, mission_supported,
     missions_composing, restore_mission_reader_focus, retry_stale_mission_follow,
 };
+pub(crate) use mission_sync::mission_event;
+#[cfg(test)]
+pub(crate) use mission_sync::mission_observation_project;
 pub(super) use mission_sync::{drain_mission_goal_errors, poll_missions};
-pub(crate) use mission_sync::{mission_event, mission_observation_project, suspend_missions};
 
 use super::{State, Tab, Ui};
 use crate::workspace::RightPanelTab;
 
+impl Ui {
+    pub(crate) fn set_file_wrap(&mut self, wrap: bool) {
+        self.file_wrap = Some(wrap);
+        self.changed();
+    }
+
+    pub(crate) fn right_panel_is_status(&self) -> bool {
+        view_state(self).is_some_and(|view| view.right_panel == RightPanelTab::Status)
+    }
+}
+
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
 pub fn file_wrap(s: &State) -> bool {
     s.shell.file_wrap
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub fn toggle_file_wrap(s: &mut State) {
     s.shell.file_wrap = !s.shell.file_wrap;
-    #[cfg(target_arch = "wasm32")]
-    crate::platform::storage::set_browser_file_wrap(s.shell.file_wrap);
     if let Some(ui) = &mut s.workspace {
-        ui.file_wrap = Some(s.shell.file_wrap);
-        ui.changed();
+        ui.set_file_wrap(s.shell.file_wrap);
     }
 }
 
@@ -100,11 +112,10 @@ pub(crate) fn set_right_panel_tab(s: &mut State, tab: RightPanelTab) {
 }
 
 fn invalidate_owned_directories(s: &mut State, workspace_id: &str) -> bool {
-    let launcher = s.screen.launcher();
     let mut cleared = false;
     if let Some(ui) = s.workspace.as_mut() {
         for entry in &mut ui.entries {
-            if super::strip::matches_launcher(entry, launcher)
+            if super::strip::matches_launcher(entry, &s.screen)
                 && (entry
                     .owned_directories
                     .as_ref()

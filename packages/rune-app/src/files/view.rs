@@ -105,13 +105,28 @@ fn reader_view_width(ui: &super::Ui) -> Option<f32> {
     })
 }
 
-pub(crate) fn reader(s: &State) -> El {
-    layout::with_source_palette(|| reader::content(s))
+#[derive(Clone, Copy)]
+pub(crate) struct AttachHooks {
+    pub(crate) draft_admissible: fn(&State) -> bool,
+    pub(crate) draft_changed: fn(&mut State, &mut rune::Tx),
 }
 
-pub(crate) fn in_shell(s: &State) -> El {
+fn toggle_file_wrap(s: &mut State) {
+    s.shell.file_wrap = !s.shell.file_wrap;
+    #[cfg(target_arch = "wasm32")]
+    crate::platform::storage::set_browser_file_wrap(s.shell.file_wrap);
+    if let Some(ui) = &mut s.workspace {
+        ui.set_file_wrap(s.shell.file_wrap);
+    }
+}
+
+pub(crate) fn reader(s: &State, attach: AttachHooks) -> El {
+    layout::with_source_palette(|| reader::content(s, attach))
+}
+
+pub(crate) fn in_shell(s: &State, attach: AttachHooks) -> El {
     let scope = s.input_scope.clone();
-    reader(s)
+    reader(s, attach)
         .remaining()
         .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
             if s.current_scope(&scope)

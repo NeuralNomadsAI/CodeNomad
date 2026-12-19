@@ -61,7 +61,15 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     .environment
                     .poll(&mut prefs, s.section == Section::Advanced && !s.closing);
                 let changed = prefs.poll();
-                let palette_settled = s.general.settle_save(&mut prefs);
+                let fonts = prefs.resolved_font_families();
+                let fonts_changed = s.seen_fonts.as_ref() != Some(&fonts);
+                if fonts_changed {
+                    tx.set_font_families(fonts.0.clone(), fonts.1.clone());
+                    s.seen_fonts = Some(fonts);
+                }
+                let palette_settled = s.general.settle_save(&mut prefs)
+                    | s.general.sync_fonts(&prefs)
+                    | fonts_changed;
                 s.sync_close_guard(&prefs);
                 let recording_ended = s.section == Section::Shortcuts
                     && s.shortcut_capture

@@ -150,7 +150,7 @@ fn recent_list(
                 );
                 let prefix = format!("{} ·", target.source);
                 let glyph = if target.sidecar {
-                    &theme::GLOBE
+                    &theme::SIDECAR
                 } else if target.profile.is_empty() {
                     &theme::FOLDER
                 } else {
@@ -217,7 +217,7 @@ fn recent_list(
                 theme::recent_row(
                     theme::RecentRow {
                         key: &primary_key,
-                        glyph: &theme::GLOBE,
+                        glyph: &theme::SIDECAR,
                         display_name: &entry.display_name,
                         source_prefix: None,
                         display_path: &subtitle,
@@ -243,7 +243,7 @@ fn recent_list(
 pub(super) fn recent_card(s: &State, l: &launcher::Launcher, props: RecentCard<'_>) -> El {
     let remote = l.saved_server.as_ref();
     let (source_icon, source_label) = if let Some(device) = props.selected_device {
-        (&theme::MONITOR_SMARTPHONE, device.label.clone())
+        (sources::device_icon(device), device.label.clone())
     } else {
         sources::source_display(s, l)
     };

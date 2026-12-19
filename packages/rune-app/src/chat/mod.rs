@@ -17,8 +17,6 @@ mod media;
 pub(crate) use media::browser_fixture as images_fixture;
 pub(crate) mod message_actions;
 pub(crate) mod queue;
-#[cfg(feature = "test-support")]
-pub(crate) use links::SAMPLE as LOOPBACK_LINK_SCENE;
 pub(crate) mod reader;
 pub(crate) mod reading;
 mod receipts;
@@ -34,7 +32,6 @@ pub(crate) mod speech;
 mod tests;
 mod tool_diff;
 mod tool_groups;
-pub(crate) use tool_groups::Groups;
 mod tool_patch;
 pub(crate) use tool_diff::{ComposerCaretPins, Preferences as ToolDiffPreferences};
 pub(crate) mod tools;
@@ -45,6 +42,49 @@ pub(crate) mod view;
 
 pub(crate) fn background_session(s: &mut crate::State) {
     tools::children::Children::background_session(s);
+}
+
+pub(in crate::chat) fn active_session(s: &crate::State) -> Option<&str> {
+    s.workspace.as_ref().and_then(|ui| ui.active_session())
+}
+
+pub(in crate::chat) fn input_ready(s: &crate::State) -> bool {
+    s.workspace.as_ref().is_none_or(|ui| ui.input_ready())
+}
+
+pub(in crate::chat) fn mission_has_reader(s: &crate::State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.mission_has_reader(s))
+}
+
+pub(in crate::chat) fn right_panel_is_status(s: &crate::State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_none_or(|ui| ui.right_panel_is_status())
+}
+
+pub(in crate::chat) fn open_session_tab_target(
+    s: &crate::State,
+    current: &crate::backend::Backend,
+    session: &str,
+) -> Option<(String, crate::backend::Backend)> {
+    s.workspace
+        .as_ref()
+        .and_then(|ui| ui.open_session_tab_target(s, current, session))
+}
+
+pub(in crate::chat) fn capture_workspace(s: &mut crate::State) {
+    let f = s.workspace_hooks.chat().capture;
+    f(s);
+}
+
+pub(in crate::chat) fn mission_event(
+    s: &mut crate::State,
+    event: Option<&codenomad_client::transport::WorkspaceEvent>,
+) {
+    let f = s.workspace_hooks.chat().mission_event;
+    f(s, event);
 }
 
 #[cfg(test)]

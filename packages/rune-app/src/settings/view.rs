@@ -59,6 +59,7 @@ pub(crate) struct Window {
     memory_editor: Box<super::memory::editor::Editor>,
     seen_revision: u64,
     seen_ui_zoom: Option<f32>,
+    seen_fonts: Option<(String, String)>,
     section: Section,
     pending_section: Option<Section>,
     recording_shortcut: bool,

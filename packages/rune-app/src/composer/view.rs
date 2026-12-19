@@ -134,7 +134,7 @@ pub fn view(
                         .draft
                         .attachments
                         .retain(|part| matches!(part, super::draft::Attachment::Pasted { .. }));
-                    crate::workspace::draft_changed(s, tx);
+                    super::draft_changed(s, tx);
                 }),
             )
             .key("keep-draft-text")
@@ -195,7 +195,7 @@ pub fn view(
     );
 
     let mut body = theme_composer::container_base(t("rune.prompt"))
-        .children(crate::shell::status_permissions::confirmation(s))
+        .children(s.status_permissions.confirmation(&s.input_scope))
         .children(super::speech::recovery_banner(s))
         .children(super::speech::error_notice(s));
     if let Some(section) = attachments::section(s, &scope, locale) {
@@ -276,8 +276,8 @@ pub fn view(
         }))
         .children(
             (s.composer.unconfirmed_id().is_some()
-                || crate::workspace::has_unconfirmed(s)
-                || crate::workspace::prompt_receipts_full(s)
+                || super::has_unconfirmed(s)
+                || super::prompt_receipts_full(s)
                 || super::actions::command_held(s))
             .then(|| {
                 use super::actions::recover_draft;

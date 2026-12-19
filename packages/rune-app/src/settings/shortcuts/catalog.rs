@@ -86,7 +86,9 @@ pub(in crate::settings) fn active(id: &str) -> bool {
             | "open-about"
             | "instance-rename"
             | FILE_SAVE
-    ) || crate::shell::command_palette::behavior::shortcut_ids().any(|key| key == id)
+    ) || super::super::quick_preferences::QuickPreference::ALL
+        .iter()
+        .any(|pref| pref.shortcut_id() == id)
         || (id == "browse-folder" && crate::platform::folder_picker_available())
         || (matches!(
             id,

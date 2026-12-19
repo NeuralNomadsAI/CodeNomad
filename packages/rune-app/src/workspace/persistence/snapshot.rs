@@ -70,8 +70,10 @@ impl Persistence {
         self.saving = Some((started_seq, input));
         let revision = snapshot.revision;
         #[cfg(not(target_arch = "wasm32"))]
-        let write = store
-            .start_save_draft_snapshot(bytes, crate::platform::storage::draft_payloads(snapshot));
+        let write = store.start_save_draft_snapshot::<Snapshot>(
+            bytes,
+            crate::platform::storage::draft_payloads(snapshot),
+        );
         #[cfg(target_arch = "wasm32")]
         let write = store.start_save(bytes);
         crate::platform::spawn(async move {
@@ -150,7 +152,10 @@ impl Persistence {
         self.partial = partial;
         #[cfg(not(target_arch = "wasm32"))]
         let ok = store
-            .save_draft_snapshot_exit(bytes, crate::platform::storage::draft_payloads(snapshot))
+            .save_draft_snapshot_exit::<Snapshot>(
+                bytes,
+                crate::platform::storage::draft_payloads(snapshot),
+            )
             .is_ok();
         #[cfg(target_arch = "wasm32")]
         let ok = store.save_exit(bytes).is_ok();

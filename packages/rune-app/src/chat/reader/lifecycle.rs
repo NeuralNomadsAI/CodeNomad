@@ -119,46 +119,36 @@ impl Reader {
         self.resume_manual_seq = Some(manual_seq);
     }
 
-    pub(crate) fn reuse_search_resume(s: &mut State, message: &str) -> bool {
-        let Some(reader) = s.reader.as_ref().filter(|r| r.is_resuming()) else {
-            return false;
-        };
-        if reader.parked
-            || reader.awaiting_anchor
-            || reader.resuming_oldest()
-            || reader.resuming_latest()
-            || (reader.filter_target.is_none()
-                && !matches!(&reader.bookmark, Bookmark::Message { id, .. } if id == message))
-            || reader.requested_filter != crate::settings::window_filter_header(s)
+    pub(crate) fn reuse_search_resume(
+        &mut self,
+        message: &str,
+        reading: &Reading,
+        filter_header: Option<String>,
+    ) -> bool {
+        if !self.is_resuming()
+            || self.parked
+            || self.awaiting_anchor
+            || self.resuming_oldest()
+            || self.resuming_latest()
+            || (self.filter_target.is_none()
+                && !matches!(&self.bookmark, Bookmark::Message { id, .. } if id == message))
+            || self.requested_filter != filter_header
         {
             return false;
         }
         // A filtered window may cover the new hit. Decide from its rows at admission.
-        if let Some(reader) = &mut s.reader {
-            reader.bookmark = Bookmark::Message {
-                id: message.into(),
-                offset: 0.0,
-            };
-            reader.resume_manual_seq = Some(s.transcript_display.reading().manual_scroll_seq());
-        }
+        self.bookmark = Bookmark::Message {
+            id: message.into(),
+            offset: 0.0,
+        };
+        self.resume_manual_seq = Some(reading.manual_scroll_seq());
         true
     }
 
-    pub(crate) fn keep_search_position(s: &mut State) {
-        if !s
-            .transcript_display
-            .search_highlight
-            .as_ref()
-            .is_some_and(|hit| s.transcript_display.timeline.resuming_search(hit.id))
-        {
-            return;
-        }
-        let reading = s.transcript_display.reading();
-        let top = s.tool_diff_preferences.history_bounds.get()[1];
-        if let Some(reader) = &mut s.reader
-            && reader.is_resuming()
-            && !reader.user_scrolled_while_resuming(reading)
-            && let Bookmark::Message { id, offset } = &mut reader.bookmark
+    pub(crate) fn keep_search_position(&mut self, reading: &Reading, top: f32) {
+        if self.is_resuming()
+            && !self.user_scrolled_while_resuming(reading)
+            && let Bookmark::Message { id, offset } = &mut self.bookmark
             && let Some(y) = reading.live_row_offset(id, top)
         {
             *offset = y;
@@ -427,7 +417,7 @@ pub(crate) fn resume(s: &mut State, tx: &mut Tx) {
     let reading_visible = !s.screen.is_launcher()
         && !crate::git::has_preview(s)
         && !crate::files::has_preview(s)
-        && !crate::workspace::mission_has_reader(s);
+        && !crate::chat::mission_has_reader(s);
     if let Some(reader) = &mut s.reader {
         if reader.hidden {
             reader.resume_watching(reader.bookmark.clone(), s.transcript_display.reading());
@@ -473,7 +463,7 @@ pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
     crate::timeline::cancel_jump(s);
     let covered = crate::files::has_preview(s)
         || crate::git::has_preview(s)
-        || crate::workspace::mission_has_reader(s);
+        || crate::chat::mission_has_reader(s);
     s.transcript_display
         .reading_mut()
         .reset_to_latest(s.revision);

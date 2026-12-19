@@ -603,7 +603,7 @@ pub(super) fn apply_hints(
                     attempt,
                     message,
                 } => {
-                    let wall_now_ms = crate::launcher::recent::now_epoch_ms();
+                    let wall_now_ms = crate::workspace::now_epoch_ms();
                     let remaining_secs = if *next_ms > wall_now_ms {
                         ((*next_ms - wall_now_ms) as f64 / 1000.0).min(MAX_RETRY_REMAINING_SECS)
                     } else {

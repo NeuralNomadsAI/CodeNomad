@@ -114,12 +114,12 @@ impl Totals {
     }
 
     pub(crate) fn poll(s: &mut State) -> bool {
-        if crate::shell::panel_reads_deferred(s) {
+        if (s.workspace_hooks.panel_reads_deferred)(s) {
             return false;
         }
         let demanded = !s.screen.is_launcher()
             && s.shell.visible(1)
-            && crate::workspace::right_panel_tab(s) == crate::workspace::RightPanelTab::Status
+            && crate::chat::right_panel_is_status(s)
             && (s.status_services.tokens_expanded || s.transcript_display.toggled(KEY))
             && matches!(
                 s.phase,

@@ -1,10 +1,6 @@
-use super::{Files, Result, fs, plain, sync_directory};
-use crate::{
-    composer::{
-        draft::MAX_FILE,
-        draft_storage::{MAX_DEVICE_BYTES, MAX_DEVICE_FILES, SavedParts, valid_digest},
-    },
-    workspace::{MAX_BYTES, Snapshot, Tab, decode},
+use super::{
+    Files, MAX_BYTES, MAX_DRAFT_BLOB_FILE, Result, fs, plain, sync_directory,
+    valid_draft_blob_digest,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,53 +12,20 @@ use std::{
 const DIR: &str = "composer-draft-blobs";
 pub(crate) type Payloads = BTreeMap<String, Arc<[u8]>>;
 
-fn parts(snapshot: &Snapshot) -> impl Iterator<Item = &SavedParts> {
-    // Keep the selected tab first if a snapshot reaches the aggregate budget.
-    snapshot
-        .active
-        .into_iter()
-        .chain((0..snapshot.tabs.len()).filter(|index| Some(*index) != snapshot.active))
-        .filter_map(|index| match snapshot.tabs.get(index)? {
-            Tab::Workspace(workspace) => Some(workspace.attachment_parts.values()),
-            Tab::Blank | Tab::SideCar(_) => None,
-        })
-        .flatten()
+pub(crate) trait DraftSnapshot: Sized + Send + 'static {
+    fn decode_saved(bytes: &[u8]) -> Result<Self>;
+    fn draft_blob_payloads(&self) -> Payloads;
+    fn draft_blob_digests(&self) -> BTreeSet<String>;
+    fn admitted_draft_blobs(&self, read: impl FnMut(&str, usize) -> Option<Arc<[u8]>>) -> Payloads;
+    fn attach_draft_blob_bytes(&mut self, payloads: &Payloads);
 }
 
-pub(crate) fn payloads(snapshot: &Snapshot) -> Payloads {
-    parts(snapshot)
-        .flat_map(SavedParts::blobs)
-        .filter_map(|blob| Some((blob.digest.clone(), blob.bytes.as_ref()?.clone())))
-        .collect()
-}
-
-fn parse(bytes: &[u8]) -> Result<Snapshot> {
-    decode(bytes).map_err(|_| "invalid saved workspace".into())
+pub(crate) fn payloads<S: DraftSnapshot>(snapshot: &S) -> Payloads {
+    snapshot.draft_blob_payloads()
 }
 
 fn blob_name(digest: &str) -> String {
     format!("{DIR}/{digest}")
-}
-
-fn admitted(
-    snapshot: &Snapshot,
-    mut read: impl FnMut(&str, usize) -> Option<Arc<[u8]>>,
-) -> Payloads {
-    let mut payloads = Payloads::new();
-    let mut seen = BTreeSet::new();
-    let mut remaining = MAX_DEVICE_BYTES;
-    for blob in parts(snapshot).flat_map(SavedParts::blobs) {
-        if payloads.len() == MAX_DEVICE_FILES {
-            break;
-        }
-        if seen.insert(blob.digest.as_str())
-            && let Some(bytes) = read(&blob.digest, remaining.min(MAX_FILE))
-        {
-            remaining -= bytes.len();
-            payloads.insert(blob.digest.clone(), bytes);
-        }
-    }
-    payloads
 }
 
 impl Files {
@@ -101,7 +64,7 @@ impl Files {
             let entry = entry?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if (valid_digest(name) && !keep(name)
+            if (valid_draft_blob_digest(name) && !keep(name)
                 || name.starts_with(".state-") && name.ends_with(".tmp"))
                 && !entry.file_type()?.is_dir()
             {
@@ -116,7 +79,7 @@ impl Files {
         self.sweep_blobs(|_| false)
     }
 
-    pub(super) fn load_snapshot(&self) -> Result<Option<Snapshot>> {
+    pub(super) fn load_snapshot<S: DraftSnapshot>(&self) -> Result<Option<S>> {
         let Some(bytes) = self.load()? else {
             let _ = self.clear_blobs();
             return Ok(None);
@@ -124,10 +87,10 @@ impl Files {
         self.load_snapshot_from_bytes(&bytes).map(Some)
     }
 
-    pub(super) fn load_snapshot_from_bytes(&self, bytes: &[u8]) -> Result<Snapshot> {
-        let mut snapshot = parse(bytes)?;
+    pub(super) fn load_snapshot_from_bytes<S: DraftSnapshot>(&self, bytes: &[u8]) -> Result<S> {
+        let mut snapshot = S::decode_saved(bytes)?;
         let payloads = if self.blob_dir(false).is_ok_and(|dir| dir.is_some()) {
-            admitted(&snapshot, |digest, limit| {
+            snapshot.admitted_draft_blobs(|digest, limit| {
                 let bytes = self.load_file(&blob_name(digest), limit).ok()??;
                 (codenomad_client::speech::sha256_bytes_hex(&bytes) == digest)
                     .then(|| Arc::from(bytes))
@@ -136,18 +99,11 @@ impl Files {
             Payloads::new()
         };
         let _ = self.sweep_blobs(|digest| payloads.contains_key(digest));
-        for workspace in snapshot.tabs.iter_mut().filter_map(|tab| match tab {
-            Tab::Workspace(workspace) => Some(workspace),
-            Tab::Blank | Tab::SideCar(_) => None,
-        }) {
-            for parts in workspace.attachment_parts.values_mut() {
-                parts.set_blob_bytes(|digest| payloads.get(digest).cloned());
-            }
-        }
+        snapshot.attach_draft_blob_bytes(&payloads);
         Ok(snapshot)
     }
 
-    pub(in crate::platform::storage) fn save_snapshot_with(
+    pub(in crate::platform::storage) fn save_snapshot_with<S: DraftSnapshot>(
         &self,
         bytes: &[u8],
         payloads: &Payloads,
@@ -159,19 +115,19 @@ impl Files {
         if payloads.is_empty() && self.blob_dir(false)?.is_none() {
             return self.save_file_if("state.json", MAX_BYTES, bytes, still_current);
         }
-        let next = admitted(&parse(bytes)?, |digest, limit| {
+        let next = S::decode_saved(bytes)?.admitted_draft_blobs(|digest, limit| {
             payloads
                 .get(digest)
                 .filter(|bytes| bytes.len() <= limit)
                 .cloned()
         });
-        let previous = self.load()?.as_deref().map(parse).transpose()?;
-        let previous: BTreeSet<_> = previous
-            .iter()
-            .flat_map(parts)
-            .flat_map(SavedParts::blobs)
-            .map(|blob| blob.digest.as_str())
-            .collect();
+        let previous = self
+            .load()?
+            .as_deref()
+            .map(S::decode_saved)
+            .transpose()?
+            .map(|snapshot| snapshot.draft_blob_digests())
+            .unwrap_or_default();
         self.sweep_blobs(|digest| previous.contains(digest))?;
         let write = (|| -> Result<bool> {
             if self.blob_dir(!next.is_empty())?.is_some() {
@@ -184,7 +140,7 @@ impl Files {
                         .load_file(&name, payload.len())
                         .is_ok_and(|bytes| bytes.as_deref() == Some(payload.as_ref()))
                     {
-                        self.save_file(&name, MAX_FILE, payload)?;
+                        self.save_file(&name, MAX_DRAFT_BLOB_FILE, payload)?;
                     }
                 }
             }

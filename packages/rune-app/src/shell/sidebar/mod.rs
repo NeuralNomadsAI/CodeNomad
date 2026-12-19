@@ -37,7 +37,7 @@ pub(super) fn row_uses_compact_desktop_trigger(
         )
 }
 
-pub(crate) fn row_has_compact_desktop_trigger(s: &crate::State, id: &str) -> bool {
+pub(super) fn row_has_compact_desktop_trigger(s: &crate::State, id: &str) -> bool {
     if badges::row_has_badge(s, id) || super::session_actions::is_archived(s, id) {
         return true;
     }

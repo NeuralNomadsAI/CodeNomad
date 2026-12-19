@@ -16,7 +16,7 @@ pub(super) fn source(
     if !editable && !folds.has_regions() {
         return None;
     }
-    let wrap = crate::workspace::file_wrap(s);
+    let wrap = s.shell.file_wrap;
     let scope = ui.document.scope();
     if editable {
         let disabled = !ui.document.writable();

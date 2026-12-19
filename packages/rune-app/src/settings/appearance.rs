@@ -48,9 +48,9 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
             // keeping the shell at one Rune path.
             let root =
                 rune_theme_codenomad::layout::web_root(body, web::view(s, &prefs, more, cx), 0.0);
-            let auth = crate::chat::authentication::dialog(s).into_iter().collect();
+            let auth = s.direct_authentication.dialog(s).into_iter().collect();
             let mut menu = Vec::new();
-            crate::shell::render::popup_fallback(s, cx, &mut menu);
+            s.shell.popup_fallback(s, cx, &mut menu);
             rune_theme_codenomad::layout::with_overlays(
                 rune_theme_codenomad::layout::safe_area(
                     cx,

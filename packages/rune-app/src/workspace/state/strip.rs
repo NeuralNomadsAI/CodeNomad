@@ -24,15 +24,12 @@ pub(super) fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
     }
 }
 
-pub(super) fn matches_launcher(
-    target: &super::Entry,
-    launcher: Option<&crate::launcher::Launcher>,
-) -> bool {
+pub(super) fn matches_launcher(target: &super::Entry, screen: &crate::Screen) -> bool {
     let Tab::Workspace(w) = &target.saved else {
         return false;
     };
-    launcher.is_some_and(|l| {
-        if crate::launcher::matches_saved_backend(l, w) {
+    screen.launcher().is_some_and(|l| {
+        if l.matches_saved_backend(w) {
             target
                 .binding
                 .as_ref()
@@ -51,7 +48,7 @@ pub(super) fn matches_launcher(
 }
 
 pub(super) fn matches_launcher_host(target: &super::Entry, s: &State) -> bool {
-    matches_launcher(target, s.screen.launcher())
+    matches_launcher(target, &s.screen)
 }
 
 pub(super) fn entry_stopped(entry: &super::Entry, is_active: bool, s: &State) -> bool {

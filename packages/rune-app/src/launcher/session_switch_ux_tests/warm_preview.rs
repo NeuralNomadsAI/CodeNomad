@@ -26,7 +26,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Visit ses-warm first and settle its 24 hydrated messages.
         rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-warm")
             || rt.state.messages.len() != 24
             || rt
@@ -71,7 +71,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Switch away to ses-a so ses-warm is cached in memory with its bookmark.
         rt.update(|s, tx| super::super::choose(s, "ses-a".into(), tx));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-a")
             || rt
                 .state
@@ -125,7 +125,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Release placement while keeping /session-history/window gated.
         drop(release_placement);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while crate::workspace::active_session(&rt.state) != Some("ses-warm") {
             pump(&mut rt);
             assert!(Instant::now() < deadline, "placement did not bind ses-warm");
@@ -150,7 +150,7 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
 
         // Release authoritative window and verify silent reconciliation with Arc reuse.
         drop(release_window);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + super::SETTLE_DEADLINE;
         while rt
             .state
             .reader
@@ -202,7 +202,7 @@ fn warm_preview_frame_zero_isolates_usage_reading_and_inert_controls() {
         // Visit ses-usage-b (warm target) then ses-usage-a (departing session with distinct usage).
         for id in ["ses-usage-b", "ses-usage-a"] {
             rt.update(|s, tx| super::super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + super::SETTLE_DEADLINE;
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -313,7 +313,7 @@ fn warm_preview_cleared_on_auth_revocation_forget_and_delete() {
 
         for id in ["ses-warm", "ses-a"] {
             rt.update(|s, tx| super::super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + super::SETTLE_DEADLINE;
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -350,7 +350,7 @@ fn warm_preview_cleared_on_auth_revocation_forget_and_delete() {
         *gates.placement.lock().unwrap() = None;
         for id in ["ses-warm", "ses-a"] {
             rt.update(|s, tx| super::super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + super::SETTLE_DEADLINE;
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state
@@ -406,7 +406,7 @@ fn warm_preview_frame_zero_blocks_passive_observers_local_images_and_departing_p
         // then settle on departing ses-obs-a (tool output carrying shot.png).
         for id in ["ses-obs-b", "ses-obs-a"] {
             rt.update(|s, tx| super::super::choose(s, id.into(), tx));
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + super::SETTLE_DEADLINE;
             while crate::workspace::active_session(&rt.state) != Some(id)
                 || rt
                     .state

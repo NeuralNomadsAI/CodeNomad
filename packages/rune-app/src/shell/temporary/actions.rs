@@ -8,7 +8,7 @@ use crate::{
 use codenomad_client::bounded;
 use rune::Tx;
 
-pub(crate) fn trigger_reconnect_reconcile(s: &mut State) {
+pub(super) fn trigger_reconnect_reconcile(s: &mut State) {
     if !workspace::has_temporary_tabs(s) || !host_supports_temporary(s) {
         return;
     }
@@ -206,7 +206,7 @@ pub(super) fn spawn_abandon(
     });
 }
 
-pub(crate) fn queue_abandon(
+pub(super) fn queue_abandon(
     s: &mut State,
     backend: Backend,
     path: String,

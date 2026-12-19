@@ -14,22 +14,23 @@ mod background;
 pub(crate) use attention::{Attention, collect};
 mod in_app;
 mod messages;
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::shell::notifications) use crate::launcher::desktop_updates::DesktopNotice;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use in_app::test_update_bubbles;
 pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
     measure as measure_notices, open_history, sync_touch, tick as poll_app_notices, unread_badge,
 };
-#[cfg(mobile)]
-pub(crate) use messages::deliver_error_now;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use messages::{DesktopNotice, desktop_notice};
-pub(crate) use messages::{emit, emit_from, emit_outcome, local_error};
+pub(in crate::shell::notifications) use messages::desktop_notice;
+pub(in crate::shell) use messages::emit_from;
+pub(crate) use messages::{emit, emit_outcome, local_error};
 pub(crate) fn history_open(s: &State) -> bool {
     s.notifications.in_app.is_open()
 }
 
-pub(crate) fn relay_notice(s: &mut State, event: codenomad_client::transport::WorkspaceEvent) {
+fn relay_notice(s: &mut State, event: codenomad_client::transport::WorkspaceEvent) {
     if let Some((target, _)) = crate::workspace::notification_target(s)
         && let Some(source) = crate::settings::bound_backend(s)
     {
@@ -172,24 +173,20 @@ impl Default for Host {
     }
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delivery> {
-    if !rune_theme_codenomad::shell::live_caption() || cfg!(any(test, feature = "test-support")) {
-        return None;
-    }
-    let profile = crate::platform::data_profiles::active().ok()?;
-    let key = (profile.key != codenomad_desktop_webview::DEFAULT_PROFILE_KEY)
-        .then_some(profile.key.as_str());
-    match crate::platform::notifications::Delivery::for_rune_profile(key) {
-        Ok(delivery) => Some(delivery),
-        Err(error) => {
-            eprintln!("Windows notification initialization failed: {error}");
-            None
-        }
-    }
-}
-
 impl Host {
+    pub(crate) const fn relay_notice_fn(
+        &self,
+    ) -> fn(&mut State, codenomad_client::transport::WorkspaceEvent) {
+        relay_notice
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) const fn desktop_notice_fn(
+        &self,
+    ) -> for<'a> fn(&mut State, crate::launcher::desktop_updates::DesktopNotice<'a>) {
+        messages::desktop_notice
+    }
+
     pub(crate) fn has_visible_bubbles(&self) -> bool {
         self.in_app.has_visible_bubbles()
     }
@@ -215,9 +212,37 @@ impl Host {
         );
     }
 
+    pub(crate) fn enqueue_files_outcome(
+        &mut self,
+        source: crate::backend::Backend,
+        body: impl Into<String>,
+        error: bool,
+    ) {
+        self.enqueue_outcome(source, Category::Files, None, body, error);
+    }
+
+    #[cfg(mobile)]
+    pub(crate) fn deliver_error_now(
+        &mut self,
+        title: &str,
+        body: &str,
+        route: crate::settings::notification_routing::Route,
+        allow_focused: bool,
+        wake: &rune::Waker,
+    ) {
+        messages::deliver_error_now_into(self, title, body, route, allow_focused, wake);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_apk_notice(&mut self) -> bool {
         self.in_app.clear_apk_notice()
+    }
+
+    /// Records the main window's focus alone, for the app's focus hook; `focus_changed` follows on
+    /// the next frame with the side effects.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn record_focus(&mut self, focused: bool) {
+        self.focused = focused;
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -457,12 +482,6 @@ fn activate_notice(s: &mut State, target: Target) {
 
 #[cfg(test)]
 pub(crate) fn set_focus_for_test(s: &mut State, focused: bool) {
-    s.notifications.focused = focused;
-}
-
-/// Records the main window's focus alone, for the app's focus hook; `focus_changed` follows on the
-/// next frame with the side effects.
-pub(crate) fn record_focus(s: &mut State, focused: bool) {
     s.notifications.focused = focused;
 }
 

@@ -1,25 +1,20 @@
 use super::{
-    Backend, Cache, Project, ProjectScope, State, Tab, TextEdit, Tx, Workspace, activate, capture,
-    drafts, recover_missing_session_draft, same_folder, temporary,
+    Backend, Cache, Project, ProjectScope, State, Tab, TextEdit, Tx, Ui, Workspace, activate,
+    capture, drafts, recover_missing_session_draft, same_folder, temporary,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform;
 use std::collections::HashSet;
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TabHoldState {
-    Live,
-    Suspended,
-    Closed,
-}
-
-/// Browser authority belongs to the connected project occurrence, independently of its selection.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend)> {
-    let launcher = s.screen.launcher();
-    s.workspace.iter().flat_map(move |ui| {
-        ui.entries
+impl Ui {
+    /// Browser authority belongs to the connected project occurrence, independently of its selection.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn browser_projects<'a>(
+        &'a self,
+        s: &'a State,
+    ) -> impl Iterator<Item = (&'a str, Backend)> + 'a {
+        let launcher = s.screen.launcher();
+        self.entries
             .iter()
             .enumerate()
             .filter_map(move |(index, entry)| {
@@ -40,7 +35,7 @@ pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend
                 {
                     return None;
                 }
-                if index == ui.active {
+                if index == self.active {
                     let l = launcher?;
                     let current = l.connection.as_ref()?;
                     if l.project.as_ref().map(|p| &p.id) != Some(&project.id)
@@ -51,8 +46,8 @@ pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend
                     {
                         return None;
                     }
-                } else if inactive_tab_hold_state(s, &entry.key, Some(&project.id))
-                    != TabHoldState::Live
+                } else if self.inactive_tab_hold_state(&entry.key, Some(&project.id))
+                    != crate::preview::TabHoldState::Live
                 {
                     return None;
                 }
@@ -66,87 +61,177 @@ pub(crate) fn browser_projects(s: &State) -> impl Iterator<Item = (&str, Backend
                     },
                 ))
             })
-    })
-}
+    }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) fn browser_sessions<'a>(s: &'a State, tab: &str) -> impl Iterator<Item = &'a str> {
-    let entry = s
-        .workspace
-        .as_ref()
-        .and_then(|ui| ui.entries.iter().find(|e| e.key == tab));
-    entry
-        .into_iter()
-        .flat_map(|entry| entry.idle_markers.live_sessions())
-}
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn browser_sessions<'a>(
+        &'a self,
+        tab: &str,
+    ) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.entries
+            .iter()
+            .find(|e| e.key == tab)
+            .into_iter()
+            .flat_map(|entry| entry.idle_markers.live_sessions())
+    }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) fn inactive_tab_hold_state(
-    s: &State,
-    tab_key: &str,
-    workspace_id: Option<&str>,
-) -> TabHoldState {
-    let Some(ui) = s.workspace.as_ref() else {
-        return TabHoldState::Live;
-    };
-    let Some(entry) = ui.entries.iter().find(|entry| entry.key == tab_key) else {
-        return TabHoldState::Closed;
-    };
-    if let Some(ws_id) = workspace_id {
-        let same_project = entry
-            .project
-            .as_ref()
-            .is_some_and(|project| project.id == ws_id)
-            || (entry.project.is_none()
-                && entry
-                    .binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.workspace == ws_id));
-        if !same_project
-            || entry
-                .cache
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) fn inactive_tab_hold_state(
+        &self,
+        tab_key: &str,
+        workspace_id: Option<&str>,
+    ) -> crate::preview::TabHoldState {
+        let Some(entry) = self.entries.iter().find(|entry| entry.key == tab_key) else {
+            return crate::preview::TabHoldState::Closed;
+        };
+        if let Some(ws_id) = workspace_id {
+            let same_project = entry
+                .project
                 .as_ref()
-                .is_some_and(|cache| cache.workspace_stopped(ws_id))
-        {
-            return TabHoldState::Closed;
+                .is_some_and(|project| project.id == ws_id)
+                || (entry.project.is_none()
+                    && entry
+                        .binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.workspace == ws_id));
+            if !same_project
+                || entry
+                    .cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.workspace_stopped(ws_id))
+            {
+                return crate::preview::TabHoldState::Closed;
+            }
+        }
+        if entry.cache.as_ref().is_some_and(Cache::is_hold_suspended) {
+            return crate::preview::TabHoldState::Suspended;
+        }
+        crate::preview::TabHoldState::Live
+    }
+
+    pub(crate) fn active_workspace(&self) -> Option<(&str, &Workspace)> {
+        let entry = self.entries.get(self.active)?;
+        let Tab::Workspace(saved) = &entry.saved else {
+            return None;
+        };
+        Some((&entry.key, saved))
+    }
+
+    pub(crate) fn active_session(&self) -> Option<&str> {
+        match &self.entries[self.active].saved {
+            Tab::Workspace(w) => w.active_session_id.as_deref(),
+            Tab::Blank | Tab::SideCar(_) => None,
         }
     }
-    if entry.cache.as_ref().is_some_and(Cache::is_hold_suspended) {
-        return TabHoldState::Suspended;
+
+    pub(crate) fn input_ready(&self) -> bool {
+        self.ready
     }
-    TabHoldState::Live
-}
 
-pub(crate) fn active_workspace(s: &State) -> Option<(&str, &Workspace)> {
-    let ui = s.workspace.as_ref()?;
-    let entry = ui.entries.get(ui.active)?;
-    let Tab::Workspace(saved) = &entry.saved else {
-        return None;
-    };
-    Some((&entry.key, saved))
-}
+    pub(crate) fn schedule_catalogue(&mut self) {
+        if cfg!(not(target_arch = "wasm32")) {
+            self.entries[self.active].catalogue.schedule(self.clock);
+        }
+    }
 
-pub(crate) fn contains_project(s: &State, id: &str) -> bool {
-    s.workspace.as_ref().is_some_and(|ui| {
-        ui.entries.iter().any(|entry| {
+    pub(crate) fn contains_project(&self, id: &str) -> bool {
+        self.entries.iter().any(|entry| {
             entry
                 .project
                 .as_ref()
                 .is_some_and(|project| project.id == id)
         })
-    })
-}
+    }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn revoke_cached_sessions(s: &mut State) {
-    let Some(ui) = &mut s.workspace else {
-        return;
-    };
-    for entry in &mut ui.entries {
-        if let Some(cache) = &mut entry.cache {
-            cache.revoke_pairing();
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native_window_store(&self) -> Option<platform::storage::Store> {
+        self.persistence.store.clone()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn revoke_cached_sessions(&mut self) {
+        for entry in &mut self.entries {
+            if let Some(cache) = &mut entry.cache {
+                cache.revoke_pairing();
+            }
         }
     }
+
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    pub(crate) fn profile_policy_changed(
+        &mut self,
+        policy: platform::storage::windows::RestorePolicy,
+    ) {
+        if let Some(store) = &self.persistence.store {
+            store.refresh_profile_control();
+        }
+        self.persistence.profile_policy = Some(policy);
+    }
+
+    pub(crate) fn waiting_saved_server(&self, s: &State) -> Option<(&str, &str)> {
+        let l = s.screen.launcher()?;
+        if !self.ready || l.saved_server.is_some() || l.project.is_some() || l.pending {
+            return None;
+        }
+        let active = &self.entries[self.active];
+        if active.server_restore_cancelled {
+            return None;
+        }
+        let Tab::Workspace(saved) = &active.saved else {
+            return None;
+        };
+        let id = saved.backend_id.as_deref()?;
+        (!matches!(id, "external" | "web")).then_some((id, saved.server_id.as_deref()?))
+    }
+
+    pub(crate) fn active_binding(&self) -> Option<&Backend> {
+        self.entries
+            .get(self.active)
+            .and_then(|entry| entry.binding.as_ref())
+    }
+
+    pub(crate) fn has_cached_conversation_stream_for(&self, backend: &Backend) -> bool {
+        self.entries.iter().any(|entry| {
+            entry
+                .cache
+                .as_ref()
+                .is_some_and(Cache::has_conversation_stream)
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
+        })
+    }
+
+    pub(crate) fn collect_cached_conversation_stream_clients_for(
+        &self,
+        backend: &Backend,
+        clients: &mut Vec<(String, bool)>,
+    ) {
+        for entry in &self.entries {
+            if let Some(cache) = &entry.cache
+                && cache.has_conversation_stream()
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
+                && let Some(id) = cache.conversation_client_id()
+                && !clients.iter().any(|(existing, _)| existing == id)
+            {
+                clients.push((id.to_owned(), cache.has_healthy_conversation_stream()));
+            }
+        }
+    }
+}
+
+pub(crate) fn active_workspace(s: &State) -> Option<(&str, &Workspace)> {
+    s.workspace.as_ref()?.active_workspace()
+}
+
+pub(crate) fn contains_project(s: &State, id: &str) -> bool {
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.contains_project(id))
 }
 
 pub(crate) fn busy(s: &State) -> bool {
@@ -158,20 +243,11 @@ pub(crate) fn busy(s: &State) -> bool {
 }
 
 pub fn input_ready(s: &State) -> bool {
-    s.workspace.as_ref().is_none_or(|ui| ui.ready)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn native_window_store(s: &State) -> Option<platform::storage::Store> {
-    s.workspace.as_ref()?.persistence.store.clone()
+    s.workspace.as_ref().is_none_or(Ui::input_ready)
 }
 
 pub fn active_session(s: &State) -> Option<&str> {
-    let ui = s.workspace.as_ref()?;
-    match &ui.entries[ui.active].saved {
-        Tab::Workspace(w) => w.active_session_id.as_deref(),
-        Tab::Blank | Tab::SideCar(_) => None,
-    }
+    s.workspace.as_ref()?.active_session()
 }
 
 pub fn unselect_session(s: &mut State, id: &str) -> bool {
@@ -244,12 +320,7 @@ pub fn prepare_open(s: &mut State, tx: &mut Tx) -> bool {
         let (folder, server) = s
             .screen
             .launcher()
-            .map(|l| {
-                (
-                    l.folder.text.clone(),
-                    crate::launcher::saved_server::capture(l),
-                )
-            })
+            .map(|l| (l.folder.text.clone(), l.capture_saved_server()))
             .unwrap_or_default();
         super::tabs::append_tab_on_server(s, Tab::Blank, server, tx);
         if let Some(l) = s.screen.launcher_mut() {
@@ -267,10 +338,7 @@ pub fn connected(s: &mut State) {
         l.openings = ui.openings.clone();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let booting = s
-        .screen
-        .launcher()
-        .is_some_and(crate::launcher::Launcher::booting);
+    let booting = s.screen.launcher().is_some_and(|l| l.booting());
     #[cfg(not(target_arch = "wasm32"))]
     let directory = s
         .screen
@@ -320,16 +388,13 @@ pub fn connected(s: &mut State) {
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) fn profile_policy_changed(
     s: &mut State,
     policy: platform::storage::windows::RestorePolicy,
 ) {
     if let Some(ui) = s.workspace.as_mut() {
-        if let Some(store) = &ui.persistence.store {
-            store.refresh_profile_control();
-        }
-        ui.persistence.profile_policy = Some(policy);
+        ui.profile_policy_changed(policy);
     }
 }
 
@@ -368,7 +433,7 @@ pub(crate) fn renew_connection(s: &mut State) {
             }
             // Activation restores the launcher's connection from the tab's selection.
             if current.client.relayed() {
-                item.selected_server = crate::launcher::saved_server::capture(launcher);
+                item.selected_server = launcher.capture_saved_server();
             }
             if index != ui.active
                 && item.cache.is_some()
@@ -404,23 +469,6 @@ pub fn resume(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn waiting_saved_server(s: &State) -> Option<(&str, &str)> {
-    let l = s.screen.launcher()?;
-    let ui = s.workspace.as_ref().filter(|ui| ui.ready)?;
-    if l.saved_server.is_some() || l.project.is_some() || l.pending {
-        return None;
-    }
-    let active = &ui.entries[ui.active];
-    if active.server_restore_cancelled {
-        return None;
-    }
-    let Tab::Workspace(saved) = &active.saved else {
-        return None;
-    };
-    let id = saved.backend_id.as_deref()?;
-    (!matches!(id, "external" | "web")).then_some((id, saved.server_id.as_deref()?))
-}
-
 pub(crate) fn cancel_saved_server_restore(s: &mut State) {
     if let Some(ui) = &mut s.workspace {
         ui.entries[ui.active].server_restore_cancelled = true;
@@ -433,7 +481,7 @@ pub(crate) fn resume_saved_server(s: &mut State) {
     };
     let Some(l) = s.screen.launcher() else { return };
     let item = &mut ui.entries[ui.active];
-    item.selected_server = crate::launcher::saved_server::capture(l);
+    item.selected_server = l.capture_saved_server();
     if l.project.is_none()
         && item.project.is_none()
         && let Tab::Workspace(saved) = &item.saved
@@ -443,7 +491,7 @@ pub(crate) fn resume_saved_server(s: &mut State) {
                 .map(|selected| selected.profile.id.as_str())
     {
         let saved = saved.clone();
-        crate::launcher::restore(s, saved);
+        crate::workspace::hooks::launcher_restore(s, saved);
     }
 }
 
@@ -458,40 +506,19 @@ pub fn retry(s: &mut State, tx: &mut Tx) {
     resume(s, tx);
 }
 
-pub(in crate::workspace) fn primary_backend_scope(
-    l: &crate::launcher::Launcher,
-) -> (Option<String>, Option<String>) {
-    if l.has_local_host() {
-        (None, None)
-    } else {
-        let backend_id = Some(if cfg!(target_arch = "wasm32") {
-            "web".into()
-        } else {
-            "external".into()
-        });
-        let server_id = crate::launcher::saved_server::host_server_id(l).map(str::to_owned);
-        (backend_id, server_id)
-    }
-}
-
-pub(in crate::workspace) fn backend_scope(
-    l: &crate::launcher::Launcher,
-) -> (Option<String>, Option<String>) {
-    if let Some(selected) = &l.saved_server {
-        return (Some(selected.profile.id.clone()), l.server_id.clone());
-    }
-    primary_backend_scope(l)
-}
-
 pub fn opened(s: &mut State, project: &Project) {
     let recent_name = (!project.temporary)
-        .then(|| crate::launcher::device_tabs::folder_name(s, &project.path))
+        .then(|| {
+            s.screen
+                .launcher()
+                .and_then(|l| l.device_folder_name(s, &project.path))
+        })
         .flatten();
     let temporary_base_name = s.workspace_hooks.temporary_base_name;
     let (Some(ui), Some(l)) = (&mut s.workspace, s.screen.launcher()) else {
         return;
     };
-    let (backend_id, _) = backend_scope(l);
+    let (backend_id, _) = l.backend_scope();
     let occurrence = (0..super::super::MAX_TABS as u64).find(|ordinal| !ui.entries.iter().any(|entry| {
         matches!(&entry.saved, Tab::Workspace(w) if same_folder(&w.folder, &project.path) && w.backend_id == backend_id && (backend_id.is_none() || w.server_id == l.server_id) && w.occurrence == *ordinal)
     })).unwrap_or(0);
@@ -612,7 +639,7 @@ pub fn opened(s: &mut State, project: &Project) {
         ui.sidecar_activation = None;
     }
     let item = &mut ui.entries[ui.active];
-    item.selected_server = crate::launcher::saved_server::capture(l);
+    item.selected_server = l.capture_saved_server();
     item.project = Some(project.clone());
     item.binding = l.connection.clone();
     item.background_only = false;
@@ -645,10 +672,8 @@ pub(crate) fn clear_failed_background_restore(s: &mut State) {
 }
 
 pub fn schedule_catalogue(s: &mut State) {
-    if cfg!(not(target_arch = "wasm32"))
-        && let Some(ui) = &mut s.workspace
-    {
-        ui.entries[ui.active].catalogue.schedule(ui.clock);
+    if let Some(ui) = &mut s.workspace {
+        ui.schedule_catalogue();
     }
 }
 
@@ -659,19 +684,6 @@ pub fn schedule_catalogue_refresh(s: &mut State) {
     #[cfg(target_arch = "wasm32")]
     if let Some(l) = s.screen.launcher_mut() {
         l.linked.mark_reload();
-    }
-}
-
-fn active_stream_matches_backend(s: &State, backend: &Backend) -> bool {
-    let active_binding = s
-        .workspace
-        .as_ref()
-        .and_then(|ui| ui.entries.get(ui.active))
-        .and_then(|entry| entry.binding.as_ref())
-        .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()));
-    match active_binding {
-        Some(binding) => binding.client.same_connection(&backend.client),
-        None => s.screen.launcher().is_none(),
     }
 }
 
@@ -690,25 +702,6 @@ pub fn has_conversation_stream(s: &State) -> bool {
         })
 }
 
-pub fn has_conversation_stream_for(s: &State, backend: &Backend) -> bool {
-    (s.incoming
-        .as_ref()
-        .is_some_and(|incoming| !incoming.is_closed())
-        && active_stream_matches_backend(s, backend))
-        || s.workspace.as_ref().is_some_and(|ui| {
-            ui.entries.iter().any(|entry| {
-                entry
-                    .cache
-                    .as_ref()
-                    .is_some_and(Cache::has_conversation_stream)
-                    && entry
-                        .binding
-                        .as_ref()
-                        .is_some_and(|binding| binding.client.same_connection(&backend.client))
-            })
-        })
-}
-
 #[cfg(test)]
 pub fn conversation_stream_clients(s: &State) -> Vec<(String, bool)> {
     let mut clients = Vec::new();
@@ -723,34 +716,6 @@ pub fn conversation_stream_clients(s: &State) -> Vec<(String, bool)> {
         for entry in &ui.entries {
             if let Some(cache) = &entry.cache
                 && cache.has_conversation_stream()
-                && let Some(id) = cache.conversation_client_id()
-                && !clients.iter().any(|(existing, _)| existing == id)
-            {
-                clients.push((id.to_owned(), cache.has_healthy_conversation_stream()));
-            }
-        }
-    }
-    clients
-}
-
-pub fn conversation_stream_clients_for(s: &State, backend: &Backend) -> Vec<(String, bool)> {
-    let mut clients = Vec::new();
-    if s.incoming
-        .as_ref()
-        .is_some_and(|incoming| !incoming.is_closed())
-        && active_stream_matches_backend(s, backend)
-        && let Some(id) = &s.conversation_client_id
-    {
-        clients.push((id.clone(), s.conversation_stream_connected));
-    }
-    if let Some(ui) = &s.workspace {
-        for entry in &ui.entries {
-            if let Some(cache) = &entry.cache
-                && cache.has_conversation_stream()
-                && entry
-                    .binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.client.same_connection(&backend.client))
                 && let Some(id) = cache.conversation_client_id()
                 && !clients.iter().any(|(existing, _)| existing == id)
             {

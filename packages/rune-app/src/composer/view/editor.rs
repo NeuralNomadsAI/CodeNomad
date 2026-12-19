@@ -1,7 +1,5 @@
 use super::super::picker::item_key;
 use super::input::{changed, key};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::platform;
 use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::layout;
@@ -96,7 +94,7 @@ pub(super) fn editor(
             })
             .on_drop_files(move |s: &mut State, paths, _| {
                 if s.current_scope(&scope) {
-                    platform::device_picker::drop_files(s, paths);
+                    super::super::device_picker::drop_files(s, paths);
                 }
             })
     };

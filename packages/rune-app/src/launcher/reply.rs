@@ -4,7 +4,6 @@ use super::{
     sessions::{
         self, bind, bind_created, dismiss_origin_panel, retire_session, retry_mission_conversation,
     },
-    set_project,
     stream::{spawn_detached_reconcile, spawn_detached_reconcile_with},
 };
 #[cfg(target_arch = "wasm32")]
@@ -14,9 +13,17 @@ use crate::{
     backend::Backend,
     catalog::{Project, Session, Sessions},
     history::Result,
+    settings::notification_routing::Category,
 };
 use rune::{Tx, edit::TextEdit};
 use std::collections::{HashMap, HashSet};
+
+fn notify_error(s: &mut State, category: Category, key: &'static str) {
+    if let Some(source) = crate::settings::notification_source(s) {
+        s.notifications
+            .enqueue_outcome(source, category, None, crate::strings::t(key), true);
+    }
+}
 
 pub(super) struct ReplyContext {
     pub(super) selected: Option<String>,
@@ -164,7 +171,8 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             if stale_connection && temporary_cleanup.is_some() {
                 drop(opening);
                 if let Some((backend, path, req_id)) = temporary_cleanup {
-                    crate::shell::temporary::queue_abandon(s, backend, path, req_id);
+                    let abandon = s.temporary.queue_abandon_fn();
+                    abandon(s, backend, path, req_id);
                 }
                 tx.instant();
                 return true;
@@ -172,7 +180,8 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             if opening.adopt().is_err() {
                 l.error = Some("rune.open_error");
                 if let Some((backend, path, req_id)) = temporary_cleanup {
-                    crate::shell::temporary::queue_abandon(s, backend, path, req_id);
+                    let abandon = s.temporary.queue_abandon_fn();
+                    abandon(s, backend, path, req_id);
                 }
                 tx.instant();
                 return true;
@@ -315,49 +324,25 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 l.search_results.invalidate();
             }
             l.error = Some("sessionList.reload.error");
-            crate::shell::notifications::emit_outcome(
-                s,
-                crate::shell::notifications::Category::Sessions,
-                None,
-                crate::strings::t("sessionList.reload.error"),
-                true,
-            );
+            notify_error(s, Category::Sessions, "sessionList.reload.error");
             if !stopped_in_flight {
                 crate::workspace::schedule_blank_cleanup(s, &created_id);
             }
         }
         Ok(Reply::CreatePrecheckFailed) => {
             l.error = Some("sessionList.reload.error");
-            crate::shell::notifications::emit_outcome(
-                s,
-                crate::shell::notifications::Category::Sessions,
-                None,
-                crate::strings::t("sessionList.reload.error"),
-                true,
-            );
+            notify_error(s, Category::Sessions, "sessionList.reload.error");
         }
         Ok(Reply::CreateRejected) => {
             l.error = Some("rune.create_error");
-            crate::shell::notifications::emit_outcome(
-                s,
-                crate::shell::notifications::Category::Sessions,
-                None,
-                crate::strings::t("rune.create_error"),
-                true,
-            );
+            notify_error(s, Category::Sessions, "rune.create_error");
         }
         Ok(Reply::CreateUncertainLinked(directory)) => {
             l.creation_uncertain = true;
             l.creation_uncertain_linked = Some(directory);
             l.linked.mark_reload();
             l.error = Some("rune.create_error");
-            crate::shell::notifications::emit_outcome(
-                s,
-                crate::shell::notifications::Category::Sessions,
-                None,
-                crate::strings::t("rune.create_error"),
-                true,
-            );
+            notify_error(s, Category::Sessions, "rune.create_error");
         }
         Ok(Reply::Selected(_occurrence, missing, selection, dismiss)) => {
             let selection_blocked = blocked;
@@ -493,13 +478,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         l.error = Some("sessionList.reload.error");
                     }
                     if !recovered_any {
-                        crate::shell::notifications::emit_outcome(
-                            s,
-                            crate::shell::notifications::Category::Sessions,
-                            None,
-                            crate::strings::t("sessionList.reload.error"),
-                            true,
-                        );
+                        notify_error(s, Category::Sessions, "sessionList.reload.error");
                     }
                 }
             }
@@ -642,16 +621,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     crate::workspace::clear_failed_background_restore(s);
                 }
                 if matches!(key, "rune.restore_error" | "rune.open_error") {
-                    use crate::shell::notifications::{Category, emit_outcome};
-                    emit_outcome(s, Category::Projects, None, crate::strings::t(key), true);
+                    notify_error(s, Category::Projects, key);
                 } else if matches!(key, "sessionList.reload.error" | "rune.create_error") {
-                    crate::shell::notifications::emit_outcome(
-                        s,
-                        crate::shell::notifications::Category::Sessions,
-                        None,
-                        crate::strings::t(key),
-                        true,
-                    );
+                    notify_error(s, Category::Sessions, key);
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -690,7 +662,7 @@ fn finish_opened(
     l.folder = TextEdit::new(&project.path);
     l.removed_recents
         .retain(|path| !codenomad_client::same_server_path(path, &project.path));
-    set_project(l, Some(project.clone()));
+    l.set_project(Some(project.clone()));
     l.linked = Default::default();
     l.creation_uncertain = false;
     l.creation_uncertain_linked = None;

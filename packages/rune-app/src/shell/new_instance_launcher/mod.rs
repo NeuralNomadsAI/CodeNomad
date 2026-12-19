@@ -64,6 +64,14 @@ pub(crate) struct LauncherMenu {
 }
 
 impl LauncherMenu {
+    pub(crate) fn is_open(&self, scope: &Rc<()>) -> bool {
+        self.open
+            && self
+                .scope
+                .as_ref()
+                .is_some_and(|owner| Rc::ptr_eq(owner, scope))
+    }
+
     pub(crate) fn dismiss(&mut self) {
         self.open = false;
         self.scope = None;
@@ -82,12 +90,7 @@ fn blocked_for_open(s: &State) -> bool {
 }
 
 pub(crate) fn is_open(s: &State) -> bool {
-    s.shell.new_instance_launcher.open
-        && s.shell
-            .new_instance_launcher
-            .scope
-            .as_ref()
-            .is_some_and(|scope| s.current_scope(scope))
+    s.shell.new_instance_launcher.is_open(&s.input_scope)
 }
 
 pub(crate) fn is_composing(s: &State) -> bool {

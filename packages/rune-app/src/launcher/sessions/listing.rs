@@ -40,22 +40,36 @@ where
     protected
 }
 
+impl Launcher {
+    pub(crate) fn protected_session_ids_for(
+        &self,
+        active: Option<&str>,
+        mut protected: HashSet<String>,
+    ) -> HashSet<String> {
+        if let Some(active_id) = active {
+            protected.insert(active_id.to_owned());
+        }
+        if let (Some(backend), Some(project)) = (&self.connection, &self.project) {
+            protected.retain(|id| {
+                active == Some(id.as_str()) || !backend.is_session_archived(project, id)
+            });
+            protected =
+                collect_protected_ancestors(protected, |id| backend.session_parent_id(project, id));
+        }
+        protected
+    }
+}
+
 /// Collect session IDs that must survive non-deletion refreshes: the active session,
 /// every favorite session, and every observed ancestor of those sessions.
-pub(crate) fn protected_session_ids(s: &State) -> HashSet<String> {
+pub(in crate::launcher) fn protected_session_ids(s: &State) -> HashSet<String> {
     let active = crate::workspace::active_session(s).map(str::to_owned);
-    let mut protected = crate::shell::session_actions::favorite_ids(s);
-    if let Some(active_id) = active.as_ref() {
-        protected.insert(active_id.clone());
+    let mut protected = s.session_actions.favorite_ids();
+    if let Some(l) = s.screen.launcher() {
+        return l.protected_session_ids_for(active.as_deref(), protected);
     }
-    if let Some(l) = s.screen.launcher()
-        && let (Some(backend), Some(project)) = (&l.connection, &l.project)
-    {
-        protected.retain(|id| {
-            active.as_deref() == Some(id.as_str()) || !backend.is_session_archived(project, id)
-        });
-        protected =
-            collect_protected_ancestors(protected, |id| backend.session_parent_id(project, id));
+    if let Some(active_id) = active {
+        protected.insert(active_id);
     }
     protected
 }

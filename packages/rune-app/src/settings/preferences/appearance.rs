@@ -67,6 +67,58 @@ impl Preferences {
         }
     }
 
+    fn font_family(&self, choice: Choice, key: &str) -> Option<String> {
+        if let Some(requested) = self.config.requested_optional_text(choice) {
+            return requested.map(str::to_owned);
+        }
+        self.saved(Owner::Config)?["settings"][key]
+            .as_str()
+            .and_then(crate::settings::fonts::normalize_font_family)
+    }
+
+    pub(in crate::settings) fn ui_font_family(&self) -> Option<String> {
+        self.font_family(Choice::UiFontFamily, "uiFontFamily")
+    }
+
+    pub(in crate::settings) fn mono_font_family(&self) -> Option<String> {
+        self.font_family(Choice::MonoFontFamily, "monoFontFamily")
+    }
+
+    pub(in crate::settings) fn fonts_failed(&self) -> bool {
+        self.config.choice_failed(Choice::UiFontFamily)
+            || self.config.choice_failed(Choice::MonoFontFamily)
+    }
+
+    fn set_font_family(&mut self, choice: Choice, key: &str, value: Option<String>) {
+        let normalized = value
+            .as_deref()
+            .and_then(crate::settings::fonts::normalize_font_family);
+        if self.locale_ready()
+            && self.can_retry()
+            && (normalized != self.font_family(choice, key) || self.config.choice_failed(choice))
+        {
+            self.config.stage_optional_text(choice, normalized);
+            self.revision += 1;
+            for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+                wake();
+            }
+        }
+    }
+
+    pub(in crate::settings) fn set_ui_font_family(&mut self, value: Option<String>) {
+        self.set_font_family(Choice::UiFontFamily, "uiFontFamily", value);
+    }
+
+    pub(in crate::settings) fn set_mono_font_family(&mut self, value: Option<String>) {
+        self.set_font_family(Choice::MonoFontFamily, "monoFontFamily", value);
+    }
+
+    pub(in crate::settings) fn resolved_font_families(&self) -> (String, String) {
+        let ui = self.ui_font_family();
+        let mono = self.mono_font_family();
+        crate::settings::fonts::resolved_font_families(ui.as_deref(), mono.as_deref())
+    }
+
     pub fn locale_display(&self) -> Option<&'static str> {
         self.config
             .requested(Choice::Locale)

@@ -92,19 +92,25 @@ impl Host {
     pub(crate) fn is_sweeping(&self) -> bool {
         self.sweep.is_some()
     }
+
+    pub(crate) fn is_deleting_session(&self, project_id: &str, session_id: &str) -> bool {
+        self.sweep.as_ref().is_some_and(|sweep| {
+            sweep.project.id == project_id
+                && sweep
+                    .in_flight
+                    .iter()
+                    .any(|active| active.deleting && active.session_id == session_id)
+        })
+    }
 }
 
 /// Returns `true` while a `POST /session-cleanup/:sessionId` deletion is already in flight
 /// on the server for `(project_id, session_id)` (manual or automatic), so callers do not
 /// open a session mid-delete.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn is_deleting_session(s: &State, project_id: &str, session_id: &str) -> bool {
-    s.blank_cleanup.sweep.as_ref().is_some_and(|sweep| {
-        sweep.project.id == project_id
-            && sweep
-                .in_flight
-                .iter()
-                .any(|active| active.deleting && active.session_id == session_id)
-    }) || workspace::auto_cleanup_is_deleting_session(s, project_id, session_id)
+    s.blank_cleanup.is_deleting_session(project_id, session_id)
+        || workspace::auto_cleanup_is_deleting_session(s, project_id, session_id)
 }
 
 /// Synchronously aborts any in-flight blank-cleanup preflight targeting `session_id`

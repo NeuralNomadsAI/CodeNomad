@@ -8,9 +8,9 @@ pub use tabs::{
     workspace_recent_folders,
 };
 pub(crate) use tabs::{
-    active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs, move_tab,
-    open_host_sidecar_tabs, open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab,
-    open_tab_for_host_sidecar, open_tab_for_remote_sidecar, server_browse_slot, sidecar_tab_active,
+    active_sidecar_tab_key, close_unlisted_sidecar_tabs, move_tab, open_host_sidecar_tabs,
+    open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, open_tab_for_host_sidecar,
+    open_tab_for_remote_sidecar, server_browse_slot,
 };
 
 mod background_restore;
@@ -26,8 +26,8 @@ pub(crate) use idle_markers::Tracker;
 pub(crate) use idle_markers::{
     SessionRowStatus, SessionStatus, active_has_clearable_badges, clear_session_badge,
     forget_deleted_session_markers, icon_session_status, session_badge_state, session_children_ids,
-    session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
-    session_status_version, viewed_session,
+    session_live_ids, session_parent_id, session_pending_input_ids, session_status_version,
+    viewed_session,
 };
 #[cfg(test)]
 pub(crate) use idle_markers::{fixture_confirm_session_absent, fixture_session_marker};
@@ -59,70 +59,65 @@ pub(crate) use blank_cleanup::{
     is_deleting_session as auto_cleanup_is_deleting_session, schedule as schedule_blank_cleanup,
 };
 pub(crate) use catalogue::refresh_in_flight as catalogue_refresh_in_flight;
-#[cfg(test)]
-pub(crate) use drafts::adopt_recovered_draft;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use drafts::bound;
+#[cfg(test)]
 pub(crate) use drafts::{
-    MAX_WINDOW_DEVICE_FILES, attachment_draft_admissible, bound_with_adopt, capture,
+    MAX_WINDOW_DEVICE_FILES, adopt_recovered_draft, bound_with_adopt, has_unconfirmed,
+    matches_saved_command, session_deleted_hook,
+};
+pub(crate) use drafts::{
+    attachment_draft_admissible, bound_with_adopt_and_checkout, capture,
     check_restored_draft_sessions, confirm_unconfirmed, draft_changed, finish_saved_command,
-    has_saved_command, has_unconfirmed, matches_saved_command,
     note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
-    pasted_draft_admissible, pending_prompt_ids, prompt_post_pending, prompt_receipts_full,
-    reconcile_saved_shells, recover_missing_session_draft, release_prompt,
-    resume_restored_draft_checks, session_deleted_hook, sync_no_session_draft,
-    unconfirmed_drafts_full, window_inline_usage_without_history,
+    pasted_draft_admissible, reconcile_saved_shells, recover_missing_session_draft, release_prompt,
+    resume_restored_draft_checks, settle_unconfirmed_pending, sync_no_session_draft,
+    window_inline_usage_without_history,
 };
 pub(crate) use lifecycle::busy;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use lifecycle::native_window_store;
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use lifecycle::profile_policy_changed;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use lifecycle::revoke_cached_sessions;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) use lifecycle::{
-    TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state,
-};
 pub use lifecycle::{
-    active_session, connected, conversation_stream_clients_for, has_conversation_stream_for,
-    input_ready, opened, prepare_open, resume, retry, schedule_catalogue,
-    schedule_catalogue_refresh, unselect_missing, unselect_session,
+    active_session, connected, input_ready, opened, prepare_open, resume, retry,
+    schedule_catalogue, schedule_catalogue_refresh, unselect_missing, unselect_session,
 };
 pub(crate) use lifecycle::{
     active_workspace, cancel_saved_server_restore, clear_failed_background_restore,
-    contains_project, renew_connection, resume_saved_server, waiting_saved_server,
+    contains_project, renew_connection, resume_saved_server,
 };
-pub(super) use lifecycle::{backend_scope, primary_backend_scope};
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
 pub(crate) use notification::{
     Activation, NotificationTarget, can_switch_for_notification, check_notification,
-    notification_target, observes_notification, open_notification, open_session_tab_target,
-    owns_notification, switch_tab_for_child, workspace_notification,
+    notification_target, observes_notification, open_notification, owns_notification,
+    switch_tab_for_child, workspace_notification,
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use observation::poll_cached_notifications;
-#[cfg(test)]
-pub(crate) use panel_state::files_tab;
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+pub use panel_state::file_wrap;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use panel_state::set_files_tab;
-pub use panel_state::{
-    capture_files_mode, file_wrap, panel_width, restore_files_mode, toggle_file_wrap,
-};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub use panel_state::toggle_file_wrap;
+pub use panel_state::{capture_files_mode, panel_width, restore_files_mode};
 pub(crate) use panel_state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, has_detached_panels,
     has_unopened_detached_panels, mission_confirmation, mission_delete_open, mission_event,
-    mission_has_reader, mission_navigation_still_valid, mission_observation_project, mission_panel,
-    mission_reader, mission_supported, missions_composing, reconcile_detached_online,
-    restore_mission_reader_focus, retry_stale_mission_follow, right_panel_tab, set_detached_online,
-    set_right_panel_tab, stop_unlisted_detached, suspend_missions,
+    mission_has_reader, mission_navigation_still_valid, mission_panel, mission_reader,
+    mission_supported, missions_composing, reconcile_detached_online, restore_mission_reader_focus,
+    retry_stale_mission_follow, right_panel_tab, set_detached_online, set_right_panel_tab,
+    stop_unlisted_detached,
 };
+#[cfg(test)]
+pub(crate) use panel_state::{files_tab, mission_observation_project};
 pub(crate) use polling::event_workspace_id;
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
 pub(crate) use strip::{tab_is_temporary_workspace, tab_strip_projection};
 #[cfg(test)]
 pub(crate) use tabs::open_tab_for_workspace;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use tabs::sidecar_tab_active;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use wake_lock::has_wake_lock_eligible_work;
 
@@ -138,7 +133,7 @@ use rune::{Tx, edit::TextEdit};
 use std::collections::HashSet;
 
 pub(super) struct Entry {
-    selected_server: Option<crate::launcher::saved_server::Selection>,
+    selected_server: Option<super::saved_server::Selection>,
     /// A saved server's SideCar shown in this tab, with that server's connection. Kept for this
     /// run only: the tab saves as a blank tab.
     remote_sidecar: Option<(codenomad_client::sidecars::SideCar, Backend)>,
@@ -157,9 +152,9 @@ pub(super) struct Entry {
     creation_uncertain_linked: Option<String>,
     rebind_after_send: Option<String>,
     next: Option<String>,
-    linked: crate::launcher::linked::Linked,
+    linked: super::linked::Linked,
     consumed_cursors: HashSet<u64>,
-    visits: crate::launcher::Visits,
+    visits: super::Visits,
     catalogue: catalogue::Refresh,
     blank_cleanup: blank_cleanup::Runner,
     idle_markers: idle_markers::Tracker,

@@ -61,7 +61,7 @@ pub(in crate::workspace::state) fn close_with_uuid(
                     backend.client.supports("temporary-workspaces")
                         && !(l.server_id.is_none() && backend.client.needs_capability_recheck())
                 })
-                && crate::launcher::matches_saved_backend(l, saved)
+                && l.matches_saved_backend(saved)
         })
     });
     if can_restore_unopened_temporary {
