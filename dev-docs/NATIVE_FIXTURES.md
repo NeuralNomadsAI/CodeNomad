@@ -146,11 +146,11 @@ bun scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-bina
 `RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute paths to binaries built from the checkout.
 With `CARGO_TARGET_DIR` set, both debug binaries are read from that directory.
 Otherwise the server uses `packages/server-rs/target/debug` and the launcher uses
-`target/debug` at the checkout root. Install the OpenCode 2.6.4 platform package in
+`target/debug` at the checkout root. Install the OpenCode 2.6.5 platform package in
 a private prefix and pass its native executable. For Windows x64:
 
 ```sh
-npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.6.4
+npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.6.5
 ```
 
 Use `<private-prefix>/node_modules/@opencode/cli-windows-x64/bin/opencode.exe`.
