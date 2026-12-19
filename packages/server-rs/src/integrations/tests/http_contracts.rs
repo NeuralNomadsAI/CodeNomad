@@ -485,8 +485,11 @@ async fn round2_pinning_body_cancel_content_type_param_limit_trailing_slash_and_
     assert_eq!(encoded_refused.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
 
     // 7. Semicolon query delimiters (`integrations;directory=...`) get `no-store` across preview and auth refusals.
-    assert!(super::super::is_integrations_path(&format!("/api/workspaces/{}/integrations;directory=/secret", h.ws_id)));
-    assert!(super::super::is_integrations_path(&format!(
+    assert!(crate::auth_types::is_integrations_path(&format!(
+        "/api/workspaces/{}/integrations;directory=/secret",
+        h.ws_id
+    )));
+    assert!(crate::auth_types::is_integrations_path(&format!(
         "/api/workspaces/{}/integrations/fixture/hosts;directory=/secret",
         h.ws_id
     )));
