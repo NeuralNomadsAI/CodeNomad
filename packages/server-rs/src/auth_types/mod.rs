@@ -16,6 +16,23 @@ pub(crate) use catalog::in_catalog;
 
 use crate::{Error, error};
 
+/// Apply no-store even to refused integration requests with encoded segments or a `;` suffix.
+pub(crate) fn is_integrations_path(path: &str) -> bool {
+    let path = path.split_once(';').map_or(path, |(head, _)| head);
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(api), Some(workspaces), Some(ws), Some(integrations)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let matches =
+        |part: &str, name: &str| percent_encoding::percent_decode_str(part).decode_utf8().is_ok_and(|s| s == name);
+    !ws.is_empty() && matches(api, "api") && matches(workspaces, "workspaces") && matches(integrations, "integrations")
+}
+
 /// Startup choices (`AuthManagerInit`).
 pub struct Settings {
     pub username: String,
