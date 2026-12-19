@@ -122,7 +122,9 @@ L’éditeur de serveur comporte la case **Ignorer la vérification TLS**. Le ch
 
 ## Ouvrir un projet distant dans un onglet {#remote-project-tabs}
 
-Dans la barre d’onglets, une icône de serveur indique un projet distant et un globe indique un SideCar.
+Dans la barre d’onglets, une icône de serveur indique un projet distant et une fenêtre d’application indique un SideCar.
+
+Sur un appareil appairé, **Parcourir** affiche par défaut les onglets récents de l’ordinateur hôte. Sélectionnez le téléphone pour voir les onglets ouverts depuis l’application mobile ou le globe pour ceux du navigateur.
 
 Dans **Parcourir**, le nom et l’icône de l’appareil sélectionné prennent la couleur d’accent du thème. Les champs d’adresse du serveur et de recherche restent au-dessus de leurs listes pendant le défilement. **SideCars** reste en bas, sous le séparateur.
 

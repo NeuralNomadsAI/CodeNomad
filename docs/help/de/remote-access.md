@@ -122,7 +122,9 @@ Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. 
 
 ## Ein Remote-Projekt in einem Tab öffnen {#remote-project-tabs}
 
-In der Tableiste steht ein Serversymbol für ein Remote-Projekt und eine Weltkugel für einen SideCar.
+In der Tableiste steht ein Serversymbol für ein Remote-Projekt und ein App-Fenster für einen SideCar.
+
+Auf gekoppelten Geräten zeigt **Durchsuchen** standardmäßig die zuletzt verwendeten Tabs des Hostcomputers. Wähle das Smartphone für die in der mobilen App geöffneten Tabs oder die Weltkugel für die im Browser geöffneten Tabs.
 
 Unter **Durchsuchen** erscheinen Name und Symbol des ausgewählten Geräts in der Akzentfarbe des Designs. Beim Scrollen bleiben die Felder für Serveradresse und Suche über der jeweiligen Liste. **SideCars** bleibt unten unter der Trennlinie.
 

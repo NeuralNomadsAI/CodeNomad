@@ -160,7 +160,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
         TabKind::Blank => None,
         TabKind::Folder => Some(&FOLDER),
         TabKind::Server => Some(&crate::launcher::SERVER),
-        TabKind::SideCar => Some(&crate::launcher::GLOBE),
+        TabKind::SideCar => Some(&crate::launcher::SIDECAR),
         TabKind::Temporary => Some(&crate::shell::icons::HOURGLASS),
     };
     let mut select_button = Button::new(tab.title)

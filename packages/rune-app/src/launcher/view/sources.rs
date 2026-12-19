@@ -46,11 +46,15 @@ pub(crate) fn host_display(
     local_request: Option<bool>,
 ) -> (&'static theme::SourceIcon, String) {
     let kind = settings::HostKind::classify(host, local_request);
-    let icon = match kind {
-        settings::HostKind::Paired => &theme::MONITOR_SMARTPHONE,
-        settings::HostKind::Remote | settings::HostKind::Local => &theme::LAPTOP,
-    };
-    (icon, kind.label().to_owned())
+    (&theme::LAPTOP, kind.label().to_owned())
+}
+
+pub(super) fn device_icon(device: &launcher::device_tabs::Device) -> &'static theme::SourceIcon {
+    if device.browser {
+        &theme::GLOBE
+    } else {
+        &theme::SMARTPHONE
+    }
 }
 
 /// The computer whose folders and recents this launcher targets: a selected saved server profile,
@@ -124,7 +128,7 @@ pub(super) fn device_row(
     let home = device.home;
     theme::source_row(
         &format!("launcher-device-{id}"),
-        &theme::MONITOR_SMARTPHONE,
+        device_icon(device),
         &device.label,
         None,
         None,
@@ -284,7 +288,7 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
             .child(theme::source_separator())
             .child(theme::browse_row(
                 "launcher-browse-sidecars",
-                &theme::GLOBE,
+                &theme::SIDECAR,
                 t("settings.nav.sidecars"),
                 None,
                 None,

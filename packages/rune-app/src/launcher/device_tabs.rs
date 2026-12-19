@@ -100,6 +100,10 @@ fn device(l: &Launcher) -> &'static str {
     if paired(l) { "mobile" } else { "computer" }
 }
 
+pub(super) fn own_history(l: &Launcher) -> bool {
+    l.saved_server.is_none() && l.device_tabs.selected.as_deref().unwrap_or("computer") == device(l)
+}
+
 fn supports_history(l: &Launcher, host: &Backend) -> bool {
     !paired(l) || host.client.supports("device-tabs")
 }
@@ -254,6 +258,7 @@ pub(super) struct Device {
     pub id: String,
     pub label: String,
     pub home: bool,
+    pub browser: bool,
 }
 
 pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
@@ -269,7 +274,7 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
         .as_deref()
         .and_then(Option::as_ref)
         .and_then(|v| v.devices.as_object());
-    let entries: Vec<(String, String, bool)> = home
+    let mut entries: Vec<Device> = home
         .into_iter()
         .flatten()
         .chain(
@@ -278,48 +283,44 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
                 .flatten()
                 .filter(|(id, _)| !home.is_some_and(|rows| rows.contains_key(*id))),
         )
-        .filter(|(id, _)| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        .filter(|(id, _)| {
+            (id.as_str() == "mobile"
+                && paired(l)
+                && home.is_some_and(|rows| rows.contains_key(*id)))
+                || (id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        })
         .filter_map(|(id, v)| {
             let device_name = v["deviceName"]
                 .as_str()
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
-            let name = match v["os"].as_str()? {
+            let os = v["os"].as_str()?;
+            let name = match os {
                 "android" => device_name.unwrap_or("Android"),
                 "ios" => device_name.unwrap_or("iOS"),
                 "web" => device_name?,
                 _ => return None,
             };
-            Some((
-                id.clone(),
-                name.to_owned(),
-                home.is_some_and(|rows| rows.contains_key(id)),
-            ))
+            Some(Device {
+                id: id.clone(),
+                label: name.to_owned(),
+                home: home.is_some_and(|rows| rows.contains_key(id)),
+                browser: os == "web",
+            })
         })
         .collect();
     let mut counts: std::collections::HashMap<(bool, String), usize> =
         std::collections::HashMap::with_capacity(entries.len());
-    for (_, name, is_home) in &entries {
-        *counts.entry((*is_home, name.to_lowercase())).or_insert(0) += 1;
+    for d in &entries {
+        *counts.entry((d.home, d.label.to_lowercase())).or_insert(0) += 1;
+    }
+    for d in &mut entries {
+        if d.id != "mobile" && counts[&(d.home, d.label.to_lowercase())] > 1 {
+            d.label.push_str(" · ");
+            d.label.push_str(&d.id[..6]);
+        }
     }
     entries
-        .into_iter()
-        .map(|(id, name, is_home)| {
-            let duplicate = counts
-                .get(&(is_home, name.to_lowercase()))
-                .is_some_and(|&count| count > 1);
-            let label = if duplicate {
-                format!("{name} · {}", &id[..6])
-            } else {
-                name
-            };
-            Device {
-                id,
-                label,
-                home: is_home,
-            }
-        })
-        .collect()
 }
 
 pub(crate) fn append(
@@ -473,7 +474,7 @@ pub(crate) fn rename(s: &mut State, key: &str, name: &str) {
 pub(super) fn remove(s: &mut State, id: &str, tx: &mut Tx) {
     super::dismiss_recent_menu(s, tx);
     if let Some(l) = s.screen.launcher_mut()
-        && l.device_tabs.selected.is_none()
+        && own_history(l)
         && let Some(owner) = saved_server::host(l).map(settings::ServerOwner::from_backend)
     {
         l.device_tabs.bind(owner);

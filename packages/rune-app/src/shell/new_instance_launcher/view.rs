@@ -83,7 +83,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             let (glyph, prefix, subtitle, literal_subtitle, a11y_label) = match entry.kind {
                 RecentKind::Device(ref target) => (
                     if target.sidecar {
-                        &launcher_theme::GLOBE
+                        &launcher_theme::SIDECAR
                     } else if target.profile.is_empty() {
                         &launcher_theme::FOLDER
                     } else {
@@ -107,7 +107,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     ),
                 ),
                 RecentKind::SideCar => (
-                    &launcher_theme::GLOBE,
+                    &launcher_theme::SIDECAR,
                     None,
                     sidecar_subtitle,
                     false,

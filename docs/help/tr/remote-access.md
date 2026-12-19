@@ -122,7 +122,9 @@ Sunucu düzenleyicisinde **TLS doğrulamasını atla** onay kutusu vardır. **Su
 
 ## Uzak projeyi sekmede açma {#remote-project-tabs}
 
-Sekme çubuğunda sunucu simgesi uzak projeyi, dünya simgesi ise SideCar’ı gösterir.
+Sekme çubuğunda sunucu simgesi uzak projeyi, uygulama penceresi simgesi ise SideCar’ı gösterir.
+
+Eşleştirilmiş cihazlarda **Gözat** varsayılan olarak ana bilgisayarın son sekmelerini gösterir. Mobil uygulamadan açılan sekmeler için telefon simgesini, tarayıcıdan açılanlar için dünya simgesini seçin.
 
 **Gözat** bölümünde seçili cihazın adı ve simgesi temanın vurgu renginde görünür. Listeleri kaydırırken sunucu adresi ve arama alanları ilgili listenin üstünde sabit kalır. **SideCars** en altta, ayırıcı çizginin altında kalır.
 
