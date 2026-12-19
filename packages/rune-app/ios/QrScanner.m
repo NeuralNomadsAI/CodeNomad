@@ -10,6 +10,15 @@ static const int32_t CODENOMAD_QR_STATUS_CANCELLED = 1;
 static const int32_t CODENOMAD_QR_STATUS_PERMISSION_DENIED = 2;
 static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
 
+#if defined(__IPHONE_17_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_17_0
+// Avoid Clang availability syntax, which emits ___isPlatformVersionAtLeast from libclang_rt.ios.a;
+// Rust links aarch64-apple-ios with -nodefaultlibs under the dist profile, omitting clang_rt.
+static BOOL codenomadIsIos17OrLater(void) {
+    NSOperatingSystemVersion version = { 17, 0, 0 };
+    return [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:version];
+}
+#endif
+
 @interface CodeNomadQrCompletion : NSObject
 @property (nonatomic, assign) void *ctx;
 @property (nonatomic, assign) CodeNomadQrScanCallback callback;
@@ -149,11 +158,16 @@ static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
         [self.view.layer addSublayer:preview];
         self.previewLayer = preview;
 #if defined(__IPHONE_17_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_17_0
-        if (@available(iOS 17.0, *)) {
-            if (self.captureDevice) {
+        if (codenomadIsIos17OrLater() && self.captureDevice) {
+            Class coordinatorClass = NSClassFromString(@"AVCaptureDeviceRotationCoordinator");
+            if (coordinatorClass) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
                 self.rotationCoordinator =
-                    [[AVCaptureDeviceRotationCoordinator alloc] initWithDevice:self.captureDevice
-                                                                  previewLayer:preview];
+                    [(AVCaptureDeviceRotationCoordinator *)[coordinatorClass alloc]
+                        initWithDevice:self.captureDevice
+                          previewLayer:preview];
+#pragma clang diagnostic pop
             }
         }
 #endif
@@ -216,7 +230,9 @@ static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
         return;
     }
 #if defined(__IPHONE_17_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_17_0
-    if (@available(iOS 17.0, *)) {
+    if (codenomadIsIos17OrLater()) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
         AVCaptureDeviceRotationCoordinator *coordinator =
             (AVCaptureDeviceRotationCoordinator *)self.rotationCoordinator;
         if (coordinator) {
@@ -226,6 +242,7 @@ static const int32_t CODENOMAD_QR_STATUS_UNAVAILABLE = 3;
             }
             return;
         }
+#pragma clang diagnostic pop
     }
 #endif
     UIWindowScene *scene = self.view.window.windowScene;
