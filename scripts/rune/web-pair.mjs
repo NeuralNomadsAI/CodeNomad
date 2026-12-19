@@ -3,7 +3,9 @@ const messages = __RUNE_WEB_PAIR_MESSAGES__
 const page = new URL(location.href)
 const code = page.hash.slice(1).split('&tlsPin=', 1)[0].trim()
 history.replaceState(null, '', page.pathname + page.search)
-const requested = [page.searchParams.get('locale'), ...navigator.languages, 'en']
+let savedLocale = null
+try { savedLocale = localStorage.getItem('codenomad.locale') } catch {}
+const requested = [page.searchParams.get('locale'), savedLocale, ...(navigator.languages ?? []), navigator.language, 'en']
 const locale = requested.filter(Boolean).map(candidate => {
   const tag = candidate.toLowerCase().replaceAll('_', '-')
   const locales = Object.keys(messages)

@@ -54,6 +54,7 @@ pub(crate) struct Preferences {
     pub(super) notification_update: Option<String>,
     pub(super) announced_update: Option<String>,
     palette_preview: Option<(bool, Option<&'static str>, ColorSchemeColors)>,
+    local_locale: Option<&'static str>,
     binding_epoch: u64,
     voice_capabilities_epoch: u64,
     authority: Arc<AtomicU64>,
@@ -147,6 +148,9 @@ impl Preferences {
         self.revoke_send_authority();
         self.park_sidecar_destination();
         if !same_address {
+            if self.backend.is_some() {
+                self.local_locale = None;
+            }
             self.parked_sidecar_writes.clear();
             self.seen_drops.clear();
             self.closing_stream_client_id = None;

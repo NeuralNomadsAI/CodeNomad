@@ -103,13 +103,13 @@ impl Controls {
                 .iter()
                 .find(|(id, _)| *id == locale)
                 .map(|(_, label)| *label),
-            !prefs.locale_ready(),
+            !prefs.can_select_locale(),
             layers,
             anchor_bounds,
             access,
             move |_, value| {
                 if let Some((id, _)) = LANGUAGE_NAMES.iter().find(|(_, label)| *label == value) {
-                    locale_shared.borrow_mut().set_locale(id);
+                    locale_shared.borrow_mut().select_locale(id);
                 }
             },
         );
@@ -392,7 +392,7 @@ impl Controls {
                 }
                 if event.key == rune::Key::Enter && !tx.key_repeat() {
                     match tx.focused() {
-                        Some("locale-trigger") if key_shared.borrow().locale_ready() => {
+                        Some("locale-trigger") if key_shared.borrow().can_select_locale() => {
                             access(s).toggle_picker(Picker::Locale);
                             return true;
                         }
