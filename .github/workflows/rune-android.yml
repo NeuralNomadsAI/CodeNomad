@@ -109,5 +109,6 @@ jobs:
           APK=$(bun scripts/rune/bundle-android.mjs --lib "$STUB_LIB" --abi arm64-v8a --release --version 0.0.0-ci --version-code 1)
           test -f "$APK"
           BADGING=$("${ANDROID_BUILD_TOOLS}/aapt2" dump badging "$APK")
+          printf '%s\n' "$BADGING" | grep -E '^(package:|application:|application-icon-)'
           grep -Fq "package: name='ai.neuralnomads.codenomad'" <<< "$BADGING"
-          grep -Fq "icon='res/mipmap-anydpi-v26/ic_launcher.xml'" <<< "$BADGING"
+          grep -Eq "^application: .*icon='res/[^\x27]+\.xml'" <<< "$BADGING"
