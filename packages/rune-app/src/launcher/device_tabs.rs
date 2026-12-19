@@ -341,7 +341,10 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
         {
             let data = snapshot.unwrap_or(&Value::Null);
             let os = data["os"].as_str().unwrap_or(client_os());
-            entries.extend(client("mobile", true, os, data));
+            if let Some(caller) = client("mobile", true, os, data) {
+                // Browse splits the list at the first saved-server device.
+                entries.insert(0, caller);
+            }
         }
     }
     let mut counts: std::collections::HashMap<(bool, String), usize> =
