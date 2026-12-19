@@ -33,3 +33,23 @@ test('overlapping web bundles keep their own Mermaid module while sharing the bu
     await rm(root, {recursive: true, force: true})
   }
 })
+
+test('web boot self-heals from a legacy service worker before importing the bundle', async () => {
+  const bootstrap = await readFile(new URL('./web-bootstrap.mjs', import.meta.url), 'utf8')
+  assert.equal(bootstrap.split('__RUNE_WEB_MESSAGES__').length, 2)
+  assert.match(bootstrap, /OWN_SERVICE_WORKERS\s*=\s*\[\]/) // allowlist constant, empty today
+  assert.match(bootstrap, /codenomadRuneSwHeal/) // sessionStorage loop guard key
+  assert.match(bootstrap, /getRegistrations\(\)/) // enumerates registrations
+  assert.match(bootstrap, /\.unregister\(\)/) // removes each foreign registration
+  assert.match(bootstrap, /caches\.keys\(\)/) // clears legacy CacheStorage
+  assert.match(bootstrap, /caches\.delete\(/)
+  assert.match(bootstrap, /controller[^]*?scriptURL/) // foreign controller check feeds the reload decision
+  // guard ordering: the reload is skipped once the guard key is set
+  const guardIndex = bootstrap.indexOf('codenomadRuneSwHeal')
+  const reloadIndex = bootstrap.lastIndexOf('location.reload()') // the heal's reload; an earlier one belongs to the retry button
+  const guardCheck = bootstrap.indexOf('sessionStorage.getItem')
+  assert.ok(guardIndex >= 0 && reloadIndex > guardCheck && guardCheck > guardIndex, 'guard check must precede reload')
+  // availability guards: silent skip when serviceWorker or caches are missing
+  assert.match(bootstrap, /serviceWorker\?\./)
+  assert.match(bootstrap, /caches\s*&&/)
+})

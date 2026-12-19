@@ -20,6 +20,28 @@ status.textContent = t.loading
 retry.textContent = t.retry
 retry.addEventListener('click', () => location.reload())
 const observed = globalThis.__codenomadRuneBoot = {locale, state: 'loading', startedMs: performance.now()}
+// A service worker left by an earlier generation of this app intercepts bundle
+// fetches and permanently breaks boot. This bundle registers none, so any
+// foreign registration is stale debris: remove it, clear its caches, reload
+// once. Unregistering does not uncontrol the current page, hence the reload.
+const OWN_SERVICE_WORKERS = []
+const healed = 'codenomadRuneSwHeal'
+try {
+  if (navigator.serviceWorker?.getRegistrations) {
+    const sw = navigator.serviceWorker
+    const own = url => OWN_SERVICE_WORKERS.some(candidate => new URL(candidate, location.href).href === new URL(url, location.href).href)
+    const registrations = await sw.getRegistrations()
+    const foreign = registrations.filter(({scriptURL}) => !own(scriptURL))
+    const controlled = sw.controller && !own(sw.controller.scriptURL)
+    for (const registration of foreign) await registration.unregister()
+    if (foreign.length && caches && caches.keys) for (const key of await caches.keys()) await caches.delete(key)
+    if ((foreign.length || controlled) && !sessionStorage.getItem(healed)) {
+      sessionStorage.setItem(healed, '1')
+      location.reload()
+      await new Promise(() => {})
+    }
+  }
+} catch {}
 try {
   const {default: init} = await import('./app.js')
   await init({module_or_path: new URL('./app_bg.wasm', import.meta.url)})
