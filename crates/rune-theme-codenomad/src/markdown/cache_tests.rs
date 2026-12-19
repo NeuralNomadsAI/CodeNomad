@@ -715,3 +715,85 @@ fn streaming_bare_path_rewriting_preserves_prefix_cache_locality_and_equivalence
         "streaming with bare paths must still hit the streaming prefix cache"
     );
 }
+
+#[test]
+fn streaming_prose_preserves_code_scroll_across_growth_and_settlement() {
+    struct Doc {
+        text: String,
+        streaming: bool,
+    }
+    let long_line = "x".repeat(400);
+    let mut rt = rune::Runtime::new(
+        Doc {
+            text: format!("```txt\n{long_line}\n```{}", "\n\np".repeat(31)),
+            streaming: true,
+        },
+        |s: &Doc, cx| {
+            crate::layout::render_with_dark(cx, true, |_| {
+                rune::col().w(300.0).child(prose_with_images(
+                    &s.text,
+                    s.streaming,
+                    false,
+                    false,
+                    None,
+                    |_: &mut Doc, _, _| {},
+                    |_: &mut Doc, _, _, _| {},
+                    |_| None,
+                    |_, _| false,
+                    |card, _| card,
+                    |card, _| card,
+                    &|_, _| None,
+                    &|_| ImageSearch::Inline,
+                    |_| None,
+                    |el, _, _| el,
+                ))
+            })
+        },
+        (300.0, 500.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let viewport = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
+        .expect("code-viewport present");
+    let path_before = viewport.path.clone();
+    rt.update(|_, tx| tx.scroll_to_x(&path_before, 140.0));
+    rt.frame(1.0 / 60.0);
+    let scrolled_x = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    assert!(
+        scrolled_x > 120.0,
+        "expected scrolled code fence, got {scrolled_x}"
+    );
+
+    // Growing past the 32-block chunk boundary keeps both path and horizontal scroll offset.
+    rt.update(|doc, _| doc.text.push_str("\n\nblock 33"));
+    rt.frame(1.0 / 60.0);
+    let after_growth = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
+        .expect("code-viewport after growth");
+    assert_eq!(after_growth.path, path_before);
+    let x_after_growth = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    assert!(
+        (x_after_growth - scrolled_x).abs() < 0.5,
+        "lost code scroll on growth: {scrolled_x} -> {x_after_growth}"
+    );
+
+    // Settling from streaming = true to streaming = false keeps path and horizontal scroll offset.
+    rt.update(|doc, _| doc.streaming = false);
+    rt.frame(1.0 / 60.0);
+    let after_settle = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("code-viewport"))
+        .expect("code-viewport after settlement");
+    assert_eq!(after_settle.path, path_before);
+    let x_after_settle = rt.scroll_offset_f64("code-viewport").expect("scrolled").0;
+    assert!(
+        (x_after_settle - scrolled_x).abs() < 0.5,
+        "lost code scroll on settlement: {scrolled_x} -> {x_after_settle}"
+    );
+}
