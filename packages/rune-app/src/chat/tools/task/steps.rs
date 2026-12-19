@@ -467,7 +467,8 @@ pub(super) fn append_steps(
                             move |s: &mut State, change, tx| {
                                 if s.current_scope(&sel_scope) {
                                     let mut selected = Vec::new();
-                                    if let Some(sel) = change.selection() {
+                                    if let Some(sel) = crate::chat::selection::resolved(change, tx)
+                                    {
                                         for seg in sel.texts() {
                                             if let Some((_, rest)) =
                                                 seg.path().split_once(&list_segment)

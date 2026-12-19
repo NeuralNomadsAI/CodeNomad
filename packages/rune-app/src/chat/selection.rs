@@ -48,6 +48,25 @@ fn apply(s: &mut State, action: Action, text: &str, tx: &mut Tx) {
     tx.clear_text_selection();
 }
 
+/// Resolve the active text selection inside an `El::on_selection_change` handler.
+///
+/// Workaround for `anomalyco/rune#10270`: while `prefix_hydration_state_untrusted()`
+/// is true, `selection_changes_impl` wraps virtual-list selections in
+/// `HeardSelection::Lazy` even without a `virtual_document_copy` provider, leaving
+/// `change.selection()` as `None` even though `tx.text_selection()` already holds
+/// the mounted/pinned snapshot. Guarding with `virtual_document_selection()`
+/// preserves cleared/out-of-element checks; remove once fixed upstream.
+pub(in crate::chat) fn resolved<'a>(
+    change: &'a rune::SelectionChange,
+    tx: &'a Tx,
+) -> Option<&'a rune::TextSelection> {
+    change.selection().or_else(|| {
+        change
+            .virtual_document_selection()
+            .and_then(|_| tx.text_selection())
+    })
+}
+
 pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<El>) -> El {
     let scope = s.input_scope.clone();
     let history = history.on_selection_change(move |s: &mut State, change, tx| {
@@ -55,8 +74,7 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
             return;
         }
         let settled = !change.dragging()
-            && change
-                .selection()
+            && resolved(change, tx)
                 .is_some_and(|sel| !sel.truncated() && !sel.text().trim().is_empty());
         if settled {
             s.transcript_display.selection_scope = Rc::downgrade(&scope);
