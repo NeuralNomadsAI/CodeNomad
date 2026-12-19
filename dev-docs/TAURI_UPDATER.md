@@ -142,7 +142,7 @@ when the URL is available and the page has no other download action
 
 - `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
 - Validation sources: `crates/codenomad-desktop-updater/src/tests.rs`, `crates/codenomad-desktop-updater/src/alpha_tests.rs`, `packages/rune-app/src/settings/info/update_tests.rs` and `scripts/rune/updater-artifacts.test.mjs`.
-- Free-source discovery helpers live per crate (`packages/server-rs/src/meta/releases/free.rs`,
+- Free-source discovery helpers live per crate (`packages/server-rs/src/release_sources.rs`,
   `packages/server-rs/src/host/upgrade/free.rs`, `crates/codenomad-desktop-updater/src/free.rs`);
   keep them free of new dependencies. Every new free-path endpoint or budget change needs a
   zero-API fixture test with an api-shaped request counter.

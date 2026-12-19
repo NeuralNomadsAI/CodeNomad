@@ -13,7 +13,22 @@ outcome or event evidence.
 and bounded activity/ancestry reads. An active snapshot can clear a working
 marker by omission only when complete; newer activity events take precedence.
 Pending requests keep their own coverage and override stale interruption
-attention. Reconnect revalidates native state through read-only recovery.
+attention. Closing a subproject tab before parent inventory completes defers
+its request with verified placement, directory and attested server identity
+until the parent proves ownership, dropping entries settled meanwhile
+(`reconcile/deferred.rs`, `authority.rs`; tests `tests/subproject_requests.rs`,
+`crates/codenomad-client/src/agent_api/tests/control_tests.rs`). Reconnect
+revalidates native state through read-only recovery.
+
+During concurrent sync, `OverlapSnapshot` tracks only non-empty persisted text
+and reasoning parts at or below `overlap_fence` (`live_version`);
+`is_overlap_delta` skips only those parts so empty-part and post-fence deltas
+apply normally (`crates/codenomad-client/src/recovery/reader/{sync,dedup}.rs`,
+`recovery/transport/stream_events.rs`; tests `reader/tests.rs`,
+`wake_tests/live_sse_reconciliation.rs`). On close or auth expiry,
+`recovery/transport/settle.rs` closes command admission before drain, waits for
+admitted shell receipts and keeps current-epoch inbox evidence
+(`recovery/transport/tests.rs`).
 
 ## Display acknowledgement
 
@@ -25,11 +40,47 @@ in the focused window with no pending interruption clears its ordinary Idle
 marker across tracking tabs and marks its notifications read. These markers
 drive display only; native activity, pending requests and send admission keep
 their own authority
-(`packages/rune-app/src/workspace/state/idle_markers/api.rs`,
-`packages/rune-app/src/workspace/state/idle_markers/poll.rs`).
+(`packages/rune-app/src/workspace/state/idle_markers/{api,poll}.rs`,
+`packages/rune-app/src/workspace/state/idle_markers/poll/`).
 
 Remote tab Retry preserves its saved descriptor and validates its backend
 again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
+
+## Multi-window and write authority
+
+See [client-state capture checkpoints](CACHE_REFRESH_CONVENTIONS.md#client-state-capture-checkpoints)
+and [project occurrences](PROJECTS.md#project-occurrences) for debounce and
+exit release baselines.
+
+Desktop hosts isolate per-window stores with OS locks (`windows*.lock`,
+`state.lock`) and verify `windows-v1.json` in `publish_window`.
+`platform/window_restore.rs` polls `policy_stamp` every 300 ms on raw bytes of
+`windows-v1.json` and `restore-enabled.json` (catching same-length/same-mtime
+Clears): same-generation preference repair reloads disk state before unblocking
+writes, Clear rotates registry `generation` to retire live and offline windows
+(`window_generation` purges stale `window-policy.json` on reopen), and failed
+`accept_generation` unfreezes `WriteGate` into `RestoreMode::Unknown`
+(`packages/rune-app/src/platform/storage/native/{windows,profile_policy,lifecycle}.rs`,
+`workspace/persistence/mutations.rs`; tests `windows/tests.rs`,
+`persistence/tests.rs`, `chat/cross_lot_f01_tests/multi_window_restart.rs`).
+
+`Persistence::saved` advances only on published writes (`Ok(true)`) with
+unchanged `stage_seq`; superseded writes keep the newer revision eligible and
+a frozen startup mutation rejects exit `flush` (`workspace/persistence/snapshot.rs`,
+`platform/storage/native/snapshots.rs`). Native file drafts serialize in
+`FileDraftQueue` with a 5 s deadline, pre-/post-CAS (`DRAFT_ACTIVE ->
+DRAFT_PUBLISHING`) gate/deadline checks around `fs::rename`, and an explicit
+drop of `Arc<Files>` before `task.reply` when idle so immediate `Store` reopen
+avoids `state.lock` `WouldBlock`; failed native writes stay dirty without
+auto-retry and exit surfaces unpersisted drafts via
+`files::document::recovery::show`. On Web, failed `sessionStorage` draft writes
+stay staged for `depart_web_state` (`pagehide`) and withhold record release;
+`set_web_restore_enabled` keeps staged open drafts only across a confirmed
+`Disabled -> Enabled` purge (`platform/storage/native/file_drafts.rs`,
+`platform/storage/{mod,web}.rs`, `workspace/persistence/{file_drafts,exit}.rs`;
+tests `platform/storage/tests.rs` `file_draft_save_releases_files_before_waking_caller`,
+`stale_async_file_draft_write_cannot_overwrite_newer_write`,
+`workspace/persistence/tests.rs`).
 
 ## Blank-session cleanup
 
@@ -50,7 +101,8 @@ execution. The permission read must match the candidate's directory. A
 permission row blocks cleanup if its `sessionID` matches the candidate or
 is missing or non-string. Permissions with another string ID can remain
 queued. The final message and favorite checks precede removal
-(`packages/rune-app/src/shell/blank_cleanup/`,
+(`packages/rune-app/src/workspace/state/blank_cleanup/`,
+`packages/rune-app/src/shell/blank_cleanup/`,
 `packages/server-rs/src/sessions/cleanup.rs`).
 
 The backend reserves a session across workspace occurrences and checks
@@ -58,8 +110,8 @@ addressed proxy mutations against that reservation. A proxy write acquires
 the session's cleanup guard before dispatch, so cleanup skips a session
 with an admitted write. The guard stays held while the native response
 drains, up to 60 seconds after the observer detaches
-(`packages/server-rs/src/opencode/proxy/prepare.rs`,
-`packages/server-rs/src/opencode/proxy_write.rs`).
+(`packages/server-rs/src/opencode_proxy/prepare.rs`,
+`packages/server-rs/src/opencode_proxy/proxy_write.rs`).
 
 Favorites in every stored scope protect the favorited sessions and their
 recorded ancestors. Adding a
@@ -99,7 +151,7 @@ before processing deletion recovery. This keeps a confirmed prompt from
 resurfacing as an unsent draft
 (`packages/rune-app/src/workspace/state/lifecycle.rs`,
 `packages/rune-app/src/workspace/state/drafts/delivery.rs`,
-`packages/rune-app/src/workspace/state/tabs.rs`). If recovery cannot reserve a
+`packages/rune-app/src/workspace/state/tabs/close.rs`). If recovery cannot reserve a
 destination for an unsent draft during tab close, Rune leaves the tab open
 and keeps the deletion pending for retry
 (`packages/rune-app/src/workspace/state/drafts/recovery.rs`).
@@ -121,7 +173,7 @@ original association.
 A closed occurrence stashes its draft bundles in memory. Each window retains
 up to 16 ordinary closed occurrences and evicts the oldest first. Pending
 prompts or commands exempt an occurrence from this eviction rule
-(`packages/rune-app/src/workspace/state/tabs.rs`). The snapshot saves a
+(`packages/rune-app/src/workspace/state/tabs/closed_archive.rs`). The snapshot saves a
 standalone closed occurrence only if it has pending prompts or commands,
 or if it is marked for prompt receipts and has a saved draft
 (`packages/rune-app/src/workspace/mod.rs`,
@@ -131,7 +183,8 @@ caps prompt and command receipts at 24 combined, preferring the active
 conversation, then other open conversations, and trimming older receipts
 first within each priority. Trimming a receipt can leave its draft text in
 the snapshot without the corresponding send or command hold
-(`packages/rune-app/src/workspace/save_snapshot.rs`).
+(`packages/rune-app/src/workspace/save_snapshot.rs`,
+`packages/rune-app/src/workspace/save_snapshot/budget.rs`).
 
 Opening in the same project can claim eligible bundles after loading its
 own snapshot. An exact saved workspace ID establishes precedence for that
@@ -150,25 +203,33 @@ restart, only receipts retained in the snapshot restore their holds. Rune
 restores the attempted draft only when the composer can accept it without
 displacing newer edits.
 Never replay an unconfirmed attempt. A late confirmation clears only an
-unchanged draft owned by that attempt. On reopening, an independent draft
-from another tab inherits only the send hold, so the draft survives
-confirmation even if its text is identical
+unchanged draft owned by that attempt; an identical primary paste keeps
+late-confirmation ownership (`packages/rune-app/src/composer/clipboard.rs`).
+On reopening, an independent draft from another tab inherits only the send
+hold, so the draft survives confirmation even if its text is identical
 (`packages/rune-app/src/composer/command_receipts.rs`,
 `packages/rune-app/src/composer/actions/reconcile.rs`,
+`packages/rune-app/src/composer/actions/unconfirmed.rs`,
 `packages/rune-app/src/workspace/state/drafts/delivery.rs`,
 `packages/rune-app/src/workspace/state/drafts/receipts.rs`).
 
-**Keep as draft** is enabled once the local prompt POST settles and no check
-is pending. It releases the hold without sending only when the message
-lookup returns `MessageNotFoundError` for the exact conversation and message
-and a fresh activity read finds the conversation idle. A check that finds
-the message, reports `Running` or fails leaves the hold in place. If a
-newer running event arrives before Rune applies `MissingWhileIdle`, Rune
-releases the hold and preserves the newer running state. On release, Rune
-warns that the original message may still arrive or may have run and tells
-the user to check the conversation and prompt queue before sending again
-(`packages/rune-app/src/composer/actions/recover_draft.rs`,
-`crates/codenomad-client/src/prompt_recovery.rs`).
+**Keep as draft** applies to unconfirmed ordinary prompts once the local POST
+settles and no check is pending. Each click runs one 15 s `check_prompt_draft`
+probe (re-attesting after an unattested stream drop, fenced before/after by
+`history_fence`): HTTP 404 with `_tag: "MessageNotFoundError"` and exact
+`sessionID`/`messageID` gates a fresh `read_activity_session(true)` requiring
+matching `sessionID`, no foreign `workspaceID`, matching `session_directory`
+when set, and idle timestamps (`time.busy <= time.idle`, or `busy: null` with
+numeric `created`). `Found` (awaiting normal sync), `Running` and `Failed`
+keep the hold. On `MissingWhileIdle` with no prompt POST pending, Rune
+releases the unconfirmed hold, drops any local optimistic row and bookmark,
+captures workspace state, refocuses the composer and warns to check the
+conversation and queue before resending. If a newer `ObservedRunning` moved
+`running_revision` during the check, `MissingWhileIdle` still releases the
+unconfirmed hold and optimistic row while keeping the newer running phase
+(`packages/rune-app/src/composer/actions/recover_draft.rs`, `composer/view.rs`,
+`crates/codenomad-client/src/prompt_recovery.rs`; tests `reconcile_tests.rs`,
+`recover_draft.rs`, `chat/cross_lot_f01_tests/reconnect_single_action.rs`).
 
 Clearing a draft derived from a restored copy retires matching copies and
 preserves independent sibling edits. The snapshot keeps a clear marker or
@@ -176,3 +237,6 @@ omits the matching copies directly when the marker would
 exceed snapshot limits or a sibling has independent edits
 (`packages/rune-app/src/workspace/state/drafts/capture.rs`,
 `packages/rune-app/src/workspace/state/snapshot.rs`).
+
+For recovery triage, trace the initial owner, the fact intervening in flight,
+and the final consumer's authority gate across the module/test pairs above.

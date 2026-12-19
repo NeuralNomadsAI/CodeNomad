@@ -40,8 +40,9 @@ dock's controls reachable.
   receipts stay as written, including `codenomad` and `yolo` receipts
   and conflicting native decisions.
   Only event emission requires the workspace record to remain current
-  (`packages/server-rs/src/opencode/proxy/request.rs`,
-  `packages/server-rs/src/opencode/proxy/mutation.rs`,
+  (`packages/server-rs/src/opencode_proxy/request.rs`,
+  `packages/server-rs/src/opencode_proxy/mutation.rs`,
+  `packages/server-rs/src/opencode_proxy/mutation/finalize.rs`,
   `packages/server-rs/src/sessions/receipts.rs`).
 - For a paged permission diff, reaching the last page or successfully copying
   the full diff satisfies review. A change to the diff fingerprint resets review;
@@ -205,14 +206,16 @@ the send to proceed if a fresh target read succeeds. Unchanged rules require
 no write (`packages/server-rs/src/sessions/permission_mode/mod.rs`).
 
 `ui.settings.newConversationPermissions` defaults to Autonomous and applies
-to eligible root creation through the proxy, backend Mission creation and the
-Images broker. For Images Open/New, the fixed RPC helper supplies the
-Supervised rules when configured (`packages/server-rs/src/sessions/pruning.rs`).
-A coordinator newly created by the native schedule runtime starts Autonomous,
-even when the backend preference is Supervised
-(`packages/server-rs/src/missions/calendars_native.rs`,
-`packages/opencode-plugins/src/missions/calendar-run.ts`,
-`packages/opencode-plugins/src/missions/control.ts`). Forks keep native copied rules.
+to eligible root creation through the proxy
+(`packages/server-rs/src/opencode_proxy/mutation/body.rs`) and the Images
+broker. For Images Open/New, the fixed RPC helper supplies the Supervised
+rules when configured (`packages/server-rs/src/sessions/pruning_panel.rs`).
+Mission coordinator root sessions created by the bundled Missions plugin
+(`packages/opencode-plugins/src/missions-v3/runtime.ts`) use
+`MISSION_SESSION_PERMISSIONS` (`execute *` and `codenomad_mission_tick *`
+allow rules in `packages/opencode-plugins/src/missions-v3/runtime-format.ts`),
+independent of `ui.settings.newConversationPermissions`. Forks keep native
+copied rules.
 The ownership, projection and event code is in
 `packages/server-rs/src/sessions/permission_mode/`.
 

@@ -2,6 +2,8 @@
 
 Start with the decision affected by the change. Find its owner in the [architecture map](architecture.md), then compare the affected code, its callers and the relevant dependency pins with the last revision that exercised the same case. Keep run-specific evidence (revision, platform, tool versions, flags, raw output and limitations) with the change. Keep the decision and the way to reproduce it in the owning developer guide.
 
+After moving code or changing scripts, run `bun run check:dev-docs` with the locked dependencies installed. It checks local Markdown file targets in `dev-docs/*.md`, literal repository paths to `.rs`, `.ts` and `.mjs` sources under `packages/`, `crates/` and `scripts/` outside `dist/`, and standalone inline `test:`, `build:` and `check:` script names. Review anchors, abbreviated paths and the actual behavior of the linked code separately.
+
 ## What the structure check counts
 
 From the repository root with the [pinned Bun](../CONTRIBUTING.md#prerequisites):

@@ -33,7 +33,7 @@ Package sources correlate by exact native target. Explicit local declarations qu
 
 ## CodeNomad-managed plugins
 
-`packages/server-rs/src/plugin_controls/discovery.rs` recognises generated `plugins/codenomad-<feature>.ts` entries by the lifecycle marker, exact `desktopPlugin` call shape, related presence paths and the SHA-256 of their content-addressed `.mjs` payload. It uses bounded regular-file reads through `packages/server-rs/src/extensions/artifact.rs`. The first line `// CodeNomad plugin IDs: ["..."]` supplies exported IDs even when native inventory omits a disabled plugin. Emit the true IDs in each runtime builder; never infer managed identity from the displayed name, plugin ID or prefix.
+`packages/server-rs/src/plugin_controls/discovery.rs` recognises generated `plugins/codenomad.ts` (`desktopPlugin`) and `plugins/codenomad-<feature>.ts` (`desktopPlugin`, or `missionsPlugin` for `missions`, which may share the `codenomad/` payload directory) entries by the lifecycle marker, exact call shape, related presence paths and the SHA-256 of their content-addressed `.mjs` payload. It uses bounded regular-file reads through `packages/server-rs/src/fs_util/nofollow.rs`. The first line `// CodeNomad plugin IDs: ["..."]` supplies exported IDs even when native inventory omits a disabled plugin. Emit the true IDs in each runtime builder; never infer managed identity from the displayed name, plugin ID or prefix.
 
 Reads require regular single-link artifacts. The payload can live in retained storage that matches the generated layout. Missions' optional runtime/provider descriptors must match its generated paths and digest names. Validated shim and payload paths identify managed runtime sources; synthesizing a control for an absent runtime plugin requires the verified ID header.
 
@@ -78,7 +78,7 @@ The shared replacement primitive (`packages/server-rs/src/subagent_depth/fs.rs`)
 
 Source removal edits configuration only. Multi-document removal takes Global then Project mutation queues, locks the files in physical path order, prepares and verifies all affected files before any rename, and commits dependent cleanup before the source. A failure between renames leaves remaining bare IDs after their definitions. Connection and workspace authority are checked at commit. Watcher events and refresh reconcile `reloadPending`; never restart OpenCode to confirm a configuration write.
 
-Missions depth uses the same physical replacement primitive and requests strict target discovery: simultaneous JSON and JSONC files in one layer cause a conflict. Plugin controls use the selected precedence target (`packages/server-rs/src/subagent_depth/mod.rs`).
+Subagent depth uses the same physical replacement primitive and requests strict target discovery: simultaneous JSON and JSONC files in one layer cause a conflict. Plugin controls use the selected precedence target (`packages/server-rs/src/subagent_depth/mod.rs`).
 
 ## Agent conventions
 
@@ -88,7 +88,6 @@ Missions depth uses the same physical replacement primitive and requests strict 
 ## Validation
 
 - `cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml plugin_controls` covers applied order, discovery, confirmed revisions and the source and activation routes, including dependency cleanup and the add deadline.
-- `bun run test:missions-activation-native -- <absolute-opencode-cli>` checks Global hot activation and tool visibility across Locations while preserving other JSONC settings. See [native fixture setup](NATIVE_FIXTURES.md#missions).
 - `bun scripts/test-plugin-runtime-native.mjs <absolute-opencode-cli> [absolute-bundle]` checks managed source and descriptor identity with an isolated OpenCode runtime. Pass an existing bundle or first run `bun run --cwd packages/opencode-plugins build` to produce the default `packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs`.
 - `bun run test:native:plugin-packages -- <absolute-opencode-cli>` checks registry and Git packages, source mutations and native check/update. `bun run test:native:plugin-removal -- <absolute-opencode-cli>` checks confirmed removal with an active integration binding. See [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
 - `bun test ./packages/opencode-plugins/src/opencode/plugin-package-versions.test.ts` checks the Git manifest resolver and revision checks.

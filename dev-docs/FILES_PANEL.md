@@ -186,7 +186,7 @@ that path
   File requests validate the browsing root and keep request paths lexically
   under it. Symlinks and junctions inside that root can resolve to targets
   outside the checkout; paths into the browsing root's `.git` are refused
-  (`packages/server-rs/src/files/links.rs`). Local desktop Open/Reveal/Terminal
+  (`packages/server-rs/src/files/resolve.rs`, `packages/server-rs/src/fs_util/links.rs`). Local desktop Open/Reveal/Terminal
   actions first revalidate the target and are offered only for a local backend
   (`packages/rune-app/src/files/view/actions.rs`).
 - Listings attempt a nonrecursive watch on the resolved physical target before
