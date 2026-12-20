@@ -490,7 +490,7 @@ impl Ui {
     }
     pub(crate) fn active_scroll_y(&self) -> u32 {
         let y = if !self.presentation.source && self.rendered_format {
-            self.presentation.rendered_scroll.offset()
+            self.presentation.rendered_scroll.scroll_y()
         } else {
             self.document.source_viewport().captured_scroll()[1]
         };

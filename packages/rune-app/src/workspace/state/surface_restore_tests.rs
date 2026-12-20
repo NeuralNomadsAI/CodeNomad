@@ -100,7 +100,7 @@ fn restoring_tab_reopens_markdown_scroll_and_web_preview_history() {
         assert_eq!(target.path, "guide.md");
         assert!(!files.presentation.source);
         assert!(!files.session_preview());
-        assert_eq!(files.presentation.rendered_scroll.offset(), 280.0);
+        assert_eq!(files.presentation.rendered_scroll.scroll_y(), 280.0);
 
         // Showing chat and polling workspace reopens the web preview with hydrated URL & history.
         s.show_chat();

@@ -275,7 +275,7 @@ impl ScrollBookmark {
         }
     }
 
-    pub fn offset(&self) -> f32 {
+    pub fn scroll_y(&self) -> f32 {
         self.0.get().0
     }
 
