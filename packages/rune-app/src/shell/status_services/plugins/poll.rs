@@ -111,7 +111,13 @@ impl PluginsPanel {
             self.integrations_dirty |=
                 std::mem::replace(&mut self.integrations_write_generation, obs.settled_id)
                     != obs.settled_id;
-            if obs.active {
+            // A worker can finish between poll_writes and observe. Keep reads and
+            // edits blocked until this panel has applied its own result.
+            if obs.active
+                || self.pending_activation.is_some()
+                || self.pending_add.is_some()
+                || self.pending_remove.is_some()
+            {
                 self.pause_integrations_read();
                 if !self.write_active {
                     self.write_active = true;
@@ -131,19 +137,14 @@ impl PluginsPanel {
                 let already_failed = (self.failed || self.unsupported)
                     && self.attempted_settled_id == obs.settled_id;
                 if foreign_settled {
-                    if self.pending_activation.is_none()
-                        && self.pending_add.is_none()
-                        && self.pending_remove.is_none()
-                    {
-                        if !self.write_unconfirmed {
-                            self.write_unconfirmed = true;
-                            self.revoke_consent();
-                            changed = true;
-                        }
-                        if !self.dirty && !in_flight_covers && !already_failed {
-                            self.dirty = true;
-                            changed = true;
-                        }
+                    if !self.write_unconfirmed {
+                        self.write_unconfirmed = true;
+                        self.revoke_consent();
+                        changed = true;
+                    }
+                    if !self.dirty && !in_flight_covers && !already_failed {
+                        self.dirty = true;
+                        changed = true;
                     }
                 } else if was_writing {
                     changed = true;
