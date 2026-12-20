@@ -348,21 +348,27 @@ async fn send_cacheable_get(
     match cache.acquire_flight(&key, budget) {
         FlightRole::Follower { mut rx } => {
             let started = std::time::Instant::now();
-            let waited = match budget {
-                Some(limit) => tokio::time::timeout(limit, rx.wait_for(Option::is_some))
-                    .await
-                    .ok()
-                    .and_then(Result::ok),
-                None => rx.wait_for(Option::is_some).await.ok(),
+            let shared_response = {
+                let waited = match budget {
+                    Some(limit) => tokio::time::timeout(limit, rx.wait_for(Option::is_some))
+                        .await
+                        .ok()
+                        .and_then(Result::ok),
+                    None => rx.wait_for(Option::is_some).await.ok(),
+                };
+                waited.and_then(|guard| {
+                    guard.as_ref().map(|shared| {
+                        build_synthesized_response(
+                            shared.status,
+                            &shared.headers,
+                            shared.body.clone(),
+                        )
+                    })
+                })
             };
-            if let Some(guard) = waited
-                && let Some(shared) = guard.as_ref()
-            {
-                return Ok(build_synthesized_response(
-                    shared.status,
-                    &shared.headers,
-                    shared.body.clone(),
-                ));
+            drop(rx);
+            if let Some(response) = shared_response {
+                return Ok(response);
             }
             if let Some(limit) = budget {
                 let remaining = limit.saturating_sub(started.elapsed());
