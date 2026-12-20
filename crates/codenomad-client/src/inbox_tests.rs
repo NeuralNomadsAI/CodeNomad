@@ -38,7 +38,7 @@ struct FixtureState {
     inbox_calls: usize,
     mutations: Vec<(String, String, Value)>,
     sse_queue: VecDeque<String>,
-    drop_sse: bool,
+    finish_on_reconnect: Option<Vec<Value>>,
     sse_connections: usize,
     older_cursor: Option<Value>,
     newer_cursor: Option<Value>,
@@ -59,7 +59,7 @@ impl FixtureState {
             inbox_calls: 0,
             mutations: Vec::new(),
             sse_queue: VecDeque::new(),
-            drop_sse: false,
+            finish_on_reconnect: None,
             sse_connections: 0,
             older_cursor: None,
             newer_cursor: None,
@@ -170,6 +170,16 @@ fn serve_socket(
         return;
     }
     if path.starts_with("/api/events") {
+        // Publish the silent delivery before advertising the new stream as connected.
+        {
+            let mut st = state.lock().unwrap();
+            st.sse_connections += 1;
+            if let Some(rows) = st.finish_on_reconnect.take() {
+                st.rows = rows;
+                st.inbox.clear();
+                st.running = false;
+            }
+        }
         let header =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
         if socket.write_all(header.as_bytes()).is_err() {
@@ -182,21 +192,10 @@ fn serve_socket(
         if socket.write_all(connected.as_bytes()).is_err() || socket.flush().is_err() {
             return;
         }
-        {
-            let mut st = state.lock().unwrap();
-            st.sse_connections += 1;
-        }
         while !stop.load(SeqCst) {
             let (frame, drop_now) = {
                 let mut st = state.lock().unwrap();
-                let frame = st.sse_queue.pop_front();
-                let drop_now = if st.drop_sse {
-                    st.drop_sse = false;
-                    true
-                } else {
-                    false
-                };
-                (frame, drop_now)
+                (st.sse_queue.pop_front(), st.finish_on_reconnect.is_some())
             };
             if let Some(frame) = frame {
                 if socket.write_all(frame.as_bytes()).is_err() || socket.flush().is_err() {
