@@ -42,7 +42,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## 软件包管理器与独立服务器 {#package-managers}
 
-在 Windows 上，可通过 WinGet 运行 `winget install NeuralNomadsAI.CodeNomad` 安装已签名的稳定版，或使用上面的[安装程序](#desktop)。
+在 Windows 上，可通过 WinGet 运行 `winget install NeuralNomadsAI.CodeNomad` 安装稳定版，或使用上面的[安装程序](#desktop)。
 
 若要将 CodeNomad 作为独立服务器运行并在浏览器中使用，请在主机上配合其 `public/` WebAssembly 界面包启动 `codenomad-rs`：
 

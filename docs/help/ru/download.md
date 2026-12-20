@@ -42,7 +42,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## Менеджеры пакетов и отдельный сервер {#package-managers}
 
-В Windows стабильные подписанные выпуски можно установить через WinGet командой `winget install NeuralNomadsAI.CodeNomad` или с помощью [установщика](#desktop) выше.
+В Windows стабильные выпуски можно установить через WinGet командой `winget install NeuralNomadsAI.CodeNomad` или с помощью [установщика](#desktop) выше.
 
 Чтобы запустить CodeNomad как отдельный сервер и использовать его в браузере, запустите `codenomad-rs` на хосте вместе с его пакетом интерфейса WebAssembly `public/`:
 
