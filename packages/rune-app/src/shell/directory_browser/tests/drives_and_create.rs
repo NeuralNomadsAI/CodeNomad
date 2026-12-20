@@ -286,7 +286,13 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
         Some("Folder already exists")
     );
 
-    // Submit valid folder name -> POSTs { parentPath, name }, closes prompt, navigates into it.
+    // Escape after an async server error also closes only the create-folder prompt.
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(is_open(&rt.state));
+    assert!(rt.find(NEW_FOLDER_PANEL).is_none());
+
+    // Reopen and submit valid folder name -> POSTs { parentPath, name }, closes prompt, navigates into it.
+    click(&mut rt, NEW_FOLDER_BUTTON);
     rt.update(|s, _| set_create_name_for_test(s, "fresh-project"));
     settle(&mut rt);
     click(&mut rt, NEW_FOLDER_CONFIRM);

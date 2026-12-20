@@ -1,4 +1,4 @@
-use super::{InFlight, LoadError, PATH_FIELD, actions::navigate, is_open};
+use super::{InFlight, LoadError, NEW_FOLDER_INPUT, PATH_FIELD, actions::navigate, is_open};
 use crate::{State, platform, shell::blocked_by_higher_modal, strings::t};
 use codenomad_client::{bounded, folders::Folder};
 use rune::Tx;
@@ -105,6 +105,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             message.to_owned()
                         },
                     );
+                    if s.shell.directory_browser.create_open {
+                        tx.focus(NEW_FOLDER_INPUT, tx.focus_visible());
+                    }
                 }
             }
             tx.instant();
