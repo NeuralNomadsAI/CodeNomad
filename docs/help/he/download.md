@@ -42,7 +42,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## מנהלי חבילות ושרת עצמאי {#package-managers}
 
-ב־Windows ניתן להתקין גרסאות יציבות חתומות דרך WinGet באמצעות `winget install NeuralNomadsAI.CodeNomad`, או להשתמש ב[מתקין](#desktop) שלמעלה.
+ב־Windows ניתן להתקין גרסאות יציבות דרך WinGet באמצעות `winget install NeuralNomadsAI.CodeNomad`, או להשתמש ב[מתקין](#desktop) שלמעלה.
 
 כדי להריץ את CodeNomad כשרת עצמאי ולהשתמש בו בדפדפן, הפעילו את `codenomad-rs` במארח יחד עם חבילת הממשק WebAssembly בתיקיית `public/`:
 

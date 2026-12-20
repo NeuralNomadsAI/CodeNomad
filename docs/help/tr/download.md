@@ -42,7 +42,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 
 ## Paket yöneticileri ve bağımsız sunucu {#package-managers}
 
-Windows’ta imzalı kararlı sürümleri WinGet ile `winget install NeuralNomadsAI.CodeNomad` komutunu çalıştırarak veya yukarıdaki [yükleyici](#desktop) ile kurabilirsiniz.
+Windows’ta kararlı sürümleri WinGet ile `winget install NeuralNomadsAI.CodeNomad` komutunu çalıştırarak veya yukarıdaki [yükleyici](#desktop) ile kurabilirsiniz.
 
 CodeNomad'i bağımsız bir sunucu olarak çalıştırıp bir tarayıcıda kullanmak için, ana bilgisayarda `codenomad-rs` aracını `public/` WebAssembly arayüz paketiyle başlatın:
 
