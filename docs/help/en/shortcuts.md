@@ -50,7 +50,7 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Send side question (`/btw` window) | `Mod+Enter` |
 | Save file (workspace editor) | `Mod+S` |
 
-For a configuration with Enter-to-submit disabled, **Send prompt** defaults to `Mod+Enter` and **Insert new line** to `Enter` or `Shift+Enter`. An explicit shortcut override replaces that default. Use the manager to see the effective binding. On macOS, `Option+Return` stays a line break, so only `Cmd+Shift+Return` sends with the alternate behavior; the composer's **More actions** menu offers the same choice (**Queue message** or **Steer now**) while a session is working. **Clear prompt** runs the composer's own Clear action, including in a new conversation's first draft. Previous/next session cycles the session list; it is not the sidebar's browser-like **Back**/**Forward** history, which has no shortcut.
+For a configuration with Enter-to-submit disabled, **Send prompt** defaults to `Mod+Enter` and **Insert new line** to `Enter` or `Shift+Enter`. An explicit shortcut override replaces that default. Use the manager to see the effective binding. On macOS, `Option+Return` stays a line break, so only `Cmd+Shift+Return` sends with the alternate behavior; the composer's **More actions** menu offers the same choice (**Queue message** or **Steer now**) while a session is working. Actions in **More actions** with an active shortcut show it beside the action when space allows. **Clear prompt** runs the composer's own Clear action, including in a new conversation's first draft. Previous/next session cycles the session list; it is not the sidebar's browser-like **Back**/**Forward** history, which has no shortcut.
 
 ## Native keys and platform interception {#native-keys}
 
