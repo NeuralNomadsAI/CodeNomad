@@ -542,6 +542,17 @@ impl Ui {
         self.open_at(directory, path, true, line_target)
     }
 
+    /// Opens a linked document inside the current reader, keeping the reader's
+    /// session-preview kind unchanged.
+    pub(super) fn open_reader_path_at(
+        &mut self,
+        directory: String,
+        path: String,
+        line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    ) -> bool {
+        self.open_at(directory, path, self.session_preview, line_target)
+    }
+
     fn open_at(
         &mut self,
         directory: String,
@@ -567,10 +578,8 @@ impl Ui {
         }
         false
     }
-    pub fn reader_link(&self, target: &str, tx: &mut rune::Tx) {
-        if let Some(url) = self.backend.file_link(target) {
-            let _ = tx.open_url(&url);
-        }
+    pub fn reader_link(&mut self, href: &str, tx: &mut rune::Tx) {
+        super::links::open(self, href, tx);
     }
     pub fn close_reader(&mut self) {
         self.session_preview = false;

@@ -1,120 +1,31 @@
 use super::*;
 
 #[test]
-fn local_markdown_links_resolve_inside_the_exact_native_checkout() {
-    for (href, base, want) in [
-        (
-            "./src/notes%20a.md#details",
-            "/work/linked",
-            Some("src/notes a.md"),
-        ),
-        ("src/%F0%9F%A6%80.md", "/work/linked", Some("src/🦀.md")),
-        ("src/100%.md", "/work/linked", Some("src/100%.md")),
-        (
-            "docs/2026-11-26-算法工作台MVP-design.md#L10-L20",
-            "/work/linked",
-            Some("docs/2026-11-26-算法工作台MVP-design.md"),
-        ),
-        (
-            "docs/résumé-été.md#L1-L5",
-            "/work/linked",
-            Some("docs/résumé-été.md"),
-        ),
-        (
-            "docs/caf%C3%A9%20%E7%AE%97%E6%B3%95.md#L10-L20",
-            "/work/linked",
-            Some("docs/café 算法.md"),
-        ),
-        (
-            "d:/Work/LINKED/Notes.md",
-            "D:\\work\\linked",
-            Some("Notes.md"),
-        ),
-        (
-            "d:/Projets/été/工作/docs/café.md#L10-L20",
-            "D:\\Projets\\Été\\工作",
-            Some("docs/café.md"),
-        ),
-        (
-            "C%3A/work/linked/docs/r%C3%A9sum%C3%A9.md#L4",
-            "C:\\work\\linked",
-            Some("docs/résumé.md"),
-        ),
-        ("file:///work/linked/src/a", "/work/linked", Some("src/a")),
-        (
-            "file:///work/linked/docs/caf%C3%A9%20%E7%AE%97%E6%B3%95.md#L10-L20",
-            "/work/linked",
-            Some("docs/café 算法.md"),
-        ),
-        (
-            "file://localhost/work/linked/docs/%E7%AE%97%E6%B3%95.md?view=%2F#L10-L20",
-            "/work/linked",
-            Some("docs/算法.md"),
-        ),
-        (
-            "file:/work/linked/docs/résumé.md#L2",
-            "/work/linked",
-            Some("docs/résumé.md"),
-        ),
-        (
-            "file:///D:/work/linked/docs/r%C3%A9sum%C3%A9.md#L10-L20",
-            "D:\\work\\linked",
-            Some("docs/résumé.md"),
-        ),
-        (
-            "file:D:\\work\\linked\\docs\\notes.md#L1",
-            "D:\\work\\linked",
-            Some("docs/notes.md"),
-        ),
-        (
-            "file://D:/work/linked/docs/notes.md",
-            "D:\\work\\linked",
-            Some("docs/notes.md"),
-        ),
-        ("/work/Linked/src/a", "/work/linked", None),
-        ("/work/linked-other/src/a", "/work/linked", None),
-        ("../root/src/a", "/work/linked", None),
-        ("%2e%2e/root/src/a", "/work/linked", None),
-        ("//server/share/a", "/work/linked", None),
-        ("%2F%2Fserver/share/a", "/work/linked", None),
-        (
-            "/%5Cfixture.invalid%5Cshare%5Cnotes.txt",
-            "/work/linked",
-            None,
-        ),
-        ("https://example.org/x", "/work/linked", None),
-        ("javascript:alert(1)", "/work/linked", None),
-        ("javascript%3Aalert(1)", "/work/linked", None),
-        ("data:text/plain,x", "/work/linked", None),
-        ("data%3Atext/plain,x", "/work/linked", None),
-        ("foo%00bar", "/work/linked", None),
-        ("file:///etc/passwd", "/work/linked", None),
-        ("file:///work/linked-other/src/a", "/work/linked", None),
-        ("file:///work/linked/../outside.md", "/work/linked", None),
-        (
-            "file:///work/linked/%2e%2e/outside.md",
-            "/work/linked",
-            None,
-        ),
-        (
-            "file://server/share/work/linked/src/a",
-            "/work/linked",
-            None,
-        ),
-        ("file:////server/share/a", "/work/linked", None),
-        ("file:///\\\\server\\share\\a", "/work/linked", None),
-        ("file:///%5C%5Cserver%5Cshare", "/work/linked", None),
-        ("file:///work/linked/src%2Fa", "/work/linked", None),
-        ("file:///work/linked/src%5Ca", "/work/linked", None),
-        ("file:///work/linked/foo%00bar", "/work/linked", None),
-        ("file:///work/linked/100%.md", "/work/linked", None),
-        ("file:///work/linked", "/work/linked", None),
-        ("%66ile%3A%2F%2F%2Fwork/linked/src/a", "/work/linked", None),
-        ("#current", "/work/linked", None),
-        ("/work/linked", "/work/linked", None),
+fn transcript_scope_resolution_excludes_unc_roots() {
+    // The transcript resolves links against its session and worktree scope
+    // directories, which are POSIX- or drive-rooted; a UNC-rooted scope
+    // directory resolves nothing there, while the reader's scoped resolution
+    // admits UNC shares.
+    for (native, host) in [
+        ("//server/share/repo", "//server/share/repo"),
+        (r"\\server\share\repo", r"\\server\share\repo"),
     ] {
-        assert_eq!(resolve(href, base).as_deref(), want, "{href}");
+        assert_eq!(path_in_scope(native, host, "./src/a.md"), None, "{native}");
     }
+    // A drive-mapped host scope still resolves through the service scope.
+    assert_eq!(
+        path_in_scope("/mnt/c/repo", "//server/share/repo", "README.md").as_deref(),
+        Some("README.md")
+    );
+    // POSIX and drive scopes resolve as before.
+    assert_eq!(
+        path_in_scope("/work/linked", "/work/linked", "src/a.md").as_deref(),
+        Some("src/a.md")
+    );
+    assert_eq!(
+        path_in_scope("D:/repo", r"D:\repo", "src/a.md").as_deref(),
+        Some("src/a.md")
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]

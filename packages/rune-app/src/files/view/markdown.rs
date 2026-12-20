@@ -16,7 +16,7 @@ pub(super) fn document_link(s: &State) -> impl Fn(&mut State, &str, &mut rune::T
         .map(|ui| (ui.document.scope(), ui.document.revision()));
     move |s, url, tx| {
         if s.current_scope(&input_scope)
-            && let Some(ui) = s.files.as_ref().filter(|ui| {
+            && let Some(ui) = s.files.as_mut().filter(|ui| {
                 !ui.stopped
                     && !ui.presentation.source
                     && document == Some((ui.document.scope(), ui.document.revision()))
