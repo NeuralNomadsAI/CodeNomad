@@ -50,6 +50,7 @@ pub struct Ui {
     last_passive: Option<f64>,
     pending: Option<(f64, Changes)>,
     session_preview: bool,
+    rendered_format: bool,
     pub stopped: bool,
 }
 impl Ui {
@@ -163,6 +164,7 @@ impl Ui {
             last_passive: None,
             pending: None,
             session_preview: false,
+            rendered_format: false,
             stopped: false,
         }
     }
@@ -487,14 +489,7 @@ impl Ui {
         }
     }
     pub(crate) fn active_scroll_y(&self) -> u32 {
-        let uses_rendered = !self.presentation.source
-            && self.reader.target().is_some_and(|target| {
-                matches!(
-                    super::document::text_format(&target.path),
-                    super::document::Format::Markdown | super::document::Format::Mermaid
-                )
-            });
-        let y = if uses_rendered {
+        let y = if !self.presentation.source && self.rendered_format {
             self.presentation.rendered_scroll.offset()
         } else {
             self.document.source_viewport().captured_scroll()[1]
@@ -556,6 +551,10 @@ impl Ui {
     ) -> bool {
         if !self.stopped {
             self.session_preview = session_preview;
+            self.rendered_format = matches!(
+                super::document::text_format(&path),
+                super::document::Format::Markdown | super::document::Format::Mermaid
+            );
             self.pictures.suspend();
             self.presentation.reset();
             if line_target.is_some() {
@@ -575,6 +574,7 @@ impl Ui {
     }
     pub fn close_reader(&mut self) {
         self.session_preview = false;
+        self.rendered_format = false;
         self.pictures.suspend();
         self.presentation.reset();
         self.document.close();

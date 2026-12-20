@@ -178,6 +178,7 @@ pub(crate) struct Host {
     pub(crate) owners: BrowserPreviewOwners,
     pub(crate) window: Option<WindowHandle>,
     pub(crate) sessions: HashMap<String, SessionPreview>,
+    pub(super) saved_histories: HashMap<String, (codenomad_client::previews::BrowserHistory, u64)>,
     history_revision: u64,
     history_touched: HashMap<String, u64>,
     /// Tabs currently displaying the web preview surface for their session: `(tab_key, session_id)`.
@@ -227,6 +228,7 @@ impl Host {
             owners: Default::default(),
             window: None,
             sessions: HashMap::new(),
+            saved_histories: HashMap::new(),
             history_revision: 0,
             history_touched: HashMap::new(),
             shown: HashSet::new(),
@@ -260,23 +262,37 @@ impl Host {
         self.history_revision
     }
 
-    pub(crate) fn hydrate_history(&mut self, bytes: &[u8]) {
-        for (session_id, history, updated_at) in persistence::decode(bytes) {
-            if !self.sessions.contains_key(&session_id) {
-                self.sessions
-                    .insert(session_id.clone(), SessionPreview::from_history(history));
-                self.history_touched.insert(session_id, updated_at);
+    pub(crate) fn hydrate_decoded_history(
+        &mut self,
+        entries: Vec<(String, codenomad_client::previews::BrowserHistory, u64)>,
+    ) {
+        for (session_id, history, updated_at) in entries {
+            if !self.sessions.contains_key(&session_id)
+                && !self.saved_histories.contains_key(&session_id)
+            {
+                self.saved_histories
+                    .insert(session_id, (history, updated_at));
             }
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn hydrate_history(&mut self, bytes: &[u8]) {
+        self.hydrate_decoded_history(persistence::decode(bytes));
+    }
+
+    pub(crate) fn discard_saved_histories(&mut self) {
+        self.saved_histories.clear();
+    }
+
     pub(crate) fn mark_history_dirty_if_nonempty(&mut self) {
-        if !self.sessions.is_empty() {
+        if !self.sessions.is_empty() || !self.saved_histories.is_empty() {
             self.history_revision = self.history_revision.saturating_add(1);
         }
     }
 
     pub(super) fn note_history_changed(&mut self, session_id: &str) {
+        self.saved_histories.remove(session_id);
         self.history_revision = self.history_revision.saturating_add(1);
         self.history_touched.insert(
             session_id.to_owned(),
@@ -285,6 +301,7 @@ impl Host {
     }
 
     pub(super) fn note_history_removed(&mut self, session_id: &str) {
+        self.saved_histories.remove(session_id);
         self.history_touched.remove(session_id);
         self.history_revision = self.history_revision.saturating_add(1);
     }

@@ -204,3 +204,84 @@ fn source_mode_restores_scroll_and_manual_session_switch_cancels_pending_restore
         ));
     });
 }
+
+#[test]
+fn scroll_capture_debounces_active_scroll_and_flushes_on_boundary() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        let mut ui = Ui::new();
+        ui.hydrate(saved_tab(None, None, false));
+        ui.mark_ready();
+        s.workspace = Some(ui);
+        let mut files = http.ui(FileStore::default(), "scroll-debounce");
+        files.open("guide.md".into());
+        s.files = Some(files);
+
+        let mut rt = Runtime::new(s, |_, _| rune::el(), (800.0, 600.0), Env::new(true, 1.0));
+        // Initial open captures immediately.
+        rt.update(|s, tx| poll_surface_capture(s, 1.0, tx));
+        let rev_after_open = rt.state.workspace.as_ref().unwrap().workspace_revision();
+        let saved_scroll = |state: &State| {
+            let Tab::Workspace(saved) = state
+                .workspace
+                .as_ref()
+                .unwrap()
+                .fixture_tab_saved(0)
+                .unwrap()
+            else {
+                panic!("expected workspace tab");
+            };
+            saved.view.open_file.as_ref().unwrap().scroll_y
+        };
+        assert_eq!(saved_scroll(&rt.state), 0);
+
+        // Active scrolling must not bump workspace revision on every frame.
+        rt.update(|s, tx| {
+            s.files
+                .as_mut()
+                .unwrap()
+                .presentation
+                .rendered_scroll
+                .set_for_remount(120.0);
+            poll_surface_capture(s, 1.1, tx);
+            s.files
+                .as_mut()
+                .unwrap()
+                .presentation
+                .rendered_scroll
+                .set_for_remount(240.0);
+            poll_surface_capture(s, 1.5, tx);
+            poll_surface_capture(s, 3.0, tx);
+        });
+        assert_eq!(
+            rt.state.workspace.as_ref().unwrap().workspace_revision(),
+            rev_after_open
+        );
+        assert_eq!(saved_scroll(&rt.state), 0);
+
+        // Once the settle window (2.0 s from last scroll at 1.5) elapses, scroll commits once.
+        rt.update(|s, tx| poll_surface_capture(s, 3.5, tx));
+        assert_eq!(
+            rt.state.workspace.as_ref().unwrap().workspace_revision(),
+            rev_after_open + 1
+        );
+        assert_eq!(saved_scroll(&rt.state), 240);
+
+        // Tab-switch / exit boundary flushes scroll immediately without waiting for debounce.
+        rt.update(|s, _| {
+            s.files
+                .as_mut()
+                .unwrap()
+                .presentation
+                .rendered_scroll
+                .set_for_remount(510.0);
+            capture_files_mode(s);
+        });
+        assert_eq!(
+            rt.state.workspace.as_ref().unwrap().workspace_revision(),
+            rev_after_open + 2
+        );
+        assert_eq!(saved_scroll(&rt.state), 510);
+    });
+}

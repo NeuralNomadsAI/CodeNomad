@@ -98,9 +98,20 @@ impl Store {
             .await
     }
 
-    pub async fn load_preview_history(&self) -> Result<Option<Vec<u8>>> {
-        self.load_startup_cache(PREVIEW_HISTORY_FILE, PREVIEW_HISTORY_BYTES)
-            .await
+    pub async fn load_preview_history_with<T: Send + 'static>(
+        &self,
+        decode: impl FnOnce(&[u8]) -> T + Send + 'static,
+    ) -> Result<Option<T>> {
+        let files = self.files.clone();
+        let state_lock = self.state_lock.clone();
+        tokio::task::spawn_blocking(move || {
+            let bytes = {
+                let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
+                files.load_file(PREVIEW_HISTORY_FILE, PREVIEW_HISTORY_BYTES)?
+            };
+            Ok(bytes.as_deref().map(decode))
+        })
+        .await?
     }
 
     pub fn start_save_preview_history_with(

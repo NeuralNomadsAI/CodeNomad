@@ -1,7 +1,7 @@
 //! Bounded JSON persistence for per-session web preview navigation history.
 use codenomad_client::previews::BrowserHistory;
-use serde_json::{Map, Value, json};
-use std::cmp::Reverse;
+use serde_json::Value;
+use std::{cmp::Reverse, collections::HashSet};
 
 pub(crate) const MAX_BYTES: usize = crate::platform::storage::PREVIEW_HISTORY_BYTES;
 const MAX_SESSIONS: usize = 64;
@@ -20,28 +20,53 @@ fn valid_session_id(id: &str) -> bool {
 }
 
 pub(crate) fn snapshot_entries(host: &super::Host) -> Vec<SavedSession> {
-    let mut entries: Vec<SavedSession> = host
-        .sessions
-        .iter()
-        .filter_map(|(session_id, preview)| {
-            if !valid_session_id(session_id) || preview.history.is_empty() {
-                return None;
-            }
-            Some(SavedSession {
-                session_id: session_id.clone(),
-                entries: preview.history.urls(),
-                index: preview.history.index(),
-                updated_at: host.history_touched.get(session_id).copied().unwrap_or(0),
-            })
+    let mut candidates: Vec<(&str, u64, &BrowserHistory)> =
+        Vec::with_capacity(host.sessions.len() + host.saved_histories.len());
+    for (session_id, preview) in &host.sessions {
+        if valid_session_id(session_id) && !preview.history.is_empty() {
+            let updated_at = host.history_touched.get(session_id).copied().unwrap_or(0);
+            candidates.push((session_id.as_str(), updated_at, &preview.history));
+        }
+    }
+    for (session_id, (history, updated_at)) in &host.saved_histories {
+        if !host.sessions.contains_key(session_id)
+            && valid_session_id(session_id)
+            && !history.is_empty()
+        {
+            candidates.push((session_id.as_str(), *updated_at, history));
+        }
+    }
+    candidates.sort_by(|a, b| Reverse(a.1).cmp(&Reverse(b.1)).then_with(|| a.0.cmp(b.0)));
+    candidates.truncate(MAX_SESSIONS);
+    candidates
+        .into_iter()
+        .map(|(session_id, updated_at, history)| SavedSession {
+            session_id: session_id.to_owned(),
+            entries: history.urls(),
+            index: history.index(),
+            updated_at,
         })
-        .collect();
-    entries.sort_by(|a, b| {
-        Reverse(a.updated_at)
-            .cmp(&Reverse(b.updated_at))
-            .then_with(|| a.session_id.cmp(&b.session_id))
-    });
-    entries.truncate(MAX_SESSIONS);
-    entries
+        .collect()
+}
+
+fn write_session_entry(buf: &mut Vec<u8>, entry: &SavedSession) -> bool {
+    if serde_json::to_writer(&mut *buf, &entry.session_id).is_err() {
+        return false;
+    }
+    buf.extend_from_slice(b":{\"entries\":");
+    if serde_json::to_writer(&mut *buf, &entry.entries).is_err() {
+        return false;
+    }
+    buf.extend_from_slice(b",\"index\":");
+    if serde_json::to_writer(&mut *buf, &entry.index).is_err() {
+        return false;
+    }
+    buf.extend_from_slice(b",\"updatedAt\":");
+    if serde_json::to_writer(&mut *buf, &entry.updated_at).is_err() {
+        return false;
+    }
+    buf.push(b'}');
+    true
 }
 
 pub(crate) fn encode(sessions: &[SavedSession]) -> Vec<u8> {
@@ -56,61 +81,53 @@ pub(crate) fn encode(sessions: &[SavedSession]) -> Vec<u8> {
     });
     ordered.truncate(MAX_SESSIONS);
 
-    loop {
-        let mut map = Map::with_capacity(ordered.len());
-        for entry in &ordered {
-            map.insert(
-                entry.session_id.clone(),
-                json!({
-                    "entries": entry.entries,
-                    "index": entry.index,
-                    "updatedAt": entry.updated_at,
-                }),
-            );
+    let mut out = Vec::with_capacity(256);
+    out.extend_from_slice(b"{\"version\":1,\"sessions\":{");
+    let mut entry_buf = Vec::new();
+    let mut seen = HashSet::with_capacity(ordered.len());
+    let mut wrote_any = false;
+    for entry in ordered {
+        if !seen.insert(entry.session_id.as_str()) {
+            continue;
         }
-        let bytes = serde_json::to_vec(&json!({
-            "version": 1,
-            "sessions": Value::Object(map),
-        }))
-        .unwrap_or_else(|_| br#"{"version":1,"sessions":{}}"#.to_vec());
-        if bytes.len() <= MAX_BYTES || ordered.is_empty() {
-            return bytes;
+        entry_buf.clear();
+        if wrote_any {
+            entry_buf.push(b',');
         }
-        ordered.pop();
+        if !write_session_entry(&mut entry_buf, entry) {
+            continue;
+        }
+        if out.len() + entry_buf.len() + 2 > MAX_BYTES {
+            break;
+        }
+        out.extend_from_slice(&entry_buf);
+        wrote_any = true;
     }
+    out.extend_from_slice(b"}}");
+    out
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Vec<(String, BrowserHistory, u64)> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Vec::new();
     }
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-        return Vec::new();
-    };
-    let Some(root) = value.as_object() else {
+    let Ok(Value::Object(mut root)) = serde_json::from_slice::<Value>(bytes) else {
         return Vec::new();
     };
     if root.get("version").and_then(Value::as_u64) != Some(1) {
         return Vec::new();
     }
-    let Some(sessions) = root.get("sessions").and_then(Value::as_object) else {
+    let Some(Value::Object(sessions)) = root.remove("sessions") else {
         return Vec::new();
     };
-    let mut restored = Vec::new();
+    let mut restored = Vec::with_capacity(sessions.len().min(MAX_SESSIONS));
     for (session_id, raw) in sessions {
-        if !valid_session_id(session_id) {
+        if !valid_session_id(&session_id) {
             continue;
         }
-        let Some(obj) = raw.as_object() else {
+        let Value::Object(mut obj) = raw else {
             continue;
         };
-        let Some(raw_entries) = obj.get("entries").and_then(Value::as_array) else {
-            continue;
-        };
-        let entries: Vec<String> = raw_entries
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect();
         let Some(index) = obj
             .get("index")
             .and_then(Value::as_u64)
@@ -118,9 +135,19 @@ pub(crate) fn decode(bytes: &[u8]) -> Vec<(String, BrowserHistory, u64)> {
         else {
             continue;
         };
+        let Some(Value::Array(raw_entries)) = obj.remove("entries") else {
+            continue;
+        };
+        let entries: Vec<String> = raw_entries
+            .into_iter()
+            .filter_map(|v| match v {
+                Value::String(s) => Some(s),
+                _ => None,
+            })
+            .collect();
         let updated_at = obj.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
         if let Some(history) = BrowserHistory::from_urls(entries, index) {
-            restored.push((session_id.clone(), history, updated_at));
+            restored.push((session_id, history, updated_at));
         }
     }
     restored.sort_by(|a, b| Reverse(a.2).cmp(&Reverse(b.2)).then_with(|| a.0.cmp(&b.0)));
@@ -132,6 +159,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Vec<(String, BrowserHistory, u64)> {
 mod tests {
     use super::*;
     use crate::preview::{Host, SessionPreview};
+    use serde_json::json;
 
     #[test]
     fn encode_decode_round_trip_and_invalid_url_filtering() {
@@ -253,12 +281,16 @@ mod tests {
             host.sessions["ses_live"].target_url,
             "http://localhost:9999/live"
         );
-        let restored = &host.sessions["direct-session"];
-        assert_eq!(restored.target_url, "http://localhost:4173/two");
-        assert_eq!(restored.resolved_url, "http://localhost:4173/two");
-        assert!(!restored.restricted);
-        assert!(restored.history.can_back());
-        assert!(restored.history.can_forward());
+        // Unopened saved histories remain lightweight until a session actually opens its preview.
+        assert!(!host.sessions.contains_key("direct-session"));
+        assert!(host.saved_histories.contains_key("direct-session"));
+        let saved = snapshot_entries(&host);
+        assert!(
+            saved
+                .iter()
+                .any(|entry| entry.session_id == "direct-session")
+        );
+        assert!(saved.iter().any(|entry| entry.session_id == "ses_live"));
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -268,14 +300,26 @@ mod tests {
             let mut s = crate::init();
             s.screen = crate::Screen::Chat { launcher: None };
             s.preview.hydrate_history(&bytes);
+            assert!(!s.preview.sessions.contains_key("direct-session"));
             let mut rt = Runtime::new(s, |_, _| rune::el(), (800.0, 600.0), Env::new(true, 1.0));
             rt.update(|s, tx| {
                 open_session_preview(s, "direct-session", "direct", None, None, tx);
                 sync(s);
             });
+            assert!(
+                !rt.state
+                    .preview
+                    .saved_histories
+                    .contains_key("direct-session")
+            );
             let entry = &rt.state.preview.sessions["direct-session"];
             assert_eq!(entry.target_url, "http://localhost:4173/two");
+            assert_eq!(entry.resolved_url, "http://localhost:4173/two");
+            assert!(!entry.restricted);
+            assert!(entry.history.can_back());
+            assert!(entry.history.can_forward());
             assert_eq!(entry.native_restore.as_ref(), Some(&h));
+            assert_eq!(rt.state.preview.history_revision(), 0);
         }
     }
 }

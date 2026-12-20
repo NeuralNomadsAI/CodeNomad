@@ -105,12 +105,23 @@ pub(super) fn open_docked_preview(
                 strings::t(key).to_owned()
             })
         });
+        let restored = (!s.preview.sessions.contains_key(session_id))
+            .then(|| s.preview.saved_histories.remove(session_id))
+            .flatten();
+        if let Some((_, updated_at)) = &restored {
+            s.preview
+                .history_touched
+                .insert(session_id.to_owned(), *updated_at);
+        }
         let mut inserted = false;
         let entry = s
             .preview
             .sessions
             .entry(session_id.to_owned())
             .or_insert_with(|| {
+                if let Some((history, _)) = restored {
+                    return SessionPreview::from_history(history);
+                }
                 inserted = true;
                 let initial = match &target {
                     Ok(Some(url)) => url.as_str(),
@@ -381,7 +392,8 @@ pub(crate) fn on_catalogue_session_deleted(
     if owns_session_preview(s, session_id, tab) {
         remove_session_preview(s, session_id);
     } else if s.preview.owners.get(session_id).is_none()
-        && s.preview.sessions.remove(session_id).is_some()
+        && (s.preview.sessions.remove(session_id).is_some()
+            | s.preview.saved_histories.remove(session_id).is_some())
     {
         s.preview.note_history_removed(session_id);
     }
@@ -394,7 +406,9 @@ fn remove_session_preview(s: &mut State, session_id: &str) {
     }
     s.preview.owners.release_session(session_id);
     close_session_content(s, session_id);
-    if s.preview.sessions.remove(session_id).is_some() {
+    if s.preview.sessions.remove(session_id).is_some()
+        | s.preview.saved_histories.remove(session_id).is_some()
+    {
         s.preview.note_history_removed(session_id);
     }
 }

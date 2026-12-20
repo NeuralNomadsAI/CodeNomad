@@ -62,6 +62,7 @@ impl Persistence {
                 self.restore_enabled = enabled && outcome.all_ok();
                 self.restore_read_error = !outcome.all_ok();
                 self.cleared_transcripts = Some(outcome.transcripts_ok);
+                self.cleared_preview_history = outcome.preview_history_ok;
                 self.apply_cleared(outcome, revision, documents, outlines);
             } else {
                 // Keep all writers, including caches, idle until poll_load delivers the saved data.
@@ -105,11 +106,18 @@ impl Persistence {
         self.cleared_transcripts.take()
     }
 
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    pub(in super::super) fn take_cleared_preview_history(&mut self) -> bool {
+        std::mem::take(&mut self.cleared_preview_history)
+    }
+
     pub fn cancel_startup_mutation(&mut self, outlines: &mut super::super::outlines::Cache) {
         self.mutating = false;
         self.mutation_baseline = None;
         self.saving = None;
         self.due = 0.0;
+        self.attempted_preview_history = self.saved_preview_history;
+        self.preview_history_due = 0.0;
         self.attempted_file_drafts = self.saved_file_drafts;
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -172,6 +180,7 @@ impl Persistence {
             outlines.mark_dirty_if_nonempty();
             self.saved = 0;
             self.saved_preview_history = 0;
+            self.attempted_preview_history = 0;
             self.preview_history_dirty_revision = 0;
             self.preview_history_due = 0.0;
             self.saved_file_drafts = 0;

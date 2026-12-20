@@ -396,14 +396,17 @@ impl Store {
             .filter(|text| text.len() <= OUTLINE_BYTES)
             .map(String::into_bytes))
     }
-    pub async fn load_preview_history(&self) -> Result<Option<Vec<u8>>> {
+    pub async fn load_preview_history_with<T>(
+        &self,
+        decode: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>> {
         let raw = self
             .storage
             .get_item(Self::PREVIEW_HISTORY)
             .map_err(|_| "preview history read failed")?;
         Ok(raw
             .filter(|text| text.len() <= PREVIEW_HISTORY_BYTES)
-            .map(String::into_bytes))
+            .map(|text| decode(text.as_bytes())))
     }
     pub fn start_save_preview_history_with(
         &self,

@@ -36,13 +36,15 @@ pub(super) async fn load_desktop_snapshot(
     Ok(bytes)
 }
 
+type DecodedPreviewHistory = Vec<(String, codenomad_client::previews::BrowserHistory, u64)>;
+
 type Loaded = (
     Store,
     Option<bool>,
     Result<Option<Snapshot>>,
     [Option<u16>; 2],
     Result<Option<Vec<u8>>>,
-    Option<Vec<u8>>,
+    DecodedPreviewHistory,
 );
 
 pub(super) struct Persistence {
@@ -63,6 +65,8 @@ pub(super) struct Persistence {
     resetting_profile: Option<Receiver<(bool, Option<ClearOutcome>)>>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     cleared_transcripts: Option<bool>,
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    cleared_preview_history: bool,
     #[cfg(not(target_arch = "wasm32"))]
     layout_dir: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -70,14 +74,15 @@ pub(super) struct Persistence {
     #[cfg(not(target_arch = "wasm32"))]
     saving_panel_widths: Option<Receiver<[Option<u16>; 2]>>,
     loaded: Option<Receiver<Result<Loaded>>>,
-    loaded_preview_history: Option<Vec<u8>>,
+    loaded_preview_history: Option<DecodedPreviewHistory>,
     retrying_file_drafts: Option<Receiver<Result<Option<Vec<u8>>>>>,
     saving: Option<(u64, Receiver<(u64, Result<bool>)>)>,
-    saving_preview_history: Option<Receiver<(u64, Result<bool>)>>,
+    saving_preview_history: Option<(u64, Receiver<(u64, Result<bool>)>)>,
     #[cfg(not(target_arch = "wasm32"))]
     saving_file_drafts: Option<(u64, Receiver<(u64, bool)>)>,
     saved: u64,
     saved_preview_history: u64,
+    attempted_preview_history: u64,
     preview_history_dirty_revision: u64,
     preview_history_due: f64,
     cleared_revision: Option<u64>,
@@ -115,6 +120,8 @@ impl Persistence {
             resetting_profile: None,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]
             cleared_transcripts: None,
+            #[cfg(not(any(target_arch = "wasm32", mobile)))]
+            cleared_preview_history: false,
             #[cfg(not(target_arch = "wasm32"))]
             layout_dir: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -130,6 +137,7 @@ impl Persistence {
             saving_file_drafts: None,
             saved: 0,
             saved_preview_history: 0,
+            attempted_preview_history: 0,
             preview_history_dirty_revision: 0,
             preview_history_due: 0.0,
             cleared_revision: None,

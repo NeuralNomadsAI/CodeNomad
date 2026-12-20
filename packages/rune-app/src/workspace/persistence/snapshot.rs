@@ -119,6 +119,8 @@ impl Persistence {
             self.write_error = false;
         }
         self.due = 0.0;
+        self.attempted_preview_history = self.saved_preview_history;
+        self.preview_history_due = 0.0;
         self.attempted_file_drafts = self.saved_file_drafts;
         #[cfg(not(target_arch = "wasm32"))]
         {

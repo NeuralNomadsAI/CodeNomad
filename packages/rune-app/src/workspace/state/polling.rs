@@ -63,8 +63,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             ui.hydrate(saved);
             s.shell.file_wrap = ui.file_wrap.unwrap_or(false);
         }
-        if let Some(bytes) = ui.persistence.take_loaded_preview_history() {
-            s.preview.hydrate_history(&bytes);
+        if let Some(entries) = ui.persistence.take_loaded_preview_history() {
+            s.preview.hydrate_decoded_history(entries);
         }
         let widths = super::super::panel_layout::merge_widths(restored_widths, ui.panel_widths);
         ui.panel_widths = widths;
@@ -99,6 +99,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let cleared = ui.persistence.take_cleared_transcripts();
         if cleared.is_some() {
             ui.forget_transcript_cache();
+        }
+        if ui.persistence.take_cleared_preview_history() {
+            s.preview.discard_saved_histories();
+            ui.mark_preview_history_cleared(s.preview.history_revision());
         }
         cleared
     };
