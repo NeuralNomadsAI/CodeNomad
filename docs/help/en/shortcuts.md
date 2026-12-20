@@ -15,7 +15,7 @@ Help leaves the application view and draft untouched. A command being discoverab
 3. Use **Clear shortcut** (×) to remove that action's renderer binding, **Reset** to restore its default, or **Reset all** for all renderer bindings.
 4. Resolve warnings on every conflicting row; conflicts are reported, not silently disabled.
 
-Bindings are saved in CodeNomad UI configuration and affect clients sharing that configuration. They do not edit OpenCode's CLI/TUI bindings or native menu accelerators. Recording suppresses app renderer shortcuts, but cannot suppress the operating system or native menu. **Cancel**, focus loss, closing the section or leaving the window ends recording. Bare modifiers and IME composition are ignored; plain Tab/Shift+Tab moves focus, and bare `F6`/`Shift+F6` are reserved for cycling focus between UI regions and floating panels.
+Bindings are saved in CodeNomad UI configuration and affect clients sharing that configuration. They do not edit OpenCode's CLI/TUI bindings or native menu accelerators. On Windows and Linux, in-window application menus show active shortcuts beside matching actions when space allows. Recording suppresses app renderer shortcuts, but cannot suppress the operating system or native menu. **Cancel**, focus loss, closing the section or leaving the window ends recording. Bare modifiers and IME composition are ignored; plain Tab/Shift+Tab moves focus, and bare `F6`/`Shift+F6` are reserved for cycling focus between UI regions and floating panels.
 
 ## Renderer defaults {#renderer-defaults}
 

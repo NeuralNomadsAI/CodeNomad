@@ -15,7 +15,7 @@
 3. त्यो कार्यको renderer binding हटाउन **सर्टकट मेटाउनुहोस्** (×), default फर्काउन **रिसेट**, वा सबै renderer binding का लागि **सबै रिसेट गर्नुहोस्** प्रयोग गर्नुहोस्।
 4. conflict भएका हरेक row को चेतावनी समाधान गर्नुहोस्; conflict बताइन्छन्, चुपचाप अक्षम हुँदैनन्।
 
-binding CodeNomad UI configuration मा बचत हुन्छन् र साझा गर्ने क्लाइन्टलाई असर गर्छन्। OpenCode CLI/TUI binding वा native menu accelerator सम्पादन गर्दैनन्। recording ले app renderer shortcut रोक्छ, तर OS वा native menu रोक्न सक्दैन। **रद्द गर्नुहोस्**, focus गुम्दा, खण्ड बन्द गर्दा वा विन्डो छोड्दा recording सकिन्छ। एक्ला modifier र IME composition बेवास्ता हुन्छन्; साधारण Tab/Shift+Tab ले focus सार्छ, र साधारण `F6`/`Shift+F6` UI क्षेत्रहरू र floating प्यानलहरूबीच focus सार्न सुरक्षित छन्।
+binding CodeNomad UI configuration मा बचत हुन्छन् र साझा गर्ने क्लाइन्टलाई असर गर्छन्। OpenCode CLI/TUI binding वा native menu accelerator सम्पादन गर्दैनन्। Windows र Linux मा पर्याप्त ठाउँ हुँदा विन्डोभित्रका एप्लिकेसन मेनुले सम्बन्धित कार्यको छेउमा सक्रिय सर्टकट देखाउँछन्। recording ले app renderer shortcut रोक्छ, तर OS वा native menu रोक्न सक्दैन। **रद्द गर्नुहोस्**, focus गुम्दा, खण्ड बन्द गर्दा वा विन्डो छोड्दा recording सकिन्छ। एक्ला modifier र IME composition बेवास्ता हुन्छन्; साधारण Tab/Shift+Tab ले focus सार्छ, र साधारण `F6`/`Shift+F6` UI क्षेत्रहरू र floating प्यानलहरूबीच focus सार्न सुरक्षित छन्।
 
 ## Renderer default {#renderer-defaults}
 

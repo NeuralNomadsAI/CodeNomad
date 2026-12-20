@@ -15,7 +15,7 @@ Yardım, uygulama görünümünü ve taslağını değiştirmez. Komutun bulunab
 3. Bu eylemin arayüz bağlamasını kaldırmak için **Kısayolu temizle** (×) öğesini, varsayılanı geri yüklemek için **Sıfırla** öğesini veya tüm arayüz bağlamaları için **Tümünü sıfırla** öğesini kullanın.
 4. Çakışan her satırdaki uyarıları çözün; çatışmalar sessizce devre dışı bırakılmaz, raporlanır.
 
-Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan istemcileri etkiler. OpenCode CLI/TUI atamalarını veya native menü kısayollarını düzenlemez. Kayıt uygulamanın arayüz kısayollarını bastırır ancak işletim sistemi/native menü kısayollarını bastıramaz. **İptal**, odak kaybı, bölümün kapanması veya pencereden çıkış kaydı bitirir. Tek başına değiştirici tuşlar ve IME birleşimi yok sayılır; yalın Tab/Shift+Tab odağı taşır, yalın `F6`/`Shift+F6` ise arayüz bölgeleri ve yüzer paneller arasında odak gezinmesi için ayrılmıştır.
+Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan istemcileri etkiler. OpenCode CLI/TUI atamalarını veya native menü kısayollarını düzenlemez. Windows ve Linux'ta pencere içi uygulama menüleri, yer elverdiğinde eşleşen eylemlerin yanında etkin kısayolları gösterir. Kayıt uygulamanın arayüz kısayollarını bastırır ancak işletim sistemi/native menü kısayollarını bastıramaz. **İptal**, odak kaybı, bölümün kapanması veya pencereden çıkış kaydı bitirir. Tek başına değiştirici tuşlar ve IME birleşimi yok sayılır; yalın Tab/Shift+Tab odağı taşır, yalın `F6`/`Shift+F6` ise arayüz bölgeleri ve yüzer paneller arasında odak gezinmesi için ayrılmıştır.
 
 ## Arayüz varsayılanları {#renderer-defaults}
 
