@@ -28,17 +28,21 @@ const CHECK_SLOT_WIDTH: f32 = 16.0;
 const MENU_BORDER_X: f32 = 2.0;
 const MIN_ROW_TEXT_WIDTH: f32 = 140.0;
 
-fn shortcut_width_budget(dark: bool) -> Option<f32> {
+fn menu_max_width(dark: bool) -> Option<f32> {
     let vw = layout::viewport_size().0;
     if !vw.is_finite() || vw <= 0.0 {
         return None;
     }
+    Some((vw - tokens(dark).metric("actionMenu", "viewportInset").px()).max(0.0))
+}
+
+fn shortcut_width_budget(max_width: Option<f32>, dark: bool) -> Option<f32> {
+    let max_w = max_width?;
     let t = tokens(dark);
-    let max_w = (vw - t.metric("actionMenu", "viewportInset").px()).max(0.0);
     let row_chrome = MENU_BORDER_X
         + 2.0 * t.space(Space::Sm).px()
         + CHECK_SLOT_WIDTH
-        + 2.0 * t.space(Space::Xs).px()
+        + 3.0 * t.space(Space::Xs).px()
         + t.space(Space::Md).px();
     Some((max_w - row_chrome - MIN_ROW_TEXT_WIDTH).max(0.0))
 }
@@ -370,46 +374,47 @@ fn build_menu_rows<S: 'static>(
 fn mount_submenus<S: 'static>(
     submenus: Vec<OpenSubmenu<S>>,
     dark: bool,
+    max_w: Option<f32>,
     shortcut_budget: Option<f32>,
     layer: &mut Vec<El>,
 ) {
     let t = tokens(dark);
+    let sub_min_w = max_w.map_or(SUBMENU_MIN_WIDTH, |w| SUBMENU_MIN_WIDTH.min(w));
     for (sub_anchor, sub_label, sub_toggle, sub_items) in submenus {
         let sep_prefix = format!("titlebar-sub-{sub_anchor}-sep-");
         let (sub_rows, nested) = build_menu_rows(sub_items, &sep_prefix, shortcut_budget);
         let esc_toggle = Rc::clone(&sub_toggle);
         let key_toggle = sub_toggle;
+        let mut sub_list = Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
+            .as_menu()
+            .label(sub_label)
+            .build()
+            .focus_return(sub_anchor)
+            .min_w(sub_min_w)
+            .py(t.space(Space::Xxs).px())
+            .on_press(|_: &mut S| {})
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.mods != Mods::default() {
+                    return false;
+                }
+                let rtl = tx.key_direction() == rune::Direction::Rtl;
+                let close_key = if rtl { Key::Right } else { Key::Left };
+                if ev.key == close_key {
+                    if !tx.key_repeat() {
+                        key_toggle(s, false, tx);
+                        tx.focus(sub_anchor, true);
+                    }
+                    true
+                } else {
+                    false
+                }
+            })
+            .children(sub_rows);
+        if let Some(max_w) = max_w {
+            sub_list = sub_list.max_w(max_w);
+        }
         let sub_surface = escape_dismiss_tx(
-            overlay_chrome(
-                Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
-                    .as_menu()
-                    .label(sub_label)
-                    .build()
-                    .focus_return(sub_anchor)
-                    .min_w(SUBMENU_MIN_WIDTH)
-                    .py(t.space(Space::Xxs).px())
-                    .on_press(|_: &mut S| {})
-                    .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                        if ev.mods != Mods::default() {
-                            return false;
-                        }
-                        let rtl = tx.key_direction() == rune::Direction::Rtl;
-                        let close_key = if rtl { Key::Right } else { Key::Left };
-                        if ev.key == close_key {
-                            if !tx.key_repeat() {
-                                key_toggle(s, false, tx);
-                                tx.focus(sub_anchor, true);
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                    .children(sub_rows),
-                dark,
-                PopoverBorder::Base,
-                false,
-            ),
+            overlay_chrome(sub_list, dark, PopoverBorder::Base, false),
             move |s: &mut S, tx: &mut Tx| {
                 esc_toggle(s, false, tx);
                 tx.focus(sub_anchor, true);
@@ -424,7 +429,7 @@ fn mount_submenus<S: 'static>(
             PopoverElevation::Panel,
             PopoverTransition::FadeOut,
         ));
-        mount_submenus(nested, dark, shortcut_budget, layer);
+        mount_submenus(nested, dark, max_w, shortcut_budget, layer);
     }
 }
 
@@ -442,24 +447,29 @@ pub fn titlebar_menu_popover<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
-    let shortcut_budget = shortcut_width_budget(dark);
+    let max_w = menu_max_width(dark);
+    let shortcut_budget = shortcut_width_budget(max_w, dark);
+    let min_w = max_w.map_or(MENU_MIN_WIDTH, |w| MENU_MIN_WIDTH.min(w));
     let (rows, submenus) = build_menu_rows(entries, "titlebar-sep-", shortcut_budget);
 
-    rune_kit::Menu::new(anchor)
+    let mut menu = rune_kit::Menu::new(anchor)
         .open(true)
         .modal(false)
         .standard()
         .label(label)
         .focus_return(return_focus)
         .gutter(crate::tokens::POPOVER_ATTACHED_GAP)
-        .min_width(MENU_MIN_WIDTH)
+        .min_width(min_w)
         .surface_fill(t.color("surface-overlay"))
         .inner_border(1.0)
         .border_color(t.color("border-base"))
         .padding(0.0)
         .custom(rune::col().py(t.space(Space::Xxs).px()).children(rows))
-        .on_close_tx(dismiss)
-        .build_overlay(&k, layer);
+        .on_close_tx(dismiss);
+    if let Some(max_w) = max_w {
+        menu = menu.max_width(max_w);
+    }
+    menu.build_overlay(&k, layer);
 
     // The top-level menu has only custom rows. Its sibling submenus mount below.
     let surface = layer
@@ -488,7 +498,7 @@ pub fn titlebar_menu_popover<S: 'static>(
         });
     layer.push(surface);
 
-    mount_submenus(submenus, dark, shortcut_budget, layer);
+    mount_submenus(submenus, dark, max_w, shortcut_budget, layer);
 }
 
 fn menu_separator(key: String) -> El {
@@ -548,25 +558,30 @@ fn build_item_row<S: 'static>(
             text(label)
                 .font(t.text(TextRole::Small))
                 .color(ink)
-                .grow(1.0)
                 .shrink()
                 .truncate()
                 .a11y_hidden(),
         );
-    if let Some(hint) = shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let hint = shortcut.as_deref().map(str::trim);
+    let badge = if let Some(hint) = hint.filter(|s| !s.is_empty()) {
         entry = entry.shortcut(hint);
-        let badge = match shortcut_budget {
+        match shortcut_budget {
             Some(budget) => crate::primitives::keybind_hint_within(hint, budget),
             None => Some(crate::primitives::keybind_hint(hint)),
-        };
-        if let Some(badge) = badge {
-            item = item.child(
-                badge
-                    .key("shortcut")
-                    .ml(t.space(Space::Md).px())
-                    .a11y_hidden(),
-            );
         }
+    } else {
+        None
+    };
+    if badge.is_some() || has_submenu {
+        item = item.child(rune::spacer().a11y_hidden());
+    }
+    if let Some(badge) = badge {
+        item = item.child(
+            badge
+                .key("shortcut")
+                .ml(t.space(Space::Md).px())
+                .a11y_hidden(),
+        );
     }
     if has_submenu {
         entry = entry.expanded(submenu_open).has_popup(rune::HasPopup::Menu);

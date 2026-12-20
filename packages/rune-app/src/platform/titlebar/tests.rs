@@ -308,25 +308,23 @@ fn file_and_help_menu_shortcuts_follow_context_overrides_and_disable() {
     home.screen = crate::Screen::Launcher(Box::new(launcher));
     crate::settings::fixture_shortcuts(
         &home,
-        json!({ "browse-folder": [{"key": "f8"}], "open-workspace-terminal": [{"key": "f9"}] }),
+        json!({
+            "browse-folder": [{"key": "f8"}],
+            "open-workspace-terminal": [{"key": "f9"}]
+        }),
     );
-    assert_eq!(
-        shortcut_of(&home, Menu::File, Desktop::Linux, "titlebar-menu-open-folder").as_deref(),
-        Some("F8")
-    );
-    assert_eq!(
-        shortcut_of(&home, Menu::File, Desktop::Windows, "titlebar-menu-open-folder"),
-        None
-    );
-    assert_eq!(
-        shortcut_of(&home, Menu::File, Desktop::Linux, "titlebar-menu-open-terminal"),
-        None
-    );
+    for (desktop, id, expected) in [
+        (Desktop::Linux, "titlebar-menu-open-folder", Some("F8")),
+        (Desktop::Windows, "titlebar-menu-open-folder", None),
+        (Desktop::Linux, "titlebar-menu-open-terminal", None),
+    ] {
+        let actual = shortcut_of(&home, Menu::File, desktop, id);
+        assert_eq!(actual.as_deref(), expected);
+    }
     crate::settings::fixture_shortcuts(&home, json!({ "browse-folder": [] }));
-    assert_eq!(
-        shortcut_of(&home, Menu::File, Desktop::Linux, "titlebar-menu-open-folder"),
-        None
-    );
+    let folder = "titlebar-menu-open-folder";
+    let disabled = shortcut_of(&home, Menu::File, Desktop::Linux, folder);
+    assert_eq!(disabled, None);
 
     // Local project + Help: overrides appear and [] disables them.
     let mut s = crate::init();
@@ -356,36 +354,17 @@ fn file_and_help_menu_shortcuts_follow_context_overrides_and_disable() {
             "open-about": [{"key": "f12"}]
         }),
     );
-    assert_eq!(
-        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-folder").as_deref(),
-        Some("F7")
-    );
-    assert_eq!(
-        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-terminal").as_deref(),
-        Some("F8")
-    );
-    assert_eq!(
-        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-in-vscode").as_deref(),
-        Some("F9")
-    );
-    assert_eq!(
-        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-in-cursor"),
-        None
-    );
-    assert_eq!(
-        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-help").as_deref(),
-        Some("F10")
-    );
-    assert_eq!(
-        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-sponsor"),
-        None
-    );
-    assert_eq!(
-        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-about").as_deref(),
-        Some("F12")
-    );
-    assert_eq!(
-        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-get-updates"),
-        None
-    );
+    for (menu, id, expected) in [
+        (Menu::File, "titlebar-menu-open-folder", Some("F7")),
+        (Menu::File, "titlebar-menu-open-terminal", Some("F8")),
+        (Menu::File, "titlebar-menu-open-in-vscode", Some("F9")),
+        (Menu::File, "titlebar-menu-open-in-cursor", None),
+        (Menu::Help, "titlebar-menu-help", Some("F10")),
+        (Menu::Help, "titlebar-menu-sponsor", None),
+        (Menu::Help, "titlebar-menu-about", Some("F12")),
+        (Menu::Help, "titlebar-menu-get-updates", None),
+    ] {
+        let actual = shortcut_of(&s, menu, Desktop::Windows, id);
+        assert_eq!(actual.as_deref(), expected);
+    }
 }

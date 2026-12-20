@@ -63,8 +63,13 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                 && s.screen
                     .launcher()
                     .is_some_and(|l| l.connection.is_some() && !l.authentication_required);
-            let workspace_hint =
-                |action: &str| (can_open && !blocked).then(|| hotkey_hint(s, action)).flatten();
+            let workspace_hint = |action: &str| {
+                if can_open && !blocked {
+                    hotkey_hint(s, action)
+                } else {
+                    None
+                }
+            };
             let open_folder_shortcut = if can_open {
                 workspace_hint("open-workspace-folder")
             } else if browse_home {
@@ -418,7 +423,13 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
 
 pub(super) fn help_entries(s: &State) -> Vec<TitlebarMenuEntry<State>> {
     let blocked = (s.titlebar_menu.hooks.shell.shortcut_blocked_for_menu)(s);
-    let hint = |action: &str| (!blocked).then(|| hotkey_hint(s, action)).flatten();
+    let hint = |action: &str| {
+        if blocked {
+            None
+        } else {
+            hotkey_hint(s, action)
+        }
+    };
     vec![
         menu_item(
             "titlebar-menu-help",
