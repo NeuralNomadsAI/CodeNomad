@@ -614,21 +614,27 @@ fn extract_etag_enforces_rfc9110_single_header_and_etagc_bytes() {
     );
 
     // Reject lowercase weak prefix, unquoted values, embedded quotes/spaces, and duplicates.
-    for rejected in [
-        &[b"".as_slice()][..],
+    let rejected_cases: &[&[&[u8]]] = &[
+        &[b""],
         &[b"v1"],
         &[br#"w/"v1""#],
         &[br#""a", "b""#],
         &[br#""bad tag""#],
         &[br#""a"b""#],
         &[br#""v1""#, br#""v2""#],
-    ] {
+    ];
+    for &rejected in rejected_cases {
         assert!(
             from(rejected).is_none(),
             "expected ETag {rejected:?} to be rejected"
         );
     }
 
+    let max_valid = format!("\"{}\"", "a".repeat(510));
+    assert_eq!(
+        from(&[max_valid.as_bytes()]),
+        Some(HeaderValue::from_str(&max_valid).unwrap())
+    );
     let oversized = format!("\"{}\"", "a".repeat(511));
     assert!(from(&[oversized.as_bytes()]).is_none());
 }
@@ -653,6 +659,7 @@ fn has_no_store_uses_quote_aware_directives_and_fails_closed() {
     assert!(check(&[b"no-store"]));
     assert!(check(&[b"private, NO-STORE"]));
     assert!(check(&[b"no-store=1"]));
+    assert!(check(&[br#"ext="a\\", no-store"#]));
     assert!(check(&[b"private, no-cache", b"no-store"]));
     assert!(check(&[br#"private="unclosed"#]));
     assert!(check(&[b"\xff"]));
