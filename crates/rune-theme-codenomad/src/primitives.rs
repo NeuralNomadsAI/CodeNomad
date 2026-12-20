@@ -194,13 +194,26 @@ pub(crate) fn vertical_divider() -> El {
     vertical_divider_with("border-divider")
 }
 
-/// Ghost keybind hint backed by `rune_kit::Keybind` (keeps authored case and enforces LTR).
-pub(crate) fn keybind_hint(hint: &str) -> El {
-    let k = crate::kit(layout::dark());
+fn keybind_spec(hint: &str) -> rune_kit::Keybind {
     rune_kit::Keybind::new(&[hint])
         .keep_case()
         .variant(rune_kit::KeybindVariant::Ghost)
-        .build(&k)
+}
+
+/// Ghost keybind hint backed by `rune_kit::Keybind` (keeps authored case and enforces LTR).
+pub(crate) fn keybind_hint(hint: &str) -> El {
+    let k = crate::kit(layout::dark());
+    keybind_spec(hint).build(&k)
+}
+
+/// Ghost keybind hint built only when its pre-layout width fits within `max_width`.
+pub(crate) fn keybind_hint_within(hint: &str, max_width: f32) -> Option<El> {
+    if max_width <= 0.0 || max_width.is_nan() {
+        return None;
+    }
+    let k = crate::kit(layout::dark());
+    let keybind = keybind_spec(hint);
+    (keybind.measure_width(&k) <= max_width).then(|| keybind.build(&k))
 }
 
 /// Wrapping small caption text (`TextRole::Small`, inherited ink).

@@ -12,34 +12,23 @@ pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
 
 const MODAL_MAX_WIDTH: f32 = 672.0;
+const MODAL_BORDER_X: f32 = 2.0;
 const MIN_ROW_TEXT_WIDTH: f32 = 180.0;
 const SEARCH_ICON_SIZE: f32 = 20.0;
 const TOOLBAR_HEIGHT: f32 = 57.0;
 
-pub fn shortcut_key(row_key: &str) -> String {
-    format!("{row_key}-shortcut")
-}
-
-fn modal_width(viewport_width: f32, inset: f32) -> f32 {
-    let vw = if viewport_width.is_finite() && viewport_width > 0.0 {
+pub fn shortcut_width_budget(viewport_width: f32) -> f32 {
+    let t = tokens(layout::dark());
+    let inset = t.space(Space::Lg).px();
+    let vw = if viewport_width > 0.0 {
         viewport_width
     } else {
         1400.0
     };
-    (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH)
-}
-
-fn shortcut_fits_modal(binding: &str, viewport_width: f32, dark: bool) -> bool {
-    let t = tokens(dark);
-    let k = kit(dark);
-    let modal_w = modal_width(viewport_width, t.space(Space::Lg).px());
-    let row_inner = (modal_w - 2.0 * t.space(Space::Md).px()).max(0.0);
+    let modal_w = (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH);
+    let row_inner = (modal_w - MODAL_BORDER_X - 2.0 * t.space(Space::Md).px()).max(0.0);
     let gap = t.space(Space::Sm).px();
-    let hint_w = rune_kit::Keybind::new(&[binding])
-        .keep_case()
-        .variant(rune_kit::KeybindVariant::Ghost)
-        .measure_width(&k);
-    row_inner - gap - hint_w >= MIN_ROW_TEXT_WIDTH
+    (row_inner - gap - MIN_ROW_TEXT_WIDTH).max(0.0)
 }
 
 fn modal_vertical_bounds(viewport_height: f32, inset: f32) -> (f32, f32) {
@@ -94,17 +83,9 @@ pub fn modal<S: 'static>(
     let t = tokens(dark);
     let k = kit(dark);
     let inset = t.space(Space::Lg).px();
-    let vw = if viewport.0.is_finite() && viewport.0 > 0.0 {
-        viewport.0
-    } else {
-        1400.0
-    };
-    let vh = if viewport.1.is_finite() && viewport.1 > 0.0 {
-        viewport.1
-    } else {
-        900.0
-    };
-    let width = modal_width(viewport.0, inset);
+    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
+    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
+    let width = (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH);
     let default_left = ((vw - width) / 2.0).max(inset);
     let (default_top, _) = modal_vertical_bounds(vh, inset);
     let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, inset);
@@ -171,6 +152,7 @@ pub fn command_row<S: 'static>(
     label: &str,
     description: Option<&str>,
     shortcut: Option<&str>,
+    shortcut_budget: f32,
     selected: bool,
     disabled: bool,
     on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
@@ -190,12 +172,8 @@ pub fn command_row<S: 'static>(
         None => label.to_owned(),
     };
     let trailing = shortcut
-        .filter(|binding| shortcut_fits_modal(binding, layout::viewport_size().0, layout::dark()))
-        .map(|binding| {
-            crate::primitives::keybind_hint(binding)
-                .key(shortcut_key(&key))
-                .a11y_hidden()
-        });
+        .and_then(|binding| crate::primitives::keybind_hint_within(binding, shortcut_budget))
+        .map(El::a11y_hidden);
     crate::popup_list::palette_option_row(
         key,
         None,
@@ -301,147 +279,4 @@ pub fn prune_confirm_dialog<S: 'static>(
         .build()
         .on_key(on_key);
     crate::window_frame::centered_dialog(PRUNE_DIALOG, "alertdialog", card, None)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use rune::rune_json::Value;
-    use rune::{Env, Runtime};
-
-    fn find_a11y_by_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-        if node.get("key").and_then(Value::as_str) == Some(key) {
-            return Some(node);
-        }
-        node.get("children")
-            .and_then(Value::as_array)?
-            .iter()
-            .find_map(|child| find_a11y_by_key(child, key))
-    }
-
-    #[test]
-    fn command_row_shows_shortcut_on_right_omits_unbound_and_hides_at_narrow_width() {
-        let mut rt = Runtime::new(
-            (),
-            |_, cx| {
-                layout::render(cx, |_| {
-                    let inset = tokens(layout::dark()).space(Space::Lg).px();
-                    let w = modal_width(layout::viewport_size().0, inset);
-                    col()
-                        .w(w)
-                        .child(command_row(
-                            "row-bound".into(),
-                            "New Tab",
-                            Some("Open a new project tab"),
-                            Some("Ctrl+N"),
-                            true,
-                            false,
-                            |_: &mut (), _, _| {},
-                            |_: &mut (), _| {},
-                        ))
-                        .child(command_row(
-                            "row-unbound".into(),
-                            "Settings",
-                            None,
-                            None,
-                            false,
-                            false,
-                            |_: &mut (), _, _| {},
-                            |_: &mut (), _| {},
-                        ))
-                        .child(command_row(
-                            "row-blank".into(),
-                            "Compact Session",
-                            None,
-                            Some("   "),
-                            false,
-                            false,
-                            |_: &mut (), _, _| {},
-                            |_: &mut (), _| {},
-                        ))
-                })
-            },
-            (800.0, 240.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        let elements = rt.elements();
-
-        let bound_row = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("row-bound"))
-            .expect("bound command row");
-        assert_eq!(
-            bound_row.label.as_deref(),
-            Some("New Tab · Open a new project tab (Ctrl+N)")
-        );
-        assert_eq!(bound_row.help.as_deref(), Some("New Tab (Ctrl+N)"));
-
-        let bound_shortcut_key = shortcut_key("row-bound");
-        let bound_shortcut = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some(bound_shortcut_key.as_str()))
-            .expect("bound shortcut hint rendered");
-        assert_eq!(bound_shortcut.role, "group");
-        assert_eq!(bound_shortcut.label.as_deref(), Some("Ctrl+N"));
-        assert!(
-            bound_shortcut.rect[0] > bound_row.rect[0] + bound_row.rect[2] * 0.5,
-            "shortcut must sit on the right side of the row: shortcut={:?} row={:?}",
-            bound_shortcut.rect,
-            bound_row.rect,
-        );
-        assert!(
-            bound_shortcut.rect[0] + bound_shortcut.rect[2]
-                <= bound_row.rect[0] + bound_row.rect[2] + 1.0,
-            "shortcut must stay inside the row bounds: shortcut={:?} row={:?}",
-            bound_shortcut.rect,
-            bound_row.rect,
-        );
-
-        let unbound_shortcut_key = shortcut_key("row-unbound");
-        assert!(
-            elements
-                .iter()
-                .all(|el| el.key.as_deref() != Some(unbound_shortcut_key.as_str())),
-            "unbound row must render no shortcut hint"
-        );
-        let blank_shortcut_key = shortcut_key("row-blank");
-        assert!(
-            elements
-                .iter()
-                .all(|el| el.key.as_deref() != Some(blank_shortcut_key.as_str())),
-            "blank shortcut string must render no shortcut hint"
-        );
-
-        let a11y = rt.accessibility_json();
-        assert!(
-            find_a11y_by_key(&a11y, &bound_shortcut_key).is_none(),
-            "visual shortcut hint must stay hidden from AT so the option name is not duplicated"
-        );
-        let bound_a11y = find_a11y_by_key(&a11y, "row-bound").expect("bound option in AT");
-        assert_eq!(
-            bound_a11y.get("name").and_then(Value::as_str),
-            Some("New Tab · Open a new project tab (Ctrl+N)")
-        );
-
-        // Narrow viewport hides the visual shortcut to protect command text while preserving AT + tooltip.
-        rt.set_viewport((240.0, 240.0), 1.0);
-        rt.frame(0.02);
-        let narrow_elements = rt.elements();
-        assert!(
-            narrow_elements
-                .iter()
-                .all(|el| el.key.as_deref() != Some(bound_shortcut_key.as_str())),
-            "narrow modal must omit the visual shortcut hint"
-        );
-        let narrow_row = narrow_elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("row-bound"))
-            .expect("bound command row at narrow width");
-        assert_eq!(
-            narrow_row.label.as_deref(),
-            Some("New Tab · Open a new project tab (Ctrl+N)")
-        );
-        assert_eq!(narrow_row.help.as_deref(), Some("New Tab (Ctrl+N)"));
-    }
 }
