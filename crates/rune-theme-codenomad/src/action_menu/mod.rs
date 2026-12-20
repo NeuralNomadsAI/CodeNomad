@@ -20,6 +20,7 @@ pub struct Item<S> {
     pub key: String,
     pub label: String,
     pub description: Option<String>,
+    pub shortcut: Option<String>,
     pub icon: Option<Rc<dyn Fn() -> El>>,
     pub disabled: bool,
     pub muted_label: bool,
@@ -40,6 +41,7 @@ impl<S> Item<S> {
             key: key.into(),
             label: label.into(),
             description: None,
+            shortcut: None,
             icon: None,
             disabled: false,
             muted_label: false,
@@ -318,7 +320,7 @@ pub(crate) fn view_el<S: 'static>(
     let single_line = menu.single_line_labels;
     let rows = items.into_iter().map(|item| {
         let key = format!("{}:item:{}", menu.key, item.key);
-        let mut row = item_row_with(key, &item, single_line);
+        let mut row = surface::item_row_in(key, &item, single_line, Some(viewport_width));
         if item.disabled {
             return row;
         }

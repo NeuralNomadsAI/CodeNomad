@@ -9,7 +9,7 @@ use crate::layout::Layout;
 use crate::shell::popover::{
     PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
 };
-use crate::{Length, layout, tokens};
+use crate::{Length, Space, layout, tokens};
 use rune::{El, Icon, Tx};
 use rune_kit::{Placement, headless::escape_dismiss_tx, popover};
 use std::rc::Rc;
@@ -20,6 +20,29 @@ pub const WIDE_MIN_WIDTH: f32 = 264.0;
 pub const HEADER_MIN_WIDTH: f32 = 220.0;
 /// Minimum width for compact toolbar overflow menus (e.g. Missions).
 pub const COMPACT_OVERLAY_MIN_WIDTH: f32 = 200.0;
+const MIN_ROW_TEXT_WIDTH: f32 = 140.0;
+
+fn shortcut_width_budget(viewport_width: Option<f32>, dark: bool) -> f32 {
+    let vw = viewport_width
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .or_else(|| {
+            let w = layout::viewport_size().0;
+            (w.is_finite() && w > 0.0).then_some(w)
+        });
+    let Some(vw) = vw else {
+        return f32::INFINITY;
+    };
+    let t = tokens(dark);
+    let max_w = (vw - t.metric("actionMenu", "viewportInset").px()).max(0.0);
+    let menu_chrome = 2.0
+        * (t.metric("actionMenu", "paddingLeft").px()
+            + t.metric("actionMenu", "borderTopWidth").px());
+    let row_chrome = 2.0 * t.metric("actionMenuItem", "paddingLeft").px()
+        + t.metric("actionMenuIcon", "width").px()
+        + 2.0 * t.metric("actionMenuItem", "columnGap").px()
+        + t.space(Space::Sm).px();
+    (max_w - menu_chrome - row_chrome - MIN_ROW_TEXT_WIDTH).max(0.0)
+}
 
 /// Anchoring, sizing, and dismissal options for [`surface`].
 #[derive(Clone, Copy, Debug)]
@@ -65,13 +88,41 @@ pub fn item_row<S>(key: String, item: &Item<S>) -> El {
 }
 
 pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
-    let t = tokens(layout::dark());
+    item_row_in(key, item, single_line, None)
+}
+
+pub(super) fn item_row_in<S>(
+    key: String,
+    item: &Item<S>,
+    single_line: bool,
+    viewport_width: Option<f32>,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
     let metric = |name| t.metric("actionMenuItem", name).px();
     let min_h = if layout::touch_controls() {
         t.length(Length::TouchTarget).px()
     } else {
         metric("minHeight")
     };
+    let shortcut = item
+        .shortcut
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let description = item
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let combined_description = match (description, shortcut) {
+        (Some(desc), Some(binding)) => Some(format!("{desc} ({binding})")),
+        _ => None,
+    };
+    let effective_description = combined_description.as_deref().or(description).or(shortcut);
+    let inline_shortcut = shortcut.and_then(|binding| {
+        crate::primitives::keybind_hint_within(binding, shortcut_width_budget(viewport_width, dark))
+    });
     let mut slot = rune::row()
         .size(
             t.metric("actionMenuIcon", "width").px(),
@@ -82,7 +133,7 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
     if let Some(icon) = &item.icon {
         slot = slot.child(icon());
     }
-    let label = rune::text(&item.label)
+    let mut label = rune::text(&item.label)
         .font(
             rune::TextStyle::new(metric("fontSize"), metric("fontWeight")).lh(metric("lineHeight")),
         )
@@ -93,6 +144,9 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
         }))
         .shrink()
         .min_w(0.0);
+    if inline_shortcut.is_some() {
+        label = label.grow(1.0);
+    }
     let label = if single_line {
         label.truncate()
     } else {
@@ -110,6 +164,13 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
         .focus_highlight(t.color("menu-item-hover-bg"))
         .child(slot)
         .child(label);
+    if let Some(hint) = inline_shortcut {
+        visual = visual.child(
+            hint.key("shortcut")
+                .ml(t.space(Space::Sm).px())
+                .a11y_hidden(),
+        );
+    }
     if !item.disabled {
         visual = visual.cursor(rune::Cursor::Pointer);
     }
@@ -122,7 +183,7 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
             entry.checked(checked)
         };
     }
-    if let Some(description) = &item.description {
+    if let Some(description) = effective_description {
         entry = entry.description(description).help(description);
     }
     let mut row = entry

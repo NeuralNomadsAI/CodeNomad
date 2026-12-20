@@ -101,7 +101,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     };
     queue.icon = Some(Rc::new(move || action_menu::item_icon(queue_glyph)));
     queue.disabled = !can_queue(s);
-    queue.description = (!s.composer.shell_mode)
+    queue.shortcut = (!s.composer.shell_mode)
         .then(|| super::shortcuts::Action::Alternate.label(s))
         .flatten();
     let device_busy = s.composer.device.busy();
@@ -159,7 +159,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
         );
         item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
         item.disabled = !crate::chat::reading::can_jump_user(s, previous);
-        item.description = action.label(s);
+        item.shortcut = action.label(s);
         items.push(Rc::new(item));
     }
     if recall::available(s) || recall::is_active(s) {
@@ -177,7 +177,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
                 }),
             );
             item.disabled = !recall::can_browse(s, older);
-            item.description = if older {
+            item.shortcut = if older {
                 super::shortcuts::Action::PreviousPrompt
             } else {
                 super::shortcuts::Action::NextPrompt
@@ -198,7 +198,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
         action_menu::item_icon(&theme_composer::icons::CLOSE_X)
     }));
     clear.disabled = !can_clear(s);
-    clear.description = super::shortcuts::Action::Clear.label(s);
+    clear.shortcut = super::shortcuts::Action::Clear.label(s);
     clear.select_before_close = true;
     items.push(Rc::new(clear));
     let label = t("messageItem.actions.more");
