@@ -51,7 +51,7 @@ start at the last result you can confirm.
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
 - [Public user help](USER_HELP.md): multilingual static site, stable anchors, local search, app entry points and Pages validation.
 - [Files panel](FILES_PANEL.md): workspace editing, Git changes/history and preview lifecycle.
-- [Questions and permissions](NATIVE_INTERRUPTION_UX.md): permissions/Forms dock, drafts and pending-request recovery.
+- [Questions and permissions](NATIVE_INTERRUPTION_UX.md): [reply to a Form](NATIVE_INTERRUPTION_UX.md#replying-to-a-native-form), [review a patch](RUNE.md#reviewing-a-permission-patch) and [recover pending requests](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect).
 - [Keyboard shortcuts](HOTKEYS.md): the shortcut catalog, recording and dispatch.
 - [Provider accounts](PROVIDER_ACCOUNTS.md): native account selection, usage credentials and bounded quota/rotation policy.
 - [Plugin controls](PLUGIN_CONTROLS.md): adding and removing plugin sources, explicit Global/Project activation, versions and native package check/update.

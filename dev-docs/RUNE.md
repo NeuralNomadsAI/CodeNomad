@@ -156,8 +156,48 @@ Status modules under `shell/` scope Permissions, Usage, MCP, Plugins, Goals, Aut
 - `chat/reading/` and `timeline/` own bookmarks, directed edge paging and jump cancellation. **Hold long assistant replies** detaches following when the start of the active reply would scroll out and allows a return to the tail while it streams (`chat/reading/long_reply.rs`). The rail follows the first mounted message crossing the reading line. Outlines restore as bounded checked structure with per-open-session invalidation, and revalidate by checkpoint. Hover/keyboard previews use resident text or cancellable `outlinePreview` batches. The non-modal search separates literal and ranked broker reads, checks current filtering and placement on a jump, and can open the matching tool/reasoning content without changing saved filters.
 - `chat/transcript.rs` and `chat/tools/` display ordered native text, reasoning and tool snapshots. Live deltas retain native identity and phase; bounded authoritative history repairs missing transitions. Filters preserve the visible message-relative reading anchor and keep pending input tools reachable. Token lines group relevant assistant steps and format counts in the active locale. Tool source, ANSI output, JSON, diffs and Mermaid use bounded presentation and preserve copyable native content. Native inbox entries at the live tail reconcile independently of history and retain an edit/recovery slot when an in-flight cancellation meets a changed draft.
 - `chat/media.rs` and `chat/attachments.rs` keep image sources, filenames and owned download authority separate. `chat/document/local_images.rs` can match an exact normalized absolute path to a completed tool image in the owning conversation. A relative suffix must resolve uniquely and requires complete history: the root history must be attached with no older pages, and a child uses its own verified tool history with no older pages. Unmatched paths fall back to their labels. Public HTTP images load without credentials or a referrer, and Web requires CORS for bytes. Passive raster decoding enforces format, byte and dimension bounds. Owned images can use [deferred references](architecture.md#deferred-transcript-media). Attachment enlargement is keyboard-operable and restores focus on close.
-- Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. The dock pages native patches in up to 10,000 UTF-16 units and requires the final page or a confirmed copy before approving a larger patch. Denial remains available. The Rust relay rechecks the exact pending request and reviewed patch fingerprint. Native answers preserve free text across display reveals.
+- Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
+
+### Reviewing a permission patch
+
+Start copying a long patch. While the clipboard operation is pending, replace
+the patch on the same permission request. The clipboard can receive the old
+text, but approval must stay locked for the new patch. Follow
+`copy_completed_after_replacement_cannot_review_the_new_patch` in the
+[dock tests](../packages/rune-app/src/agent/shortcut_tests/diff_review.rs).
+
+- **Read and copy.** Deferred patches load for the selected request in
+  [`permissions_sync.rs`](../packages/rune-app/src/agent/permissions_sync.rs).
+  [`permission_diff.rs`](../packages/rune-app/src/agent/permission_diff.rs)
+  splits patches into pages of up to 10,000 UTF-16 units. One page meets the
+  review requirement immediately. For a longer patch, reach the final page
+  or copy the full text successfully. A NUL character disables the copy path.
+  `reconcile` replaces the review when the fingerprint changes. The callback
+  holds only a weak reference to the original review's copy state.
+- **Approve or deny.** Buttons (`allow_once`, `allow_always`, `reject`) and
+  shortcuts in [`view.rs`](../packages/rune-app/src/agent/view.rs) call
+  `reply_permission` ([`actions.rs`](../packages/rune-app/src/agent/actions.rs))
+  to queue `PendingJob::Act` on [`worker.rs`](../packages/rune-app/src/agent/worker.rs).
+  `can_reply_permission` requires `Review::can_approve` and blocks `Deferred` or
+  `Unavailable` patches. Denial checks `can_reject_permission` alone, stays
+  available, and sends `diff = None`.
+- **Client and relay.** In
+  [`agent_api/actions.rs`](../crates/codenomad-client/src/agent_api/actions.rs),
+  approvals re-read pending state and send `x-codenomad-permission-review: v1`
+  with the SHA-256 `x-codenomad-permission-diff` proof.
+  [`finalize.rs`](../packages/server-rs/src/opencode_proxy/mutation/finalize.rs)
+  and [`controls.rs`](../packages/server-rs/src/opencode/controls.rs) recheck
+  the exact pending request (`404`) and proof (`400` missing,
+  `409 permission_diff_changed` on mismatch). Denial skips the pre-read and
+  diff proof. The server uses `read_denial` to check the request and session
+  IDs while streaming the response.
+- **Witnesses.**
+  [`diff_review.rs`](../packages/rune-app/src/agent/shortcut_tests/diff_review.rs)
+  tests dock gestures against `PendingJob` and a memory clipboard. HTTP
+  revalidation, `409` conflict and streaming denial live in
+  [`permissions_tests.rs`](../crates/codenomad-client/src/agent_api/tests/permissions_tests.rs)
+  and [`session_controls.rs`](../packages/server-rs/src/auth/remote_tests/session_controls.rs).
 
 ### Choosing a message action
 

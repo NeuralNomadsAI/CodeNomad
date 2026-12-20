@@ -47,6 +47,51 @@ their own authority
 Remote tab Retry preserves its saved descriptor and validates its backend
 again. See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
 
+## Pending-request recovery after reconnect
+
+Suppose two global Forms were open before a disconnect. Another client
+answered the one in `/wt/a`. On reconnect the first scan covers `/wt/a`
+but fails to read `/wt/b`. For the server route, batching and fallback rules, see
+[pending recovery](NATIVE_INTERRUPTION_UX.md#pending-recovery).
+
+After reconnect, an open conversation calls `stream_opened` and refreshes both
+lanes ([connection.rs](../packages/rune-app/src/chat/events/connection.rs),
+[session.rs](../packages/rune-app/src/agent/session.rs)). Tabs without a live
+`agent::Ui` call `schedule_reconnect_hydration` and poll pending snapshots
+([hydration.rs](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs),
+[pending.rs](../packages/rune-app/src/workspace/state/idle_markers/poll/pending.rs)).
+
+Compare [the directories attempted](../crates/codenomad-client/src/agent_api/pending_accumulator.rs)
+with [`scanned_global_directories`](../crates/codenomad-client/src/agent_api/forms.rs).
+The latter records where the client can interpret absence. The
+[scanner](../crates/codenomad-client/src/agent_api/pending_scan.rs) can split
+a failed batch into smaller reads. In the [split fixture](../crates/codenomad-client/src/agent_api/tests/pending_split_tests.rs),
+every multi-directory request fails, yet individual reads cover all 32 worktrees.
+An unresolved directory or unfinished split leaves the scan incomplete.
+Check the owner of each missing request
+with [`covers_owner`](../crates/codenomad-client/src/agent_api/types.rs).
+
+Reconciliation then separates absence by exact coverage:
+
+- **Settled request:** `/wt/a` is in `scanned_global_directories` without the
+  item. [`apply_forms_with_authority`](../packages/rune-app/src/agent/forms_sync/apply.rs)
+  retires the missing Form and its draft. `apply_coverage`
+  ([agent.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/agent.rs),
+  [coverage.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/coverage.rs))
+  keeps badge changes from newer events.
+- **Uncovered request:** `/wt/b` is absent from `scanned_global_directories`.
+  `merge_prior_with_dirs` preserves prior data for uncovered owners. Keep the
+  draft even if the Form falls outside the visible dock list. Follow
+  [bounded follow-up reads](../packages/rune-app/src/agent/forms_sync.rs)
+  until one covers `/wt/b`.
+
+Witnesses: client
+[forms_reconcile_tests.rs](../crates/codenomad-client/src/agent_api/tests/forms_reconcile_tests.rs),
+[pending_scan_tests.rs](../crates/codenomad-client/src/agent_api/tests/pending_scan_tests.rs);
+app [badge_pruning.rs](../packages/rune-app/src/agent/tests/badge_pruning.rs),
+[global_forms_scan.rs](../packages/rune-app/src/agent/tests/global_forms_scan.rs),
+[reconcile/tests.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/tests.rs).
+
 ## Multi-window and write authority
 
 See [client-state capture checkpoints](CACHE_REFRESH_CONVENTIONS.md#client-state-capture-checkpoints)
