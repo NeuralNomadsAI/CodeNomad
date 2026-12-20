@@ -117,7 +117,7 @@ fn code_controls(
     } else {
         format!("{section}-{index}")
     };
-    let wrap = theme::wrap_button(
+    let wrap = theme::code_wrap(
         t(if code.wrapped {
             "markdown.codeBlock.wrap.disable"
         } else {

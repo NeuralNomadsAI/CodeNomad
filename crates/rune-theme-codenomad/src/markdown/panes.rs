@@ -30,7 +30,10 @@ pub fn language_for_path(path: &str) -> &str {
 }
 
 pub fn copy_button<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
-    crate::transcript::copy_action(label, copy)
+    crate::icon_button::IconButton::action(&crate::icons::COPY, label)
+        .profile(crate::icon_button::IconButtonProfile::RowInline)
+        .activate_on_space(false)
+        .build_copy(dark(), copy)
 }
 
 pub fn hold_frame(key: String, stamp: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
