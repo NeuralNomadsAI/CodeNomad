@@ -125,6 +125,7 @@ impl<'a> Tab<'a> {
             if self.window == window
                 && next["registration"] == *opener
                 && next["proxied"] == false
+                && next["popupCapable"] == true
                 && let Some(child) = child.filter(|c| valid_popup(c))
             {
                 self.observe(window, child);
@@ -197,7 +198,7 @@ impl<'a> Tab<'a> {
     fn file_attachment_hint(&self, action: &Value) -> &'static str {
         if self.supports_file_upload()
             && self.details["proxied"] == false
-            && action["tabID"].as_str().is_none_or(|id| id == self.id)
+            && action["tabID"].as_str().is_none_or(|id| id == self.id || self.popups.iter().any(|p| p.id == id))
         {
             "If the page offers an <input type=file>, use files.upload with that input's ref. Otherwise attach the file manually."
         } else {

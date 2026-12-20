@@ -290,10 +290,11 @@ impl<'a> Tab<'a> {
         if kind == "tabs.close" {
             return unsupported(kind);
         }
-        if kind == "tabs.focus" {
+        let outcome = self.run_target(kind, input, owners).await;
+        if kind == "tabs.focus" && outcome["type"] == "success" {
             self.focused = None;
         }
-        self.run_target(kind, input, owners).await
+        outcome
     }
 
     async fn run_target(&mut self, kind: &str, input: &Value, owners: &[String]) -> Value {

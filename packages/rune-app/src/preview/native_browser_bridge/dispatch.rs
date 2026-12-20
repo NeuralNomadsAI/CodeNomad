@@ -359,7 +359,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
             value["hasPreview"] = json!(true);
             value["activePreview"] = json!(active);
             if doc.site.is_none()
-                && !matches!(view, View::Popup(_))
+                && !matches!(view, View::Popup { .. })
                 && host.webview().is_some_and(EmbeddedWebView::supports_popups)
             {
                 value["popupCapable"] = json!(true);
@@ -520,7 +520,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
             super::super::native_browser_views::prepare(s, session);
         }
         View::Floating => super::super::detached::navigate(s, &url, tx),
-        View::Popup(_) => {
+        View::Popup { .. } => {
             if !platform_mut(s, &view, session).is_some_and(|p| p.navigate(&url).is_ok()) {
                 request.answer(Err("Browser popup navigation failed".into()));
                 return false;
@@ -568,12 +568,13 @@ fn popup_action(
 ) -> bool {
     let session = &backend.session;
     let command = &request.params["command"];
-    let Some((_, owner, _)) = super::owner_route(s, &request.params, Some(backend)) else {
-        request.answer(Err("Browser preview target changed".into()));
-        return false;
-    };
     s.preview.native_browser_hold.note_activity(backend, tx);
-    if let View::Popup(registration) = view {
+    if let View::Popup {
+        floating,
+        registration,
+    } = view
+    {
+        let owner = if floating { View::Floating } else { View::Main };
         if command["action"] == "close-popup" {
             if let Some(flight) = work.flight.take() {
                 flight
@@ -610,7 +611,8 @@ fn popup_action(
         request.answer(Ok(json!({})));
         return true;
     }
-    let Some(root) = platform_mut(s, &owner, session) else {
+    let floating = view == View::Floating;
+    let Some(root) = platform_mut(s, &view, session) else {
         request.answer(Err("Browser preview target changed".into()));
         return false;
     };
@@ -647,7 +649,10 @@ fn popup_action(
     let flight = Navigation {
         request,
         kind: NavKind::Navigate,
-        view: View::Popup(registration.clone()),
+        view: View::Popup {
+            floating,
+            registration: registration.clone(),
+        },
         session: session.clone(),
         registration,
         first_navigation: 1,

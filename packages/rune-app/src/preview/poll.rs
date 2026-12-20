@@ -253,18 +253,25 @@ pub(super) fn should_wake_native(
     target_os = "linux"
 ))]
 pub(super) fn needs_native_wake(s: &State) -> bool {
-    #[cfg(target_os = "linux")]
+    let preview = &s.preview;
+    let parked = &preview.parked;
+    if std::iter::once(&preview.platform)
+        .chain(preview.detached.iter().map(|d| &d.platform))
+        .chain(parked.keys().filter_map(|id| parked.get(id)))
+        .any(|host| {
+            !host.popups.is_empty() || {
+                #[cfg(target_os = "linux")]
+                {
+                    host.webview().is_some_and(|view| view.needs_popup_pump())
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    false
+                }
+            }
+        })
     {
-        let preview = &s.preview;
-        let parked = &preview.parked;
-        if std::iter::once(&preview.platform)
-            .chain(preview.detached.iter().map(|d| &d.platform))
-            .chain(parked.keys().filter_map(|id| parked.get(id)))
-            .filter_map(PlatformHost::webview)
-            .any(|view| view.needs_popup_pump())
-        {
-            return true;
-        }
+        return true;
     }
     should_wake_native(
         s.preview.is_native_active(),

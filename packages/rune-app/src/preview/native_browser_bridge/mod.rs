@@ -430,11 +430,32 @@ struct Navigation {
 enum View {
     Main,
     Floating,
-    Popup(String),
+    Popup {
+        floating: bool,
+        registration: String,
+    },
+}
+
+impl View {
+    fn same_target_class(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Main | Self::Floating, Self::Main | Self::Floating) => true,
+            (
+                Self::Popup {
+                    registration: a, ..
+                },
+                Self::Popup {
+                    registration: b, ..
+                },
+            ) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// The request's binding and view: the floating window serves its session first.
-/// Never falls back to the owner preview if `params["target"]` names a missing child registration.
+/// Never falls back to the owner preview if `params["target"]` names a missing, malformed, or
+/// proxied child registration.
 fn route(
     s: &State,
     params: &Value,
@@ -443,14 +464,31 @@ fn route(
     let Some((backend, owner, tab)) = owner_route(s, params, binding) else {
         return Err("No connected desktop window has the owning project tab");
     };
-    if let Some((registration, _)) = params["target"].as_str().and_then(|t| t.split_once(':'))
-        && let Some(host) = platform(s, &owner, &backend.session)
-        && registration != host.document().registration
-    {
-        return host
-            .popup(registration)
-            .map(|_| (backend, View::Popup(registration.to_owned()), tab))
-            .ok_or("Browser preview target changed");
+    if let Some(target) = params["target"].as_str() {
+        let Some((registration, _)) = target.split_once(':') else {
+            return Err("Browser preview target changed");
+        };
+        let Some(host) = platform(s, &owner, &backend.session) else {
+            return Err("Browser preview target changed");
+        };
+        if registration != host.document().registration {
+            if host.document().site.is_some() {
+                return Err("Browser preview target changed");
+            }
+            return host
+                .popup(registration)
+                .map(|_| {
+                    (
+                        backend,
+                        View::Popup {
+                            floating: owner == View::Floating,
+                            registration: registration.to_owned(),
+                        },
+                        tab,
+                    )
+                })
+                .ok_or("Browser preview target changed");
+        }
     }
     Ok((backend, owner, tab))
 }
@@ -483,8 +521,11 @@ fn platform<'a>(s: &'a State, view: &View, session: &str) -> Option<&'a Platform
     match view {
         View::Main => super::native_browser_views::platform(s, session),
         View::Floating => s.preview.detached.as_ref().map(|d| &d.platform),
-        View::Popup(registration) => {
-            let owner = if super::detached::is_detached(s, session) {
+        View::Popup {
+            floating,
+            registration,
+        } => {
+            let owner = if *floating {
                 View::Floating
             } else {
                 View::Main
@@ -498,8 +539,11 @@ fn platform_mut<'a>(s: &'a mut State, view: &View, session: &str) -> Option<&'a 
     match view {
         View::Main => super::native_browser_views::platform_mut(s, session),
         View::Floating => s.preview.detached.as_mut().map(|d| &mut d.platform),
-        View::Popup(registration) => {
-            let owner = if super::detached::is_detached(s, session) {
+        View::Popup {
+            floating,
+            registration,
+        } => {
+            let owner = if *floating {
                 View::Floating
             } else {
                 View::Main

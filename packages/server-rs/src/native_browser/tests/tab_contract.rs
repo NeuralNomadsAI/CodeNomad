@@ -651,7 +651,7 @@ async fn child_windows_and_site_popups_route_by_tab_id_without_parent_fallback()
                     .to_owned();
                 let snap = tab.run(&json!({"action":{"type":"snapshot","tabID":site_tab}}), &owners).await;
                 assert_eq!(snap["type"], "success");
-                assert!(snap["result"]["value"]["snapshot"].as_str().unwrap().contains("oauth.test/picker"));
+                assert!(snap["result"]["value"]["content"].as_str().unwrap().contains("oauth.test/picker"));
                 let focused = tab.run(&json!({"action":{"type":"tabs.focus","tabID":site_tab}}), &owners).await;
                 assert_eq!(focused["type"], "success");
                 assert_eq!(tab.state()["focusedTabID"], site_tab);

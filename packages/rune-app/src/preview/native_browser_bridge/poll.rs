@@ -33,6 +33,7 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if let Some(mut flight) = work.flight.take() {
             if let Ok((_, view, _)) =
                 route(s, &flight.request.params, flight.request.binding.as_ref())
+                && view.same_target_class(&flight.view)
             {
                 flight.view = view;
             }
@@ -42,7 +43,9 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         if let Some(mut lease) = work.lease.take() {
-            if let Ok((_, view, _)) = route(s, &lease.params, Some(&lease.binding)) {
+            if let Ok((_, view, _)) = route(s, &lease.params, Some(&lease.binding))
+                && view.same_target_class(&lease.view)
+            {
                 lease.view = view;
             }
             work.lease = poll_lease(s, tx, lease);
