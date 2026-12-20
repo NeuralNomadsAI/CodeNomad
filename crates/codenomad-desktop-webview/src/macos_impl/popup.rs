@@ -178,14 +178,17 @@ impl RuneWebViewDelegate {
         );
         // WebKit binds window.opener only when we return a fresh view with its supplied configuration.
         let (host, child) = build_popup_view(mtm, configuration, size, origin, wake.clone(), true);
+        let mut pending = Some(host);
         let pushed = inner.try_borrow_mut().is_ok_and(|mut state| {
             if !state.disposed && state.popups.len() < MAX_QUEUED_POPUPS {
-                state.popups.push(host);
-                true
-            } else {
-                false
+                if let Some(host) = pending.take() {
+                    state.popups.push(host);
+                    return true;
+                }
             }
+            false
         });
+        drop(pending);
         if !pushed {
             return None;
         }

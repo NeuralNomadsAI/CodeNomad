@@ -210,14 +210,17 @@ pub(super) fn create(
                     popup_window: Some((window, Rc::clone(&ready_destroyed))),
                     _web_context: view.context(),
                 };
+                let mut pending = Some(popup_view);
                 let pushed = parent_rc.try_borrow_mut().is_ok_and(|mut g| {
                     if !g.disposed && g.direct && g.popups.len() < MAX_QUEUED_POPUPS {
-                        g.popups.push(popup_view);
-                        true
-                    } else {
-                        false
+                        if let Some(view) = pending.take() {
+                            g.popups.push(view);
+                            return true;
+                        }
                     }
+                    false
                 });
+                drop(pending);
                 if pushed {
                     ready_wake();
                 }

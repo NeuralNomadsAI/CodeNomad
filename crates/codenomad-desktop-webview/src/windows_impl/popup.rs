@@ -171,6 +171,12 @@ impl Window {
     }
 }
 
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 pub(super) fn root_owner_hwnd(parent_hwnd: isize) -> Option<HWND> {
     if parent_hwnd == 0 {
         return None;
@@ -216,20 +222,27 @@ fn ensure_class_registered() -> Result<(), WebViewError> {
     }
 }
 
+fn window_from_userdata(ptr: *const Window) -> Option<Rc<Window>> {
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `ptr` comes from `Weak::into_raw` stored in `GWLP_USERDATA` and is reclaimed only in `WM_NCDESTROY`.
+    let weak = unsafe { Weak::from_raw(ptr) };
+    let window = weak.upgrade();
+    let _ = Weak::into_raw(weak);
+    window
+}
+
 /// SAFETY: Standard Win32 window procedure invoked on the UI STA thread for `POPUP_CLASS_NAME`.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Window;
     match msg {
         WM_SIZE => {
-            if !ptr.is_null() {
-                let weak = unsafe { Weak::from_raw(ptr) };
-                if let Some(window) = weak.upgrade() {
-                    let bounds = window.client_bounds();
-                    if let Some(inner) = window.inner.upgrade() {
-                        lifecycle::apply_bounds(&inner, bounds, 1.0);
-                    }
+            if let Some(window) = window_from_userdata(ptr) {
+                let bounds = window.client_bounds();
+                if let Some(inner) = window.inner.upgrade() {
+                    lifecycle::apply_bounds(&inner, bounds, 1.0);
                 }
-                let _ = Weak::into_raw(weak);
             }
             LRESULT(0)
         }
@@ -238,30 +251,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_DESTROY => {
-            if !ptr.is_null() {
-                let weak = unsafe { Weak::from_raw(ptr) };
-                if let Some(window) = weak.upgrade() {
-                    window.closed.set(true);
-                    window.hwnd.set(0);
-                    window.disposed.set(true);
-                    let (controller, nested) = window
-                        .inner
-                        .upgrade()
-                        .and_then(|inner| {
-                            inner.try_borrow_mut().ok().map(|mut guard| {
-                                guard.webview = None;
-                                guard.environment = None;
-                                (guard.controller.take(), std::mem::take(&mut guard.popups))
-                            })
+            if let Some(window) = window_from_userdata(ptr) {
+                window.closed.set(true);
+                window.hwnd.set(0);
+                window.disposed.set(true);
+                let (controller, nested) = window
+                    .inner
+                    .upgrade()
+                    .and_then(|inner| {
+                        inner.try_borrow_mut().ok().map(|mut guard| {
+                            guard.webview = None;
+                            guard.environment = None;
+                            (guard.controller.take(), std::mem::take(&mut guard.popups))
                         })
-                        .unwrap_or((None, Vec::new()));
-                    drop(nested);
-                    if let Some(controller) = controller {
-                        lifecycle::close_controller(controller);
-                    }
-                    (window.wake)();
+                    })
+                    .unwrap_or((None, Vec::new()));
+                drop(nested);
+                if let Some(controller) = controller {
+                    lifecycle::close_controller(controller);
                 }
-                let _ = Weak::into_raw(weak);
+                (window.wake)();
             }
             LRESULT(0)
         }
@@ -372,7 +381,7 @@ pub(super) fn requested(
                 && unsafe { features.Width(&mut w) }.is_ok()
                 && unsafe { features.Height(&mut h) }.is_ok()
             {
-                ((w as i32).clamp(240, 1600), (h as i32).clamp(160, 1200))
+                (w.clamp(240, 1600) as i32, h.clamp(160, 1200) as i32)
             } else {
                 DEFAULT_SITE_SIZE
             };
@@ -465,21 +474,23 @@ pub(super) fn requested(
             let _ = unsafe { cb_args.SetHandled(true) };
             let _ = unsafe { cb_deferral.Complete() };
 
-            let view = PlatformWebView {
+            let mut pending = Some(PlatformWebView {
                 popup: Some(cb_window),
                 inner: cb_inner,
                 disposed: cb_disposed,
                 mobile: cb_mobile,
                 comment_world: Rc::default(),
-            };
+            });
             let wake_parent = parent.try_borrow_mut().ok().and_then(|mut g| {
                 if !g.is_disposed() && g.popups.len() < MAX_QUEUED_POPUPS {
-                    g.popups.push(view);
-                    Some(g.wake.clone())
-                } else {
-                    None
+                    if let Some(view) = pending.take() {
+                        g.popups.push(view);
+                        return Some(g.wake.clone());
+                    }
                 }
+                None
             });
+            drop(pending);
             if let Some(wake) = wake_parent {
                 wake();
             }

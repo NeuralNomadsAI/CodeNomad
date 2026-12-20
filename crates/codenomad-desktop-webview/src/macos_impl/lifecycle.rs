@@ -360,21 +360,27 @@ impl PlatformWebView {
             })
             .unwrap_or_default();
         drop(popups);
-        if let Some(webview) = self.webview.take() {
-            // SAFETY: detach delegates before stopping and removing from superview so no
+        if let Some(webview) = &self.webview {
+            // SAFETY: detach delegates before closing or removing from superview so no
             // callback fires into dropped state.
             unsafe {
                 webview.setNavigationDelegate(None);
                 webview.setUIDelegate(None);
                 webview.stopLoading();
                 webview.setHidden(true);
-                webview.removeFromSuperview();
             }
         }
         if let Some(window) = self.popup_window.take() {
             window.setDelegate(None);
             if window.contentView().is_some() {
+                window.setContentView(None);
                 window.close();
+            }
+        }
+        if let Some(webview) = self.webview.take() {
+            // SAFETY: delegates are detached above; removing an already-detached view is a no-op.
+            unsafe {
+                webview.removeFromSuperview();
             }
         }
         self._delegate = None;
