@@ -287,8 +287,14 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(is_open(&rt.state));
     assert!(rt.find(NEW_FOLDER_PANEL).is_none());
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some(NEW_FOLDER_BUTTON)),
+        "focus must return to New Folder button when create prompt closes"
+    );
 
-    // Reopen, submit conflicting name -> stays focused in input while creating and ignores Escape mid-flight.
+    // Reopen, submit conflicting name -> stays focused in read-only input while creating and ignores Escape mid-flight.
     click(&mut rt, NEW_FOLDER_BUTTON);
     rt.update(|s, _| set_create_name_for_test(s, "existing"));
     settle(&mut rt);
@@ -306,6 +312,14 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
         }),
         "focus must stay on new-folder input while creation is in flight"
     );
+    send_key(&mut rt, Key::Text("x".into()), Mods::default());
+    send_key(&mut rt, Key::Backspace, Mods::default());
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        rt.state.shell.directory_browser.create_name.text,
+        "existing"
+    );
+    assert_eq!(created_requests.lock().unwrap().len(), 1);
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(is_open(&rt.state));
     assert!(rt.find(NEW_FOLDER_PANEL).is_some());
@@ -329,10 +343,24 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
         "focus must stay on new-folder input after server error"
     );
 
-    // Escape after an async server error also closes only the create-folder prompt.
+    // Escape from the header close button after an async server error also closes only the create-folder prompt.
+    rt.update(|_, tx| tx.focus("close", true));
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("close")),
+        "header close button must be focused before testing Dialog::on_key"
+    );
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(is_open(&rt.state));
     assert!(rt.find(NEW_FOLDER_PANEL).is_none());
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some(NEW_FOLDER_BUTTON)),
+        "focus must return to New Folder button after Dialog::on_key Escape"
+    );
 
     // Reopen and submit valid folder name -> POSTs { parentPath, name }, closes prompt, navigates into it.
     click(&mut rt, NEW_FOLDER_BUTTON);
