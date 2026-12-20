@@ -213,8 +213,7 @@ pub(super) fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebVie
                 && view.allowed_sidecar_scope.is_none();
             drop(view);
             if popup {
-                // WebView2 creates the related window and returns its WindowProxy to the opener.
-                unsafe { args.SetHandled(false)? };
+                super::popup::requested(&inner, args);
             } else {
                 let target = CoTaskMemPWSTR::from(uri.as_str());
                 unsafe { sender.Navigate(*target.as_ref().as_pcwstr())? };

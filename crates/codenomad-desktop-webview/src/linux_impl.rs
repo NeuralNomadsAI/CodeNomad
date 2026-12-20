@@ -15,14 +15,21 @@ use crate::{
     Bounds, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin, sidecar_url_allowed,
     site_url_allowed,
 };
-use gtk::glib;
-use std::{cell::RefCell, collections::VecDeque, ffi::c_void, os::raw::c_ulong, rc::Rc};
+use gtk::{glib, prelude::GtkWindowExt};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    ffi::c_void,
+    os::raw::c_ulong,
+    rc::Rc,
+};
 use webkit2gtk::{BackForwardListExt, WebContext, WebView, WebViewExt};
 use x11_dl::xlib::Xlib;
 
 struct Inner {
     kind: ViewKind,
     restricted: bool,
+    direct: bool,
     disposed: bool,
     allow_next_offline_load: bool,
     load_failed: bool,
@@ -35,6 +42,7 @@ struct Inner {
     last_bounds: Option<(Bounds, i32, i32)>,
     last_visible: Option<bool>,
     events: VecDeque<WebViewEvent>,
+    popups: Vec<PlatformWebView>,
     wake: Wake,
 }
 
@@ -78,6 +86,7 @@ pub(crate) struct PlatformWebView {
     inner: Rc<RefCell<Inner>>,
     webview: Option<WebView>,
     x11: Option<X11Host>,
+    popup_window: Option<(gtk::Window, Rc<Cell<bool>>)>,
     _web_context: Option<WebContext>,
 }
 
@@ -202,22 +211,33 @@ impl PlatformWebView {
     }
 
     pub(crate) fn supports_popups(&self) -> bool {
-        false
+        self.inner
+            .try_borrow()
+            .is_ok_and(|g| !g.disposed && g.direct)
     }
 
-    pub(crate) fn open_popup(&self, _url: &str, _focus: bool) -> Result<Self, WebViewError> {
-        Err(WebViewError::UnsupportedPlatform)
+    pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {
+        popup::open_agent_popup(self, url, focus)
     }
 
     pub(crate) fn take_popups(&self) -> Vec<Self> {
-        Vec::new()
+        self.inner
+            .try_borrow_mut()
+            .map(|mut g| std::mem::take(&mut g.popups))
+            .unwrap_or_default()
     }
 
     pub(crate) fn popup_closed(&self) -> bool {
-        false
+        self.inner.try_borrow().map_or(true, |g| g.disposed)
     }
 
-    pub(crate) fn focus_popup(&self) {}
+    pub(crate) fn focus_popup(&self) {
+        if let Some((window, destroyed)) = &self.popup_window
+            && !destroyed.get()
+        {
+            window.present();
+        }
+    }
 }
 
 impl Drop for PlatformWebView {

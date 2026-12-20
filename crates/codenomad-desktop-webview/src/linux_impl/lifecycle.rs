@@ -150,10 +150,14 @@ impl PlatformWebView {
         let allowed_sidecar_scope = config
             .allowed_path_prefix
             .and_then(|prefix| initial_origin.clone().map(|origin| (origin, prefix)));
+        let direct = config.kind == ViewKind::WebPreview
+            && !config.restricted
+            && allowed_sidecar_scope.is_none();
 
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
             restricted: locked,
+            direct,
             disposed: false,
             allow_next_offline_load: false,
             load_failed: false,
@@ -166,6 +170,7 @@ impl PlatformWebView {
             last_bounds: None,
             last_visible: Some(false),
             events: VecDeque::new(),
+            popups: Vec::new(),
             wake,
         }));
 
@@ -231,6 +236,7 @@ impl PlatformWebView {
                 child_window,
                 gtk_window,
             }),
+            popup_window: None,
             _web_context: Some(web_context),
             history: RefCell::default(),
         })
@@ -403,6 +409,7 @@ impl PlatformWebView {
         let inner = Rc::new(RefCell::new(Inner {
             kind: ViewKind::OfflineHtml,
             restricted: true,
+            direct: false,
             disposed: false,
             allow_next_offline_load: true,
             load_failed: false,
@@ -415,6 +422,7 @@ impl PlatformWebView {
             last_bounds: None,
             last_visible: Some(false),
             events: VecDeque::new(),
+            popups: Vec::new(),
             wake,
         }));
         connect_signals(&inner, &web_context, &webview, false);
@@ -434,27 +442,46 @@ impl PlatformWebView {
                 child_window,
                 gtk_window,
             }),
+            popup_window: None,
             _web_context: Some(web_context),
             history: RefCell::default(),
         })
     }
 
     pub(crate) fn close(&mut self) {
-        if let Ok(mut guard) = self.inner.try_borrow_mut() {
-            guard.disposed = true;
-            guard.pending_initial_url = None;
-        }
-        if let Some(webview) = self.webview.take() {
-            webview.stop_loading();
-            webview.hide();
-            // SAFETY: `webview` is uniquely owned here and removed before container teardown.
-            unsafe { webview.destroy() };
-        }
-        if let Some(x11) = self.x11.take() {
-            // Destroy GTK window cleanly; GTK owns and destroys its backing X11 window.
-            unsafe { x11.gtk_window.destroy() };
-            unsafe {
-                (x11.xlib.XFlush)(x11.x11_display as *mut _);
+        let popups = self
+            .inner
+            .try_borrow_mut()
+            .map(|mut guard| {
+                guard.disposed = true;
+                guard.pending_initial_url = None;
+                std::mem::take(&mut guard.popups)
+            })
+            .unwrap_or_default();
+        drop(popups);
+        if let Some((window, destroyed)) = self.popup_window.take() {
+            let webview = self.webview.take();
+            if !destroyed.get() {
+                if let Some(view) = webview {
+                    view.stop_loading();
+                    view.hide();
+                }
+                // SAFETY: `window` is our top-level popup container; destroying it tears down its child webview once.
+                unsafe { window.destroy() };
+            }
+        } else {
+            if let Some(webview) = self.webview.take() {
+                webview.stop_loading();
+                webview.hide();
+                // SAFETY: `webview` is uniquely owned here and removed before container teardown.
+                unsafe { webview.destroy() };
+            }
+            if let Some(x11) = self.x11.take() {
+                // Destroy GTK window cleanly; GTK owns and destroys its backing X11 window.
+                unsafe { x11.gtk_window.destroy() };
+                unsafe {
+                    (x11.xlib.XFlush)(x11.x11_display as *mut _);
+                }
             }
         }
         self._web_context = None;

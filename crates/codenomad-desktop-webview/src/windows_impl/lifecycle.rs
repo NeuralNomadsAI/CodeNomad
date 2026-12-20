@@ -235,6 +235,11 @@ pub(super) fn start_environment(
                 }
                 return Ok(());
             };
+            if let Ok(mut guard) = env_inner.try_borrow_mut()
+                && !guard.is_disposed()
+            {
+                guard.environment = Some(env.clone());
+            }
 
             let ctrl_inner = Rc::clone(&env_inner);
             let ctrl_mobile = env_mobile.clone();
@@ -285,6 +290,7 @@ pub(super) fn start_environment(
     .map_err(|_| WebViewError::RuntimeInitFailed)?;
 
     Ok(PlatformWebView {
+        popup: None,
         inner,
         disposed,
         mobile,
@@ -292,7 +298,7 @@ pub(super) fn start_environment(
     })
 }
 
-fn on_controller_created(
+pub(super) fn on_controller_created(
     inner: &Rc<RefCell<Inner>>,
     hr: windows_core::Result<()>,
     controller: Option<ICoreWebView2Controller>,
