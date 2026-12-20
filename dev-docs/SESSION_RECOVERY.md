@@ -133,6 +133,65 @@ for staged undo.
 
 ## Draft recovery
 
+### Trace a desktop draft through restart
+
+Suppose two windows show the same conversation. In window A, replace `old.txt`
+with `fresh.txt` and edit the message while a save is pending. In window B,
+repair the restore preference or choose **Clear saved startup state**. Which copy
+should A offer at the next launch?
+
+Start with the [desktop profile](DESKTOP_DATA_PROFILES.md), connection and
+window ID. Each window saves its own workspace snapshot. The profile shares
+the restore policy. Within A, follow the project tab and session from
+[`capture`](../packages/rune-app/src/workspace/state/drafts/capture.rs) to
+[`snapshot_with_stashed`](../packages/rune-app/src/workspace/state/snapshot.rs).
+Use the [prompt ID](PROMPT_DELIVERY.md) as well if a send was pending.
+
+**First isolate the pending write.** The
+[restart fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
+stages a snapshot with `old.txt`, creates its save future, then stages a second snapshot
+with `fresh.txt` before polling the first save. Both writes use one window store.
+The first returns `Ok(false)`. The fixture saves the second on exit, reopens the profile
+and checks the newer text, attachment and `file_wrap` preference.
+
+Three different values explain this ordering:
+
+| Value | What to compare |
+|---|---|
+| Workspace `revision` | [`poll_save_ready`](../packages/rune-app/src/workspace/persistence/snapshot.rs) compares the saved revision with the current one. A superseded write leaves the new state eligible for saving. |
+| Store `staged_seq` | [`stage_with_stashed`](../packages/rune-app/src/workspace/state/persistence_state.rs) can invalidate a pending save even at the same revision when a temporary tab is stashed. [`start_save_with`](../packages/rune-app/src/platform/storage/native/snapshots.rs) captures the sequence before the future runs. A [late success at the same revision](../packages/rune-app/src/workspace/persistence/tests.rs) must still match that sequence. |
+| Profile generation | [Window policy](../packages/rune-app/src/platform/storage/native/windows.rs) determines whether a window can publish across a profile-wide clear. Compare the generation accepted by A with the current profile policy. |
+
+**Then change the policy in B.** Follow the two `audit_host_final_policy_repair`
+cases and `a_live_sibling_restarts_saving_only_after_accepting_the_new_profile_policy`
+in the [window tests](../packages/rune-app/src/platform/storage/native/windows/tests.rs).
+Repairing an unreadable preference to enabled in the same generation preserves
+the saved snapshot. Clearing startup state changes the generation. A write
+started in A before that clear fails in the sibling test. A must
+[apply the new policy](../packages/rune-app/src/platform/storage/native/profile_policy.rs)
+and retire the old startup files before publishing fresh state. The
+[workspace mutation handler](../packages/rune-app/src/workspace/persistence/mutations.rs)
+reloads preserved state after a repair, keeping writers idle until loading finishes.
+
+**If the text returns without a file**, inspect the
+[attachment store](../packages/rune-app/src/platform/storage/native/draft_blobs.rs).
+`save_snapshot_with` writes admitted payloads under `composer-draft-blobs/`
+before the rename of `state.json` commits their references. Until that rename,
+the previous snapshot still needs its files. If directory synchronization fails
+after the rename, the writer keeps both sets unless a reread establishes that
+the new metadata is absent.
+
+On [desktop startup](../packages/rune-app/src/workspace/persistence/load.rs),
+`hydrate_draft_snapshot` reads payloads within the [snapshot limits](../packages/rune-app/src/workspace/mod.rs)
+and checks their digests. Follow the restored bundle into
+[`bound_with_adopt_and_checkout`](../packages/rune-app/src/workspace/state/drafts/delivery.rs).
+The [two-attachment fixture](../packages/rune-app/src/workspace/state/tests/draft_attachments.rs)
+removes one payload or makes it oversized. The text and the other attachment
+survive. `attachments_missing` blocks [ordinary Send](../packages/rune-app/src/composer/actions/send.rs)
+so the incomplete draft cannot go out silently.
+
+### Transfer after session deletion
+
 Confirmed deletion recovers unsent text and attachments together. An active
 editor can defer transfer until leaving the conversation. Recovery places
 the bundle in the new-conversation slot if free, otherwise in a separate
@@ -168,6 +227,8 @@ result (`packages/rune-app/src/workspace/state/drafts/probes.rs`). Partial
 inventories, a verified move elsewhere and uncertain reads retain the
 original association.
 
+### Closing and reopening a project tab
+
 A closed occurrence stashes its draft bundles in memory. Each window retains
 up to 16 ordinary closed occurrences and evicts the oldest first. Pending
 prompts or commands exempt an occurrence from this eviction rule
@@ -193,6 +254,8 @@ restart, reconciling pending copies across matching open and stashed tabs
 `packages/rune-app/src/workspace/state/snapshot.rs`). A failed or early close
 returns undelivered bundles, and a delivered bundle follows the receiving
 occurrence.
+
+### Unconfirmed sends
 
 An unconfirmed prompt blocks further ordinary sends in that conversation.
 Unconfirmed slash and shell receipts block matching commands in the same
