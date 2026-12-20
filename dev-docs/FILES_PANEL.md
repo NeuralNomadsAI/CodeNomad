@@ -192,13 +192,10 @@ Rune returns to source when the native WebView blocks navigation or the web
 preview reports a leaving notification matching the mounted frame's nonce.
 Preserve the isolation in `packages/rune-app/src/files/html_preview/`.
 
-The source editor checks the on-disk version before saving and asks about
-external edits. Conflicts and uncertain writes preserve the draft. The next
-explicit **Save** rereads the target before deciding whether the requested
-content is already on disk, a conditional write can proceed, or an overwrite
-needs confirmation (`packages/rune-app/src/files/document/editor/save.rs`).
-Explicit **Refresh** of a dirty file asks for discard confirmation. Acceptance
-clears the draft and rereads the file; cancellation keeps the edits
+Source saves use the pre-`PUT` check in
+[Saving a source file](#saving-a-source-file). Explicit **Refresh** of a dirty
+file asks for discard confirmation. Acceptance clears the draft and rereads the
+file; cancellation keeps the edits
 (`packages/rune-app/src/files/document/editor.rs`).
 With restoration enabled, native Rune stores file drafts in the persistent
 profile's `workspace-file-drafts.json`. Web Rune uses a separate
@@ -222,6 +219,52 @@ dirty file drafts it cannot retain. If a file-draft checkpoint fails with
 no draft text to copy, the window still opens to report the save error
 (`packages/rune-app/src/workspace/persistence.rs`,
 `packages/rune-app/src/files/document/recovery.rs`).
+
+### Saving a source file
+
+Start with `first.txt` containing `a`. Edit it to `b` and save while an
+earlier preview read is still pending. Which version belongs in the write?
+The [post-gesture fixture](../packages/rune-app/src/files/document/editor/tests/fencing_and_lifecycle.rs)
+checks that the PUT contains `b` and the version `after-gesture` returned by
+the second read.
+
+1. **Capture the edit.** **Save** or its shortcut
+   ([`view/editor.rs`](../packages/rune-app/src/files/view/editor.rs)) calls
+   [`Editor::save`](../packages/rune-app/src/files/document/editor/save.rs).
+   It checks scope, readiness and the 5 MiB limit on both draft text and
+   the bytes produced after restoring the byte order mark and line endings
+   ([`source_text.rs`](../packages/rune-app/src/files/document/source_text.rs)).
+   It snapshots those bytes and calls
+   [`Reader::reread`](../packages/rune-app/src/files/reader.rs), cancelling
+   the older preview request and starting a fresh `/files/preview` read.
+2. **External-edit check.**
+   [`Editor::poll`](../packages/rune-app/src/files/document/editor/sync.rs)
+   hands that receipt to `checked`. Failed or non-text reads stop with `Read`
+   or `ReadOnly`. If the disk contains the bytes of a prior uncertain save,
+   those bytes become the baseline. If the disk already contains the requested
+   edit, the check succeeds without a PUT. Otherwise, a missing or empty
+   `version` stops the write with `MissingVersion`. Changed disk bytes, or a recovered
+   draft whose version mismatches, open overwrite confirmation
+   ([`save_and_conflicts.rs`](../packages/rune-app/src/files/document/editor/tests/save_and_conflicts.rs)).
+3. **Overwrite confirmation.**
+   The dialog focuses **Cancel**
+   ([`view/tests/editor.rs`](../packages/rune-app/src/files/view/tests/editor.rs)).
+   The [dialog callback](../packages/rune-app/src/files/view/editor.rs)
+   checks the input and document scopes. [`Editor::confirm`](../packages/rune-app/src/files/document/editor/sync.rs)
+   checks reader readiness and the pending confirmation ID.
+   **Cancel** keeps the draft with no `PUT`;
+   closing, suspending or going offline cancels the check.
+4. **Conditional `PUT`.**
+   An unchanged baseline or confirmed overwrite calls `write`, which fences
+   preview reads. [`write_file`](../crates/codenomad-client/src/files.rs) then
+   sends `PUT /api/workspaces/:id/files/content` with `directory` and `path`
+   in the query and `contents` and `expectedVersion` in the JSON body.
+   The [client fixture](../crates/codenomad-client/src/files_write_tests.rs)
+   checks that the version passes through unchanged, including embedded quotes.
+   A successful response can carry the next version in `ETag`. A `409` or
+   transport failure preserves the draft. Follow the
+   [server write](architecture.md#conditional-file-write-path) and
+   [the draft after the response](RUNE.md#settling-a-file-save-after-put).
 
 ### Hide whitespace-only changes
 
@@ -278,10 +321,7 @@ that path
   the quoted SHA-256 version as `version` and `ETag`. `PUT
   /api/workspaces/:id/files/content` accepts one version selector
   (`expectedVersion` or `If-Match`), or neither for an unconditional save.
-  The backend rejects contents over 5 MiB before writing. Rune checks both
-  the draft text and encoded file bytes against that limit, keeping the
-  draft intact if either is too large
-  (`packages/rune-app/src/files/document/editor/save.rs`).
+  The backend rejects contents over 5 MiB before writing.
   Both selectors, repeated `If-Match` headers, an empty body selector or a
   blank header return 400. A save fences both the browsing checkout and the
   resolved target against deletion through the blocking write, including
@@ -293,10 +333,10 @@ that path
   save compares the supplied version with bytes from the current
   handle, so hard-link aliases share the version check. A conditional save
   returns 409 for a missing target, a mismatched version or a target that
-  grew beyond 5 MiB. Success returns 204 with the new `ETag`.
-  Rune sends the exact directory, path and observed version; a reread without
-  a usable version stops the editor before dispatching a write
-  (`packages/server-rs/src/files/mod.rs`, `crates/codenomad-client/src/files/`).
+  grew beyond 5 MiB. Success returns 204 with the new `ETag`
+  (`packages/server-rs/src/files/preview.rs`,
+  `packages/server-rs/src/files/put.rs`; see
+  [Saving a source file](#saving-a-source-file) for Rune's pre-`PUT` checks).
 - The server stages and flushes data alongside the resolved target before
   replacement. Immediately before publication it rechecks the parent and
   target identities and compares the expected version again for a conditional
