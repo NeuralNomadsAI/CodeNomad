@@ -170,3 +170,83 @@ it("lists every Mission and its calendars without transferring the project's tas
     await h.dispose()
   }
 })
+
+it("keeps bounded normalized failure summaries only for failed runs in calendar inventory", async () => {
+  const h = await createMockPluginHarness()
+  try {
+    const token = projectTokenFor("prj_demo", "/repo/demo")
+    const base = await h.callRpc("create", { title: "Nightly", objective: "Check changes", start: false })
+    const exact240 = "a".repeat(240)
+    const runs = [
+      { id: "run_short", trigger: "schedule" as const, scheduleID: "sch_1", status: "failed" as const,
+        startedAt: 1, endedAt: 2, summary: "Quota exhausted" },
+      { id: "run_normalized", trigger: "schedule" as const, scheduleID: "sch_1", status: "failed" as const,
+        startedAt: 3, endedAt: 4, summary: " \t\x00Build\r\nfailed:\u00A0exit\x1F\u0085code\u30001\x7F " },
+      { id: "run_exact_240", trigger: "schedule" as const, scheduleID: "sch_1", status: "failed" as const,
+        startedAt: 5, endedAt: 6, summary: exact240 },
+      { id: "run_long_astral", trigger: "schedule" as const, scheduleID: "sch_1", status: "failed" as const,
+        startedAt: 7, endedAt: 8, summary: "🚀".repeat(245) },
+      { id: "run_space_boundary", trigger: "schedule" as const, scheduleID: "sch_1", status: "failed" as const,
+        startedAt: 9, endedAt: 10, summary: `${exact240} overflow` },
+      { id: "run_blank", trigger: "schedule" as const, scheduleID: "sch_1", status: "failed" as const,
+        startedAt: 11, endedAt: 12, summary: " \t\r\n\x00\x1F\u0085\u3000 " },
+      { id: "run_no_summary", trigger: "schedule" as const, scheduleID: "sch_1", status: "failed" as const,
+        startedAt: 13, endedAt: 14 },
+      { id: "run_completed", trigger: "schedule" as const, scheduleID: "sch_1", status: "completed" as const,
+        startedAt: 15, endedAt: 16, summary: "All checks passed" },
+      { id: "run_stopped", trigger: "schedule" as const, scheduleID: "sch_1", status: "stopped" as const,
+        startedAt: 17, endedAt: 18, summary: "Stopped by operator" },
+      { id: "run_skipped", trigger: "schedule" as const, scheduleID: "sch_1", status: "skipped" as const,
+        startedAt: 19, endedAt: 20, summary: "Previous pass still active" },
+      { id: "run_running", trigger: "schedule" as const, scheduleID: "sch_1", status: "running" as const,
+        startedAt: 21, summary: "Working on task" },
+    ]
+    h.storageData.set(missionDocKey(token, base.id), {
+      ...base,
+      runs,
+      schedules: [{ id: "sch_1", name: "Every day", kind: "mission", enabled: true,
+        trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+    })
+
+    const rawCalendars = await h.callRpc(
+      "inventory",
+      Schema.decodeUnknownSync(InventoryInput)({ view: "calendars", offset: 0 }),
+    )
+    const calendars = Schema.decodeUnknownSync(InventoryOutput)(rawCalendars)
+    Schema.encodeSync(InventoryOutput)(calendars)
+    assert.equal(calendars.missions[0]?.id, base.id)
+    const rawCalRuns = new Map(
+      (rawCalendars.missions[0].runs as Array<Record<string, unknown>>).map(run => [String(run.id), run] as const),
+    )
+    const calRuns = new Map(calendars.missions[0]!.runs.map(run => [run.id, run]))
+
+    assert.equal(calRuns.get("run_short")?.summary, "Quota exhausted")
+    assert.equal(calRuns.get("run_normalized")?.summary, "Build failed: exit code 1")
+    assert.equal(calRuns.get("run_exact_240")?.summary, exact240)
+    assert.equal(calRuns.get("run_long_astral")?.summary, "🚀".repeat(240) + "…")
+    assert.equal(Array.from(calRuns.get("run_long_astral")!.summary!).length, 241)
+    assert.equal(calRuns.get("run_space_boundary")?.summary, `${exact240}…`)
+    assert.equal(Array.from(calRuns.get("run_space_boundary")!.summary!).length, 241)
+
+    for (const id of ["run_blank", "run_no_summary", "run_completed", "run_stopped", "run_skipped", "run_running"]) {
+      assert.equal("summary" in rawCalRuns.get(id)!, false, `raw calendars ${id}`)
+      assert.equal("summary" in calRuns.get(id)!, false, `decoded calendars ${id}`)
+    }
+
+    const rawSummaries = await h.callRpc(
+      "inventory",
+      Schema.decodeUnknownSync(InventoryInput)({ view: "summaries", offset: 0 }),
+    )
+    const summaries = Schema.decodeUnknownSync(InventoryOutput)(rawSummaries)
+    Schema.encodeSync(InventoryOutput)(summaries)
+    assert.equal(summaries.missions[0]?.id, base.id)
+    for (const run of rawSummaries.missions[0].runs as Array<Record<string, unknown>>) {
+      assert.equal("summary" in run, false, `raw summaries ${String(run.id)}`)
+    }
+    for (const run of summaries.missions[0]!.runs) {
+      assert.equal("summary" in run, false, `decoded summaries ${run.id}`)
+    }
+  } finally {
+    await h.dispose()
+  }
+})
