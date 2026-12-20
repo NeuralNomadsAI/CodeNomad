@@ -510,15 +510,19 @@ fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_i
     });
     let mut s = project_state(model);
     let (attested, _server_hold) = crate::platform::block_on(async {
-        let http = crate::files::test_http::Http::new().await;
+        use crate::files::test_http::Http;
+        let http = Http::new().await;
         let backend = http.backend.clone();
         let (hold, live) = codenomad_client::bounded::<()>(1);
         crate::platform::spawn(async move {
-            while let Some(mut req) =
-                codenomad_client::runtime::until_closed(&hold, http.accept()).await
+            while let Some(socket) =
+                codenomad_client::runtime::until_closed(&hold, http.accept_socket()).await
             {
                 let hold = hold.clone();
                 crate::platform::spawn(async move {
+                    let Some(mut req) = Http::read_until_closed(socket, &hold).await else {
+                        return;
+                    };
                     let path = req
                         .header
                         .lines()

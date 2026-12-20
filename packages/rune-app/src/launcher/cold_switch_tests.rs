@@ -59,14 +59,17 @@ async fn fixture(
     let (hold, live) = bounded(1);
     let (events, incoming) = bounded::<serde_json::Value>(8);
     crate::platform::spawn(async move {
-        while let Some(mut request) =
-            codenomad_client::runtime::until_closed(&hold, http.accept()).await
+        while let Some(socket) =
+            codenomad_client::runtime::until_closed(&hold, http.accept_socket()).await
         {
             let hold = hold.clone();
             let trace = trace.clone();
             let incoming = incoming.clone();
             let sse_gate = sse_gate.clone();
             crate::platform::spawn(async move {
+                let Some(mut request) = Http::read_until_closed(socket, &hold).await else {
+                    return;
+                };
                 let line = request.header.lines().next().unwrap();
                 let path = line
                     .split_whitespace()

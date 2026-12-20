@@ -112,14 +112,28 @@ impl Http {
     }
     pub async fn accept(&self) -> Request {
         loop {
-            if let Some(request) = self.accept_request().await {
+            if let Some(request) = Self::read_request(self.accept_socket().await).await {
                 return request;
             }
         }
     }
 
-    async fn accept_request(&self) -> Option<Request> {
-        let (mut socket, _) = wait(self.listener.accept()).await.unwrap();
+    // Concurrent fixtures must accept the next connection even if a pooled
+    // socket is idle. Read its request inside the per-connection task.
+    pub async fn accept_socket(&self) -> TcpStream {
+        wait(self.listener.accept()).await.unwrap().0
+    }
+
+    pub async fn read_until_closed(
+        socket: TcpStream,
+        hold: &codenomad_client::Sender<()>,
+    ) -> Option<Request> {
+        codenomad_client::runtime::until_closed(hold, Self::read_request(socket))
+            .await
+            .flatten()
+    }
+
+    async fn read_request(mut socket: TcpStream) -> Option<Request> {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
             bytes.push(wait(socket.read_u8()).await.ok()?);
