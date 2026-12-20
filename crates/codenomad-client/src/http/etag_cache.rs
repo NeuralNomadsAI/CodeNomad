@@ -76,7 +76,6 @@ pub(crate) enum FlightRole {
 
 struct FlightSlot {
     id: u64,
-    epoch: u64,
     timeout: Option<Duration>,
     tx: watch::Sender<Option<SharedResponse>>,
 }
@@ -131,9 +130,7 @@ impl EtagCache {
     ) -> FlightRole {
         let mut inner = self.lock();
         let epoch = inner.epoch;
-        if let Some(slot) = inner.in_flight.get(key)
-            && slot.epoch == epoch
-        {
+        if let Some(slot) = inner.in_flight.get(key) {
             let compatible = match (slot.timeout, req_timeout) {
                 (_, None) => true,
                 (Some(leader), Some(follower)) => leader <= follower,
@@ -155,7 +152,6 @@ impl EtagCache {
             key.clone(),
             FlightSlot {
                 id,
-                epoch,
                 timeout: req_timeout,
                 tx,
             },
@@ -169,7 +165,12 @@ impl EtagCache {
             .get(key)
             .is_some_and(|slot| slot.id == flight_id && slot.tx.receiver_count() > 0)
     }
-    pub(crate) fn finish_flight(&self, key: &CacheKey, flight_id: u64, response: SharedResponse) {
+    pub(crate) fn finish_flight_with(
+        &self,
+        key: &CacheKey,
+        flight_id: u64,
+        build: impl FnOnce() -> SharedResponse,
+    ) {
         let slot = {
             let mut inner = self.lock();
             if inner.in_flight.get(key).is_some_and(|s| s.id == flight_id) {
@@ -178,8 +179,10 @@ impl EtagCache {
                 None
             }
         };
-        if let Some(slot) = slot {
-            let _ = slot.tx.send(Some(response));
+        if let Some(slot) = slot
+            && slot.tx.receiver_count() > 0
+        {
+            let _ = slot.tx.send(Some(build()));
         }
     }
     pub(crate) fn abandon_flight(&self, key: &CacheKey, flight_id: u64) {

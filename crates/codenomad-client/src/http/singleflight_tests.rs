@@ -76,43 +76,60 @@ fn singleflight_coalesces_concurrent_catalog_gets_on_cold_200_and_warm_304() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/", listener.local_addr().unwrap());
         let hits = Arc::new(AtomicUsize::new(0));
+        let not_modified_hits = Arc::new(AtomicUsize::new(0));
+        let uncached_hits = Arc::new(AtomicUsize::new(0));
         let arrived = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
 
         let server = tokio::spawn({
             let hits = Arc::clone(&hits);
+            let not_modified_hits = Arc::clone(&not_modified_hits);
+            let uncached_hits = Arc::clone(&uncached_hits);
             let arrived = Arc::clone(&arrived);
             let release = Arc::clone(&release);
             async move {
                 while let Ok((mut socket, _)) = listener.accept().await {
                     let hits = Arc::clone(&hits);
+                    let not_modified_hits = Arc::clone(&not_modified_hits);
+                    let uncached_hits = Arc::clone(&uncached_hits);
                     let arrived = Arc::clone(&arrived);
                     let release = Arc::clone(&release);
                     tokio::spawn(async move {
                         let Some((_, target, inm)) = read_request_head(&mut socket).await else {
                             return;
                         };
-                        if target != "/api/model" {
-                            let _ = socket
-                                .write_all(
-                                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        let reply = match target.as_str() {
+                            "/api/model" => {
+                                hits.fetch_add(1, Ordering::SeqCst);
+                                arrived.notify_one();
+                                release.notified().await;
+                                if inm.as_deref() == Some(r#"W/"sf-1""#) {
+                                    not_modified_hits.fetch_add(1, Ordering::SeqCst);
+                                    "HTTP/1.1 304 Not Modified\r\nETag: W/\"sf-1\"\r\nConnection: close\r\n\r\n"
+                                        .to_owned()
+                                } else {
+                                    let body = r#"{"v":1}"#;
+                                    format!(
+                                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: W/\"sf-1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                        body.len(),
+                                        body
+                                    )
+                                }
+                            }
+                            "/api/provider" => {
+                                let n = uncached_hits.fetch_add(1, Ordering::SeqCst) + 1;
+                                if n == 1 {
+                                    arrived.notify_one();
+                                    release.notified().await;
+                                }
+                                let body = format!(r#"{{"p":{n}}}"#);
+                                format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                    body.len(),
+                                    body
                                 )
-                                .await;
-                            return;
-                        }
-                        hits.fetch_add(1, Ordering::SeqCst);
-                        arrived.notify_one();
-                        release.notified().await;
-                        let reply = if inm.as_deref() == Some(r#"W/"sf-1""#) {
-                            "HTTP/1.1 304 Not Modified\r\nETag: W/\"sf-1\"\r\nConnection: close\r\n\r\n"
-                                .to_owned()
-                        } else {
-                            let body = r#"{"v":1}"#;
-                            format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: W/\"sf-1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                                body.len(),
-                                body
-                            )
+                            }
+                            _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
                         };
                         let _ = socket.write_all(reply.as_bytes()).await;
                     });
@@ -175,6 +192,31 @@ fn singleflight_coalesces_concurrent_catalog_gets_on_cold_200_and_warm_304() {
             assert_eq!(resp.text().await.unwrap(), r#"{"v":1}"#);
         }
         assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(not_modified_hits.load(Ordering::SeqCst), 1);
+
+        // Non-ETag 200: 2 concurrent callers coalesce into 1 wire request without caching.
+        let prov_url = format!("{base}api/provider");
+        let prov_key = catalog_key(&prov_url);
+        let p1 = tokio::spawn({
+            let http = http.clone();
+            let url = prov_url.clone();
+            async move { http.get(&url).send().await.unwrap().text().await.unwrap() }
+        });
+        arrived.notified().await;
+        let p2 = tokio::spawn({
+            let http = http.clone();
+            let url = prov_url.clone();
+            async move { http.get(&url).send().await.unwrap().text().await.unwrap() }
+        });
+        wait_for_flight_waiters(&http, &prov_key, 1).await;
+        release.notify_waiters();
+        assert_eq!(p1.await.unwrap(), r#"{"p":1}"#);
+        assert_eq!(p2.await.unwrap(), r#"{"p":1}"#);
+        assert_eq!(uncached_hits.load(Ordering::SeqCst), 1);
+        assert!(http.6.etag_cache.get(&prov_key).1.is_none());
+        let p3 = http.get(&prov_url).send().await.unwrap().text().await.unwrap();
+        assert_eq!(p3, r#"{"p":2}"#);
+        assert_eq!(uncached_hits.load(Ordering::SeqCst), 2);
 
         server.abort();
     });
@@ -336,12 +378,22 @@ fn singleflight_clear_leader_drop_no_store_and_stricter_timeout_fall_back_cleanl
             .expect("follower must wake immediately on mutation clear")
             .unwrap();
         assert_eq!(follower_body, r#"{"v":2}"#);
+        // Fetch once after POST completes (post-second clear()) to seed the post-mutation epoch.
+        let fresh_body = http
+            .get(&model_url)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(fresh_body, r#"{"v":3}"#);
         model_release.notify_waiters();
         assert_eq!(leader.await.unwrap(), r#"{"v":1}"#);
         // Stale leader from prior epoch must not overwrite the post-mutation cached entry.
         assert_eq!(
             http.6.etag_cache.get(&model_key).1.unwrap().etag,
-            HeaderValue::from_static(r#"W/"m2""#)
+            HeaderValue::from_static(r#"W/"m3""#)
         );
 
         // 2. Dropping the leader wakes the follower cleanly without deadlock.

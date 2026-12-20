@@ -36,9 +36,9 @@ impl<'a> FlightGuard<'a> {
             .is_some_and(|key| self.cache.has_waiters(key, self.id))
     }
 
-    fn finish(mut self, response: SharedResponse) {
+    fn finish_with(mut self, build: impl FnOnce() -> SharedResponse) {
         if let Some(key) = self.key.take() {
-            self.cache.finish_flight(&key, self.id, response);
+            self.cache.finish_flight_with(&key, self.id, build);
         }
     }
 }
@@ -253,7 +253,7 @@ async fn finalize_cacheable_response(
         );
     }
     if let Some(guard) = flight {
-        guard.finish(SharedResponse {
+        guard.finish_with(|| SharedResponse {
             status,
             headers: headers.clone(),
             body: body.clone(),
@@ -308,7 +308,7 @@ async fn execute_cacheable_get_with_cached(
                         combine_header(response.headers(), VARY),
                     );
                     if let Some(guard) = flight {
-                        guard.finish(SharedResponse {
+                        guard.finish_with(|| SharedResponse {
                             status: StatusCode::OK,
                             headers: headers.clone(),
                             body: entry.body.clone(),
@@ -341,12 +341,21 @@ async fn execute_cacheable_get_with_cached(
 async fn send_cacheable_get(
     client: &Client,
     cache: &EtagCache,
-    req: Request,
+    mut req: Request,
     key: CacheKey,
 ) -> reqwest::Result<Response> {
-    match cache.acquire_flight(&key, req.timeout().copied()) {
+    let budget = req.timeout().copied();
+    match cache.acquire_flight(&key, budget) {
         FlightRole::Follower { mut rx } => {
-            if let Ok(guard) = rx.wait_for(Option::is_some).await
+            let started = std::time::Instant::now();
+            let waited = match budget {
+                Some(limit) => tokio::time::timeout(limit, rx.wait_for(Option::is_some))
+                    .await
+                    .ok()
+                    .and_then(Result::ok),
+                None => rx.wait_for(Option::is_some).await.ok(),
+            };
+            if let Some(guard) = waited
                 && let Some(shared) = guard.as_ref()
             {
                 return Ok(build_synthesized_response(
@@ -354,6 +363,10 @@ async fn send_cacheable_get(
                     &shared.headers,
                     shared.body.clone(),
                 ));
+            }
+            if let Some(limit) = budget {
+                let remaining = limit.saturating_sub(started.elapsed());
+                *req.timeout_mut() = Some(remaining.max(Duration::from_millis(1)));
             }
             let (epoch, cached) = cache.get(&key);
             Box::pin(execute_cacheable_get_with_cached(
