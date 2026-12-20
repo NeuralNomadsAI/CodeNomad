@@ -10,7 +10,7 @@ use rune::Tx;
 use std::hash::{Hash, Hasher};
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use codenomad_desktop_webview::{Bounds, EmbeddedWebView, ViewKind, WebViewEvent};
+use codenomad_desktop_webview::{Bounds, EmbeddedWebView, ViewKind, WebViewError, WebViewEvent};
 
 pub(crate) const VIEWPORT_KEY: &str = "file-html-preview-viewport";
 
@@ -44,6 +44,10 @@ pub(crate) struct Host {
     nonce_seq: u64,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     view: Option<EmbeddedWebView>,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    ready: bool,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    in_floating_window: bool,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     last_geometry: Option<DesktopGeometry>,
     #[cfg(target_arch = "wasm32")]
@@ -79,6 +83,59 @@ pub(crate) fn close(s: &mut State) {
     s.html_preview.close_inner();
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn can_transfer(s: &State) -> bool {
+    s.html_preview.view.is_none()
+        || (s.html_preview.ready
+            && (!s.html_preview.in_floating_window || target_window(s, false).is_some()))
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn transfer(s: &mut State, detached: bool) -> bool {
+    if s.html_preview.view.is_some() && active_html_snapshot(s).is_none() {
+        s.html_preview.close_inner();
+    }
+    if s.html_preview.view.is_none() {
+        s.html_preview.viewport = None;
+        s.html_preview.last_geometry = None;
+        s.html_preview.in_floating_window = detached;
+        return true;
+    }
+    if s.html_preview.in_floating_window == detached {
+        return true;
+    }
+    let Some(window) = s
+        .html_preview
+        .ready
+        .then(|| target_window(s, detached))
+        .flatten()
+    else {
+        return false;
+    };
+    let was_shown = matches!(
+        s.html_preview.last_geometry,
+        Some(DesktopGeometry::Shown(..))
+    );
+    let Some(view) = s.html_preview.view.as_mut() else {
+        return true;
+    };
+    view.set_visible(false);
+    if window
+        .with_raw_handle(|parent| view.reparent(parent))
+        .unwrap_or(Err(WebViewError::InvalidWindowHandle))
+        .is_err()
+    {
+        if was_shown {
+            view.set_visible(true);
+        }
+        return false;
+    }
+    s.html_preview.in_floating_window = detached;
+    s.html_preview.viewport = None;
+    s.html_preview.last_geometry = None;
+    true
+}
+
 impl Host {
     fn next_nonce(&mut self) -> String {
         self.nonce_seq = self.nonce_seq.wrapping_add(1);
@@ -104,6 +161,8 @@ impl Host {
         self.active_key = None;
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         {
+            self.ready = false;
+            self.in_floating_window = false;
             self.last_geometry = None;
             if let Some(mut view) = self.view.take() {
                 view.close();
@@ -116,15 +175,31 @@ impl Host {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn target_window(s: &State, detached: bool) -> Option<rune::WindowHandle> {
+    let window = if detached {
+        &s.document_window.handle
+    } else {
+        &s.preview.window
+    };
+    window
+        .as_ref()
+        .filter(|w| !w.is_closed() && (!detached || w.is_ready()))
+        .cloned()
+}
+
 fn active_html_snapshot(s: &State) -> Option<(RenderKey, String, String)> {
-    let files_in_shell = crate::files::has_preview(s)
-        && !crate::preview::has_active_preview(s)
-        && !crate::git::has_preview(s);
-    if !supported() || s.launcher_replaces_project() || !files_in_shell {
+    if !supported() || s.launcher_replaces_project() {
         return None;
     }
     let ui = s.files.as_ref()?;
     let target = ui.reader.target()?;
+    let files_in_shell = crate::files::has_preview(s)
+        && !crate::preview::has_active_preview(s)
+        && !crate::git::has_preview(s);
+    if !ui.detached && !files_in_shell {
+        return None;
+    }
     if ui.presentation.source || ui.presentation.search.open {
         return None;
     }
@@ -158,16 +233,46 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
 
-    let visible = !crate::preview::is_occluded(s) && s.html_preview.viewport.is_some();
+    let detached = s.files.as_ref().is_some_and(|ui| ui.detached);
+    let visible = s.html_preview.viewport.is_some()
+        && if detached {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            {
+                let min = |w: &Option<rune::WindowHandle>| {
+                    w.as_ref()
+                        .and_then(rune::WindowHandle::placement)
+                        .is_some_and(|p| p.minimized)
+                };
+                !min(&s.document_window.handle)
+                    && !(cfg!(target_os = "windows") && min(&s.preview.window))
+                    && !s
+                        .files
+                        .as_ref()
+                        .is_some_and(|ui| ui.document.confirmation().is_some())
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+            {
+                false
+            }
+        } else {
+            !crate::preview::is_occluded(s)
+        };
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         let _ = title;
-        let Some(window) = s.preview.window.clone() else {
+        let Some(window) = target_window(s, detached) else {
             // Headless / test runtimes have no native window handle; keep preview state intact.
+            s.html_preview.hide();
             return false;
         };
         let mut changed = false;
+        if s.html_preview.view.is_some() && s.html_preview.in_floating_window != detached {
+            let viewport = s.html_preview.viewport;
+            s.html_preview.close_inner();
+            s.html_preview.viewport = viewport;
+            changed = true;
+        }
         let need_create = s.html_preview.view.is_none();
         let content_changed = s.html_preview.active_key.as_ref() != Some(&key);
         if need_create {
@@ -196,6 +301,8 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             ) {
                 Ok(view) => {
                     s.html_preview.view = Some(view);
+                    s.html_preview.ready = false;
+                    s.html_preview.in_floating_window = detached;
                     s.html_preview.active_key = Some(key);
                     s.html_preview.last_geometry = Some(DesktopGeometry::Hidden);
                     changed = true;
@@ -223,17 +330,23 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
 
-        if let Some(view) = s.html_preview.view.as_mut() {
-            let events = view.poll_events();
-            let blocked = events.iter().any(|event| {
-                matches!(
-                    event,
-                    WebViewEvent::NavigationBlocked | WebViewEvent::InitFailed(_)
-                )
-            });
-            if blocked {
-                fallback_to_source(s, tx);
-                return true;
+        for event in s
+            .html_preview
+            .view
+            .as_mut()
+            .map(EmbeddedWebView::poll_events)
+            .unwrap_or_default()
+        {
+            match event {
+                WebViewEvent::Ready if !s.html_preview.ready => {
+                    s.html_preview.ready = true;
+                    changed = true;
+                }
+                WebViewEvent::NavigationBlocked | WebViewEvent::InitFailed(_) => {
+                    fallback_to_source(s, tx);
+                    return true;
+                }
+                _ => {}
             }
         }
 

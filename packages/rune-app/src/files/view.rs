@@ -11,6 +11,8 @@ mod editor;
 mod markdown;
 mod reader;
 mod search;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) mod transfer;
 mod tree;
 
 pub(super) use actions::{Actions, poll as poll_actions, poll_notices};
@@ -64,11 +66,14 @@ fn document_state_action_tx(
     s: &State,
     run: impl Fn(&mut State, &mut rune::Tx) + 'static,
 ) -> impl Fn(&mut State, &mut rune::Tx) + 'static {
-    let scope = s.files.as_ref().map(|ui| ui.document.scope());
+    let owner = s
+        .files
+        .as_ref()
+        .map(|ui| (ui.document.scope(), ui.detached));
     screen::action_tx(&s.input_scope, move |s, tx| {
         if s.files
             .as_ref()
-            .is_some_and(|ui| scope == Some(ui.document.scope()))
+            .is_some_and(|ui| owner == Some((ui.document.scope(), ui.detached)))
         {
             run(s, tx);
         }
@@ -93,6 +98,9 @@ fn reader_action(
 }
 
 fn reader_view_width(ui: &super::Ui) -> Option<f32> {
+    if ui.detached {
+        return ui.reader_width;
+    }
     let drawer = ui.drawer();
     ui.reader_width.or_else(|| {
         ui.host_width.map(|width| {
@@ -124,8 +132,20 @@ pub(crate) fn reader(s: &State, attach: AttachHooks) -> El {
     layout::with_source_palette(|| reader::content(s, attach))
 }
 
+pub(super) fn return_to_chat(s: &mut State, tx: &mut rune::Tx) {
+    let bounds = s.tool_diff_preferences.history_bounds.get();
+    s.transcript_display
+        .reading_mut()
+        .restore_position(s.reader.as_ref(), bounds, tx);
+    tx.focus("composer", tx.focus_visible());
+}
+
 pub(crate) fn in_shell(s: &State, attach: AttachHooks) -> El {
     let scope = s.input_scope.clone();
+    let owner = s
+        .files
+        .as_ref()
+        .map(|ui| (ui.document.scope(), ui.detached));
     reader(s, attach)
         .remaining()
         .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
@@ -133,10 +153,17 @@ pub(crate) fn in_shell(s: &State, attach: AttachHooks) -> El {
                 && width.is_finite()
                 && width > 0.0
                 && let Some(files) = &mut s.files
-                && files.reader_width != Some(width)
+                && owner == Some((files.document.scope(), files.detached))
             {
+                let changed = files.reader_width != Some(width);
                 files.reader_width = Some(width);
-                tx.instant();
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                if s.document_window.pending.is_none() {
+                    transfer::restore(files, tx);
+                }
+                if changed {
+                    tx.instant();
+                }
             }
         })
 }

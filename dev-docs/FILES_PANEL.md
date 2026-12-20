@@ -99,6 +99,19 @@ and history.
 
 ## Central reader
 
+On Windows, macOS and Linux, the Workspace reader can move into an owned
+`SharedWindowSpec` (`files/detached.rs`). The tab keeps its `files::Ui`,
+document, draft and selection. Only one window renders that reader at a time.
+The main window shows the conversation while detached. Switching project tabs
+hides the window until the owning reader is active again. Closing the native
+window or docking remounts the reader in the tab without saving. Keep the
+existing explicit save and conflict checks in both windows.
+Use `WindowHandle::set_visible` when switching tabs to leave focus with
+the current conversation. Scope callbacks to the tab, document and host.
+Transfer a live offline HTML view only after its controller is ready,
+keeping the original parent on failure. Rune restores a selectable text
+range within one rendered node; editor selections live in `TextEdit`.
+
 The reader above the composer shows editable source, rendered Markdown or
 Mermaid, offline HTML where supported, images, binary fallback, or a read-only
 Git diff. The eye opens a preview; row selection can stay in the panel. Workspace

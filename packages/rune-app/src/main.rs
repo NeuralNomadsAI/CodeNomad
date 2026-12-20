@@ -53,6 +53,8 @@ struct State {
     wake: codenomad_client::Wake,
     agent: Option<agent::Ui>,
     files: Option<files::Ui>,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    document_window: files::detached::Window,
     html_preview: Box<files::html_preview::Host>,
     git: Box<git::Binding>,
     documents: files::document::store::Store,
@@ -243,6 +245,8 @@ fn init() -> State {
         wake: std::sync::Arc::new(|| {}),
         agent: None,
         files: None,
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        document_window: Default::default(),
         git: Box::new(git::Binding::new(shell::git_hooks())),
         documents: Default::default(),
         reads: Default::default(),
@@ -582,6 +586,10 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= chat::authentication::poll(s);
     }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        changed |= files::detached::sync(s, tx);
+    }
     if !shell::panel_reads_deferred(s) {
         changed |= files::poll(s, now, tx);
     }
@@ -766,6 +774,8 @@ fn run_app() {
             platform::launch::release(s);
             platform::wake_lock::release(&mut s.wake_lock);
             files::html_preview::close(s);
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            files::detached::shutdown(s);
             preview::close_all(s);
             settings::close(s);
             workspace::finish(s, tx);

@@ -40,6 +40,8 @@ Kaydetme, bağlantılı çalışma ağacı dahil göz atılan çalışma kopyas�
 
 Okuyucunun sonundaki kapatma düğmesi konuşmaya döner; ileti düzenleyicisi okuyucunun altında kullanılabilir kalır. Paneli **Sağ panel** ile gizlemek ya da panel için fazla dar bir pencere, okuyucuyu açılan genişlikle açık bırakır; paneli yeniden göstermek onu olduğu gibi korur. Oturumu/çalışma ağacını değiştirmek seçili okuyucuyu temizler, taslağı kaydetme garantisi vermez. Tarayıcı önizlemesi okuyucunun yerini alır; dosya açmak bu görünümü sohbet moduna döndürür.
 
+Windows, macOS ve Linux'ta, ana pencerede konuşma kullanılabilir kalırken dosya okuyucusunu ayırmak için okuyucu araç çubuğunda **Kayan pencere** düğmesini seçin. Dosyayı yazmadan okuyucuyu geri yerleştirmek ve aynı taslağı korumak için **Konuşmaya yerleştir** düğmesini seçin veya belgenin kayan penceresini kapatın; bir web önizlemesinin kayan penceresini kapatmak ise o önizlemeyi kapatır. Başka bir proje sekmesine geçmek kayan pencereyi gizler; okuyucu açık kaldığı sürece ait olduğu sekmeye dönüldüğünde pencere yeniden görünür.
+
 Okuyucunun değiştirilmesi ve kapatılması yalnızca geçerli proje sekmesini etkiler. Aynı projeye ait sekmeler farklı dosyaları okuyabilir veya bir dosyayı sohbet, web ya da Görev içeriğinin yanında tutabilir. Hedef ve model bellekte tutulduğu sürece kaynak/işlenmiş görünüm tercihi, düzenleyici seçimi ve kaydırma konumu sekme geçişlerinde korunur. Dosyalar modu sekme başına geri yüklenir; diff ve satır kaydırma tercihleri ortak kalır.
 
 Kaynak okuyucu, dosya veya proje sekmesi değiştiğinde satır kaydırma tercihini korur ve pencere durumuyla birlikte geri yükler.

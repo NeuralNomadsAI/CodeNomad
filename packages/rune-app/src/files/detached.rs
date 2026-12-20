@@ -1,0 +1,164 @@
+//! The reader belongs to the project tab. Only its native window is shared between tabs.
+use super::{
+    Ui, html_preview,
+    view::{self, AttachHooks},
+};
+use crate::{State, strings::t};
+use rune::{Cx, El, Tx, WindowHandle};
+use rune_theme_codenomad::{layout::Layout, web_preview};
+use std::rc::Rc;
+
+#[derive(Default)]
+pub(crate) struct Window {
+    pub(super) handle: Option<WindowHandle>,
+    attach: Option<AttachHooks>,
+    pub(super) pending: Option<(Rc<()>, u64)>,
+    shown: bool,
+}
+
+pub(super) fn content(s: &State, cx: &mut Cx<State>) -> El {
+    let Some(attach) = s.document_window.attach else {
+        return rune::el();
+    };
+    if !showing(s) {
+        return rune::el();
+    }
+    rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
+    crate::settings::render(s, cx, |_| {
+        rune::col()
+            .full_width()
+            .full_height()
+            .child(view::in_shell(s, attach))
+    })
+}
+
+fn showing(s: &State) -> bool {
+    !s.launcher_replaces_project()
+        && s.files
+            .as_ref()
+            .is_some_and(|ui| ui.detached && ui.reader.target().is_some())
+}
+
+fn remount(ui: &mut Ui, detached: bool) {
+    ui.document.restore_source_scroll();
+    ui.presentation.rendered_scroll.retain_for_remount();
+    ui.reader_width = None;
+    ui.detached = detached;
+}
+
+pub(super) fn toggle(s: &mut State, attach: AttachHooks, detached: bool, tx: &mut Tx) {
+    let Some(ui) = s.files.as_mut().filter(|ui| {
+        ui.detached == detached
+            && ui.reader.target().is_some()
+            && !ui.document.edit().is_composing()
+            && !ui.presentation.search.query.is_composing()
+    }) else {
+        return;
+    };
+    if detached {
+        redock(s, tx);
+        return;
+    }
+    if s.document_window.pending.is_some() {
+        return;
+    }
+    view::transfer::capture(ui, tx);
+    let host = &mut s.document_window;
+    host.pending = Some((s.input_scope.clone(), ui.document.scope()));
+    host.attach = Some(attach);
+    host.shown = true;
+    if let Some(window) = host.handle.as_ref().filter(|w| !w.is_closed()) {
+        window.open();
+        window.focus();
+    } else {
+        let main = s.preview.window.as_ref();
+        let wake = s.wake.clone();
+        let spec = web_preview::floating_window_spec(
+            "document-reader",
+            t("filesPanel.viewer"),
+            (1024., 768.),
+            (480., 360.),
+            main,
+            content,
+            move |_| wake(),
+            |_, _, _| {},
+            |s, tx| {
+                if s.document_window.pending.take().is_some() {
+                    s.document_window.shown = false;
+                    tx.instant();
+                }
+            },
+            crate::preview::native::window_owner(main),
+        )
+        .on_close_request(|s, tx| {
+            redock(s, tx);
+            if showing(s) {
+                rune::CloseResponse::Defer
+            } else {
+                rune::CloseResponse::Close
+            }
+        });
+        host.handle = Some(tx.open_shared_window(spec));
+    }
+    sync(s, tx);
+    tx.instant();
+}
+
+pub(super) fn redock(s: &mut State, tx: &mut Tx) {
+    s.document_window.pending = None;
+    if s.files.as_ref().is_some_and(|ui| ui.detached) {
+        if !html_preview::transfer(s, false) {
+            return;
+        }
+        if let Some(ui) = &mut s.files {
+            view::transfer::capture(ui, tx);
+            remount(ui, false);
+        }
+    }
+    sync(s, tx);
+    tx.instant();
+}
+
+pub(crate) fn shutdown(s: &mut State) {
+    if let Some(window) = s.document_window.handle.take() {
+        window.hide();
+    }
+}
+
+fn finish_open(s: &mut State, tx: &mut Tx) {
+    if html_preview::transfer(s, true) {
+        if let Some(ui) = &mut s.files {
+            remount(ui, true);
+        }
+        view::return_to_chat(s, tx);
+    }
+}
+
+pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(window) = s.document_window.handle.clone() else {
+        return false;
+    };
+    let mut changed = false;
+    if let Some((owner, scope)) = &s.document_window.pending {
+        let valid = s.current_scope(owner)
+            && s.files
+                .as_ref()
+                .is_some_and(|ui| ui.reader.target().is_some() && ui.document.scope() == *scope);
+        if valid && !window.is_closed() && window.failure().is_none() {
+            if !window.is_ready() {
+                return false;
+            }
+            finish_open(s, tx);
+        }
+        s.document_window.pending = None;
+        changed = true;
+    }
+    let show = showing(s);
+    if show != s.document_window.shown {
+        s.document_window.shown = show;
+        // A tab switch must leave keyboard focus in the main window.
+        window.set_visible(show);
+        changed = true;
+    }
+    changed
+}

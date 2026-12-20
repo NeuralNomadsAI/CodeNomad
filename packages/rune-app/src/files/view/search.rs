@@ -29,18 +29,10 @@ fn scroll_to_match(ui: &Ui, offset: usize, wrap: bool, tx: &mut rune::Tx) {
         .unwrap_or((0.0, 0.0));
     let scroll_x = if wrap { 0.0 } else { (x - 40.0).max(0.0) };
     let scroll_y = (y - 2.0 * line_px).max(0.0);
-    let folded_source = ui
-        .reader
-        .target()
-        .is_some_and(|target| ui.document.folding(&target.path).has_regions());
-    let scroll_key = if ui.document.editable() || folded_source {
-        ui.document
-            .source_viewport()
-            .prioritize_match([scroll_x, scroll_y]);
-        format!("file-source-scroll-{}", ui.document.scope())
-    } else {
-        "file-source-scroll".to_owned()
-    };
+    ui.document
+        .source_viewport()
+        .prioritize_match([scroll_x, scroll_y]);
+    let scroll_key = format!("file-source-scroll-{}", ui.document.scope());
     tx.scroll_to_instant(&scroll_key, scroll_x, scroll_y);
 }
 
