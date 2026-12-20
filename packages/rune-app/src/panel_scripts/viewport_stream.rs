@@ -174,15 +174,21 @@ pub(super) fn ensure_connected(
     integration: &str,
     endpoint: DirectEndpoint,
     session: Option<String>,
+    initial_state: Option<Value>,
     wake: codenomad_client::Wake,
 ) {
     let mut map = shared.direct_streams.lock().unwrap();
     // `closed` is set before the panel's reset takes this lock, so a late answer never outlives the panel.
-    if shared.closed.load(Ordering::SeqCst)
-        || map
-            .get(integration)
-            .is_some_and(|existing| existing.matches(&endpoint, session.as_deref()))
+    if shared.closed.load(Ordering::SeqCst) {
+        return;
+    }
+    if map
+        .get(integration)
+        .is_some_and(|existing| existing.matches(&endpoint, session.as_deref()))
     {
+        if let Some(state) = initial_state {
+            shared.publish_viewport_state_if_absent(integration, state);
+        }
         return;
     }
 
@@ -191,6 +197,11 @@ pub(super) fn ensure_connected(
     // Includes an RPC picture of a previous host, which must not sit under the new host's controls.
     drop(map.remove(integration));
     forget_pictures(shared, integration);
+    // Publish the HTTP snapshot before spawning `run_stream`, so an immediate `TAG_STATE_JSON`
+    // push from the direct stream always supersedes it instead of being overwritten by it.
+    if let Some(state) = initial_state {
+        shared.publish_viewport_state(integration, state);
+    }
     let (tx, rx) = mpsc::channel::<String>(INPUT_QUEUE_CAP);
     let live = Arc::new(AtomicBool::new(true));
     let ended = wake.clone();
@@ -533,6 +544,98 @@ mod tests {
                     "frame with dimensions {w}x{h} must be rejected"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn ensure_connected_seeds_initial_state_before_stream_pushes_supersede_it() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        crate::platform::block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (reader, mut writer) = stream.into_split();
+                let mut lines = BufReader::new(reader).lines();
+                let _handshake = lines.next_line().await.unwrap().unwrap();
+
+                let body = br#"{"status":"ok","source":"stream","conn":1}"#;
+                let mut pkt = Vec::with_capacity(5 + body.len());
+                pkt.push(TAG_STATE_JSON);
+                pkt.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                pkt.extend_from_slice(body);
+                writer.write_all(&pkt).await.unwrap();
+                writer.flush().await.unwrap();
+
+                // Hold connection open until the client closes the stream via reset().
+                while let Ok(Some(_)) = lines.next_line().await {}
+            });
+
+            let shared = Arc::new(Shared::default());
+            let endpoint = DirectEndpoint {
+                port,
+                token: "tok".into(),
+                inputs: None,
+            };
+            let notify = Arc::new(tokio::sync::Notify::new());
+            let wake: codenomad_client::Wake = {
+                let signal = notify.clone();
+                Arc::new(move || signal.notify_one())
+            };
+
+            {
+                let _epochs = shared.viewport_epochs.lock().unwrap();
+                ensure_connected(
+                    &shared,
+                    "usd",
+                    endpoint.clone(),
+                    Some("ses-1".into()),
+                    Some(json!({ "status": "ok", "source": "http" })),
+                    wake.clone(),
+                );
+            }
+
+            crate::files::test_http::settle_until(&notify, "direct stream state", || {
+                shared
+                    .viewport_states
+                    .lock()
+                    .unwrap()
+                    .get("usd")
+                    .and_then(|v| v["source"].as_str())
+                    == Some("stream")
+            })
+            .await;
+
+            {
+                let pushed = shared.pushed_states.lock().unwrap();
+                let states = shared.viewport_states.lock().unwrap();
+                assert_eq!(states["usd"]["source"], "stream");
+                assert_eq!(states["usd"]["conn"], 1);
+                assert_eq!(pushed.len(), 1);
+                assert_eq!(pushed[0].1.as_ref().unwrap()["source"], "stream");
+                assert_eq!(pushed[0].1.as_ref().unwrap()["conn"], 1);
+            }
+
+            // A redundant refresh matching the already-live stream must not overwrite live state.
+            ensure_connected(
+                &shared,
+                "usd",
+                endpoint,
+                Some("ses-1".into()),
+                Some(json!({ "status": "ok", "source": "stale-http" })),
+                wake,
+            );
+            {
+                let pushed = shared.pushed_states.lock().unwrap();
+                let states = shared.viewport_states.lock().unwrap();
+                assert_eq!(states["usd"]["source"], "stream");
+                assert_eq!(pushed.len(), 1);
+                assert_eq!(pushed[0].1.as_ref().unwrap()["source"], "stream");
+            }
+
+            reset(&shared);
+            server.await.unwrap();
         });
     }
 }
