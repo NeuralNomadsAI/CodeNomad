@@ -50,14 +50,14 @@ pub(crate) fn reader(s: &State, on_draft_changed: fn(&mut State, &mut Tx)) -> El
         ))
         .child(
             theme::header_icon_button(
-                if split { &theme::ROWS } else { &theme::COLUMNS },
+                if split { &theme::COLUMNS } else { &theme::ROWS },
                 t(if split {
                     "instanceShell.diff.switchToUnified"
                 } else {
                     "instanceShell.diff.switchToSplit"
                 }),
                 false,
-                Some(split),
+                None,
                 run(s, move |s, _| {
                     crate::git::set_diff_preferences(
                         s,

@@ -8,7 +8,7 @@ use crate::{
     tokens, transcript,
 };
 use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, row, text};
-use rune_kit::{ControlSize, syntax};
+use rune_kit::syntax;
 
 const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
 const OUTPUT_RAIL_WIDTH: f32 = 26.0;
@@ -280,7 +280,7 @@ pub fn rail_wrap_button<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     icon_button::IconButton::toggle(&icons::WRAP_TEXT, label, active)
-        .control_size(ControlSize::Small)
+        .profile(icon_button::IconButtonProfile::RowInline)
         .activate_on_space(false)
         .on_press_tx(move |s, _| press(s))
         .build()

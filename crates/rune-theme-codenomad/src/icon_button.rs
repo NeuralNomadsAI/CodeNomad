@@ -645,7 +645,7 @@ impl<S: 'static> IconButton<S> {
                 };
                 let plate_w = plate_dim(width);
                 let plate_h = plate_dim(height);
-                let plate_radius = if plate_w.min(plate_h) < ICON_PLATE_SMALL_THRESHOLD {
+                let plate_radius = if plate_w.min(plate_h) <= ICON_PLATE_SMALL_THRESHOLD {
                     ICON_PLATE_SMALL_RADIUS
                 } else {
                     ICON_PLATE_RADIUS
