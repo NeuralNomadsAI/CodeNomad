@@ -14,6 +14,9 @@ pub(crate) struct Window {
     attach: Option<AttachHooks>,
     pub(super) pending: Option<(Rc<()>, u64)>,
     shown: bool,
+    pub(super) visible: bool,
+    mount: u64,
+    title_locale: Option<&'static str>,
 }
 
 pub(super) fn content(s: &State, cx: &mut Cx<State>) -> El {
@@ -23,12 +26,28 @@ pub(super) fn content(s: &State, cx: &mut Cx<State>) -> El {
     if !showing(s) {
         return rune::el();
     }
+    let locale = crate::settings::app_locale(s);
+    let mount = s.document_window.mount;
     rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
     crate::settings::render(s, cx, |_| {
-        rune::col()
+        let mut root = rune::col()
+            .key(format!("document-reader-mount-{mount}"))
             .full_width()
             .full_height()
-            .child(view::in_shell(s, attach))
+            .child(view::in_shell(s, attach));
+        if s.document_window.title_locale != Some(locale) {
+            root = root.child(
+                rune::el()
+                    .key(format!("document-reader-title-{locale}"))
+                    .on_layout_tx(move |s: &mut State, _, tx| {
+                        s.document_window.title_locale = Some(locale);
+                        tx.set_title(crate::strings::with_locale(locale, || {
+                            t("filesPanel.viewer")
+                        }));
+                    }),
+            );
+        }
+        root
     })
 }
 
@@ -63,10 +82,13 @@ pub(super) fn toggle(s: &mut State, attach: AttachHooks, detached: bool, tx: &mu
         return;
     }
     view::transfer::capture(ui, tx);
+    let doc_scope = ui.document.scope();
+    let locale = crate::settings::app_locale(s);
     let host = &mut s.document_window;
-    host.pending = Some((s.input_scope.clone(), ui.document.scope()));
+    host.pending = Some((s.input_scope.clone(), doc_scope));
     host.attach = Some(attach);
     host.shown = true;
+    host.visible = true;
     if let Some(window) = host.handle.as_ref().filter(|w| !w.is_closed()) {
         window.show();
         if !window.is_ready() {
@@ -77,15 +99,17 @@ pub(super) fn toggle(s: &mut State, attach: AttachHooks, detached: bool, tx: &mu
     } else {
         let main = s.preview.window.as_ref();
         let wake = s.wake.clone();
+        let title = crate::strings::with_locale(locale, || t("filesPanel.viewer"));
+        host.title_locale = Some(locale);
         let spec = web_preview::floating_window_spec(
             "document-reader",
-            t("filesPanel.viewer"),
+            title,
             (1024., 768.),
             (480., 360.),
             main,
             content,
             move |_| wake(),
-            |_, _, _| {},
+            visibility,
             closed,
             crate::preview::native::window_owner(main),
         )
@@ -97,15 +121,30 @@ pub(super) fn toggle(s: &mut State, attach: AttachHooks, detached: bool, tx: &mu
     tx.instant();
 }
 
+pub(super) fn visibility(s: &mut State, visible: bool, tx: &mut Tx) {
+    s.document_window.visible = visible;
+    html_preview::sync(s, tx);
+}
+
 pub(super) fn close_request(s: &mut State, tx: &mut Tx) -> rune::CloseResponse {
     redock(s, tx);
     rune::CloseResponse::Close
 }
 
 pub(super) fn closed(s: &mut State, tx: &mut Tx) {
+    s.document_window.visible = false;
     if s.document_window.shown {
         s.document_window.shown = false;
         redock(s, tx);
+    }
+}
+
+pub(in crate::files) fn focus(s: &mut State) {
+    if showing(s)
+        && let Some(window) = s.document_window.handle.as_ref().filter(|w| !w.is_closed())
+    {
+        window.open();
+        window.focus();
     }
 }
 
@@ -124,7 +163,7 @@ pub(super) fn redock(s: &mut State, tx: &mut Tx) {
             remount(ui, false);
         }
         if crate::preview::is_showing_for_active_session(s) {
-            crate::preview::close_active(s, tx);
+            crate::preview::show_chat(s, tx);
         }
         crate::git::close_preview(s);
         if let Some(workspace) = &mut s.workspace {
@@ -143,6 +182,8 @@ pub(crate) fn shutdown(s: &mut State) {
 
 fn finish_open(s: &mut State, tx: &mut Tx) {
     if html_preview::transfer(s, true) {
+        s.document_window.mount = s.document_window.mount.wrapping_add(1);
+        s.document_window.visible = true;
         if let Some(ui) = &mut s.files {
             remount(ui, true);
         }
@@ -179,6 +220,10 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
     }
     if show != s.document_window.shown {
         s.document_window.shown = show;
+        s.document_window.visible = show;
+        if show {
+            s.document_window.mount = s.document_window.mount.wrapping_add(1);
+        }
         // A tab switch must leave keyboard focus in the main window.
         window.set_visible(show);
         changed = true;

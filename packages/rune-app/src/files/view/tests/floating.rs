@@ -273,3 +273,106 @@ fn late_window_creation_cannot_detach_a_replacement_document() {
         assert_eq!(ui.reader.target().unwrap().path, "second.rs");
     });
 }
+
+#[test]
+fn reused_floating_window_remeasures_layout_and_selection_on_redetach_and_tab_return() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut main = shell_runtime(http.ui(Store::default(), "floating-reuse"));
+        main.update(|s, _| {
+            s.workspace.as_mut().unwrap().mark_ready();
+            s.preview.window = Some(ready_window());
+            s.document_window.handle = Some(ready_window());
+        });
+        open(
+            &mut main,
+            &http,
+            "doc.md",
+            &STANDARD.encode("Select this paragraph"),
+        )
+        .await;
+        let path = main
+            .elements()
+            .into_iter()
+            .find(|el| {
+                el.path.contains("file-rendered-scroll/")
+                    && el.text.as_deref() == Some("Select this paragraph")
+            })
+            .expect("rendered paragraph")
+            .path;
+        main.update(|_, tx| tx.select_text(path, 7..11));
+        main.frame(0.02);
+
+        // First detach into a floating Runtime that stays alive across hide/re-show.
+        click(&mut main, "file-detach");
+        let state = std::mem::replace(&mut main.state, crate::init());
+        let mut floating =
+            Runtime::new(state, detached::content, (800., 600.), Env::new(false, 1.));
+        let assert_floating_ready = |rt: &mut Runtime<State>, expect_selection: bool| {
+            for _ in 0..6 {
+                rt.frame(0.02);
+            }
+            assert!(
+                rt.state.files.as_ref().unwrap().reader_width.is_some(),
+                "reused floating window must re-fire on_layout_tx"
+            );
+            if expect_selection {
+                rt.update(|_, tx| {
+                    let selection = tx.text_selection().expect("selected paragraph");
+                    assert_eq!(
+                        selection
+                            .texts()
+                            .iter()
+                            .find(|t| t.is_selected())
+                            .unwrap()
+                            .range(),
+                        7..11
+                    );
+                });
+            }
+        };
+        assert_floating_ready(&mut floating, true);
+
+        // Visibility callback tracks hide/restore without losing the reader.
+        floating.update(|s, tx| detached::visibility(s, false, tx));
+        assert!(!floating.state.document_window.visible);
+        floating.update(|s, tx| detached::visibility(s, true, tx));
+        assert!(floating.state.document_window.visible);
+
+        // Close/redock without rendering an empty frame on the floating Runtime (keep_running).
+        floating.update(|s, tx| {
+            assert_eq!(detached::close_request(s, tx), rune::CloseResponse::Close);
+            detached::closed(s, tx);
+        });
+        std::mem::swap(&mut main.state, &mut floating.state);
+        main.update(|_, tx| tx.instant());
+        for _ in 0..6 {
+            main.frame(0.02);
+        }
+        assert!(crate::files::has_preview(&main.state));
+
+        // Re-detach into the exact same floating Runtime at the same size.
+        click(&mut main, "file-detach");
+        assert!(main.state.files.as_ref().unwrap().reader_width.is_none());
+        std::mem::swap(&mut main.state, &mut floating.state);
+        assert_floating_ready(&mut floating, true);
+
+        // Switch away to a new tab and back without rendering an empty frame on floating.
+        std::mem::swap(&mut main.state, &mut floating.state);
+        main.update(|s, tx| {
+            crate::workspace::new_tab(s, tx);
+            detached::sync(s, tx);
+        });
+        assert!(!main.state.document_window.visible);
+        main.update(|s, tx| {
+            crate::workspace::select_index(s, 0, tx);
+            detached::sync(s, tx);
+        });
+        assert!(main.state.document_window.visible);
+        assert!(main.state.files.as_ref().unwrap().reader_width.is_none());
+        std::mem::swap(&mut main.state, &mut floating.state);
+        assert_floating_ready(&mut floating, false);
+        http.quiet().await;
+    });
+}

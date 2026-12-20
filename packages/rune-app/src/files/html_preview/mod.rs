@@ -252,7 +252,8 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
                         .and_then(rune::WindowHandle::placement)
                         .is_some_and(|p| p.minimized)
                 };
-                !min(&s.document_window.handle)
+                s.document_window.visible
+                    && !min(&s.document_window.handle)
                     && !(cfg!(target_os = "windows") && min(&s.preview.window))
                     && !s
                         .files

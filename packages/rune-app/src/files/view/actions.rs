@@ -157,6 +157,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                 if !has_session(s) {
                     return;
                 }
+                let was_detached = s.files.as_ref().is_some_and(|ui| ui.detached);
                 let opened = s
                     .files
                     .as_mut()
@@ -169,18 +170,36 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                     Some(true) => {
                         #[cfg(target_arch = "wasm32")]
                         super::refresh_browser_file_wrap(s);
-                        crate::git::close_preview(s);
-                        if let Some(ui) = &mut s.workspace {
-                            ui.close_mission_reader();
+                        if s.files.as_ref().is_some_and(|ui| ui.detached) {
+                            #[cfg(any(
+                                target_os = "windows",
+                                target_os = "macos",
+                                target_os = "linux"
+                            ))]
+                            crate::files::detached::focus(s);
+                        } else {
+                            crate::git::close_preview(s);
+                            if let Some(ui) = &mut s.workspace {
+                                ui.close_mission_reader();
+                            }
                         }
                     }
                     Some(false) => {
-                        let bounds = s.tool_diff_preferences.history_bounds.get();
-                        s.transcript_display.reading_mut().restore_position(
-                            s.reader.as_ref(),
-                            bounds,
-                            tx,
-                        );
+                        if was_detached {
+                            #[cfg(any(
+                                target_os = "windows",
+                                target_os = "macos",
+                                target_os = "linux"
+                            ))]
+                            crate::files::detached::sync(s, tx);
+                        } else {
+                            let bounds = s.tool_diff_preferences.history_bounds.get();
+                            s.transcript_display.reading_mut().restore_position(
+                                s.reader.as_ref(),
+                                bounds,
+                                tx,
+                            );
+                        }
                     }
                     None => {}
                 }
