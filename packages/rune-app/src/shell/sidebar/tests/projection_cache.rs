@@ -489,7 +489,7 @@ fn selecting_a_working_child_keeps_its_subtree_under_the_parent() {
     session_actions::toggle_expanded(&mut s, "worker".into());
     crate::launcher::bind_for_test(
         &mut s,
-        backend,
+        backend.clone(),
         "Selected worker".into(),
         None,
         "root",
@@ -505,6 +505,23 @@ fn selecting_a_working_child_keeps_its_subtree_under_the_parent() {
         [("session", 0), ("worker", 1), ("step", 2)]
     );
     assert_eq!(rows[1].title, "Selected worker");
+    let revision = l.sessions_revision;
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend,
+        "Renamed worker".into(),
+        None,
+        "root",
+        &mut Tx::default(),
+    );
+    let l = s.screen.launcher().unwrap();
+    assert_eq!(l.sessions_revision, revision);
+    let (renamed, _) = visible_rows_with_options(&s, l, &[]);
+    assert_eq!(renamed[1].title, "Renamed worker");
+    session_actions::toggle_expanded(&mut s, "session".into());
+    let (collapsed, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+    assert_eq!(collapsed.len(), 1);
+    assert_eq!(collapsed[0].id, "session");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -317,15 +317,28 @@ pub(super) fn expand_active_branches(s: &mut State) -> bool {
 
 pub(super) fn expand_ancestors_for_active(s: &mut State) -> bool {
     let active = workspace::active_session(s);
-    if s.session_actions.last_active_session.as_deref() == active {
+    let unchanged = s.session_actions.last_active_session.as_deref() == active;
+    if unchanged {
         if active.is_none() {
             s.session_actions.last_expand_attempt = None;
         }
-        return false;
+        if s.session_actions
+            .last_expand_attempt
+            .as_ref()
+            .is_none_or(|attempt| {
+                s.screen
+                    .launcher()
+                    .is_none_or(|l| l.sessions_revision == attempt.sessions_revision)
+            })
+        {
+            return false;
+        }
     }
     let active = active.map(str::to_owned);
-    s.session_actions.activity = Default::default();
-    s.session_actions.last_active_session = None;
+    if !unchanged {
+        s.session_actions.activity = Default::default();
+        s.session_actions.last_active_session = None;
+    }
     let Some(target_id) = active else {
         s.session_actions.last_expand_attempt = None;
         return false;
@@ -351,8 +364,10 @@ pub(super) fn expand_ancestors_for_active(s: &mut State) -> bool {
         .chain(l.linked.rows.iter())
         .any(|row| row.id == target_id)
     {
+        // An opened row can precede both its parent edge and the page containing its root.
+        s.session_actions.last_expand_attempt =
+            (!l.listed_sessions.contains(&target_id)).then_some(attempt_key);
         s.session_actions.last_active_session = Some(target_id);
-        s.session_actions.last_expand_attempt = None;
         return false;
     }
     // Walk upward via the O(1) child->parent index rather than scanning every root subtree.

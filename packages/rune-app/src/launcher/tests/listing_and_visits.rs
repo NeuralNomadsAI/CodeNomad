@@ -298,6 +298,24 @@ fn a_protected_selection_yields_to_its_family_when_parentage_arrives() {
         }],
     );
     let protected = launcher.protected_session_ids_for(Some("child"), Default::default());
+    launcher.sessions = vec![row("child")];
+    launcher.apply_listing_preserving(
+        Sessions {
+            rows: vec![],
+            next: Some("next".into()),
+        },
+        false,
+        None,
+        &protected,
+    );
+    assert_eq!(launcher.sessions[0].id, "child");
+    launcher.apply_background_page("next", page(), Some("child"));
+    assert_eq!(launcher.sessions.len(), 1);
+    assert_eq!(launcher.sessions[0].id, "parent");
+    launcher.sessions = vec![row("child")];
+    launcher.apply_directory_refresh(page(), None);
+    assert_eq!(launcher.sessions.len(), 1);
+    assert_eq!(launcher.sessions[0].id, "parent");
     for passive in [true, false] {
         launcher.sessions = vec![row("child"), row("parent")];
         if passive {

@@ -48,7 +48,7 @@ mod stream;
 #[cfg(test)]
 pub(crate) use selection::fixture_pending_selection;
 pub(crate) use selection::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) use sessions::bind as bind_for_test;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;

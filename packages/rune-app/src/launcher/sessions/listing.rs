@@ -127,7 +127,7 @@ pub(super) fn merge_protected_rows_with_activity(
 /// quadratic per-row locking and staying consistent with `catalogue::families::project`.
 pub(super) fn merge_protected_by_activity(
     rows: &mut Vec<Session>,
-    mut protected_rows: Vec<Session>,
+    protected_rows: Vec<Session>,
     backend: Option<&Backend>,
     project: Option<&crate::catalog::Project>,
 ) {
@@ -138,11 +138,6 @@ pub(super) fn merge_protected_by_activity(
         rows.extend(protected_rows);
         return;
     };
-    // A provisional root may have acquired a parent since selection.
-    protected_rows.retain(|row| backend.session_parent_id(project, &row.id).is_none());
-    if protected_rows.is_empty() {
-        return;
-    }
     let activity = backend.cached_session_activity_map(project);
     merge_protected_rows_with_activity(rows, protected_rows, &activity);
 }
@@ -322,7 +317,6 @@ impl Launcher {
             self.project.as_ref(),
         );
         self.sessions = page.rows;
-        self.bump_sessions_revision();
         self.visits.observe_listing(&listed);
         if should_reset_listing_cursor(
             authoritative,
@@ -340,6 +334,7 @@ impl Launcher {
         if complete && includes_linked {
             self.linked.replace_with_authoritative();
         }
+        self.finish_listing();
         if complete {
             self.check_omitted_visits();
         }
@@ -401,7 +396,7 @@ impl Launcher {
         }
         self.visits.observe_listing(&self.listed_sessions);
         self.next = page.next;
-        self.bump_sessions_revision();
+        self.finish_listing();
     }
 
     pub(crate) fn apply_background_page(

@@ -2,7 +2,7 @@ use super::super::{
     Host, fixture_favorites, is_composing, is_open, open_rename, poll, request_delete,
 };
 use super::{chat_runtime_with_sidebar, state_with_sessions};
-use crate::{catalog::Session, strings, workspace};
+use crate::{catalog::Session, strings};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::{collections::HashSet, rc::Rc};
 
@@ -156,7 +156,22 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
     let mut child_backend = backend.clone();
     child_backend.workspace = project.id.clone();
     child_backend.session = "deep-child".into();
-    let _ = workspace::bound(&mut s, &child_backend);
+    crate::launcher::bind_for_test(
+        &mut s,
+        child_backend.clone(),
+        "Deep Child".into(),
+        None,
+        "root",
+        &mut rune::Tx::default(),
+    );
+    assert!(
+        s.screen
+            .launcher()
+            .unwrap()
+            .sessions
+            .iter()
+            .any(|r| r.id == "deep-child")
+    );
 
     // 1. First attempt fails because `root-page2` is not yet in `l.sessions` or `l.linked.rows`.
     let epoch_before = s.screen.launcher().unwrap().listing_epoch;
@@ -186,6 +201,10 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
         "expand_ancestors_for_active must retry and succeed after a more == true page"
     );
     assert!(super::super::is_expanded(&s, "root-page2"));
+    super::super::toggle_expanded(&mut s, "root-page2".into());
+    s.screen.launcher_mut().unwrap().bump_sessions_revision();
+    assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
+    assert!(!super::super::is_expanded(&s, "root-page2"));
 
     // 3. Equal-length linked reload with a new root also invalidates `last_expand_attempt`.
     backend.client.record_session_children(
@@ -198,14 +217,21 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
         }],
     );
     child_backend.session = "linked-child".into();
-    let _ = workspace::bound(&mut s, &child_backend);
+    crate::launcher::bind_for_test(
+        &mut s,
+        child_backend,
+        "Linked Child".into(),
+        None,
+        "root",
+        &mut rune::Tx::default(),
+    );
     {
         let l = s.screen.launcher_mut().unwrap();
         l.linked.rows = vec![Session {
             id: "linked-root-a".into(),
             title: "Linked A".into(),
         }];
-        l.bump_sessions_revision();
+        l.finish_listing();
     }
     assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
     assert!(!super::super::is_expanded(&s, "linked-root-b"));
@@ -215,7 +241,7 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
             id: "linked-root-b".into(),
             title: "Linked B".into(),
         }];
-        l.bump_sessions_revision();
+        l.finish_listing();
     }
     assert!(
         super::super::filters::expand_ancestors_for_active(&mut s),

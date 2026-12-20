@@ -9,7 +9,7 @@ mod rows;
 mod tests;
 mod view;
 
-pub(super) const MAX_TREE_DEPTH: usize = 10;
+pub(super) const MAX_TREE_DEPTH: usize = crate::launcher::Launcher::MAX_TREE_DEPTH;
 
 pub(super) use focus::parse_row_focus_id;
 pub(crate) use projection::is_session_row_visible as row_visible;

@@ -212,21 +212,36 @@ fn bind_at(
     if let Some(l) = s.screen.launcher_mut() {
         l.visits
             .record(&b.session, visit, l.listed_sessions.contains(&b.session));
-        let mut sessions_changed = false;
-        let found = l.sessions.iter_mut().find(|row| row.id == b.session);
-        let found = found.or_else(|| l.linked.rows.iter_mut().find(|row| row.id == b.session));
-        if let Some(row) = found {
-            if row.title != title {
-                row.title.clone_from(&title);
-                sessions_changed = true;
-            }
-        } else if let Some((backend, project)) = l.connection.as_ref().zip(l.project.as_ref())
+        let covered = if let Some((backend, project)) =
+            l.connection.as_ref().zip(l.project.as_ref())
+            && b.workspace == project.id
+            && b.base == backend.base
             && let Some(previous) = backend.session_child_title(project, &b.session)
         {
             if previous != title {
                 backend
                     .client
                     .rename_session_node(&project.id, &b.session, &title);
+            }
+            l.covered_by_tree(&b.session)
+        } else {
+            false
+        };
+        if covered {
+            let before = l.sessions.len();
+            l.sessions.retain(|row| row.id != b.session);
+            if l.sessions.len() != before {
+                l.bump_sessions_revision();
+            }
+        } else if let Some(row) = l
+            .sessions
+            .iter_mut()
+            .chain(&mut l.linked.rows)
+            .find(|row| row.id == b.session)
+        {
+            if row.title != title {
+                row.title.clone_from(&title);
+                l.bump_sessions_revision();
             }
         } else {
             insert_opened_by_activity(
@@ -238,9 +253,6 @@ fn bind_at(
                 l.connection.as_ref(),
                 l.project.as_ref(),
             );
-            sessions_changed = true;
-        }
-        if sessions_changed {
             l.bump_sessions_revision();
         }
     }
