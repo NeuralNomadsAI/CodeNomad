@@ -536,3 +536,16 @@ fn release_product_uses_codenomad_name_and_accepts_legacy_rune_exe() {
         None
     ));
 }
+
+#[test]
+fn default_root_resolves_under_user_programs_without_requiring_existing_folder() {
+    let p = Product::release("2.0.4");
+    let root = default_root(&p).expect("default install root resolves");
+    assert!(root.is_absolute());
+    assert_eq!(root.file_name().and_then(|n| n.to_str()), Some("CodeNomad"));
+    assert_eq!(
+        root.parent(),
+        folders::user_programs().as_deref(),
+        "default root sits directly under user_programs()"
+    );
+}
