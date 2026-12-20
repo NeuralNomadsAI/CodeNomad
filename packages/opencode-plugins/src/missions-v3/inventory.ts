@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
-import { MissionDocV3Schema, stopPending, type MissionDocV3 } from "./schema"
+import { MissionDocV3Schema, stopPending, type MissionDocV3, type MissionRunV3 } from "./schema"
 
 const fields = MissionDocV3Schema.fields
 export const InventoryInput = Schema.Struct({
@@ -28,6 +28,13 @@ function excerpt(text: string, units: number) {
   return text.slice(0, units).replace(/[\uD800-\uDBFF]$/, "")
 }
 
+function projectRun({ summary, ...rest }: MissionRunV3, calendar: boolean): MissionRunV3 {
+  if (!calendar || rest.status !== "failed" || !summary) return rest
+  // Match clean_failure_text in v2_compat_calendars.rs, including its Unicode character limit.
+  const text = summary.replace(/[\p{White_Space}\p{Cc}]+/gu, " ").trim().replace(/\p{Cs}/gu, "�")
+  return text ? { ...rest, summary: text.replace(/^(.{240}).+$/u, "$1…") } : rest
+}
+
 function row(doc: MissionDocV3, calendar: boolean) {
   const { id, projectID, projectCanonical, parentID, rootID, sessionID, status, revision, createdAt, updatedAt, template } = doc
   const actors = new Set([sessionID, ...doc.nodes.map(node => node.sessionID)].filter(Boolean))
@@ -39,7 +46,7 @@ function row(doc: MissionDocV3, calendar: boolean) {
     title: calendar ? doc.title : excerpt(doc.title.trim(), 60),
     objective: calendar ? doc.objective : excerpt(doc.objective, 1004),
     ...(doc.launches !== undefined ? { launches: doc.launches } : {}),
-    runs: doc.runs.map(({ summary: _, ...run }) => run),
+    runs: doc.runs.map(run => projectRun(run, calendar)),
     schedules: calendar ? doc.schedules.map(({ checkpoints: _, ...schedule }) => schedule) : [],
     ...(calendar && doc.notes !== undefined ? { notes: doc.notes } : {}),
     ...(calendar && doc.profiles ? { profiles: doc.profiles } : {}),
