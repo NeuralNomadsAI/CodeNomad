@@ -192,6 +192,39 @@ follow can hold at the start of a long reply; Latest returns to following.
 Window admission and automatic rail reveals yield to queued Rune UI input
 (`Tx::input_waiting()` in `packages/rune-app/src/timeline/navigation.rs`).
 
+#### A search result moves after a filter change
+
+Center a match in a long message, change the Message content filter, then
+cancel the jump before the new history window arrives. To explain where the
+reader lands, distinguish the requested message from its position on screen.
+
+1. [`refresh_for_filter_change`](../packages/rune-app/src/chat/reader/lifecycle.rs)
+   clears prefetched history. When the timeline can resume centering the same
+   hit, the reader requests its message with offset `0`. `resume_watching`
+   records the manual scroll sequence alongside this provisional position.
+2. [`cancel_jump`](../packages/rune-app/src/timeline/navigation.rs) calls
+   `keep_search_position` before releasing the pending anchor. The timeline
+   checks the hit ID and whether the transcript moved. The reader also checks
+   that the manual scroll sequence still matches. If it does, a
+   [live row measurement](../packages/rune-app/src/chat/reading/mod.rs)
+   can replace the provisional offset.
+3. Compare both orders in
+   [`cancel_jump_preserves_centered_search_position_until_manual_scroll`](../packages/rune-app/src/chat/reading/passage_tests.rs).
+   With a row starting at `−140` and the transcript starting at `100`, the
+   saved offset is `−140 − 100 = −240`. Repeat with a manual scroll before
+   cancellation. The bookmark stays at `0` in the fixture because cancellation
+   skips the old measurement. Inspect [the scroll handler](../packages/rune-app/src/chat/reading/wheel.rs)
+   for the user's new position; a pending scroll can advance the sequence
+   before the viewport reports its offset.
+
+If a switch from conversation A to B and back is involved, start at
+[`bind`](../packages/rune-app/src/chat/actions/lifecycle.rs). Within a workspace
+it retains per-session display state while clearing the row guards. The
+`session_switch_a_b_a` case in the same fixture checks that leaving A closes
+its pending lookup and returning keeps the stale jump and resize anchor cleared.
+
+### Excerpt previews
+
 The hover/focus excerpt owner (`packages/rune-app/src/timeline/preview.rs`)
 uses a resident block or a nearby batch of 12, prioritizing the current
 target. Up to 512 cached entries revalidate after 30 seconds on demand.
