@@ -12,8 +12,9 @@ pub(super) fn clean_ref(raw: &str) -> &str {
 
 pub(super) fn fields(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
-        "tabs.list" | "tabs.focus" | "back" | "forward" | "reload" | "screenshot" => &[],
-        "tabs.open" | "navigate" => &["url"],
+        "tabs.list" | "tabs.focus" | "tabs.close" | "back" | "forward" | "reload" | "screenshot" => &[],
+        "tabs.open" => &["url", "focus"],
+        "navigate" => &["url"],
         "snapshot" => &["ref", "maxChars", "maxLines"],
         "find" => &["text", "maxChars", "maxLines"],
         "evaluate" => &["script", "expression", "code", "ref", "frameID"],

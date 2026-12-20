@@ -179,6 +179,24 @@ impl PlatformWebView {
         }
         events
     }
+
+    pub(crate) fn supports_popups(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn open_popup(&self, _url: &str, _focus: bool) -> Result<Self, WebViewError> {
+        Err(WebViewError::UnsupportedPlatform)
+    }
+
+    pub(crate) fn take_popups(&self) -> Vec<Self> {
+        Vec::new()
+    }
+
+    pub(crate) fn popup_closed(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn focus_popup(&self) {}
 }
 
 impl Drop for PlatformWebView {

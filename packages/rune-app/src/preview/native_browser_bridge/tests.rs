@@ -845,3 +845,36 @@ fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
         assert_eq!(closes[i].get(), 0);
     }
 }
+
+#[test]
+fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
+    let (mut s, backend) = history_fixture();
+    let mut child = PlatformHost::default();
+    child.document_mut().registration = "child-reg-1".into();
+    child.document_mut().ready = true;
+    child.document_mut().visible = true;
+    child.document_mut().url = "https://child.test/".into();
+    let child_target = child.document().witness();
+    s.preview.platform.popups.push(child);
+
+    let routed = route(
+        &s,
+        &json!({ "sessionID": backend.session, "target": child_target }),
+        Some(&backend),
+    );
+    assert!(matches!(routed, Ok((_, View::Popup(ref reg), _)) if reg == "child-reg-1"));
+
+    assert!(s.preview.platform.close_popup("child-reg-1"));
+    let missing = route(
+        &s,
+        &json!({ "sessionID": backend.session, "target": child_target }),
+        Some(&backend),
+    );
+    assert_eq!(missing.err(), Some("Browser preview target changed"));
+
+    let mut second = PlatformHost::default();
+    second.document_mut().registration = "child-reg-2".into();
+    s.preview.platform.popups.push(second);
+    s.preview.platform.close();
+    assert!(s.preview.platform.popups.is_empty());
+}
