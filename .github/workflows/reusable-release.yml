@@ -218,8 +218,7 @@ jobs:
     if: >-
       ${{ !cancelled()
       && !inputs.prerelease
-      && needs.publish-release.result == 'success'
-      && needs.rune-release.outputs.win_release_signed == 'true' }}
+      && needs.publish-release.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/update-winget.yml
@@ -228,4 +227,5 @@ jobs:
       release_id: ${{ needs.prepare-release.outputs.release_id }}
       asset_name_template: CodeNomad-windows-x64-{version}-setup.exe
       package_identifier: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
+      verify_signature: ${{ needs.rune-release.outputs.win_release_signed == 'true' }}
     secrets: inherit

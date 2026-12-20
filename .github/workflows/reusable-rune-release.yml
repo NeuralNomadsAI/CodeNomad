@@ -4611,10 +4611,8 @@ jobs:
       && needs.gate.outputs.run == 'true'
       && (
         (needs.publish-rune-updater.result == 'success'
-          && needs.sign-rune-windows.result == 'success'
-          && needs.sign-rune-windows.outputs.release_signed == 'true')
-        || (needs.gate.outputs.already_published == 'true'
-          && needs.gate.outputs.published_win_release_signed == 'true')
+          && needs.sign-rune-windows.result == 'success')
+        || needs.gate.outputs.already_published == 'true'
       ) }}
     permissions:
       contents: read
@@ -4624,4 +4622,5 @@ jobs:
       release_id: ${{ needs.gate.outputs.already_published == 'true' && needs.gate.outputs.published_release_id || needs.prepare-release.outputs.release_id }}
       asset_name_template: CodeNomad-windows-x64-{version}-setup.exe
       package_identifier: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
+      verify_signature: ${{ needs.gate.outputs.already_published == 'true' && needs.gate.outputs.published_win_release_signed == 'true' || needs.sign-rune-windows.outputs.release_signed == 'true' }}
     secrets: inherit

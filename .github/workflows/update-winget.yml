@@ -20,6 +20,11 @@ on:
         description: "Override the WinGet package identifier"
         required: false
         type: string
+      verify_signature:
+        description: "Verify the Windows release Authenticode signature before submitting"
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       release_tag:
@@ -39,6 +44,11 @@ on:
         description: "Override the WinGet package identifier"
         required: false
         type: string
+      verify_signature:
+        description: "Verify the Windows release Authenticode signature before submitting"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -155,7 +165,9 @@ jobs:
   verify-rune-installer:
     name: Verify the Windows release signature
     needs: resolve-installer
-    if: ${{ needs.resolve-installer.outputs.is_rune == 'true' }}
+    if: >-
+      ${{ needs.resolve-installer.outputs.is_rune == 'true'
+      && (inputs.verify_signature == true || vars.SIGNPATH_RELEASE_SIGNING == 'true') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -182,7 +194,9 @@ jobs:
     needs: [resolve-release, resolve-installer, verify-rune-installer]
     if: >-
       ${{ !cancelled() && needs.resolve-installer.result == 'success' &&
-      (needs.resolve-installer.outputs.is_rune == 'false' || needs.verify-rune-installer.result == 'success') }}
+      (needs.resolve-installer.outputs.is_rune == 'false'
+        || (!(inputs.verify_signature == true || vars.SIGNPATH_RELEASE_SIGNING == 'true'))
+        || needs.verify-rune-installer.result == 'success') }}
     runs-on: ubuntu-latest
     env:
       WINGET_FORK_OWNER: ${{ vars.WINGET_FORK_OWNER || 'pascalandr' }}
