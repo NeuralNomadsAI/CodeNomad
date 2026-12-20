@@ -2,12 +2,12 @@
 # Format:
 #   version <semver>
 #   <os>-<arch>[-musl] <tarball-url> <sha512-integrity>
-version 2.6.5
-linux-x64 https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.5.tgz sha512-5BsJkHsxKG8kNRvc6vtNLAb1q5EYtJQbRKC7XaSTpuVmmKg8+8xTyBk/kDXnOoFEd1ihyn34S02mRgWzmgn9xg==
-linux-arm64 https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.6.5.tgz sha512-Js0P8FCz+Z27LWRxScnuWoXvfF+4RCj0ZF36PlXLexexfSvD8XaZPBUfO+50bF6dW383EdlcvNdKCTe1CDlLhA==
-linux-x64-musl https://registry.npmjs.org/@opencode/cli-linux-x64-musl/-/cli-linux-x64-musl-2.6.5.tgz sha512-n2RUmTmEIB4Fbie6OPTppmr+U/RW1+pCvJZWOYFSHiXW/hpcVzz58DwErWovlRDAQNqzWv9HX4cxOG4Zrs06uQ==
-linux-arm64-musl https://registry.npmjs.org/@opencode/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.6.5.tgz sha512-6zYevRYcM9lUS9kmAhPWXDBWH5OFQpjMviHUfvrAHRs6/J+Z1z+Gqql2jemmTm+I2/nM6kyT1+was48Yv5Cm/w==
-darwin-x64 https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.6.5.tgz sha512-iL8elS/rlstuIp6ENN8/cSPWbNUdtYpKoKWPNbb1OOlMSZ+Zdwu3j2fNFmmqhuK8LW5N2pkxxd8nICQPA1/tKw==
-darwin-arm64 https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.6.5.tgz sha512-0guR3pq7Zf3RgXNsqEOKzqORVWUwniOrO8Myla6wPTAcdYhTM11o1IF++c+JVrYEB8iDDVZzva6k2gC2DP6YBA==
-windows-x64 https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.6.5.tgz sha512-l1riSG+Dy7ThYhIwYrfpdTbFgi2zfLZLOIHODHP4UrxtE4g2pzYQyhDgkFTW+5BKASUsJTvSV140VZMcy2yUGQ==
-windows-arm64 https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.6.5.tgz sha512-ZBiEtgS3T4npbWq5mXCMLYWmgOqsFk6eXJ6Xy9THcutWxy6idEFEOEv+kqoGQCRdL2rE+bXjco3vPO0ntL2HlA==
+version 2.6.6
+linux-x64 https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.6.tgz sha512-Hf7kfkEGVWB4DVRNYoVuGv6kGZXOeRmyeQQEoRJC1Y8ucGrxjlrdIg5TH8ovSnjq1v/y3PBG3lQolvMNbyVjwA==
+linux-arm64 https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.6.6.tgz sha512-fRVjNMeXr2wWKay90Zb31FAZQmTawM3Izwd3jOMA/FB2cF1zqfHd9ScaC6udfoay2drUxFhXqHGzj4y7P7OcrQ==
+linux-x64-musl https://registry.npmjs.org/@opencode/cli-linux-x64-musl/-/cli-linux-x64-musl-2.6.6.tgz sha512-65LmE4FefXfQicx7/tAWLFZ6n+zx9Ib/9hEEo6wcOwQCKHlUPQ/jMqdy5IjXWs0HtHZeapn/4vzfa5BdU1STWA==
+linux-arm64-musl https://registry.npmjs.org/@opencode/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.6.6.tgz sha512-gSNrf6eq5YWE7jVZZDBdVINYX6JJqttOZthcg2TBUHuT2JN/lXKuXYO7+G8Yqj8Xtjw35+cE1dqseHx8iOlOSA==
+darwin-x64 https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.6.6.tgz sha512-KHHNiGzj5qJ0s1mV7SzM5HnaKL1zw2lGe3Sgox0wxXCn224EZ+abfstD3k7cE5UjNTuc1elDFIFxC+ae1V/u6g==
+darwin-arm64 https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.6.6.tgz sha512-GLOV/hcst/74FYx4Zmc+RsZpmhs5pMxRhW43pl53cP+PyVZRMBfBjT6w1KVq7g1wzuxNiA2nzIAXyVdWg05PMw==
+windows-x64 https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.6.6.tgz sha512-PGGyLji6i8ZIsHosbWNr0fTdqwNJ29O/R+H1Y0UZmev0aev/oc/l3YmFxTjT1RU7GH+haIrzBgc03Ag6eBn3GA==
+windows-arm64 https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.6.6.tgz sha512-RItKExmmTQ8uwgEXUL4n5DO1qq+PAzYnNp4zL+6m7lH6Fj6KGsjVxI+cQF19woEp144zw0tKISxKl9LoA2G7aQ==
