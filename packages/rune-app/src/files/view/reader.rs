@@ -225,6 +225,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
                     crate::files::detached::toggle(s, attach, detached, tx);
                 }),
             )
+            .keeps_text_selection()
             .key("file-detach"),
         );
     }

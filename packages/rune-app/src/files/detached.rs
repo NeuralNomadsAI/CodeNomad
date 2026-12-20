@@ -68,8 +68,12 @@ pub(super) fn toggle(s: &mut State, attach: AttachHooks, detached: bool, tx: &mu
     host.attach = Some(attach);
     host.shown = true;
     if let Some(window) = host.handle.as_ref().filter(|w| !w.is_closed()) {
-        window.open();
-        window.focus();
+        window.show();
+        if !window.is_ready() {
+            // Let the host process Show before reading the previous creation result.
+            tx.wake_after(std::time::Duration::from_millis(16));
+            return;
+        }
     } else {
         let main = s.preview.window.as_ref();
         let wake = s.wake.clone();
@@ -82,37 +86,49 @@ pub(super) fn toggle(s: &mut State, attach: AttachHooks, detached: bool, tx: &mu
             content,
             move |_| wake(),
             |_, _, _| {},
-            |s, tx| {
-                if s.document_window.pending.take().is_some() {
-                    s.document_window.shown = false;
-                    tx.instant();
-                }
-            },
+            closed,
             crate::preview::native::window_owner(main),
         )
-        .on_close_request(|s, tx| {
-            redock(s, tx);
-            if showing(s) {
-                rune::CloseResponse::Defer
-            } else {
-                rune::CloseResponse::Close
-            }
-        });
+        .open_inactive()
+        .on_close_request(close_request);
         host.handle = Some(tx.open_shared_window(spec));
     }
     sync(s, tx);
     tx.instant();
 }
 
+pub(super) fn close_request(s: &mut State, tx: &mut Tx) -> rune::CloseResponse {
+    redock(s, tx);
+    rune::CloseResponse::Close
+}
+
+pub(super) fn closed(s: &mut State, tx: &mut Tx) {
+    if s.document_window.shown {
+        s.document_window.shown = false;
+        redock(s, tx);
+    }
+}
+
 pub(super) fn redock(s: &mut State, tx: &mut Tx) {
     s.document_window.pending = None;
     if s.files.as_ref().is_some_and(|ui| ui.detached) {
         if !html_preview::transfer(s, false) {
-            return;
+            // A closing native host cannot keep its child. Keep the document in source mode.
+            html_preview::close(s);
+            if let Some(ui) = &mut s.files {
+                ui.presentation.source = true;
+            }
         }
         if let Some(ui) = &mut s.files {
             view::transfer::capture(ui, tx);
             remount(ui, false);
+        }
+        if crate::preview::is_showing_for_active_session(s) {
+            crate::preview::close_active(s, tx);
+        }
+        crate::git::close_preview(s);
+        if let Some(workspace) = &mut s.workspace {
+            let _ = workspace.close_mission_reader();
         }
     }
     sync(s, tx);
@@ -149,11 +165,18 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
                 return false;
             }
             finish_open(s, tx);
+            if showing(s) {
+                window.focus();
+            }
         }
         s.document_window.pending = None;
         changed = true;
     }
     let show = showing(s);
+    if show && s.document_window.shown && (window.is_closed() || window.failure().is_some()) {
+        closed(s, tx);
+        return true;
+    }
     if show != s.document_window.shown {
         s.document_window.shown = show;
         // A tab switch must leave keyboard focus in the main window.

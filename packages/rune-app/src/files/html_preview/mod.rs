@@ -16,6 +16,7 @@ pub(crate) const VIEWPORT_KEY: &str = "file-html-preview-viewport";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RenderKey {
+    document: u64,
     directory: String,
     path: String,
     revision: u64,
@@ -24,10 +25,11 @@ struct RenderKey {
 }
 
 impl RenderKey {
-    fn of(directory: &str, path: &str, revision: u64, text: &str) -> Self {
+    fn of(document: u64, directory: &str, path: &str, revision: u64, text: &str) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         text.hash(&mut hasher);
         Self {
+            document,
             directory: directory.to_owned(),
             path: path.to_owned(),
             revision,
@@ -39,7 +41,7 @@ impl RenderKey {
 
 #[derive(Default)]
 pub(crate) struct Host {
-    viewport: Option<[f32; 4]>,
+    viewport: Option<(u64, bool, [f32; 4])>,
     active_key: Option<RenderKey>,
     nonce_seq: u64,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -71,8 +73,10 @@ pub(crate) fn supported() -> bool {
 }
 
 pub(crate) fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
-    if s.html_preview.viewport != Some(rect) {
-        s.html_preview.viewport = Some(rect);
+    let Some(ui) = s.files.as_ref() else { return };
+    let viewport = (ui.document.scope(), ui.detached, rect);
+    if s.html_preview.viewport != Some(viewport) {
+        s.html_preview.viewport = Some(viewport);
         let _ = sync(s, tx);
     } else {
         tx.live_only();
@@ -208,6 +212,7 @@ fn active_html_snapshot(s: &State) -> Option<(RenderKey, String, String)> {
     }
     let text = ui.document.edit().text.clone();
     let key = RenderKey::of(
+        ui.document.scope(),
         &target.directory,
         &target.path,
         ui.document.revision(),
@@ -234,7 +239,11 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
     };
 
     let detached = s.files.as_ref().is_some_and(|ui| ui.detached);
-    let visible = s.html_preview.viewport.is_some()
+    let viewport = s
+        .html_preview
+        .viewport
+        .filter(|(doc, floating, _)| *doc == key.document && *floating == detached);
+    let visible = viewport.is_some()
         && if detached {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             {
@@ -268,7 +277,6 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
         };
         let mut changed = false;
         if s.html_preview.view.is_some() && s.html_preview.in_floating_window != detached {
-            let viewport = s.html_preview.viewport;
             s.html_preview.close_inner();
             s.html_preview.viewport = viewport;
             changed = true;
@@ -350,7 +358,7 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
 
-        if visible && let Some(rect) = s.html_preview.viewport {
+        if visible && let Some((_, _, rect)) = viewport {
             let scale = rune_theme_codenomad::web_preview::display_scale(&window);
             if let Some(bounds) = Bounds::from_logical(rect, scale) {
                 let target_geom = DesktopGeometry::Shown(bounds, scale);
@@ -396,7 +404,7 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
         if let Some(frame) = s.html_preview.web.as_mut() {
-            if visible && let Some(rect) = s.html_preview.viewport {
+            if visible && let Some((_, _, rect)) = viewport {
                 frame.set_bounds(rect);
                 frame.set_visible(true);
             } else {
