@@ -213,6 +213,7 @@ pub(super) fn submit_create_folder(s: &mut State, tx: &mut Tx) {
         let _ = out.send(result).await;
         wake();
     });
+    tx.focus(NEW_FOLDER_INPUT, tx.focus_visible());
     tx.instant();
 }
 

@@ -196,12 +196,23 @@ fn spawn_filesystem_and_create_server(
 fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
     let created_requests = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
     let created_srv = created_requests.clone();
+    let (conflict_entered_tx, conflict_entered_rx) = std::sync::mpsc::channel::<()>();
+    let (conflict_release_tx, conflict_release_rx) = std::sync::mpsc::channel::<()>();
+    let conflict_entered = Arc::new(std::sync::Mutex::new(Some(conflict_entered_tx)));
+    let conflict_release = Arc::new(std::sync::Mutex::new(conflict_release_rx));
     let base = spawn_filesystem_and_create_server(move |method, path, body| {
         if method == "POST" {
             let payload: serde_json::Value =
                 serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
             created_srv.lock().unwrap().push(payload.clone());
             if payload["name"].as_str() == Some("existing") {
+                if let Some(tx) = conflict_entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let _ = conflict_release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(5));
                 return (
                     409,
                     "text/plain; charset=utf-8",
@@ -260,6 +271,12 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
     click(&mut rt, NEW_FOLDER_CONFIRM);
     assert!(rt.find(NEW_FOLDER_PANEL).is_some());
     assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some(NEW_FOLDER_CONFIRM)),
+        "focus must remain on confirm button when validation error appears above footer"
+    );
+    assert!(
         rt.accessibility_json()
             .to_string()
             .contains("Please enter a single folder name.")
@@ -270,12 +287,44 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(is_open(&rt.state));
     assert!(rt.find(NEW_FOLDER_PANEL).is_none());
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some(NEW_FOLDER_BUTTON)),
+        "focus must return to New Folder button when create prompt closes"
+    );
 
-    // Reopen, submit conflicting name -> surfaces server error without closing prompt.
+    // Reopen, submit conflicting name -> stays focused in read-only input while creating and ignores Escape mid-flight.
     click(&mut rt, NEW_FOLDER_BUTTON);
     rt.update(|s, _| set_create_name_for_test(s, "existing"));
     settle(&mut rt);
     click(&mut rt, NEW_FOLDER_CONFIRM);
+    conflict_entered_rx
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("conflicting folder POST reached server");
+    settle(&mut rt);
+    assert!(rt.state.shell.directory_browser.is_creating());
+    assert!(
+        rt.elements().into_iter().any(|el| {
+            el.focused
+                && (el.key.as_deref() == Some(NEW_FOLDER_FOCUS)
+                    || el.path.ends_with(NEW_FOLDER_FOCUS))
+        }),
+        "focus must stay on new-folder input while creation is in flight"
+    );
+    send_key(&mut rt, Key::Text("x".into()), Mods::default());
+    send_key(&mut rt, Key::Backspace, Mods::default());
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        rt.state.shell.directory_browser.create_name.text,
+        "existing"
+    );
+    assert_eq!(created_requests.lock().unwrap().len(), 1);
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(is_open(&rt.state));
+    assert!(rt.find(NEW_FOLDER_PANEL).is_some());
+
+    conflict_release_tx.send(()).unwrap();
     wait_until(&mut rt, |rt| {
         !rt.state.shell.directory_browser.is_creating()
             && rt.state.shell.directory_browser.create_error.is_some()
@@ -285,8 +334,36 @@ fn new_folder_validates_cancels_reports_errors_and_navigates_on_create() {
         rt.state.shell.directory_browser.create_error.as_deref(),
         Some("Folder already exists")
     );
+    assert!(
+        rt.elements().into_iter().any(|el| {
+            el.focused
+                && (el.key.as_deref() == Some(NEW_FOLDER_FOCUS)
+                    || el.path.ends_with(NEW_FOLDER_FOCUS))
+        }),
+        "focus must stay on new-folder input after server error"
+    );
 
-    // Submit valid folder name -> POSTs { parentPath, name }, closes prompt, navigates into it.
+    // Escape from the header close button after an async server error also closes only the create-folder prompt.
+    rt.update(|_, tx| tx.focus("close", true));
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("close")),
+        "header close button must be focused before testing Dialog::on_key"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(is_open(&rt.state));
+    assert!(rt.find(NEW_FOLDER_PANEL).is_none());
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some(NEW_FOLDER_BUTTON)),
+        "focus must return to New Folder button after Dialog::on_key Escape"
+    );
+
+    // Reopen and submit valid folder name -> POSTs { parentPath, name }, closes prompt, navigates into it.
+    click(&mut rt, NEW_FOLDER_BUTTON);
     rt.update(|s, _| set_create_name_for_test(s, "fresh-project"));
     settle(&mut rt);
     click(&mut rt, NEW_FOLDER_CONFIRM);
