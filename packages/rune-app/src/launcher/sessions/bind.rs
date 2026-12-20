@@ -220,6 +220,14 @@ fn bind_at(
                 row.title.clone_from(&title);
                 sessions_changed = true;
             }
+        } else if let Some((backend, project)) = l.connection.as_ref().zip(l.project.as_ref())
+            && let Some(previous) = backend.session_child_title(project, &b.session)
+        {
+            if previous != title {
+                backend
+                    .client
+                    .rename_session_node(&project.id, &b.session, &title);
+            }
         } else {
             insert_opened_by_activity(
                 &mut l.sessions,

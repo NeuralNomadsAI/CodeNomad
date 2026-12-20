@@ -127,7 +127,7 @@ pub(super) fn merge_protected_rows_with_activity(
 /// quadratic per-row locking and staying consistent with `catalogue::families::project`.
 pub(super) fn merge_protected_by_activity(
     rows: &mut Vec<Session>,
-    protected_rows: Vec<Session>,
+    mut protected_rows: Vec<Session>,
     backend: Option<&Backend>,
     project: Option<&crate::catalog::Project>,
 ) {
@@ -138,6 +138,11 @@ pub(super) fn merge_protected_by_activity(
         rows.extend(protected_rows);
         return;
     };
+    // A provisional root may have acquired a parent since selection.
+    protected_rows.retain(|row| backend.session_parent_id(project, &row.id).is_none());
+    if protected_rows.is_empty() {
+        return;
+    }
     let activity = backend.cached_session_activity_map(project);
     merge_protected_rows_with_activity(rows, protected_rows, &activity);
 }

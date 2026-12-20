@@ -461,6 +461,54 @@ fn rows_mark_read_short_circuits_when_tree_has_no_clearable_badges() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn selecting_a_working_child_keeps_its_subtree_under_the_parent() {
+    let mut s = ready_project_state();
+    let l = s.screen.launcher_mut().unwrap();
+    let project = l.project.as_ref().unwrap();
+    let backend = test_backend(&project.id, "worker");
+    backend.replace_session_children(
+        project,
+        [("worker", "session"), ("step", "worker")].map(|(id, parent)| ChildSession {
+            id: id.into(),
+            title: id.into(),
+            parent_id: parent.into(),
+            updated: 1,
+        }),
+    );
+    l.connection = Some(backend.clone());
+    l.sessions.truncate(1);
+    l.bump_sessions_revision();
+    for (id, parent) in [
+        ("session", None),
+        ("worker", Some("session")),
+        ("step", Some("worker")),
+    ] {
+        workspace::fixture_session_marker(&mut s, id, parent, workspace::SessionRowStatus::Working);
+    }
+    session_actions::toggle_expanded(&mut s, "session".into());
+    session_actions::toggle_expanded(&mut s, "worker".into());
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend,
+        "Selected worker".into(),
+        None,
+        "root",
+        &mut Tx::default(),
+    );
+    let l = s.screen.launcher().unwrap();
+    assert_eq!(l.sessions.len(), 1);
+    let (rows, _) = visible_rows_with_options(&s, l, &[]);
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.id.as_str(), r.depth))
+            .collect::<Vec<_>>(),
+        [("session", 0), ("worker", 1), ("step", 2)]
+    );
+    assert_eq!(rows[1].title, "Selected worker");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn bind_title_update_bumps_sessions_revision_and_invalidates_projection_cache() {
     let mut s = ready_project_state();
     let project = s.screen.launcher().unwrap().project.clone().unwrap();
