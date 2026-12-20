@@ -224,6 +224,9 @@ impl Ui {
         }
     }
 
+    pub(crate) fn has_docked_preview(&self) -> bool {
+        !self.detached && self.reader.target().is_some()
+    }
     pub(crate) fn session_preview(&self) -> bool {
         self.session_preview && self.reader.target().is_some()
     }

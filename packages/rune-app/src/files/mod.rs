@@ -17,9 +17,7 @@ pub use ui::Ui;
 pub(crate) use view::tree;
 
 pub(crate) fn has_preview(s: &crate::State) -> bool {
-    s.files
-        .as_ref()
-        .is_some_and(|ui| !ui.detached && ui.reader.target().is_some())
+    s.files.as_ref().is_some_and(Ui::has_docked_preview)
 }
 
 pub(crate) fn is_local(s: &crate::State) -> bool {
