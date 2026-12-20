@@ -35,15 +35,15 @@ try {
     const appScope = new URL('./', import.meta.url).href
     const legacyWorkerUrl = new URL('./sw.js', appScope).href
     const legacyPrecache = `workbox-precache-v2-${appScope}`
-    const resolveUrl = url => {
-      if (typeof url !== 'string' || !url) return null
-      try { return new URL(url, appScope).href } catch { return null }
+    const resolveUrl = (url, base) => {
+      if (typeof url !== 'string' || !url.trim()) return null
+      try { return (base ? new URL(url, base) : new URL(url)).href } catch { return null }
     }
     const workers = entry => [entry?.active, entry?.waiting, entry?.installing].filter(Boolean)
     const own = url => {
       const resolved = resolveUrl(url)
       if (!resolved) return false
-      return OWN_SERVICE_WORKERS.some(candidate => resolveUrl(candidate) === resolved)
+      return OWN_SERVICE_WORKERS.some(candidate => resolveUrl(candidate, appScope) === resolved)
     }
     const isLegacyWorker = url => {
       const resolved = resolveUrl(url)
@@ -56,9 +56,11 @@ try {
     const registrations = await sw.getRegistrations()
     const ownedRegistrations = registrations.filter(entry => workers(entry).some(worker => own(worker.scriptURL)))
     const legacy = registrations.filter(isLegacyRegistration)
-    const ambiguousLegacy = registrations.some(entry =>
-      !isLegacyRegistration(entry) && workers(entry).some(worker => isLegacyWorker(worker.scriptURL))
-    )
+    const ambiguousLegacy = registrations.some(entry => {
+      if (isLegacyRegistration(entry)) return false
+      const scope = resolveUrl(entry?.scope)
+      return scope === null || scope === appScope || workers(entry).some(worker => isLegacyWorker(worker.scriptURL))
+    })
     const legacyController = !ambiguousLegacy && Boolean(sw.controller && isLegacyWorker(sw.controller.scriptURL))
     // one wedged registration must not strand the others unhealed
     await Promise.allSettled(legacy.map(registration => registration.unregister()))

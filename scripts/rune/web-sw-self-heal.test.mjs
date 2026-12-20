@@ -167,14 +167,23 @@ test('web boot preserves third-party, sibling-path, and ambiguous workers and ca
   assert.deepEqual(state.cleared, [])
 })
 
-test('web boot refuses to heal via a controller when the matching registration scope or slots are ambiguous', async () => {
-  for (const ambiguous of [
+test('web boot refuses to heal via a controller when a non-legacy or ambiguous registration blocks it', async () => {
+  const cases = [
     state => registration(`${DEFAULT_SCOPE}sw.js`, state, {scope: undefined}),
+    state => registration(`${DEFAULT_SCOPE}sw.js`, state, {scope: '   '}),
+    state => registration(`${DEFAULT_SCOPE}sw.js`, state, {scope: './'}),
+    state => registration(`${DEFAULT_SCOPE}sw.js`, state, {scope: '.'}),
     state => registration(`${DEFAULT_SCOPE}sw.js`, state, {scope: DEFAULT_SCOPE, waiting: `${DEFAULT_SCOPE}other-sw.js`}),
-  ]) {
+    state => registration(null, state, {scope: DEFAULT_SCOPE}),
+    state => ({scope: DEFAULT_SCOPE, active: {}, waiting: null, installing: null, unregister: async () => state.unregistered.push('bad-slot')}),
+    state => ({scope: DEFAULT_SCOPE, active: {scriptURL: `${DEFAULT_SCOPE}sw.js`}, waiting: {}, installing: null, unregister: async () => state.unregistered.push('bad-waiting')}),
+    state => ({active: {}, waiting: null, installing: null, unregister: async () => state.unregistered.push('no-scope-slot')}),
+    state => registration(`${DEFAULT_SCOPE}third-party-sw.js`, state, {scope: DEFAULT_SCOPE}),
+  ]
+  for (const buildRegistration of cases) {
     const state = {unregistered: [], cleared: []}
     const {observed, state: reloadState, guard} = await boot({
-      serviceWorker: fakeServiceWorker([ambiguous(state)], `${DEFAULT_SCOPE}sw.js`),
+      serviceWorker: fakeServiceWorker([buildRegistration(state)], `${DEFAULT_SCOPE}sw.js`),
       caches: fakeCaches(state, [DEFAULT_PRECACHE, 'asset-cache', 'other-app-offline-v1']),
     })
     assert.equal(observed.state, 'ready')
@@ -251,11 +260,15 @@ test('web boot heals across a rejecting unregister and keeps reloading once', as
 
 test('web boot clears only its scoped precache for a lingering 1.x controller without a registration entry', async () => {
   const state = {unregistered: [], cleared: []}
+  const siblingScope = `${DEFAULT_SCOPE}other-app/`
   const {observed, state: reloadState, guard} = await boot({
-    serviceWorker: fakeServiceWorker([], `${DEFAULT_SCOPE}sw.js`),
+    serviceWorker: fakeServiceWorker(
+      [registration(`${siblingScope}sw.js`, state, {scope: siblingScope})],
+      `${DEFAULT_SCOPE}sw.js`,
+    ),
     caches: fakeCaches(state, [
       DEFAULT_PRECACHE,
-      `workbox-precache-v2-${DEFAULT_SCOPE}other-app/`,
+      `workbox-precache-v2-${siblingScope}`,
       'asset-cache',
       'other-app-offline-v1',
     ]),
@@ -263,6 +276,7 @@ test('web boot clears only its scoped precache for a lingering 1.x controller wi
   assert.equal(observed.state, 'ready')
   assert.equal(reloadState.reloads, 1)
   assert.equal(guard, '1')
+  assert.deepEqual(state.unregistered, [])
   assert.deepEqual(state.cleared, [DEFAULT_PRECACHE])
 })
 
