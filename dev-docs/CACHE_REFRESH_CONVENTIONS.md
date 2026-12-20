@@ -56,6 +56,33 @@ revoke quota authority and clear the display
 `crates/codenomad-client/src/provider_usage.rs`,
 `packages/rune-app/src/shell/status_usage.rs`).
 
+### A bulk Git action spans several requests
+
+Select 280 short paths and stage them. In the
+[batching fixture](../crates/codenomad-client/src/git/tests.rs),
+`path_batches` splits those names into 256 and 24, preserving order.
+The [client](../crates/codenomad-client/src/git/mutations.rs) also caps each
+batch at 16,000 bytes of path names. Long names can force an earlier split.
+
+The [server](../packages/server-rs/src/git/mod.rs) validates the checkout and
+paths for each request. When investigating a partial result, distinguish
+these two boundaries:
+
+- **Inside one unstage request**, [Git command batches](../packages/server-rs/src/git/unstage.rs)
+  contribute to a single index publication. The
+  [server fixture](../packages/server-rs/src/git/tests/status_and_staging.rs)
+  exercises 320 paths.
+- **Across HTTP requests**, [`git_move_paths`](../crates/codenomad-client/src/git/mutations.rs)
+  waits for each [acknowledgement](../crates/codenomad-client/src/git/wire.rs)
+  before sending the next batch. If the second request fails, the first
+  batch may already be visible in the index. The client stops at the error.
+
+Trace [`settle_mutation`](../packages/rune-app/src/git/settle.rs) on both
+success and failure. It invalidates the index and history and flags Files
+for refresh. Check the [new inventory](FILES_PANEL.md#when-git-status-reaches-the-entry-limit)
+before deciding which paths still need action. Never replay the whole
+selection automatically after losing a response.
+
 ### Client-state capture checkpoints
 
 Rune's window snapshot waits for 250 ms of quiet. Explicit flush captures the

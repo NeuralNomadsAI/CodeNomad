@@ -117,6 +117,35 @@ fences are process-local. Checkout links may resolve outside the root. OS rename
 and in-place writes omit atomic inode or hash checks; an outside edit after final
 verification can race publication.
 
+### Git commit replacement path
+
+Suppose the user selects **Replace** while `main` points to commit `A`.
+CodeNomad builds replacement `C`, but another process advances `main` to `B`
+before publication. Which commit survives?
+
+1. The [client](../crates/codenomad-client/src/git_ops.rs) sends `A` in
+   `POST /api/workspaces/{id}/worktrees/{slug}/git-commit-amend/{head}`
+   and `refs/heads/main` in the JSON `reference` field alongside `message`.
+   [`commit_inner`](../packages/server-rs/src/git/mod.rs) verifies the checkout,
+   takes a [deletion permit](../packages/server-rs/src/worktrees/fence.rs)
+   and rechecks the workspace and Git root.
+2. [`scoped_commit::commit`](../packages/server-rs/src/git/scoped_commit.rs)
+   checks the branch and old commit, then holds the checkout's
+   [index lock](../packages/server-rs/src/git/index_lock.rs) while constructing
+   `C` and attempting publication. Replace preserves the original author and
+   parents, skips commit hooks and honors `commit.gpgSign`. It can reuse
+   the same tree for a message-only replacement.
+3. `publish` checks `symbolic-ref HEAD` again and asks Git to update the
+   named branch with `git update-ref --no-deref -m "commit (amend)" refs/heads/main C A`.
+   Git requires `main` to still point to `A`. With `B` there, the update
+   fails and the server reports `409 git_head_changed` after verifying the drift.
+
+The branch keeps `B` and the index stays intact. The object for `C` can
+remain unreachable. The symbolic HEAD check and the branch update are
+separate operations: if `HEAD` switches between them while `main` stays at
+`A`, the update can still advance `main`. Compare the
+[moved-ref and index-lock fixtures](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs).
+
 ## Client And Events
 
 `packages/server-rs/src/events/bridge/` connects to the shared OpenCode stream, orders work per session or location, verifies placement and emits `instance.event`. `events/upstream.rs` bounds and decodes native SSE frames. `events/mod.rs` multiplexes native and CodeNomad events at `/api/events` and receives `/api/client-connections/pong`. Reconnect revalidates sessions, pending requests through the loaded-only broker, and file/config state. Use native `session.execution.*` for execution state and `shell.*`, `filesystem.changed` and `config.updated` for their invalidations. CodeNomad also emits `workspace.filesChanged` for workspace file watches and `storage.configChanged` and `storage.stateChanged` for settings writes. See [consumed contracts](OPENCODE_COMPATIBILITY.md).

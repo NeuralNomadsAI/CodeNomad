@@ -12,37 +12,53 @@ selected Files mode and reapplies it after restart
 (`packages/rune-app/src/workspace/mod.rs`,
 `packages/rune-app/src/workspace/state/panel_state.rs`).
 
-Ordinary commits use the host Git hooks and signing configuration within
-bounded Git operations (`packages/server-rs/src/git/user_command.rs`,
-`packages/server-rs/src/git/mod.rs`). A failed ordinary commit leaves the
-staged changes available for retry. A failed commit or Replace keeps the
-draft and triggers a Changes refresh. Rune reports the failure only if
-the original checkout and tree epoch are still current
-(`packages/rune-app/src/git/settle.rs`).
+During a commit or **Replace**, opening the checkout picker keeps existing
+choices and defers its refresh until settlement; otherwise it refreshes while
+keeping current choices ([`refresh.rs`](../packages/rune-app/src/git/refresh.rs)).
+Switching checkouts stashes the user's commit draft with the previous checkout and loads
+the destination's draft or an empty field
+([`git/mod.rs`](../packages/rune-app/src/git/mod.rs),
+[`worktrees.rs`](../packages/rune-app/src/git/view/worktrees.rs)). A failed
+commit or **Replace** keeps the draft and triggers a
+Changes refresh; a `HEAD` conflict (`git_head_changed`) also refreshes checkouts
+and keeps **Replace** active even with nothing staged. Rune reports failures only
+while the original checkout and tree epoch remain current
+([`actions.rs`](../packages/rune-app/src/git/actions.rs),
+[`settle.rs`](../packages/rune-app/src/git/settle.rs)). See
+[Committing from a root or subfolder](#committing-from-a-root-or-subfolder) for
+server publication.
 
-Opening the checkout picker requests a refresh while keeping the current
-choices available. During a commit, the picker uses the existing inventory
-and defers the refresh until the mutation settles
-(`packages/rune-app/src/git/refresh.rs`). Switching checkouts stashes the
-typed commit draft with the previous checkout and loads the destination's
-draft or an empty field (`packages/rune-app/src/git/mod.rs`,
-`packages/rune-app/src/git/view/worktrees.rs`).
-Commit from the checkout root when staged changes lie outside the opened
-subfolder. A subfolder commit checks one index tree against HEAD (the empty
-tree on an unborn branch), including submodule changes, then publishes that
-exact tree with an expected-old ref update. Changes after the snapshot stay
-out of the commit
-(`packages/server-rs/src/git/scoped_commit.rs`).
+## Committing from a root or subfolder
 
-**Replace** requires a checked-out branch and sends its displayed ref and
-commit hash to `git-commit-amend/:head`. It skips commit hooks, builds from the
-captured index tree and the original commit's raw parents, and updates the
-displayed branch ref using the expected old hash. The server refuses shallow
-boundary commits and unsupported headers such as merge tags or signatures.
-A HEAD conflict refreshes the checkout and keeps the draft and Replace mode
-active, even with no staged changes
-(`packages/server-rs/src/git/scoped_commit.rs`,
-`packages/rune-app/src/git/actions.rs`, `packages/rune-app/src/git/settle.rs`).
+Open `pkg` inside a checkout, stage `pkg/file`, then stage an unrelated file
+from the repository root in another client. The two directories share an
+index. A commit from `pkg` refuses the outside change with HTTP 409. Open
+the checkout root to review and commit both changes together.
+
+Follow [`commit_inner`](../packages/server-rs/src/git/mod.rs) after worktree
+validation:
+
+- **Ordinary root commit.** CodeNomad invokes `git commit -m` on the host
+  with its [Git hooks and signing configuration](../packages/server-rs/src/git/user_command.rs).
+  Check the staged state again after a hook failure.
+- **Ordinary subfolder commit.** `pre-commit`, `prepare-commit-msg` and
+  `commit-msg` run before the [index snapshot](../packages/server-rs/src/git/index_lock.rs).
+  A hook can stage another file. [`checked_tree`](../packages/server-rs/src/git/scoped_commit.rs)
+  compares the captured tree with HEAD, or the empty tree on an unborn branch.
+  The check includes type changes and submodules even with
+  `diff.ignoreSubmodules=all`. Every changed path must be inside `pkg`.
+  The checkout's index stays locked through signing and publication of that
+  exact tree. Git must still find the expected old ref value. `post-commit`
+  runs best-effort after the lock drops.
+- **Replace.** The [displayed branch and commit](RUNE.md#staging-and-replacing-a-commit-in-changes)
+  identify the target. [Replacement](architecture.md#git-commit-replacement-path)
+  skips commit hooks and can change just the message. The subfolder check
+  still applies. Shallow boundaries and unsupported commit headers such as
+  signatures and merge tags block replacement.
+
+Compare both orders in the [index lock tests](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs):
+a concurrent unstage may already own the lock when the commit starts, or
+the commit may hold it when unstage tries to publish.
 
 ## Large inventories
 
@@ -362,7 +378,7 @@ that path
 - Staging passes exact, NUL-delimited names to `git update-index` with the
   host's clean filters and newline normalization. Staging accepts directories
   only as indexed gitlinks. If a directory replaces a selected file, staging
-  leaves its children untouched. Checkout-root commits use `git commit`
+  leaves its children untouched
   (`packages/server-rs/src/git/mod.rs`, `packages/server-rs/src/git/stage_scope.rs`).
 - Unstage removes the selected index entries before restoring exact file
   and gitlink entries from the captured HEAD. Selecting both ends of a

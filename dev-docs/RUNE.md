@@ -180,6 +180,49 @@ issue one conditional `PUT`; an unchanged body settles without another `PUT`
 and still fences peers and listings. Explicit **Refresh** clears a clean
 `uncertain` draft and its saved entry.
 
+### Staging and replacing a commit in Changes
+
+Stage a file in **Changes**, enable **Replace** and edit the suggested
+message. If another process advances the branch before submission, check
+the displayed target as well as the text in the editor.
+
+1. **Why can I stage but not commit?**
+   [`can_change_index`](../packages/rune-app/src/git/actions.rs) can permit
+   staging during a refresh when the loaded inventory is complete
+   ([`worktree_menu_and_staging_tests.rs`](../packages/rune-app/src/git/worktree_menu_and_staging_tests.rs),
+   [`refresh_and_invalidation.rs`](../packages/rune-app/src/git/tests/refresh_and_invalidation.rs)).
+   `can_commit` also requires settled worktree and preference reads, a
+   current checked index and a nonblank message. An ordinary commit needs
+   staged rows. **Replace** needs a branch and HEAD.
+2. **Replace toggle and prefill.**
+   [`commit_box`](../packages/rune-app/src/git/view/changes_panel.rs) shows
+   the toggle with staged rows or an active replacement. `toggle_amend`
+   can prefill an empty draft from matching details or a matching history
+   page. When full details are missing, it requests them separately from
+   the commit selected in history.
+   [`accept`](../packages/rune-app/src/git/settle.rs) fills empty or untouched
+   `amend_prefilled` drafts for `head_commit_id()`; unchecking clears untouched
+   prefill ([`amend_tests.rs`](../packages/rune-app/src/git/amend_tests.rs)).
+3. **Checkout or HEAD shift before submit.**
+   A `branch` or `head` update calls
+   [`invalidate_checkout_content`](../packages/rune-app/src/git/refresh.rs),
+   clearing `amend_head_message` and `can_use_checked_index()`. `commit_box` binds
+   the rendered `(head, branch)` so `commit` rejects stale clicks.
+   [`reset_tree`](../packages/rune-app/src/git/lifecycle.rs) bumps `tree_epoch`,
+   clears `amend` and drops untouched `amend_prefilled` drafts.
+4. **Late mutation result.**
+   `commit` captures `(tree_epoch, tree, draft)` and calls
+   [`git_commit_amend`](../crates/codenomad-client/src/git_ops.rs) for
+   `(head, refs/heads/{branch})`.
+   [`settle_mutation`](../packages/rune-app/src/git/settle.rs) fences UI updates on
+   `tree_epoch` and `origin`. A late success after a checkout switch can
+   clear only the matching saved draft in `checkout_drafts`
+   ([`worktrees_and_placement.rs`](../packages/rune-app/src/git/tests/worktrees_and_placement.rs),
+   [`mutations_and_history.rs`](../packages/rune-app/src/git/tests/mutations_and_history.rs)).
+   On the original checkout and epoch, success clears an unchanged draft
+   and exits **Replace**. A [branch conflict](architecture.md#git-commit-replacement-path)
+   keeps the draft, clears the prefill marker and requests fresh worktree data.
+
 ### Missions
 
 - `missions/directory/` and `missions/detail/` keep last-good project and Mission rows, load only visible demand, and reconcile order changes at the first page. Detail header and task windows publish at a consistent revision; activity and attention use bounded, independently verified coverage. Virtual rows resolve dependencies outside the viewport. `missions/task_seen/` retains up to 680 task versions per Mission within a 2 MiB shared store.
