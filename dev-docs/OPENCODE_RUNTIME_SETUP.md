@@ -10,6 +10,38 @@ On HTTP 404 the authenticated metadata read falls back from `/api/info` to `/api
 
 Saving a programmed Mission routes calendar creation and edits through the workspace-fenced `codenomad.missions` RPC (`packages/server-rs/src/missions/v2_compat/calendars.rs`, `packages/server-rs/src/missions/v3_rpc.rs`) to the bundled Missions plugin (`packages/opencode-plugins/src/missions-v3/schedule-sync.ts`), which lists and registers session-bound native Automations on the Mission's coordinator session via `ctx.experimental.automation`. See [Missions recurring](MISSIONS_RECURRING.md) and [native contracts](MISSIONS_NATIVE_CONTRACTS.md).
 
+## Opening a workspace
+
+Opening a folder in Rune ([`open_path`](../packages/rune-app/src/launcher/projects.rs)) sends `POST /api/workspaces` to [`workspaces::create`](../packages/server-rs/src/workspaces.rs), which calls [`Native::acquire`](../packages/server-rs/src/opencode/acquire.rs) with a 30-second [`daemon::TIMEOUT`](../packages/server-rs/src/opencode/daemon.rs) before checking `/api/location`.
+
+### Acquire, verify and reuse
+
+1. **Fresh reuse.** When `endpoint` was confirmed within [`RECHECK`](../packages/server-rs/src/opencode/mod.rs) (30 s), `Native::acquire` returns the shared `Arc<Endpoint>` directly, skipping CLI and HTTP probes.
+2. **Stale recheck.** Past 30 s, `Native::acquire` returns the live endpoint immediately and starts or joins one detached `AcquireFlight` in the background. A failed or empty recheck keeps that endpoint active. A different daemon retires the old handle and qualifies the replacement.
+3. **Cold start or invalidation.** With no validated endpoint, callers await one shared [`run_acquire`](../packages/server-rs/src/opencode/acquire.rs) flight within their deadline; cancelling one waiter leaves siblings intact. `run_acquire` calls [`Lifecycle::discover`](../packages/server-rs/src/opencode/daemon.rs). On `Ok(None)`, it validates the startup environment, re-runs `discover` once, and invokes `Lifecycle::start_with_env`, checking `generation` before spawn and attachment.
+4. **Admission and transport reuse.** Every discovered or started daemon passes [`admission::inspect`](../packages/server-rs/src/opencode/admission.rs) before attachment and HTTP pool selection (`30 s` idle for `>= 2.6.4`, `2 s` otherwise in [`connection.rs`](../packages/server-rs/src/opencode/connection.rs)). Under [`handle_transport_error`](../packages/server-rs/src/opencode/connection.rs), a fresh connect error invalidates immediately. A reused-socket reset keeps the endpoint active and runs one pool-free [`verify_endpoint_live`](../packages/server-rs/src/opencode/daemon.rs) probe, retiring it on `(version, pid)` mismatch, failure or non-2xx reply.
+
+### Unavailable versus incompatible
+
+[`admission::Refusal`](../packages/server-rs/src/opencode/admission.rs) separates both outcomes:
+
+- **Incompatible (`Refusal::Unsupported`):** A below-minimum release or failing `/openapi.json` schema returns HTTP `426` (`opencode_update_required`, `reason`) from [`workspaces::create`](../packages/server-rs/src/workspaces.rs) and the [workspace proxy](../packages/server-rs/src/opencode_proxy/request.rs). [`update::status`](../packages/server-rs/src/opencode/update.rs) reports `serviceState: "incompatible"` (or `"restart_required"` with a newer binary).
+- **Unavailable (`Refusal::Failed`):** An acquisition failure such as a missing
+  CLI, failed start or unreachable daemon returns HTTP `400` on workspace
+  creation and HTTP `502` on the proxy.
+
+The [status route](../packages/server-rs/src/opencode/update.rs) only discovers
+an existing service. It probes the CLI first. A missing executable yields
+`state: "missing"` and an invalid one yields `state: "error"`; both skip
+service discovery. With a valid CLI, finding no running service gives
+`serviceState: "stopped"`. A discovery error or `Refusal::Failed` during
+inspection gives `serviceState: "error"` and `serviceError: "service_check_failed"`.
+
+Compare a [background recheck and a socket reset](../packages/server-rs/src/opencode/daemon_tests.rs)
+with a [binary change during discovery](../packages/server-rs/src/opencode/service_regression_tests.rs).
+In the last case, the new selection must get its own result even if the
+previous discovery fails late.
+
 ## Setup and recovery
 
 ### Setup surfaces

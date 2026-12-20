@@ -6,6 +6,20 @@
 [Quality investigations](QUALITY.md): structural checks, three-domain cycles, duplicate code, dependency and performance measurements.
 [Debugging state transitions](TRANSITIONS.md): find the relevant owner, race and regression fixture by symptom.
 
+## From desktop launch to the first reply
+
+Follow a local project with no conversation selected. If the flow stops,
+start at the last result you can confirm.
+
+| What you can see | What to trace next |
+|---|---|
+| A desktop window | [How the window reaches the CodeNomad backend](architecture.md#from-a-desktop-launch-to-a-connected-window) |
+| A folder selected in the launcher | [How the directory becomes an open project](PROJECTS.md#opening-a-local-folder) |
+| `POST /api/workspaces` reaches the backend | [How the backend acquires OpenCode after authorizing the folder](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace) |
+| A draft in the empty project | [How Send creates and binds a conversation](PROMPT_DELIVERY.md#first-send-in-a-project-without-a-selected-conversation) |
+| A user message in the transcript | [How the client confirms delivery](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt) |
+| An assistant reply in progress | [How live text joins saved history](STREAMING.md#follow-one-fragment) |
+
 ## Runtime and ownership
 
 - [OpenCode compatibility](OPENCODE_COMPATIBILITY.md): qualification policy, consumed contracts and integration limits.

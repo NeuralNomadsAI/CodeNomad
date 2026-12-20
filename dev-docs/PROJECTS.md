@@ -1,5 +1,47 @@
 # Projects and tabs
 
+## Opening a local folder
+
+Open the same folder in two desktop tabs. They share the directory and
+its OpenCode conversations. Each tab owns a separate CodeNomad workspace,
+so closing one can release its server record while the other stays open.
+
+1. **Reserve a tab.** After a folder selection,
+   [`open_path`](../packages/rune-app/src/launcher/projects.rs) calls
+   [`prepare_open`](../packages/rune-app/src/workspace/state/lifecycle.rs)
+   to use an empty tab or append one. The client sends `path` and a new
+   `requestId` in [`POST /api/workspaces`](../crates/codenomad-client/src/catalog/projects.rs).
+2. **Verify the directory.** [The server](../packages/server-rs/src/workspaces.rs)
+   authorizes the canonical path, checks for deletion in progress and
+   [acquires OpenCode](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace).
+   It passes that path as `location[directory]` to `GET /api/location`.
+   The returned directory must resolve to the same folder. The server
+   checks the path again before allocating the workspace UUID.
+3. **Adopt the workspace.** Rune reads the first page of
+   [root sessions](../crates/codenomad-client/src/catalog/sessions.rs).
+   In [`Reply::Opened`](../packages/rune-app/src/launcher/reply.rs),
+   `opening.adopt()` transfers ownership to the tab and schedules release
+   of the creation claim. `finish_opened` connects the project with no session
+   selected. The [empty project view](../packages/rune-app/src/chat/view.rs)
+   supports file previews and keeps a draft under `NO_SESSION_DRAFT_ID`.
+   [First Send](PROMPT_DELIVERY.md#first-send-in-a-project-without-a-selected-conversation)
+   creates and binds the conversation.
+
+| Identifier | Owner | Scope |
+|---|---|---|
+| Tab `key`, `occurrence` | Rune window ([`workspace/mod.rs`](../packages/rune-app/src/workspace/mod.rs)) | Tab slot and per-folder ordinal |
+| `requestId` | Rune `Openings` ([`opening.rs`](../packages/rune-app/src/platform/opening.rs)) | Pending creation, cancel, and release claim |
+| Workspace `id` (UUID) | `codenomad-rs` ([`workspaces.rs`](../packages/server-rs/src/workspaces.rs)) | Logical occurrence and `/workspaces/{id}/instance` scope |
+| `location.directory` | OpenCode daemon | Canonical native Location validated at open and bind |
+| Session `id` | OpenCode daemon | Conversation identity; unset while using `NO_SESSION_DRAFT_ID` |
+
+Compare [workspace creation and cleanup](../crates/codenomad-client/src/catalog_tests/workspace_lifecycle.rs)
+with [cancellation before the server replies](../packages/rune-app/src/platform/opening.rs).
+If a workspace record arrives after cancellation, cleanup still needs to
+release that specific record. For a successful open, the
+[preview fixture](../packages/rune-app/src/files/view/tests/project_preview.rs)
+opens a file and returns to the project without creating a conversation.
+
 ## Agent conventions
 
 ### Remote opening ownership
