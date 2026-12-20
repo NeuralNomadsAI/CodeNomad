@@ -227,7 +227,9 @@ async fn send_cacheable_get(
                 (fresh_epoch, fresh_response)
             } else {
                 let refreshed_etag = etag_cache::extract_etag(response.headers());
-                if etag_cache::has_no_store(response.headers()) {
+                let malformed_etag =
+                    response.headers().contains_key(ETAG) && refreshed_etag.is_none();
+                if etag_cache::has_no_store(response.headers()) || malformed_etag {
                     cache.remove(&key);
                 } else {
                     cache.refresh_on_304(
