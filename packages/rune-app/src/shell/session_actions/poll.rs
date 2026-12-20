@@ -577,6 +577,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     // Expand ancestor rows when navigating directly to a sub-session.
+    if let Some(l) = s.screen.launcher_mut() {
+        changed |= l.reconcile_tree();
+    }
     changed |= expand_ancestors_for_active(s);
     changed |= expand_active_branches(s);
     if s.session_actions.expanded_version != expansion_version {

@@ -271,6 +271,77 @@ fn root_creation_uncertain_survives_passive_listings_until_explicit_refresh() {
 }
 
 #[test]
+fn a_protected_selection_yields_to_its_family_when_parentage_arrives() {
+    let mut launcher = Launcher::fixture();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let project = crate::catalog::Project {
+        id: "ws-1".into(),
+        path: "/project".into(),
+        temporary: false,
+    };
+    launcher.connection = Some(backend.clone());
+    launcher.project = Some(project.clone());
+    let page = || Sessions {
+        rows: vec![row("parent")],
+        next: None,
+    };
+    launcher.sessions = vec![row("child")];
+    launcher.apply_listing(page(), false, Some("child"));
+    assert!(launcher.sessions.iter().any(|r| r.id == "child"));
+    backend.replace_session_children(
+        &project,
+        [codenomad_client::http::ChildSession {
+            id: "child".into(),
+            title: "Child".into(),
+            parent_id: "parent".into(),
+            updated: 1,
+        }],
+    );
+    let protected = launcher.protected_session_ids_for(Some("child"), Default::default());
+    launcher.sessions = vec![row("child")];
+    launcher.apply_listing_preserving(
+        Sessions {
+            rows: vec![],
+            next: Some("next".into()),
+        },
+        false,
+        None,
+        &protected,
+    );
+    assert_eq!(launcher.sessions[0].id, "child");
+    launcher.apply_background_page("next", page(), Some("child"));
+    assert_eq!(launcher.sessions.len(), 1);
+    assert_eq!(launcher.sessions[0].id, "parent");
+    launcher.sessions = vec![row("child")];
+    launcher.apply_directory_refresh(page(), None);
+    assert_eq!(launcher.sessions.len(), 1);
+    assert_eq!(launcher.sessions[0].id, "parent");
+    for passive in [true, false] {
+        launcher.sessions = vec![row("child"), row("parent")];
+        if passive {
+            launcher.apply_passive_listing_preserving(
+                page(),
+                Some("child"),
+                &protected,
+                true,
+                true,
+                false,
+            );
+        } else {
+            launcher.apply_listing_preserving(page(), false, Some("child"), &protected);
+        }
+        assert_eq!(
+            launcher
+                .sessions
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["parent"]
+        );
+    }
+}
+
+#[test]
 fn favorite_and_parent_sessions_survive_passive_and_page1_refreshes() {
     let mut launcher = Launcher::fixture();
     launcher.sessions = vec![

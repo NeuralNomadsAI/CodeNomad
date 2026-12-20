@@ -5,6 +5,7 @@ mod listing;
 mod select;
 #[cfg(test)]
 mod tests;
+mod tree;
 
 #[cfg(target_arch = "wasm32")]
 pub(super) use bind::attach;
