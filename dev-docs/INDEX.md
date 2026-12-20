@@ -18,6 +18,7 @@
 
 ## History and pruning
 
+- [Streaming text](STREAMING.md): follow an assistant fragment from the event relay to the transcript when live updates overlap a history read.
 - [History queries](SESSION_HISTORY_QUERIES.md): bounded search, counts and cleanup queries.
 - [History navigation](SESSION_HISTORY_NAVIGATION.md): structural indexes and anchor windows.
 - [Text display bounds](TEXT_DISPLAY_BOUNDS.md): rendering windows for long text and tool output.
