@@ -73,6 +73,50 @@ share that backend. OpenCode runs as a separate service.
 - **Remote ingress** pairs devices on an admissible direct HTTPS origin or through OpenTunnel (`packages/server-rs/src/auth/remote.rs`, `remote_control/`). The gate uses `route_path` to validate and interpret the target before applying its origin, device and method/path policy. Keep the route decision on the validated path. A revoked device loses its bound sockets; the reviewed server-device catalogue and host-only paths remain separate. Headless `serve --remote-control` starts or resumes the tunnel under the owner lease. The `pair` CLI uses the private loopback route in `packages/server-rs/src/remote_control/cli_pair.rs`.
 - **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_UX.md#conversation-permissions).
 
+### Conditional file write path
+
+[`PUT /api/workspaces/{id}/files/content`](../packages/server-rs/src/files/mod.rs)
+caps JSON bodies at 32 MiB and `contents` at 5 MiB
+([`put.rs`](../packages/server-rs/src/files/put.rs)).
+Trace [the editor's preflight](FILES_PANEL.md#saving-a-source-file) before
+this request and [draft recovery](RUNE.md#settling-a-file-save-after-put)
+after the response.
+
+1. **Scope and selector.**
+   [`select`](../packages/server-rs/src/files/resolve.rs) verifies the workspace
+   and checkout. `workspace_path` and
+   [`fs_util`](../packages/server-rs/src/fs_util/mod.rs) confine the path lexically,
+   rejecting `..` escapes, `.git`, null bytes and Windows reserved names.
+   Supply the observed version through `If-Match` or `expectedVersion`.
+   Both selectors together, repeated `If-Match` headers, a blank header
+   or an empty body selector return 400
+   ([`write.rs`](../packages/server-rs/src/files/tests/write.rs)).
+2. **Links, fence and queues.**
+   [`links.rs`](../packages/server-rs/src/fs_util/links.rs) resolves links
+   (40-hop limit), refusing directory links (409) and targets inside the
+   workspace's `.git` or reserved names.
+   [`fence.rs`](../packages/server-rs/src/worktrees/fence.rs) fences logical and
+   resolved paths against worktree deletion (409), then serializes in-process writes
+   by resolved path and existing file handle.
+3. **Verify and publish.**
+   In `spawn_blocking`, [`save.rs`](../packages/server-rs/src/files/save.rs) opens
+   parent `Dir` and target read-write without following links. Missing, non-file,
+   oversized (>5 MiB) or mismatched targets return 409. The expected version
+   is compared with the quoted SHA-256 of the current bytes. Single-link files stage and
+   `sync_all` in a private sibling directory. The server rechecks workspace, links,
+   handles, link count and SHA-256, then publishes via `rename` on Unix or
+   `ReplaceFileW` with pinned ancestors
+   ([`windows.rs`](../packages/server-rs/src/files/save/windows.rs)). Hard links
+   and supported replacement errors use backed-up in-place writes. Success
+   invalidates caches, emits `workspace.filesChanged` and returns 204 with `ETag`.
+
+**Guarantees and limits.** In-process saves serialize across link aliases and
+reject drift through final verification
+([`save/tests.rs`](../packages/server-rs/src/files/save/tests.rs)). Queues and
+fences are process-local. Checkout links may resolve outside the root. OS renames
+and in-place writes omit atomic inode or hash checks; an outside edit after final
+verification can race publication.
+
 ## Client And Events
 
 `packages/server-rs/src/events/bridge/` connects to the shared OpenCode stream, orders work per session or location, verifies placement and emits `instance.event`. `events/upstream.rs` bounds and decodes native SSE frames. `events/mod.rs` multiplexes native and CodeNomad events at `/api/events` and receives `/api/client-connections/pong`. Reconnect revalidates sessions, pending requests through the loaded-only broker, and file/config state. Use native `session.execution.*` for execution state and `shell.*`, `filesystem.changed` and `config.updated` for their invalidations. CodeNomad also emits `workspace.filesChanged` for workspace file watches and `storage.configChanged` and `storage.stateChanged` for settings writes. See [consumed contracts](OPENCODE_COMPATIBILITY.md).

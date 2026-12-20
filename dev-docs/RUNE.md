@@ -136,9 +136,49 @@ Status modules under `shell/` scope Permissions, Usage, MCP, Plugins, Goals, Aut
 - On Windows, the Files panel classifies the resolved file by extension before opening it (`platform/workspace_open/windows.rs`). Scripts such as `.ps1` use the Windows **Edit** verb and fall back to **Choose an application** if it fails. Executables such as `.exe` go directly to the chooser.
 - `files/document/` classifies strict UTF-8/BOM text and falls back to binary. Source wrap is window-wide and Web shares it through localStorage. Source selection and scroll restore per checkout/path using line and UTF-16 column, clamped to valid UTF-8 boundaries. Markdown `<details>` uses a keyboard disclosure; source and rendered scroll positions are retained independently.
 - The reader owns both scroll axes. `document_reader/editor.rs` builds `rune_kit::TextArea` on `code_kit` with external scrolling and the reader's syntax and search spans. Read-only views pair a selectable `file-source-text` element with `LineNumberGutter` or the projected `file-line-numbers` gutter and localized `file-fold-*` controls. `files/document/folding.rs` derives visible lines and a reusable `FoldByteMap` from `FoldMap` on each fold change. `document_reader/editor/anchor.rs` converts UTF-16 columns to bytes and queries `CodeLayoutSnapshot` on the target line.
-- `files/document/editor/save.rs` rereads the file before one explicit PUT with `expectedVersion`; conflict and uncertain results preserve the scoped draft. Explicit overwrite keeps the just-checked version. A successful response advances the version even for newer edits after reader closure, and Refresh asks before discarding. `files/document/store.rs` keys drafts by server, project, checkout and exact path, permitting up to 32 saved drafts within 256 KiB. With **Restore previous state** enabled, `workspace/persistence.rs` checkpoints them asynchronously on native hosts and uses sessionStorage on Web. The same setting gates the close-time flush. On native close, the copy window offers dirty drafts that were not retained, including drafts over budget when the checkpoint succeeds for the rest. If restoration is disabled or the checkpoint fails, it offers all dirty drafts. A malformed store keeps its bytes. The editor restores BOM and line-ending convention on write.
+- Pre-save checks live in [Files panel](FILES_PANEL.md#central-reader); post-`PUT` settlement lives in [Settling a file save after PUT](#settling-a-file-save-after-put). Refresh asks before discarding dirty edits. `files/document/store.rs` keys drafts by server, project, checkout and exact path, permitting up to 32 saved drafts within 256 KiB. With **Restore previous state** enabled, `workspace/persistence.rs` checkpoints them asynchronously on native hosts and uses sessionStorage on Web. The same setting gates the close-time flush. On native close, the copy window offers dirty drafts that were not retained, including drafts over budget when the checkpoint succeeds for the rest. If restoration is disabled or the checkpoint fails, it offers all dirty drafts. A malformed store keeps its bytes. The editor restores BOM and line-ending convention on write.
 - `git/` owns status, commit history and staged/unstaged changes. Status/history use the shared secondary read slots and diff uses the preview slot. Mutations use the captured checkout and selection, including both paths for renames. Refresh index authority before dependent writes; retain the open reader while file observations coalesce.
 - The composer's worktree selector moves the conversation family through the server transaction; the Files checkout selector only changes what is browsed. Confirm placement and activity before rebinding and preserve the draft and reading anchor. An unconfirmed move retains its hold.
+
+### Settling a file save after PUT
+
+Suppose the editor sends `b` for `first.txt` and the user types `c` before
+the [server](architecture.md#conditional-file-write-path) responds. A
+successful save establishes `b` as the new baseline. The editor must keep
+`c` as an unsaved change, even if the user has opened another file.
+
+[`write`](../packages/rune-app/src/files/document/editor/save.rs) sets
+`Pending::Write`, opens a
+[`PreviewFence`](../packages/rune-app/src/files/document/store/preview.rs)
+and deactivates the reader. The fence protects the draft from older previews
+([`fencing_and_lifecycle.rs`](../packages/rune-app/src/files/document/editor/tests/fencing_and_lifecycle.rs),
+[`project_and_peers.rs`](../packages/rune-app/src/files/document/editor/tests/project_and_peers.rs)).
+
+On success, `original` takes the submitted snapshot and the editor records
+the version from `ETag` when available. It clears `pending` and `error`,
+updates the [draft store](../packages/rune-app/src/files/document/store.rs)
+and increments the write counter to invalidate listings.
+
+[`Editor::close`](../packages/rune-app/src/files/document/editor/lifecycle.rs)
+cancels only pre-`PUT` checks when closing or switching readers. A readerless
+`PUT` keeps the shared `Draft` and fence, updates the saved baseline and
+`ETag`, and holds reopen reads until settlement
+([`save_and_conflicts.rs`](../packages/rune-app/src/files/document/editor/tests/save_and_conflicts.rs)).
+A floating reader window
+([`detached.rs`](../packages/rune-app/src/files/detached.rs)) keeps the live
+`Ui`, `Editor`, draft and selection across detach, redock and tab switches
+([`floating.rs`](../packages/rune-app/src/files/view/tests/floating.rs)).
+Closing it redocks the reader.
+
+`409` conflicts and explicit refusals such as `AccessDenied` preserve the
+draft and report the specific error. A lost response leaves the sent snapshot in `uncertain` with
+`Error::Uncertain`. Passive reads in
+[`sync.rs`](../packages/rune-app/src/files/document/editor/sync.rs) preserve
+`uncertain` drafts, even after undoing to clean. Explicit **Save** rereads
+first. Matching disk bytes promote `uncertain` to `original`. Newer edits then
+issue one conditional `PUT`; an unchanged body settles without another `PUT`
+and still fences peers and listings. Explicit **Refresh** clears a clean
+`uncertain` draft and its saved entry.
 
 ### Missions
 
