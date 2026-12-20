@@ -135,6 +135,33 @@ native `/wait` endpoint, then retries staging once. Other staging conflicts
 return immediately without interruption or retry
 (`crates/codenomad-client/src/message_actions.rs`).
 
+### Forking from an existing message
+
+Choose **Fork after this message** on a saved prompt. The fork should
+include that prompt even if the next native message is hidden in the UI.
+[Dispatch](../packages/rune-app/src/chat/message_actions/dispatch.rs)
+cancels a pending search destination and reserves a navigation ticket.
+
+[The fork client](../crates/codenomad-client/src/message_actions/session_ops.rs)
+picks the boundary by scanning `GET .../message?limit=200&order=desc` backward,
+tracking the immediate native successor and rejecting incomplete assistant targets. In
+[the fork fixtures](../packages/rune-app/src/chat/message_actions/tests/fork_and_streaming.rs),
+forking after `prompt` when a `system` row `hidden` follows it
+(`fork_uses_the_native_successor_and_prune_sends_only_confirmed_indexes`) sends
+`POST .../fork` with `{"before":"hidden"}` and requires `data.fork.boundary`
+`{"type":"before","messageID":"hidden"}`. When `prompt` is the tail row, it
+sends `{}` and requires `{"type":"through","messageID":"prompt"}`. On a match,
+[session selection](../packages/rune-app/src/launcher/sessions/select.rs) opens
+the new session while the ticket stays current and no selection or search jump
+is pending; otherwise the fork stays in the session list.
+
+In the reverse race (`an_append_racing_the_tail_fork_deletes_only_the_created_copy`),
+a row `appended` lands after the tail scan, so `{}` creates `copy` with boundary
+`{"type":"through","messageID":"appended"}`. Once `data.id` is a valid distinct
+session and `data.fork.sessionID` matches the source, the boundary mismatch
+triggers `DELETE .../session/copy`. Successful cleanup returns the error
+`fork boundary changed`. If cleanup fails, the copy can remain on the server.
+
 ### Restoration of structural indexes
 
 `packages/rune-app/src/workspace/outlines.rs` retains completed, display-only
