@@ -31,6 +31,10 @@ pub(super) struct Tab<'a> {
     open_window: Option<Option<Uuid>>,
     details: Value,
     diagnostics: Diagnostics,
+    // A child is addressable only under the same winning window and preview registration.
+    opener: Option<String>,
+    popups: Vec<Tab<'a>>,
+    focused: Option<String>,
 }
 
 pub(super) struct Claim(String, Option<u64>);
@@ -52,6 +56,9 @@ impl<'a> Tab<'a> {
             open_window: None,
             details: Value::Null,
             diagnostics: Diagnostics::default(),
+            opener: None,
+            popups: Vec::new(),
+            focused: None,
         }
     }
 
@@ -106,9 +113,56 @@ impl<'a> Tab<'a> {
         });
         let Some(((true, ..), window, next)) = next else {
             self.target = None;
+            self.popups.clear();
+            self.focused = None;
             self.window = None;
             return;
         };
+        if let Some(opener) = &self.opener {
+            let child = next["popups"]
+                .as_array()
+                .and_then(|items| items.iter().find(|p| p["registration"].as_str() == self.registration.as_deref()));
+            if self.window == window
+                && next["registration"] == *opener
+                && next["proxied"] == false
+                && next["popupCapable"] == true
+                && let Some(child) = child.filter(|c| valid_popup(c))
+            {
+                self.observe(window, child);
+            } else {
+                self.target = None;
+            }
+            return;
+        }
+        self.observe(window, &next);
+        self.details["popupCapable"] = json!(next["popupCapable"] == true && next["proxied"] == false);
+        let mut previous = std::mem::take(&mut self.popups);
+        if self.details["popupCapable"] == true
+            && let Some(registration) = self.registration.as_deref().filter(|r| !r.is_empty())
+            && let Some(children) = next["popups"].as_array()
+        {
+            for child in children.iter().take(8).filter(|child| valid_popup(child)) {
+                let key = child["registration"].as_str().unwrap();
+                if key == registration || self.popups.iter().any(|p| p.registration.as_deref() == Some(key)) {
+                    continue;
+                }
+                let mut popup = previous
+                    .iter()
+                    .position(|p| {
+                        p.window == window
+                            && p.opener.as_deref() == Some(registration)
+                            && p.registration.as_deref() == Some(key)
+                    })
+                    .map(|i| previous.swap_remove(i))
+                    .unwrap_or_else(|| Self::new(self.session, self.holds));
+                popup.opener = Some(registration.to_owned());
+                popup.observe(window, child);
+                self.popups.push(popup);
+            }
+        }
+    }
+
+    fn observe(&mut self, window: Option<Uuid>, next: &Value) {
         let registration = next["registration"].as_str();
         if self.registration.as_deref() != registration && self.registration.is_some()
             || self.target.is_some() && self.window != window
@@ -144,7 +198,7 @@ impl<'a> Tab<'a> {
     fn file_attachment_hint(&self, action: &Value) -> &'static str {
         if self.supports_file_upload()
             && self.details["proxied"] == false
-            && action["tabID"].as_str().is_none_or(|id| id == self.id)
+            && action["tabID"].as_str().is_none_or(|id| id == self.id || self.popups.iter().any(|p| p.id == id))
         {
             "If the page offers an <input type=file>, use files.upload with that input's ref. Otherwise attach the file manually."
         } else {
@@ -188,39 +242,57 @@ impl<'a> Tab<'a> {
 
     pub(super) fn state(&self) -> Value {
         if self.target.is_some() {
-            json!({"tabs": [self.tab()], "focusedTabID": self.id})
+            let tabs: Vec<_> = std::iter::once(self).chain(&self.popups).map(Self::tab).collect();
+            let focused = self.focused.as_ref().filter(|id| self.popups.iter().any(|p| &p.id == *id));
+            json!({"tabs": tabs, "focusedTabID": focused.unwrap_or(&self.id)})
         } else {
             json!({"tabs": [], "focusedTabID": null})
         }
     }
 
     pub(super) fn claim(&self, command: &Value, outcome: &Value) -> Option<Claim> {
+        if outcome["type"] != "success" {
+            return None;
+        }
         let kind = command["action"]["type"].as_str()?;
-        (outcome["type"] == "success" && kind != "tabs.list").then(|| {
-            Claim(
-                self.id.clone(),
-                matches!(
-                    kind,
-                    "snapshot"
-                        | "find"
-                        | "evaluate"
-                        | "screenshot"
-                        | "console"
-                        | "network.list"
-                        | "network.get"
-                        | "tabs.open"
-                        | "navigate"
-                        | "back"
-                        | "forward"
-                        | "reload"
-                )
-                .then_some(self.generation),
+        if matches!(kind, "tabs.list" | "tabs.close") {
+            return None;
+        }
+        let id = if kind == "tabs.open" {
+            outcome["result"]["value"]["id"].as_str()
+        } else {
+            command["action"]["tabID"].as_str()
+        };
+        let page = match id {
+            Some(id) if id == self.id => self,
+            Some(id) => self.popups.iter().find(|p| p.id == id)?,
+            None => self,
+        };
+        Some(Claim(
+            page.id.clone(),
+            matches!(
+                kind,
+                "snapshot"
+                    | "find"
+                    | "evaluate"
+                    | "screenshot"
+                    | "console"
+                    | "network.list"
+                    | "network.get"
+                    | "tabs.open"
+                    | "navigate"
+                    | "back"
+                    | "forward"
+                    | "reload"
             )
-        })
+            .then_some(page.generation),
+        ))
     }
 
     pub(super) fn retains(&self, claim: Claim) -> bool {
-        self.target.is_some() && self.id == claim.0 && claim.1.is_none_or(|generation| generation == self.generation)
+        std::iter::once(self).chain(&self.popups).any(|p| {
+            p.target.is_some() && p.id == claim.0 && claim.1.is_none_or(|generation| generation == p.generation)
+        })
     }
 
     fn note_url(&mut self, value: &Value) {
@@ -244,4 +316,16 @@ impl<'a> Tab<'a> {
         }
         Ok(())
     }
+}
+
+fn valid_popup(page: &Value) -> bool {
+    page["proxied"] == false
+        && page["available"] == true
+        && page["registration"].as_str().is_some_and(|id| {
+            Uuid::parse_str(id).is_ok()
+                && page["target"]
+                    .as_str()
+                    .and_then(|key| key.split_once(':'))
+                    .is_some_and(|(key, revision)| key == id && revision.parse::<u64>().is_ok())
+        })
 }

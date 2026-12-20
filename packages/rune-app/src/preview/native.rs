@@ -52,6 +52,7 @@ pub(super) struct PlatformHost {
     comment_mode: bool,
     comment_read: Option<Rc<RefCell<Option<String>>>>,
     document: Document,
+    pub(super) popups: Vec<PlatformHost>,
     #[cfg(test)]
     close_count: Option<Rc<std::cell::Cell<usize>>>,
     #[cfg(test)]
@@ -96,6 +97,7 @@ impl EmbeddedHostOwner for PlatformHost {
         self.profile = None;
         self.last_geometry = None;
         self.has_bounds = false;
+        self.popups.clear();
         self.embedded.close();
         self.document = Document::default();
     }
@@ -153,6 +155,81 @@ pub(crate) fn window_owner(
 }
 
 impl PlatformHost {
+    pub(super) const MAX_POPUPS: usize = 8;
+
+    pub(super) fn push_popup(&mut self, view: EmbeddedWebView) -> Option<String> {
+        if self.popups.len() >= Self::MAX_POPUPS {
+            return None;
+        }
+        let mut popup = Self::default();
+        popup.embedded.active_key = self.active_key().cloned();
+        popup.embedded.view = Some(view);
+        popup.document = Document::new();
+        popup.document.visible = true;
+        let registration = popup.document.registration.clone();
+        if registration.is_empty() {
+            return None;
+        }
+        self.popups.push(popup);
+        Some(registration)
+    }
+
+    pub(super) fn popup(&self, registration: &str) -> Option<&PlatformHost> {
+        self.popups
+            .iter()
+            .find(|child| child.document().registration == registration)
+    }
+
+    pub(super) fn popup_mut(&mut self, registration: &str) -> Option<&mut PlatformHost> {
+        self.popups
+            .iter_mut()
+            .find(|child| child.document().registration == registration)
+    }
+
+    pub(super) fn close_popup(&mut self, registration: &str) -> bool {
+        let Some(index) = self
+            .popups
+            .iter()
+            .position(|child| child.document().registration == registration)
+        else {
+            return false;
+        };
+        drop(self.popups.remove(index));
+        true
+    }
+
+    pub(super) fn poll_popups(&mut self) {
+        let direct_web = self.document.site.is_none()
+            && matches!(self.active_key(), Some((ViewKind::WebPreview, _)));
+        let Some(mut added) = self.webview().map(EmbeddedWebView::take_popups) else {
+            return;
+        };
+        if !direct_web {
+            drop(added);
+            self.popups.clear();
+            return;
+        }
+        self.popups.retain_mut(|child| {
+            child.poll_events();
+            if child.unavailable_key().is_some()
+                || child.webview().is_none_or(EmbeddedWebView::popup_closed)
+            {
+                return false;
+            }
+            if let Some(view) = child.webview() {
+                added.extend(view.take_popups());
+            }
+            true
+        });
+        for view in added {
+            if let Some(registration) = self.push_popup(view)
+                && let Some(child) = self.popup_mut(&registration)
+            {
+                child.poll_events();
+            }
+        }
+    }
+
     /// Keep the renderer, document witness, uploads and callbacks together.
     /// Geometry is relative to the parent and must be applied again even at the same size.
     pub(super) fn transfer_to(
@@ -189,6 +266,9 @@ impl PlatformHost {
     /// Names the site the view's proxied preview stands for.
     pub(super) fn set_site(&mut self, site: Option<bridge::Site>) {
         self.document.site = site;
+        if self.document.site.is_some() {
+            self.popups.clear();
+        }
     }
 
     pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {

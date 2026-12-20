@@ -32,6 +32,40 @@ pub struct EmbeddedWebView {
 }
 
 impl EmbeddedWebView {
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn supports_popups(&self) -> bool {
+        self.inner.supports_popups()
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {
+        if !is_allowed_navigation_url(url) {
+            return Err(WebViewError::InvalidUrl);
+        }
+        self.inner
+            .open_popup(url, focus)
+            .map(|inner| Self { inner })
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn take_popups(&self) -> Vec<Self> {
+        self.inner
+            .take_popups()
+            .into_iter()
+            .map(|inner| Self { inner })
+            .collect()
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn popup_closed(&self) -> bool {
+        self.inner.popup_closed()
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn focus_popup(&self) {
+        self.inner.focus_popup()
+    }
+
     /// Read the native guest's accessibility tree. The host chooses the fixed reader.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
     pub fn snapshot(
