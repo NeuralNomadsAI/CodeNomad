@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{State, strings::t};
 use rune::{Cx, El, Tx, WindowHandle};
-use rune_theme_codenomad::{layout::Layout, web_preview};
+use rune_theme_codenomad::{layout::Layout, shell::CloseResponse, web_preview};
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -126,9 +126,9 @@ pub(super) fn visibility(s: &mut State, visible: bool, tx: &mut Tx) {
     html_preview::sync(s, tx);
 }
 
-pub(super) fn close_request(s: &mut State, tx: &mut Tx) -> rune::CloseResponse {
+pub(super) fn close_request(s: &mut State, tx: &mut Tx) -> CloseResponse {
     redock(s, tx);
-    rune::CloseResponse::Close
+    CloseResponse::Close
 }
 
 pub(super) fn closed(s: &mut State, tx: &mut Tx) {

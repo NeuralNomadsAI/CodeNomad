@@ -39,7 +39,10 @@ fn floating_editor_keeps_dirty_text_selection_and_chat_draft_on_return() {
         }
         assert!(floating.find("file-editor").is_some());
         floating.update(|s, tx| {
-            assert_eq!(detached::close_request(s, tx), rune::CloseResponse::Close);
+            assert_eq!(
+                detached::close_request(s, tx),
+                rune_theme_codenomad::shell::CloseResponse::Close
+            );
             detached::closed(s, tx);
         });
         std::mem::swap(&mut main.state, &mut floating.state);
@@ -342,7 +345,10 @@ fn reused_floating_window_remeasures_layout_and_selection_on_redetach_and_tab_re
 
         // Close/redock without rendering an empty frame on the floating Runtime (keep_running).
         floating.update(|s, tx| {
-            assert_eq!(detached::close_request(s, tx), rune::CloseResponse::Close);
+            assert_eq!(
+                detached::close_request(s, tx),
+                rune_theme_codenomad::shell::CloseResponse::Close
+            );
             detached::closed(s, tx);
         });
         std::mem::swap(&mut main.state, &mut floating.state);

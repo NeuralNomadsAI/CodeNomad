@@ -81,32 +81,21 @@ pub(in crate::files) fn restore(ui: &mut Ui, tx: &mut Tx) {
         } => {
             // Unkeyed Markdown runs need the destination window's full path.
             let detached = ui.detached;
-            tx.read_layout(RENDERED, move |s: &mut State, rect, tx| {
-                let Some([x, y, w, h]) = rect else { return };
-                let owner = s.input_scope.clone();
-                tx.elements_at_in_with(
-                    RENDERED,
-                    x + w * 0.5,
-                    y + h * 0.5,
-                    rune::Pick::new().transparent(true),
-                    move |s: &mut State, hits, tx| {
-                        if !s.current_scope(&owner)
-                            || !s.files.as_ref().is_some_and(|ui| {
-                                ui.detached == detached
-                                    && !ui.presentation.source
-                                    && ui.document.scope() == transfer.scope
-                                    && ui.document.revision() == transfer.revision
-                            })
-                        {
-                            return;
-                        }
-                        if let Some(viewport) =
-                            hits.iter().find(|item| item.key() == Some(RENDERED))
-                        {
-                            tx.select_text(format!("{}/{relative_path}", viewport.path()), range);
-                        }
-                    },
-                );
+            tx.read_elements(move |s: &mut State, elements, tx| {
+                if !s.files.as_ref().is_some_and(|ui| {
+                    ui.detached == detached
+                        && !ui.presentation.source
+                        && ui.document.scope() == transfer.scope
+                        && ui.document.revision() == transfer.revision
+                }) {
+                    return;
+                }
+                if let Some(viewport) = elements
+                    .iter()
+                    .find(|item| !item.exiting && item.key.as_deref() == Some(RENDERED))
+                {
+                    tx.select_text(format!("{}/{relative_path}", viewport.path), range);
+                }
             });
         }
     }

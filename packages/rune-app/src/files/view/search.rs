@@ -76,6 +76,7 @@ pub(super) fn bar(s: &State, ui: &Ui, scope: u64, wrap: bool) -> El {
             .replace("{total}", &total.to_string())
     };
     let input_scope = s.input_scope.clone();
+    let detached = ui.detached;
     let search_step = |delta: isize| {
         document_action_tx(s, move |ui, tx| {
             let revision = ui.document.revision();
@@ -103,6 +104,7 @@ pub(super) fn bar(s: &State, ui: &Ui, scope: u64, wrap: bool) -> El {
             if s.current_scope(&input_scope)
                 && let Some(ui) = &mut s.files
                 && ui.document.scope() == scope
+                && ui.detached == detached
             {
                 return &mut ui.presentation.search.query;
             }
