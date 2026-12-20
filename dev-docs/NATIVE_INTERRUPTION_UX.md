@@ -54,6 +54,60 @@ dock's controls reachable.
   (`crates/codenomad-client/src/agent_api/actions.rs`,
   `packages/server-rs/src/opencode/controls.rs`).
 
+## Replying to a native Form
+
+An answer can reach OpenCode before the dock gets the HTTP response. When
+debugging an apparent duplicate, count the reply POST separately from the
+reads that refresh the dock. A new request can arrive during that same interval.
+
+1. **Submit.** [`answer_form`](../packages/rune-app/src/agent/actions.rs) validates
+   drafts and calls `act`. When unlocked, `act` bumps `forms_lane.generation` to
+   `act_gen`, sets `forms_lane.busy = true`, and queues `PendingJob::Act` on the
+   `form_mutations` [worker](../packages/rune-app/src/agent/worker.rs).
+2. **Send.**
+   [`agent_form_action`](../crates/codenomad-client/src/agent_api/actions.rs)
+   re-reads the owning scope to verify the same `id` and `fields` schema, then sends
+   `POST .../form/:id/reply`. On 2xx, the worker emits `ActFormOutcome(Ok, act_gen)`.
+   On an uncertain failure, follow the owning scope read (`ActFormSnapshot`)
+   through [pending request recovery](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect).
+   HTTP 400 and 422 take the validation rejection path.
+3. **Settle a successful reply.**
+   [`handle_act_form_outcome`](../packages/rune-app/src/agent/forms_sync/mutations.rs)
+   clears `busy`, tombstones and removes the form, and starts one `SessionForms` and
+   one `GlobalForms` read via
+   [`forms_sync.rs`](../packages/rune-app/src/agent/forms_sync.rs) at the current
+   generation. If `act_gen` matches `forms_lane.generation`,
+   `confirmed_forms_generation` advances and unlocks the dock.
+
+- **SSE before HTTP.** `form.replied` arrives via
+  [notifications](../crates/codenomad-client/src/stream/notifications.rs) and
+  [workspace dispatch](../packages/rune-app/src/chat/events/workspace.rs), calling
+  `resolve_request` / `refresh_settled_request`. While `busy` is true, it tombstones
+  the ID, bumps `forms_lane.generation` to `sse_gen`, and marks both reads trailing.
+  When `ActFormOutcome(Ok, act_gen)` runs in
+  [`poll`](../packages/rune-app/src/agent/poll.rs), starting reads at `sse_gen`
+  clears both trailing flags so one sweep runs. A newer SSE during an active read
+  still queues one trailing pass.
+- **Second request during reply.** `form.created` calls `notice_request` /
+  `refresh_forms`, bumping `sse_gen != act_gen`. `ActFormOutcome(Ok, act_gen)` leaves
+  `confirmed_forms_generation` behind `sse_gen`.
+  [`forms_locked()`](../packages/rune-app/src/agent/mod.rs) stays true until
+  the session read at `sse_gen` loads the new form. In the two-request
+  fixture, `frm_2` then becomes the selected request.
+
+Witnesses in
+[`form_reply_dedup_tests.rs`](../packages/rune-app/src/agent/form_reply_dedup_tests.rs):
+
+- `form_reply_after_in_flight_sse_dispatches_single_session_and_global_sweep`: SSE
+  before HTTP, plus a later SSE during an active read.
+- `concurrent_second_form_notice_during_reply_stays_locked_until_session_forms_loads_it`:
+  a concurrent second form holds `forms_locked()` until loaded.
+- `form_reply_sse_race_avoids_duplicate_workspace_sweep_end_to_end`: one
+  `SessionForms`, one `worktrees`, and one `pending-requests` GET after POST.
+
+For permission requests, trace [review of the exact patch](RUNE.md#reviewing-a-permission-patch)
+before following the [decision receipt](#transcript-history).
+
 ## Pending recovery
 
 `GET /api/workspaces/:id/pending-requests` uses
