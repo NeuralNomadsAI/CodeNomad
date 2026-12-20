@@ -95,8 +95,8 @@ async fn ux_fixture(
     let warm_rows = Arc::new(numbered_messages("warm", 24));
     let cold_rows = Arc::new(numbered_messages("cold", 36));
     crate::platform::spawn(async move {
-        while let Some(mut request) =
-            codenomad_client::runtime::until_closed(&hold, http.accept()).await
+        while let Some(socket) =
+            codenomad_client::runtime::until_closed(&hold, http.accept_socket()).await
         {
             let hold = hold.clone();
             let gates = gates.clone();
@@ -104,6 +104,9 @@ async fn ux_fixture(
             let warm_rows = warm_rows.clone();
             let cold_rows = cold_rows.clone();
             crate::platform::spawn(async move {
+                let Some(mut request) = Http::read_until_closed(socket, &hold).await else {
+                    return;
+                };
                 let line = request.header.lines().next().unwrap();
                 let target = line.split_whitespace().nth(1).unwrap();
                 let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -424,6 +427,20 @@ async fn ux_fixture(
         }
     });
     (backend, live, events)
+}
+
+#[test]
+fn idle_socket_cannot_block_a_session_switch_metadata_request() {
+    crate::platform::block_on(async {
+        let (backend, _server, _frames) = ux_fixture(Gates::default()).await;
+        let address = backend
+            .base
+            .trim_start_matches("http://")
+            .trim_end_matches('/');
+        let idle = tokio::net::TcpStream::connect(address).await.unwrap();
+        assert_eq!(backend.attest_server().await.unwrap(), "ux-switch-fixture");
+        drop(idle);
+    });
 }
 
 fn ux_state(backend: &Backend) -> (State, Backend) {
