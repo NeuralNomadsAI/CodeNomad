@@ -77,14 +77,21 @@ pub(super) fn trigger(s: &State, touch: bool) -> El {
     })
 }
 
+fn active_shortcut(s: &State, action: &str) -> Option<String> {
+    let label = settings::shortcut_label(s, action);
+    (!label.is_empty()).then_some(label)
+}
+
 fn header_item(
     key: &'static str,
     glyph: &'static action_menu::Glyph,
     label: &str,
     active: bool,
+    shortcut: Option<String>,
     press: impl Fn(&mut State, &mut rune::Tx) + 'static,
 ) -> Item<State> {
     let mut item = Item::new(key, label, press);
+    item.shortcut = shortcut;
     item.icon = Some(Rc::new(move || {
         action_menu::item_icon_active(glyph, active)
     }));
@@ -92,10 +99,12 @@ fn header_item(
     item
 }
 
-pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
+pub(super) fn overlay(s: &State, bounds: &str, available_width: f32, overlays: &mut Vec<El>) {
     if !s.shell.header_menu_open {
         return;
     }
+    let available_width =
+        (available_width.is_finite() && available_width > 0.0).then_some(available_width);
     let scope = s.input_scope.clone();
     let mut items = Vec::with_capacity(5);
 
@@ -104,6 +113,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
         &COMMAND,
         t("commandPalette.title"),
         crate::shell::command_palette::is_open(s),
+        active_shortcut(s, "open-command-palette"),
         screen::action_tx(&scope, |s, tx| {
             close(s);
             if tx.focused() == Some(TRIGGER) {
@@ -121,6 +131,9 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
             &SEARCH,
             t("messageSection.search.ariaLabel"),
             crate::timeline::search::is_open(s),
+            crate::timeline::search::available(s)
+                .then(|| active_shortcut(s, "session-search"))
+                .flatten(),
             screen::action_tx(&scope, |s, tx| {
                 let was_open = crate::timeline::search::is_open(s);
                 close(s);
@@ -143,6 +156,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
                 "sessionPreview.open.button"
             }),
             active,
+            None,
             screen::action_tx(&scope, |s, tx| {
                 close(s);
                 crate::preview::toggle_active_session(s, tx);
@@ -156,6 +170,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
             &LIST_FILTER,
             t("transcriptFilters.title"),
             settings::transcript_filters::is_open(s),
+            None,
             screen::action_tx(&scope, |s, tx| {
                 close(s);
                 settings::transcript_filters::open(s);
@@ -175,6 +190,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
             &PENCIL,
             t("instanceTab.actions.rename"),
             crate::shell::tab_rename::is_open(s),
+            None,
             screen::action_tx(&scope, |s, tx| {
                 close(s);
                 crate::shell::tab_rename::open_active_with_return_focus(
@@ -195,7 +211,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
             min_width: Some(action_menu::HEADER_MIN_WIDTH),
             ..Default::default()
         },
-        action_menu::controlled_rows(items, true),
+        action_menu::controlled_rows_in(items, true, available_width),
         screen::action_tx(&scope, |s, _| close(s)),
     ));
 }
