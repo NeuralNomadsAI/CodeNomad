@@ -180,8 +180,17 @@ In `packages/rune-app/src/preview/web.rs`, opaque path documents keep the iframe
 `allow-same-origin` and expect `null` message origins, while logical addresses and
 history mapping stay as for isolated sources. Previews sharing the public hostname
 have distinct opaque origins. The iframe sandbox isolates each guest's script and
-storage, and content stays within its capability. Saved preview history stores
-logical site URLs. With `CNRS_FIXTURE_ROUTE_TRACE=1`, refusal tracing on the
+storage, and content stays within its capability.
+
+Saved preview history stores logical site URLs and a cursor into the original list.
+[`preview/persistence.rs`](../packages/rune-app/src/preview/persistence.rs) preserves
+invalid slots until [`BrowserHistory::from_urls`](../crates/codenomad-client/src/previews.rs)
+filters and remaps them together. If the selected entry is invalid, use the last
+valid URL before it, or the first valid URL when none precedes it. Drop histories
+with no valid URL. `encode_decode_round_trip_and_invalid_url_filtering` checks
+that an invalid slot before the current page leaves the forward page available.
+
+With `CNRS_FIXTURE_ROUTE_TRACE=1`, refusal tracing on the
 tunnel and direct HTTPS records the method, status, timing and static
 `MatchedPath` template (or `<unmatched>`), keeping capability tokens, raw
 request targets and bodies out of the trace (`packages/server-rs/src/main.rs`,

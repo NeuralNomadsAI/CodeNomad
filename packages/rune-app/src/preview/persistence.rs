@@ -138,11 +138,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Vec<(String, BrowserHistory, u64)> {
         let Some(Value::Array(raw_entries)) = obj.remove("entries") else {
             continue;
         };
+        // Keep the original cursor coordinates until BrowserHistory filters invalid URLs.
         let entries: Vec<String> = raw_entries
             .into_iter()
-            .filter_map(|v| match v {
-                Value::String(s) => Some(s),
-                _ => None,
+            .map(|v| match v {
+                Value::String(s) => s,
+                _ => String::new(),
             })
             .collect();
         let updated_at = obj.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
@@ -192,11 +193,13 @@ mod tests {
                 "ses_partial": {
                     "entries": [
                         "http://localhost:5173/start",
+                        null,
                         "javascript:alert(1)",
                         "http://localhost:5173/next",
+                        "http://localhost:5173/later",
                         "https://user:pass@example.com/nope"
                     ],
-                    "index": 2,
+                    "index": 3,
                     "updatedAt": 20
                 }
             }
@@ -207,9 +210,15 @@ mod tests {
         assert_eq!(decoded[0].0, "ses_partial");
         assert_eq!(
             decoded[0].1.urls(),
-            vec!["http://localhost:5173/start", "http://localhost:5173/next"]
+            vec![
+                "http://localhost:5173/start",
+                "http://localhost:5173/next",
+                "http://localhost:5173/later"
+            ]
         );
         assert_eq!(decoded[0].1.index(), 1);
+        assert_eq!(decoded[0].1.current(), Some("http://localhost:5173/next"));
+        assert!(decoded[0].1.can_back() && decoded[0].1.can_forward());
     }
 
     #[test]
