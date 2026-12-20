@@ -809,3 +809,107 @@ fn search_field_uses_search_input_mode_and_disables_autofill() {
         Some(item_key("next-instance").as_str())
     );
 }
+
+#[test]
+fn palette_rows_display_effective_shortcuts_omit_unbound_and_adapt_to_narrow_width() {
+    let mut rt = runtime(workspace_state(2));
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt.state));
+
+    // Bound command displays its active shortcut on the right and preserves a11y + help tooltip.
+    let expected_new_tab = settings::shortcut_label(&rt.state, "new-instance");
+    assert!(!expected_new_tab.is_empty());
+    let new_tab_key = item_key("new-instance");
+    let new_tab_shortcut_key = theme::shortcut_key(&new_tab_key);
+    let elements = rt.elements();
+    let row_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(new_tab_key.as_str()))
+        .expect("new-instance row");
+    let shortcut_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(new_tab_shortcut_key.as_str()))
+        .expect("new-instance shortcut hint");
+    assert_eq!(shortcut_el.label.as_deref(), Some(expected_new_tab.as_str()));
+    assert!(
+        shortcut_el.rect[0] > row_el.rect[0] + row_el.rect[2] * 0.5,
+        "shortcut must sit on the right of the row: shortcut={:?} row={:?}",
+        shortcut_el.rect,
+        row_el.rect,
+    );
+    assert!(
+        shortcut_el.rect[0] + shortcut_el.rect[2] <= row_el.rect[0] + row_el.rect[2] + 1.0,
+        "shortcut must stay inside the row bounds: shortcut={:?} row={:?}",
+        shortcut_el.rect,
+        row_el.rect,
+    );
+    assert!(
+        row_el
+            .help
+            .as_deref()
+            .is_some_and(|h| h.contains(&expected_new_tab))
+    );
+
+    // Unbound command row exists and renders no shortcut hint.
+    let settings_key = item_key("open-settings");
+    let settings_shortcut_key = theme::shortcut_key(&settings_key);
+    assert!(
+        elements
+            .iter()
+            .any(|el| el.key.as_deref() == Some(settings_key.as_str())),
+        "open-settings row must be mounted"
+    );
+    assert!(
+        elements
+            .iter()
+            .all(|el| el.key.as_deref() != Some(settings_shortcut_key.as_str())),
+        "unbound command must not render a shortcut hint"
+    );
+
+    // Custom override updates the displayed shortcut; explicit empty disable removes it.
+    settings::fixture_shortcuts(&rt.state, json!({ "new-instance": [{ "key": "F8" }] }));
+    settle(&mut rt);
+    let overridden = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(new_tab_shortcut_key.as_str()))
+        .expect("overridden shortcut hint");
+    assert_eq!(overridden.label.as_deref(), Some("F8"));
+
+    settings::fixture_shortcuts(&rt.state, json!({ "new-instance": [] }));
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .all(|el| el.key.as_deref() != Some(new_tab_shortcut_key.as_str())),
+        "disabled shortcut must not render in the palette"
+    );
+
+    // Narrow viewport omits visual shortcuts when row text room is tight while keeping a11y + help.
+    settings::fixture_shortcuts(&rt.state, json!({}));
+    rt.set_viewport((240.0, 900.0), 1.0);
+    settle(&mut rt);
+    let narrow_elements = rt.elements();
+    assert!(
+        narrow_elements
+            .iter()
+            .all(|el| el.key.as_deref() != Some(new_tab_shortcut_key.as_str())),
+        "narrow viewport must hide visual shortcuts when row text room is tight"
+    );
+    let narrow_row = narrow_elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(new_tab_key.as_str()))
+        .expect("new-instance row at narrow viewport");
+    assert!(
+        narrow_row
+            .label
+            .as_deref()
+            .is_some_and(|l| l.contains(&expected_new_tab))
+    );
+    assert!(
+        narrow_row
+            .help
+            .as_deref()
+            .is_some_and(|h| h.contains(&expected_new_tab))
+    );
+}

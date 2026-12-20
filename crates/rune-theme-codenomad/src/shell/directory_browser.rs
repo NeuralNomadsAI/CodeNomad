@@ -183,6 +183,7 @@ pub fn folder_row<S: 'static>(
         Some(glyph),
         label,
         description,
+        None,
         accessible,
         label.to_owned(),
         literal,
