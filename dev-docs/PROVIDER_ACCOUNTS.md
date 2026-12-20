@@ -79,6 +79,53 @@ Free `opencode` models (`big-pickle` and `*-free`) use the sum of the Console's 
 
 `packages/server-rs/src/provider_usage/quota_marks.rs` and `selection.rs` observe structured usage-limit step/execution failures (`is_limit_error`) routed to owned workspaces. They deduplicate failures, admit up to eight pending attributions per connection, and attribute them off the event relay. The observer retains the switch watermark and step-start evidence (including model ID for model/family-scoped Google marks), waits 500 ms after reading the active credential and verifies unchanged selection and identity before marking. A switch since the step began (or within 60 seconds when the start was unobserved) fences the mark. The in-memory cap is 256 per connection; marks use the reported reset time when available (capped at 24 hours), else five hours for rolling five-hour limits and 24 hours otherwise. An explicit local account change clears the marks.
 
+## When an account refresh partly fails
+
+Check **Settings**, **Usage** and next-prompt eligibility separately after a partial
+refresh.
+
+In **Settings**, a failed [account lookup](../crates/codenomad-client/src/settings/provider_auth/tests.rs)
+leaves that provider without login details and hides its
+[**Auto-select account** switch](../packages/rune-app/src/settings/providers/accounts.rs).
+Sibling providers keep their results. When the whole catalogue refresh fails,
+[`poll.rs`](../packages/rune-app/src/settings/providers/manager/poll.rs) retains
+the previous snapshot and [the view](../packages/rune-app/src/settings/providers/manager/view.rs)
+offers **Refresh**. Server-side `autoSelect` still governs Send.
+
+In **Usage**, [`reading`](../packages/server-rs/src/provider_usage/read.rs) caches by
+credential identity. With accounts A and B in
+[`freshness_tests.rs`](../packages/server-rs/src/provider_usage/freshness_tests.rs),
+a `503` or `429` on B keeps A's cached `20%` reading and Claude `429` fallback intact,
+and a late `503` on A after switching to B keeps B's newer `35%` reading. Status
+clears only the failing active panel while other credentials' server entries remain
+([`status_usage.rs`](../packages/rune-app/src/shell/status_usage.rs)).
+
+In the **inverse order**, switching A → B while A's `200` read is in flight makes
+[`ReadFence`](../packages/server-rs/src/provider_usage/accounts.rs) reject stale
+publication, and switching to C while
+[`before_send`](../packages/server-rs/src/provider_usage/selection/before_send.rs)
+probes A aborts rotation early
+(`manual_switch_during_inflight_read_fences_display_and_rotation`).
+
+For the **next prompt**, when automatic selection applies, `before_send`
+compares fresh quota with
+[`QuotaMarks`](../packages/server-rs/src/provider_usage/quota_marks.rs):
+- On a transient `503`, an unmarked active account stays eligible; a marked one probes
+  candidates (reactive adapters accept unmarked unknown candidates, strict adapters
+  require available quota).
+- Partial `200` reads clear only reported limits; clearing a generic failure requires
+  both shared windows available (`session` + `weekly_all` on Claude, `chat` +
+  `premium_interactions` on Copilot) or a full window explaining it
+  (`incomplete_reads_preserve_confirmed_failures_across_claude_copilot_and_google`).
+
+For **retries during a turn**, follow [`decide_retry`](../packages/server-rs/src/provider_usage/quota_recovery.rs).
+In the [Copilot fixture](../packages/server-rs/src/provider_usage/quota_join/reconciliation.rs),
+repeated `429` errors with usage reads returning `503` yield `keep`. After
+measuring `0%` remaining on the chat counter, the next matching error yields
+`stop`. A later available reading restores `keep` in this scenario. For a
+manual switch, trace `QuotaMarks::manual_change` in the
+[rotation tests](../packages/server-rs/src/provider_usage/selection_tests/rotation_and_fences.rs).
+
 ## Agent conventions
 
 - Keep native credential export on the backend. Display enrichment and quotas never write or activate credentials. Cache display snapshots by consumed credential/settings identity and keep selection reads fresh.

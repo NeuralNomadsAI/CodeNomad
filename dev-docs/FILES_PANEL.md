@@ -81,6 +81,48 @@ the original object from the source. A staged binary-to-symlink change at
 a non-image path can show the binary fallback
 (`packages/server-rs/src/git/status_read.rs`, `packages/server-rs/src/git/preview.rs`).
 
+### When Git status reaches the entry limit
+
+At 8,192 and 8,193 distinct changed paths, both direct and saved-server
+`git-status` responses can return HTTP 200 with 8,192 rows. Response headers
+carry the difference across layers.
+
+1. **8,192 vs 8,193 on the server and relay.**
+   [`status_read.rs`](../packages/server-rs/src/git/status_read.rs) caps status
+   at 8,192 distinct paths: at 8,192 it omits truncation headers; at 8,193 it
+   returns 8,192 rows with `x-codenomad-git-status-truncated: 1` and
+   `x-codenomad-git-status-limit: 8192`. The
+   [saved-server relay](../packages/server-rs/src/previews/backend/relay.rs)
+   forwards both headers on `GET .../git-status`
+   ([`limits_tests.rs`](../packages/server-rs/src/previews/backend/limits_tests.rs)).
+2. **Client decoding.**
+   [`git_status`](../crates/codenomad-client/src/git/reads.rs) marks the
+   inventory truncated from the presence of `x-codenomad-git-status-truncated`
+   and rejects an 8,193-row body as `UnexpectedResponse`
+   ([client Git tests](../crates/codenomad-client/src/git/tests.rs)).
+3. **Prepared actions on truncation.**
+   Follow [`amend_tests.rs`](../packages/rune-app/src/git/amend_tests.rs): on a
+   complete 8,192-row status, enable **Replace** and open a discard
+   confirmation, then refresh into an identical 8,192-row body with
+   `x-codenomad-git-status-truncated: 1`.
+   [`settle.rs`](../packages/rune-app/src/git/settle.rs) clears index authority
+   and dismisses the pending discard while
+   [`changes_panel.rs`](../packages/rune-app/src/git/view/changes_panel.rs)
+   shows the truncation notice over the readable rows.
+   [`actions.rs`](../packages/rune-app/src/git/actions.rs) blocks commit,
+   **Replace**, staging/unstaging and discard; an armed **Replace** flag can
+   only be cleared and stays blocked on re-enable.
+4. **Recovery and the inverse order.**
+   Refresh back to a complete 8,192-row response without the truncation header:
+   staging, Commit, **Replace** and discard resume even with unchanged rows.
+   While the [recovery read is pending](../packages/rune-app/src/git/discard_amend_tests/status_and_scope.rs),
+   the previous truncation still blocks changes. If a complete response
+   arrives after another invalidation, `display_changes` clears truncation.
+   Staging, unstaging and toggling **Replace** can become available again.
+   Commit, submitting **Replace** and discard still require `can_use_checked_index()`.
+   Compare the [refresh cases](../packages/rune-app/src/git/tests/refresh_and_invalidation.rs)
+   for a pending file hint and a failed read.
+
 ## Folders without a repository
 
 A known uninitialized folder offers **Initialize Git** in Changes and
