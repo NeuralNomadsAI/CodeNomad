@@ -35,6 +35,36 @@ OpenCode owns its service database and startup environment. When starting a miss
 
 `packages/server-rs/src/previews/` serves capability-scoped HTTP and WebSocket previews and strips request cookies and response `Set-Cookie`. Direct path-proxied content (`proxy.rs`) uses an opaque sandbox CSP and `Referrer-Policy: same-origin`. For saved-server content (`remote.rs`), the application host path uses an opaque sandbox with `Referrer-Policy: no-referrer`; the separate per-token `preview.localhost` host uses `allow-same-origin` and `Referrer-Policy: same-origin` to retain its own origin. The bounded document rewrite and `previews/runtime.html` bridge route root-relative resources, browser requests and navigation through the capability; storage receives a per-page memory fallback when the opaque origin rejects it. A Referer asset fallback is constrained by preview and listener authority. See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-transport).
 
+### From a desktop launch to a connected window
+
+On a normal local launch, the desktop process that starts `codenomad-rs`
+owns its lifetime. Other windows in the same profile and configuration can
+share that backend. OpenCode runs as a separate service.
+
+1. [Application startup](../packages/rune-app/src/main.rs) resolves the
+   [profile](DESKTOP_DATA_PROFILES.md) and checks the
+   [launch coordinator](../packages/rune-app/src/platform/launch.rs). If the
+   owner accepts a focus request, the new process exits. An `ATTACH` reply
+   supplies a loopback target for the new window.
+2. For [`BootPlan::Desktop`](../packages/rune-app/src/platform/boot/plan.rs),
+   the [owner worker](../packages/rune-app/src/platform/boot/owner.rs) uses
+   the exclusive [host lease](../packages/rune-app/src/platform/host/lease.rs)
+   to decide who can start the backend. The owner
+   [launches the child](../packages/rune-app/src/platform/host/lifecycle.rs),
+   reads its [bootstrap token and local URL](../packages/rune-app/src/platform/host/protocol.rs)
+   and exchanges the token for a session cookie. A failed connection releases
+   ownership and stops the child.
+3. A [second window](../packages/rune-app/src/platform/boot/attach.rs) takes
+   a shared hold on `<leaf>.attach.lock` and checks the advertised target
+   again. Compare the [boot fixtures](../packages/rune-app/src/platform/boot/tests.rs):
+   a disappearing owner releases the attempted attachment, while an attached
+   window keeps the backend alive after the owner's window closes.
+4. Both paths deliver `(Backend, LocalHost)` to
+   [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
+   The launcher retains the host guard, sets up the connection and requests
+   metadata and projects. If the launcher connects but opening a folder
+   fails, follow [OpenCode acquisition](OPENCODE_RUNTIME_SETUP.md#opening-a-workspace).
+
 ## API Boundaries
 
 - **CodeNomad `/api/*`** owns project/worktree lifecycle, filesystem and Git operations, configuration/state, permission mode, pending-request recovery, previews, SideCars, speech and Remote Control. Route families are registered in `packages/server-rs/src/main.rs`; each domain validates its own requests.

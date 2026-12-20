@@ -5,9 +5,48 @@ The text and file can be back in the composer in two different situations. A def
 refusal lets the user send again. An uncertain delivery blocks another ordinary prompt:
 OpenCode may already be acting on the first one.
 
-Follow one ordinary prompt in an existing conversation. Keep the server, workspace,
+Follow one ordinary prompt. Keep the server, workspace,
 session and attempted message ID together throughout the trace. The same text can
 belong to two independent drafts. Slash commands and Shell use [separate receipts](SESSION_RECOVERY.md).
+
+## First Send in a project without a selected conversation
+
+The [first-prompt fixture](../packages/rune-app/src/composer/auto_session_tests.rs)
+submits “Explain this module” with `notes.txt` twice in quick succession.
+It observes one session creation and one prompt carrying a file. To locate a
+failure, separate the two POSTs:
+
+1. **Create.** [`auto_session::start`](../packages/rune-app/src/composer/auto_session.rs)
+   saves the draft and asks [`create_blank`](../packages/rune-app/src/launcher/sessions/lifecycle.rs)
+   to resolve the directory, look up the default model and
+   [create the session](../crates/codenomad-client/src/catalog/session_create.rs).
+   In the fixture this is `POST /workspaces/ws-1/instance/api/session`.
+   `pending_auto_session` guards against another submission.
+2. **Bind.** The launcher calls
+   [`bind_created_history_selection`](../crates/codenomad-client/src/catalog/binding.rs)
+   with the returned session ID and requested directory.
+   A [`CreatedUnbound` reply](../packages/rune-app/src/launcher/reply.rs)
+   means creation succeeded but binding failed. Check the existing session
+   before trying another creation. If the launcher finishes without entering
+   the conversation, `poll` keeps the draft available and reports the failure
+   while the original tab, project and navigation ticket still match.
+3. **Send.** After [binding](../packages/rune-app/src/launcher/sessions/bind.rs),
+   `AwaitingReady` records the active session. `settle_ready` waits for the
+   command channel, reader and other input checks, then passes control to
+   ordinary Send. Only now does the fixture see
+   `POST /workspaces/ws-1/instance/api/session/ses-auto-1/prompt`.
+
+When a different tab, project or navigation ticket takes over, `poll` drops
+the pending automatic send. For a creation failure in the original view,
+`failed_auto_session_creation_preserves_draft_and_shows_error` checks that the
+launcher keeps “Keep this draft” and displays the send error.
+
+If the log contains two creation POSTs, compare the status and the bodies.
+`create_untitled_session_with_model` can retry once without `model` after
+an HTTP 400 on a request carrying that field. A lost response calls for a
+different check: the [root creation fixture](../packages/rune-app/src/launcher/tests/listing_and_visits.rs)
+shows that passive listings can update the sidebar while `creation_uncertain`
+still blocks another creation. An explicit directory refresh clears that hold.
 
 ## From Send to the native request
 
