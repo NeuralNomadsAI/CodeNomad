@@ -9,14 +9,16 @@ use windows::Win32::UI::Shell::{
     FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_ProgramFiles,
     FOLDERID_ProgramFilesX86, FOLDERID_Programs, FOLDERID_Public, FOLDERID_RoamingAppData,
     FOLDERID_SkyDrive, FOLDERID_UserProgramFiles, FOLDERID_Videos, FOLDERID_Windows,
-    KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
 };
 use windows::core::GUID;
 
 fn known(id: &GUID) -> Option<PathBuf> {
     // SAFETY: the shell allocates the path, which is copied out and then freed once.
+    // `KF_FLAG_DONT_VERIFY` returns the configured folder path even when it does not exist yet
+    // on disk (e.g., `%LOCALAPPDATA%\Programs` on a fresh Windows user profile).
     unsafe {
-        let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
         let out = path.to_string().ok().map(PathBuf::from);
         CoTaskMemFree(Some(path.0 as *const _));
         out
@@ -26,6 +28,7 @@ fn known(id: &GUID) -> Option<PathBuf> {
 /// `%LOCALAPPDATA%\Programs`, where per-user applications install.
 pub fn user_programs() -> Option<PathBuf> {
     known(&FOLDERID_UserProgramFiles)
+        .or_else(|| known(&FOLDERID_LocalAppData).map(|dir| dir.join("Programs")))
 }
 
 /// The Start menu's Programs folder.
