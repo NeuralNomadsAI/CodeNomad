@@ -8,9 +8,10 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "ced340e4f881dd8e2025fa8772915da4078669f4", default-features = false, features = ["embedded-fonts", "accessibility", "animated", "cpu-boot", "desktop-shell", "layer-effects", "macos-standard-menus", "partial-damage", "retained-paint", "text-edit", "virtual-list", "web-browser", "x11", "tooling", "svg", "avif"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ced340e4f881dd8e2025fa8772915da4078669f4", default-features = false, features = ["syntax", "markdown", "mermaid"] }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "ced340e4f881dd8e2025fa8772915da4078669f4" }
+# Backport of anomalyco/rune#10725 for Win32 layered tooltips (#10712).
+rune = { git = "https://github.com/NeuralNomadsAI/rune", rev = "11f68f6e2d9c429b4e55631763bba64f2b0466cd", default-features = false, features = ["embedded-fonts", "accessibility", "animated", "cpu-boot", "desktop-shell", "layer-effects", "macos-standard-menus", "partial-damage", "retained-paint", "text-edit", "virtual-list", "web-browser", "x11", "tooling", "svg", "avif"] }
+rune-kit = { git = "https://github.com/NeuralNomadsAI/rune", rev = "11f68f6e2d9c429b4e55631763bba64f2b0466cd", default-features = false, features = ["syntax", "markdown", "mermaid"] }
+rune-notify = { git = "https://github.com/NeuralNomadsAI/rune", rev = "11f68f6e2d9c429b4e55631763bba64f2b0466cd" }
 serde_json = "1"
 codenomad-client = { path = "crates/codenomad-client" }
 rune-theme-codenomad = { path = "crates/rune-theme-codenomad" }
