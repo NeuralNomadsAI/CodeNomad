@@ -1,8 +1,8 @@
 use super::{
-    Inner,
+    Inner, PlatformWebView, pump_glib_nonblocking,
     signals::{connect_signals, load_tab_in_place},
 };
-use crate::{ViewKind, extract_origin};
+use crate::{ViewKind, Wake, WebViewError, WebViewEvent, extract_origin};
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -11,9 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 use webkit2gtk::{
-    LoadEvent, UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
-    UserScriptInjectionTime, WebView, WebViewExt, WindowPropertiesExt,
+    LoadEvent, SettingsExt, UserContentInjectedFrames, UserContentManager, UserContentManagerExt,
+    UserScript, UserScriptInjectionTime, WebView, WebViewExt, WindowPropertiesExt,
 };
+
+const MAX_QUEUED_POPUPS: usize = 8;
+const DEFAULT_AGENT_SIZE: (i32, i32) = (960, 720);
 
 #[derive(Default)]
 pub(super) struct Pump {
@@ -47,49 +50,61 @@ pub(super) fn install_feature_fallback(view: &WebView, manager: &UserContentMana
     }
 }
 
-pub(super) fn create(
-    opener: &WebView,
-    parent: &Rc<RefCell<Inner>>,
-    uri: String,
-    origin: Option<String>,
-) -> Option<gtk::Widget> {
-    let owner = opener.toplevel()?.downcast::<gtk::Window>().ok()?;
-    let pump = parent.try_borrow().ok()?.popup_pump.clone();
-    let child = WebView::builder()
-        .related_view(opener)
-        .user_content_manager(&opener.user_content_manager()?)
-        .settings(&WebViewExt::settings(opener)?)
-        .build();
-    let state = Rc::new(RefCell::new(Inner {
+fn new_popup_inner(pump: Rc<Pump>, origin: Option<String>, wake: Wake) -> Rc<RefCell<Inner>> {
+    Rc::new(RefCell::new(Inner {
         kind: ViewKind::WebPreview,
         restricted: false,
+        direct: true,
         disposed: false,
         allow_next_offline_load: false,
         load_failed: false,
         history_flags: (false, false),
-        popup_pump: pump.clone(),
+        popup_pump: pump,
         allowed_sidecar_scope: None,
         current_origin: origin,
         pending_initial_url: None,
         cookies_pending: 0,
         last_bounds: None,
-        last_visible: None,
+        last_visible: Some(true),
         events: VecDeque::new(),
-        wake: std::sync::Arc::new(|| {}),
-    }));
-    connect_signals(&state, &child.context()?, &child, true);
-    let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    window.set_transient_for(Some(&owner));
-    window.set_destroy_with_parent(true);
-    window.add(&child);
+        popups: Vec::new(),
+        wake,
+    }))
+}
+
+fn wire_popup_window(
+    window: &gtk::Window,
+    child: &WebView,
+    state: &Rc<RefCell<Inner>>,
+    pump: &Rc<Pump>,
+    wake: &Wake,
+) -> Rc<Cell<bool>> {
+    window.add(child);
+    let destroyed = Rc::new(Cell::new(false));
     // Include the interval between `create` and `ready-to-show`, even for a tab candidate.
     pump.windows.set(pump.windows.get() + 1);
+    let destroy_flag = Rc::clone(&destroyed);
+    let destroy_state = Rc::clone(state);
+    let destroy_pump = Rc::clone(pump);
+    let destroy_wake = wake.clone();
     window.connect_destroy(move |_| {
-        pump.windows.set(pump.windows.get() - 1);
-        pump.last_close.set(Some(Instant::now()));
-        if let Ok(mut state) = state.try_borrow_mut() {
-            state.disposed = true;
+        if destroy_flag.replace(true) {
+            return;
         }
+        destroy_pump
+            .windows
+            .set(destroy_pump.windows.get().saturating_sub(1));
+        destroy_pump.last_close.set(Some(Instant::now()));
+        let nested = destroy_state
+            .try_borrow_mut()
+            .ok()
+            .map(|mut s| {
+                s.disposed = true;
+                std::mem::take(&mut s.popups)
+            })
+            .unwrap_or_default();
+        drop(nested);
+        destroy_wake();
     });
     let host = window.downgrade();
     child.connect_close(move |_| {
@@ -99,18 +114,52 @@ pub(super) fn create(
     });
     let host = window.downgrade();
     child.connect_load_changed(move |view, event| {
-        if event == LoadEvent::Committed
+        if matches!(event, LoadEvent::Committed | LoadEvent::Finished)
             && let Some(window) = host.upgrade()
         {
-            let origin = view.uri().as_deref().and_then(extract_origin);
-            window.set_title(origin.as_deref().unwrap_or_default());
+            let title = view
+                .title()
+                .map(|t| t.to_string())
+                .filter(|t| !t.is_empty())
+                .or_else(|| view.uri().as_deref().and_then(extract_origin));
+            window.set_title(title.as_deref().unwrap_or_default());
         }
     });
+    destroyed
+}
+
+pub(super) fn create(
+    opener: &WebView,
+    parent: &Rc<RefCell<Inner>>,
+    uri: String,
+    origin: Option<String>,
+) -> Option<gtk::Widget> {
+    let (pump, wake) = parent.try_borrow().ok().and_then(|g| {
+        if g.disposed || !g.direct {
+            None
+        } else {
+            Some((g.popup_pump.clone(), g.wake.clone()))
+        }
+    })?;
+    let child = WebView::builder()
+        .related_view(opener)
+        .user_content_manager(&opener.user_content_manager()?)
+        .settings(&WebViewExt::settings(opener)?)
+        .build();
+    let web_context = child.context()?;
+    let state = new_popup_inner(pump.clone(), origin, wake.clone());
+    connect_signals(&state, &web_context, &child, true);
+
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    let destroyed = wire_popup_window(&window, &child, &state, &pump, &wake);
 
     // WebKitGTK supplies the features only after `create` returns a related view.
     let host = window.downgrade();
     let opener = opener.downgrade();
     let parent = Rc::downgrade(parent);
+    let ready_state = Rc::clone(&state);
+    let ready_destroyed = Rc::clone(&destroyed);
+    let ready_wake = wake;
     child.connect_ready_to_show(move |view| {
         let Some(window) = host.upgrade() else { return };
         if let Some(features) = view.window_properties() {
@@ -121,6 +170,21 @@ pub(super) fn create(
                 !features.is_toolbar_visible()
             };
             if popup {
+                let Some(parent_rc) = parent.upgrade() else {
+                    view.stop_loading();
+                    // SAFETY: unshown container discarded because opener is already gone.
+                    unsafe { window.destroy() };
+                    return;
+                };
+                let can_attach = parent_rc
+                    .try_borrow()
+                    .is_ok_and(|g| !g.disposed && g.direct && g.popups.len() < MAX_QUEUED_POPUPS);
+                if !can_attach {
+                    view.stop_loading();
+                    // SAFETY: unshown container discarded at popup cap or disposed parent.
+                    unsafe { window.destroy() };
+                    return;
+                }
                 let width = if rect.width() > 0 { rect.width() } else { 600 };
                 let height = if rect.height() > 0 {
                     rect.height()
@@ -129,6 +193,34 @@ pub(super) fn create(
                 };
                 window.set_default_size(width.clamp(240, 1600), height.clamp(160, 1200));
                 window.show_all();
+                if let Ok(mut guard) = ready_state.try_borrow_mut() {
+                    guard.push_event(WebViewEvent::Ready);
+                    if let Some(current) =
+                        view.uri().map(|u| u.to_string()).filter(|u| !u.is_empty())
+                    {
+                        guard.push_event(WebViewEvent::SourceChanged(current));
+                    }
+                }
+                let popup_view = PlatformWebView {
+                    mobile: None,
+                    history: RefCell::default(),
+                    inner: Rc::clone(&ready_state),
+                    webview: Some(view.clone()),
+                    x11: None,
+                    popup_window: Some((window, Rc::clone(&ready_destroyed))),
+                    _web_context: view.context(),
+                };
+                let pushed = parent_rc.try_borrow_mut().is_ok_and(|mut g| {
+                    if !g.disposed && g.direct && g.popups.len() < MAX_QUEUED_POPUPS {
+                        g.popups.push(popup_view);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if pushed {
+                    ready_wake();
+                }
                 return;
             }
         }
@@ -141,4 +233,72 @@ pub(super) fn create(
         }
     });
     Some(child.upcast())
+}
+
+pub(super) fn open_agent_popup(
+    parent: &PlatformWebView,
+    url: &str,
+    focus: bool,
+) -> Result<PlatformWebView, WebViewError> {
+    let (pump, wake) = parent
+        .inner
+        .try_borrow()
+        .ok()
+        .and_then(|g| {
+            if g.disposed || !g.direct {
+                None
+            } else {
+                Some((g.popup_pump.clone(), g.wake.clone()))
+            }
+        })
+        .ok_or(WebViewError::RuntimeInitFailed)?;
+    let web_context = parent
+        ._web_context
+        .clone()
+        .or_else(|| parent.webview.as_ref().and_then(|v| v.context()))
+        .ok_or(WebViewError::RuntimeInitFailed)?;
+    let child = WebView::with_context(&web_context);
+    let manager = child
+        .user_content_manager()
+        .ok_or(WebViewError::RuntimeInitFailed)?;
+    manager.add_script(&UserScript::for_world(
+        crate::webkit_history::SCRIPT,
+        UserContentInjectedFrames::AllFrames,
+        UserScriptInjectionTime::Start,
+        "codenomad-browser",
+        &[],
+        &[],
+    ));
+    install_feature_fallback(&child, &manager);
+    if let Some(settings) = WebViewExt::settings(&child) {
+        settings.set_enable_developer_extras(true);
+        settings.set_javascript_can_open_windows_automatically(false);
+    }
+    let state = new_popup_inner(pump.clone(), extract_origin(url), wake.clone());
+    connect_signals(&state, &web_context, &child, true);
+
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_default_size(DEFAULT_AGENT_SIZE.0, DEFAULT_AGENT_SIZE.1);
+    window.set_focus_on_map(focus);
+    let destroyed = wire_popup_window(&window, &child, &state, &pump, &wake);
+
+    child.load_uri(url);
+    window.show_all();
+    if focus {
+        window.present();
+    }
+    if let Ok(mut guard) = state.try_borrow_mut() {
+        guard.push_event(WebViewEvent::Ready);
+    }
+    pump_glib_nonblocking(16);
+
+    Ok(PlatformWebView {
+        mobile: None,
+        history: RefCell::default(),
+        inner: state,
+        webview: Some(child),
+        x11: None,
+        popup_window: Some((window, destroyed)),
+        _web_context: Some(web_context),
+    })
 }

@@ -77,6 +77,8 @@ fn test_inner() -> (Rc<RefCell<Inner>>, Rc<Cell<bool>>) {
         allow_next_offline_load: false,
         controller: None,
         webview: None,
+        environment: None,
+        owner_hwnd: 0,
         pending: PendingOps::default(),
         initial_cookies: Vec::new(),
         allowed_sidecar_scope: None,
@@ -87,6 +89,7 @@ fn test_inner() -> (Rc<RefCell<Inner>>, Rc<Cell<bool>>) {
         history_pending: false,
         diagnostics: diagnostics::Buffer::new(),
         events: VecDeque::new(),
+        popups: Vec::new(),
         wake: std::sync::Arc::new(|| {}),
     }));
     (inner, disposed)
@@ -96,6 +99,7 @@ fn test_inner() -> (Rc<RefCell<Inner>>, Rc<Cell<bool>>) {
 fn a_synthetic_location_update_does_not_release_the_pending_cdp_index() {
     let (inner, disposed) = test_inner();
     let host = PlatformWebView {
+        popup: None,
         inner: inner.clone(),
         disposed,
         mobile: Rc::default(),
@@ -229,6 +233,7 @@ fn close_while_inner_borrowed_marks_disposed_without_panicking() {
     let (inner, disposed) = test_inner();
     let mobile = Rc::default();
     let mut view = PlatformWebView {
+        popup: None,
         inner: Rc::clone(&inner),
         disposed: Rc::clone(&disposed),
         mobile: Rc::clone(&mobile),
@@ -249,4 +254,38 @@ fn close_while_inner_borrowed_marks_disposed_without_panicking() {
     let attached = attach_controller(&inner, "ctrl_late", |_guard, _c| None, |c| closed.push(c));
     assert!(!attached);
     assert_eq!(closed, vec!["ctrl_late"]);
+}
+
+#[test]
+fn supports_popups_only_for_live_direct_web_preview() {
+    let (inner, disposed) = test_inner();
+    let view = PlatformWebView {
+        popup: None,
+        inner: Rc::clone(&inner),
+        disposed: Rc::clone(&disposed),
+        mobile: Rc::default(),
+        comment_world: Rc::default(),
+    };
+    assert!(view.supports_popups());
+    assert!(view.take_popups().is_empty());
+    assert!(!view.popup_closed());
+
+    inner.borrow_mut().restricted = true;
+    assert!(!view.supports_popups());
+    inner.borrow_mut().restricted = false;
+
+    inner.borrow_mut().allowed_sidecar_scope = Some(("https://sidecar.test".into(), "/app".into()));
+    assert!(!view.supports_popups());
+    inner.borrow_mut().allowed_sidecar_scope = None;
+
+    inner.borrow_mut().kind = ViewKind::SideCar;
+    assert!(!view.supports_popups());
+    inner.borrow_mut().kind = ViewKind::OfflineHtml;
+    assert!(!view.supports_popups());
+    inner.borrow_mut().kind = ViewKind::WebPreview;
+    assert!(view.supports_popups());
+
+    disposed.set(true);
+    assert!(!view.supports_popups());
+    assert!(view.popup_closed());
 }
