@@ -3,12 +3,119 @@ import type { ForgeTransport } from "../forge/transport"
 import { stableToken, type MissionEventCheckpointV3 } from "./schema"
 
 const MAX_PAGES = 4
+const MAX_CURSOR_LENGTH = 512
+const LINK_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 export const FORGE_PAGE_SIZE = 25
+
+export interface ForgeCursorPagination {
+  readonly origin: string
+  readonly acceptsPath: (pathname: string) => boolean
+}
 
 export interface ForgeFeed {
   readonly endpoint: string
   readonly author?: string
   readonly excludePullRequests?: boolean
+  readonly cursor?: ForgeCursorPagination
+}
+
+function skipSpaces(text: string, index: number) {
+  while (index < text.length && (text[index] === " " || text[index] === "\t")) index++
+  return index
+}
+
+function readParamValue(link: string, start: number): { value: string; quoted: boolean; next: number } {
+  let index = skipSpaces(link, start)
+  if (link[index] === "\"") {
+    index++
+    let value = ""
+    while (index < link.length && link[index] !== "\"") {
+      if (link[index] === "\\" && index + 1 < link.length) index++
+      value += link[index++]
+    }
+    if (link[index] !== "\"") throw new Error("Invalid forge activity link")
+    return { value, quoted: true, next: index + 1 }
+  }
+  const semi = link.indexOf(";", index), comma = link.indexOf(",", index)
+  const end = Math.min(semi < 0 ? link.length : semi, comma < 0 ? link.length : comma)
+  const value = link.slice(index, end).trim()
+  if (!LINK_TOKEN_RE.test(value)) throw new Error("Invalid forge activity link")
+  return { value, quoted: false, next: end }
+}
+
+function parseNextLink(link: string): string | undefined {
+  let nextUrl: string | undefined
+  let index = 0
+  while (index < link.length) {
+    while (index < link.length && (link[index] === "," || link[index] === " " || link[index] === "\t")) index++
+    if (index >= link.length) break
+    if (link[index] !== "<") throw new Error("Invalid forge activity link")
+    const close = link.indexOf(">", index + 1)
+    if (close < 0) throw new Error("Invalid forge activity link")
+    const href = link.slice(index + 1, close)
+    index = close + 1
+    let isNext = false
+    let sawRel = false
+    while (index < link.length) {
+      index = skipSpaces(link, index)
+      if (index >= link.length || link[index] === ",") break
+      if (link[index] !== ";") throw new Error("Invalid forge activity link")
+      index = skipSpaces(link, index + 1)
+      const eq = link.indexOf("=", index)
+      const semi = link.indexOf(";", index), comma = link.indexOf(",", index)
+      const end = Math.min(semi < 0 ? link.length : semi, comma < 0 ? link.length : comma)
+      if (eq < 0 || eq > end) {
+        const bare = link.slice(index, end).trim()
+        if (!LINK_TOKEN_RE.test(bare)) throw new Error("Invalid forge activity link")
+        index = end
+        continue
+      }
+      const name = link.slice(index, eq).trim().toLowerCase()
+      if (!LINK_TOKEN_RE.test(name)) throw new Error("Invalid forge activity link")
+      const parsed = readParamValue(link, eq + 1)
+      index = parsed.next
+      if (name === "rel" && !sawRel) {
+        sawRel = true
+        isNext = parsed.quoted
+          ? parsed.value.split(/\s+/).some(token => token.toLowerCase() === "next")
+          : parsed.value.toLowerCase() === "next"
+      }
+    }
+    if (isNext) {
+      if (nextUrl !== undefined) throw new Error("Invalid forge activity link")
+      nextUrl = href
+    }
+  }
+  return nextUrl
+}
+
+function readNextCursor(
+  headers: Map<string, string>,
+  spec: ForgeCursorPagination,
+  seen: Set<string>,
+): string | undefined {
+  const link = headers.get("link")
+  if (link === undefined) return undefined
+  const href = parseNextLink(link)
+  if (href === undefined) return undefined
+  if (!href || /[\x00-\x1f\x7f\s]/.test(href)) throw new Error("Invalid forge activity cursor")
+  let parsed: URL
+  try {
+    parsed = new URL(href)
+  } catch {
+    throw new Error("Invalid forge activity cursor")
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password
+    || parsed.origin !== spec.origin || !spec.acceptsPath(parsed.pathname)) {
+    throw new Error("Invalid forge activity cursor")
+  }
+  const values = parsed.searchParams.getAll("after")
+  if (values.length !== 1) throw new Error("Invalid forge activity cursor")
+  const cursor = values[0]!
+  if (!cursor || cursor.length > MAX_CURSOR_LENGTH || /[\x00-\x1f\x7f]/.test(cursor) || seen.has(cursor)) {
+    throw new Error("Invalid forge activity cursor")
+  }
+  return cursor
 }
 
 function hasNextPage(headers: Map<string, string>, count: number, size: number) {
@@ -25,10 +132,15 @@ function hasNextPage(headers: Map<string, string>, count: number, size: number) 
 async function readFeed(transport: ForgeTransport, feed: ForgeFeed, signal: AbortSignal, previousHead?: string) {
   const matches: { token: string; stamp: string; page: number; number?: number }[] = []
   const firstPagePulls: typeof matches = []
+  const seenCursors = new Set<string>()
   let head = "", count = 0, covered = previousHead === undefined, incomplete = false
+  let cursor: string | undefined
   for (let page = 1; page <= MAX_PAGES; page++) {
     signal.throwIfAborted()
-    const response = await transport.request(`${feed.endpoint}&page=${page}`, signal)
+    const path = feed.cursor
+      ? (cursor === undefined ? feed.endpoint : `${feed.endpoint}&after=${encodeURIComponent(cursor)}`)
+      : `${feed.endpoint}&page=${page}`
+    const response = await transport.request(path, signal)
     if (response.status !== 200) throw new Error(`Forge activity request failed (${response.status})`)
     const rows = JSON.parse(response.body)
     if (!Array.isArray(rows) || rows.length > FORGE_PAGE_SIZE) throw new Error("Invalid forge activity page")
@@ -51,9 +163,22 @@ async function readFeed(transport: ForgeTransport, feed: ForgeFeed, signal: Abor
       matches.push(match)
       if (matches.length === FORGE_PAGE_SIZE) break
     }
-    if (matches.length === FORGE_PAGE_SIZE || !hasNextPage(response.headers, count, rows.length)) break
-    if (!rows.length) throw new Error("Forge activity window incomplete")
-    if (page === MAX_PAGES && !covered) incomplete = true
+    if (matches.length === FORGE_PAGE_SIZE) break
+    if (feed.cursor) {
+      const next = readNextCursor(response.headers, feed.cursor, seenCursors)
+      if (next === undefined) break
+      if (!rows.length) throw new Error("Forge activity window incomplete")
+      if (page === MAX_PAGES) {
+        if (!covered) incomplete = true
+        break
+      }
+      seenCursors.add(next)
+      cursor = next
+    } else {
+      if (!hasNextPage(response.headers, count, rows.length)) break
+      if (!rows.length) throw new Error("Forge activity window incomplete")
+      if (page === MAX_PAGES && !covered) incomplete = true
+    }
   }
   return { matches, head, firstPagePulls, incomplete }
 }
