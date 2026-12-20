@@ -73,6 +73,55 @@ pub(super) struct Shared {
     pub(super) arrived: Mutex<bool>,
 }
 
+impl Shared {
+    /// Stores and queues a viewport state snapshot for delivery to the panel script,
+    /// coalescing unpolled updates per integration in the shared lock order
+    /// (`pushed_states` -> `viewport_states` -> `arrived`).
+    pub(in crate::panel_scripts) fn publish_viewport_state(
+        &self,
+        integration: &str,
+        state: serde_json::Value,
+    ) {
+        let mut pushed = self.pushed_states.lock().unwrap();
+        self.viewport_states
+            .lock()
+            .unwrap()
+            .insert(integration.to_owned(), state.clone());
+        if let Some(existing) = pushed.iter_mut().find(|(k, _)| k == integration) {
+            existing.1 = Some(state);
+        } else {
+            pushed.push((integration.to_owned(), Some(state)));
+        }
+        drop(pushed);
+        *self.arrived.lock().unwrap() = true;
+    }
+
+    /// Seeds a viewport state snapshot only when no live state is cached yet for `integration`,
+    /// so a redundant HTTP snapshot never overwrites a fresher state already pushed by a live
+    /// direct stream.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::panel_scripts) fn publish_viewport_state_if_absent(
+        &self,
+        integration: &str,
+        state: serde_json::Value,
+    ) {
+        let mut pushed = self.pushed_states.lock().unwrap();
+        let mut states = self.viewport_states.lock().unwrap();
+        if states.contains_key(integration) {
+            return;
+        }
+        states.insert(integration.to_owned(), state.clone());
+        if let Some(existing) = pushed.iter_mut().find(|(k, _)| k == integration) {
+            existing.1 = Some(state);
+        } else {
+            pushed.push((integration.to_owned(), Some(state)));
+        }
+        drop(states);
+        drop(pushed);
+        *self.arrived.lock().unwrap() = true;
+    }
+}
+
 impl Lent {
     /// Whether a picture arrived or finished decoding since the last look.
     pub(super) fn changed(&self) -> bool {

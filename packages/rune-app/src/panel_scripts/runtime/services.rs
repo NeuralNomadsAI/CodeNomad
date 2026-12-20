@@ -297,6 +297,7 @@ impl Services for Lent {
                             &key,
                             endpoint,
                             stream_session,
+                            None,
                             wake.clone(),
                         ),
                         // No stream for this conversation (or no answer): close the previous one so inputs go
