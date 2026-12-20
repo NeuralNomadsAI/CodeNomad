@@ -252,7 +252,13 @@ impl<'a> Tab<'a> {
             }
             return outcome;
         }
-        if let Some(tab_id) = action["tabID"].as_str() {
+        if let Some(raw_tab_id) = action.get("tabID").filter(|v| !v.is_null()) {
+            let Some(tab_id) = raw_tab_id.as_str() else {
+                return failure(
+                    "operation_failed",
+                    "No matching tab is available. Call browser.tabs.list({}) or browser.tabs.open({ url }).",
+                );
+            };
             if let Some(index) = self.popups.iter().position(|p| p.id == tab_id) {
                 if matches!(kind, "tabs.focus" | "tabs.close") {
                     let op = if kind == "tabs.close" { "close-popup" } else { "focus-popup" };

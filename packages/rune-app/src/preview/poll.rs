@@ -1,6 +1,4 @@
 //! Per-frame preview polling, native wake scheduling, and WebView event reconciliation.
-#[cfg(target_os = "linux")]
-use super::PlatformHost;
 #[cfg(any(
     target_os = "android",
     target_os = "windows",

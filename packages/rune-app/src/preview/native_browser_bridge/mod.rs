@@ -464,8 +464,12 @@ fn route(
     let Some((backend, owner, tab)) = owner_route(s, params, binding) else {
         return Err("No connected desktop window has the owning project tab");
     };
-    if let Some(target) = params["target"].as_str() {
-        let Some((registration, _)) = target.split_once(':') else {
+    if let Some(raw_target) = params.get("target").filter(|v| !v.is_null()) {
+        let Some((registration, _)) = raw_target
+            .as_str()
+            .and_then(|target| target.split_once(':'))
+            .filter(|(registration, _)| !registration.is_empty())
+        else {
             return Err("Browser preview target changed");
         };
         let Some(host) = platform(s, &owner, &backend.session) else {

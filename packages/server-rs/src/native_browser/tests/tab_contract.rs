@@ -683,7 +683,7 @@ async fn child_windows_and_site_popups_route_by_tab_id_without_parent_fallback()
         )
         .await;
 
-    let commands = &state.lock().unwrap().commands;
-    assert!(commands.iter().any(|(_, c)| c["action"] == "popup" && c["focus"] == true));
-    assert!(commands.iter().any(|(_, c)| c["action"] == "popup" && c["focus"] == false));
+    let host = state.lock().unwrap();
+    assert!(host.commands.iter().any(|(_, c)| c["action"] == "popup" && c["focus"] == true));
+    assert!(host.commands.iter().any(|(_, c)| c["action"] == "popup" && c["focus"] == false));
 }

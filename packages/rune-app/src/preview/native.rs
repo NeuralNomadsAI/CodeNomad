@@ -194,30 +194,26 @@ impl PlatformHost {
         else {
             return false;
         };
-        let mut removed = self.popups.remove(index);
-        removed.close();
+        drop(self.popups.remove(index));
         true
     }
 
     pub(super) fn poll_popups(&mut self) {
-        let Some(view) = self.webview() else { return };
         let direct_web = self.document.site.is_none()
             && matches!(self.active_key(), Some((ViewKind::WebPreview, _)));
+        let Some(mut added) = self.webview().map(EmbeddedWebView::take_popups) else {
+            return;
+        };
         if !direct_web {
-            for child in &mut self.popups {
-                child.close();
-            }
+            drop(added);
             self.popups.clear();
-            drop(view.take_popups());
             return;
         }
-        let mut added = view.take_popups();
         self.popups.retain_mut(|child| {
             child.poll_events();
             if child.unavailable_key().is_some()
                 || child.webview().is_none_or(EmbeddedWebView::popup_closed)
             {
-                child.close();
                 return false;
             }
             if let Some(view) = child.webview() {
@@ -271,9 +267,6 @@ impl PlatformHost {
     pub(super) fn set_site(&mut self, site: Option<bridge::Site>) {
         self.document.site = site;
         if self.document.site.is_some() {
-            for child in &mut self.popups {
-                child.close();
-            }
             self.popups.clear();
         }
     }
