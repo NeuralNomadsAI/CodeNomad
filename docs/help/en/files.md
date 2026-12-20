@@ -40,6 +40,8 @@ With **Restore previous state** enabled, reopen the same file in the same projec
 
 Closing the reader with its trailing close button returns to the conversation; the composer remains available below the reader. Hiding the panel with **Right panel**, or a window too narrow for it, leaves the reader open with the freed width; showing the panel again keeps it as it was. Changing session/worktree clears the selected reader, not a promise to save its draft. Opening a browser preview replaces the reader; opening a file returns that view to chat mode.
 
+On Windows, macOS and Linux, choose **Floating window** in the reader toolbar to read the document while chatting in the main window. Choose **Dock in conversation** or close the document window to return the reader to the chat and keep your draft without saving. Closing a floating web preview closes that preview. The document window hides when you switch project tabs and reappears when you return if the reader is still open.
+
 Reader replacement and closure affect only the current project tab. Duplicate tabs can read different files or keep a file beside chat/web/Mission content. Source/rendered choice, editor selection and scroll survive tab switches while their in-memory target/model is retained. Files mode is restored per tab; diff and wrap preferences remain shared.
 
 The source reader remembers word wrap across files and project tabs, and restores it with the saved window state.

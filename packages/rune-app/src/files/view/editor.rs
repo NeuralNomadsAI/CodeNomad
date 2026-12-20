@@ -10,12 +10,9 @@ pub(super) fn source(
     view_width: Option<f32>,
     highlights: Option<theme::SearchHighlights<'_>>,
     actions: &mut Vec<El>,
-) -> Option<El> {
+) -> El {
     let editable = ui.document.editable();
     let folds = ui.document.folding(path);
-    if !editable && !folds.has_regions() {
-        return None;
-    }
     let wrap = s.shell.file_wrap;
     let scope = ui.document.scope();
     if editable {
@@ -72,7 +69,7 @@ pub(super) fn source(
             );
         }
     }
-    Some(theme::hold_source(
+    theme::hold_source(
         &scroll_key,
         wrap,
         (
@@ -117,6 +114,8 @@ pub(super) fn source(
                             |p| (p.text.as_str(), Some(p.lines.as_slice())),
                         );
                         viewport.restore_projected(&scroll_key, shown, source_layout, lines, tx);
+                    } else {
+                        tx.live_only();
                     }
                 }
             });
@@ -180,7 +179,7 @@ pub(super) fn source(
                 view
             }
         },
-    ))
+    )
 }
 
 fn editor(
@@ -192,6 +191,7 @@ fn editor(
     highlights: Option<theme::SearchHighlights<'_>>,
 ) -> El {
     let scope = ui.document.scope();
+    let detached = ui.detached;
     let input_scope = s.input_scope.clone();
     let save = document_action_tx(s, |ui, _| ui.save_document(ui.document.scope()));
     let open_search = document_action_tx(s, move |ui, tx| super::open_search(ui, wrap, tx));
@@ -205,6 +205,7 @@ fn editor(
         move |s: &mut State| -> &mut TextEdit {
             if s.current_scope(&input_scope)
                 && let Some(ui) = &mut s.files
+                && ui.detached == detached
             {
                 return ui.document.input(scope);
             }

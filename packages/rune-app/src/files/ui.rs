@@ -37,6 +37,7 @@ pub struct Ui {
     pub(super) actions: Box<super::view::Actions>,
     pub host_width: Option<f32>,
     pub(super) reader_width: Option<f32>,
+    pub(super) detached: bool,
     pub(super) backend: Backend,
     reads: Reads,
     collation: std::result::Result<Collation, String>,
@@ -151,6 +152,7 @@ impl Ui {
             actions: Default::default(),
             host_width: None,
             reader_width: None,
+            detached: false,
             backend,
             reads,
             collation: Collation::try_default(),
@@ -322,10 +324,8 @@ impl Ui {
             WorkspaceEvent::Stopped { workspace_id, .. }
                 if workspace_id == self.backend.workspace =>
             {
-                self.pictures.suspend();
                 self.tree.close();
-                self.document.close();
-                self.reader.close();
+                self.close_reader();
                 self.pending = None;
                 self.stopped = true;
                 self.actions.revoke();
@@ -582,6 +582,7 @@ impl Ui {
         super::links::open(self, href, tx);
     }
     pub fn close_reader(&mut self) {
+        self.detached = false;
         self.session_preview = false;
         self.rendered_format = false;
         self.pictures.suspend();
@@ -705,8 +706,7 @@ impl Ui {
                 .target()
                 .is_some_and(|target| target.directory != self.tree.directory())
         {
-            self.reader.close();
-            self.document.close();
+            self.close_reader();
             changed = true;
         }
         self.reader

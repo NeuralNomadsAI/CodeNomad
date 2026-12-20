@@ -116,14 +116,12 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
                         active: ui.presentation.search.active_index(),
                     });
                 let copied = ui.presentation.is_copied(ui.clock());
-                let field = if source {
+                let field = source.then(|| {
                     if ui.document.editable() && !ui.presentation.search.open {
                         folded_read_only = ui.document.folding(&target.path).projected.is_some();
                     }
                     editor::source(s, ui, &target.path, view_width, highlights, &mut actions)
-                } else {
-                    None
-                };
+                });
                 actions.push(
                     theme::search_button(
                         t("messageSection.search.count.empty"),
@@ -176,7 +174,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
                         .key("file-attach-composer"),
                     );
                 }
-                if source {
+                if let Some(field) = field {
                     let wrap = s.shell.file_wrap;
                     actions.push(
                         theme::wrap_button(
@@ -190,35 +188,21 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
                         )
                         .key("file-wrap"),
                     );
-                    field.unwrap_or_else(|| {
-                        theme::hold_source(
-                            "file-source-scroll",
-                            wrap,
-                            (
-                                &target.path,
-                                text,
-                                wrap,
-                                view_width.map(f32::to_bits),
-                                highlights.map(|h| (h.ranges, h.active)),
-                            ),
-                            || {
-                                theme::source_view(
-                                    theme::source_with_highlights(
-                                        &target.path,
-                                        text,
-                                        wrap,
-                                        view_width.map(theme::source_width),
-                                        highlights,
-                                    ),
-                                    wrap,
-                                )
-                            },
-                        )
-                    })
+                    field
                 } else if format == Format::Html {
+                    let owner = s.input_scope.clone();
+                    let detached = ui.detached;
                     theme::html_preview_viewport(html_preview::VIEWPORT_KEY, &target.path)
-                        .on_layout_tx(|s: &mut State, rect, tx| {
-                            html_preview::measure(s, rect, tx);
+                        .on_layout_tx(move |s: &mut State, rect, tx| {
+                            if s.current_scope(&owner)
+                                && s.files.as_ref().is_some_and(|ui| {
+                                    ui.document.scope() == scope && ui.detached == detached
+                                })
+                            {
+                                html_preview::measure(s, rect, tx);
+                            } else {
+                                tx.live_only();
+                            }
                         })
                 } else {
                     markdown::rendered_viewport(s, ui, format, text, scope, view_width)
@@ -226,14 +210,29 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
             }
         };
     }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if s.preview.window.is_some() && ui.shell_managed && html_preview::can_transfer(s) {
+        let detached = ui.detached;
+        actions.push(
+            rune_theme_codenomad::web_preview::detach_button(
+                t(if detached {
+                    "sessionPreview.redock"
+                } else {
+                    "sessionPreview.detach"
+                }),
+                detached,
+                document_state_action_tx(s, move |s, tx| {
+                    crate::files::detached::toggle(s, attach, detached, tx);
+                }),
+            )
+            .keeps_text_selection()
+            .key("file-detach"),
+        );
+    }
     let close = document_state_action_tx(s, |s, tx| {
         if let Some(ui) = &mut s.files {
             ui.close_reader();
-            let bounds = s.tool_diff_preferences.history_bounds.get();
-            s.transcript_display
-                .reading_mut()
-                .restore_position(s.reader.as_ref(), bounds, tx);
-            tx.focus("composer", tx.focus_visible());
+            super::return_to_chat(s, tx);
         }
     });
     let close_btn =
@@ -311,7 +310,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
             &target.directory,
             status.as_deref(),
             actions,
-            Some(close_btn),
+            (!ui.detached).then_some(close_btn),
         ))
         .children(search_bar)
         .children(error.map(|message| {

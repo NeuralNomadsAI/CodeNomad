@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) mod detached;
 pub mod document;
 mod errors;
 pub(crate) mod html_preview;
@@ -17,7 +19,7 @@ pub(crate) use view::tree;
 pub(crate) fn has_preview(s: &crate::State) -> bool {
     s.files
         .as_ref()
-        .is_some_and(|ui| ui.reader.target().is_some())
+        .is_some_and(|ui| !ui.detached && ui.reader.target().is_some())
 }
 
 pub(crate) fn is_local(s: &crate::State) -> bool {
@@ -40,9 +42,9 @@ pub(crate) fn can_list_backend(s: &crate::State, backend: &crate::backend::Backe
 }
 
 pub(crate) fn modal_open(s: &crate::State) -> bool {
-    s.files
-        .as_ref()
-        .is_some_and(|ui| ui.document.confirmation().is_some() || ui.actions.is_menu_open())
+    s.files.as_ref().is_some_and(|ui| {
+        (!ui.detached && ui.document.confirmation().is_some()) || ui.actions.is_menu_open()
+    })
 }
 
 pub(crate) fn poll_notices(s: &mut crate::State) -> bool {

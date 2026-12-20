@@ -134,6 +134,24 @@ pub(crate) fn storage_for_kind(kind: ViewKind) -> Result<ResolvedStorage, WebVie
         .map_err(|_| WebViewError::StorageInitFailed)
 }
 
+pub(crate) fn window_owner(
+    _main: Option<&WindowHandle>,
+) -> Option<Box<dyn FnOnce(WindowHandle) + Send>> {
+    #[cfg(target_os = "windows")]
+    {
+        use codenomad_desktop_webview::ParentWindow::Win32;
+        use rune_theme_codenomad::web_preview::win32_hwnd;
+        let owner = win32_hwnd(_main?).ok()?;
+        Some(Box::new(move |window| {
+            if let Ok(child) = win32_hwnd(&window) {
+                let _ = codenomad_desktop_webview::set_window_owner(Win32(child), Win32(owner));
+            }
+        }))
+    }
+    #[cfg(not(target_os = "windows"))]
+    None
+}
+
 impl PlatformHost {
     /// Keep the renderer, document witness, uploads and callbacks together.
     /// Geometry is relative to the parent and must be applied again even at the same size.
