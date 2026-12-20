@@ -141,10 +141,11 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
             )
             .label(t("directoryBrowser.createFolder.inputLabel"))
             .autofill(PATH_AUTOFILL)
+            .read_only(creating)
             .on_edit({
                 let scope = scope.clone();
                 move |s: &mut State| {
-                    if s.current_scope(&scope) && !s.shell.directory_browser.is_creating() {
+                    if s.current_scope(&scope) {
                         &mut s.shell.directory_browser.create_name
                     } else {
                         &mut s.rejected_edit
@@ -394,6 +395,7 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
         return;
     }
     let close_scope = scope.clone();
+    let dialog_key_scope = scope.clone();
     mount_sized_dialog(
         layout::dialog(
             DIALOG_KEY,
@@ -408,6 +410,10 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
         )
         .open(true)
         .click_outside(true)
+        .on_key(move |s: &mut State, event, tx| {
+            s.current_scope(&dialog_key_scope)
+                && with_locale(render_locale, || handle_key(s, event, tx))
+        })
         .child(body),
         ModalWidth::Browser,
         viewport.0,
