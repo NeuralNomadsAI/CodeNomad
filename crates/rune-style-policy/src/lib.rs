@@ -299,6 +299,8 @@ impl Policy {
                 "ImageLimits",
                 "Live",
                 "TextEdit",
+                "SelectionChange",
+                "TextSelection",
                 "Key",
                 "KeyEvent",
                 "Ime",
