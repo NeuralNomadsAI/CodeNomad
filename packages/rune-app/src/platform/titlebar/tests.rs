@@ -124,7 +124,7 @@ fn desktop_menus_construct_localized_items_with_platform_accelerators() {
 
 #[cfg(windows)]
 fn select(s: &mut State, tx: &mut Tx, key: &str) {
-    for item in help_entries() {
+    for item in help_entries(s) {
         if let TitlebarMenuEntry::Item { id, on_select, .. } = item
             && id == key
         {
@@ -279,4 +279,113 @@ fn narrow_titlebar_collapses_menus_into_compact_trigger_and_recovers_on_widen() 
     rt.frame(1.0 / 60.0);
     assert!(rt.state.titlebar_menu.open.is_none());
     assert!(!rt.state.titlebar_menu.is_open());
+}
+
+#[test]
+fn file_and_help_menu_shortcuts_follow_context_overrides_and_disable() {
+    use serde_json::json;
+
+    fn shortcut_of(s: &State, menu: Menu, desktop: Desktop, target: &str) -> Option<String> {
+        fn find(list: &[TitlebarMenuEntry<State>], target: &str) -> Option<Option<String>> {
+            list.iter().find_map(|entry| match entry {
+                TitlebarMenuEntry::Item { id, shortcut, .. } if *id == target => {
+                    Some(shortcut.clone())
+                }
+                TitlebarMenuEntry::Submenu { items, .. } => find(items, target),
+                _ => None,
+            })
+        }
+        crate::strings::with_locale("en", || {
+            find(&entries(s, menu, desktop), target).expect("menu item")
+        })
+    }
+
+    // Connected Home: non-Windows File -> Open Folder follows browse-folder; Windows omits it.
+    let mut home = crate::init();
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.connection =
+        Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    home.screen = crate::Screen::Launcher(Box::new(launcher));
+    crate::settings::fixture_shortcuts(
+        &home,
+        json!({ "browse-folder": [{"key": "f8"}], "open-workspace-terminal": [{"key": "f9"}] }),
+    );
+    assert_eq!(
+        shortcut_of(&home, Menu::File, Desktop::Linux, "titlebar-menu-open-folder").as_deref(),
+        Some("F8")
+    );
+    assert_eq!(
+        shortcut_of(&home, Menu::File, Desktop::Windows, "titlebar-menu-open-folder"),
+        None
+    );
+    assert_eq!(
+        shortcut_of(&home, Menu::File, Desktop::Linux, "titlebar-menu-open-terminal"),
+        None
+    );
+    crate::settings::fixture_shortcuts(&home, json!({ "browse-folder": [] }));
+    assert_eq!(
+        shortcut_of(&home, Menu::File, Desktop::Linux, "titlebar-menu-open-folder"),
+        None
+    );
+
+    // Local project + Help: overrides appear and [] disables them.
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    let mut ui = workspace::Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    if let Some(l) = s.screen.launcher_mut() {
+        l.connection =
+            Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        l.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+            crate::platform::ManagedRenewal::Denied
+        }));
+    }
+    workspace::opened(&mut s, &project);
+    s.show_chat();
+    crate::settings::fixture_shortcuts(
+        &s,
+        json!({
+            "open-workspace-folder": [{"key": "f7"}],
+            "open-workspace-terminal": [{"key": "f8"}],
+            "open-workspace-editor-vscode": [{"key": "f9"}],
+            "open-workspace-editor-cursor": [],
+            "open-help": [{"key": "f10"}],
+            "open-sponsor": [],
+            "open-about": [{"key": "f12"}]
+        }),
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-folder").as_deref(),
+        Some("F7")
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-terminal").as_deref(),
+        Some("F8")
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-in-vscode").as_deref(),
+        Some("F9")
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::File, Desktop::Windows, "titlebar-menu-open-in-cursor"),
+        None
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-help").as_deref(),
+        Some("F10")
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-sponsor"),
+        None
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-about").as_deref(),
+        Some("F12")
+    );
+    assert_eq!(
+        shortcut_of(&s, Menu::Help, Desktop::Windows, "titlebar-menu-get-updates"),
+        None
+    );
 }

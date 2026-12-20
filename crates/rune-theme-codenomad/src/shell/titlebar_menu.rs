@@ -25,6 +25,23 @@ const MENU_MIN_WIDTH: f32 = 220.0;
 const SUBMENU_MIN_WIDTH: f32 = 160.0;
 const ITEM_HEIGHT: f32 = 28.0;
 const CHECK_SLOT_WIDTH: f32 = 16.0;
+const MENU_BORDER_X: f32 = 2.0;
+const MIN_ROW_TEXT_WIDTH: f32 = 140.0;
+
+fn shortcut_width_budget(dark: bool) -> Option<f32> {
+    let vw = layout::viewport_size().0;
+    if !vw.is_finite() || vw <= 0.0 {
+        return None;
+    }
+    let t = tokens(dark);
+    let max_w = (vw - t.metric("actionMenu", "viewportInset").px()).max(0.0);
+    let row_chrome = MENU_BORDER_X
+        + 2.0 * t.space(Space::Sm).px()
+        + CHECK_SLOT_WIDTH
+        + 2.0 * t.space(Space::Xs).px()
+        + t.space(Space::Md).px();
+    Some((max_w - row_chrome - MIN_ROW_TEXT_WIDTH).max(0.0))
+}
 
 pub type MenuAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 pub type SubmenuToggle<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
@@ -219,6 +236,7 @@ fn close_other_submenus<S>(
 fn build_menu_rows<S: 'static>(
     entries: Vec<TitlebarMenuEntry<S>>,
     sep_prefix: &str,
+    shortcut_budget: Option<f32>,
 ) -> (Vec<El>, Vec<OpenSubmenu<S>>) {
     let mut rows = Vec::with_capacity(entries.len());
     let mut submenus = Vec::new();
@@ -256,6 +274,7 @@ fn build_menu_rows<S: 'static>(
                     enabled,
                     checked,
                     shortcut,
+                    shortcut_budget,
                     false,
                     false,
                     Some(on_select),
@@ -286,6 +305,7 @@ fn build_menu_rows<S: 'static>(
                     enabled,
                     None,
                     None,
+                    shortcut_budget,
                     true,
                     open,
                     None,
@@ -347,11 +367,16 @@ fn build_menu_rows<S: 'static>(
     (rows, submenus)
 }
 
-fn mount_submenus<S: 'static>(submenus: Vec<OpenSubmenu<S>>, dark: bool, layer: &mut Vec<El>) {
+fn mount_submenus<S: 'static>(
+    submenus: Vec<OpenSubmenu<S>>,
+    dark: bool,
+    shortcut_budget: Option<f32>,
+    layer: &mut Vec<El>,
+) {
     let t = tokens(dark);
     for (sub_anchor, sub_label, sub_toggle, sub_items) in submenus {
         let sep_prefix = format!("titlebar-sub-{sub_anchor}-sep-");
-        let (sub_rows, nested) = build_menu_rows(sub_items, &sep_prefix);
+        let (sub_rows, nested) = build_menu_rows(sub_items, &sep_prefix, shortcut_budget);
         let esc_toggle = Rc::clone(&sub_toggle);
         let key_toggle = sub_toggle;
         let sub_surface = escape_dismiss_tx(
@@ -399,7 +424,7 @@ fn mount_submenus<S: 'static>(submenus: Vec<OpenSubmenu<S>>, dark: bool, layer: 
             PopoverElevation::Panel,
             PopoverTransition::FadeOut,
         ));
-        mount_submenus(nested, dark, layer);
+        mount_submenus(nested, dark, shortcut_budget, layer);
     }
 }
 
@@ -417,7 +442,8 @@ pub fn titlebar_menu_popover<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
-    let (rows, submenus) = build_menu_rows(entries, "titlebar-sep-");
+    let shortcut_budget = shortcut_width_budget(dark);
+    let (rows, submenus) = build_menu_rows(entries, "titlebar-sep-", shortcut_budget);
 
     rune_kit::Menu::new(anchor)
         .open(true)
@@ -462,7 +488,7 @@ pub fn titlebar_menu_popover<S: 'static>(
         });
     layer.push(surface);
 
-    mount_submenus(submenus, dark, layer);
+    mount_submenus(submenus, dark, shortcut_budget, layer);
 }
 
 fn menu_separator(key: String) -> El {
@@ -480,6 +506,7 @@ fn build_item_row<S: 'static>(
     enabled: bool,
     checked: Option<bool>,
     shortcut: Option<String>,
+    shortcut_budget: Option<f32>,
     has_submenu: bool,
     submenu_open: bool,
     on_select: Option<MenuAction<S>>,
@@ -526,14 +553,20 @@ fn build_item_row<S: 'static>(
                 .truncate()
                 .a11y_hidden(),
         );
-    if let Some(hint) = shortcut.filter(|s| !s.trim().is_empty()) {
-        entry = entry.shortcut(&hint);
-        item = item.child(
-            crate::primitives::keybind_hint(&hint)
-                .key("shortcut")
-                .ml(t.space(Space::Md).px())
-                .a11y_hidden(),
-        );
+    if let Some(hint) = shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        entry = entry.shortcut(hint);
+        let badge = match shortcut_budget {
+            Some(budget) => crate::primitives::keybind_hint_within(hint, budget),
+            None => Some(crate::primitives::keybind_hint(hint)),
+        };
+        if let Some(badge) = badge {
+            item = item.child(
+                badge
+                    .key("shortcut")
+                    .ml(t.space(Space::Md).px())
+                    .a11y_hidden(),
+            );
+        }
     }
     if has_submenu {
         entry = entry.expanded(submenu_open).has_popup(rune::HasPopup::Menu);
