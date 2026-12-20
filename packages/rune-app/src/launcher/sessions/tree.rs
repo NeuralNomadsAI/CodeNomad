@@ -35,6 +35,20 @@ impl Launcher {
 
     /// Reconcile after all roots, including preserved rows and linked pages, are published.
     pub(crate) fn finish_listing(&mut self) {
+        self.bump_sessions_revision();
+        self.reconcile_tree();
+    }
+
+    /// Parent lookups and live events can publish edges without a new page.
+    pub(crate) fn reconcile_tree(&mut self) -> bool {
+        let Some(backend) = &self.connection else {
+            return false;
+        };
+        let generation = self.connection_generation();
+        let children = backend.session_children_version();
+        if self.reconciled_tree == Some((generation, self.sessions_revision, children)) {
+            return false;
+        }
         let covered: HashSet<_> = {
             let roots = LazyCell::new(|| {
                 self.sessions
@@ -52,7 +66,9 @@ impl Launcher {
         };
         if !covered.is_empty() {
             self.sessions.retain(|row| !covered.contains(&row.id));
+            self.bump_sessions_revision();
         }
-        self.bump_sessions_revision();
+        self.reconciled_tree = Some((generation, self.sessions_revision, children));
+        !covered.is_empty()
     }
 }

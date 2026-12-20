@@ -295,6 +295,7 @@ fn selected_branch_follows_a_provisional_parent_across_projects() {
     let expand = super::super::filters::expand_ancestors_for_active;
     assert!(expand(&mut s));
     assert!(super::super::is_expanded(&s, "parent"));
+    super::super::toggle_expanded(&mut s, "parent".into());
     s.screen.launcher_mut().unwrap().bump_sessions_revision();
     assert!(!expand(&mut s));
     s.session_actions.reset_scope(None);
@@ -308,5 +309,41 @@ fn selected_branch_follows_a_provisional_parent_across_projects() {
     assert!(l.sessions.is_empty());
     assert!(expand(&mut s));
     assert!(super::super::is_expanded(&s, "root"));
-    assert!(super::super::is_expanded(&s, "parent"));
+    assert!(!super::super::is_expanded(&s, "parent"));
+}
+
+#[test]
+fn opening_a_parent_then_learning_its_own_parent_reconciles_without_a_page() {
+    let mut s = state_with_sessions("http://127.0.0.1:9");
+    let l = s.screen.launcher_mut().unwrap();
+    let mut backend = l.connection.clone().unwrap();
+    backend.workspace = l.project.as_ref().unwrap().id.clone();
+    l.sessions.truncate(1);
+    l.listed_sessions.insert("first".into());
+    let child = |id: &str, parent: &str| codenomad_client::http::ChildSession {
+        id: id.into(),
+        title: id.into(),
+        parent_id: parent.into(),
+        updated: 1,
+    };
+    backend
+        .client
+        .record_session_children(&backend.workspace, [child("step", "worker")]);
+    let mut tx = rune::Tx::default();
+    for id in ["step", "worker"] {
+        backend.session = id.into();
+        crate::launcher::bind_for_test(&mut s, backend.clone(), id.into(), None, "root", &mut tx);
+    }
+    let l = s.screen.launcher().unwrap();
+    assert_eq!(l.sessions.len(), 2);
+    assert!(l.sessions.iter().any(|r| r.id == "worker"));
+    poll(&mut s, &mut tx);
+    backend
+        .client
+        .record_session_children(&backend.workspace, [child("worker", "first")]);
+    poll(&mut s, &mut tx);
+    let l = s.screen.launcher().unwrap();
+    assert_eq!(l.sessions.len(), 1);
+    assert_eq!(l.sessions[0].id, "first");
+    assert!(super::super::is_expanded(&s, "first"));
 }

@@ -253,7 +253,7 @@ fn bind_at(
                 l.connection.as_ref(),
                 l.project.as_ref(),
             );
-            l.bump_sessions_revision();
+            l.finish_listing();
         }
     }
     if !transition.same_session
