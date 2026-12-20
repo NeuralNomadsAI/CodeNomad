@@ -359,14 +359,11 @@ pub(super) fn expand_ancestors_for_active(s: &mut State) -> bool {
     if s.session_actions.last_expand_attempt.as_ref() == Some(&attempt_key) {
         return false;
     }
-    if l.sessions
-        .iter()
-        .chain(l.linked.rows.iter())
-        .any(|row| row.id == target_id)
-    {
+    let linked = l.linked.rows.iter().any(|row| row.id == target_id);
+    if linked || l.sessions.iter().any(|row| row.id == target_id) {
         // An opened row can precede both its parent edge and the page containing its root.
         s.session_actions.last_expand_attempt =
-            (!l.listed_sessions.contains(&target_id)).then_some(attempt_key);
+            (!linked && !l.listed_sessions.contains(&target_id)).then_some(attempt_key);
         s.session_actions.last_active_session = Some(target_id);
         return false;
     }

@@ -144,6 +144,8 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
         let l = s.screen.launcher().unwrap();
         (l.connection.clone().unwrap(), l.project.clone().unwrap())
     };
+    let scope = |generation| Some(super::super::scope_key(&backend, &project, generation));
+    s.session_actions.reset_scope(scope(1));
     backend.client.record_session_children(
         &project.id,
         [codenomad_client::http::ChildSession {
@@ -178,6 +180,9 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
     assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
     assert!(!super::super::is_expanded(&s, "root-page2"));
     assert!(s.session_actions.last_expand_attempt.is_some());
+    s.session_actions.reset_scope(scope(2));
+    assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
+    assert!(s.session_actions.last_expand_attempt.is_some());
 
     // 2. A `more == true` page adds `root-page2` without bumping `listing_epoch`.
     s.screen.launcher_mut().unwrap().apply_background_page(
@@ -202,6 +207,7 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
     );
     assert!(super::super::is_expanded(&s, "root-page2"));
     super::super::toggle_expanded(&mut s, "root-page2".into());
+    s.session_actions.reset_scope(scope(3));
     s.screen.launcher_mut().unwrap().bump_sessions_revision();
     assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
     assert!(!super::super::is_expanded(&s, "root-page2"));
@@ -235,6 +241,8 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
     }
     assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
     assert!(!super::super::is_expanded(&s, "linked-root-b"));
+    s.session_actions.reset_scope(None);
+    s.session_actions.reset_scope(scope(4));
     {
         let l = s.screen.launcher_mut().unwrap();
         l.linked.rows = vec![Session {
@@ -248,4 +256,10 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
         "equal-length linked reload must invalidate last_expand_attempt"
     );
     assert!(super::super::is_expanded(&s, "linked-root-b"));
+    let mut linked = backend.clone();
+    linked.workspace = project.id.clone();
+    linked.session = "linked-root-b".into();
+    let _ = crate::workspace::bound(&mut s, &linked);
+    assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
+    assert!(s.session_actions.last_expand_attempt.is_none());
 }

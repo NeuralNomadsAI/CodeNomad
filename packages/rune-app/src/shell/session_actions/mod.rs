@@ -271,7 +271,11 @@ impl Host {
         // session whose path it already opened, so a row the user folded since stays folded.
         if let Some((backend, project, _)) = self.scope_key.take() {
             let expanded = std::mem::take(&mut self.expanded);
-            let last_active = self.last_active_session.take();
+            // A provisional row still needs its path opened in the restored scope.
+            let last_active = self
+                .last_active_session
+                .take()
+                .filter(|_| self.last_expand_attempt.is_none());
             let activity = std::mem::take(&mut self.activity);
             if !expanded.is_empty() || last_active.is_some() {
                 self.expanded_by_project.insert(
