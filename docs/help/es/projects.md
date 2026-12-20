@@ -42,7 +42,7 @@ Los borradores y adjuntos sin enviar reaparecen al reabrir la misma carpeta en e
 
 Al cerrar o recargar una ventana o pestaña del navegador, o al salir de la aplicación, CodeNomad pide a los servidores que liberen las conexiones de proyecto correspondientes. Si no se puede acceder a un servidor, este puede conservar los registros. Las demás ventanas conservan sus pestañas. La restauración al iniciar vuelve a conectar las pestañas guardadas y conserva las carpetas temporales abiertas. Detén las ejecuciones explícitamente si quieres terminarlas; consulta la [configuración de OpenCode](opencode.md) para el mantenimiento del servicio compartido.
 
-Con la restauración al iniciar activada, cada pestaña restante recupera sus propias opciones de paneles, selección y lector de Misión, y elección entre chat y vista previa web. Las URL y el historial del navegador se comparten por sesión; las páginas guardadas se cargan solo al reabrir explícitamente la vista previa web. Cerrar una instancia elimina solo su vista guardada; reabrir la carpeta crea una instancia nueva.
+Con la restauración al iniciar activada, cada pestaña restante recupera sus propias opciones de paneles, selección y lector de Misión, y elección entre chat y vista previa web. Las pestañas de una misma sesión comparten el [historial de la vista previa](browser-sidecars.md#session-browser). Cerrar una instancia elimina solo su vista guardada; reabrir la carpeta crea una instancia nueva.
 
 Al duplicar una pestaña del navegador, se abren conexiones de proyecto propias. Solo se puede reutilizar una conexión que siga abierta al reanudar la misma pestaña después de que el navegador la haya descartado.
 

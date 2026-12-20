@@ -42,7 +42,7 @@ Unsent drafts and attachments return when you reopen the same folder in that win
 
 When you close or reload a window or browser tab, or quit the app, CodeNomad asks the servers to release its project connections. An unreachable server may keep the records. Other windows keep their tabs. Startup restoration reconnects saved tabs and keeps open temporary folders. Stop runs explicitly to end their execution; see [OpenCode setup](opencode.md) for shared-service maintenance.
 
-With startup restoration enabled, each remaining tab restores its own panel choices, Mission selection/reader and chat/web preview choice. Browser URLs and history are shared per session; saved pages load only when the web preview is explicitly reopened. Closing one occurrence removes only its saved view; reopening the folder creates a new occurrence.
+With startup restoration enabled, each remaining tab restores its own panel choices, Mission selection/reader and chat/web preview choice. Tabs for the same session share [preview history](browser-sidecars.md#session-browser). Closing one occurrence removes only its saved view; reopening the folder creates a new occurrence.
 
 Duplicating a browser tab opens its own project connections. Only resuming the same tab after the browser discarded it can reuse a connection that's still open.
 
