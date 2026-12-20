@@ -9,7 +9,7 @@ use crate::layout::Layout;
 use crate::shell::popover::{
     PopoverBorder, PopoverElevation, PopoverTransition, anchor_surface, overlay_chrome,
 };
-use crate::{Length, Space, layout, tokens};
+use crate::{Length, layout, tokens};
 use rune::{El, Icon, Tx};
 use rune_kit::{Placement, headless::escape_dismiss_tx, popover};
 use std::rc::Rc;
@@ -39,8 +39,7 @@ fn shortcut_width_budget(viewport_width: Option<f32>, dark: bool) -> f32 {
             + t.metric("actionMenu", "borderTopWidth").px());
     let row_chrome = 2.0 * t.metric("actionMenuItem", "paddingLeft").px()
         + t.metric("actionMenuIcon", "width").px()
-        + 2.0 * t.metric("actionMenuItem", "columnGap").px()
-        + t.space(Space::Sm).px();
+        + 3.0 * t.metric("actionMenuItem", "columnGap").px();
     (max_w - menu_chrome - row_chrome - MIN_ROW_TEXT_WIDTH).max(0.0)
 }
 
@@ -133,7 +132,7 @@ pub(super) fn item_row_in<S>(
     if let Some(icon) = &item.icon {
         slot = slot.child(icon());
     }
-    let mut label = rune::text(&item.label)
+    let label = rune::text(&item.label)
         .font(
             rune::TextStyle::new(metric("fontSize"), metric("fontWeight")).lh(metric("lineHeight")),
         )
@@ -144,9 +143,6 @@ pub(super) fn item_row_in<S>(
         }))
         .shrink()
         .min_w(0.0);
-    if inline_shortcut.is_some() {
-        label = label.grow(1.0);
-    }
     let label = if single_line {
         label.truncate()
     } else {
@@ -165,11 +161,9 @@ pub(super) fn item_row_in<S>(
         .child(slot)
         .child(label);
     if let Some(hint) = inline_shortcut {
-        visual = visual.child(
-            hint.key("shortcut")
-                .ml(t.space(Space::Sm).px())
-                .a11y_hidden(),
-        );
+        visual = visual
+            .child(rune::spacer().a11y_hidden())
+            .child(hint.key("shortcut").a11y_hidden());
     }
     if !item.disabled {
         visual = visual.cursor(rune::Cursor::Pointer);
