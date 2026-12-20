@@ -42,7 +42,7 @@ Ungesendete Entwürfe und Anhänge kehren zurück, wenn Sie denselben Ordner im 
 
 Beim Schließen oder Neuladen eines Fensters oder Browser-Tabs und beim Beenden der App fordert CodeNomad die Server auf, die zugehörigen Projektverbindungen freizugeben. Auf einem nicht erreichbaren Server können die Einträge bestehen bleiben. Andere Fenster behalten ihre Tabs. Die Startwiederherstellung verbindet gespeicherte Tabs erneut und behält offene temporäre Ordner. Stoppen Sie Ausführungen ausdrücklich, wenn Sie sie beenden möchten. Hinweise zur Wartung des gemeinsamen Dienstes finden Sie unter [OpenCode-Einrichtung](opencode.md).
 
-Bei aktivierter Startwiederherstellung stellt jeder verbleibende Tab seine eigenen Panel-Auswahlen, Missionsauswahl und -leseansicht sowie die Wahl zwischen Chat und Web-Vorschau wieder her. Browser-URLs und Verlauf werden pro Sitzung geteilt; gespeicherte Seiten laden erst beim ausdrücklichen erneuten Öffnen der Web-Vorschau. Das Schließen einer Instanz entfernt nur ihre gespeicherte Ansicht; erneutes Öffnen des Ordners erzeugt eine neue Instanz.
+Bei aktivierter Startwiederherstellung stellt jeder verbleibende Tab seine eigenen Panel-Auswahlen, Missionsauswahl und -leseansicht sowie die Wahl zwischen Chat und Web-Vorschau wieder her. Tabs derselben Sitzung teilen sich den [Vorschauverlauf](browser-sidecars.md#session-browser). Das Schließen einer Instanz entfernt nur ihre gespeicherte Ansicht; erneutes Öffnen des Ordners erzeugt eine neue Instanz.
 
 Ein duplizierter Browser-Tab öffnet eigene Projektverbindungen. Eine noch offene Verbindung kann nur beim Wiederherstellen desselben Tabs nach dem Verwerfen durch den Browser weiterverwendet werden.
 

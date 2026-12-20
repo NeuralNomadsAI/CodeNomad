@@ -48,7 +48,7 @@ Desktop-Profil und Konfiguration wählen Sie vor dem Start mit `CODENOMAD_PROFIL
 
 Die Wiederherstellung kann Arbeitsbereichs- und SideCar-Tabs, aktive Sitzungen, ungesendeten Text, Scrollpositionen, Panels, Fensterposition und Zoom wiederherstellen. Tabs, Entwürfe und Layout werden pro Fenster gespeichert. Das Löschen des Startzustands entfernt diese gespeicherten Elemente für dieses Fenster und erhält die CodeNomad-Konfiguration und OpenCode-Unterhaltungen. Sichern Sie wichtige ungesendete Entwürfe zuerst an anderer Stelle.
 
-Jeder Projekt-Tab stellt seine eigene Auswahl im rechten Panel, seinen Dateien-Modus und seine Missionsleseansicht und -auswahl wieder her, auch bei mehreren Tabs derselben Unterhaltung. Gespeicherte Browser-URLs und der Verlauf öffnen sich auf Anforderung erneut; siehe [Browser-Vorschauen und SideCars](browser-sidecars.md#session-browser).
+Jeder Projekt-Tab stellt seine eigene Auswahl im rechten Panel, seinen Dateien-Modus und seine Missionsleseansicht und -auswahl wieder her, auch bei mehreren Tabs derselben Unterhaltung. Zu gespeicherten Seiten siehe [Browser-Vorschauen und SideCars](browser-sidecars.md#session-browser).
 
 Die Startoptionen in **Einstellungen** verwenden das Fenster, aus dem sie geöffnet wurden, oder bei geschlossenem bzw. unbekanntem Ursprung das zuletzt genutzte Fenster. Vor Änderungen zeigen die Steuerelemente dessen Werte. Öffnen Sie **Einstellungen** im gewünschten Fenster oder Projektstandort. Beim erneuten Öffnen beim Start sind die Projektoptionen nach dem Öffnen des Projekts wieder verbunden. Wenn der Ordner in mehreren Tabs geöffnet ist, rufen Sie **Einstellungen** aus dem gewünschten Tab auf.
 

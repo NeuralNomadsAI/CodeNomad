@@ -16,7 +16,7 @@ Save any in-page work, including unsent form entries, before closing the preview
 
 On desktop, choose **Floating window** in the preview toolbar to detach the session's preview into a floating window while keeping the conversation visible in the main window. Choose **Dock in conversation** or the conversation header's preview toggle to dock it back; closing the floating window closes the preview. Agents can use the preview even when its floating window is minimized. **Comment mode** and the **Viewport size** picker remain available when the preview is docked. Detaching and docking keep the page running, including unsent form entries, selected files and the agent’s browser tab.
 
-Each tab saves its chat/preview choice; the session saves its shared URL, viewport template and history. Saved pages load only when you explicitly reopen the session browser. Persistence keeps URLs and a cursor; live forms, DOM, POST bodies and JavaScript memory end with the document. History is bounded to 32 URLs per session and a shared window budget; older entries may be trimmed. Restoring a URL may load a fresh page.
+With startup restoration enabled, activating a tab that had a preview open can reload the saved page once its conversation reconnects. CodeNomad saves the current position and up to 64 URLs per session within a shared window storage limit. Save form entries before closing the page. A reload starts a fresh document.
 
 Remote project previews use the project’s server and show the application URL. Closing the preview or its tab, disconnecting the server, or quitting ends the live page. Reopening loads the saved address and history, not unsaved page work. Keep internal loading addresses private.
 

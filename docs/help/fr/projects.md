@@ -42,7 +42,7 @@ Les brouillons et pièces jointes non envoyés reviennent quand vous rouvrez le 
 
 Lorsque vous fermez ou rechargez une fenêtre ou un onglet du navigateur, ou quittez l’application, CodeNomad demande aux serveurs de libérer les connexions de projet correspondantes. Un serveur inaccessible peut conserver les enregistrements. Les autres fenêtres gardent leurs onglets. La restauration au démarrage reconnecte les onglets enregistrés et conserve les dossiers temporaires ouverts. Pour arrêter une exécution, arrêtez-la explicitement ; voir [Configuration d’OpenCode](opencode.md) pour la maintenance du service partagé.
 
-Lorsque la restauration au démarrage est activée, chaque onglet restant retrouve ses propres choix de panneaux, sa sélection et son lecteur de Mission ainsi que son choix entre le chat et l’aperçu web. Les URL et l’historique du navigateur sont partagés par session ; les pages enregistrées se chargent uniquement lorsque l’aperçu web est explicitement rouvert. Fermer une occurrence retire uniquement sa vue enregistrée ; rouvrir le dossier crée une nouvelle occurrence.
+Lorsque la restauration au démarrage est activée, chaque onglet restant retrouve ses propres choix de panneaux, sa sélection et son lecteur de Mission ainsi que son choix entre le chat et l’aperçu web. Les onglets d’une même session partagent [l’historique de l’aperçu](browser-sidecars.md#session-browser). Fermer une occurrence retire uniquement sa vue enregistrée ; rouvrir le dossier crée une nouvelle occurrence.
 
 Un onglet dupliqué ouvre ses propres connexions de projet. Une connexion encore ouverte ne peut être réutilisée que si le navigateur a déchargé puis repris le même onglet.
 
