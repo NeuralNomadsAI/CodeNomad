@@ -329,3 +329,38 @@ Run `--cleanup` before using the disposable account for anything else.
 On Linux, disable linger before the test and end the account's last login session
 between `install` and `run`. If interrupted between phases, use `cleanup` in place
 of `run` to remove the test unit and restore the service profile.
+
+## When a fixture child exits zero with malformed JSONL
+
+Inspect the `native-fixture-run-*` directory logged by
+[`runNativeFixture`](../scripts/native-fixture-diagnostics.mjs) (wired in
+[`run-session-pruning-native.mjs`](../scripts/run-session-pruning-native.mjs) for
+[`test-session-pruning-native.mjs`](../scripts/test-session-pruning-native.mjs)):
+compare `result.json`, `child.jsonl`, `stdout.log`, `stderr.log` and `<fixture>/server.log`.
+
+1. **Locate the last stage.** `runNativeFixture` sets `CODENOMAD_NATIVE_TEST_RECEIPT`
+   to `<run>/child.jsonl` and redacts captured streams via
+   [`redactSecrets`](../scripts/native-fixture-http/redaction.mjs). Inside the child,
+   `createNativeFixtureReporter` starts at `"fixture-created"`, updates the stage on
+   `reporter.stage(name)`, refreshes `<fixture>/server.log`, and records `"uncaught-error"`
+   and `"exit"` with the last active stage until `reporter.complete()` detaches those listeners.
+2. **Validate the full receipt.** On child `close`, `runNativeFixture` splits `child.jsonl`
+   on line breaks (trimming one trailing empty line) and runs `JSON.parse` on every line
+   before checking for `"completed"`. Any missing file or parse failure leaves `completed`
+   false. `result.json` keeps the raw child `code`, while the runner computes
+   `exitCode = status.code === 0 && completed ? 0 : status.code || 1`.
+3. **Compare malformed, valid and early exits.** In the
+   [runner diagnostics tests](../scripts/native-fixture-diagnostics.test.mjs):
+   - **Malformed JSONL after completion**: writing `{"event":"completed"}\n{` and exiting
+     `0` fails parsing on `{`, yielding `code: 0`, `completed: false` and `exitCode: 1`.
+   - **Valid completion (inverse)**: calling `reporter.complete()` and exiting `0` with
+     valid JSONL yields `code: 0`, `completed: true` and `exitCode: 0`, keeping the stage
+     and `"completed"` in `child.jsonl`.
+   - **Early exit or failure**: `early-zero` (`process.exit(0)` after `stage("ui-import-vite")`)
+     records the stage and `"exit"` with `completed: false` and `exitCode: 1`; `early-seven`
+     (`7`), `throw` (`1`), `unsettled-import` (`13` under Node) and a missing script (no
+     receipt, loader error in `stderr.log`) likewise leave `completed: false`.
+4. **SQL `blocked` state (separate witness).**
+   [`projectFailureSQL`](../scripts/native-fixture-sql-projection.mjs) filters `document.state`
+   against `["paused", "running", "stopped", "finished", "blocked"]`: the unit test keeps
+   `"blocked"` as `"blocked"` and projects an unknown string (`"arbitrary text"`) to `null`.
