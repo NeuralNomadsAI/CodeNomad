@@ -15,6 +15,19 @@ export const TEST_MAX_TOKENS = 64
 export function testRequestFor(model: Pick<SyncedModelRow, "modelId" | "apiFormat" | "providerId">): Record<string, unknown> {
   const format = model.apiFormat || "chat-completions"
   const base = { method: "POST", prompt: TEST_PROMPT, timeoutMs: TEST_TIMEOUT_MS }
+  // Google Gemini uses the Generative Language API, not OpenAI chat/completions.
+  if (model.providerId === "google") {
+    return {
+      endpoint: `/v1beta/models/${model.modelId}:generateContent`,
+      host: "https://generativelanguage.googleapis.com",
+      ...base,
+      body: {
+        contents: [{ parts: [{ text: TEST_PROMPT }] }],
+        generationConfig: { maxOutputTokens: TEST_MAX_TOKENS, temperature: 0 },
+      },
+      note: "API key is passed as a query parameter. Some newer Gemini Flash models can hang on generateContent; the tester reports that separately from auth or quota errors.",
+    }
+  }
   // Ollama is not OpenAI-shaped: the tester posts to /api/generate, never /chat/completions.
   if (model.providerId === "ollama") {
     return {

@@ -1,6 +1,10 @@
 .settings-screen-frame {
-  @apply fixed inset-0 z-50 flex items-center justify-center px-4;
-  padding-block: 5dvh;
+  @apply fixed inset-0 z-50;
+  pointer-events: none;
+}
+
+.settings-screen-frame .settings-screen-shell {
+  pointer-events: auto;
 }
 
 /* Override .modal-surface (defined later in panels.css). */
@@ -14,6 +18,99 @@
   border: 1px solid var(--border-base);
   border-radius: 0;
   box-shadow: 0 32px 96px color-mix(in oklab, var(--overlay-scrim) 55%, transparent);
+}
+
+.modal-surface.settings-screen-shell.settings-screen-shell--positioned {
+  position: fixed;
+  width: auto;
+  max-width: none;
+  height: auto;
+  margin: 0;
+}
+
+.modal-surface.settings-screen-shell.settings-screen-shell--interacting {
+  user-select: none;
+}
+
+.settings-screen-drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.settings-screen-drag-handle:active {
+  cursor: grabbing;
+}
+
+.settings-screen-resize-handle {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.settings-screen-resize-handle--n,
+.settings-screen-resize-handle--s {
+  left: 0;
+  right: 0;
+  height: 8px;
+}
+
+.settings-screen-resize-handle--n {
+  top: 0;
+  cursor: ns-resize;
+}
+
+.settings-screen-resize-handle--s {
+  bottom: 0;
+  cursor: ns-resize;
+}
+
+.settings-screen-resize-handle--e,
+.settings-screen-resize-handle--w {
+  top: 0;
+  bottom: 0;
+  width: 8px;
+}
+
+.settings-screen-resize-handle--e {
+  right: 0;
+  cursor: ew-resize;
+}
+
+.settings-screen-resize-handle--w {
+  left: 0;
+  cursor: ew-resize;
+}
+
+.settings-screen-resize-handle--ne,
+.settings-screen-resize-handle--nw,
+.settings-screen-resize-handle--se,
+.settings-screen-resize-handle--sw {
+  width: 14px;
+  height: 14px;
+}
+
+.settings-screen-resize-handle--ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.settings-screen-resize-handle--nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.settings-screen-resize-handle--se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.settings-screen-resize-handle--sw {
+  left: 0;
+  bottom: 0;
+  cursor: nesw-resize;
 }
 
 /* Settings UI uses square corners (no radius). */

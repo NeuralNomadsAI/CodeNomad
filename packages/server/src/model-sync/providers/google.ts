@@ -39,25 +39,9 @@ export const GOOGLE_MODELS: GoogleModelConfig[] = [
     outputCostPerToken: 0.15 / 1_000_000,
     capabilities: { tools: true, image: true, video: true, reasoning: true, audio: true, cloud: true },
   },
-  // Legacy models
-  {
-    id: "gemini-1.5-pro",
-    name: "Gemini 1.5 Pro",
-    contextLength: 1_048_576,
-    maxOutputTokens: 8192,
-    inputCostPerToken: 1.25 / 1_000_000,
-    outputCostPerToken: 5 / 1_000_000,
-    capabilities: { tools: true, image: true, video: true, reasoning: false, audio: true, cloud: true },
-  },
-  {
-    id: "gemini-1.5-flash",
-    name: "Gemini 1.5 Flash",
-    contextLength: 1_048_576,
-    maxOutputTokens: 8192,
-    inputCostPerToken: 0.075 / 1_000_000,
-    outputCostPerToken: 0.3 / 1_000_000,
-    capabilities: { tools: true, image: true, video: true, reasoning: false, audio: true, cloud: true },
-  },
+  // gemini-1.5-* removed: the live /models list no longer serves them.
+  // This list is now the offline fallback and the price/capability source for
+  // the live list (see google-live.ts).
 ]
 
 export function getGoogleModels(): GoogleModelConfig[] {

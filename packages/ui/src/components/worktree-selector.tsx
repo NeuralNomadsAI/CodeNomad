@@ -1,6 +1,6 @@
 import { Select } from "@kobalte/core/select"
 import { Dialog } from "@kobalte/core/dialog"
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { ChevronDown, Copy, Trash2 } from "lucide-solid"
 import type { WorktreeDescriptor } from '@codenomad/api-types'
 import { getLogger } from "../lib/logger"
@@ -9,6 +9,7 @@ import { showToastNotification } from "../lib/notifications"
 import {
   createWorktree,
   deleteWorktree,
+  ensureWorktreesLoaded,
   getParentSessionId,
   getGitRepoStatus,
   getWorktreeSlugForParentSession,
@@ -149,6 +150,16 @@ export default function WorktreeSelector(props: WorktreeSelectorProps) {
   const gitRepoStatus = createMemo(() => getGitRepoStatus(props.instanceId))
   const worktreesUnavailable = createMemo(() => gitRepoStatus() === false)
   const dropdownDisabled = createMemo(() => isChildSession() || worktreesUnavailable())
+
+  createEffect(() => {
+    const instanceId = props.instanceId
+    if (!instanceId) return
+    void ensureWorktreesLoaded(instanceId).then(() => {
+      if (getGitRepoStatus(instanceId) === false) {
+        void reloadWorktrees(instanceId)
+      }
+    })
+  })
 
   const worktreeOptions = createMemo<WorktreeOption[]>(() => {
     const list = getWorktrees(props.instanceId)

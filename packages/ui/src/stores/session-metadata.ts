@@ -120,3 +120,21 @@ export async function setSessionWorktreeSlugWithClient(
     worktreeSlug,
   }))
 }
+
+export function setCodeNomadSessionMetadataLocal(
+  instanceId: string,
+  sessionId: string,
+  updater: (metadata: CodeNomadSessionMetadata) => CodeNomadSessionMetadata,
+): void {
+  withSession(instanceId, sessionId, (session) => {
+    const metadata = normalizeMetadata(session.metadata)
+    session.metadata = mergeCodeNomadMetadata(metadata, updater)
+  })
+}
+
+export function setSessionWorktreeSlugLocal(instanceId: string, sessionId: string, worktreeSlug: string): void {
+  setCodeNomadSessionMetadataLocal(instanceId, sessionId, (metadata) => ({
+    ...metadata,
+    worktreeSlug,
+  }))
+}

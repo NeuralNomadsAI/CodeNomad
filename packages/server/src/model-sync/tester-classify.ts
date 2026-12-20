@@ -105,6 +105,13 @@ export function classifyError(error: unknown): { status: ModelStatus; details: s
     return { status: "insufficient_funds", details: message }
   }
   
+  // Provider-side capacity ("This model is currently experiencing high demand.
+  // Spikes in demand are usually temporary."): the model exists and works, the
+  // provider is just full right now. Unverified, never a model error.
+  if (/high demand|overloaded|at capacity/i.test(message)) {
+    return { status: "unknown", details: `Server error: provider is busy (${message})` }
+  }
+
   // Rate limited
   if (
     lower.includes("rate limit") ||

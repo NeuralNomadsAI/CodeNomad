@@ -253,6 +253,29 @@ export async function testModelViaAnthropic(options: TestModelOptions): Promise<
   }
 }
 
+/** True when the model is listed and accepts tokenization, but generateContent never answered. */
+async function googleGenerateHung(modelId: string, apiKey: string | undefined): Promise<boolean> {
+  if (!apiKey) return false
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 5_000)
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:countTokens?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: TEST_PROMPT }] }] }),
+        signal: controller.signal,
+      },
+    )
+    return response.ok
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
 export async function testModelViaGoogle(options: TestModelOptions): Promise<ModelTestResult> {
   const { providerId, modelId, apiKey, timeoutMs = DEFAULT_TIMEOUT } = options
   const startTime = Date.now()
@@ -298,7 +321,14 @@ export async function testModelViaGoogle(options: TestModelOptions): Promise<Mod
     return acknowledgmentResult(options, latencyMs, "google", response)
   } catch (error) {
     const latencyMs = Date.now() - startTime
-    const { status, details, unsupported } = classifyError(error)
+    let { status, details, unsupported } = classifyError(error)
+    if (
+      status === "unknown" &&
+      details.toLowerCase().startsWith("timeout") &&
+      (await googleGenerateHung(modelId, apiKey))
+    ) {
+      details = `Timeout: generateContent did not respond within ${timeoutMs}ms (countTokens succeeded — model is listed but generation hung)`
+    }
     const result: ModelTestResult = {
       providerId,
       modelId,

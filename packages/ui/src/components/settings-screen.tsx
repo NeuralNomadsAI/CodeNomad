@@ -1,7 +1,8 @@
 import { Dialog } from "@kobalte/core/dialog"
 import { Select } from "@kobalte/core/select"
 import { Settings, Bell, ChevronDown, Cpu, FileCog, Info, MonitorUp, Paintbrush, Terminal, Volume2, Globe, X } from "lucide-solid"
-import { createMemo, For, type Component } from "solid-js"
+import { createMemo, For, Show, type Component } from "solid-js"
+import { useSettingsScreenGeometry } from "../lib/hooks/use-settings-screen-geometry"
 import { useI18n } from "../lib/i18n"
 import {
   activeSettingsSection,
@@ -31,6 +32,7 @@ type SettingsSectionOption = {
 
 export const SettingsScreen: Component = () => {
   const { t } = useI18n()
+  const { shellStyle, positioned, isInteracting, startMove, startResize } = useSettingsScreenGeometry(settingsOpen)
 
   const sections = createMemo(() => {
     const items: SettingsSectionOption[] = [
@@ -96,8 +98,65 @@ export const SettingsScreen: Component = () => {
       <Dialog.Portal>
         <Dialog.Overlay class="modal-overlay" />
         <div class="settings-screen-frame">
-          <Dialog.Content class="modal-surface settings-screen-shell">
+          <Dialog.Content
+            class="modal-surface settings-screen-shell"
+            classList={{
+              "settings-screen-shell--positioned": positioned(),
+              "settings-screen-shell--interacting": isInteracting(),
+            }}
+            style={shellStyle()}
+          >
             <Dialog.Title class="sr-only">{t("settings.title")}</Dialog.Title>
+            <Show when={positioned()}>
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--n"
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={t("settings.dialog.resizeNorth")}
+                onPointerDown={startResize("n")}
+              />
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--s"
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={t("settings.dialog.resizeSouth")}
+                onPointerDown={startResize("s")}
+              />
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--e"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t("settings.dialog.resizeEast")}
+                onPointerDown={startResize("e")}
+              />
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--w"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t("settings.dialog.resizeWest")}
+                onPointerDown={startResize("w")}
+              />
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--ne"
+                aria-label={t("settings.dialog.resizeCorner")}
+                onPointerDown={startResize("ne")}
+              />
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--nw"
+                aria-label={t("settings.dialog.resizeCorner")}
+                onPointerDown={startResize("nw")}
+              />
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--se"
+                aria-label={t("settings.dialog.resizeCorner")}
+                onPointerDown={startResize("se")}
+              />
+              <div
+                class="settings-screen-resize-handle settings-screen-resize-handle--sw"
+                aria-label={t("settings.dialog.resizeCorner")}
+                onPointerDown={startResize("sw")}
+              />
+            </Show>
 
             <aside class="settings-screen-nav">
               <div class="settings-screen-compact-bar">
@@ -159,7 +218,11 @@ export const SettingsScreen: Component = () => {
                 </button>
               </div>
 
-              <div class="settings-screen-nav-header">
+              <div
+                class="settings-screen-nav-header settings-screen-drag-handle"
+                onPointerDown={startMove}
+                title={t("settings.dialog.dragHandle")}
+              >
                 <div class="settings-screen-nav-title-row">
                   <span class="settings-screen-nav-icon-wrap">
                     <Settings class="settings-screen-nav-icon" />
@@ -191,7 +254,11 @@ export const SettingsScreen: Component = () => {
             </aside>
 
             <div class="settings-screen-content">
-              <header class="settings-screen-content-header">
+              <header
+                class="settings-screen-content-header settings-screen-drag-handle"
+                onPointerDown={startMove}
+                title={t("settings.dialog.dragHandle")}
+              >
                 <div class="settings-screen-content-header-title-group">
                   <p class="settings-screen-content-eyebrow">{t("settings.content.eyebrow")}</p>
                   <h1 class="settings-screen-content-title">

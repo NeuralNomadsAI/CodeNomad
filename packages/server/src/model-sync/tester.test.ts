@@ -186,6 +186,15 @@ describe("classifyError: period limits and desktop-only models", () => {
     assert.match(tester.classifyError(new Error("model_not_found")).details, /^Model not found/)
   })
 
+  it("treats provider-side high demand as unverified, not a model error", () => {
+    const result = tester.classifyError(
+      new Error("This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."),
+    )
+    assert.equal(result.status, "unknown")
+    assert.match(result.details, /^Server error/)
+    assert.equal(result.unsupported, undefined)
+  })
+
   it("treats a downed upstream endpoint as unverified, not a model error", () => {
     // OpenCode answered "Upstream request failed: Endpoint is unavailable." for
     // a live model. That is a transient server condition: the model stays in the

@@ -2,6 +2,8 @@ import type { ModelStatus } from "../../../ui/src/types/session"
 import { fetchOpenRouterModels, transformOpenRouterModels } from "./providers/openrouter"
 import { getAnthropicModels, transformAnthropicModels } from "./providers/anthropic"
 import { getGoogleModels, transformGoogleModels } from "./providers/google"
+import { fetchGoogleLiveModels } from "./providers/google-live"
+import { resolveApiKey } from "./tester-provider-settings"
 import { getOpenAIModels, transformOpenAIModels } from "./providers/openai"
 import { getNvidiaModels, transformNvidiaModels } from "./providers/nvidia"
 import { getNousModels, transformNousModels } from "./providers/nous"
@@ -61,8 +63,12 @@ export async function fetchProviderModels(
         break
       }
       case "google": {
-        const rawModels = getGoogleModels()
-        models = transformGoogleModels(rawModels).map((m) => ({ ...m, status: "unknown" as ModelStatus, lastTested: 0, source: "config" }))
+        // Live list first (authoritative for what the key can address); the
+        // static catalog is the offline fallback and supplies prices/capabilities.
+        const live = await fetchGoogleLiveModels(resolveApiKey("google", config.apiKey))
+        if (live.error) warnings.push(live.error)
+        const source = live.models ? "live" : "config"
+        models = transformGoogleModels(live.models ?? getGoogleModels()).map((m) => ({ ...m, status: "unknown" as ModelStatus, lastTested: 0, source }))
         break
       }
       case "openai": {

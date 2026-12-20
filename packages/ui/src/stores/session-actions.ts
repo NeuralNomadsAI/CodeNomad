@@ -6,6 +6,7 @@ import { registerLocalWorkflows, getRustCatalogModels } from "./session-api"
 // Registers how a run this tab did not start is followed live (a workflow's notification turn, a runner, a run from before a reload).
 import "./local-run-attach"
 import { getOpenCodeWorkspaceIdForSession } from "./opencode-workspaces"
+import { getWorktreeDirectoryForSession } from "./worktrees"
 
 import {
   addRecentModelPreference,
@@ -442,10 +443,11 @@ async function sendMessage(
   })
 
   if (useRust) {
+    const worktreeFolder = getWorktreeDirectoryForSession(instanceId, sessionId, instance.folder)
     await sendViaLocalEngine({
       instanceId,
       sessionId,
-      folder: instance.folder,
+      folder: worktreeFolder,
       session,
       prompt: preparedPrompt.promptToSend,
       extraParts: requestParts.slice(1),

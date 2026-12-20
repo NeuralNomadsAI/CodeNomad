@@ -67,7 +67,15 @@ import {
 import { getLogger } from "../lib/logger"
 import { requestData } from "../lib/opencode-api"
 import { getRootClient } from "./opencode-client"
-import { getWorktreeSlugForSession, migrateLegacyWorktreeMapToSessionMetadata, pruneStaleLegacyWorktreeMapEntries, removeLegacyParentSessionMapping, setWorktreeSlugForParentSession } from "./worktrees"
+import {
+  ensureWorktreeMapLoaded,
+  ensureWorktreesLoaded,
+  getWorktreeSlugForSession,
+  migrateLegacyWorktreeMapToSessionMetadata,
+  pruneStaleLegacyWorktreeMapEntries,
+  removeLegacyParentSessionMapping,
+  setWorktreeSlugForParentSession,
+} from "./worktrees"
 import { getOpenCodeWorkspaceIdForSession } from "./opencode-workspaces"
 import { hydrateSessionMetadataWithClient } from "./session-metadata"
 import { PROJECT_SESSION_LIST_LIMIT, buildProjectSessionListOptions } from "./session-list-options"
@@ -416,6 +424,8 @@ async function fetchRustCatalogFor(instanceId: string, options?: { fresh?: boole
 /** Sessions plus catalog, for a workspace whose OpenCode isn't running. */
 async function hydrateLocalEngine(instanceId: string): Promise<void> {
   const results = await Promise.allSettled([
+    ensureWorktreesLoaded(instanceId),
+    ensureWorktreeMapLoaded(instanceId),
     fetchLocalSessions(instanceId),
     localEngineEnabled() ? loadRustCatalog(instanceId) : Promise.resolve(undefined),
   ])

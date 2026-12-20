@@ -42,7 +42,20 @@ export function buildRecommendations(
     out.push("The provider rejected the stored credentials. Re-run `opencode auth login` or refresh the API key, then test again.")
     if (keyDocs) out.push(`Manage keys at ${keyDocs.label}: ${keyDocs.url}`)
   } else if (status === "unknown" && lower.startsWith("timeout")) {
-    out.push("The provider did not answer within the timeout. For local providers verify the server is running (e.g. `ollama serve`), then raise the timeout via OLLAMA_TEST_TIMEOUT_MS or the test request's timeoutMs.")
+    if (providerId === "google" && lower.includes("generatecontent")) {
+      out.push(
+        "Google listed this model but generateContent never returned a response. That is often a provider-side hang on newer Gemini Flash tiers, not a wrong API key. Try gemini-3.5-flash-lite or gemini-3-flash-preview, check AI Studio rate limits / billing, or route this model through OpenRouter instead of the direct Google provider.",
+      )
+      out.push("See https://aistudio.google.com/docs/rate-limits and retry later if the model was recently released.")
+    } else if (providerId === "ollama") {
+      out.push(
+        "The provider did not answer within the timeout. Verify Ollama is running (`ollama serve`), then raise OLLAMA_TEST_TIMEOUT_MS or the test request timeoutMs.",
+      )
+    } else {
+      out.push(
+        "The provider did not answer within the timeout. For local providers verify the server is running (e.g. `ollama serve`), then raise the timeout and test again.",
+      )
+    }
   } else if (status === "unknown" && lower.startsWith("rate limited")) {
     out.push("Rate limited — wait for the window to pass and test again. Check usage/billing dashboards for quota.")
   } else if (status === "unknown" && lower.startsWith("server error")) {

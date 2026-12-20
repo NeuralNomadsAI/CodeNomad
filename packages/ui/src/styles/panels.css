@@ -281,44 +281,9 @@
   text-overflow: ellipsis;
 }
 
-/* Empty state */
-.empty-state {
-  @apply flex-1 flex items-center justify-center p-12;
-}
-
-.empty-state-content {
-  @apply text-center max-w-sm;
-}
-
-.empty-state-content h3 {
-  font-size: var(--font-size-xl);
-  margin-bottom: 12px;
-}
-
-.empty-state-content p {
-  font-size: var(--font-size-base);
-  color: var(--text-muted);
-  margin-bottom: 16px;
-}
-
-.empty-state-content ul {
-  list-style: none;
-  padding: 0;
-  @apply flex flex-col gap-2;
-}
-
-.empty-state-content li {
-  font-size: var(--font-size-base);
-  color: var(--text-muted);
-}
-
-.empty-state-content code {
-  background-color: var(--surface-code);
-  padding: 2px 6px;
-  border-radius: 3px;
-  font-family: var(--font-family-mono);
-  font-size: 13px;
-}
+/* Empty state: defined once in panels/empty-loading.css. A copy here, placed
+   after the @imports, used to override that file's `--full-width` / `--landing`
+   variants (max-w-sm + p-12 won), pinning the landing body to a narrow column. */
 
 /* Loading state */
 .loading-state {

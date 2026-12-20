@@ -100,6 +100,14 @@ describe("apiFormat on rows and the test request preview", () => {
     assert.match(chat.note, /tools array/, "the tools-required retry is disclosed")
   })
 
+  it("shows the Google generateContent request, not chat/completions", () => {
+    const google = testRequestFor({ providerId: "google", modelId: "gemini-3.6-flash" }) as any
+    assert.equal(google.endpoint, "/v1beta/models/gemini-3.6-flash:generateContent")
+    assert.equal(google.host, "https://generativelanguage.googleapis.com")
+    assert.equal(google.body.contents[0].parts[0].text, "Say 'OK' if you can receive this message.")
+    assert.equal(google.body.messages, undefined)
+  })
+
   it("shows the Ollama generate request, not an OpenAI-style one", () => {
     const ollama = testRequestFor({ providerId: "ollama", modelId: "qwen3:8b" }) as any
     assert.equal(ollama.endpoint, "/api/generate")

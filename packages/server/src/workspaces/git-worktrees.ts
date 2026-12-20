@@ -40,18 +40,42 @@ function runGit(args: string[], cwd: string): Promise<GitResult> {
   })
 }
 
+function gitStderr(result: GitResult): string {
+  if (!result.ok) {
+    return (result.stderr ?? result.error.message ?? "").trim()
+  }
+  return ""
+}
+
 export async function resolveRepoRoot(folder: string, logger?: LogLike): Promise<{ repoRoot: string; isGitRepo: boolean }> {
-  const result = await runGit(["rev-parse", "--show-toplevel"], folder)
+  let cwd = folder
+  try {
+    cwd = await fsp.realpath(folder)
+  } catch {
+  }
+
+  let result = await runGit(["rev-parse", "--show-toplevel"], cwd)
+  if (!result.ok && !isGitUnavailableResult(result)) {
+    const stderr = gitStderr(result)
+    if (
+      stderr.includes("dubious ownership") ||
+      stderr.includes("safe.directory") ||
+      stderr.includes("detected dubious ownership")
+    ) {
+      result = await runGit(["-c", "safe.directory=*", "rev-parse", "--show-toplevel"], cwd)
+    }
+  }
+
   if (isGitUnavailableResult(result)) {
     throw new Error("Git is not installed or not available in PATH")
   }
   if (!result.ok) {
-    logger?.debug?.({ folder, err: result.error }, "Folder is not a Git repository; using workspace folder as root")
-    return { repoRoot: folder, isGitRepo: false }
+    logger?.debug?.({ folder: cwd, err: result.error, stderr: gitStderr(result) }, "Folder is not a Git repository; using workspace folder as root")
+    return { repoRoot: cwd, isGitRepo: false }
   }
   const repoRoot = result.stdout.trim()
   if (!repoRoot) {
-    return { repoRoot: folder, isGitRepo: false }
+    return { repoRoot: cwd, isGitRepo: false }
   }
   return { repoRoot, isGitRepo: true }
 }

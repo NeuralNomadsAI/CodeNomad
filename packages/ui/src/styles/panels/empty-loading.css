@@ -16,7 +16,8 @@
  * Content spans the entire available body width and height.
  */
 .empty-state--landing {
-  @apply p-0 items-stretch;
+  @apply p-0 items-stretch justify-stretch;
+  min-height: 100%;
 }
 
 .empty-state-content {
@@ -106,11 +107,12 @@
 /* ── Full-width empty state variant ──────────────────────────────── */
 
 .empty-state--full-width {
-  @apply items-start;
+  @apply items-stretch justify-stretch;
+  padding: clamp(0.5rem, 2vw, 1.5rem);
 }
 
 .empty-state-content--full-width {
-  @apply max-w-full w-full text-center;
+  @apply w-full text-center;
   max-width: none;
 }
 

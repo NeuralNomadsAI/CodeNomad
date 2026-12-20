@@ -3,7 +3,11 @@ import type { WorktreeDescriptor, WorktreeMap } from '@codenomad/api-types'
 import { serverApi } from "../lib/api-client"
 import { sessions } from "./session-state"
 import { getLogger } from "../lib/logger"
-import { getCodeNomadSessionMetadata, setSessionWorktreeSlugWithClient } from "./session-metadata"
+import {
+  getCodeNomadSessionMetadata,
+  setSessionWorktreeSlugLocal,
+  setSessionWorktreeSlugWithClient,
+} from "./session-metadata"
 import { getRootClient } from "./opencode-client"
 
 const log = getLogger("api")
@@ -313,8 +317,13 @@ async function setWorktreeSlugForParentSession(
   await ensureWorktreeMapLoaded(instanceId)
   const current = getWorktreeMap(instanceId)
   const normalizedSlug = normalizeWorktreeSlug(instanceId, slug)
-  const client = getRootClient(instanceId)
-  await setSessionWorktreeSlugWithClient(client, instanceId, parentSessionId, normalizedSlug)
+  const { instances } = await import("./instances")
+  const opencodeClient = instances().get(instanceId)?.client ?? null
+  if (opencodeClient) {
+    await setSessionWorktreeSlugWithClient(opencodeClient, instanceId, parentSessionId, normalizedSlug)
+  } else {
+    setSessionWorktreeSlugLocal(instanceId, parentSessionId, normalizedSlug)
+  }
   await removeLegacyParentSessionMapping(instanceId, parentSessionId, current)
 }
 
@@ -397,6 +406,17 @@ function getWorktreeSlugForDirectory(instanceId: string, directory: string | und
   return match?.slug ?? null
 }
 
+function getWorktreeDirectoryForSlug(instanceId: string, slug: string, fallbackFolder: string): string {
+  const list = getWorktrees(instanceId)
+  const match = list.find((wt) => wt.slug === slug)
+  return match?.directory?.trim() || fallbackFolder
+}
+
+function getWorktreeDirectoryForSession(instanceId: string, sessionId: string, fallbackFolder: string): string {
+  const slug = getWorktreeSlugForSession(instanceId, sessionId)
+  return getWorktreeDirectoryForSlug(instanceId, slug, fallbackFolder)
+}
+
 export {
   worktreesByInstance,
   worktreeMapByInstance,
@@ -418,6 +438,8 @@ export {
   pruneStaleLegacyWorktreeMapEntries,
   removeLegacyParentSessionMapping,
   getWorktreeSlugForDirectory,
+  getWorktreeDirectoryForSlug,
+  getWorktreeDirectoryForSession,
   createWorktree,
   deleteWorktree,
 }
