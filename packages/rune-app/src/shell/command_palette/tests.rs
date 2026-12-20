@@ -866,15 +866,17 @@ fn palette_row_a11y_and_help_track_custom_and_disabled_shortcuts() {
 
     assert_row_shortcut(&rt, Some(&expected_default));
 
-    settings::fixture_shortcuts(&rt.state, json!({ "new-instance": [{ "key": "F8" }] }));
+    rt.update(|s, _| {
+        settings::fixture_shortcuts(s, json!({ "new-instance": [{ "key": "F8" }] }));
+    });
     settle(&mut rt);
     assert_row_shortcut(&rt, Some("F8"));
 
-    settings::fixture_shortcuts(&rt.state, json!({ "new-instance": [] }));
+    rt.update(|s, _| settings::fixture_shortcuts(s, json!({ "new-instance": [] })));
     settle(&mut rt);
     assert_row_shortcut(&rt, None);
 
-    settings::fixture_shortcuts(&rt.state, json!({}));
+    rt.update(|s, _| settings::fixture_shortcuts(s, json!({})));
     rt.set_viewport((240.0, 900.0), 1.0);
     settle(&mut rt);
     assert_row_shortcut(&rt, Some(&expected_default));
