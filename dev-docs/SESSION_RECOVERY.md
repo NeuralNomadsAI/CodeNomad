@@ -18,7 +18,10 @@ its request with verified placement, directory and attested server identity
 until the parent proves ownership, dropping entries settled meanwhile
 (`reconcile/deferred.rs`, `authority.rs`; tests `tests/subproject_requests.rs`,
 `crates/codenomad-client/src/agent_api/tests/control_tests.rs`). Reconnect
-revalidates native state through read-only recovery.
+revalidates native state through read-only recovery: after a stream drop, the
+reader reconciles both authoritative history order and inbox state on the new
+SSE connection without duplicating silently delivered prompts
+(`crates/codenomad-client/src/inbox_tests/reconciliation.rs`).
 
 During concurrent sync, [the streaming reader](STREAMING.md) suppresses
 overlapping deltas for populated parts of incomplete assistant messages.
