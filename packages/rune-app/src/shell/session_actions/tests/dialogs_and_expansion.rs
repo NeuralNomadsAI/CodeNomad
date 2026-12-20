@@ -121,18 +121,21 @@ fn switching_projects_keeps_each_projects_expanded_rows() {
     host.reset_scope(Some((a.0.clone(), a.1.clone(), 1)));
     host.expanded.insert("ses_parent".into());
     // A's active session already opened its path; the user may have folded it since.
-    host.last_active_session = Some("ses_child".into());
+    host.active_path = Some(super::super::ActivePath {
+        session: "ses_child".into(),
+        provisional_root: None,
+    });
     host.reset_scope(Some((b.0.clone(), b.1.clone(), 1)));
     assert!(
         host.expanded.is_empty(),
         "another project starts with its own rows"
     );
-    assert_eq!(host.last_active_session, None);
+    assert!(host.active_path.is_none());
     host.expanded.insert("ses_other".into());
     // A reconnection bumps the generation; the project's rows stay.
     host.reset_scope(Some((a.0.clone(), a.1.clone(), 2)));
     assert_eq!(host.expanded, HashSet::from(["ses_parent".to_owned()]));
-    assert_eq!(host.last_active_session.as_deref(), Some("ses_child"));
+    assert_eq!(host.active_path.as_ref().unwrap().session, "ses_child");
     host.reset_scope(Some((b.0, b.1, 2)));
     assert_eq!(host.expanded, HashSet::from(["ses_other".to_owned()]));
 }
@@ -223,14 +226,7 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
         }],
     );
     child_backend.session = "linked-child".into();
-    crate::launcher::bind_for_test(
-        &mut s,
-        child_backend,
-        "Linked Child".into(),
-        None,
-        "root",
-        &mut rune::Tx::default(),
-    );
+    let _ = crate::workspace::bound(&mut s, &child_backend);
     {
         let l = s.screen.launcher_mut().unwrap();
         l.linked.rows = vec![Session {
@@ -241,8 +237,7 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
     }
     assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
     assert!(!super::super::is_expanded(&s, "linked-root-b"));
-    s.session_actions.reset_scope(None);
-    s.session_actions.reset_scope(scope(4));
+    assert!(s.session_actions.last_expand_attempt.is_some());
     {
         let l = s.screen.launcher_mut().unwrap();
         l.linked.rows = vec![Session {
@@ -262,4 +257,56 @@ fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload(
     let _ = crate::workspace::bound(&mut s, &linked);
     assert!(!super::super::filters::expand_ancestors_for_active(&mut s));
     assert!(s.session_actions.last_expand_attempt.is_none());
+}
+
+#[test]
+fn selected_branch_follows_a_provisional_parent_across_projects() {
+    let mut s = state_with_sessions("http://127.0.0.1:9");
+    let l = s.screen.launcher_mut().unwrap();
+    let project = l.project.clone().unwrap();
+    let mut backend = l.connection.clone().unwrap();
+    backend.workspace = project.id.clone();
+    backend.session = "child".into();
+    backend.client.record_session_children(
+        &project.id,
+        [("child", "parent"), ("parent", "root")].map(|(id, parent)| {
+            codenomad_client::http::ChildSession {
+                id: id.into(),
+                title: id.into(),
+                parent_id: parent.into(),
+                updated: 1,
+            }
+        }),
+    );
+    l.sessions = vec![Session {
+        id: "parent".into(),
+        title: "Parent".into(),
+    }];
+    let scope = super::super::scope_key(&backend, &project, 1);
+    s.session_actions.reset_scope(Some(scope.clone()));
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend,
+        "Child".into(),
+        None,
+        "root",
+        &mut rune::Tx::default(),
+    );
+    let expand = super::super::filters::expand_ancestors_for_active;
+    assert!(expand(&mut s));
+    assert!(super::super::is_expanded(&s, "parent"));
+    s.screen.launcher_mut().unwrap().bump_sessions_revision();
+    assert!(!expand(&mut s));
+    s.session_actions.reset_scope(None);
+    s.session_actions.reset_scope(Some(scope));
+    let l = s.screen.launcher_mut().unwrap();
+    l.linked.rows = vec![Session {
+        id: "root".into(),
+        title: "Root".into(),
+    }];
+    l.finish_listing();
+    assert!(l.sessions.is_empty());
+    assert!(expand(&mut s));
+    assert!(super::super::is_expanded(&s, "root"));
+    assert!(super::super::is_expanded(&s, "parent"));
 }

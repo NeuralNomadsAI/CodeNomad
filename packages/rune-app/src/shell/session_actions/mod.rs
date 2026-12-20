@@ -190,10 +190,15 @@ struct BranchActivity {
     seen: HashMap<String, crate::workspace::SessionRowStatus>,
 }
 
+struct ActivePath {
+    session: String,
+    provisional_root: Option<String>,
+}
+
 #[derive(Default)]
 struct SavedExpansion {
     expanded: HashSet<String>,
-    last_active: Option<String>,
+    active_path: Option<ActivePath>,
     activity: BranchActivity,
 }
 
@@ -255,7 +260,7 @@ pub(crate) struct Host {
     selected_sessions: HashSet<String>,
     pub(super) selection_sweep: rune_theme_codenomad::toggle_sweep::Sweep<Vec<String>>,
     pub(super) badge_sweep: rune_theme_codenomad::toggle_sweep::Sweep<String>,
-    last_active_session: Option<String>,
+    active_path: Option<ActivePath>,
     last_expand_attempt: Option<ExpandAttemptKey>,
     auto_page: Option<AutoPageFlight>,
     auto_page_epoch: u64,
@@ -271,18 +276,14 @@ impl Host {
         // session whose path it already opened, so a row the user folded since stays folded.
         if let Some((backend, project, _)) = self.scope_key.take() {
             let expanded = std::mem::take(&mut self.expanded);
-            // A provisional row still needs its path opened in the restored scope.
-            let last_active = self
-                .last_active_session
-                .take()
-                .filter(|_| self.last_expand_attempt.is_none());
+            let active_path = self.active_path.take();
             let activity = std::mem::take(&mut self.activity);
-            if !expanded.is_empty() || last_active.is_some() {
+            if !expanded.is_empty() || active_path.is_some() {
                 self.expanded_by_project.insert(
                     (backend, project),
                     SavedExpansion {
                         expanded,
-                        last_active,
+                        active_path,
                         activity,
                     },
                 );
@@ -326,7 +327,7 @@ impl Host {
         self.selected_sessions.clear();
         self.selection_sweep = Default::default();
         self.badge_sweep = Default::default();
-        self.last_active_session = restored.last_active;
+        self.active_path = restored.active_path;
         self.last_expand_attempt = None;
         self.auto_page = None;
         self.auto_page_epoch = 0;

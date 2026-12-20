@@ -1,4 +1,4 @@
-use super::{ArchiveFilter, Backend, FilterBarState, Project, SessionSort, active_scope};
+use super::{ArchiveFilter, Backend, FilterBarState, Project, SessionSort};
 use crate::{State, shell::sidebar, workspace};
 use rune::Tx;
 use std::collections::HashSet;
@@ -262,9 +262,10 @@ fn expand(s: &mut State, ids: impl IntoIterator<Item = String>) -> bool {
 pub(super) fn expand_active_branches(s: &mut State) -> bool {
     use workspace::SessionRowStatus::{Compacting, NeedsInput, NeedsPermission, Working};
 
-    let Some(selected) = s.session_actions.last_active_session.as_deref() else {
+    let Some(active) = &s.session_actions.active_path else {
         return false;
     };
+    let selected = active.session.as_str();
     let Some(l) = s.screen.launcher() else {
         return false;
     };
@@ -316,76 +317,80 @@ pub(super) fn expand_active_branches(s: &mut State) -> bool {
 }
 
 pub(super) fn expand_ancestors_for_active(s: &mut State) -> bool {
-    let active = workspace::active_session(s);
-    let unchanged = s.session_actions.last_active_session.as_deref() == active;
-    if unchanged {
-        if active.is_none() {
-            s.session_actions.last_expand_attempt = None;
-        }
-        if s.session_actions
-            .last_expand_attempt
-            .as_ref()
-            .is_none_or(|attempt| {
-                s.screen
-                    .launcher()
-                    .is_none_or(|l| l.sessions_revision == attempt.sessions_revision)
-            })
-        {
-            return false;
-        }
-    }
-    let active = active.map(str::to_owned);
-    if !unchanged {
-        s.session_actions.activity = Default::default();
-        s.session_actions.last_active_session = None;
-    }
-    let Some(target_id) = active else {
+    let Some(id) = workspace::active_session(s) else {
+        s.session_actions.active_path = None;
         s.session_actions.last_expand_attempt = None;
         return false;
     };
-    let Some((backend, project, _)) = active_scope(s) else {
+    let previous = s
+        .session_actions
+        .active_path
+        .as_ref()
+        .filter(|p| p.session == id);
+    if previous.is_some_and(|p| p.provisional_root.is_none()) {
+        return false;
+    }
+    let Some(l) = s.screen.launcher().filter(|l| !l.authentication_required) else {
         return false;
     };
-    let Some(l) = s.screen.launcher() else {
+    let Some((backend, project)) = l.connection.as_ref().zip(l.project.as_ref()) else {
         return false;
     };
-    let attempt_key = super::ExpandAttemptKey {
+    let version = backend.session_children_version();
+    if s.session_actions
+        .last_expand_attempt
+        .as_ref()
+        .is_some_and(|key| {
+            key.target_id == id
+                && key.sessions_revision == l.sessions_revision
+                && key.sessions_len == l.sessions.len()
+                && key.linked_len == l.linked.rows.len()
+                && key.children_version == version
+        })
+    {
+        return false;
+    }
+    let target_id = id.to_owned();
+    let previous_root = previous.and_then(|p| p.provisional_root.clone());
+    if previous.is_none() {
+        s.session_actions.activity = Default::default();
+        s.session_actions.active_path = None;
+    }
+    s.session_actions.last_expand_attempt = Some(super::ExpandAttemptKey {
         target_id: target_id.clone(),
         sessions_revision: l.sessions_revision,
         sessions_len: l.sessions.len(),
         linked_len: l.linked.rows.len(),
-        children_version: backend.session_children_version(),
+        children_version: version,
+    });
+    let rows = || l.sessions.iter().chain(&l.linked.rows);
+    let mut path = if rows().any(|r| r.id == target_id) {
+        Vec::new()
+    } else {
+        let Some(parent) = backend.session_parent_id(project, &target_id) else {
+            return false;
+        };
+        let roots: HashSet<_> = rows().map(|r| r.id.as_str()).collect();
+        let Some(path) = ancestor_path(backend, project, parent, |id| roots.contains(id)) else {
+            return false;
+        };
+        path
     };
-    if s.session_actions.last_expand_attempt.as_ref() == Some(&attempt_key) {
-        return false;
+    let root = path.last().unwrap_or(&target_id);
+    let settled = l.listed_sessions.contains(root) || l.linked.rows.iter().any(|r| r.id == *root);
+    let provisional_root = (!settled).then(|| root.clone());
+    if settled {
+        s.session_actions.last_expand_attempt = None;
     }
-    let linked = l.linked.rows.iter().any(|row| row.id == target_id);
-    if linked || l.sessions.iter().any(|row| row.id == target_id) {
-        // An opened row can precede both its parent edge and the page containing its root.
-        s.session_actions.last_expand_attempt =
-            (!linked && !l.listed_sessions.contains(&target_id)).then_some(attempt_key);
-        s.session_actions.last_active_session = Some(target_id);
-        return false;
+    s.session_actions.active_path = Some(super::ActivePath {
+        session: target_id,
+        provisional_root,
+    });
+    // Only open newly loaded ancestors above the old root. Preserve any manual folds below it.
+    if let Some(old) = previous_root
+        && let Some(index) = path.iter().position(|id| id == &old)
+    {
+        path.drain(..=index);
     }
-    // Walk upward via the O(1) child->parent index rather than scanning every root subtree.
-    let Some(first_parent) = backend.session_parent_id(&project, &target_id) else {
-        s.session_actions.last_expand_attempt = Some(attempt_key);
-        return false;
-    };
-    let roots: HashSet<&str> = l
-        .sessions
-        .iter()
-        .chain(l.linked.rows.iter())
-        .map(|row| row.id.as_str())
-        .collect();
-    let Some(path) = ancestor_path(&backend, &project, first_parent, |id| roots.contains(id))
-    else {
-        // Leave `last_active_session` unlatched so a later background page can still expand it,
-        // while caching the attempt fingerprint until the listing or child edges change.
-        s.session_actions.last_expand_attempt = Some(attempt_key);
-        return false;
-    };
-    s.session_actions.last_active_session = Some(target_id);
-    s.session_actions.last_expand_attempt = None;
     expand(s, path)
 }
