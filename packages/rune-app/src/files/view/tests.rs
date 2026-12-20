@@ -10,6 +10,7 @@ mod editor;
 mod floating;
 mod markdown;
 mod markdown_scroll;
+mod project_preview;
 mod reading;
 mod resize;
 mod search_and_copy;

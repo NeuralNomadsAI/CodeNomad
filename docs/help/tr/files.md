@@ -6,7 +6,7 @@
 
 1. **Dosyalar** öğesini açın ve **Çalışma alanı** öğesini seçin.
 2. Başka çalışma kopyası istiyorsanız **İncelenecek çalışma ağacı** seçimini değiştirin; klasörleri gerektiğinde genişletin.
-3. Dosya satırını tıklayarak seçin. Merkezi önizlemeyi açıp kapatmak için göz simgesini kullanın.
+3. Dosya satırını tıklayarak seçin. Etkin bir oturum olmadan da merkezi önizlemeyi açıp kapatmak için göz simgesini kullanın. Önizlemeyi kapatmak proje görünümüne döner; bir konuşma başlatmak veya seçmek önizlemeyi kapatır.
 4. Görünür anlık görüntünün yeniden kontrol edilmesi gerekiyorsa **Yenile** öğesini kullanın.
 
 | Mod | Okur | Konuşma üzerindeki etkisi |

@@ -154,7 +154,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         let run = screen::action_tx(scope, {
             let (directory, path) = (directory.to_owned(), path.clone());
             move |s, tx| {
-                if !has_session(s) {
+                if !can_preview(s) {
                     return;
                 }
                 let was_detached = s.files.as_ref().is_some_and(|ui| ui.detached);
@@ -183,6 +183,9 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                                 ui.close_mission_reader();
                             }
                         }
+                        if s.screen.is_launcher() {
+                            tx.instant();
+                        }
                     }
                     Some(false) => {
                         if was_detached {
@@ -192,6 +195,8 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                                 target_os = "linux"
                             ))]
                             crate::files::detached::sync(s, tx);
+                        } else if s.screen.is_launcher() {
+                            tx.instant();
                         } else {
                             let bounds = s.tool_diff_preferences.history_bounds.get();
                             s.transcript_display.reading_mut().restore_position(
@@ -211,7 +216,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
             &EYE,
             run,
         );
-        preview.disabled = !ready || !has_session(s);
+        preview.disabled = !ready || !can_preview(s);
         preview.checked = Some(ui.previews(path));
         items.push(Rc::new(preview));
     }
@@ -373,12 +378,12 @@ fn owns(ui: &Ui, directory: &str, path: &str) -> bool {
         && ui.rows.iter().any(|row| row.entry.path == path)
 }
 
-pub(super) fn has_session(s: &State) -> bool {
-    !s.screen.is_launcher()
+fn can_preview(s: &State) -> bool {
+    !s.launcher_replaces_project()
         && s.workspace
             .as_ref()
             .and_then(|ui| ui.active_session())
-            .is_some_and(|id| !matches!(id, "" | "info"))
+            .is_none_or(|id| !matches!(id, "" | "info"))
         && !s
             .git
             .owner

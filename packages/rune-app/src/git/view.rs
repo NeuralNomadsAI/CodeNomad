@@ -121,14 +121,15 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
                 .key("git-mutation-message"),
         );
     }
-    let workspace_shows_no_session = ui.mode == Mode::Workspace && s.files.is_some();
-    if !workspace_shows_no_session && ui.backend.session.is_empty() {
+    if ui.backend.session.is_empty() {
         let no_session_key = match ui.mode {
-            Mode::Workspace => "filesPanel.noSessionSelected",
-            Mode::Changes => "instanceShell.gitChanges.noSessionSelected",
-            Mode::History => "gitPanel.commits.noSessionSelected",
+            Mode::Workspace => None,
+            Mode::Changes => Some("instanceShell.gitChanges.noSessionSelected"),
+            Mode::History => Some("gitPanel.commits.noSessionSelected"),
         };
-        panel = panel.child(theme::note(t(no_session_key), "status").key("git-no-session"));
+        if let Some(no_session_key) = no_session_key {
+            panel = panel.child(theme::note(t(no_session_key), "status").key("git-no-session"));
+        }
     }
     let body = if ui.mode == Mode::Workspace {
         workspace

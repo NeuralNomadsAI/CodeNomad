@@ -196,10 +196,6 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         .full_width()
         .remaining()
         .key("files-panel")
-        .children(
-            (ui.shell_managed && !super::actions::has_session(s))
-                .then(|| feedback::status_note(t("filesPanel.noSessionSelected"))),
-        )
         .child(
             ui.tree_scroll
                 .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll")

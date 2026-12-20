@@ -232,11 +232,17 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
     let close = document_state_action_tx(s, |s, tx| {
         if let Some(ui) = &mut s.files {
             ui.close_reader();
-            super::return_to_chat(s, tx);
+        } else {
+            return;
         }
+        super::return_to_chat(s, tx);
     });
-    let close_btn =
-        close_button(CloseKind::Window, t("gitPanel.backChat"), close).key("file-close");
+    let close_label = if s.screen.is_launcher() {
+        t("sessionPreview.close")
+    } else {
+        t("gitPanel.backChat")
+    };
+    let close_btn = close_button(CloseKind::Window, close_label, close).key("file-close");
     let read_only = !matches!(kind, Some(Kind::Text(_))) || !ui.document.editable();
     let status = match (ui.document.dirty(), read_only, folded_read_only) {
         (true, true, _) => Some(format!(

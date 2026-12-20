@@ -132,12 +132,20 @@ pub(crate) fn reader(s: &State, attach: AttachHooks) -> El {
     layout::with_source_palette(|| reader::content(s, attach))
 }
 
-pub(super) fn return_to_chat(s: &mut State, tx: &mut rune::Tx) {
-    let bounds = s.tool_diff_preferences.history_bounds.get();
-    s.transcript_display
-        .reading_mut()
-        .restore_position(s.reader.as_ref(), bounds, tx);
-    tx.focus("composer", tx.focus_visible());
+pub(crate) fn return_to_chat(s: &mut State, tx: &mut rune::Tx) {
+    let focus_visible = tx.focus_visible() || tx.by_keys();
+    if s.screen.is_launcher() {
+        tx.instant();
+        if s.no_session_composer_active() {
+            tx.focus_when_shown("composer", focus_visible);
+        }
+    } else {
+        let bounds = s.tool_diff_preferences.history_bounds.get();
+        s.transcript_display
+            .reading_mut()
+            .restore_position(s.reader.as_ref(), bounds, tx);
+        tx.focus("composer", focus_visible);
+    }
 }
 
 pub(crate) fn in_shell(s: &State, attach: AttachHooks) -> El {

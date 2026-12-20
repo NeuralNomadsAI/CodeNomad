@@ -6,7 +6,7 @@ L’onglet **Fichiers** du panneau droit réunit la navigation dans les copies d
 
 1. Ouvrez **Fichiers** et choisissez **Espace de travail**.
 2. Sélectionnez **Worktree à consulter** pour changer de copie ; développez les dossiers au besoin.
-3. Cliquez sur une ligne de fichier pour la sélectionner. Utilisez son œil pour ouvrir ou fermer l’aperçu central.
+3. Cliquez sur une ligne de fichier pour la sélectionner. Utilisez son œil pour ouvrir ou fermer l’aperçu central, même sans session active. Fermer l’aperçu revient à la vue du projet ; démarrer ou sélectionner une conversation le ferme.
 4. Utilisez **Actualiser** si l’instantané visible doit être revérifié.
 
 | Mode | Lectures | Effet sur la conversation |
