@@ -17,6 +17,7 @@ mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::host;
 mod launcher;
+mod links;
 mod mission_seen;
 mod missions;
 mod panel_layout;
@@ -614,7 +615,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     #[cfg(all(not(target_arch = "wasm32"), mobile))]
     platform::launch::sync(s, false);
-    workspace::capture_files_mode(s);
+    workspace::poll_surface_capture(s, now, tx);
     // Last, so the native menu bar reflects every dialog and state this poll settled.
     changed |= platform::titlebar::poll(s);
     if changed {

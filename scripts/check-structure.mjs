@@ -7,6 +7,7 @@
  *
  * Usage:
  *   bun scripts/check-structure.mjs          # verify against scripts/structure-baseline.json
+ *   bun scripts/check-structure.mjs --triangles # also show three-domain cycles and their source files
  *   bun scripts/check-structure.mjs --update # tighten scripts/structure-baseline.json after checking
  */
 import { execFileSync } from "node:child_process"
@@ -237,7 +238,7 @@ function resolveExternalRustTests(rootList, testList, prodList, validDomains) {
   return { isExternalTestOnly, targetsByRel }
 }
 
-export function collectMetrics(rootDir, trackedFiles = listTrackedFiles(rootDir)) {
+export function collectMetrics(rootDir, trackedFiles = listTrackedFiles(rootDir), triangles) {
   const oversizedFiles = {}
   const pendingRustLineCounts = new Map()
   const externalTestPaths = new Set()
@@ -342,28 +343,34 @@ export function collectMetrics(rootDir, trackedFiles = listTrackedFiles(rootDir)
       recordRustLineLimit(rel, isExternalTestOnly(rel))
     }
 
-    const edges = new Set()
+    const edges = new Map(domains.map(domain => [domain, new Map()]))
     for (const src of domains) {
+      const outgoing = edges.get(src)
       for (const { rel } of byDomain.get(src)) {
         const externalTest = isExternalTestOnly(rel)
         recordRustLineLimit(rel, externalTest)
         if (externalTest) continue
         for (const target of targetsByRel.get(rel) ?? []) {
-          if (target !== src) edges.add(`${src}->${target}`)
+          if (target === src || !validDomains.has(target)) continue
+          if (!outgoing.has(target) || rel < outgoing.get(target)) outgoing.set(target, rel)
         }
       }
     }
     const pairs = []
-    for (let i = 0; i < domains.length; i++) {
-      for (let j = i + 1; j < domains.length; j++) {
-        const a = domains[i]
-        const b = domains[j]
-        if (edges.has(`${a}->${b}`) && edges.has(`${b}->${a}`)) {
-          pairs.push(`${a} <-> ${b}`)
+    // Start at the smallest domain so each directed cycle appears once.
+    for (const [a, outgoing] of edges) {
+      for (const [b, ab] of outgoing) {
+        if (b <= a) continue
+        if (edges.get(b).has(a)) pairs.push(`${a} <-> ${b}`)
+        if (!triangles) continue
+        for (const [c, bc] of edges.get(b)) {
+          if (c <= a) continue
+          const ca = edges.get(c).get(a)
+          if (ca) triangles.push(`${root}: ${a} -> ${b} -> ${c} -> ${a}\n  ${ab}\n  ${bc}\n  ${ca}`)
         }
       }
     }
-    cycles[root] = pairs
+    cycles[root] = pairs.sort(compareCodeUnits)
   }
 
   if (otherRustRoots.length > 0 || otherRustMods.length > 0) {
@@ -381,6 +388,7 @@ export function collectMetrics(rootDir, trackedFiles = listTrackedFiles(rootDir)
     }
   }
 
+  triangles?.sort(compareCodeUnits)
   const result = {
     thresholds: {
       sourceLines: MAX_SOURCE_LINES,
@@ -446,7 +454,12 @@ function main() {
   }
 
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"))
-  const metrics = collectMetrics(rootDir)
+  const triangles = process.argv.includes("--triangles") ? [] : undefined
+  const metrics = collectMetrics(rootDir, undefined, triangles)
+  if (triangles) {
+    for (const cycle of triangles) console.log(cycle)
+    console.log(`${triangles.length} three-domain cycles (informational).`)
+  }
   const violations = compareAgainstBaseline(metrics, baseline)
 
   if (violations.length > 0) {
@@ -466,7 +479,7 @@ function main() {
   const cycleCount = Object.values(metrics.cycles).reduce((n, arr) => n + arr.length, 0)
   console.log(
     `Structure check OK (${Object.keys(metrics.oversizedFiles).length} oversized tracked, ` +
-      `${cycleCount} cycles, ${metrics.missionsGlobals.length} missions-v3 globals).`,
+      `${cycleCount} bidirectional pairs, ${metrics.missionsGlobals.length} missions-v3 globals).`,
   )
 }
 

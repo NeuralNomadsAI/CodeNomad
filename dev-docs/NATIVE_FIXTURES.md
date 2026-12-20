@@ -146,11 +146,11 @@ bun scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-bina
 `RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute paths to binaries built from the checkout.
 With `CARGO_TARGET_DIR` set, both debug binaries are read from that directory.
 Otherwise the server uses `packages/server-rs/target/debug` and the launcher uses
-`target/debug` at the checkout root. Install the OpenCode 2.6.4 platform package in
+`target/debug` at the checkout root. Install the OpenCode 2.6.6 platform package in
 a private prefix and pass its native executable. For Windows x64:
 
 ```sh
-npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.6.4
+npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.6.6
 ```
 
 Use `<private-prefix>/node_modules/@opencode/cli-windows-x64/bin/opencode.exe`.
@@ -170,21 +170,12 @@ discards after each run. PATH entries must be free of the platform's PATH delimi
 
 ### Missions
 
-After building the server, launcher and bundled plugins, run each script with
-`bun run <script> -- <absolute-path-to-private-opencode-binary>`:
-
-| Script | Coverage |
-|---|---|
-| `test:missions-native-contract` | Installed bundle, native tool loop, and empty schedule read. Run with both OpenCode 2.4.2 and 2.6.4 in separate private prefixes. |
-| `test:mission-document-native` | Prepared document, creation receipt, and authenticated exactly-once Play. |
-| `test:missions-activation-native` | Global plugin controls, two Locations, and tool visibility in one existing conversation. |
-| `test:missions-native-family-control` | Depth-three Pause, Play and Stop with parked native child results. |
-| `test:missions-native-trajectory` | Parallel native returns, Wayfinder decisions and blind Compare. |
-| `test:missions-native` | Independent admissions, recovery, CRUD and cleanup, lifecycle, presence, paged reads and journal history. |
-
-`test:missions-native` accepts an optional final argument: `admissions`, `cleanup`,
-`lifecycle`, `presence`, `panel`, or `history`. Each case starts its own fixture
-and closes it before the next case.
+Run `bun run test:missions-v3-native <absolute-path-to-private-opencode-binary>`.
+The [native probe](../scripts/test-missions-v3-native.mjs) loads the Mission plugin
+from source in an isolated OpenCode service. It exercises migration of stored rules,
+recursive creation and rollups, schedule and coordinator edits, revision conflicts,
+cascading controls and deletion. For races involving a late reply, a lost receipt
+or a suspended schedule, start with the [transition diagnostics](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics).
 
 ### Workspace and session fixtures
 

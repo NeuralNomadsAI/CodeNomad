@@ -40,6 +40,58 @@ pub(super) struct PendingPackage {
     target: String,
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn settled_barrier_keeps_catalog_locked_until_local_activation_is_applied() {
+    use super::super::integration_tests::{catalog, poll, setup, until};
+    use crate::files::test_http::Http;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = setup(&http).await;
+        let panel = &mut rt.state.status_services.plugins;
+        let guard = barrier::try_begin(
+            Kind::Plugins,
+            &http.backend.base,
+            panel.confirmed_settled_id,
+            panel.observer,
+            rt.state.wake.clone(),
+        )
+        .unwrap();
+        let (tx, rx) = bounded(1);
+        panel.write_active = true;
+        panel.pending_activation = Some(PendingActivation {
+            id: guard.id(),
+            location_epoch: panel.location_epoch,
+            name: "blender-plugin".into(),
+            scope: Scope::Global,
+            enabled: false,
+            rx,
+        });
+        // Model the frame where the barrier has settled but poll_writes missed the reply.
+        guard.finish(Ok(()));
+        poll(&mut rt, 1.1);
+        let panel = &rt.state.status_services.plugins;
+        assert!(panel.mutations_locked());
+        assert!(!panel.catalog_reading());
+        let result = ActivationResult {
+            snapshot: panel.snapshot.clone().unwrap(),
+            reload_pending: false,
+        };
+        assert!(tx.try_send(Ok(result)).is_ok());
+        poll(&mut rt, 1.2);
+        let panel = &rt.state.status_services.plugins;
+        assert!(!panel.mutations_locked());
+        assert!(panel.catalog_reading());
+        let request = http.accept().await;
+        assert!(request.header.contains("/integrations?"));
+        request.reply(200, catalog()).await;
+        until(&mut rt, 1.3, |s| {
+            s.status_services.plugins.integrations_writable()
+        });
+    });
+}
+
 impl PluginsPanel {
     pub(in crate::shell::status_services) fn is_install_pending(
         &self,

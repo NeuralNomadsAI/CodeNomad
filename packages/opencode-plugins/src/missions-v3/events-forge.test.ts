@@ -199,3 +199,244 @@ describe("forge event criteria entered in the calendar editor", () => {
     assert.equal(await observe({ ...condition, activity: "all" }, [], [row]), "changed")
   })
 })
+
+function alert(number: number, updated_at = before, state = "open") {
+  return {
+    number,
+    state,
+    html_url: `https://github.com/org/repo/security/dependabot/${number}`,
+    created_at: before,
+    updated_at,
+  }
+}
+
+describe("github-security-alert Dependabot cursor pagination", () => {
+  const alertCondition = { kind: "github-security-alert", repository: source.repository } as const
+
+  it("queries Dependabot alerts without page= and stops after one full page despite Link rel=next", async () => {
+    const requests: string[] = []
+    let alerts = Array.from({ length: 25 }, (_, i) => alert(30 - i, before))
+    const deps: EventEvaluatorDeps = {
+      githubTransport: () => ({
+        access: "cli",
+        request: async endpoint => {
+          requests.push(endpoint)
+          const parsed = new URL(endpoint, "https://api.github.com")
+          if (parsed.searchParams.has("page")) {
+            return {
+              status: 400,
+              headers: new Map(),
+              body: JSON.stringify({ message: "Pagination using the page parameter is not supported." }),
+            }
+          }
+          return {
+            status: 200,
+            headers: new Map([
+              ["link", '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=Y3Vyc29yLTE%3D>; rel="next"'],
+            ]),
+            body: JSON.stringify(alerts),
+          }
+        },
+      }),
+    }
+
+    const baseline = await evaluateConditions([alertCondition], "/repo", [], deps)
+    assert.equal(baseline.status, "unchanged", baseline.error)
+    assert.deepEqual(requests, ["repos/org/repo/dependabot/alerts?per_page=25"])
+
+    const steady = await evaluateConditions([alertCondition], "/repo", baseline.checkpoints, deps)
+    assert.equal(steady.status, "unchanged", steady.error)
+    assert.equal(requests.length, 2)
+
+    alerts = [alert(31, after), ...alerts.slice(0, 24)]
+    const created = await evaluateConditions([alertCondition], "/repo", steady.checkpoints, deps)
+    assert.equal(created.status, "changed", created.error)
+    assert.equal(requests.length, 3)
+
+    const replay = await evaluateConditions([alertCondition], "/repo", created.checkpoints, deps)
+    assert.equal(replay.status, "unchanged", replay.error)
+
+    alerts = [{ ...alerts[0]!, state: "dismissed", updated_at: "2026-01-01T12:00:00Z" }, ...alerts.slice(1)]
+    const updated = await evaluateConditions([alertCondition], "/repo", replay.checkpoints, deps)
+    assert.equal(updated.status, "changed", updated.error)
+  })
+
+  it("advances sparse Dependabot windows using only the after cursor and caps pagination at four pages", async () => {
+    const requests: string[] = []
+    let pages: Array<{ rows: ReturnType<typeof alert>[]; link?: string }> = [
+      {
+        rows: [alert(10, before)],
+        link: '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur%2B1%3D>; rel="next"',
+      },
+      {
+        rows: [alert(9, before)],
+        link: '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&before=prev1>; rel="prev", <https://api.github.com/repos/org/repo/dependabot/alerts?per_page=25&after=cur2>; rel="next"',
+      },
+      {
+        rows: [alert(8, before)],
+        link: '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&before=prev2>; rel="prev"',
+      },
+    ]
+    const deps: EventEvaluatorDeps = {
+      githubTransport: () => ({
+        access: "cli",
+        request: async endpoint => {
+          requests.push(endpoint)
+          assert.ok(endpoint.startsWith("repos/org/repo/dependabot/alerts?per_page=25"), endpoint)
+          const parsed = new URL(endpoint, "https://api.github.com")
+          assert.equal(parsed.searchParams.has("page"), false)
+          const cursor = parsed.searchParams.get("after")
+          const idx = cursor === null ? 0 : cursor === "cur+1=" ? 1 : cursor === "cur2" ? 2 : cursor === "cur3" ? 3 : 4
+          const page = pages[idx]!
+          const headers = new Map<string, string>()
+          if (page.link) headers.set("link", page.link)
+          return { status: 200, headers, body: JSON.stringify(page.rows) }
+        },
+      }),
+    }
+
+    const baseline = await evaluateConditions([alertCondition], "/repo", [], deps)
+    assert.equal(baseline.status, "unchanged", baseline.error)
+    assert.deepEqual(requests, [
+      "repos/org/repo/dependabot/alerts?per_page=25",
+      "repos/org/repo/dependabot/alerts?per_page=25&after=cur%2B1%3D",
+      "repos/org/repo/dependabot/alerts?per_page=25&after=cur2",
+    ])
+
+    pages[2] = { ...pages[2]!, rows: [alert(8, after)] }
+    const changed = await evaluateConditions([alertCondition], "/repo", baseline.checkpoints, deps)
+    assert.equal(changed.status, "changed", changed.error)
+
+    requests.length = 0
+    pages = [
+      { rows: [alert(10)], link: '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur%2B1%3D>; rel="next"' },
+      { rows: [alert(9)], link: '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur2>; rel="next"' },
+      { rows: [alert(8)], link: '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur3>; rel="next"' },
+      { rows: [alert(7)], link: '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur4>; rel="next"' },
+    ]
+    const capped = await evaluateConditions([alertCondition], "/repo", changed.checkpoints, deps)
+    assert.equal(capped.status, "changed", capped.error)
+    assert.equal(requests.length, 4)
+
+    const validHeaderVariants = [
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur2>; rel=next',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur2>; REL="NEXT"',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur2>; title="a, \\"b\\"; c"; rel="prev next"',
+    ]
+    for (const link of validHeaderVariants) {
+      requests.length = 0
+      pages = [
+        { rows: [alert(10)], link },
+        { rows: [alert(9)] },
+        { rows: [alert(8)] },
+      ]
+      const res = await evaluateConditions([alertCondition], "/repo", [], deps)
+      assert.equal(res.status, "unchanged", `${link}: ${res.error}`)
+      assert.deepEqual(requests, [
+        "repos/org/repo/dependabot/alerts?per_page=25",
+        "repos/org/repo/dependabot/alerts?per_page=25&after=cur2",
+      ])
+    }
+  })
+
+  it("refuses unsafe or broken Link cursors and preserves all checkpoints in multi-condition rules", async () => {
+    const conditions: MissionEventConditionV3[] = [
+      { kind: "github-issue", repository: source.repository },
+      { kind: "github-pull-request", repository: source.repository },
+      alertCondition,
+    ]
+    const requests: string[] = []
+    let badLink: string | undefined
+    let emptyAlertPage = false
+    let alertStatus = 200
+    let repeatLoop = false
+    const deps: EventEvaluatorDeps = {
+      githubTransport: () => ({
+        access: "cli",
+        request: async endpoint => {
+          requests.push(endpoint)
+          assert.ok(!/^https?:\/\//i.test(endpoint), `must not follow external URL: ${endpoint}`)
+          if (endpoint.startsWith("repos/org/repo/dependabot/alerts")) {
+            if (alertStatus !== 200) return { status: alertStatus, headers: new Map(), body: "{}" }
+            const headers = new Map<string, string>()
+            if (repeatLoop) {
+              headers.set("link", '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=same>; rel="next"')
+            } else if (badLink !== undefined) {
+              headers.set("link", badLink)
+            }
+            return { status: 200, headers, body: JSON.stringify(emptyAlertPage ? [] : [alert(1, before)]) }
+          }
+          if (endpoint.startsWith("repos/org/repo/issues?")) {
+            return { status: 200, headers: new Map(), body: JSON.stringify([issue(1, "alice", before)]) }
+          }
+          if (endpoint.startsWith("repos/org/repo/pulls?")) {
+            return { status: 200, headers: new Map(), body: JSON.stringify([pull(2, "alice", before)]) }
+          }
+          throw new Error(`Unexpected endpoint: ${endpoint}`)
+        },
+      }),
+    }
+
+    const baseline = await evaluateConditions(conditions, "/repo", [], deps)
+    assert.equal(baseline.status, "unchanged", baseline.error)
+    assert.equal(baseline.checkpoints.length, 3)
+    assert.ok(requests.some(r => r.startsWith("repos/org/repo/issues?") && r.includes("&page=1")))
+    assert.ok(requests.some(r => r.startsWith("repos/org/repo/pulls?") && r.includes("&page=1")))
+    assert.ok(requests.includes("repos/org/repo/dependabot/alerts?per_page=25"))
+
+    const hostileLinks = [
+      '<https://evil.example/repositories/424242/dependabot/alerts?per_page=25&after=steal>; rel="next"',
+      '<http://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=downgrade>; rel="next"',
+      '<https://user:pass@api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=creds>; rel="next"',
+      '<https://api.github.com/repos/other/repo/dependabot/alerts?per_page=25&after=foreign>; rel="next"',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25>; rel="next"',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=a&after=b>; rel="next"',
+      `<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=${"a".repeat(513)}>; rel="next"`,
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur\t1>; rel="next"',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur%0a1>; rel="next"',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur1>; rel="next" junk',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur1>; rel=next junk',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur1>; rel=prev next',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur1>; rel="next"; bad param',
+      '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=a>; rel="next", <https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=b>; rel="next"',
+      'not-a-valid-link-header',
+    ]
+    for (const link of hostileLinks) {
+      requests.length = 0
+      badLink = link
+      const res = await evaluateConditions(conditions, "/repo", baseline.checkpoints, deps)
+      assert.equal(res.status, "unread", link)
+      assert.deepEqual(res.checkpoints, baseline.checkpoints)
+      assert.equal(requests.filter(r => r.startsWith("repos/org/repo/dependabot/alerts")).length, 1)
+    }
+
+    // Per RFC 8288 §3.3, only the first rel parameter on a link-value counts (prev ignores later rel="next").
+    requests.length = 0
+    badLink = '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=ignored>; rel="prev"; rel="next"'
+    const ignoredSecondRel = await evaluateConditions(conditions, "/repo", baseline.checkpoints, deps)
+    assert.equal(ignoredSecondRel.status, "unchanged", ignoredSecondRel.error)
+    assert.equal(requests.filter(r => r.startsWith("repos/org/repo/dependabot/alerts")).length, 1)
+
+    badLink = undefined
+    repeatLoop = true
+    requests.length = 0
+    const repeated = await evaluateConditions(conditions, "/repo", baseline.checkpoints, deps)
+    assert.equal(repeated.status, "unread")
+    assert.deepEqual(repeated.checkpoints, baseline.checkpoints)
+    assert.equal(requests.filter(r => r.startsWith("repos/org/repo/dependabot/alerts")).length, 2)
+
+    repeatLoop = false
+    emptyAlertPage = true
+    badLink = '<https://api.github.com/repositories/424242/dependabot/alerts?per_page=25&after=cur1>; rel="next"'
+    const empty = await evaluateConditions(conditions, "/repo", baseline.checkpoints, deps)
+    assert.equal(empty.status, "unread")
+    assert.deepEqual(empty.checkpoints, baseline.checkpoints)
+
+    emptyAlertPage = false
+    badLink = undefined
+    alertStatus = 400
+    const failed = await evaluateConditions(conditions, "/repo", baseline.checkpoints, deps)
+    assert.equal(failed.status, "unread")
+    assert.deepEqual(failed.checkpoints, baseline.checkpoints)
+  })
+})

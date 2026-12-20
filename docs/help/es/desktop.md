@@ -48,7 +48,7 @@ Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes 
 
 La restauración puede recuperar pestañas de espacios de trabajo o SideCars, sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Las pestañas, los borradores y la disposición se guardan por ventana. Borrar el estado de inicio elimina esos datos guardados de esta ventana y conserva la configuración de CodeNomad y las conversaciones de OpenCode. Guarda antes en otro lugar los borradores importantes sin enviar.
 
-Cada pestaña de proyecto restaura su propia selección del panel derecho, modo de Archivos y lector y selección de Misión, incluidas las pestañas duplicadas de la misma conversación. Las URL y el historial guardados del navegador se reabren a petición; consulta [Vistas previas del navegador y SideCars](browser-sidecars.md#session-browser).
+Cada pestaña de proyecto restaura su propia selección del panel derecho, modo de Archivos y lector y selección de Misión, incluidas las pestañas duplicadas de la misma conversación. Para las páginas guardadas, consulta [Vistas previas del navegador y SideCars](browser-sidecars.md#session-browser).
 
 En **Configuración**, los controles de inicio usan la ventana desde la que se abrieron o la usada más recientemente si aquella está cerrada o se desconoce. Antes de aplicar cambios, muestran los valores de la ventana actual. Abre **Configuración** desde la ventana o ubicación del proyecto que quieras configurar. Si se reabre al iniciar, los controles de proyecto se conectan cuando se abra el proyecto. Si la carpeta está en varias pestañas, abre **Configuración** desde la pestaña correspondiente.
 

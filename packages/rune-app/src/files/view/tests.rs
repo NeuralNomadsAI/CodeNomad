@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 mod editor;
 mod markdown;
+mod markdown_scroll;
 mod reading;
 mod resize;
 mod search_and_copy;

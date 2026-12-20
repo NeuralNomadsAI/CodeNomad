@@ -48,7 +48,7 @@ Pour les profils desktop et la configuration, définissez `CODENOMAD_PROFILE` et
 
 La restauration peut rouvrir les onglets d’espaces de travail ou de SideCars et les sessions actives, et rétablir les textes non envoyés, le défilement, les panneaux, la position des fenêtres et le zoom. Les onglets, brouillons et dispositions sont enregistrés par fenêtre. Effacer l’état de démarrage retire ces éléments enregistrés pour cette fenêtre et conserve la configuration de CodeNomad et les conversations OpenCode. Enregistrez d’abord ailleurs tout brouillon important.
 
-Chaque onglet de projet retrouve sa propre sélection du panneau droit, son mode Fichiers ainsi que son lecteur et sa sélection de Mission, y compris lorsque plusieurs onglets affichent la même conversation. Les URL et l’historique du navigateur enregistrés se rouvrent à la demande ; voir [Aperçus navigateur et SideCars](browser-sidecars.md#session-browser).
+Chaque onglet de projet retrouve sa propre sélection du panneau droit, son mode Fichiers ainsi que son lecteur et sa sélection de Mission, y compris lorsque plusieurs onglets affichent la même conversation. Pour les pages enregistrées, voir [Aperçus navigateur et SideCars](browser-sidecars.md#session-browser).
 
 Dans **Paramètres**, les commandes de restauration concernent la fenêtre d’origine ou la dernière fenêtre utilisée si celle-ci est fermée ou inconnue. Elles affichent les valeurs de la fenêtre visée avant d’appliquer un changement. Ouvrez **Paramètres** depuis la fenêtre ou l’emplacement de projet à configurer. À la réouverture au lancement, les commandes du projet se reconnectent après son ouverture. Si le dossier est ouvert dans plusieurs onglets, rouvrez **Paramètres** depuis l’onglet voulu.
 

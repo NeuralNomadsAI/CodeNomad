@@ -140,6 +140,9 @@ pub(super) fn poll_frame(s: &mut App, tx: &mut Tx) -> bool {
                     && let Some(updated) = entry.record_frame_location(&path, key, action)
                 {
                     s.preview.platform.record_location(&entry.resolved_url);
+                    if updated {
+                        s.preview.note_history_changed(&id);
+                    }
                     changed |= updated;
                 }
             }

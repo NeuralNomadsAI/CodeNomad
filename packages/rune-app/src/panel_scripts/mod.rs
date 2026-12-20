@@ -51,6 +51,7 @@ mod viewport_stream {
         _integration: &str,
         _endpoint: DirectEndpoint,
         _session: Option<String>,
+        _initial_state: Option<serde_json::Value>,
         _wake: codenomad_client::Wake,
     ) {
     }

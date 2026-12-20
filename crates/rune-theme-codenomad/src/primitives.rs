@@ -194,13 +194,26 @@ pub(crate) fn vertical_divider() -> El {
     vertical_divider_with("border-divider")
 }
 
-/// Ghost keybind hint backed by `rune_kit::Keybind` (keeps authored case and enforces LTR).
-pub(crate) fn keybind_hint(hint: &str) -> El {
-    let k = crate::kit(layout::dark());
+fn keybind_spec(hint: &str) -> rune_kit::Keybind {
     rune_kit::Keybind::new(&[hint])
         .keep_case()
         .variant(rune_kit::KeybindVariant::Ghost)
-        .build(&k)
+}
+
+/// Ghost keybind hint backed by `rune_kit::Keybind` (keeps authored case and enforces LTR).
+pub(crate) fn keybind_hint(hint: &str) -> El {
+    let k = crate::kit(layout::dark());
+    keybind_spec(hint).build(&k)
+}
+
+/// Ghost keybind hint built only when its pre-layout width fits within `max_width`.
+pub(crate) fn keybind_hint_within(hint: &str, max_width: f32) -> Option<El> {
+    if max_width <= 0.0 || max_width.is_nan() {
+        return None;
+    }
+    let k = crate::kit(layout::dark());
+    let keybind = keybind_spec(hint);
+    (keybind.measure_width(&k) <= max_width).then(|| keybind.build(&k))
 }
 
 /// Wrapping small caption text (`TextRole::Small`, inherited ink).
@@ -261,7 +274,7 @@ pub fn scroll() -> El {
 }
 
 /// Scroll-offset bookmark preserved across view remounts.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ScrollBookmark(pub(crate) Rc<Cell<(f32, bool)>>);
 
 impl ScrollBookmark {
@@ -269,22 +282,40 @@ impl ScrollBookmark {
         self.0.set((self.0.get().0, true));
     }
 
+    pub fn set_for_remount(&self, offset: f32) {
+        if offset.is_finite() {
+            self.0.set((offset.max(0.0), true));
+        }
+    }
+
+    pub fn scroll_y(&self) -> f32 {
+        self.0.get().0
+    }
+
+    pub fn observe(&self, offset: f32) {
+        if !self.0.get().1 && offset.is_finite() {
+            self.0.set((offset, false));
+        }
+    }
+
+    pub fn restore(&self, key: &'static str, tx: &mut rune::Tx) -> bool {
+        let (offset, queued) = self.0.get();
+        if queued {
+            self.0.set((offset, false));
+            tx.scroll_to_instant(key, 0.0, offset);
+            return true;
+        }
+        false
+    }
+
     pub fn apply<S: 'static>(&self, viewport: El, key: &'static str) -> El {
-        let save = self.0.clone();
-        let restore = self.0.clone();
+        let save = self.clone();
+        let restore = self.clone();
         viewport
             .key(key)
-            .on_scroll_offset(move |position| {
-                if !save.get().1 {
-                    save.set((position.offset[1], false));
-                }
-            })
+            .on_scroll_offset(move |position| save.observe(position.offset[1]))
             .on_layout_tx(move |_: &mut S, _, tx| {
-                let (offset, queued) = restore.get();
-                if queued {
-                    restore.set((offset, false));
-                    tx.scroll_to_instant(key, 0.0, offset);
-                }
+                let _ = restore.restore(key, tx);
             })
     }
 }

@@ -975,6 +975,7 @@ fn expand_chevron_mounts_only_for_sessions_with_visible_children() {
                 title: "Leaf session".into(),
             },
         ];
+        l.listed_sessions = l.sessions.iter().map(|row| row.id.clone()).collect();
     }
 
     let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));

@@ -3,7 +3,7 @@
 ## Discover commands and open help {#discover-commands}
 
 1. Open **Command Palette** using `Ctrl+Shift+P` on Windows/Linux or `Cmd+Shift+P` on macOS, or use its visible button/menu item.
-2. Type an action name. The palette includes application actions and the current Location's custom commands; availability depends on the active view.
+2. Type an action name. The palette includes application actions and the current Location's custom commands; availability depends on the active view. Commands with an active shortcut show it beside the action when space allows, including in the header overflow menu.
 3. Run **Open help** to open this guide in the current UI language in an external browser context. Native **Help → CodeNomad Help** opens the same guide. **Support CodeNomad** (native **Help → Support CodeNomad**) opens the [Support CodeNomad](sponsor.md) page the same way.
 
 Help leaves the application view and draft untouched. A command being discoverable does not mean it has a customizable shortcut: the shortcut manager covers 68 core configurable actions across clients plus 7 local desktop actions (folder browsing, project-folder, terminal and editor commands), 75 in total, rather than every palette or menu action. It includes palette commands such as **Compact Session**, **Remove Session Tools and Reasoning**, **Undo Last Message**, **Redo Last Message**, **Open help**, **Support CodeNomad** and **About CodeNomad** that start with **No shortcut**.
@@ -15,7 +15,7 @@ Help leaves the application view and draft untouched. A command being discoverab
 3. Use **Clear shortcut** (×) to remove that action's renderer binding, **Reset** to restore its default, or **Reset all** for all renderer bindings.
 4. Resolve warnings on every conflicting row; conflicts are reported, not silently disabled.
 
-Bindings are saved in CodeNomad UI configuration and affect clients sharing that configuration. They do not edit OpenCode's CLI/TUI bindings or native menu accelerators. Recording suppresses app renderer shortcuts, but cannot suppress the operating system or native menu. **Cancel**, focus loss, closing the section or leaving the window ends recording. Bare modifiers and IME composition are ignored; plain Tab/Shift+Tab moves focus, and bare `F6`/`Shift+F6` are reserved for cycling focus between UI regions and floating panels.
+Bindings are saved in CodeNomad UI configuration and affect clients sharing that configuration. They do not edit OpenCode's CLI/TUI bindings or native menu accelerators. On Windows and Linux, in-window application menus show active shortcuts beside matching actions when space allows. Recording suppresses app renderer shortcuts, but cannot suppress the operating system or native menu. **Cancel**, focus loss, closing the section or leaving the window ends recording. Bare modifiers and IME composition are ignored; plain Tab/Shift+Tab moves focus, and bare `F6`/`Shift+F6` are reserved for cycling focus between UI regions and floating panels.
 
 ## Renderer defaults {#renderer-defaults}
 
@@ -50,7 +50,7 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Send side question (`/btw` window) | `Mod+Enter` |
 | Save file (workspace editor) | `Mod+S` |
 
-For a configuration with Enter-to-submit disabled, **Send prompt** defaults to `Mod+Enter` and **Insert new line** to `Enter` or `Shift+Enter`. An explicit shortcut override replaces that default. Use the manager to see the effective binding. On macOS, `Option+Return` stays a line break, so only `Cmd+Shift+Return` sends with the alternate behavior; the composer's **More actions** menu offers the same choice (**Queue message** or **Steer now**) while a session is working. **Clear prompt** runs the composer's own Clear action, including in a new conversation's first draft. Previous/next session cycles the session list; it is not the sidebar's browser-like **Back**/**Forward** history, which has no shortcut.
+For a configuration with Enter-to-submit disabled, **Send prompt** defaults to `Mod+Enter` and **Insert new line** to `Enter` or `Shift+Enter`. An explicit shortcut override replaces that default. Use the manager to see the effective binding. On macOS, `Option+Return` stays a line break, so only `Cmd+Shift+Return` sends with the alternate behavior; the composer's **More actions** menu offers the same choice (**Queue message** or **Steer now**) while a session is working. Actions in **More actions** with an active shortcut show it beside the action when space allows. **Clear prompt** runs the composer's own Clear action, including in a new conversation's first draft. Previous/next session cycles the session list; it is not the sidebar's browser-like **Back**/**Forward** history, which has no shortcut.
 
 ## Native keys and platform interception {#native-keys}
 

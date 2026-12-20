@@ -50,6 +50,7 @@ pub struct Ui {
     last_passive: Option<f64>,
     pending: Option<(f64, Changes)>,
     session_preview: bool,
+    rendered_format: bool,
     pub stopped: bool,
 }
 impl Ui {
@@ -163,6 +164,7 @@ impl Ui {
             last_passive: None,
             pending: None,
             session_preview: false,
+            rendered_format: false,
             stopped: false,
         }
     }
@@ -182,13 +184,17 @@ impl Ui {
         self.tree_visible() && self.active && self.online && !self.stopped
     }
     pub fn activate(&mut self, active: bool) {
+        let was_active = self.active;
         self.active = active;
         if !active {
             self.host_width = None;
             self.reader_width = None;
             self.tree_scroll.retain_for_remount();
+            self.presentation.rendered_scroll.retain_for_remount();
             self.pictures.suspend();
             self.actions.revoke();
+        } else if !was_active {
+            self.presentation.rendered_scroll.retain_for_remount();
         }
         self.document.activate(active);
         self.reader.activate(active);
@@ -482,6 +488,47 @@ impl Ui {
             Some(true)
         }
     }
+    pub(crate) fn active_scroll_y(&self) -> u32 {
+        let y = if !self.presentation.source && self.rendered_format {
+            self.presentation.rendered_scroll.scroll_y()
+        } else {
+            self.document.source_viewport().captured_scroll()[1]
+        };
+        if y.is_finite() && y > 0.0 {
+            y.round().min(u32::MAX as f32) as u32
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn open_restored(
+        &mut self,
+        directory: String,
+        path: String,
+        session_preview: bool,
+        source: bool,
+        scroll_y: u32,
+    ) -> bool {
+        let uses_rendered = !source
+            && matches!(
+                super::document::text_format(&path),
+                super::document::Format::Markdown | super::document::Format::Mermaid
+            );
+        if !self.open_at(directory, path, session_preview, None) {
+            return false;
+        }
+        self.presentation.source = source;
+        if scroll_y > 0 {
+            let y = scroll_y as f32;
+            if uses_rendered {
+                self.presentation.rendered_scroll.set_for_remount(y);
+            } else {
+                self.document.set_initial_scroll_y(y);
+            }
+        }
+        true
+    }
+
     pub fn open(&mut self, path: String) {
         self.open_at(self.tree.directory().into(), path, false, None);
     }
@@ -495,6 +542,17 @@ impl Ui {
         self.open_at(directory, path, true, line_target)
     }
 
+    /// Opens a linked document inside the current reader, keeping the reader's
+    /// session-preview kind unchanged.
+    pub(super) fn open_reader_path_at(
+        &mut self,
+        directory: String,
+        path: String,
+        line_target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    ) -> bool {
+        self.open_at(directory, path, self.session_preview, line_target)
+    }
+
     fn open_at(
         &mut self,
         directory: String,
@@ -504,6 +562,10 @@ impl Ui {
     ) -> bool {
         if !self.stopped {
             self.session_preview = session_preview;
+            self.rendered_format = matches!(
+                super::document::text_format(&path),
+                super::document::Format::Markdown | super::document::Format::Mermaid
+            );
             self.pictures.suspend();
             self.presentation.reset();
             if line_target.is_some() {
@@ -516,13 +578,12 @@ impl Ui {
         }
         false
     }
-    pub fn reader_link(&self, target: &str, tx: &mut rune::Tx) {
-        if let Some(url) = self.backend.file_link(target) {
-            let _ = tx.open_url(&url);
-        }
+    pub fn reader_link(&mut self, href: &str, tx: &mut rune::Tx) {
+        super::links::open(self, href, tx);
     }
     pub fn close_reader(&mut self) {
         self.session_preview = false;
+        self.rendered_format = false;
         self.pictures.suspend();
         self.presentation.reset();
         self.document.close();

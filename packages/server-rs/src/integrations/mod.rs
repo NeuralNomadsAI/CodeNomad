@@ -64,30 +64,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/workspaces/{id}/integrations/{integrationId}/{action}/{*rest}", any(not_found))
 }
 
-fn decode_segment(seg: &str) -> Option<std::borrow::Cow<'_, str>> {
-    percent_encoding::percent_decode_str(seg).decode_utf8().ok()
-}
-
-/// True for any path under `/api/workspaces/:id/integrations` (including percent-encoded prefix
-/// segments, `;` query delimiters like Fastify/find-my-way, and unmatched subpaths), used to
-/// enforce `Cache-Control: no-store` on admission refusals and trace redaction.
-pub(crate) fn is_integrations_path(path: &str) -> bool {
-    let path = path.split_once(';').map_or(path, |(head, _)| head);
-    let Some(rest) = path.strip_prefix('/') else {
-        return false;
-    };
-    let mut parts = rest.split('/');
-    let (Some(api), Some(workspaces), Some(ws), Some(integrations)) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    !ws.is_empty()
-        && decode_segment(api).is_some_and(|s| s == "api")
-        && decode_segment(workspaces).is_some_and(|s| s == "workspaces")
-        && decode_segment(integrations).is_some_and(|s| s == "integrations")
-}
-
 /// Strict native JSON response Content-Type check (`application/json` or `application/*+json`).
 pub(crate) fn is_json_content_type(headers: &HeaderMap) -> bool {
     headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|ct| {

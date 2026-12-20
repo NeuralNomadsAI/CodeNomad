@@ -70,7 +70,7 @@ Consulta la [guía del servidor independiente](help/es/server.md) para ver todas
 
 ## Requisitos
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** mínimo, **2.6.4** recomendado.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)**: **2.4.2** mínimo, **2.6.6** recomendado.
 - **[Git](https://git-scm.com/downloads)**: necesario en el `PATH` del backend para repositorios, diffs y worktrees (sin Git, funciona en modo solo carpeta).
 
 ---

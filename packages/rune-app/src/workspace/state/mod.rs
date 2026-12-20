@@ -18,6 +18,8 @@ mod background_restore;
 mod background_restore_tests;
 mod blank_cleanup;
 mod cleanup;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod surface_restore_tests;
 pub(crate) use cleanup::{remove_cleaned_session, session_cleanup_protected};
 mod drafts;
 mod idle_markers;
@@ -100,7 +102,7 @@ pub use panel_state::file_wrap;
 pub(crate) use panel_state::set_files_tab;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub use panel_state::toggle_file_wrap;
-pub use panel_state::{capture_files_mode, panel_width, restore_files_mode};
+pub use panel_state::{capture_files_mode, panel_width, poll_surface_capture, restore_files_mode};
 pub(crate) use panel_state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, has_detached_panels,
     has_unopened_detached_panels, mission_confirmation, mission_delete_open, mission_event,
@@ -175,6 +177,10 @@ pub(super) struct Entry {
     background_only: bool,
     background_restore: Option<background_restore::InFlight>,
     background_restore_attempted: Option<u64>,
+    restore_open_file: Option<super::SavedOpenFile>,
+    restore_preview: bool,
+    pending_scroll_y: Option<u32>,
+    pending_scroll_due: f64,
 }
 impl Entry {
     pub(in crate::workspace) fn key_str(&self) -> &str {
@@ -743,6 +749,10 @@ fn entry(key: String, mut saved: Tab) -> Entry {
         background_only: false,
         background_restore: None,
         background_restore_attempted: None,
+        restore_open_file: None,
+        restore_preview: false,
+        pending_scroll_y: None,
+        pending_scroll_due: 0.0,
     }
 }
 

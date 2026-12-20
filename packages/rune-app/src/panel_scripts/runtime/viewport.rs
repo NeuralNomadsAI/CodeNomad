@@ -272,6 +272,10 @@ impl Lent {
                 && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
             {
                 current.state += 1;
+                let initial_state = answer
+                    .as_ref()
+                    .filter(|state| state["status"] != "unavailable")
+                    .cloned();
                 match allow_direct
                     .then_some(())
                     .and_then(|()| answer.as_ref())
@@ -282,30 +286,21 @@ impl Lent {
                         &key,
                         endpoint,
                         Some(session),
+                        initial_state,
                         wake.clone(),
                     ),
-                    None => viewport_stream::close(
-                        &shared,
-                        &key,
-                        answer
-                            .as_ref()
-                            .is_some_and(|answer| answer["status"] == "unavailable"),
-                    ),
-                }
-                if let Some(state) = answer.filter(|state| state["status"] != "unavailable") {
-                    let mut pushed = shared.pushed_states.lock().unwrap();
-                    shared
-                        .viewport_states
-                        .lock()
-                        .unwrap()
-                        .insert(key.clone(), state.clone());
-                    if let Some(existing) = pushed.iter_mut().find(|(k, _)| k == &key) {
-                        existing.1 = Some(state);
-                    } else {
-                        pushed.push((key, Some(state)));
+                    None => {
+                        viewport_stream::close(
+                            &shared,
+                            &key,
+                            answer
+                                .as_ref()
+                                .is_some_and(|answer| answer["status"] == "unavailable"),
+                        );
+                        if let Some(state) = initial_state {
+                            shared.publish_viewport_state(&key, state);
+                        }
                     }
-                    drop(pushed);
-                    *shared.arrived.lock().unwrap() = true;
                 }
                 wake();
             }

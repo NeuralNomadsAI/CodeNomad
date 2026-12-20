@@ -22,36 +22,60 @@ status.textContent = t.loading
 retry.textContent = t.retry
 retry.addEventListener('click', () => location.reload())
 const observed = globalThis.__codenomadRuneBoot = {locale, state: 'loading', startedMs: performance.now()}
-// A service worker left by an earlier generation of this app intercepts bundle
-// fetches and permanently breaks boot. This bundle registers none, so any
-// foreign registration is stale debris: remove it, clear its caches, reload
-// once. Unregistering does not uncontrol the current page, hence the reload.
+// A 1.x Workbox service worker left at this bundle's scope intercepts fetches
+// and breaks boot. Limit cleanup to identifiable CodeNomad 1.x artifacts at
+// this bundle's scope (`./sw.js` and `workbox-precache-v2-<scope>`) so sibling
+// apps and ambiguous registrations or caches on a shared origin stay untouched.
+// Unregistering does not uncontrol the current page, hence one reload.
 const OWN_SERVICE_WORKERS = []
 const healed = 'codenomadRuneSwHeal'
 try {
   if (navigator.serviceWorker?.getRegistrations) {
     const sw = navigator.serviceWorker
-    const registrations = await sw.getRegistrations()
-    const scriptUrl = ({active, waiting, installing}) => active?.scriptURL ?? waiting?.scriptURL ?? installing?.scriptURL
-    const own = url => {
-      if (!url) return false
-      return OWN_SERVICE_WORKERS.some(candidate => new URL(candidate, location.href).href === new URL(url, location.href).href)
+    const appScope = new URL('./', import.meta.url).href
+    const legacyWorkerUrl = new URL('./sw.js', appScope).href
+    const legacyPrecache = `workbox-precache-v2-${appScope}`
+    const resolveUrl = (url, base) => {
+      if (typeof url !== 'string' || !url.trim()) return null
+      try { return (base ? new URL(url, base) : new URL(url)).href } catch { return null }
     }
-    const foreign = registrations.filter(entry => !own(scriptUrl(entry)))
-    const ownedRegistrations = registrations.filter(entry => own(scriptUrl(entry)))
-    const controlled = sw.controller && !own(sw.controller.scriptURL)
+    const workers = entry => [entry?.active, entry?.waiting, entry?.installing].filter(Boolean)
+    const own = url => {
+      const resolved = resolveUrl(url)
+      if (!resolved) return false
+      return OWN_SERVICE_WORKERS.some(candidate => resolveUrl(candidate, appScope) === resolved)
+    }
+    const isLegacyWorker = url => {
+      const resolved = resolveUrl(url)
+      return resolved !== null && resolved === legacyWorkerUrl && !own(resolved)
+    }
+    const isLegacyRegistration = entry => {
+      const slots = workers(entry)
+      return slots.length > 0 && slots.every(worker => isLegacyWorker(worker.scriptURL)) && resolveUrl(entry?.scope) === appScope
+    }
+    const registrations = await sw.getRegistrations()
+    const ownedRegistrations = registrations.filter(entry => workers(entry).some(worker => own(worker.scriptURL)))
+    const legacy = registrations.filter(isLegacyRegistration)
+    const ambiguousLegacy = registrations.some(entry => {
+      if (isLegacyRegistration(entry)) return false
+      const scope = resolveUrl(entry?.scope)
+      return scope === null || scope === appScope || workers(entry).some(worker => isLegacyWorker(worker.scriptURL))
+    })
+    const legacyController = !ambiguousLegacy && Boolean(sw.controller && isLegacyWorker(sw.controller.scriptURL))
     // one wedged registration must not strand the others unhealed
-    await Promise.allSettled(foreign.map(registration => registration.unregister()))
-    // a foreign controller without a registration entry reloads too, and an
-    // owned worker keeps its own caches out of the sweep
-    if ((foreign.length || controlled) && !ownedRegistrations.length && globalThis.caches?.keys) {
+    await Promise.allSettled(legacy.map(registration => registration.unregister()))
+    // delete only Workbox's scope-qualified precache for this app; unscoped or
+    // foreign caches (including generic names such as asset-cache) stay untouched
+    if ((legacy.length || legacyController) && !ownedRegistrations.length && globalThis.caches?.keys && globalThis.caches?.delete) {
       // a rejecting sweep (SecurityError in private browsing, for example)
       // must not abort the heal before the guarded reload
       try {
-        for (const key of await caches.keys()) await caches.delete(key)
+        for (const key of await caches.keys()) {
+          if (key === legacyPrecache) await caches.delete(key)
+        }
       } catch {}
     }
-    if ((foreign.length || controlled) && !sessionStorage.getItem(healed)) {
+    if ((legacy.length || legacyController) && !sessionStorage.getItem(healed)) {
       sessionStorage.setItem(healed, '1')
       location.reload()
       // the navigation tears the page down; the timeout is an escape for

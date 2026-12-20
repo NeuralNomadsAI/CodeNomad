@@ -55,9 +55,28 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
     let hint = |action: Action| action.hint(desktop);
     match menu {
         Menu::File => {
+            let blocked = (s.titlebar_menu.hooks.shell.shortcut_blocked_for_menu)(s);
             let can_open = (s.titlebar_menu.hooks.shell.can_open_workspace)(s);
-            let can_browse = desktop != Desktop::Windows
-                && !(s.titlebar_menu.hooks.shell.shortcut_blocked_for_menu)(s);
+            let can_browse = desktop != Desktop::Windows && !blocked;
+            let browse_home = can_browse
+                && (s.titlebar_menu.hooks.shell.launcher_replaces_project)(s)
+                && s.screen
+                    .launcher()
+                    .is_some_and(|l| l.connection.is_some() && !l.authentication_required);
+            let workspace_hint = |action: &str| {
+                if can_open && !blocked {
+                    hotkey_hint(s, action)
+                } else {
+                    None
+                }
+            };
+            let open_folder_shortcut = if can_open {
+                workspace_hint("open-workspace-folder")
+            } else if browse_home {
+                hotkey_hint(s, "browse-folder")
+            } else {
+                None
+            };
             let editor_items = Editor::ALL
                 .into_iter()
                 .map(|editor| {
@@ -72,7 +91,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                         editor.display_name(),
                         can_open,
                         None,
-                        None,
+                        workspace_hint(editor.command_id()),
                         move |s, _tx| {
                             (s.titlebar_menu.hooks.shell.open_workspace)(
                                 s,
@@ -88,7 +107,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     t("window.menu.native.openFolder"),
                     can_open || can_browse,
                     None,
-                    None,
+                    open_folder_shortcut,
                     move |s, tx| {
                         if (s.titlebar_menu.hooks.shell.can_open_workspace)(s) {
                             (s.titlebar_menu.hooks.shell.open_workspace)(
@@ -106,7 +125,7 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                     t("window.menu.native.openTerminal"),
                     can_open,
                     None,
-                    None,
+                    workspace_hint("open-workspace-terminal"),
                     |s, _tx| {
                         (s.titlebar_menu.hooks.shell.open_workspace)(s, WorkspaceTarget::Terminal);
                     },
@@ -398,18 +417,26 @@ pub(super) fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMe
                 ),
             ]
         }
-        Menu::Help => help_entries(),
+        Menu::Help => help_entries(s),
     }
 }
 
-pub(super) fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
+pub(super) fn help_entries(s: &State) -> Vec<TitlebarMenuEntry<State>> {
+    let blocked = (s.titlebar_menu.hooks.shell.shortcut_blocked_for_menu)(s);
+    let hint = |action: &str| {
+        if blocked {
+            None
+        } else {
+            hotkey_hint(s, action)
+        }
+    };
     vec![
         menu_item(
             "titlebar-menu-help",
             t("window.menu.native.codenomadHelp"),
             true,
             None,
-            None,
+            hint("open-help"),
             |s, tx| (s.titlebar_menu.hooks.shell.open_help_home)(s, tx),
         ),
         menu_item(
@@ -417,7 +444,7 @@ pub(super) fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             t("commands.openSponsor.label"),
             true,
             None,
-            None,
+            hint("open-sponsor"),
             |s, tx| (s.titlebar_menu.hooks.shell.open_sponsor_page)(s, tx),
         ),
         menu_item(
@@ -437,7 +464,7 @@ pub(super) fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             t("commands.openAbout.label"),
             true,
             None,
-            None,
+            hint("open-about"),
             |s, _| (s.titlebar_menu.hooks.menu.open_info)(s),
         ),
     ]

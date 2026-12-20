@@ -16,7 +16,7 @@ pub(super) fn document_link(s: &State) -> impl Fn(&mut State, &str, &mut rune::T
         .map(|ui| (ui.document.scope(), ui.document.revision()));
     move |s, url, tx| {
         if s.current_scope(&input_scope)
-            && let Some(ui) = s.files.as_ref().filter(|ui| {
+            && let Some(ui) = s.files.as_mut().filter(|ui| {
                 !ui.stopped
                     && !ui.presentation.source
                     && document == Some((ui.document.scope(), ui.document.revision()))
@@ -73,14 +73,21 @@ pub(super) fn rendered_viewport(
         let arm = document_action_tx(s, |ui, tx| {
             if !ui.presentation.source {
                 ui.document.restore_source_scroll();
+                if ui
+                    .presentation
+                    .rendered_scroll
+                    .restore("file-rendered-scroll", tx)
+                {
+                    return;
+                }
             }
             tx.live_only();
         });
         move |s, _, tx| arm(s, tx)
     })
     .on_scroll_offset({
-        let offset = ui.presentation.rendered_scroll.clone();
-        move |scroll| offset.set(scroll.offset[1] as f32)
+        let bookmark = ui.presentation.rendered_scroll.clone();
+        move |scroll| bookmark.observe(scroll.offset[1])
     })
     .on_key(|_: &mut State, key, tx| {
         if matches!(&key.key, rune::Key::Text(text) if text == " ")

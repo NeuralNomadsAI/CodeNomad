@@ -386,7 +386,7 @@ fn wants_html(headers: &HeaderMap) -> bool {
 
 pub async fn admit(State(app): State<Shared>, req: Request, next: Next) -> Result<Response, Error> {
     let no_store_account = remote::is_no_store_account_path(req.uri().path());
-    let no_store_integrations = crate::integrations::is_integrations_path(req.uri().path());
+    let no_store_integrations = crate::auth_types::is_integrations_path(req.uri().path());
     match admit_inner(app, req, next).await {
         Ok(mut response) => {
             if no_store_integrations || (no_store_account && !response.status().is_success()) {

@@ -57,6 +57,33 @@ impl SessionPreview {
         }
     }
 
+    pub(crate) fn from_history(history: BrowserHistory) -> Self {
+        let target_url = history
+            .current()
+            .unwrap_or(codenomad_client::previews::DEFAULT_PREVIEW_URL)
+            .to_owned();
+        Self {
+            address: TextEdit::new(&target_url),
+            resolved_url: target_url.clone(),
+            target_url,
+            history,
+            proxy_token: None,
+            proxy_capability: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            bridge: None,
+            proxy_backend: None,
+            proxy_request_id: 0,
+            native_can_back: false,
+            native_can_forward: false,
+            native_history_known: false,
+            native_restore: None,
+            error: None,
+            loading: false,
+            restricted: false,
+            viewport: Default::default(),
+        }
+    }
+
     pub(crate) fn can_navigate_resolved(&self) -> bool {
         if self.restricted {
             self.proxy_token.is_some() && !self.resolved_url.is_empty()

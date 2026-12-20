@@ -276,7 +276,16 @@ async function readForgeActivity(
       feeds = [{ endpoint: `${repo ? `repos/${repo}/` : ""}notifications?all=true&per_page=${FORGE_PAGE_SIZE}` }]
     } else if (condition.kind === "github-security-alert") {
       if (!repo) throw new Error("github-security-alert requires repository")
-      feeds = [{ endpoint: `repos/${repo}/dependabot/alerts?per_page=${FORGE_PAGE_SIZE}` }]
+      const repoAlertPath = `/repos/${repo.toLowerCase()}/dependabot/alerts`
+      feeds = [{
+        endpoint: `repos/${repo}/dependabot/alerts?per_page=${FORGE_PAGE_SIZE}`,
+        cursor: {
+          origin: "https://api.github.com",
+          acceptsPath: pathname =>
+            /^\/repositories\/\d+\/dependabot\/alerts$/.test(pathname)
+            || pathname.toLowerCase() === repoAlertPath,
+        },
+      }]
     } else {
       if (!repo) throw new Error(`${condition.kind} requires repository`)
       const issue = condition.kind === "github-issue"

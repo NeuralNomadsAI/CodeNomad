@@ -54,14 +54,17 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/meta.rs`, `service.rs`, `workspaces.rs`, `storage.rs` | Server identity, user service mode, workspace lifecycle, per-instance documents |
 | `src/settings/` | YAML owner reads and merge patches, Missions conditions, server identity, OpenCode config file editor |
 | `src/auth/` | Local password session (`auth.json`, bootstrap token, `/login`); paired devices, HTTPS admission, TLS |
+| `src/auth_types/` | Shared route predicates and request types. Local, remote and preview handlers use `is_integrations_path` to preserve `Cache-Control: no-store` on integration refusals. |
 | `src/remote_control/` | Tunnel ownership and launch resume, paired-device management, and the local `pair` command |
-| `src/opencode/` | Shared daemon connection, `/instance` relay, executable validation and update status, OpenCode installation and updates without Node or npm (`install/`) |
+| `src/opencode/` | Shared daemon connection, executable validation and update status, OpenCode installation and updates without Node or npm (`install/`) |
+| `src/opencode_proxy/` | Workspace `/instance` relay, mutation admission and dispatch |
 | `src/events/` | Per-session daemon event routing and SSE backlog thresholds (4 MiB per subscriber, 32 MiB shared). The per-subscriber threshold excludes the largest queued frame. Backlogs fold superseding events; overflow triggers workspace resynchronization. |
 | `src/files/`, `search/`, `git/` | Project files and links, folder browser (any local folder with `--unrestricted-root`), file search, Git status/diff/history/mutations |
 | `src/worktrees/` | Owned checkouts, linked worktrees, location ownership, deletion fence |
 | `src/sessions/` | Pending requests, permission receipts, permission modes, favorites, history navigation |
 | `src/memory/` | Agent memory: private Git store, Preferences routes, native tool bridge |
-| `src/extensions/` | Panel extensions; bundled plugin provisioning, readiness, lifecycle |
+| `src/extensions/` | Panel extensions |
+| `src/bundled_plugins/` | Bundled plugin provisioning, readiness and lifecycle |
 | `src/subagent_depth/` | `subagent-depth` settings and JSONC edits |
 | `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy on loopback and opted-in direct HTTPS |
 | `src/usage.rs` | Settings › Stats: the service's native aggregate and its display cache in `state.yaml` |
@@ -75,7 +78,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 
 ## Develop
 
-Set `CNRS_MUTATION_FENCE_TRACE` to trace session input (`src/opencode/proxy/request.rs`) and linked-worktree deletion (`src/worktrees/linked/remove.rs`).
+Set `CNRS_MUTATION_FENCE_TRACE` to trace session input (`src/opencode_proxy/request.rs`) and linked-worktree deletion (`src/worktrees/linked/remove.rs`).
 
 Run from the repository root:
 

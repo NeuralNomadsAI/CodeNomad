@@ -81,13 +81,13 @@ windows and embedded backend (`packages/rune-app/src/platform/updater.rs`).
 Windows uses the registered per-user install; macOS requires a writable `.app`
 and parent, Linux a writable AppImage directory and valid target. A release
 page is available for unsupported desktop installs. WinGet handoff requires
-successful non-prerelease publication and a release-signed Windows installer
-(`.github/workflows/reusable-release.yml`). The direct Rune workflow limits
-its WinGet job to Stable and can reuse an already published, release-signed
-installer (`.github/workflows/reusable-rune-release.yml`). Before submission,
-`.github/workflows/update-winget.yml` downloads the published Rune installer,
-checks its SHA-256 and verifies its Authenticode signature against the
-release-signing policy. Submission requires that verification job to succeed.
+successful non-prerelease publication (`.github/workflows/reusable-release.yml`).
+The direct Rune workflow limits its WinGet job to Stable and can reuse an already
+published installer (`.github/workflows/reusable-rune-release.yml`). When
+release signing is enabled (`verify_signature` or `SIGNPATH_RELEASE_SIGNING`),
+`.github/workflows/update-winget.yml` downloads the published installer, checks
+its SHA-256 and verifies its Authenticode signature against the release-signing
+policy before submitting.
 See [WinGet release automation](../docs/guides/winget-release-automation.md).
 
 For Google Play, `scripts/rune/bundle-android.mjs --play --release` requires
@@ -142,7 +142,7 @@ when the URL is available and the page has no other download action
 
 - `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
 - Validation sources: `crates/codenomad-desktop-updater/src/tests.rs`, `crates/codenomad-desktop-updater/src/alpha_tests.rs`, `packages/rune-app/src/settings/info/update_tests.rs` and `scripts/rune/updater-artifacts.test.mjs`.
-- Free-source discovery helpers live per crate (`packages/server-rs/src/meta/releases/free.rs`,
+- Free-source discovery helpers live per crate (`packages/server-rs/src/release_sources.rs`,
   `packages/server-rs/src/host/upgrade/free.rs`, `crates/codenomad-desktop-updater/src/free.rs`);
   keep them free of new dependencies. Every new free-path endpoint or budget change needs a
   zero-API fixture test with an api-shaped request counter.

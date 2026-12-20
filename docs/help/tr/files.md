@@ -48,7 +48,7 @@ Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görün
 
 ## Salt okunur ve sınırlı önizlemeler {#preview-limits}
 
-İşlenmiş Markdown önizlemesinde bir ayrıntı bölümünü açmak veya kapatmak için başlığını seçin. Dosyada `open` belirtilmedikçe ayrıntılar başlangıçta kapalıdır.
+İşlenmiş Markdown önizlemesinde bir ayrıntı bölümünü açmak veya kapatmak için başlığını seçin. Dosyada `open` belirtilmedikçe ayrıntılar başlangıçta kapalıdır. Göreli yol bağlantıları bağlantılı dosyayı okuyucuda açar; dış `http`/`https` ve `mailto` bağlantıları sistem tarayıcınızda açılır.
 
 1. Göz eylemiyle bir görüntüyü, ikili dosyayı veya geçmiş değişikliği açın.
 2. Bir fark için, gerektiği şekilde **Bölünmüş görünüme geç** / **Birleşik görünüme geç**, sözcük kaydırma ve değişmemiş bölge kontrollerini kullanın.

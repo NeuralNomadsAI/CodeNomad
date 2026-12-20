@@ -1,6 +1,6 @@
 {
   "name": "codenomad-workspace",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "description": "CodeNomad monorepo workspace",
   "license": "MIT",
@@ -12,6 +12,7 @@
   "scripts": {
     "typecheck": "bun run --cwd packages/opencode-plugins typecheck",
     "check:structure": "bun scripts/check-structure.mjs",
+    "check:dev-docs": "bun scripts/check-dev-docs.mjs",
     "test:plugins": "bun test --timeout 60000 ./packages/opencode-plugins/src ./packages/opencode-plugins/scripts/native-plugin-build.test.mjs",
     "bumpVersion": "bun ./scripts/bump-version.js",
     "build:help": "bun scripts/build-help.mjs",

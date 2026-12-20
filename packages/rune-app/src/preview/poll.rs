@@ -435,8 +435,12 @@ pub(super) fn apply_session_events(
     let Some(entry) = s.preview.sessions.get_mut(session_id) else {
         return;
     };
+    let prev_idx = entry.history.index();
+    let prev_len = entry.history.len();
+    let mut url_changed = false;
     if let Some(url) = committed_url {
         if !entry.restricted {
+            url_changed = entry.target_url != url;
             entry.resolved_url = url.clone();
             entry.record_native_location(url, previously_could_forward);
         } else {
@@ -452,8 +456,10 @@ pub(super) fn apply_session_events(
                 .and_then(|token| bridge::logical_path(&entry.resolved_url, &url, token))
                 && let Some(logical) = bridge::path_url(&entry.target_url, &path)
             {
+                let logical: String = logical.into();
+                url_changed = entry.target_url != logical;
                 entry.resolved_url = url;
-                entry.record_native_location(logical.into(), previously_could_forward);
+                entry.record_native_location(logical, previously_could_forward);
             }
         }
     }
@@ -467,5 +473,8 @@ pub(super) fn apply_session_events(
         if let Some(restored) = &mut entry.native_restore {
             restored.discard_forward();
         }
+    }
+    if url_changed || entry.history.index() != prev_idx || entry.history.len() != prev_len {
+        s.preview.note_history_changed(session_id);
     }
 }

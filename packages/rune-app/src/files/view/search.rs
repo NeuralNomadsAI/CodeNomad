@@ -49,6 +49,7 @@ pub(super) fn open_search(ui: &mut Ui, wrap: bool, tx: &mut rune::Tx) {
         return;
     }
     if !ui.presentation.source {
+        ui.presentation.rendered_scroll.retain_for_remount();
         ui.presentation.source = true;
         ui.pictures.suspend();
     }

@@ -48,7 +48,7 @@ Al actualizar el archivo o cambiar el tamaño del lector, la primera línea de c
 
 ## Vistas previas de solo lectura y acotadas {#preview-limits}
 
-En la vista previa Markdown renderizada, selecciona el encabezado de una sección de detalles para expandirla o contraerla. Los detalles aparecen contraídos salvo que el archivo los marque con `open`.
+En la vista previa Markdown renderizada, selecciona el encabezado de una sección de detalles para expandirla o contraerla. Los detalles aparecen contraídos salvo que el archivo los marque con `open`. Los enlaces de ruta relativa abren el archivo enlazado en el lector, y los enlaces externos `http`/`https` y `mailto` se abren en tu navegador del sistema.
 
 1. Abre una imagen, un archivo binario o un cambio histórico con la acción del ojo.
 2. Para una diferencia, usa **Cambiar a vista dividida** / **Cambiar a vista unificada**, ajuste de línea y controles de regiones sin cambios según necesites.

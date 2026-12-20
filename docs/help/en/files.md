@@ -48,7 +48,7 @@ The first visible source line stays in view when the file refreshes or the reade
 
 ## Read-only and bounded previews {#preview-limits}
 
-In the rendered Markdown preview, select a details summary to expand or collapse its contents. Details start collapsed unless marked `open` in the file.
+In the rendered Markdown preview, select a details summary to expand or collapse its contents. Details start collapsed unless marked `open` in the file. Relative-path links open the linked file in the reader, and external `http`/`https` and `mailto` links open in your system browser.
 
 1. Open an image, binary file or historical change with the eye action.
 2. For a diff, use **Switch to split view** / **Switch to unified view**, word wrap and unchanged-region controls as needed.

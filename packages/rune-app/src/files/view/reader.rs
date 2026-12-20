@@ -95,17 +95,15 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
                             "instanceShell.filesShell.previewMarkdown"
                         }),
                         false,
-                        |ui, tx| {
+                        |ui, _| {
                             ui.presentation.source = !ui.presentation.source;
                             if ui.presentation.source {
+                                ui.presentation.rendered_scroll.retain_for_remount();
                                 ui.pictures.suspend();
                             } else {
                                 ui.presentation.search.open = false;
                                 if ui.document_kind() != Some(Kind::Text(Format::Html)) {
-                                    tx.scroll_to_y(
-                                        "file-rendered-scroll",
-                                        ui.presentation.rendered_scroll.get(),
-                                    );
+                                    ui.presentation.rendered_scroll.retain_for_remount();
                                 }
                             }
                         },

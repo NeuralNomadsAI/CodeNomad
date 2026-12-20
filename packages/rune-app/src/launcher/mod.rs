@@ -48,7 +48,7 @@ mod stream;
 #[cfg(test)]
 pub(crate) use selection::fixture_pending_selection;
 pub(crate) use selection::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) use sessions::bind as bind_for_test;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
@@ -242,6 +242,7 @@ pub struct Launcher {
     pub(crate) consumed_cursors: HashSet<u64>,
     pub(crate) listing_epoch: u64,
     pub(crate) sessions_revision: u64,
+    reconciled_tree: Option<(u64, u64, u64)>,
     pub pending: bool,
     listing: bool,
     pub error: Option<&'static str>,
@@ -647,6 +648,7 @@ impl Launcher {
             consumed_cursors: HashSet::new(),
             listing_epoch: 0,
             sessions_revision: 0,
+            reconciled_tree: None,
             pending: starting,
             listing: false,
             error: None,

@@ -2,7 +2,9 @@
 use super::MAX_BYTES;
 #[cfg(not(mobile))]
 use super::TAURI_IMPORT_BLOCKED;
-use super::{Files, OUTLINE_BYTES, Result, Store, draft_blobs};
+use super::{
+    Files, OUTLINE_BYTES, PREVIEW_HISTORY_BYTES, PREVIEW_HISTORY_FILE, Result, Store, draft_blobs,
+};
 #[cfg(not(mobile))]
 use std::fs;
 
@@ -94,6 +96,55 @@ impl Store {
     pub async fn load_outlines(&self) -> Result<Option<Vec<u8>>> {
         self.load_startup_cache("outlines-v1.json", OUTLINE_BYTES)
             .await
+    }
+
+    pub async fn load_preview_history_with<T: Send + 'static>(
+        &self,
+        decode: impl FnOnce(&[u8]) -> T + Send + 'static,
+    ) -> Result<Option<T>> {
+        let files = self.files.clone();
+        let state_lock = self.state_lock.clone();
+        tokio::task::spawn_blocking(move || {
+            let bytes = {
+                let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
+                files.load_file(PREVIEW_HISTORY_FILE, PREVIEW_HISTORY_BYTES)?
+            };
+            Ok(bytes.as_deref().map(decode))
+        })
+        .await?
+    }
+
+    pub fn start_save_preview_history_with(
+        &self,
+        encode: impl FnOnce() -> Vec<u8> + Send + 'static,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
+        self.start_save_startup_cache(PREVIEW_HISTORY_FILE, PREVIEW_HISTORY_BYTES, encode)
+    }
+
+    pub fn save_preview_history_exit(&self, bytes: Vec<u8>) -> Result<()> {
+        let generation = self
+            .gate
+            .lock()
+            .ok()
+            .and_then(|g| g.admit())
+            .ok_or("preview history store unavailable")?;
+        let files = self.files.clone();
+        let state_lock = self.state_lock.clone();
+        let gate = self.gate.clone();
+        let saved = crate::platform::block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                tokio::task::spawn_blocking(move || -> Result<bool> {
+                    let current = || gate.lock().is_ok_and(|g| g.allows(generation));
+                    let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
+                    files.save_file_if(PREVIEW_HISTORY_FILE, PREVIEW_HISTORY_BYTES, &bytes, current)
+                }),
+            )
+            .await??
+        })?;
+        saved
+            .then_some(())
+            .ok_or_else(|| "preview history not saved".into())
     }
 
     pub(crate) async fn load_startup_cache(

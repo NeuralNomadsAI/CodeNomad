@@ -155,6 +155,13 @@ impl Editor {
         self.position.viewport.arm();
     }
 
+    pub(crate) fn set_initial_scroll_y(&mut self, y: f32) {
+        if y.is_finite() && y > 0.0 {
+            self.pending_scroll_y = Some(y);
+            self.position = Position::new(Some(SavedPosition::for_scroll_y(y)));
+        }
+    }
+
     pub fn open_at(
         &mut self,
         directory: String,
@@ -207,6 +214,7 @@ impl Editor {
         let saved = self
             .pending_target
             .map(SavedPosition::for_line_target)
+            .or_else(|| self.pending_scroll_y.map(SavedPosition::for_scroll_y))
             .or_else(|| self.store.source_position(&key));
         self.position = Position::new(saved);
         self.draft = Some(draft);
@@ -262,6 +270,7 @@ impl Editor {
         self.edit = TextEdit::new("");
         self.position = Position::default();
         self.pending_target = None;
+        self.pending_scroll_y = None;
     }
 
     pub fn activate(&mut self, active: bool) {

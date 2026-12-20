@@ -3,7 +3,7 @@
 ## Komutları keşfedin ve yardımı açın {#discover-commands}
 
 1. Windows/Linux'ta `Ctrl+Shift+P`'yi veya macOS'ta `Cmd+Shift+P`'yi kullanarak **Komut Paleti** öğesini açın veya görünür düğmesini/menü öğesini kullanın.
-2. Bir eylem adı yazın. Palet, uygulama eylemlerini ve mevcut Location bağlamının özel komutlarını içerir; Kullanılabilirlik aktif görünüme bağlıdır.
+2. Bir eylem adı yazın. Palet, uygulama eylemlerini ve mevcut Location bağlamının özel komutlarını içerir; Kullanılabilirlik aktif görünüme bağlıdır. Etkin bir kısayolu olan komutlar, alan elverdiğinde başlık taşma menüsünde de kısayolu eylemin yanında gösterir.
 3. Bu kılavuzu harici bir tarayıcı bağlamında mevcut kullanıcı arayüzü dilinde açmak için **Yardımı aç** komutunu çalıştırın. Yerel **Yardım → CodeNomad Yardımı** aynı kılavuzu açar. **CodeNomad'i destekleyin** (yerel **Yardım → CodeNomad'i destekleyin**) aynı şekilde [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
 
 Yardım, uygulama görünümünü ve taslağını değiştirmez. Komutun bulunabilir olması özelleştirilebilir kısayolu olduğu anlamına gelmez: kısayol yöneticisi her palet veya menü eylemini değil, tüm istemcilerde yapılandırılabilen 68 temel eylem ile 7 yerel masaüstü eylemini (klasör seçimi, proje klasörü, terminal ve düzenleyiciler), toplamda 75 eylemi kapsar. Bu katalog, **Kısayol yok** ile başlayan **Session'ı Sıkıştır**, **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır**, **Son Mesajı Geri Al**, **Son Mesajı Yinele**, **Yardımı aç**, **CodeNomad'i destekleyin** ve **CodeNomad hakkında** gibi palet komutlarını içerir.
@@ -15,7 +15,7 @@ Yardım, uygulama görünümünü ve taslağını değiştirmez. Komutun bulunab
 3. Bu eylemin arayüz bağlamasını kaldırmak için **Kısayolu temizle** (×) öğesini, varsayılanı geri yüklemek için **Sıfırla** öğesini veya tüm arayüz bağlamaları için **Tümünü sıfırla** öğesini kullanın.
 4. Çakışan her satırdaki uyarıları çözün; çatışmalar sessizce devre dışı bırakılmaz, raporlanır.
 
-Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan istemcileri etkiler. OpenCode CLI/TUI atamalarını veya native menü kısayollarını düzenlemez. Kayıt uygulamanın arayüz kısayollarını bastırır ancak işletim sistemi/native menü kısayollarını bastıramaz. **İptal**, odak kaybı, bölümün kapanması veya pencereden çıkış kaydı bitirir. Tek başına değiştirici tuşlar ve IME birleşimi yok sayılır; yalın Tab/Shift+Tab odağı taşır, yalın `F6`/`Shift+F6` ise arayüz bölgeleri ve yüzer paneller arasında odak gezinmesi için ayrılmıştır.
+Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan istemcileri etkiler. OpenCode CLI/TUI atamalarını veya native menü kısayollarını düzenlemez. Windows ve Linux'ta pencere içi uygulama menüleri, yer elverdiğinde eşleşen eylemlerin yanında etkin kısayolları gösterir. Kayıt uygulamanın arayüz kısayollarını bastırır ancak işletim sistemi/native menü kısayollarını bastıramaz. **İptal**, odak kaybı, bölümün kapanması veya pencereden çıkış kaydı bitirir. Tek başına değiştirici tuşlar ve IME birleşimi yok sayılır; yalın Tab/Shift+Tab odağı taşır, yalın `F6`/`Shift+F6` ise arayüz bölgeleri ve yüzer paneller arasında odak gezinmesi için ayrılmıştır.
 
 ## Arayüz varsayılanları {#renderer-defaults}
 
@@ -50,7 +50,7 @@ Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan iste
 | Yan soruyu gönder (`/btw` penceresi) | `Mod+Enter` |
 | Dosyayı kaydet (çalışma alanı düzenleyicisi) | `Mod+S` |
 
-Enter ile göndermenin kapalı olduğu yapılandırmada **İstemi gönder** varsayılanı `Mod+Enter`, **Yeni satır ekle** varsayılanı `Enter` veya `Shift+Enter` olur. Açık kısayol geçersiz kılması bu varsayılanı değiştirir. Etkin atamayı yöneticiyle görün. macOS'ta `Option+Return` satır sonu olarak kalır; bu nedenle alternatif davranışla yalnızca `Cmd+Shift+Return` gönderir. Bir oturum çalışırken ileti düzenleyicisinin **Diğer eylemler** menüsü aynı seçimi (**Mesajı kuyruğa ekle** veya **Şimdi yönlendir**) sunar. **Girdiyi temizle**, yeni bir konuşmanın ilk taslağı dahil, ileti düzenleyicisinin kendi temizleme eylemini çalıştırır. Önceki/sonraki oturum oturum listesini döner; kısayolu olmayan tarayıcı benzeri **Geri**/**İleri** geçmişi değildir.
+Enter ile göndermenin kapalı olduğu yapılandırmada **İstemi gönder** varsayılanı `Mod+Enter`, **Yeni satır ekle** varsayılanı `Enter` veya `Shift+Enter` olur. Açık kısayol geçersiz kılması bu varsayılanı değiştirir. Etkin atamayı yöneticiyle görün. macOS'ta `Option+Return` satır sonu olarak kalır; bu nedenle alternatif davranışla yalnızca `Cmd+Shift+Return` gönderir. Bir oturum çalışırken ileti düzenleyicisinin **Diğer eylemler** menüsü aynı seçimi (**Mesajı kuyruğa ekle** veya **Şimdi yönlendir**) sunar. **Diğer eylemler** içindeki etkin kısayolu olan eylemler, alan elverdiğinde kısayolu eylemin yanında gösterir. **Girdiyi temizle**, yeni bir konuşmanın ilk taslağı dahil, ileti düzenleyicisinin kendi temizleme eylemini çalıştırır. Önceki/sonraki oturum oturum listesini döner; kısayolu olmayan tarayıcı benzeri **Geri**/**İleri** geçmişi değildir.
 
 ## Native tuşlar ve platformun araya girmesi {#native-keys}
 

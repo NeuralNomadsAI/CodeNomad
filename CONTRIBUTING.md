@@ -10,7 +10,7 @@ Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUC
 - **Platform build tools**: `nasm` on Windows (x64, for `codenomad-rs` / `aws-lc-sys`); Linux needs Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1, and `pkg-config` development packages (see [BUILD.md](BUILD.md#platform-dependencies)).
 - **Pinned OpenCode Bun** from [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.sh` / `scripts/setup-opencode-bun.ps1`) for package installation (`bun.lock`), bundled OpenCode plugin builds, helper scripts, and public help checks. No Node.js or npm installation is required.
 - **Git** available in the backend's `PATH`.
-- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.6.4`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
+- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.6.6`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
 
 ## Quick Start
 
@@ -72,6 +72,8 @@ Examples: `fix/question-queue-ordering`, `feat/retry-tool-call`, `docs/contribut
 ### 3. Validate Your Changes
 
 Run the checks matching the area you touched. [Rune CI](.github/workflows/rune-native.yml) runs the matrix for outside-contributor PRs to `dev` or `main` that match its path filters, and on pushes to `dev`. Root documentation and `dev-docs/` changes alone fall outside those PR path filters.
+
+For structural changes, run `bun run check:structure`. Add `--triangles` to list three-domain cycles in the app and server with one source file per dependency. The CI limit applies to reciprocal pairs; the three-domain report is informational. See [quality investigations](dev-docs/QUALITY.md) for scope and interpretation.
 
 ```bash
 # Formatting, lints, and style policy
@@ -144,7 +146,7 @@ Then open a pull request on GitHub targeting `dev`.
 
 ### OpenCode V2 Boundaries
 
-- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.6.4`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/opencode-plugins/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
+- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.6.6`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/opencode-plugins/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
 - Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) and [OpenCode V2 documentation](https://opencode.ai/v2/docs/).
 - `packages/server-rs/src/opencode/` uses the host CLI's `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. Backend shutdown leaves the daemon running.
 - On Windows, a WSL executable selection supports [Launch at startup](dev-docs/SETTINGS.md#agent-conventions) through a distro-specific `wsl.exe` command. Daemon acquisition and explicit service actions require a host executable.

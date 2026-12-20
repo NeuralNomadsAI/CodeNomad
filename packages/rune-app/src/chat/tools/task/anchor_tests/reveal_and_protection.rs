@@ -289,6 +289,13 @@ fn reveal_virtual_rows_focus_and_real_selection_protection() {
             .any(|k| k == &step0_key),
         "real drag selection must record step_0 via on_selection_change"
     );
+    assert!(
+        rt.state
+            .transcript_display
+            .selection_scope
+            .ptr_eq(&std::rc::Rc::downgrade(&rt.state.input_scope)),
+        "real drag selection inside task card must arm transcript selection actions"
+    );
     rt.update(|_, tx| tx.scroll_to_instant(scroll_key.clone(), 0.0, 220.0));
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);

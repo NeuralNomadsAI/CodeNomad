@@ -1,0 +1,34 @@
+# Quality investigations
+
+Start with the decision affected by the change. Find its owner in the [architecture map](architecture.md), then compare the affected code, its callers and the relevant dependency pins with the last revision that exercised the same case. Keep run-specific evidence (revision, platform, tool versions, flags, raw output and limitations) with the change. Keep the decision and the way to reproduce it in the owning developer guide.
+
+After moving code or changing scripts, run `bun run check:dev-docs` with the locked dependencies installed. It checks local Markdown file targets in `dev-docs/*.md`, literal repository paths to `.rs`, `.ts` and `.mjs` sources under `packages/`, `crates/` and `scripts/` outside `dist/`, and standalone inline `test:`, `build:` and `check:` script names. Review anchors, abbreviated paths and the actual behavior of the linked code separately.
+
+## What the structure check counts
+
+From the repository root with the [pinned Bun](../CONTRIBUTING.md#prerequisites):
+
+```sh
+bun run check:structure
+bun run check:structure --triangles
+```
+
+[`check-structure.mjs`](../scripts/check-structure.mjs) reads tracked and non-ignored untracked sources, excluding `vendor/`. It compares source and test sizes, reciprocal pairs and Missions global keys with the [baseline](../scripts/structure-baseline.json). It classifies Rust test modules using paths and module declarations, including `#[cfg(test)]`. `--update` tightens the baseline after a successful check; review that diff separately.
+
+For `packages/rune-app/src` and `packages/server-rs/src`, a domain is a top-level module. The extractor follows explicit production `crate::` references. A reciprocal pair has edges in both directions. A triangle has three distinct domains, for example `a → b → c → a`. The optional report prints one file per edge in that order. Start at those files, then follow all the callers of the symbol before moving it. A single import can participate in several triangles.
+
+Both counts describe the source references visible to this extractor. Re-exports, macros, target-specific compilation, references through a crate root and longer paths require separate inspection. When cutting a cycle, check which module owns the decision and which one performs the effect. Moving the import behind a re-export can change the count while leaving the dependency intact.
+
+## Choose a measurement
+
+These are optional, local investigations. Compare the same paths, feature sets and tool versions on both revisions. The root Cargo workspace excludes `packages/server-rs`, so inspect both dependency trees.
+
+| Question | Starting point | What to verify |
+|---|---|---|
+| Where did size or complexity grow? | `scc --by-file --include-ext rs,ts packages/rune-app/src packages/server-rs/src crates/codenomad-client/src crates/rune-theme-codenomad/src packages/opencode-plugins/src` | Separate production code, embedded tests, fixtures and generated files. Follow the branching decisions in the largest changes. |
+| Which code might be duplicated? | `jscpd --min-lines 25 --min-tokens 180 --format rust,typescript --reporters json --output target/duplicates packages/rune-app/src packages/server-rs/src crates/codenomad-client/src crates/rune-theme-codenomad/src packages/opencode-plugins/src` | Compare the matched fragments, their inputs and failure handling. Check for test helpers and generated bindings. Report counts with the thresholds; shorter matches are filtered out. |
+| Can a dependency go? | `cargo machete`, `cargo tree --locked -d`, `cargo tree --locked --manifest-path packages/server-rs/Cargo.toml -d` | Check `cargo tree -i name@version` against the relevant manifest, platform features, build scripts and macro use. Several versions can serve distinct targets. |
+| Can a function go? | Start with the [Clippy invocations](../CONTRIBUTING.md#3-validate-your-changes) and reference search. For a focused pass add `-W dead_code -W unreachable_pub -W clippy::complexity -W clippy::perf` to the lint flags. | Check public consumers, re-exports, bindings and platform-specific callers. `cargo llvm-cov` shows which paths a workload executed. A cold path may still protect recovery or migration. |
+| Did runtime cost change? | [Rune qualification](../scripts/rune/QUALIFICATION.md) for latency, `samply` for CPU samples, `cargo bloat --release` for native code size on a supported target. | Keep binary size, resident memory and interaction latency separate. Record the executable, provider, workload, cold/warm state and observed endpoint. |
+
+For latency, follow the same marker from provider emission through native events, server relay and client rendering. Verify delivery counts before comparing percentiles. The CPU probe ends at the painted buffer; GPU submission and presentation have different boundaries. Use the same input sequence and load for CodeNomad and the OpenCode TUI. Check memory again after the application returns to idle.

@@ -112,7 +112,7 @@ fn rendered_scroll_survives_switching_to_source_and_back() {
                 .unwrap()
                 .presentation
                 .rendered_scroll
-                .get()
+                .scroll_y()
         };
         let before = offset(&rt);
         assert_eq!(before, 350.0);
@@ -438,11 +438,11 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
             ("file:///C:/private.txt", false),
             ("myapp://exec", false),
             ("data:text/html,payload", false),
-            ("./notes.md", true),
-            ("#reader", true),
+            ("#reader", false),
         ];
         let markdown = urls
             .iter()
+            .chain(std::iter::once(&("./notes.md", false)))
             .enumerate()
             .map(|(i, (url, _))| format!("[destination{i}]({url})"))
             .collect::<Vec<_>>()
@@ -458,18 +458,114 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
         }
         for (url, allowed) in urls {
             click(&mut rt, url);
-            let requests = rt.take_url_requests();
-            let expected = if url.starts_with("./") || url.starts_with('#') {
-                format!("{}{}", http.backend.base, url.trim_start_matches("./"))
-            } else {
-                url.into()
-            };
             assert_eq!(
-                requests,
-                if allowed { vec![expected] } else { vec![] },
+                rt.take_url_requests(),
+                if allowed {
+                    vec![url.to_owned()]
+                } else {
+                    vec![]
+                },
+                "{url}"
+            );
+            assert_eq!(
+                rt.state
+                    .files
+                    .as_ref()
+                    .unwrap()
+                    .reader
+                    .target()
+                    .unwrap()
+                    .path,
+                "markup.md",
                 "{url}"
             );
         }
+        // External gestures never open scheme-gated destinations: neither the
+        // system browser nor the backend-resolved URL.
+        for url in [
+            "javascript:alert%281%29",
+            "file:///C:/private.txt",
+            "data:text/html,payload",
+        ] {
+            {
+                let (x, y) = rt.find(url).unwrap();
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                }));
+                rt.frame(0.0);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.02);
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+                rt.frame(0.0);
+            }
+            {
+                let (x, y) = rt.find(url).unwrap();
+                rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
+                rt.frame(0.02);
+            }
+            assert!(rt.take_url_requests().is_empty(), "{url}");
+            assert_eq!(
+                rt.state
+                    .files
+                    .as_ref()
+                    .unwrap()
+                    .reader
+                    .target()
+                    .unwrap()
+                    .path,
+                "markup.md",
+                "{url}"
+            );
+        }
+        // Ctrl/Cmd and middle clicks open the backend-resolved URL externally.
+        let external = format!("{}notes.md", http.backend.base);
+        {
+            let (x, y) = rt.find("./notes.md").unwrap();
+            rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+                ctrl: true,
+                ..Mods::default()
+            }));
+            rt.frame(0.0);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+            rt.frame(0.0);
+            assert_eq!(rt.take_url_requests(), [external.clone()]);
+        }
+        {
+            let (x, y) = rt.find("./notes.md").unwrap();
+            rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
+            rt.frame(0.02);
+            assert_eq!(rt.take_url_requests(), [external]);
+        }
+        // Shift and Alt clicks never activate a reader link.
+        for mods in [
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        ] {
+            let (x, y) = rt.find("./notes.md").unwrap();
+            rt.physical_input(rune::PhysicalInput::Modifiers(mods));
+            rt.frame(0.0);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+            rt.frame(0.0);
+            assert!(rt.take_url_requests().is_empty());
+        }
+        // A plain click on the pure anchor is a no-op and settles the selection
+        // the modified clicks started, so the navigation below still activates.
+        click(&mut rt, "#reader");
+        assert!(rt.take_url_requests().is_empty());
         assert_eq!(
             rt.state
                 .files
@@ -480,6 +576,291 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
                 .unwrap()
                 .path,
             "markup.md"
+        );
+        // A plain click opens the relative destination in the reader itself.
+        click(&mut rt, "./notes.md");
+        assert!(rt.take_url_requests().is_empty());
+        rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+        http.request("GET", "notes.md")
+            .await
+            .preview("notes.md", "bm90ZXM=", Some("v1"))
+            .await;
+        settle(&mut rt).await;
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "notes.md"
+        );
+        assert!(rt.take_url_requests().is_empty());
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn rejected_external_destinations_do_not_fall_back_to_the_backend_link_url() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "markdown-fallback"));
+        markup(&mut rt, &http).await;
+        let destinations = [
+            "http://alice:demo@evil.example/",
+            "https://a..b.com/",
+            "mailto://evil.example/a@b",
+            "mailto:a@b%00",
+            "#reader",
+            "../../escape.md",
+            "./notes.md",
+        ];
+        let markdown = destinations
+            .iter()
+            .enumerate()
+            .map(|(i, url)| format!("[destination{i}]({url})"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        rt.update(|state, _| {
+            let ui = state.files.as_mut().unwrap();
+            let scope = ui.document.scope();
+            ui.document.input(scope).text = markdown;
+            ui.document.changed(scope);
+        });
+        for _ in 0..30 {
+            rt.frame(0.02);
+        }
+        let gestures: [(&str, fn(&mut Runtime<State>, &str)); 2] = [
+            ("ctrl", |rt, url| {
+                let (x, y) = rt.find(url).unwrap();
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                }));
+                rt.frame(0.0);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.02);
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+                rt.frame(0.0);
+            }),
+            ("middle", |rt, url| {
+                let (x, y) = rt.find(url).unwrap();
+                rune_theme_codenomad::markdown::middle_click(rt, x, y);
+                rt.frame(0.02);
+            }),
+        ];
+        let still_on_markup = |rt: &Runtime<State>| {
+            assert_eq!(
+                rt.state
+                    .files
+                    .as_ref()
+                    .unwrap()
+                    .reader
+                    .target()
+                    .unwrap()
+                    .path,
+                "markup.md"
+            );
+        };
+        // External gestures never reach the backend-resolved URL for rejected
+        // destinations, anchors or escapes: neither gesture opens anything.
+        for url in &destinations[..destinations.len() - 1] {
+            for (gesture, activate) in gestures {
+                activate(&mut rt, url);
+                assert!(rt.take_url_requests().is_empty(), "{gesture} {url}");
+                still_on_markup(&rt);
+            }
+        }
+        // An in-scope relative link still opens the backend-resolved URL.
+        let external = format!("{}notes.md", http.backend.base);
+        for (gesture, activate) in gestures {
+            activate(&mut rt, "./notes.md");
+            assert_eq!(rt.take_url_requests(), [external.clone()], "{gesture}");
+            still_on_markup(&rt);
+        }
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn following_a_reader_link_keeps_the_files_panel_preview_semantics() {
+    crate::platform::block_on(async {
+        use base64::Engine;
+        let encode = base64::engine::general_purpose::STANDARD;
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "markdown-preview-kind"));
+        let preview_kind = |rt: &Runtime<State>| rt.state.files.as_ref().unwrap().session_preview();
+        async fn follow(rt: &mut Runtime<State>, http: &http::Http) {
+            click(rt, "./notes.md");
+            assert!(rt.take_url_requests().is_empty());
+            rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+            http.request("GET", "notes.md")
+                .await
+                .preview("notes.md", "bm90ZXM=", Some("v1"))
+                .await;
+            settle(rt).await;
+        }
+        // An ordinary Files-panel preview stays ordinary across in-reader navigation.
+        open(
+            &mut rt,
+            &http,
+            "markup.md",
+            &encode.encode("[notes](./notes.md)"),
+        )
+        .await;
+        assert!(!preview_kind(&rt));
+        follow(&mut rt, &http).await;
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "notes.md"
+        );
+        assert!(
+            !preview_kind(&rt),
+            "a linked file must not become a session preview"
+        );
+
+        // A session preview stays one across in-reader navigation.
+        rt.update(|state, _| {
+            assert!(state.files.as_mut().unwrap().open_session_path_at(
+                "/private".into(),
+                "markup.md".into(),
+                None,
+            ));
+        });
+        rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+        http.request("GET", "markup.md")
+            .await
+            .preview(
+                "markup.md",
+                &encode.encode("[notes](./notes.md)"),
+                Some("v1"),
+            )
+            .await;
+        settle(&mut rt).await;
+        assert!(preview_kind(&rt));
+        follow(&mut rt, &http).await;
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "notes.md"
+        );
+        assert!(
+            preview_kind(&rt),
+            "a session preview must stay a session preview"
+        );
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn reader_links_resolve_from_the_document_directory_within_the_browsing_scope() {
+    crate::platform::block_on(async {
+        use base64::Engine;
+        let encode = base64::engine::general_purpose::STANDARD;
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "markdown-relative"));
+        // The flat `request` helper asserts unencoded query values; nested paths need `accept`.
+        rt.update(|state, _| state.files.as_mut().unwrap().open("docs/api.md".into()));
+        rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+        let request = http.accept().await;
+        assert!(
+            request
+                .header
+                .contains("path=docs%2Fapi.md&directory=%2Fprivate"),
+            "{}",
+            request.header
+        );
+        request
+            .preview(
+                "docs/api.md",
+                &encode.encode("[escape](../../escape.md)\n\n[auth](./auth.md)"),
+                Some("v1"),
+            )
+            .await;
+        settle(&mut rt).await;
+
+        // `..` past the browsed directory never opens anything.
+        click(&mut rt, "../../escape.md");
+        assert!(rt.take_url_requests().is_empty());
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "docs/api.md"
+        );
+
+        // A link beside the document opens within the reader, from the document's directory.
+        click(&mut rt, "./auth.md");
+        assert!(rt.take_url_requests().is_empty());
+        rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+        let request = http.accept().await;
+        assert!(
+            request
+                .header
+                .contains("path=docs%2Fauth.md&directory=%2Fprivate"),
+            "{}",
+            request.header
+        );
+        request
+            .preview(
+                "docs/auth.md",
+                &encode.encode("[root](../root.md#L2)"),
+                Some("v1"),
+            )
+            .await;
+        settle(&mut rt).await;
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "docs/auth.md"
+        );
+
+        // A parent link falls back to the browsed directory; a line anchor opens source.
+        click(&mut rt, "../root.md#L2");
+        assert!(rt.take_url_requests().is_empty());
+        rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+        let request = http.accept().await;
+        assert!(
+            request.header.contains("path=root.md&directory=%2Fprivate"),
+            "{}",
+            request.header
+        );
+        request
+            .preview("root.md", &encode.encode("root"), Some("v1"))
+            .await;
+        settle(&mut rt).await;
+        let files = rt.state.files.as_ref().unwrap();
+        assert_eq!(files.reader.target().unwrap().path, "root.md");
+        assert!(
+            files.presentation.source,
+            "a line anchor opens the source at the line"
         );
         http.quiet().await;
     });

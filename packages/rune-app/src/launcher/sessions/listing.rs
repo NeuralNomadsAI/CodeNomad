@@ -317,7 +317,6 @@ impl Launcher {
             self.project.as_ref(),
         );
         self.sessions = page.rows;
-        self.bump_sessions_revision();
         self.visits.observe_listing(&listed);
         if should_reset_listing_cursor(
             authoritative,
@@ -335,6 +334,7 @@ impl Launcher {
         if complete && includes_linked {
             self.linked.replace_with_authoritative();
         }
+        self.finish_listing();
         if complete {
             self.check_omitted_visits();
         }
@@ -396,7 +396,7 @@ impl Launcher {
         }
         self.visits.observe_listing(&self.listed_sessions);
         self.next = page.next;
-        self.bump_sessions_revision();
+        self.finish_listing();
     }
 
     pub(crate) fn apply_background_page(
