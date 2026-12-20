@@ -115,7 +115,10 @@ range within one rendered node; editor selections live in `TextEdit`.
 The reader above the composer shows editable source, rendered Markdown or
 Mermaid, offline HTML where supported, images, binary fallback, or a read-only
 Git diff. The eye opens a preview; row selection can stay in the panel. Workspace
-and Git previews replace each other. A session switch, move or confirmed
+file previews also open at the project level without an active session,
+replacing the no-session view until closed or a conversation starts
+(`packages/rune-app/src/files/view/actions.rs`, `packages/rune-app/src/shell/mod.rs`).
+Workspace and Git previews replace each other. A session switch, move or confirmed
 checkout removal closes its reader. Switching the Files panel's browsing
 checkout also closes an ordinary file reader, even if the conversation stays
 in place; session previews stay open. Hiding the panel leaves the reader open.

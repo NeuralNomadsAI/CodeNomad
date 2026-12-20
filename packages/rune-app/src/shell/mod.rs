@@ -230,6 +230,16 @@ pub fn view(
     }
 }
 
+fn file_reader(s: &State) -> El {
+    crate::files::view::in_shell(
+        s,
+        crate::files::view::AttachHooks {
+            draft_admissible: crate::workspace::attachment_draft_admissible,
+            draft_changed: crate::workspace::draft_changed,
+        },
+    )
+}
+
 fn body(
     s: &State,
     cx: &mut Cx<State>,
@@ -252,6 +262,7 @@ fn body(
         Screen::Launcher(_) if crate::git::has_preview(s) => {
             crate::git::reader(s, crate::workspace::draft_changed)
         }
+        Screen::Launcher(_) if crate::files::has_preview(s) => file_reader(s),
         Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
@@ -314,13 +325,7 @@ impl Panels {
         } else if crate::git::has_preview(s) {
             crate::git::reader(s, crate::workspace::draft_changed)
         } else if crate::files::has_preview(s) {
-            crate::files::view::in_shell(
-                s,
-                crate::files::view::AttachHooks {
-                    draft_admissible: crate::workspace::attachment_draft_admissible,
-                    draft_changed: crate::workspace::draft_changed,
-                },
-            )
+            file_reader(s)
         } else if workspace::mission_has_reader(s) {
             workspace::mission_reader(s).remaining()
         } else {
@@ -551,12 +556,14 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             crate::git::restore_reading_if_closed(s, true, tx);
             return true;
         }
-        if crate::files::has_preview(s) && !s.screen.is_launcher() {
+        if !launcher_replaces_project(s)
+            && crate::launcher::pending_selection(s).is_none()
+            && crate::files::has_preview(s)
+        {
             if let Some(files) = &mut s.files {
                 files.close_reader();
             }
-            crate::chat::reading::restore_position(s, tx);
-            tx.focus("composer", tx.focus_visible() || tx.by_keys());
+            crate::files::view::return_to_chat(s, tx);
             return true;
         }
         if workspace::mission_has_reader(s) {

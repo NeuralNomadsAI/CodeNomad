@@ -199,6 +199,7 @@ fn active_html_snapshot(s: &State) -> Option<(RenderKey, String, String)> {
     let ui = s.files.as_ref()?;
     let target = ui.reader.target()?;
     let files_in_shell = crate::files::has_preview(s)
+        && s.pending_selection().is_none()
         && !crate::preview::has_active_preview(s)
         && !crate::git::has_preview(s);
     if !ui.detached && !files_in_shell {

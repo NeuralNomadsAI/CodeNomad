@@ -93,6 +93,19 @@ pub(crate) fn open_session_path_at(
     ui.open_session_path_at(directory, path, line_target)
 }
 
+pub(crate) fn poll_shell(
+    s: &mut crate::State,
+    now: f64,
+    deferred: bool,
+    tx: &mut rune::Tx,
+) -> bool {
+    if deferred {
+        html_preview::sync(s, tx)
+    } else {
+        poll(s, now, tx)
+    }
+}
+
 pub(crate) fn poll(s: &mut crate::State, now: f64, tx: &mut rune::Tx) -> bool {
     let notices = poll_notices(s);
     let changed = s.files.as_mut().is_some_and(|ui| {

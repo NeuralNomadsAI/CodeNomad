@@ -590,9 +590,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= files::detached::sync(s, tx);
     }
-    if !shell::panel_reads_deferred(s) {
-        changed |= files::poll(s, now, tx);
-    }
+    changed |= files::poll_shell(s, now, shell::panel_reads_deferred(s), tx);
     changed |= git::poll(s, now, tx);
     // After workspace, session_actions, auth and git have settled badges, archive/delete state
     // and projected rows so orphaned or hidden session menus close on the same tick.

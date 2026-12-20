@@ -6,7 +6,7 @@ La pestaña **Archivos** del panel derecho combina exploración de copias de tra
 
 1. Abre **Archivos** y elige **Espacio de trabajo**.
 2. Selecciona **Worktree para consultar** cuando quieras otra copia de trabajo; expande las carpetas según necesites.
-3. Haz clic en la fila de un archivo para seleccionarlo. Usa su acción del ojo para abrir o cerrar la vista previa central.
+3. Haz clic en la fila de un archivo para seleccionarlo. Usa su acción del ojo para abrir o cerrar la vista previa central, incluso sin una sesión activa. Cerrar la vista previa devuelve a la vista del proyecto; iniciar o seleccionar una conversación la cierra.
 4. Usa **Actualizar** si necesitas volver a comprobar la instantánea visible.
 
 | Modo | Qué lee | Efecto sobre la conversación |

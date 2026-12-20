@@ -6,7 +6,7 @@ Der rechte Panel-Tab **Dateien** vereint das Durchsuchen von Checkouts, lokale �
 
 1. Öffnen Sie **Dateien** und wählen Sie **Arbeitsbereich**.
 2. Wählen Sie **Worktree ansehen**, wenn Sie einen anderen Checkout wünschen; klappen Sie Ordner nach Bedarf auf.
-3. Klicken Sie eine Dateizeile zur Auswahl an. Verwenden Sie deren Augenaktion, um die zentrale Vorschau zu öffnen oder zu schließen.
+3. Klicken Sie eine Dateizeile zur Auswahl an. Verwenden Sie deren Augenaktion, um die zentrale Vorschau auch ohne aktive Sitzung zu öffnen oder zu schließen. Das Schließen der Vorschau führt zur Projektansicht zurück; das Starten oder Auswählen einer Unterhaltung schließt sie.
 4. Verwenden Sie **Aktualisieren**, wenn der sichtbare Schnappschuss erneut geprüft werden soll.
 
 | Modus | Liest | Wirkung auf die Unterhaltung |

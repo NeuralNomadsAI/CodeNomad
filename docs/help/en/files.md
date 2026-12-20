@@ -6,7 +6,7 @@ The **Files** right-panel tab combines checkout browsing, local changes and comm
 
 1. Open **Files** and choose **Workspace**.
 2. Select **Worktree to browse** when you want a different checkout; expand folders as needed.
-3. Click a file row to select it. Use its eye action to open or close the central preview.
+3. Click a file row to select it. Use its eye action to open or close the central preview, even without an active session. Closing the preview returns to the project view; starting or selecting a conversation closes it.
 4. Use **Refresh** if the visible snapshot needs rechecking.
 
 | Mode | Reads | Effect on the conversation |
