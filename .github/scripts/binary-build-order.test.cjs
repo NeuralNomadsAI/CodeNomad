@@ -14,6 +14,14 @@ test("release channels share reusable-release and publish Rune-only artifacts af
   assert.equal(jobs["rune-release"].needs, "prepare-release")
   assert.deepEqual(jobs["publish-release"].needs, ["prepare-release", "rune-release"])
   assert.deepEqual(jobs["update-winget-rune"].needs, ["prepare-release", "rune-release", "publish-release"])
+  assert.doesNotMatch(jobs["update-winget-rune"].if, /win_release_signed/)
+  assert.equal(
+    jobs["update-winget-rune"].with.verify_signature,
+    "${{ needs.rune-release.outputs.win_release_signed == 'true' }}",
+  )
+  const wingetJobs = workflow("update-winget.yml").jobs
+  assert.match(wingetJobs["verify-rune-installer"].if, /inputs\.verify_signature == true \|\| vars\.SIGNPATH_RELEASE_SIGNING == 'true'/)
+  assert.match(wingetJobs["update-winget"].if, /!\(inputs\.verify_signature == true \|\| vars\.SIGNPATH_RELEASE_SIGNING == 'true'\)/)
   assert.equal(jobs["build-and-upload"], undefined)
   assert.equal(jobs["publish-server"], undefined)
   const prJobs = workflow("pr-build.yml").jobs
