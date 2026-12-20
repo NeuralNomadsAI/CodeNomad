@@ -186,12 +186,18 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
                 .1
                 .is_disabled()
         };
-        assert!(!disabled(&rt), "project-level preview eye is enabled without a session");
+        assert!(
+            !disabled(&rt),
+            "project-level preview eye is enabled without a session"
+        );
         rt.update(|s, _| {
             crate::workspace::bound(s, &http.backend);
         });
         settle_shell(&mut rt);
-        assert!(!disabled(&rt), "an active conversation keeps the eye enabled");
+        assert!(
+            !disabled(&rt),
+            "an active conversation keeps the eye enabled"
+        );
         rt.update(|s, _| s.files.as_mut().unwrap().online(false));
         settle_shell(&mut rt);
         assert!(disabled(&rt), "offline files panel disables the eye");
