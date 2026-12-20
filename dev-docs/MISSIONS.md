@@ -61,7 +61,40 @@ During a graceful pause, the detail header exposes `root.gracefulPause` and the 
 
 Stop keeps the Mission paused until interrupts are confirmed throughout its subtree. `pendingStopSessionIDs` records remaining sessions in storage; an empty list waits for descendants. The inventory, detail header and agent tools expose this state as `stopPending`. Accepted reports during Stop and late reports bound to a task remain evidence only. After Stop, the native Goal driver records late coordinator reports as evidence; the autonomous driver rejects coordinator reports outside a running pass. Resume checks the reserved subtree for incomplete stops before waking any coordinator. Retry Stop with a fresh confirmation at the current revision.
 
-Calendar responses carry `window` when paged. The client continues with GET `offset` and `order`, including after a mutation, and publishes only a complete inventory (4 MiB per window, 64 MiB and 256 windows per read). Lifecycle discovery sends the base64url-encoded Mission ID in `x-codenomad-calendar-mission`. Calendar deletion checks the inventory revision before removing rules, then the returned revision before stopping a paused Mission between passes.
+### A calendar write succeeds but the page order expires
+
+When a pause seems to run twice, count HTTP methods before counting requests.
+In the [client fixture](../crates/codenomad-client/src/missions/calendars/pagination_tests.rs),
+`cal_50` is the 51st calendar. The response to one pause POST contains only
+the first 50 rows. The client still needs the second page to display the
+paused calendar.
+
+1. [`control_mission_calendar`](../crates/codenomad-client/src/missions/calendars.rs)
+   passes the POST response to [`calendar_pages`](../crates/codenomad-client/src/missions/calendars/pages.rs).
+   Each continuation is a GET with `offset` set to the previous `window.end`
+   and `order` copied from that window.
+2. If the continuation returns HTTP 503 with `code: "calendar-unavailable"`,
+   the client discards the accumulated rows and starts one new GET without
+   `offset` or `order`. Only a continuation can trigger this restart. It
+   shares the original budget of 256 responses and 64 MiB, at most 4 MiB
+   per response.
+3. The next page must advance the offset and preserve the order and total
+   within that read. The client publishes the complete inventory. In the
+   fixture the restarted read finds `cal_50` paused. The next case saves
+   `cal_0` with one PUT. The inventory shrinks to 50 during pagination, so
+   the restarted GET can finish with a single response without `window`.
+
+Compare the [direct and saved-server routes](../packages/server-rs/src/previews/backend/limits_tests.rs)
+at 50 and 51 rows. At exactly 50 the first response is complete. An extra
+request at `offset=50` can itself produce `calendar-unavailable`.
+
+For lifecycle actions, trace `mission_calendar_for` and
+`control_mission_calendar_at_revision` separately. Discovery sends the
+base64url-encoded Mission ID in `x-codenomad-calendar-mission`. The
+[server](../packages/server-rs/src/missions/v2_compat/calendars.rs) rejects
+a positive offset with this header. Calendar deletion checks the inventory
+revision before removing rules, then the returned revision before stopping
+a paused Mission between passes.
 
 ## Agent conventions
 - Keep all Mission runtime logic headless inside `packages/opencode-plugins/src/missions-v3/` using public `@opencode/plugin/effect` APIs and `effect/Schema` (no `zod`, no desktop presence dependency, no loopback bridge).
