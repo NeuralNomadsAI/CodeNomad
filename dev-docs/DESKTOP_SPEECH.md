@@ -10,6 +10,48 @@
 - When the cached desktop route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. A read before the first probe finishes yields `PreferenceUnavailable`. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
 - Desktop Rune rereads the choice immediately before upload and sends dictation audio only if the fresh read resolves to API (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
 
+## Where a late dictation result goes
+
+Start dictation in conversation A. While transcription is pending, type a
+character and remove it. Compare that with switching to B and back to A.
+The composer can look identical in both cases. The first leaves the words
+available for manual insertion; the second discards the old result.
+
+At [recording start](../packages/rune-app/src/composer/speech/dictation.rs),
+the composer captures two [snapshots](../packages/rune-app/src/composer/speech/guard.rs).
+Follow them through [dictation polling](../packages/rune-app/src/composer/speech/poll.rs)
+in this order for a successful, nonblank transcription:
+
+1. **Who owns the recording?** `DictationScope` checks the input and picker
+   binding identities and the optional workspace/session pair. Rebinding
+   A → B → A changes the binding identity. A mismatched scope or leaving
+   dictation mode cancels the pending transcription. A scope change also
+   clears any recovered transcript from the old scope.
+2. **Can the words go straight into the draft?** `DraftSnapshot` compares
+   the draft epoch, text, selection, literal spans, attachments and missing
+   attachment flag. A matching snapshot permits an insertion attempt.
+   A changed draft or blocked insertion sends the words to recovery,
+   preserving the user's edits.
+3. **Where will a manual insertion land?** Each recovered transcript gets a
+   fresh identity. The [banner](../packages/rune-app/src/composer/speech/view.rs)
+   passes it to [the insertion handler](../packages/rune-app/src/composer/speech/recovery.rs),
+   which checks that the same transcript and scope are still current before
+   using the live selection. `try_insert_transcript` trims the words, adds spaces
+   beside non-whitespace neighbours as needed and groups the edit for undo.
+
+Use the [gesture fixtures](../packages/rune-app/src/composer/gesture_tests.rs)
+to compare typing and deleting a character, moving the caret away and back, and recalling
+an older prompt. All three can restore the original appearance while changing
+the draft epoch. Conversely, dictating `same` into an untouched `same` at
+the end produces `same same`. Repeated words alone are valid.
+
+For an [attachment-only edit](../packages/rune-app/src/composer/speech_tests.rs),
+adding `notes.txt` preserves the selection over `Keep me` and places `spoken`
+in recovery. In the [cold switch fixture](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs),
+`spec.txt` is already attached before transcription. After editing and
+switching checkouts twice, A's [Send command](PROMPT_DELIVERY.md) carries
+`draft A edited` and one file. The late result reaches neither draft.
+
 ## Native audio capture and limits
 
 - `packages/rune-app/src/platform/speech/wav.rs` defines `MAX_RECORDING_SECONDS = 120` and `MAX_WAV_BYTES = 44 + PCM_RATE * 2 * MAX_RECORDING_SECONDS`.
