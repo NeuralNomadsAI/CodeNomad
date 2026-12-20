@@ -109,7 +109,12 @@ fn wire_popup_window(
     let host = window.downgrade();
     child.connect_close(move |_| {
         if let Some(window) = host.upgrade() {
-            window.close();
+            if window.is_realized() {
+                window.close();
+            } else {
+                // SAFETY: unrealized popup container; gtk_window_close would be a no-op.
+                unsafe { window.destroy() };
+            }
         }
     });
     let host = window.downgrade();

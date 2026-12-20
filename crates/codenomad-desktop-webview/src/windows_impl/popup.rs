@@ -23,7 +23,7 @@ use windows::Win32::{
         GetAncestor, GetClientRect, GetWindowLongPtrW, IsIconic, IsWindow, RegisterClassW,
         SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SetForegroundWindow,
         SetWindowLongPtrW, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY,
-        WM_NCDESTROY, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        WM_MOVE, WM_NCDESTROY, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
     },
 };
 use windows_core::{PCWSTR, PWSTR};
@@ -237,6 +237,18 @@ fn window_from_userdata(ptr: *const Window) -> Option<Rc<Window>> {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Window;
     match msg {
+        WM_MOVE => {
+            if let Some(window) = window_from_userdata(ptr)
+                && let Some(controller) = window
+                    .inner
+                    .upgrade()
+                    .and_then(|inner| inner.try_borrow().ok().and_then(|g| g.controller.clone()))
+            {
+                // SAFETY: `controller` is a live STA COM pointer and no RefCell borrow is held.
+                let _ = unsafe { controller.NotifyParentWindowPositionChanged() };
+            }
+            LRESULT(0)
+        }
         WM_SIZE => {
             if let Some(window) = window_from_userdata(ptr) {
                 let bounds = window.client_bounds();

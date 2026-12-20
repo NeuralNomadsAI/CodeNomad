@@ -174,6 +174,7 @@ impl PlatformWebView {
             .map(|mut g| g.events.drain(..).collect())
             .unwrap_or_default();
         if let Some(view) = &self.webview
+            && !unsafe { view.isLoading() }
             && let Some(url) = webview_url_string(view)
         {
             self.observed_location
