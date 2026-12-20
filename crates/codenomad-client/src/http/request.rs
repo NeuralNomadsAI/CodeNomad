@@ -1,8 +1,11 @@
-//! Native HTTP request wrapper adding 1x stale keep-alive EOF retry for idempotent `GET`/`HEAD`
-//! and transparent conditional-`GET` (`ETag` / `If-None-Match` / `304`) caching for OpenCode
-//! catalog routes.
-use super::etag_cache::{self, CachedResponse, EtagCache, MAX_ENTRY_BYTES};
+//! Native HTTP request wrapper adding 1x stale keep-alive EOF retry for idempotent `GET`/`HEAD`,
+//! transparent conditional-`GET` (`ETag` / `If-None-Match` / `304`) caching, and singleflight
+//! coalescing with zero-copy shared bodies for OpenCode catalog routes.
+use super::etag_cache::{
+    self, CacheKey, CachedResponse, EtagCache, FlightRole, MAX_ENTRY_BYTES, SharedResponse,
+};
 use futures_lite::StreamExt;
+use hyper::body::Bytes;
 use reqwest::{
     Client, Method, Request, Response, StatusCode,
     header::{
@@ -11,6 +14,42 @@ use reqwest::{
     },
 };
 use std::{fmt, sync::Arc, time::Duration};
+
+struct FlightGuard<'a> {
+    cache: &'a EtagCache,
+    key: Option<CacheKey>,
+    id: u64,
+}
+
+impl<'a> FlightGuard<'a> {
+    fn new(cache: &'a EtagCache, key: CacheKey, id: u64) -> Self {
+        Self {
+            cache,
+            key: Some(key),
+            id,
+        }
+    }
+
+    fn has_waiters(&self) -> bool {
+        self.key
+            .as_ref()
+            .is_some_and(|key| self.cache.has_waiters(key, self.id))
+    }
+
+    fn finish(mut self, response: SharedResponse) {
+        if let Some(key) = self.key.take() {
+            self.cache.finish_flight(&key, self.id, response);
+        }
+    }
+}
+
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.cache.abandon_flight(&key, self.id);
+        }
+    }
+}
 
 fn combine_header(headers: &HeaderMap, name: HeaderName) -> Option<HeaderValue> {
     let mut values = headers.get_all(&name).iter();
@@ -28,7 +67,7 @@ fn combine_header(headers: &HeaderMap, name: HeaderName) -> Option<HeaderValue> 
         .or_else(|| Some(first.clone()))
 }
 
-fn build_synthesized_response(status: StatusCode, headers: &HeaderMap, body: Vec<u8>) -> Response {
+fn build_synthesized_response(status: StatusCode, headers: &HeaderMap, body: Bytes) -> Response {
     let len = body.len();
     let mut response = hyper::Response::new(body);
     *response.status_mut() = status;
@@ -58,11 +97,11 @@ fn build_streaming_response(
     Response::from(response)
 }
 
-fn build_cached_200_response(
+fn build_cached_200_headers(
     cached: &CachedResponse,
     response_304: &Response,
     refreshed_etag: Option<&HeaderValue>,
-) -> Response {
+) -> HeaderMap {
     let mut headers = HeaderMap::new();
     if let Some(ct) = &cached.content_type {
         headers.insert(CONTENT_TYPE, ct.clone());
@@ -77,7 +116,18 @@ fn build_cached_200_response(
     {
         headers.insert(VARY, vary);
     }
-    build_synthesized_response(StatusCode::OK, &headers, cached.body.clone())
+    headers
+}
+
+fn bytes_from_chunks(mut chunks: Vec<Bytes>, total: usize) -> Bytes {
+    if chunks.len() == 1 {
+        return chunks.pop().unwrap_or_default();
+    }
+    let mut body = Vec::with_capacity(total);
+    for chunk in chunks {
+        body.extend_from_slice(&chunk);
+    }
+    Bytes::from(body)
 }
 
 /// Returns `true` only when a request failed before receiving any HTTP response due to a stale
@@ -140,17 +190,14 @@ async fn execute_with_stale_retry(
 async fn finalize_cacheable_response(
     cache: &EtagCache,
     expected_epoch: u64,
-    key: etag_cache::CacheKey,
+    key: CacheKey,
     response: Response,
+    flight: Option<FlightGuard<'_>>,
 ) -> reqwest::Result<Response> {
     if response.status() != StatusCode::OK {
         cache.remove(&key);
         return Ok(response);
     }
-    let Some(etag) = etag_cache::extract_etag(response.headers()) else {
-        cache.remove(&key);
-        return Ok(response);
-    };
     if etag_cache::has_no_store(response.headers())
         || response
             .content_length()
@@ -158,6 +205,13 @@ async fn finalize_cacheable_response(
     {
         cache.remove(&key);
         return Ok(response);
+    }
+    let etag = etag_cache::extract_etag(response.headers());
+    if etag.is_none() {
+        cache.remove(&key);
+        if !flight.as_ref().is_some_and(FlightGuard::has_waiters) {
+            return Ok(response);
+        }
     }
     let status = response.status();
     let headers = response.headers().clone();
@@ -184,67 +238,87 @@ async fn finalize_cacheable_response(
             reqwest::Body::wrap_stream(replay),
         ));
     }
-    let mut body = Vec::with_capacity(total);
-    for chunk in prefix {
-        body.extend_from_slice(&chunk);
+    let body = bytes_from_chunks(prefix, total);
+    if let Some(etag) = etag {
+        cache.insert(
+            expected_epoch,
+            key,
+            CachedResponse {
+                etag,
+                body: body.clone(),
+                content_type: headers.get(CONTENT_TYPE).cloned(),
+                cache_control: combine_header(&headers, CACHE_CONTROL),
+                vary: combine_header(&headers, VARY),
+            },
+        );
     }
-    cache.insert(
-        expected_epoch,
-        key,
-        CachedResponse {
-            etag,
+    if let Some(guard) = flight {
+        guard.finish(SharedResponse {
+            status,
+            headers: headers.clone(),
             body: body.clone(),
-            content_type: headers.get(CONTENT_TYPE).cloned(),
-            cache_control: combine_header(&headers, CACHE_CONTROL),
-            vary: combine_header(&headers, VARY),
-        },
-    );
+        });
+    }
     Ok(build_synthesized_response(status, &headers, body))
 }
 
-async fn send_cacheable_get(
+async fn execute_cacheable_get_with_cached(
     client: &Client,
     cache: &EtagCache,
     mut req: Request,
-    key: etag_cache::CacheKey,
+    key: CacheKey,
+    start_epoch: u64,
+    cached: Option<CachedResponse>,
+    flight: Option<FlightGuard<'_>>,
 ) -> reqwest::Result<Response> {
-    let (start_epoch, cached) = cache.get(&key);
     let unconditional = cached.as_ref().and_then(|_| req.try_clone());
     if let Some(ref entry) = cached {
         req.headers_mut().insert(IF_NONE_MATCH, entry.etag.clone());
     }
     let retry = req.try_clone();
     let response = Box::pin(execute_with_stale_retry(client, req, retry)).await?;
-    let (expected_epoch, final_response) = if response.status() == StatusCode::NOT_MODIFIED {
+    let (expected_epoch, final_response, final_flight) = if response.status()
+        == StatusCode::NOT_MODIFIED
+    {
         if let Some(entry) = cached {
             if cache.epoch() != start_epoch
                 && let Some(fresh_req) = unconditional
             {
+                drop(flight);
                 let fresh_retry = fresh_req.try_clone();
                 let fresh_epoch = cache.epoch();
                 let fresh_response =
                     Box::pin(execute_with_stale_retry(client, fresh_req, fresh_retry)).await?;
-                (fresh_epoch, fresh_response)
+                (fresh_epoch, fresh_response, None)
             } else {
                 let refreshed_etag = etag_cache::extract_etag(response.headers());
                 let malformed_etag =
                     response.headers().contains_key(ETAG) && refreshed_etag.is_none();
+                let headers = build_cached_200_headers(&entry, &response, refreshed_etag.as_ref());
                 if etag_cache::has_no_store(response.headers()) || malformed_etag {
                     cache.remove(&key);
+                    drop(flight);
                 } else {
                     cache.refresh_on_304(
                         start_epoch,
                         &key,
                         &entry.etag,
-                        refreshed_etag.clone(),
+                        refreshed_etag,
                         combine_header(response.headers(), CACHE_CONTROL),
                         combine_header(response.headers(), VARY),
                     );
+                    if let Some(guard) = flight {
+                        guard.finish(SharedResponse {
+                            status: StatusCode::OK,
+                            headers: headers.clone(),
+                            body: entry.body.clone(),
+                        });
+                    }
                 }
-                return Ok(build_cached_200_response(
-                    &entry,
-                    &response,
-                    refreshed_etag.as_ref(),
+                return Ok(build_synthesized_response(
+                    StatusCode::OK,
+                    &headers,
+                    entry.body,
                 ));
             }
         } else {
@@ -252,15 +326,61 @@ async fn send_cacheable_get(
             return Ok(response);
         }
     } else {
-        (start_epoch, response)
+        (start_epoch, response, flight)
     };
     Box::pin(finalize_cacheable_response(
         cache,
         expected_epoch,
         key,
         final_response,
+        final_flight,
     ))
     .await
+}
+
+async fn send_cacheable_get(
+    client: &Client,
+    cache: &EtagCache,
+    req: Request,
+    key: CacheKey,
+) -> reqwest::Result<Response> {
+    match cache.acquire_flight(&key, req.timeout().copied()) {
+        FlightRole::Follower { mut rx } => {
+            if let Ok(guard) = rx.wait_for(Option::is_some).await
+                && let Some(shared) = guard.as_ref()
+            {
+                return Ok(build_synthesized_response(
+                    shared.status,
+                    &shared.headers,
+                    shared.body.clone(),
+                ));
+            }
+            let (epoch, cached) = cache.get(&key);
+            Box::pin(execute_cacheable_get_with_cached(
+                client, cache, req, key, epoch, cached, None,
+            ))
+            .await
+        }
+        FlightRole::Leader { id, epoch, cached } => {
+            let guard = FlightGuard::new(cache, key.clone(), id);
+            Box::pin(execute_cacheable_get_with_cached(
+                client,
+                cache,
+                req,
+                key,
+                epoch,
+                cached,
+                Some(guard),
+            ))
+            .await
+        }
+        FlightRole::Bypass { epoch, cached } => {
+            Box::pin(execute_cacheable_get_with_cached(
+                client, cache, req, key, epoch, cached, None,
+            ))
+            .await
+        }
+    }
 }
 
 /// Native request builder wrapping `reqwest::RequestBuilder` with 1x stale keep-alive EOF retry

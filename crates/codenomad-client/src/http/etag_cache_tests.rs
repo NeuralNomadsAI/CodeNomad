@@ -6,6 +6,7 @@ use super::{
         extract_etag, has_no_store, is_catalog_route,
     },
 };
+use hyper::body::Bytes;
 use reqwest::{
     Method, Request, Url,
     header::{CACHE_CONTROL, ETAG, HeaderMap, HeaderValue},
@@ -25,7 +26,7 @@ fn catalog_key(url: &str, dir: Option<&str>) -> super::etag_cache::CacheKey {
 fn entry(etag: &str, body: Vec<u8>) -> CachedResponse {
     CachedResponse {
         etag: HeaderValue::from_str(etag).unwrap(),
-        body,
+        body: Bytes::from(body),
         content_type: Some(HeaderValue::from_static("application/json")),
         cache_control: None,
         vary: None,
@@ -465,7 +466,7 @@ fn stale_304_refresh_cannot_overwrite_newer_concurrent_entry_and_get_with_body_i
 
     let current = cache.get(&key).1.expect("v2 entry must remain cached");
     assert_eq!(current.etag, HeaderValue::from_static(r#"W/"v2""#));
-    assert_eq!(current.body, b"body-v2");
+    assert_eq!(current.body.as_ref(), b"body-v2");
     assert!(current.cache_control.is_none());
     assert!(current.vary.is_none());
 
