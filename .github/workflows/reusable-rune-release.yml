@@ -3012,8 +3012,24 @@ jobs:
             export CARGO_PROFILE_DIST_LTO=off
             export CARGO_PROFILE_DIST_CODEGEN_UNITS=16
           fi
+          export CARGO_PROFILE_DIST_STRIP=none
           cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
           LIB="${CARGO_TARGET_DIR}/aarch64-linux-android/dist/examples/libandroid.so"
+          NDK_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CHECK_ANDROID_SO=""
+          if [[ -f scripts/rune/source.mjs ]]; then
+            CHECK_ANDROID_SO=$(bun -e "import {runeSource} from './scripts/rune/source.mjs'; import path from 'node:path'; console.log(path.resolve(runeSource(process.cwd(), 'aarch64-linux-android'), '../../scripts/check_android_so.py'))")
+          fi
+          if [[ -n "$CHECK_ANDROID_SO" && -f "$CHECK_ANDROID_SO" ]]; then
+            python3 "$CHECK_ANDROID_SO" \
+              --so "$LIB" \
+              --clang "$CC_aarch64_linux_android" \
+              --nm "${NDK_BIN}/llvm-nm" \
+              --readelf "${NDK_BIN}/llvm-readelf" \
+              --require-symbol JNI_OnLoad \
+              --max-tls-keys 64
+          fi
+          "${NDK_BIN}/llvm-strip" --strip-all "$LIB"
           args=(--abi arm64-v8a --lib "$LIB" --out target/rune-android)
           if [[ "$ANDROID_RELEASE" == true ]]; then
             bun scripts/rune/bundle-android.mjs "${args[@]}" --release --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
