@@ -157,8 +157,36 @@ Status modules under `shell/` scope Permissions, Usage, MCP, Plugins, Goals, Aut
 - `chat/transcript.rs` and `chat/tools/` display ordered native text, reasoning and tool snapshots. Live deltas retain native identity and phase; bounded authoritative history repairs missing transitions. Filters preserve the visible message-relative reading anchor and keep pending input tools reachable. Token lines group relevant assistant steps and format counts in the active locale. Tool source, ANSI output, JSON, diffs and Mermaid use bounded presentation and preserve copyable native content. Native inbox entries at the live tail reconcile independently of history and retain an edit/recovery slot when an in-flight cancellation meets a changed draft.
 - `chat/media.rs` and `chat/attachments.rs` keep image sources, filenames and owned download authority separate. `chat/document/local_images.rs` can match an exact normalized absolute path to a completed tool image in the owning conversation. A relative suffix must resolve uniquely and requires complete history: the root history must be attached with no older pages, and a child uses its own verified tool history with no older pages. Unmatched paths fall back to their labels. Public HTTP images load without credentials or a referrer, and Web requires CORS for bytes. Passive raster decoding enforces format, byte and dimension bounds. Owned images can use [deferred references](architecture.md#deferred-transcript-media). Attachment enlargement is keyboard-operable and restores focus on close.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. The dock pages native patches in up to 10,000 UTF-16 units and requires the final page or a confirmed copy before approving a larger patch. Denial remains available. The Rust relay rechecks the exact pending request and reviewed patch fingerprint. Native answers preserve free text across display reveals.
-- Rune refuses to open a message fork with a mismatched native boundary and attempts to delete it. A cleanup failure can leave the fork on the server. Undo restores text to an empty composer after the stage receipt; redo clears the confirmed boundary. Pruning confirms its preview and exact indices/revision, then reloads native history after the write attempt. Keep disabled menu entries inert and explain their state.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
+
+### Choosing a message action
+
+Suppose the transcript contains a saved user prompt, its completed reply and a
+new reply still streaming. Check [which actions the row offers](../packages/rune-app/src/chat/message_actions/menu.rs)
+before tracing the request. With settled history, the earlier prompt can
+still offer Fork and Undo, and the completed reply can offer Fork. An
+optimistic user row and the unfinished reply are ineligible fork targets.
+The [streaming fixture](../packages/rune-app/src/chat/message_actions/tests/fork_and_streaming.rs)
+compares these rows in the same frame.
+
+The [action checks](../packages/rune-app/src/chat/message_actions/state.rs)
+also require a current selection and authoritative history. During a
+provisional preview or a pending reconnect sync, visible rows can still be
+waiting for confirmation. Keep disabled menu entries inert and explain their state.
+
+- [**Fork after this message**](SESSION_HISTORY_NAVIGATION.md#forking-from-an-existing-message)
+  copies context through the chosen message. Rune checks the returned
+  boundary before opening the new conversation.
+- [Undo from a user message](SESSION_RECOVERY.md#undo-and-redo-on-a-message)
+  stages a revert in the same conversation.
+  The [receipt handler](../packages/rune-app/src/chat/message_actions/dispatch.rs)
+  can replace an existing unsent draft with the original prompt text.
+  It checks the input scope, [draft text, attachments and Shell mode](../packages/rune-app/src/composer/actions/mod.rs)
+  and whether the composer device is busy. Redo clears the confirmed boundary.
+- [**Remove tools and reasoning from this response**](SESSION_PRUNING_SAFETY.md#message-prune-flow)
+  waits for idle. Pruning confirms the preview, indices and revision,
+  then reloads native history after
+  the write attempt.
 
 ### Composer and delivery
 

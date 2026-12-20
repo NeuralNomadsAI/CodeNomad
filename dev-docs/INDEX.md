@@ -19,6 +19,7 @@
 
 ## History and pruning
 
+- [Message actions](RUNE.md#choosing-a-message-action): follow a fork, undo, redo or removal of technical parts from a transcript row.
 - [Streaming text](STREAMING.md): follow an assistant fragment from the event relay to the transcript when live updates overlap a history read.
 - [History queries](SESSION_HISTORY_QUERIES.md): bounded search, counts and cleanup queries.
 - [History navigation](SESSION_HISTORY_NAVIGATION.md): structural indexes and anchor windows.

@@ -134,6 +134,49 @@ Keep explicit row deletion on its own confirmed mutation path.
 See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
 for staged undo.
 
+## Undo and redo on a message
+
+Take user message `prompt` and reply `answer`
+([revert_and_undo.rs](../packages/rune-app/src/chat/message_actions/tests/revert_and_undo.rs)).
+Row Undo requires authoritative, settled history, an idle composer device and a
+saved user row ([state.rs](../packages/rune-app/src/chat/message_actions/state.rs)).
+Palette Undo and `/undo` require the latest window. They read
+`GET .../session/:id` first, refusing if a confirmed boundary shifted or an
+unconfirmed boundary sits outside loaded rows
+([revert.rs](../packages/rune-app/src/chat/message_actions/revert.rs)).
+
+When window decoding truncates `prompt` under the 8 MiB resident cap, it stores a
+SHA-256 digest ([bounds.rs](../crates/codenomad-client/src/history/bounds.rs)).
+`stage_prompt` fetches `GET .../message/prompt` and checks session, ID, role and
+digest before staging
+([session_ops.rs](../crates/codenomad-client/src/message_actions/session_ops.rs),
+[long_prompt.rs](../packages/rune-app/src/chat/message_actions/menu/long_prompt.rs)).
+
+Undo sends `POST .../revert/stage` for `prompt`; see
+[busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
+for the single retry on `SessionBusyError`. OpenCode handles the staged
+revert. CodeNomad hides `prompt` and later rows,
+revalidates the boundary and reloads history. Random IDs require broker sequence
+order: admitted windows hide later appends, unverified pages require a resident
+boundary, and detached pages survive reconnect only on the same confirmed boundary
+([boundaries.rs](../packages/rune-app/src/chat/message_actions/tests/boundaries.rs)).
+
+[Row Undo](../packages/rune-app/src/chat/message_actions/dispatch.rs) can
+replace a draft that still matches the one present at dispatch. The
+[palette](../packages/rune-app/src/shell/command_palette/actions/session.rs)
+and [`/undo`](../packages/rune-app/src/composer/slash_builtin.rs) check for
+an empty composer before inserting the original text. Compare the draft
+both before dispatch and when the reply arrives.
+
+The banner uses the confirmed boundary for Redo. Palette Redo rereads the
+session and checks that the current boundary matches the expected one.
+`/redo` checks for a staged boundary. Clearing it sends `DELETE .../revert`.
+Rune reloads history and [clears the prefilled draft](../packages/rune-app/src/composer/actions/mod.rs)
+only while it still matches the saved prefill. In the
+[late receipt fixture](../packages/rune-app/src/chat/message_actions/tests/revert_and_undo.rs),
+new edits survive and an input scope change prevents the old result from
+replacing the new conversation's draft.
+
 ## Draft recovery
 
 ### Trace a desktop draft through restart
