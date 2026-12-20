@@ -23,7 +23,7 @@ Finish scrollable viewports with `Layout::hover_scrollbar` (vertical) or `Layout
 
 Shared dialogs and comboboxes supply localized close/search labels. Standalone select pickers support stepping while closed. Shared `tabs/scroll.rs` provides horizontal scrolling and drag-reorder for project and right-panel tabs via Rune's `El::scroll_x_wheel`, Rune Kit's `RovingFocus`, `landing_slot_along`, `AutoScrollConfig`/`compute_auto_scroll_axis` with `Tx::drag_repeat_after`, and the top overlay `ScrollBar`; dragged tabs follow the pointer while siblings make room. Preserve the project tab's close slot while close is blocked. Status-section reorder (`status_panel/section_drag.rs`) shares `SectionDragState` and `status_sections_viewport` for the out-of-flow insertion preview, floating header ghost, mid-drag scroll sync, and Rune's `DragAutoScroll::on_pointer_drag`.
 
-Shared menu and window primitives live under `crates/rune-theme-codenomad/src/` (`action_menu/`, `layout.rs`, `output_window.rs`). Build all in-window `…` overflow triggers and anchored action menus with `action_menu::MenuTrigger` (`compact` and `toolbar` sizes, built on `IconButton::disclosure` with `HasPopup::Menu` and `controls`) and `action_menu::{view, trigger_view, surface, item_row, item_icon}`. Menu state lives outside a virtual row. Pointer-opened menus focus the group and keyboard openings focus the first or last item according to direction; closing restores focus only if the closing menu still owns it. Disabled items stay focusable and inert so their explanations remain reachable. Keep `Cx::web_focus()` in the shared render path (`layout.rs`) so ordinary pressable controls can take focus without `.focusable(true)`. Rune's keyboard focus and the web accessibility mirror are distinct paths; qualify both.
+Shared menu and window primitives live under `crates/rune-theme-codenomad/src/` (`action_menu/`, `layout.rs`, `output_window.rs`). Build all in-window `…` overflow triggers and anchored action menus with `action_menu::MenuTrigger` (`compact` and `toolbar` sizes, built on `IconButton::disclosure` with `HasPopup::Menu` and `controls`) and `action_menu::{view, trigger_view, surface, item_row, item_icon}`. Menu state lives outside a virtual row. Pointer-opened menus focus the group and keyboard openings focus the first or last item according to direction; closing restores focus only if the closing menu still owns it. Disabled items stay focusable and inert so their explanations remain reachable. Keep `Cx::web_focus()` in the shared render path (`theme_context.rs` via `layout::render`) so ordinary pressable controls can take focus without `.focusable(true)`. Rune's keyboard focus and the web accessibility mirror are distinct paths; qualify both.
 
 Use `window_control::close_button` for an X. Choose the surface, toolbar, project-tab, field-clear or item-dismiss variant and pass its localized action label for both the accessible name and tooltip. Put utility and preview closes at the trailing edge of the top toolbar, except for enlarged attachments where Rune Kit owns the zoom bar and close action. Close and Danger icons use neutral ink at rest, light ink on dark-red hover and brighter red on press. Enter (including Shift+Enter) and Space activate the X; Escape belongs to the surface.
 
@@ -42,6 +42,44 @@ Shared cards, section headers and utility window frames live under `crates/rune-
 Build selectable and clickable list rows and their trailing hover/focus action strips with `crates/rune-theme-codenomad/src/list_row/` (`ListRow`, `selectable_row_shell`, `RowRole`, `RowSelection`, `RowFocusRing`, `RowDivider`, `RowActions`, `RowActionReveal`, `row_action`, `row_favorite`, `row_overflow_trigger`, `row_title`, `row_literal`). Enclosing rows enable `hover_group()` so trailing `RowActions` reveal automatically on pointer hover and keyboard focus-within, stay visible at rest (`RowActionReveal::Always`) for touch layouts, active pinned actions and open overflow menus, keep disabled inline actions focusable with their explanations, and share inset focus rings, hairline dividers, truncation and `IconButtonProfile::RowInline` sizing across sessions, workspace files, Git changes and history, worktrees, launcher lists, Missions, history search, notifications and Settings lists.
 
 The main window registers a fallback for popup menus the native platform delegates (`packages/rune-app/src/platform/titlebar.rs`). `shell/render.rs` appends it to the shell overlays on Linux. On Android and iOS, `settings/appearance.rs` places it above Settings and sign-in, outside the safe-area wrapper so it uses window coordinates.
+
+## Deletion dialog actions with a long title
+
+Open a session deletion dialog for a long session title in a small viewport. Both **Cancel**
+and **Delete** stay inside the viewport, respond to pointer and keyboard input, and keep focus
+and assistive controls inside the modal:
+
+1. **Layout bounds.** [`request_delete`](../packages/rune-app/src/shell/session_actions/actions.rs)
+   (and `request_bulk_delete`) opens `DeleteDialog` with `input_scope`, label, optional
+   favorite-child warning and `return_focus`, then calls `tx.focus_when_shown(theme::DELETE_CANCEL, true)`.
+   [`shell/render.rs`](../packages/rune-app/src/shell/render.rs) passes bounds to
+   [`session_actions::measure`](../packages/rune-app/src/shell/session_actions/mod.rs) and mounts
+   [`session_actions::overlay`](../packages/rune-app/src/shell/session_actions/dialogs.rs).
+   [`delete_dialog`](../crates/rune-theme-codenomad/src/shell/dialogs.rs) clamps width via
+   [`clamped_modal_width`](../crates/rune-theme-codenomad/src/window_frame.rs) to
+   `(vw - inset * 2.0).clamp(0.0, 440.0)` (fallback `1400.0`), caps height at `vh * 0.8`
+   (fallback `900.0`), wraps text with `.wrap_anywhere()` inside a `.min_h(0.0).shrink().scroll(...)`
+   body, and places [`confirm_footer`](../crates/rune-theme-codenomad/src/button.rs) (`.flex_wrap()`,
+   Cancel leading, Delete trailing) in `WindowFrame::footer` outside the scroll area.
+2. **Keyboard, focus and cancellation.** [`render_with_scope`](../crates/rune-theme-codenomad/src/theme_context.rs)
+   calls `cx.web_focus()` and `DELETE_CANCEL` sets `.autofocus(true)`, so immediate `Enter` or
+   `Space` activates Cancel via [`Button`](../crates/rune-theme-codenomad/src/button.rs) and
+   `cancel_delete` restores `return_focus` through `tx.return_focus`. [`shell::keys`](../packages/rune-app/src/shell/mod.rs)
+   routes bare `Escape` to [`session_actions::handle_key`](../packages/rune-app/src/shell/session_actions/dialogs.rs),
+   which swallows it; [`centered_dialog`](../crates/rune-theme-codenomad/src/window_frame.rs) mounts
+   `role = "alertdialog"` with `close = None`, leaving backdrop clicks inert. Changing `input_scope`
+   dismisses the dialog on [`poll`](../packages/rune-app/src/shell/session_actions/poll.rs) without deleting.
+3. **Witness coverage and limits.** In [`dialogs.rs`](../crates/rune-theme-codenomad/src/shell/dialogs.rs),
+   `delete_session_keeps_both_actions_reachable_with_a_long_title` formats `"Alpha ".repeat(250)` in
+   a `320 × 360` viewport, asserts both button rects fit inside it, and clicks both centers
+   (pointer clicks and geometry only; keyboard focus and AccessKit checks live in the sibling tests).
+   `modal_dialogs_trap_window_and_modal_scope_isolates_host_only` checks whole-window `Tab` trapping,
+   outside-click blocking and AccessKit hiding against `El::modal_scope("dialog-host")`. In
+   [`dialogs_and_expansion.rs`](../packages/rune-app/src/shell/session_actions/tests/dialogs_and_expansion.rs),
+   `rename_respects_escape_and_ime_and_delete_ignores_escape_and_scope_change_dismisses` compares
+   rename `Escape` dismissal against delete ignoring `Escape` and closing on scope change, and
+   `debug_shell_parent_delete_warns_for_favorite_child` checks `sessionList.favorite.deleteWarning`
+   in `rt.accessibility_json()`.
 
 ## Tests
 

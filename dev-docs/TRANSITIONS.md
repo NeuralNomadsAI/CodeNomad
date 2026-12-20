@@ -29,8 +29,8 @@ Start with the closest case below. Each row links to a developer guide and a reg
 
 | Where to start | Boundary | Expected result and regression case |
 |---|---|---|
-| [Shared controls](RUNE.md) | Open a deletion dialog with a long session title. | Both actions remain reachable. Check the actual controls with keyboard and pointer. [Dialog actions](../crates/rune-theme-codenomad/src/shell/dialogs.rs) |
-| [Native fixtures](NATIVE_FIXTURES.md) | A runner exits successfully but writes malformed JSONL after completion. | Reject the receipt, keep the failing stage and preserve blocked states. [Runner diagnostics](../scripts/native-fixture-diagnostics.test.mjs) |
+| [Shared controls](RUNE.md#deletion-dialog-actions-with-a-long-title) | Open a deletion dialog with a long session title. | Both actions remain reachable. Check the actual controls with keyboard and pointer. [Dialog actions](../crates/rune-theme-codenomad/src/shell/dialogs.rs) |
+| [Native fixtures](NATIVE_FIXTURES.md#when-a-fixture-child-exits-zero-with-malformed-jsonl) | A child exits successfully but writes malformed JSONL after completion. | Reject the receipt. For an early exit, inspect the last recorded stage. [Runner diagnostics](../scripts/native-fixture-diagnostics.test.mjs) |
 
 ## Follow a result across layers
 
