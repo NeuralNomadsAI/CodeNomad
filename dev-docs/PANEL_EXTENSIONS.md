@@ -60,11 +60,7 @@ Themed controls from `@rune/ui`:
 - Panel preferences are replaced as one plain JSON object under the store lock; the save outcome is `saved`, `invalid` or `too-large`. Saving writes the store directly, leaving the catalogue unchanged and emitting no `storage.stateChanged` event for `panelScripts`. A stored value of the wrong shape reads as `{}`. Rune resolves a failed preferences read or save to `null`. Disabling keeps preferences; removal drops them. Treat preference data as display settings.
 - `packages/server-rs/src/git/work_items.rs` reads the current checkout's forge (GitHub, GitLab or Gitea). `kind` selects `issue` or `pullRequest` (merge request on GitLab). A query of one to nine ASCII digits, optionally prefixed by `#`, selects that item in any state. Other queries, including longer numbers, search open items, with GitHub terms quoted after stripping operators. Pages hold at most 20 through page 50. Results carry repository provider, host, path and access; item rows carry kind, number, title, state, draft, labels, author and update time. The backend accepts forge items only when their reported URL agrees with the expected repository page.
 - `packages/server-rs/src/git/repository_source.rs` prefers `upstream`, then `origin`, then other remotes. `packages/server-rs/src/git/work_items/transport.rs` tries the signed-in `gh`, `glab` or `tea` CLI first; only `github.com`, `gitlab.com`, `codeberg.org` and `gitea.com` allow anonymous fallback. The `tea` login's parsed host and port must match the repository authority. Forge CLI calls run without a shell and cap stdout at 4 MiB and stderr at 64 KiB; the HTTP body cap is also 4 MiB. Listing uses four admission slots and a 14-second deadline. Item open resolves a host-derived URL after checking the requested repository against the checkout. After either operation produces a result, the server rechecks the session directory (workspace path without a session), owned checkout identity and current OpenCode connection, then the package grant before returning the result (`packages/server-rs/src/extensions/scripts.rs`).
-- Worktree lists report the `"host/path"` repository and up to 200 `{ kind, number, branch, worktree, current }` links (`packages/server-rs/src/worktrees/linked.rs`, `packages/server-rs/src/git/work_items/branches.rs`). `worktree` means the branch has a checkout; `current` compares it to the request's checkout.
-- Both panel confirmation dialogs focus **Cancel** first. The [docked dialog](../packages/rune-app/src/panel_scripts/confirmation.rs) checks the active backend, session and enabled package's ID and digest, and refuses while another worktree dialog is open. The [floating dialog](../packages/rune-app/src/panel_scripts/detached.rs) checks its own pending dialog and displayed session; approval rechecks the session and requires the panel to stay detached. In both cases the server rechecks the package grant, repository and approved plan. It reuses the checkout recorded in that plan or one with the resolved branch and HEAD found on a fresh inventory read. It creates a checkout for the family move only if neither exists (`packages/server-rs/src/extensions/scripts.rs`, `packages/server-rs/src/extensions/work_items.rs`).
-- `worktrees.open()` resolves a status string. Before a dialog, `no-session` means there is no displayed conversation and `conflict` means preparation found a branch or checkout conflict. Dismissing the dialog resolves `cancelled`. After approval, `current` means the source checkout is already the destination and `opened` means the move succeeded. A busy dialog, changed selection or failed request can resolve `busy`, `changed` or `unavailable`; a stale approved plan can also resolve `conflict`.
-- A work-item branch is identified by its `branch.<name>.codenomad-work-item` link and provenance. The link encodes `<host>/<path>#<kind>/<number>@<start>/<name>` (Git config uses `pullrequest` for the PR kind). An existing branch with the expected name and an absent or invalid link conflicts, as does a branch whose name differs only in ASCII case. The reflog's matching creation marker supports reuse across rebases. Reflog evidence of copying, renaming or a different creation can trigger a conflict. With a matching link and no decisive reflog evidence, reuse requires the recorded start to remain an ancestor.
-- Branch lookup and creation resolve the checkout's current forge repository and require it to match the requested identity. Creation serializes per Git common directory. `issue-N` starts at the source checkout's HEAD. `pr-N` fetches `refs/merge-requests/<n>/head` on GitLab or `refs/pull/<n>/head` on GitHub and Gitea from the selected remote into a scratch ref. The explicit scratch refspec and empty `--refmap=` leave configured remote-tracking refs untouched. The fetch runs in a dedicated process group (a Job Object on Windows), which is killed if execution is dropped, including at the 30-second deadline. The backend attempts scratch-ref cleanup after success or failure. After resolving the start commit, it checks that the repository identity and selected remote still match before creating the branch (`packages/server-rs/src/git/work_items/branches.rs`). Creation also requires the confirmed session placement, source HEAD and grant to still match. Placement requires the destination's branch and HEAD to match the expected branch and revision (`packages/server-rs/src/worktrees/linked/placement.rs`); a mismatch refuses the family move. A failed move leaves a successfully created worktree in place.
+- For `worktrees.list()` and `worktrees.open()`, see [opening a work item in a worktree](#opening-a-work-item-in-a-worktree).
 - Notes (`packages/server-rs/src/extensions/script_notes.rs`) live in `panel-script-notes/<id>/<project>.json`, keyed by [agent-memory project identity](AGENT_MEMORY.md#project-identity): one per conversation, up to 256 notes of at most 32 KiB each and 9 MiB of encoded JSON per package and project. A duplicate conversation or a note revision above the project revision counter makes the entire file unavailable; the backend leaves the file intact. Resolve identity from the displayed conversation's Location, or from the workspace's Location directory (falling back to its path) when no conversation is displayed. Every notes call needs backend host Git to resolve that identity, including to establish the fallback for a non-Git folder.
   - `notes.get()` returns `{ note: { text, revision } }`, or `{ note: null }` when there is no note or no displayed conversation. A failed call resolves to `null` in Rune.
   - `notes.set()` takes `revision: 0` for a conversation without a note, or the note's current revision. A nonempty save advances the project's revision and returns `{ status: "saved", revision }`. Empty text deletes and returns `{ status: "saved", revision: 0 }`; either delete path preserves the project's revision counter for the next nonempty save. A deferred save can name another owned conversation in the same project.
@@ -77,6 +73,94 @@ Themed controls from `@rune/ui`:
 - Plugin data snapshots and actions (`packages/server-rs/src/extensions/script_plugin_data.rs`):
   - Active OpenCode plugins can push per-session or global JSON snapshots (up to 256 KiB; `data: null` clears) by emitting `rpc.<pluginId>.panel_data` on their RPC event channel, or send an invalidation-only `rpc.<pluginId>.panel_changed` (carrying `scope` or `sessionID`). Authenticated clients can also write snapshots for enabled `plugin.data` packages via `PUT /api/panel-scripts/{id}/data`. Snapshots live as compact serialized JSON bytes in a bounded in-memory store (at most 64 plugins, 64 session snapshots + 1 global snapshot per plugin, 16 MiB total, LRU-evicted) and broadcast compact `storage.stateChanged` (`owner: "panelPluginData"`, without foreign `sessionID`s); raw upstream `panel_data` and `panel_changed` events are consumed at the bridge and never relayed verbatim.
   - Panels holding `plugin.data` read only their own bound plugin's snapshots (`pluginId` stored on plugin install, else `manifest.id`) via `plugin.getData({ scope?: "session" | "global" })`; session-scoped reads verify workspace ownership of the displayed session, while global reads work without an active session. Panels holding `plugin.actions` invoke `<pluginId>/panelAction` via `plugin.action({ action, payload? })`. Removing a package clears its stored snapshots.
+
+### Opening a work item in a worktree
+
+Two branches point at the same commit, yet the panel lists only `issue-43`.
+Opening `issue-42` returns `conflict` before the confirmation dialog appears.
+Follow the [recreated branch fixture](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs):
+deleting only the `issue-42` ref leaves its Git configuration behind. Creating
+a new branch of that name gives it a different creation record. `issue-43`
+retains the record written by CodeNomad.
+
+#### Why a link disappears
+
+In [the Git adapter](../packages/server-rs/src/git/work_items/branches.rs),
+`list` filters candidates while `revision` resolves one requested branch.
+An absent branch allows preparation for creation. An existing branch with
+invalid provenance is omitted from the list and conflicts on direct lookup.
+Inspect these in order, from the checkout used by the panel:
+
+1. **Repository and name.** Match the selected forge's `host/path`, item kind
+   and number to the exact branch name. A competing name differing only in
+   ASCII case conflicts.
+2. **Local configuration.** `git config --local --get-all branch.issue-42.codenomad-work-item`
+   should yield one value of the form `github.com/team/project#issue/42@<start>/issue-42`.
+   `<start>` is the starting commit. A pull request uses `pullrequest` in
+   Git config and `pr-N` for the branch.
+3. **Creation history.** Inspect `git reflog show --format=%gs refs/heads/issue-42`.
+   `verified_links` checks for copies and renames and examines the oldest
+   retained entry. The marker `codenomad: work item issue/42` supports reuse
+   across rebases. An ordinary `branch: Created ...` entry excludes the
+   recreated branch even when its tip equals the recorded start. When the
+   marker is missing, `starts_at_creation` also checks the previous object ID
+   in the files-backend reflog. An all-zero ID there proves a different
+   creation. With inconclusive history, the recorded start must still be an
+   ancestor of the branch tip.
+
+[`panel_work_item_branches`](../packages/server-rs/src/extensions/work_items.rs)
+joins verified links to the checkout inventory. `worktrees.list()` returns
+the `host/path` repository and up to 200 `{ kind, number, branch, worktree, current }`
+links. `worktree` indicates a checkout for that branch; `current` compares
+its registered path with the request's checkout. A linked branch can have
+both flags false.
+
+#### What approval covers
+
+[Rune](../packages/rune-app/src/panel_scripts/runtime/services.rs) translates
+`worktrees.open()` into `worktrees.prepare`. With a displayed conversation,
+[`plan`](../packages/server-rs/src/extensions/work_items.rs) records the source
+session directory and HEAD, target branch, optional branch revision and
+optional worktree slug. Selecting a checkout in [Files](FILES_PANEL.md) changes
+what the user browses; the session directory determines the source here.
+
+Both dialogs focus **Cancel** first. The [docked dialog](../packages/rune-app/src/panel_scripts/confirmation.rs)
+checks the active backend, session and enabled package's ID and digest, and
+refuses while another worktree dialog is open. The [floating dialog](../packages/rune-app/src/panel_scripts/detached/floating.rs)
+checks its own pending dialog and displayed session; approval rechecks the
+session and requires the panel to stay detached.
+
+On approval, [the client](../crates/codenomad-client/src/panel_scripts.rs)
+sends the target and plan to `POST /api/panel-scripts/{id}/worktree`.
+[`confirm_worktree`](../packages/server-rs/src/extensions/scripts/capabilities.rs)
+checks the package digest and write grant. `apply` rebuilds the plan and
+compares it with the approved one. For example, committing in the source
+checkout while the dialog is open changes `sourceHead` and causes a conflict.
+
+Branch creation serializes per Git common directory. `issue-N` starts at
+the source HEAD. `pr-N` fetches `refs/merge-requests/<n>/head` on GitLab or
+`refs/pull/<n>/head` on GitHub and Gitea into a scratch ref. The explicit
+refspec and empty `--refmap=` leave configured remote-tracking refs untouched.
+The fetch runs in a dedicated process group (a Job Object on Windows), killed
+if execution is dropped, including at the 30-second deadline. The backend
+attempts scratch-ref cleanup after success or failure. Before creating the
+branch it rechecks the repository, remote, session location, source HEAD and grant.
+
+`apply` uses the approved checkout or looks again for one matching the resolved
+branch and revision before creating a checkout. [Placement](../packages/server-rs/src/worktrees/linked/placement.rs)
+checks the destination branch and HEAD and the conversation's source directory
+before the [family move](WORKTREE_SESSION_PLACEMENT.md#family-transactions).
+A failed move leaves a successfully created checkout in place. Refresh the
+inventory and check session placement before retrying.
+
+`worktrees.open()` resolves a status string:
+
+| Status | Where to look |
+|---|---|
+| `no-session`, `busy`, `changed`, `cancelled` | Check the displayed conversation, competing dialogs, selection changes and dismissal. |
+| `conflict` | Before the dialog, check branch provenance and checkout ownership. After approval, compare the plan and live placement. |
+| `current`, `opened` | The source already matched the destination, or the move succeeded, respectively. |
+| `unavailable` | Check the request and response, including the package grant and connection. |
 
 ### Inspection and installation
 

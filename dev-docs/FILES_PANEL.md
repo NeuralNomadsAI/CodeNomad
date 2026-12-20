@@ -3,6 +3,8 @@
 The right panel has three modes: **Workspace** (the default lazy tree),
 **Changes** (staged and unstaged files), and **Commits** (paginated history and
 commit details). Browsing a checkout is independent of conversation placement.
+For a panel script that moves a conversation to an issue or pull request,
+follow [work item branch selection and approval](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree).
 Rune's `packages/rune-app/src/files/` and `packages/rune-app/src/git/` retain
 their display state with the occurrence. Switching modes leaves the central
 reader open. With startup restoration enabled, Rune saves the occurrence's
