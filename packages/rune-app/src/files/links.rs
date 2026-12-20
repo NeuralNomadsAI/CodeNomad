@@ -52,7 +52,7 @@ fn plain(ui: &mut Ui, href: &str, tx: &mut Tx) {
     );
     match path {
         Some(path) => {
-            ui.open_session_path_at(directory, path, line_target);
+            ui.open_reader_path_at(directory, path, line_target);
         }
         // Relative or out-of-scope paths that resolve to no workspace file stay put.
         None => {

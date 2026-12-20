@@ -686,6 +686,89 @@ fn rejected_external_destinations_do_not_fall_back_to_the_backend_link_url() {
 }
 
 #[test]
+fn following_a_reader_link_keeps_the_files_panel_preview_semantics() {
+    crate::platform::block_on(async {
+        use base64::Engine;
+        let encode = base64::engine::general_purpose::STANDARD;
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "markdown-preview-kind"));
+        let preview_kind = |rt: &Runtime<State>| rt.state.files.as_ref().unwrap().session_preview();
+        async fn follow(rt: &mut Runtime<State>, http: &http::Http) {
+            click(rt, "./notes.md");
+            assert!(rt.take_url_requests().is_empty());
+            rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+            http.request("GET", "notes.md")
+                .await
+                .preview("notes.md", "bm90ZXM=", Some("v1"))
+                .await;
+            settle(rt).await;
+        }
+        // An ordinary Files-panel preview stays ordinary across in-reader navigation.
+        open(
+            &mut rt,
+            &http,
+            "markup.md",
+            &encode.encode("[notes](./notes.md)"),
+        )
+        .await;
+        assert!(!preview_kind(&rt));
+        follow(&mut rt, &http).await;
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "notes.md"
+        );
+        assert!(
+            !preview_kind(&rt),
+            "a linked file must not become a session preview"
+        );
+
+        // A session preview stays one across in-reader navigation.
+        rt.update(|state, _| {
+            assert!(state.files.as_mut().unwrap().open_session_path_at(
+                "/private".into(),
+                "markup.md".into(),
+                None,
+            ));
+        });
+        rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
+        http.request("GET", "markup.md")
+            .await
+            .preview(
+                "markup.md",
+                &encode.encode("[notes](./notes.md)"),
+                Some("v1"),
+            )
+            .await;
+        settle(&mut rt).await;
+        assert!(preview_kind(&rt));
+        follow(&mut rt, &http).await;
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "notes.md"
+        );
+        assert!(
+            preview_kind(&rt),
+            "a session preview must stay a session preview"
+        );
+        http.quiet().await;
+    });
+}
+
+#[test]
 fn reader_links_resolve_from_the_document_directory_within_the_browsing_scope() {
     crate::platform::block_on(async {
         use base64::Engine;
