@@ -1,7 +1,7 @@
 use super::{
-    CANCEL_BUTTON, DIALOG_KEY, GO_BUTTON, HOME_BUTTON, LIST_KEY, NEW_FOLDER_BUTTON,
-    NEW_FOLDER_CANCEL, NEW_FOLDER_CONFIRM, NEW_FOLDER_INPUT, NEW_FOLDER_PANEL, OPEN_BUTTON,
-    PARENT_BUTTON, PATH_FIELD, RETRY_BUTTON, RowSelection, UP_ROW,
+    CANCEL_BUTTON, DIALOG_KEY, GO_BUTTON, HOME_BUTTON, LIST_KEY, NEW_FOLDER_ACTIONS,
+    NEW_FOLDER_BUTTON, NEW_FOLDER_CANCEL, NEW_FOLDER_CONFIRM, NEW_FOLDER_ERROR, NEW_FOLDER_INPUT,
+    NEW_FOLDER_PANEL, OPEN_BUTTON, PARENT_BUTTON, PATH_FIELD, RETRY_BUTTON, RowSelection, UP_ROW,
     actions::{
         cancel_create_folder, close, confirm_current, navigate, open_create_folder, retry,
         submit_create_folder, submit_path_input,
@@ -183,31 +183,36 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
             ))
             .child(name_field);
         if let Some(err) = &browser.create_error {
-            panel = panel.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
+            panel = panel.child(
+                rune_theme_codenomad::feedback::inline_error(err.as_str()).key(NEW_FOLDER_ERROR),
+            );
         }
         panel
-            .child(rune_theme_codenomad::button::confirm_footer(
-                layout::button_tx(
-                    t("directoryBrowser.createFolder.cancelLabel"),
-                    creating,
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || cancel_create_folder(s, tx));
-                    }),
+            .child(
+                rune_theme_codenomad::button::confirm_footer(
+                    layout::button_tx(
+                        t("directoryBrowser.createFolder.cancelLabel"),
+                        creating,
+                        screen::action_tx(&scope, move |s, tx| {
+                            with_locale(render_locale, || cancel_create_folder(s, tx));
+                        }),
+                    )
+                    .key(NEW_FOLDER_CANCEL),
+                    layout::primary_button_tx(
+                        if creating {
+                            t("directoryBrowser.creating")
+                        } else {
+                            t("directoryBrowser.createFolder.confirmLabel")
+                        },
+                        creating || browser.create_name.text.trim().is_empty(),
+                        screen::action_tx(&scope, move |s, tx| {
+                            with_locale(render_locale, || submit_create_folder(s, tx));
+                        }),
+                    )
+                    .key(NEW_FOLDER_CONFIRM),
                 )
-                .key(NEW_FOLDER_CANCEL),
-                layout::primary_button_tx(
-                    if creating {
-                        t("directoryBrowser.creating")
-                    } else {
-                        t("directoryBrowser.createFolder.confirmLabel")
-                    },
-                    creating || browser.create_name.text.trim().is_empty(),
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || submit_create_folder(s, tx));
-                    }),
-                )
-                .key(NEW_FOLDER_CONFIRM),
-            ))
+                .key(NEW_FOLDER_ACTIONS),
+            )
             .build()
     });
 
