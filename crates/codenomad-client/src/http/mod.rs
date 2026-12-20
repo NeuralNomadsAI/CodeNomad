@@ -17,6 +17,8 @@ mod etag_cache_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod request;
 mod session_cache;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod singleflight_tests;
 mod url;
 
 #[cfg(not(target_arch = "wasm32"))]
