@@ -22,3 +22,39 @@ Mission documents hold passes, receipts and outcomes. Native OpenCode state conf
 - **Parent stays waiting or shows a closed child active**: Join calendar checks on the barrier, ignore late progress for links, project open direct children on read, and repair terminal drift at startup without fabricating results. Owner: `store-commit.ts`. Test: `parent-link-coherence.test.ts`.
 - **Schedule edit or coordinator move drops a countdown or double-launches**: Verify one-shot deadlines before staging, pin withdrawn rules, roll back refused edits, and retain deferred ticks under suspension so release claims one run. Owner: `schedule-sync.ts`. Test: `suspended-tick.test.ts`.
 - **Usage double-charged, leaked, or lost on write failure**: Charge steps only in the owning Location, deduplicate event keys, write monotonic absolute totals, and allow post-close charging only for a bound final step matching the reported run. Owner: `budget-attribution.ts`. Test: `budget-attribution.test.ts`.
+
+### Git trigger racing with a manual pass or rule edit
+
+A `branch-commits` rule records baseline `a…` on `refs/heads/main`, then the
+branch moves `a… → b…`. While [`readBranchCommits`](../packages/opencode-plugins/src/missions-v3/events.ts)
+waits on Git, a manual pass starts or the rule changes. Should the next tick
+still fire on `b…`?
+
+Git reads run outside the Mission lifecycle lock in
+[`runScheduleTick`](../packages/opencode-plugins/src/missions-v3/runtime-schedule.ts).
+When the read returns, `admitTick` rechecks the Mission and rule under the lock.
+It commits `checkpoints` with an admitted pass and leaves them untouched on
+`"skipped"`.
+
+- **Manual start during the read.** [`startMission`](../packages/opencode-plugins/src/missions-v3/runtime.ts)
+  claims the pass first (`status: "running"`). `admitTick` returns `"skipped"`
+  and keeps checkpoint `a…`. Once the manual pass finishes, the next tick sees
+  `b…` against `a…` and fires. In the opposite order, an admitted shell pass
+  keeps running: a concurrent `start` opens no second run, and `pause` holds
+  only future ticks.
+- **Rule replaced during the read.** [`updateMission`](../packages/opencode-plugins/src/missions-v3/runtime-crud.ts)
+  drops old checkpoints when conditions change. Even when edits keep the same
+  native Automation, `admitTick` rejects the definition mismatch
+  (`schedule-changed`), runs zero commands and leaves `b…` out of the
+  replacement's checkpoints. Trigger or registration edits also fail generation
+  and cadence checks.
+- **Rule edited after admission.** Replacing the rule while a shell pass runs
+  leaves that pass intact. On exit, settlement records the shell's status and
+  output on the run, returns the Mission to `"idle"`, and leaves the
+  replacement rule untouched.
+- **Abrupt stop after shell admission.** Because `admitTick` commits `b…` with
+  the running shell pass before invoking the command, the next tick after a
+  crash or lost write settles the orphaned pass as `"failed"` and sees `b…`
+  already consumed (`"waiting"`). Only a later commit `c…` fires again.
+
+See [`events-schedule.test.ts`](../packages/opencode-plugins/src/missions-v3/events-schedule.test.ts).
