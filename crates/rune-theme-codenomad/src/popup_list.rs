@@ -213,6 +213,7 @@ pub(crate) fn palette_option_row<S: 'static>(
     leading_icon: Option<&'static Icon>,
     label: &str,
     description: Option<&str>,
+    trailing: Option<El>,
     accessible_label: String,
     help: String,
     literal_label: bool,
@@ -239,7 +240,7 @@ pub(crate) fn palette_option_row<S: 'static>(
     if literal_label {
         name = name.literal_direction();
     }
-    let mut details = col().grow(1.0).min_w(0.0).gap(2.0).child(name);
+    let mut details = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(name);
     if let Some(desc) = description.filter(|d| !d.is_empty()) {
         details = details.child(
             text(desc)
@@ -268,8 +269,11 @@ pub(crate) fn palette_option_row<S: 'static>(
                 .a11y_hidden(),
         );
     }
+    row_builder = row_builder.child(details);
+    if let Some(end) = trailing {
+        row_builder = row_builder.child(end);
+    }
     let row = row_builder
-        .child(details)
         .on_hover_change(on_hover)
         .on_press_tx(on_press)
         .build_for(dark)

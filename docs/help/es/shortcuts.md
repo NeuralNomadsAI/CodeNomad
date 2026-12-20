@@ -3,7 +3,7 @@
 ## Descubrir comandos y abrir la ayuda {#discover-commands}
 
 1. Abre **Paleta de comandos** con `Ctrl+Shift+P` en Windows/Linux o `Cmd+Shift+P` en macOS, o usa su botón/opción de menú visible.
-2. Escribe el nombre de una acción. La paleta incluye acciones de la aplicación y los comandos personalizados de la Location actual; la disponibilidad depende de la vista activa.
+2. Escribe el nombre de una acción. La paleta incluye acciones de la aplicación y los comandos personalizados de la Location actual; la disponibilidad depende de la vista activa. Los comandos con un atajo activo lo muestran junto a la acción cuando el espacio lo permite.
 3. Ejecuta **Abrir ayuda** para abrir esta guía en el idioma actual de la interfaz en un contexto de navegador externo. **Ayuda → Ayuda de CodeNomad** nativo abre la misma guía. **Apoyar a CodeNomad** (**Ayuda → Apoyar a CodeNomad** nativo) abre del mismo modo la página [Apoyar a CodeNomad](sponsor.md).
 
 La ayuda deja intactos la vista de la aplicación y el borrador. Que un comando se pueda descubrir no significa que tenga un atajo personalizable: el gestor de atajos cubre 68 acciones configurables principales en todos los clientes más 7 acciones locales de escritorio (selección de carpeta, carpeta del proyecto, terminal y editores), 75 en total, no todas las acciones de la paleta o del menú. Incluye comandos de la paleta como **Compactar sesión**, **Eliminar herramientas y razonamientos de la sesión**, **Deshacer último mensaje**, **Rehacer último mensaje**, **Abrir ayuda**, **Apoyar a CodeNomad** y **Acerca de CodeNomad**, que empiezan con **Sin atajo**.

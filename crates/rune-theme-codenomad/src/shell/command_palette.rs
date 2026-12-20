@@ -12,8 +12,24 @@ pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
 
 const MODAL_MAX_WIDTH: f32 = 672.0;
+const MODAL_BORDER_X: f32 = 2.0;
+const MIN_ROW_TEXT_WIDTH: f32 = 180.0;
 const SEARCH_ICON_SIZE: f32 = 20.0;
 const TOOLBAR_HEIGHT: f32 = 57.0;
+
+pub fn shortcut_width_budget(viewport_width: f32) -> f32 {
+    let t = tokens(layout::dark());
+    let inset = t.space(Space::Lg).px();
+    let vw = if viewport_width > 0.0 {
+        viewport_width
+    } else {
+        1400.0
+    };
+    let modal_w = (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH);
+    let row_inner = (modal_w - MODAL_BORDER_X - 2.0 * t.space(Space::Md).px()).max(0.0);
+    let gap = t.space(Space::Sm).px();
+    (row_inner - gap - MIN_ROW_TEXT_WIDTH).max(0.0)
+}
 
 fn modal_vertical_bounds(viewport_height: f32, inset: f32) -> (f32, f32) {
     let vh = if viewport_height > 0.0 {
@@ -136,28 +152,34 @@ pub fn command_row<S: 'static>(
     label: &str,
     description: Option<&str>,
     shortcut: Option<&str>,
+    shortcut_budget: f32,
     selected: bool,
     disabled: bool,
     on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let shortcut = shortcut.map(str::trim).filter(|s| !s.is_empty());
     let accessible = match (description, shortcut) {
-        (Some(desc), Some(binding)) if !desc.is_empty() && !binding.is_empty() => {
+        (Some(desc), Some(binding)) if !desc.is_empty() => {
             format!("{label} · {desc} ({binding})")
         }
         (Some(desc), _) if !desc.is_empty() => format!("{label} · {desc}"),
-        (_, Some(binding)) if !binding.is_empty() => format!("{label} ({binding})"),
+        (_, Some(binding)) => format!("{label} ({binding})"),
         _ => label.to_owned(),
     };
-    let help = match shortcut.filter(|s| !s.is_empty()) {
+    let help = match shortcut {
         Some(binding) => format!("{label} ({binding})"),
         None => label.to_owned(),
     };
+    let trailing = shortcut
+        .and_then(|binding| crate::primitives::keybind_hint_within(binding, shortcut_budget))
+        .map(El::a11y_hidden);
     crate::popup_list::palette_option_row(
         key,
         None,
         label,
         description,
+        trailing,
         accessible,
         help,
         false,

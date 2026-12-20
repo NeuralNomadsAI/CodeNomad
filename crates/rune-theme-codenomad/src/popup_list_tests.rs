@@ -101,6 +101,7 @@ fn scrollable_listbox_exposes_aria_states_and_keeps_focus_in_external_input() {
                             None,
                             label,
                             Some("Action detail"),
+                            None,
                             label.to_owned(),
                             label.to_owned(),
                             false,

@@ -3,7 +3,7 @@
 ## Komutları keşfedin ve yardımı açın {#discover-commands}
 
 1. Windows/Linux'ta `Ctrl+Shift+P`'yi veya macOS'ta `Cmd+Shift+P`'yi kullanarak **Komut Paleti** öğesini açın veya görünür düğmesini/menü öğesini kullanın.
-2. Bir eylem adı yazın. Palet, uygulama eylemlerini ve mevcut Location bağlamının özel komutlarını içerir; Kullanılabilirlik aktif görünüme bağlıdır.
+2. Bir eylem adı yazın. Palet, uygulama eylemlerini ve mevcut Location bağlamının özel komutlarını içerir; Kullanılabilirlik aktif görünüme bağlıdır. Etkin bir kısayolu olan komutlar, alan elverdiğinde kısayolu eylemin yanında gösterir.
 3. Bu kılavuzu harici bir tarayıcı bağlamında mevcut kullanıcı arayüzü dilinde açmak için **Yardımı aç** komutunu çalıştırın. Yerel **Yardım → CodeNomad Yardımı** aynı kılavuzu açar. **CodeNomad'i destekleyin** (yerel **Yardım → CodeNomad'i destekleyin**) aynı şekilde [CodeNomad'i destekleyin](sponsor.md) sayfasını açar.
 
 Yardım, uygulama görünümünü ve taslağını değiştirmez. Komutun bulunabilir olması özelleştirilebilir kısayolu olduğu anlamına gelmez: kısayol yöneticisi her palet veya menü eylemini değil, tüm istemcilerde yapılandırılabilen 68 temel eylem ile 7 yerel masaüstü eylemini (klasör seçimi, proje klasörü, terminal ve düzenleyiciler), toplamda 75 eylemi kapsar. Bu katalog, **Kısayol yok** ile başlayan **Session'ı Sıkıştır**, **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır**, **Son Mesajı Geri Al**, **Son Mesajı Yinele**, **Yardımı aç**, **CodeNomad'i destekleyin** ve **CodeNomad hakkında** gibi palet komutlarını içerir.

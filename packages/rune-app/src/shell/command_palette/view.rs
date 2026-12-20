@@ -89,6 +89,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 .build(),
         );
     } else {
+        let shortcut_budget = theme::shortcut_width_budget(palette.viewport.0);
         let mut active_category: Option<Category> = None;
         for (index, item) in items.iter().enumerate() {
             if active_category != Some(item.category) {
@@ -104,6 +105,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 item.label.as_ref(),
                 item.description.as_deref(),
                 shortcut.as_deref(),
+                shortcut_budget,
                 selected == Some(index),
                 item.disabled,
                 move |s: &mut State, hovered, _| {

@@ -809,3 +809,75 @@ fn search_field_uses_search_input_mode_and_disables_autofill() {
         Some(item_key("next-instance").as_str())
     );
 }
+
+fn find_a11y_by_key<'a>(
+    node: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
+    if node.get("key").and_then(|v| v.as_str()) == Some(key) {
+        return Some(node);
+    }
+    node.get("children")?
+        .as_array()?
+        .iter()
+        .find_map(|child| find_a11y_by_key(child, key))
+}
+
+#[test]
+fn palette_row_a11y_and_help_track_custom_and_disabled_shortcuts() {
+    let mut rt = runtime(workspace_state(2));
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt.state));
+
+    let label = strings::with_locale("en", || strings::t("commands.newInstance.label"));
+    let expected_default = settings::shortcut_label(&rt.state, "new-instance");
+    assert!(!expected_default.is_empty());
+    let row_key = item_key("new-instance");
+
+    let assert_row_shortcut = |rt: &Runtime<State>, binding: Option<&str>| {
+        let tree = rt.accessibility_json();
+        let node = find_a11y_by_key(&tree, &row_key).expect("new-instance option in AT");
+        let name = node.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let has_children = node
+            .get("children")
+            .and_then(|v| v.as_array())
+            .is_some_and(|c| !c.is_empty());
+        assert!(
+            !has_children,
+            "visual shortcut hint must not duplicate option children in AT"
+        );
+        let help = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(row_key.as_str()))
+            .and_then(|el| el.help)
+            .unwrap_or_default();
+        match binding {
+            Some(shortcut) => {
+                assert!(name.ends_with(&format!("({shortcut})")), "AT name: {name}");
+                assert_eq!(help, format!("{label} ({shortcut})"));
+            }
+            None => {
+                assert!(!name.contains('('), "disabled shortcut leaked into AT: {name}");
+                assert_eq!(help, label);
+            }
+        }
+    };
+
+    assert_row_shortcut(&rt, Some(&expected_default));
+
+    rt.update(|s, _| {
+        settings::fixture_shortcuts(s, json!({ "new-instance": [{ "key": "F8" }] }));
+    });
+    settle(&mut rt);
+    assert_row_shortcut(&rt, Some("F8"));
+
+    rt.update(|s, _| settings::fixture_shortcuts(s, json!({ "new-instance": [] })));
+    settle(&mut rt);
+    assert_row_shortcut(&rt, None);
+
+    rt.update(|s, _| settings::fixture_shortcuts(s, json!({})));
+    rt.set_viewport((240.0, 900.0), 1.0);
+    settle(&mut rt);
+    assert_row_shortcut(&rt, Some(&expected_default));
+}
