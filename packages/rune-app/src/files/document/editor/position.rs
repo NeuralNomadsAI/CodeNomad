@@ -52,6 +52,18 @@ impl SavedPosition {
         }
     }
 
+    pub(in crate::files::document) fn for_scroll_y(y: f32) -> Self {
+        let y = if y.is_finite() { y.max(0.0) } else { 0.0 };
+        Self {
+            selection: [(0, 0), (0, 0)],
+            scroll: ScrollPosition {
+                offset: [0.0, y],
+                layout: None,
+                anchor: None,
+            },
+        }
+    }
+
     pub(super) fn restore_selection(self, edit: &mut TextEdit) {
         let boundary = |(line, column)| {
             let mut offset = 0;
@@ -158,7 +170,6 @@ impl Viewport {
         self.mounted.get()
     }
 
-    #[cfg(test)]
     pub(crate) fn captured_scroll(&self) -> [f32; 2] {
         self.position.get().offset
     }

@@ -32,6 +32,9 @@ pub(crate) fn set_browser_file_wrap(wrap: bool) {
 }
 
 const FILE_DRAFT_BYTES: usize = 256 * 1024;
+pub(crate) const PREVIEW_HISTORY_BYTES: usize = 256 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PREVIEW_HISTORY_FILE: &str = "preview-history.json";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TRANSCRIPTS_CACHE_FILE: &str = "recent-transcripts-v1.json";
 
@@ -55,6 +58,7 @@ pub(crate) struct WebRestoreKeys<'a> {
     pub released: &'a str,
     pub file_drafts: &'a str,
     pub outlines: &'a str,
+    pub preview_history: &'a str,
     pub restore_disabled: &'a str,
 }
 
@@ -75,10 +79,12 @@ pub(crate) fn remove_web_startup_keys(
     let released_ok = storage.remove_item(keys.released).is_ok();
     let drafts_ok = storage.remove_item(keys.file_drafts).is_ok();
     let outlines_ok = storage.remove_item(keys.outlines).is_ok();
+    let preview_history_ok = storage.remove_item(keys.preview_history).is_ok();
     ClearOutcome {
         state_ok: key_ok && released_ok,
         outlines_ok,
         drafts_ok,
+        preview_history_ok,
         #[cfg(not(target_arch = "wasm32"))]
         transcripts_ok: true,
     }
@@ -227,13 +233,15 @@ pub struct ClearOutcome {
     pub state_ok: bool,
     pub outlines_ok: bool,
     pub drafts_ok: bool,
+    pub preview_history_ok: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub transcripts_ok: bool,
 }
 
 impl ClearOutcome {
     pub fn all_ok(self) -> bool {
-        let cleared = self.state_ok && self.outlines_ok && self.drafts_ok;
+        let cleared =
+            self.state_ok && self.outlines_ok && self.drafts_ok && self.preview_history_ok;
         #[cfg(not(target_arch = "wasm32"))]
         let cleared = cleared && self.transcripts_ok;
         cleared

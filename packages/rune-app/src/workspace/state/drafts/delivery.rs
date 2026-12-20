@@ -114,6 +114,14 @@ pub fn bound_with_adopt_and_checkout(
         item.live_drafts.remove(&backend.session);
         item.derived_from.remove(&backend.session);
     }
+    if previous
+        .as_deref()
+        .or(saved.active_session_id.as_deref())
+        .is_some_and(|expected| expected != backend.session)
+    {
+        item.restore_preview = false;
+        item.restore_open_file = None;
+    }
     saved.active_session_id = Some(backend.session.clone());
     saved.view.restore_parent_session = None;
     if reloading_inflight {

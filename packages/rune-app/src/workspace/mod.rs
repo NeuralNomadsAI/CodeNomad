@@ -78,18 +78,19 @@ pub(crate) use state::{
     open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, open_tab_for_folder,
     open_tab_for_host_sidecar, open_tab_for_remote_sidecar,
     open_tab_for_workspace_or_unbound_folder, opened, owns_notification, panel_width, poll,
-    poll_file_drafts, prepare_open, reconcile_detached_online, reconcile_temporary_folders,
-    recover_missing_session_draft, remove_cleaned_session, remove_closed_recent, rename_folder,
-    rename_tab, renew_connection, restore_files_mode, restore_mission_reader_focus,
-    restore_stashed, resume, resume_restored_draft_checks, resume_saved_server, retry,
-    retry_stale_mission_follow, right_panel_tab, schedule_blank_cleanup, schedule_catalogue,
-    schedule_catalogue_refresh, select, select_index, select_relative, server_browse_slot,
-    session_badge_state, session_children_ids, session_cleanup_protected, session_live_ids,
-    session_pending_input_ids, session_status_version, set_detached_online, set_right_panel_tab,
-    settle_unconfirmed_pending, stash_for_discard, stashed_has_in_memory_state, status,
-    stop_unlisted_detached, sync_no_session_draft, tab_folder, tab_is_temporary_workspace,
-    tab_rename_seed, tab_strip_projection, temporary_tab_info, unselect_missing, unselect_session,
-    viewed_session, workspace_notification, workspace_recent_folders,
+    poll_file_drafts, poll_surface_capture, prepare_open, reconcile_detached_online,
+    reconcile_temporary_folders, recover_missing_session_draft, remove_cleaned_session,
+    remove_closed_recent, rename_folder, rename_tab, renew_connection, restore_files_mode,
+    restore_mission_reader_focus, restore_stashed, resume, resume_restored_draft_checks,
+    resume_saved_server, retry, retry_stale_mission_follow, right_panel_tab,
+    schedule_blank_cleanup, schedule_catalogue, schedule_catalogue_refresh, select, select_index,
+    select_relative, server_browse_slot, session_badge_state, session_children_ids,
+    session_cleanup_protected, session_live_ids, session_pending_input_ids, session_status_version,
+    set_detached_online, set_right_panel_tab, settle_unconfirmed_pending, stash_for_discard,
+    stashed_has_in_memory_state, status, stop_unlisted_detached, sync_no_session_draft, tab_folder,
+    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, temporary_tab_info,
+    unselect_missing, unselect_session, viewed_session, workspace_notification,
+    workspace_recent_folders,
 };
 #[cfg(test)]
 pub(crate) use state::{
@@ -327,11 +328,22 @@ pub struct Workspace {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedOpenFile {
+    pub(crate) directory: String,
+    pub(crate) path: String,
+    pub(crate) source: bool,
+    pub(crate) session_preview: bool,
+    pub(crate) scroll_y: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewState {
     pub(crate) restore_parent_session: Option<String>,
     right_panel: RightPanelTab,
     files_mode: Option<&'static str>,
     selected_mission: Option<String>,
+    pub(crate) preview_open: bool,
+    pub(crate) open_file: Option<SavedOpenFile>,
     pub(crate) seen_interruptions: BTreeMap<String, u64>,
     pub(crate) expanded_session_ids: BTreeSet<String>,
     pending_prompts: BTreeMap<String, SavedPrompt>,
@@ -362,6 +374,8 @@ impl Default for ViewState {
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
+            preview_open: false,
+            open_file: None,
             seen_interruptions: BTreeMap::new(),
             expanded_session_ids: BTreeSet::new(),
             pending_prompts: BTreeMap::new(),
@@ -378,6 +392,8 @@ impl ViewState {
         self.right_panel != RightPanelTab::Files
             || self.files_mode != Some("workspace")
             || self.selected_mission.is_some()
+            || self.preview_open
+            || self.open_file.is_some()
     }
 }
 

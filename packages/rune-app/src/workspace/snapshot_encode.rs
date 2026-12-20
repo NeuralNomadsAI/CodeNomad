@@ -122,6 +122,25 @@ pub(super) fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
                     if let Some(id) = &workspace.view.selected_mission {
                         value["viewState"]["missions"] = json!({ "selected": id });
                     }
+                    if workspace.view.preview_open {
+                        value["viewState"]["previewOpen"] = Value::Bool(true);
+                    }
+                    if let Some(file) = &workspace.view.open_file {
+                        let mut open_file = json!({
+                            "directory": file.directory,
+                            "path": file.path,
+                        });
+                        if file.source {
+                            open_file["source"] = Value::Bool(true);
+                        }
+                        if file.session_preview {
+                            open_file["sessionPreview"] = Value::Bool(true);
+                        }
+                        if file.scroll_y > 0 {
+                            open_file["scrollY"] = json!(file.scroll_y);
+                        }
+                        value["viewState"]["openFile"] = open_file;
+                    }
                 }
                 value
             }

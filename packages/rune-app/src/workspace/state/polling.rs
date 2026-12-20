@@ -2,7 +2,7 @@
 #[cfg(target_arch = "wasm32")]
 use super::platform;
 use super::{
-    State, Tx, background_restore, blank_cleanup, catalogue, idle_markers,
+    State, Tab, Tx, background_restore, blank_cleanup, catalogue, idle_markers,
     observation::poll_cached, panel_state, resume,
 };
 use codenomad_client::transport::WorkspaceEvent;
@@ -63,6 +63,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             ui.hydrate(saved);
             s.shell.file_wrap = ui.file_wrap.unwrap_or(false);
         }
+        if let Some(entries) = ui.persistence.take_loaded_preview_history() {
+            s.preview.hydrate_decoded_history(entries);
+        }
         let widths = super::super::panel_layout::merge_widths(restored_widths, ui.panel_widths);
         ui.panel_widths = widths;
         changed |= s.shell.restore_widths(widths);
@@ -97,6 +100,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if cleared.is_some() {
             ui.forget_transcript_cache();
         }
+        if ui.persistence.take_cleared_preview_history() {
+            s.preview.discard_saved_histories();
+            ui.mark_preview_history_cleared(s.preview.history_revision());
+        }
         cleared
     };
     ui.persistence.poll_panel_widths(s.wake.clone());
@@ -122,6 +129,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let snapshot = ui.snapshot_with_stashed(stashed);
         ui.persistence.start_save(&snapshot, s.wake.clone());
     }
+    ui.persistence
+        .poll_preview_history(&s.preview, now, tx, s.wake.clone());
     let error = (
         ui.persistence.read_error,
         ui.persistence.write_error,
@@ -159,6 +168,41 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         resume(s, tx);
     }
     changed |= super::tabs::poll_sidecar_activation(s, tx);
+    let is_launcher = s.screen.is_launcher();
+    let pending_preview = if !is_launcher
+        && let Some(ui) = s.workspace.as_mut()
+        && let Some(entry) = ui.entries.get_mut(ui.active)
+        && entry.restore_preview
+    {
+        match &entry.saved {
+            Tab::Workspace(saved) => match saved.active_session_id.as_deref() {
+                Some(expected)
+                    if entry
+                        .binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.session == expected) =>
+                {
+                    entry.restore_preview = false;
+                    Some((expected.to_owned(), entry.key.clone()))
+                }
+                Some(_) => None,
+                None => {
+                    entry.restore_preview = false;
+                    None
+                }
+            },
+            Tab::Blank | Tab::SideCar(_) => {
+                entry.restore_preview = false;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if let Some((session_id, tab_key)) = pending_preview {
+        crate::preview::open_session_preview(s, &session_id, &tab_key, None, None, tx);
+        changed = true;
+    }
     changed || became_ready || error != previous_error
 }
 pub fn poll_file_drafts(s: &mut State, now: f64, tx: &mut Tx) -> bool {

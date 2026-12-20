@@ -194,7 +194,7 @@ impl Store {
         queue: &std::sync::Mutex<FileDraftQueue>,
         clear_registry: bool,
     ) -> ClearOutcome {
-        let (state_ok, outlines_ok, transcripts_ok) = match state_lock.lock() {
+        let (state_ok, outlines_ok, preview_history_ok, transcripts_ok) = match state_lock.lock() {
             Ok(_guard) => {
                 if let Ok(mut staged) = staged.lock() {
                     *staged = None;
@@ -236,13 +236,17 @@ impl Store {
                 let outlines_ok = profile_control
                     .is_none_or(|profile| profile.remove_file("outlines-v1.json").is_ok())
                     && outlines_ok;
+                let preview_history_ok = files.remove_file(super::PREVIEW_HISTORY_FILE).is_ok();
+                let preview_history_ok = profile_control
+                    .is_none_or(|profile| profile.remove_file(super::PREVIEW_HISTORY_FILE).is_ok())
+                    && preview_history_ok;
                 let transcripts_ok = files.remove_file(super::TRANSCRIPTS_CACHE_FILE).is_ok();
                 let transcripts_ok = profile_control.is_none_or(|profile| {
                     profile.remove_file(super::TRANSCRIPTS_CACHE_FILE).is_ok()
                 }) && transcripts_ok;
-                (state_ok, outlines_ok, transcripts_ok)
+                (state_ok, outlines_ok, preview_history_ok, transcripts_ok)
             }
-            Err(_) => (false, false, false),
+            Err(_) => (false, false, false, false),
         };
         // Release state_lock before waiting for file_drafts_lock so startup-state
         // reads and writes are never blocked behind a slow file-draft sync.
@@ -262,6 +266,7 @@ impl Store {
             state_ok,
             outlines_ok,
             drafts_ok,
+            preview_history_ok,
             transcripts_ok,
         }
     }

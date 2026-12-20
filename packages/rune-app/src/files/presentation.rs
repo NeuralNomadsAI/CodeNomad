@@ -2,7 +2,8 @@ use super::{
     document::{Content, Format, content},
     reader::Reader,
 };
-use std::{cell::Cell, collections::BTreeSet, rc::Rc};
+use rune_theme_codenomad::primitives::ScrollBookmark;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -13,7 +14,7 @@ pub enum Kind {
 
 pub struct Presentation {
     pub source: bool,
-    pub rendered_scroll: Rc<Cell<f32>>,
+    pub rendered_scroll: ScrollBookmark,
     pub unwrapped_blocks: BTreeSet<(usize, usize)>,
     pub details: rune_theme_codenomad::document_reader::DetailsState,
     code_revision: u64,
@@ -30,7 +31,7 @@ impl Presentation {
     pub fn new(wake: rune::Waker) -> Self {
         Self {
             source: false,
-            rendered_scroll: Rc::default(),
+            rendered_scroll: ScrollBookmark::default(),
             unwrapped_blocks: BTreeSet::new(),
             details: Default::default(),
             code_revision: 0,
@@ -46,7 +47,8 @@ impl Presentation {
     }
     pub fn reset(&mut self) {
         self.source = false;
-        self.rendered_scroll = Rc::default();
+        self.rendered_scroll = ScrollBookmark::default();
+        self.rendered_scroll.retain_for_remount();
         self.unwrapped_blocks.clear();
         self.details = Default::default();
         self.code_revision = 0;

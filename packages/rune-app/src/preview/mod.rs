@@ -39,6 +39,7 @@ mod native_browser_upload;
 mod native_browser_views;
 mod navigation;
 pub(crate) mod owners;
+pub(crate) mod persistence;
 mod poll;
 mod session;
 mod sidecar;
@@ -177,6 +178,9 @@ pub(crate) struct Host {
     pub(crate) owners: BrowserPreviewOwners,
     pub(crate) window: Option<WindowHandle>,
     pub(crate) sessions: HashMap<String, SessionPreview>,
+    pub(super) saved_histories: HashMap<String, (codenomad_client::previews::BrowserHistory, u64)>,
+    history_revision: u64,
+    history_touched: HashMap<String, u64>,
     /// Tabs currently displaying the web preview surface for their session: `(tab_key, session_id)`.
     pub(crate) shown: HashSet<(String, String)>,
     pub(crate) active_sidecar: Option<SideCarPreview>,
@@ -224,6 +228,9 @@ impl Host {
             owners: Default::default(),
             window: None,
             sessions: HashMap::new(),
+            saved_histories: HashMap::new(),
+            history_revision: 0,
+            history_touched: HashMap::new(),
             shown: HashSet::new(),
             active_sidecar: None,
             sidecar_flight: None,
@@ -249,6 +256,54 @@ impl Host {
 
     pub(crate) fn is_native_active(&self) -> bool {
         self.platform.is_native_active()
+    }
+
+    pub(crate) fn history_revision(&self) -> u64 {
+        self.history_revision
+    }
+
+    pub(crate) fn hydrate_decoded_history(
+        &mut self,
+        entries: Vec<(String, codenomad_client::previews::BrowserHistory, u64)>,
+    ) {
+        for (session_id, history, updated_at) in entries {
+            if !self.sessions.contains_key(&session_id)
+                && !self.saved_histories.contains_key(&session_id)
+            {
+                self.saved_histories
+                    .insert(session_id, (history, updated_at));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hydrate_history(&mut self, bytes: &[u8]) {
+        self.hydrate_decoded_history(persistence::decode(bytes));
+    }
+
+    pub(crate) fn discard_saved_histories(&mut self) {
+        self.saved_histories.clear();
+    }
+
+    pub(crate) fn mark_history_dirty_if_nonempty(&mut self) {
+        if !self.sessions.is_empty() || !self.saved_histories.is_empty() {
+            self.history_revision = self.history_revision.saturating_add(1);
+        }
+    }
+
+    pub(super) fn note_history_changed(&mut self, session_id: &str) {
+        self.saved_histories.remove(session_id);
+        self.history_revision = self.history_revision.saturating_add(1);
+        self.history_touched.insert(
+            session_id.to_owned(),
+            crate::platform::storage::unix_millis(),
+        );
+    }
+
+    pub(super) fn note_history_removed(&mut self, session_id: &str) {
+        self.saved_histories.remove(session_id);
+        self.history_touched.remove(session_id);
+        self.history_revision = self.history_revision.saturating_add(1);
     }
 
     pub(crate) fn unavailable_key(&self) -> Option<&'static str> {
@@ -361,7 +416,8 @@ pub(crate) fn is_open_for_session(s: &State, session_id: &str, tab_key: &str) ->
     }
     if s.preview
         .shown
-        .contains(&(tab_key.to_owned(), session_id.to_owned()))
+        .iter()
+        .any(|(tab, sid)| tab == tab_key && sid == session_id)
     {
         return true;
     }

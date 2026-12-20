@@ -6,9 +6,9 @@ use serde_json::{Map, Value};
 use super::snapshot_validation::decode_project_name;
 use super::{
     Error, FILE_WRAP_KEY, MAX_BYTES, MAX_DRAFTS, MAX_EXPANDED_SESSIONS, MAX_PANEL_WIDTH, MAX_SAFE,
-    MAX_SAVED_ARCHIVES, MAX_TABS, PANEL_WIDTH_KEYS, RightPanelTab, SavedCommand, SavedPrompt,
-    Snapshot, Tab, ViewState, Workspace, drop_excess_project_names, trim_seen_interruptions,
-    validate,
+    MAX_SAVED_ARCHIVES, MAX_TABS, PANEL_WIDTH_KEYS, RightPanelTab, SavedCommand, SavedOpenFile,
+    SavedPrompt, Snapshot, Tab, ViewState, Workspace, drop_excess_project_names,
+    trim_seen_interruptions, validate,
 };
 
 // Text-only v1 subset of stores/client-state-codec.ts and local-draft-ids.ts.
@@ -315,7 +315,14 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
     }
     fields(
         value,
-        &["version", "rightPanelTab", "filesMode", "missions"],
+        &[
+            "version",
+            "rightPanelTab",
+            "filesMode",
+            "missions",
+            "previewOpen",
+            "openFile",
+        ],
     )?;
     if integer(value.get("version"))? != 1 {
         return Err(Error::Unsupported);
@@ -348,11 +355,54 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
             }
         }
     };
+    let preview_open = match value.get("previewOpen") {
+        None => false,
+        Some(raw) => raw.as_bool().ok_or(Error::Malformed)?,
+    };
+    let open_file = match value.get("openFile") {
+        None | Some(Value::Null) => None,
+        Some(raw) => {
+            let raw = object(raw)?;
+            fields(
+                raw,
+                &["directory", "path", "source", "sessionPreview", "scrollY"],
+            )?;
+            let directory = required(raw, "directory")?
+                .as_str()
+                .ok_or(Error::Malformed)?
+                .to_owned();
+            let path = required(raw, "path")?
+                .as_str()
+                .ok_or(Error::Malformed)?
+                .to_owned();
+            let source = match raw.get("source") {
+                None => false,
+                Some(v) => v.as_bool().ok_or(Error::Malformed)?,
+            };
+            let session_preview = match raw.get("sessionPreview") {
+                None => false,
+                Some(v) => v.as_bool().ok_or(Error::Malformed)?,
+            };
+            let scroll_y = match raw.get("scrollY") {
+                None => 0,
+                Some(v) => u32::try_from(integer(Some(v))?).map_err(|_| Error::Limit)?,
+            };
+            Some(SavedOpenFile {
+                directory,
+                path,
+                source,
+                session_preview,
+                scroll_y,
+            })
+        }
+    };
     Ok(ViewState {
         restore_parent_session: None,
         right_panel,
         files_mode: files_mode.or((right_panel == RightPanelTab::Files).then_some("workspace")),
         selected_mission,
+        preview_open,
+        open_file,
         seen_interruptions: BTreeMap::new(),
         expanded_session_ids: BTreeSet::new(),
         pending_prompts: BTreeMap::new(),

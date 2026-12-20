@@ -67,29 +67,61 @@ impl Persistence {
                 #[cfg(target_arch = "wasm32")]
                 let store = Store::open().await?;
                 let restore_enabled = store.restore_enabled().await.ok();
-                let (snapshot, drafts) = match restore_enabled {
+                let (snapshot, drafts, preview_history) = match restore_enabled {
                     Some(true) => {
-                        #[cfg(all(not(test), not(any(target_arch = "wasm32", mobile))))]
-                        let snapshot = {
-                            let sources = crate::host::tauri_client_state_sources(&layout_dir);
-                            match super::load_desktop_snapshot(&store, &layout_dir, sources).await {
-                                Ok(Some(bytes)) => store
-                                    .hydrate_draft_snapshot::<Snapshot>(bytes)
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let drafts_store = store.clone();
+                            let drafts_task =
+                                tokio::task::spawn(
+                                    async move { drafts_store.load_file_drafts().await },
+                                );
+                            #[cfg(all(not(test), not(mobile)))]
+                            let snapshot = {
+                                let sources = crate::host::tauri_client_state_sources(&layout_dir);
+                                match super::load_desktop_snapshot(&store, &layout_dir, sources)
                                     .await
-                                    .map(Some),
-                                Ok(None) => Ok(None),
-                                Err(err) => Err(err),
-                            }
-                        };
-                        #[cfg(any(test, target_arch = "wasm32", mobile))]
-                        let snapshot = load_snapshot(&store).await;
-                        let drafts = store.load_file_drafts().await;
-                        (snapshot, drafts)
+                                {
+                                    Ok(Some(bytes)) => store
+                                        .hydrate_draft_snapshot::<Snapshot>(bytes)
+                                        .await
+                                        .map(Some),
+                                    Ok(None) => Ok(None),
+                                    Err(err) => Err(err),
+                                }
+                            };
+                            #[cfg(any(test, mobile))]
+                            let snapshot = load_snapshot(&store).await;
+                            let preview_history = store
+                                .load_preview_history_with(crate::preview::persistence::decode)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or_default();
+                            let drafts = match drafts_task.await {
+                                Ok(result) => result,
+                                Err(err) => Err(err.into()),
+                            };
+                            (snapshot, drafts, preview_history)
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let snapshot = load_snapshot(&store).await;
+                            let drafts = store.load_file_drafts().await;
+                            let preview_history = store
+                                .load_preview_history_with(crate::preview::persistence::decode)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or_default();
+                            (snapshot, drafts, preview_history)
+                        }
                     }
-                    Some(false) => (Ok(None), Ok(None)),
+                    Some(false) => (Ok(None), Ok(None), Vec::new()),
                     None => (
                         Err("invalid restore preference".into()),
                         Err("invalid restore preference".into()),
+                        Vec::new(),
                     ),
                 };
                 #[cfg(not(target_arch = "wasm32"))]
@@ -107,7 +139,14 @@ impl Persistence {
                     panel_layout::load_native_with_fallback(&layout_dir, snapshot_widths);
                 #[cfg(target_arch = "wasm32")]
                 let panel_widths = [None; 2];
-                Ok((store, restore_enabled, snapshot, panel_widths, drafts))
+                Ok((
+                    store,
+                    restore_enabled,
+                    snapshot,
+                    panel_widths,
+                    drafts,
+                    preview_history,
+                ))
             }
             .await;
             let _ = out.send(result).await;
@@ -127,13 +166,18 @@ impl Persistence {
         self.loaded = None;
         self.loading = false;
         match result {
-            Ok((store, restore_enabled, snapshot, panel_widths, drafts)) => {
+            Ok((store, restore_enabled, snapshot, panel_widths, drafts, preview_history)) => {
                 self.restore_read_error = restore_enabled.is_none();
                 let enabled = restore_enabled.unwrap_or(false);
                 self.restore_enabled = enabled;
                 self.read_error = self.restore_read_error || (enabled && snapshot.is_err());
                 let snapshot = if enabled {
                     snapshot.ok().flatten()
+                } else {
+                    None
+                };
+                self.loaded_preview_history = if enabled && !preview_history.is_empty() {
+                    Some(preview_history)
                 } else {
                     None
                 };
@@ -174,20 +218,54 @@ impl Persistence {
         crate::platform::spawn(async move {
             let result = async {
                 let restore_enabled = store.restore_enabled().await.ok();
-                let (snapshot, drafts) = match restore_enabled {
+                let (snapshot, drafts, preview_history) = match restore_enabled {
                     Some(true) => {
-                        let snapshot = load_snapshot(&store).await;
-                        let drafts = if reload_drafts {
-                            store.load_file_drafts().await
-                        } else {
-                            Ok(None)
-                        };
-                        (snapshot, drafts)
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let drafts_task = reload_drafts.then(|| {
+                                let drafts_store = store.clone();
+                                tokio::task::spawn(
+                                    async move { drafts_store.load_file_drafts().await },
+                                )
+                            });
+                            let snapshot = load_snapshot(&store).await;
+                            let preview_history = store
+                                .load_preview_history_with(crate::preview::persistence::decode)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or_default();
+                            let drafts = match drafts_task {
+                                Some(task) => match task.await {
+                                    Ok(result) => result,
+                                    Err(err) => Err(err.into()),
+                                },
+                                None => Ok(None),
+                            };
+                            (snapshot, drafts, preview_history)
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let snapshot = load_snapshot(&store).await;
+                            let drafts = if reload_drafts {
+                                store.load_file_drafts().await
+                            } else {
+                                Ok(None)
+                            };
+                            let preview_history = store
+                                .load_preview_history_with(crate::preview::persistence::decode)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or_default();
+                            (snapshot, drafts, preview_history)
+                        }
                     }
-                    Some(false) => (Ok(None), Ok(None)),
+                    Some(false) => (Ok(None), Ok(None), Vec::new()),
                     None => (
                         Err("invalid restore preference".into()),
                         Err("invalid restore preference".into()),
+                        Vec::new(),
                     ),
                 };
                 #[cfg(not(target_arch = "wasm32"))]
@@ -207,7 +285,14 @@ impl Persistence {
                     .unwrap_or(snapshot_widths);
                 #[cfg(target_arch = "wasm32")]
                 let panel_widths = [None; 2];
-                Ok((store, restore_enabled, snapshot, panel_widths, drafts))
+                Ok((
+                    store,
+                    restore_enabled,
+                    snapshot,
+                    panel_widths,
+                    drafts,
+                    preview_history,
+                ))
             }
             .await;
             let _ = out.send(result).await;
