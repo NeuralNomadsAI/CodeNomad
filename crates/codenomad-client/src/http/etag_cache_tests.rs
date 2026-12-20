@@ -3,10 +3,13 @@ use super::{
     Http,
     etag_cache::{
         CachedResponse, EtagCache, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, cache_key,
-        is_catalog_route,
+        extract_etag, has_no_store, is_catalog_route,
     },
 };
-use reqwest::{Method, Request, Url, header::HeaderValue};
+use reqwest::{
+    Method, Request, Url,
+    header::{CACHE_CONTROL, ETAG, HeaderMap, HeaderValue},
+};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -579,6 +582,80 @@ fn chunked_oversized_catalog_response_streams_intact_without_caching() {
 
         server.abort();
     });
+}
+
+#[test]
+fn extract_etag_enforces_rfc9110_single_header_and_etagc_bytes() {
+    let from = |values: &[&[u8]]| {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(ETAG, HeaderValue::from_bytes(value).unwrap());
+        }
+        extract_etag(&headers)
+    };
+
+    assert_eq!(
+        from(&[br#""v1""#]),
+        Some(HeaderValue::from_static(r#""v1""#))
+    );
+    assert_eq!(
+        from(&[br#"  W/"v1"  "#]),
+        Some(HeaderValue::from_static(r#"W/"v1""#))
+    );
+    assert_eq!(from(&[br#""""#]), Some(HeaderValue::from_static(r#""""#)));
+    assert_eq!(
+        from(&[br#"W/"""#]),
+        Some(HeaderValue::from_static(r#"W/"""#))
+    );
+    // RFC 9110 obs-text (0x80..=0xFF) is allowed inside etagc.
+    assert_eq!(
+        from(&[b"\"\x80\xff\""]),
+        Some(HeaderValue::from_bytes(b"\"\x80\xff\"").unwrap())
+    );
+
+    // Reject lowercase weak prefix, unquoted values, embedded quotes/spaces, and duplicates.
+    for rejected in [
+        &[b"".as_slice()][..],
+        &[b"v1"],
+        &[br#"w/"v1""#],
+        &[br#""a", "b""#],
+        &[br#""bad tag""#],
+        &[br#""a"b""#],
+        &[br#""v1""#, br#""v2""#],
+    ] {
+        assert!(
+            from(rejected).is_none(),
+            "expected ETag {rejected:?} to be rejected"
+        );
+    }
+
+    let oversized = format!("\"{}\"", "a".repeat(511));
+    assert!(from(&[oversized.as_bytes()]).is_none());
+}
+
+#[test]
+fn has_no_store_uses_quote_aware_directives_and_fails_closed() {
+    let check = |values: &[&[u8]]| {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(CACHE_CONTROL, HeaderValue::from_bytes(value).unwrap());
+        }
+        has_no_store(&headers)
+    };
+
+    assert!(!check(&[]));
+    assert!(!check(&[b"private, no-cache"]));
+    assert!(!check(&[br#"private="a, no-store""#]));
+    assert!(!check(&[
+        br#"private="escaped \" quote, no-store", no-cache"#
+    ]));
+
+    assert!(check(&[b"no-store"]));
+    assert!(check(&[b"private, NO-STORE"]));
+    assert!(check(&[b"no-store=1"]));
+    assert!(check(&[b"private, no-cache", b"no-store"]));
+    assert!(check(&[br#"private="unclosed"#]));
+    assert!(check(&[b"\xff"]));
 }
 
 #[test]

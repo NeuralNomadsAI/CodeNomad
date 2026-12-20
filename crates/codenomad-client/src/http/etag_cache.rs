@@ -189,25 +189,75 @@ pub(crate) fn is_catalog_route(path: &str) -> bool {
     CATALOG_ROUTES.contains(&tail)
 }
 
+fn split_cache_control(raw: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in raw.char_indices() {
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quotes = false;
+            }
+        } else if ch == '"' {
+            in_quotes = true;
+        } else if ch == ',' {
+            parts.push(&raw[start..idx]);
+            start = idx + 1;
+        }
+    }
+    if in_quotes {
+        return None;
+    }
+    parts.push(&raw[start..]);
+    Some(parts)
+}
+
 pub(crate) fn has_no_store(headers: &HeaderMap) -> bool {
-    headers
-        .get_all(CACHE_CONTROL)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .any(|raw| {
-            raw.split(',')
-                .any(|p| p.trim().eq_ignore_ascii_case("no-store"))
-        })
+    for value in headers.get_all(CACHE_CONTROL) {
+        let Ok(raw) = value.to_str() else {
+            return true;
+        };
+        let Some(directives) = split_cache_control(raw) else {
+            return true;
+        };
+        for directive in directives {
+            let token = directive.trim();
+            if token.is_empty() {
+                continue;
+            }
+            let name = token.split_once('=').map_or(token, |(k, _)| k.trim());
+            if name.eq_ignore_ascii_case("no-store") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn extract_etag(headers: &HeaderMap) -> Option<HeaderValue> {
-    let s = headers.get(ETAG)?.to_str().ok()?.trim();
-    if s.is_empty() || s.len() > MAX_ETAG_BYTES {
+    let mut values = headers.get_all(ETAG).iter();
+    let first = values.next()?;
+    if values.next().is_some() {
         return None;
     }
-    let quoted = s.strip_prefix("W/").unwrap_or(s);
-    (quoted.len() >= 2 && quoted.starts_with('"') && quoted.ends_with('"'))
-        .then(|| HeaderValue::from_str(s).ok())
+    let trimmed = first.as_bytes().trim_ascii();
+    if trimmed.is_empty() || trimmed.len() > MAX_ETAG_BYTES {
+        return None;
+    }
+    let quoted = trimmed.strip_prefix(b"W/").unwrap_or(trimmed);
+    let valid = quoted.len() >= 2
+        && quoted.first() == Some(&b'"')
+        && quoted.last() == Some(&b'"')
+        && quoted[1..quoted.len() - 1]
+            .iter()
+            .all(|&b| b == 0x21 || (0x23..=0x7e).contains(&b) || b >= 0x80);
+    valid
+        .then(|| HeaderValue::from_bytes(trimmed).ok())
         .flatten()
 }
 
