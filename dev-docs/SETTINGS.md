@@ -33,7 +33,7 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 | Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
 | Missions | `missions/`: profile defaults, deletion preference, saved configurations and subagent depth. Catalog and depth reads use the captured conversation Location when bound; conditional saves reread on conflict. See [Missions](MISSIONS.md). |
 | Stats | `stats.rs`, `stats/{dates,view}.rs`: service-wide usage and cached period on the captured project's backend; cancels reads on attachment loss or hidden web document and revalidates on return. |
-| SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. Unconfirmed writes block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
+| SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. [Unconfirmed writes](#when-a-sidecar-disappears-after-delete) block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
 | Config Files | `config_files.rs`, `config_files/syntax.rs`: only server catalogue IDs, with a dirty-draft guard and JSON/JSONC diagnostics. The server validates the running daemon for its global directory and retries discovery once after a connection or authentication failure. It checks a supplied byte version before an in-place save or exclusive create; legacy saves are unconditional. A failure during writing leaves the draft dirty and reports possible partial writes. Readback confirms the resolved path and submitted bytes by hash. On older servers without those fields, a new client leaves a lost receipt unconfirmed. |
 | Advanced | `advanced.rs`, `advanced/`: blank-session cleanup, unseen subagent markers, Files whitespace, provider balance, follow behavior, desktop second-launch focus, and host execution environment. |
 | Info | `info.rs`, `info/diagnostics.rs`: versions, support, update feed (`stable`, `preview`, `alpha`), and copy/save diagnostics. The bug report prefills CodeNomad and OpenCode versions, client OS, runtime/platform and window context, UI source, server OS and architecture, and browser information when available. It checks the published form and uses a Markdown fallback for a confirmed incompatible schema (`crates/codenomad-client/src/settings/info.rs`). |
@@ -49,3 +49,59 @@ Background Shells and OpenCode logs share the viewport-clamped, non-modal dragga
 Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the localized sponsor page. Keep listener addresses, paths, credentials and conversation data out of bug-report prefills.
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
+
+## When a SideCar disappears after Delete
+
+The tool disappears from Settings, yet its tab stays open and further edits
+are blocked. Start with the response to `DELETE /api/sidecars/{id}`. The
+[REST client](../crates/codenomad-client/src/sidecars.rs) treats a `502` as
+uncertain: the server may have applied the deletion. A definitive refusal,
+such as a `403`, ends the attempt without a confirmation read.
+
+### Follow the next three reads
+
+In the [partial catalogue fixture](../packages/rune-app/src/settings/sidecars/tests/audit.rs),
+`audit_prefs_sidecar_partial_read_cannot_confirm_delete_or_prune_tabs` deletes
+`bad`, receives a `502`, then observes these responses on the same server:
+
+| Response to `GET /api/sidecars` | What Settings can display | What the read settles |
+|---|---|---|
+| `docs` and `bad` with port `65536` | Only `docs`. `parse_sidecar` rejects the out-of-range port. | `catalog.complete` is false. The cache parks the read, `listed()` returns `None` and the deletion stays unconfirmed. |
+| `docs` and `bad` with port `4000` | Both tools. | The complete list still contains `bad`. A delayed deletion could still commit, so `mutation_blocked()` stays true and the read emits no removal. |
+| Only `docs`, with every row valid | Only `docs`, just as in the first read. | The complete list confirms absence. Settings releases the hold and queues `SidecarRemoved` for `bad` with the owning backend. |
+
+Two checks explain why identical visible lists can yield different actions:
+
+- **Completeness.** [`catalog`](../crates/codenomad-client/src/sidecars.rs)
+  keeps valid rows from a mixed response. A nonempty array with every row
+  invalid fails the read. An empty array is a complete inventory.
+- **Ordering.** [`reconcile_uncertain`](../packages/rune-app/src/settings/sidecars/mutations.rs)
+  waits for a fresh read on the matching server. It compares the successful
+  load sequence with the requested sequence, then calls
+  [`confirmed_event`](../packages/rune-app/src/settings/sidecars/mod.rs).
+  After a failed read or a conflicting result, confirmation requires a later
+  successful read. A connection or stream generation change restarts that check.
+
+For the reverse race, follow `audit_prefs_sidecar_recreated_during_refresh_stays_listed`
+in the same fixture. A removal and then an update arrive for `docs` during a
+refresh. The [cache](../packages/rune-app/src/settings/sidecars/cache.rs) keeps
+the last event per ID. When applying an update to the returned catalogue, it
+keeps the listed row if its `updatedAt` is equal or newer. In this example
+the recreated tool survives.
+
+### Trace the preview and the tab separately
+
+[Settings polling](../packages/rune-app/src/settings/poll.rs) hands confirmed
+changes to the [shell](../packages/rune-app/src/shell/mod.rs). For the host,
+[`on_sidecar_removed`](../packages/rune-app/src/preview/sidecar.rs) releases
+the active preview only when both the client ID and SideCar ID match.
+
+[`close_unlisted_sidecar_tabs`](../packages/rune-app/src/workspace/state/tabs/sidecar.rs)
+waits until the window is free. For host tabs it uses
+[`listed_sidecar_ids`](../packages/rune-app/src/settings/sidecar_host.rs),
+which requires a successful current host list with no read pending. The
+[restored-tab fixture](../packages/rune-app/src/workspace/state/tests/tabs/sidecar.rs)
+keeps a tab before the first successful read and closes it after a complete
+empty list. For saved-server tabs, `update_remote_sidecar` records removal
+against the matching remote server and tool ID. A later matching update can
+clear that flag before tab closure.
