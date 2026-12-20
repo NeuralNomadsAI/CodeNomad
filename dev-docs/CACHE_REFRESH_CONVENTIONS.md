@@ -90,23 +90,61 @@ five-second cooldown (`packages/rune-app/src/settings/stats.rs`).
 
 ### Event relay ordering and recovery
 
-`packages/server-rs/src/events/bridge/` routes events FIFO by session,
-including moves and deletes, then falls back to PTY, Shell or Form ID, or
-to the envelope Location (directory and `workspaceID`). Delivery has a
-separate FIFO queue per workspace and routing key. Ownership
-uses registered-only checkout evidence, fenced by worktree invalidations
-and source/recipient lifetime. `server.connected` carries an opaque daemon
-token that survives verified same-source reconnects and changes on replacement.
+Close workspace B while workspace A has a delivery (`E1`) blocked on
+linked-worktree ownership verification, leaving only A open. Later events for A
+on that session (`E2`, `E3`) wait behind `E1` and drain as `E1`, `E2`, `E3`.
+Once that delivery queue empties, `E4` switches back to inline delivery on the
+root lane ([concurrent delivery](../packages/server-rs/src/events/bridge/tests/lanes_load.rs)).
 
-Routing limits are 2,048 jobs, 32 MiB retained payload and 60 seconds
-including queue time. If the routing queue rejects a job for exceeding its
-budget, the bridge publishes an error status and reconnects the event stream
-using the same daemon connection.
+The [bridge](../packages/server-rs/src/events/bridge/mod.rs) keys root FIFO
+lanes with [`lane`](../packages/server-rs/src/events/bridge/routes.rs) by
+session (including moves, deletes and `form.created`), then PTY, Shell or Form
+ID, or envelope Location (`directory` and `workspaceID`).
+[`enqueue_root_with_raw`](../packages/server-rs/src/events/bridge/lanes.rs)
+marks `session.moved` and `session.deleted` placement changes at ingress
+([routing](../packages/server-rs/src/events/bridge/tests/routing.rs)).
+[`route_with_raw`](../packages/server-rs/src/events/bridge/delivery.rs)
+snapshots live `store.workspaces` under one lock; multiple workspaces fan out
+onto `deliver:<workspace_id>:<lane_key>` queues, incrementing `deliver_lanes`.
 
-`packages/server-rs/src/events/hub.rs` allows 4 MiB
-of backlog per subscriber beyond its largest queued frame, with 32 MiB
-retained across subscribers. This lets a legal frame exceed 4 MiB. The hub
-folds superseding events and triggers resynchronization on overflow.
+[`App::remove`](../packages/server-rs/src/workspaces.rs) wakes
+`workspace_closed`, pruning closed recipients and resync timers
+([close tests](../packages/server-rs/src/events/bridge/routes/close_tests.rs)).
+With one workspace left, `route_with_raw` calls `enqueue_deliver_if_active`.
+While `deliver:<workspace_id>:<lane_key>` stays in `queues` (including while
+its last job runs), new arrivals queue behind it. When `Lanes::drain` next sees
+it empty, it removes the key and decrements `deliver_lanes`, restoring inline
+delivery.
+
+Compare the opposite orders before tracing client rendering ([streaming text](STREAMING.md)):
+
+- **Single workspace from the start:** 16 concurrent sessions (320 events:
+  locationless deltas plus unique `permission.asked`, `session.text.ended` and
+  `session.execution.succeeded`) run inline with `active_deliver_lanes() == 0`,
+  strict order, zero loss and one emission per action ([concurrent delivery](../packages/server-rs/src/events/bridge/tests/lanes_load.rs)).
+- **Closing the active target:** closing during location lookup omits the
+  workspace from the snapshot; closing during ownership lookup drops the stale
+  delivery at `workspace_live_in_store` (`id`, `path`, `location`, `created_at`,
+  generation, endpoint) while siblings keep delivering
+  ([ownership and close](../packages/server-rs/src/events/bridge/tests/owner_and_move.rs)).
+  A resync before pruning falls back to open workspaces ([regression events](../packages/server-rs/src/events/bridge/tests/regression_events.rs)).
+
+Ownership uses registered-only checkout evidence, fenced by worktree
+invalidations and source/recipient lifetime ([OpenCode compatibility](OPENCODE_COMPATIBILITY.md)
+covers fallbacks, retries and backoff). `server.connected` carries an opaque
+daemon token that survives verified same-source reconnects and rotates on
+replacement, clearing remembered recipients. Routing limits are 2,048 jobs,
+32 MiB retained across wire text and decoded `Value` under one `BytesLease`,
+and 60 seconds including queue time (`run_before_deadline`). Rejecting a job
+(admission, fan-out or `enqueue_deliver_if_active`) or timing out cancels
+`lanes.failed`, drops buffered frames ([reconnect backlog](../packages/server-rs/src/events/bridge/tests/reconnect.rs)),
+publishes an `error` status and reopens `/api/event` on the same daemon
+connection ([regression events](../packages/server-rs/src/events/bridge/tests/regression_events.rs)).
+
+[`events/hub.rs`](../packages/server-rs/src/events/hub.rs) allows 4 MiB of
+backlog per subscriber beyond its largest queued frame, with 32 MiB retained
+across subscribers. This lets a legal frame exceed 4 MiB. The hub folds
+superseding events and triggers resynchronization on overflow.
 
 ### UI event stream liveness
 

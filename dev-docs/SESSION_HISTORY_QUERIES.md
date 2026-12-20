@@ -310,6 +310,43 @@ The
 CodeNomad HTTP broker uses the ranked method for workspace search and the literal
 history contract for conversation search; generic RPC proxy access stays closed.
 
+## Workspace search publication and continuations
+
+Changing the trimmed query calls `query_changed`. Switching scope or toggling
+technical results uses `reset_for_new_search`. Both paths clear `cursor` in
+[`Search::reset`](../packages/rune-app/src/timeline/search/mod.rs).
+**Search further back** in [`view.rs`](../packages/rune-app/src/timeline/search/view.rs)
+sends the window cursor through [`Backend::rank_history`](../crates/codenomad-client/src/search/mod.rs).
+
+- **Placement change before publication.** In
+  [`history-ranked.test.ts`](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked.test.ts),
+  `ranked publication drops a move to an unchecked subdirectory during the root check`
+  moves winning session `s` from `/repo` to `/repo/moved` during the uncached
+  `fresh === "root"` fence in [`queryRankedHistory`](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-store.ts).
+  The post-fence SQL `session_v2` snapshot rejects the changed directory and
+  rebuilds hits and counts from surviving rows, publishing `peer` (`stable`,
+  `scanned: 1`). Moving `s` to `workspace_id = 'other'` during the post-judge
+  pass (`ranked publication excludes a contributor moved to another workspace after judging`)
+  matches a fresh empty search. Opposite order: when `s` starts in `/repo/moved`,
+  both [`rankedDirectoryOwnership`](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-ownership.ts)
+  passes verify it and `s` publishes. In [`ranked.rs`](../packages/server-rs/src/sessions/history_search/ranked.rs)
+  and [`history_search.rs`](../packages/server-rs/src/sessions/history_search.rs),
+  `worktree.updated` excludes an unowned contributor (`foreign_directory`), while
+  a deleted root or surviving contributor trips deletion fences (`blocked: unavailable`,
+  `initial_contrib_fences_scope_each_session_to_its_own_directory`).
+- **Setup budget exhausted on continuation.** In
+  `ranked continuation never returns its input cursor when setup consumes the scan budget`
+  ([`history-ranked.test.ts`](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked.test.ts)),
+  spending `RANKED_LIMITS.scanMs` before chunk 1 on an initial read emits a
+  cursor at `through` (`scanned: 0`, `caps: ["scan_time"]`). The same stall on a
+  continuation leaves `before === continuation.before`, throwing
+  [`RankedHistoryRestartError`](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-cursor.ts)
+  so [`queryBoundRankedHistory`](../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-service.ts)
+  returns `restart_required` (**Start fresh search**). Opposite order: submitting
+  that cursor within budget advances `before`, returns `"m"` and ends with
+  `cursor: null`. A repeated cursor reaching [`Backend::rank_history`](../crates/codenomad-client/src/search/mod.rs)
+  fails with `Blocked::Conflict` (**Retry**).
+
 ## Cleanup semantics
 
 Reasoning and tools default on, and deleting whole older exchanges defaults
