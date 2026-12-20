@@ -197,8 +197,18 @@ pub fn controlled_rows<S: 'static>(
     items: impl IntoIterator<Item = Item<S>>,
     single_line: bool,
 ) -> impl Iterator<Item = El> {
+    controlled_rows_in(items, single_line, None)
+}
+
+/// Maps controlled menu items into shared rows constrained to `viewport_width`, keeping disabled
+/// items keyboard-reachable and inert.
+pub fn controlled_rows_in<S: 'static>(
+    items: impl IntoIterator<Item = Item<S>>,
+    single_line: bool,
+    viewport_width: Option<f32>,
+) -> impl Iterator<Item = El> {
     items.into_iter().map(move |item| {
-        let row = item_row_with(item.key.clone(), &item, single_line);
+        let row = item_row_in(item.key.clone(), &item, single_line, viewport_width);
         if item.disabled {
             row
         } else {

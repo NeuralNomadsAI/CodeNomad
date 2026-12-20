@@ -704,7 +704,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
     let mut header_overlays = Vec::new();
     if show_header {
         if collapsed_actions {
-            header_menu::overlay(s, &center_key, &mut header_overlays);
+            header_menu::overlay(s, &center_key, center_width, &mut header_overlays);
         }
         let filters_anchor = if collapsed_actions {
             header_menu::TRIGGER

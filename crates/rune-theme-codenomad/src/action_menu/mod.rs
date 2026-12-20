@@ -5,7 +5,7 @@ mod trigger;
 pub use rune::Icon as Glyph;
 pub use surface::{
     COMPACT_OVERLAY_MIN_WIDTH, HEADER_MIN_WIDTH, SurfaceOptions, WIDE_MIN_WIDTH, controlled_rows,
-    item_icon, item_icon_active, item_row, item_row_with, surface,
+    controlled_rows_in, item_icon, item_icon_active, item_row, item_row_with, surface,
 };
 pub use trigger::{MenuTrigger, TriggerSize, trigger_view, wire_trigger};
 

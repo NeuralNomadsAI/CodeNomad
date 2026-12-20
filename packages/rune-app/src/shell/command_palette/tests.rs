@@ -858,7 +858,10 @@ fn palette_row_a11y_and_help_track_custom_and_disabled_shortcuts() {
                 assert_eq!(help, format!("{label} ({shortcut})"));
             }
             None => {
-                assert!(!name.contains('('), "disabled shortcut leaked into AT: {name}");
+                assert!(
+                    !name.contains('('),
+                    "disabled shortcut leaked into AT: {name}"
+                );
                 assert_eq!(help, label);
             }
         }
