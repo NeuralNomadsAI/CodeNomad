@@ -128,7 +128,7 @@ impl State {
         ) && crate::workspace::active_session(self).is_none()
             && self.commands.is_none()
             && !crate::git::has_preview(self)
-            && !crate::files::has_preview(self)
+            && self.files.as_ref().is_none_or(|ui| !ui.has_preview())
             && !crate::workspace::mission_has_reader(self)
     }
     pub(crate) fn composer_active(&self) -> bool {

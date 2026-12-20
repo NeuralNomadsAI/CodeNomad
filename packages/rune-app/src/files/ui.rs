@@ -73,6 +73,10 @@ impl Ui {
         self.online
     }
 
+    pub(crate) fn has_preview(&self) -> bool {
+        !self.detached && self.reader.target().is_some()
+    }
+
     pub(crate) fn retained_bytes(
         &self,
         seen_file_drafts: &mut std::collections::HashSet<usize>,
