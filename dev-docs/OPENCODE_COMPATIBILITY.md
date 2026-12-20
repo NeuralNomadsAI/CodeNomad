@@ -58,6 +58,60 @@ The broker requires exact, distinct coverage of the admitted directories. A nati
 
 Pruning, history, navigation and media brokers (`packages/server-rs/src/sessions/`) prepare the exact caller-authorized native Location before using a fixed RPC. History placement's five-second readiness budget covers both catalogue activation and the proof challenge (`packages/server-rs/src/sessions/history/placement.rs`). Keep the captured connection, workspace and placement fences through readiness, revalidate ownership immediately before dispatch and fence publication after I/O. Extension media also checks the exact package grant (`packages/server-rs/src/extensions/scripts.rs`). After a recognized `rpc.unavailable` on the first panel image lookup, the broker can wait for pruning readiness at the verified Location and recheck placement and the package grant before retrying (`packages/server-rs/src/sessions/pruning_panel.rs`). Use the original request budget through preparation and dispatch.
 
+## History works in one checkout but fails in another
+
+Start with the exact native directory of the affected session. A `<lease>.ready`
+file records agreement on the loaded bundle digest. A history request also
+needs a registered plugin at its own Location. Two sessions in the same
+directory can share that proof; a linked worktree has a different directory.
+
+### Trace the first history window
+
+1. The [history broker](../packages/server-rs/src/sessions/history/mod.rs)
+   captures placement. On a readiness cache miss it releases the navigation
+   slot while waiting, so a slow checkout leaves capacity for ready sessions.
+   [`prepare_readiness_until`](../packages/server-rs/src/sessions/history/placement.rs)
+   checks the captured endpoint's lease, polls `/api/plugin` for the directory
+   and checks placement again. Catalogue activation and the proof share at
+   most five seconds within the request deadline.
+2. With bundled provisioning active, the [Rust owner](../packages/server-rs/src/bundled_plugins/readiness.rs)
+   creates `<lease>.prepare/<nonce>.json`. The [registered follower](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness.ts)
+   answers a matching request with `<nonce>.ack`. The nonce identifies the
+   request; `incarnation` identifies the registration answering it. The owner
+   checks the echoed fields and the `<incarnation>.scope` file beside the
+   lease before caching the scope file's identity.
+3. The broker reacquires a slot and rechecks placement before calling the
+   history RPC. On the next request, [`check_cached_ready`](../packages/server-rs/src/bundled_plugins/lifecycle/readiness_gate.rs)
+   requires the same endpoint, directory, live lease and scope file identity.
+   A missing scope forces fresh preparation. A replacement at the same path
+   also loses the cached proof when the file identity changes.
+
+### Distinguish a retry from a method fallback
+
+The [history readiness fixture](../packages/server-rs/src/sessions/history/readiness_tests.rs)
+counts calls for `window` against a simulated service. Compare the increments
+per request in `cached_readiness_skips_plugin_poll_and_mid_recheck_and_retries_fail_closed_on_rpc_error`:
+
+| Request | Catalogue polls | Challenges | Session reads | RPC calls |
+|---|---:|---:|---:|---:|
+| First window in the directory | 1 | 1 | 3 | 1 |
+| Another session in that directory | 0 | 0 | 2 | 1 |
+| Cached call reports `rpc.unavailable`, then succeeds | 1 | 1 | 3 | 2 |
+| Scope file removed before lookup | 1 | 1 | 3 | 1 |
+
+For a recognized `rpc.method_not_found` with a supported fallback, the broker
+tries the next method first. On the cached path, `rpc.unavailable` triggers
+one fresh preparation and retry of the same method within the original
+deadline. `rpc.method_not_found` takes that path only after exhausting the
+available fallbacks. A transport failure invalidates the cached
+proof and returns `unavailable`.
+
+If files disappear during cleanup, compare the [Rust cache tests](../packages/server-rs/src/bundled_plugins/readiness_tests.rs)
+with the [plugin ownership tests](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts).
+Recreating the presence directory with the same lease name yields a new
+registration and challenge. The old writer must leave another writer's
+replacement request, acknowledgement or scope intact.
+
 ## Agent conventions
 
 - Build the unified minified plugin bundle (`packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs`) with `packages/opencode-plugins/package.json` (`bun run --cwd packages/opencode-plugins build`, script `packages/opencode-plugins/scripts/build-codenomad-plugin.mjs`) using the pinned OpenCode Bun runtime (`.opencode-bun`); `packages/opencode-plugins/scripts/native-plugin-build.mjs` bundles with `Bun.build` and externalizes Effect and the public plugin SDK so daemon-loaded plugins share the host runtime. The bundle exports `desktopPlugin` (`id: "codenomad"`) and `missionsPlugin` (`id: "codenomad.missions"`). Its first-line `CodeNomad plugin IDs` descriptor (`["codenomad","codenomad.missions"]`) is covered by the payload digest.
