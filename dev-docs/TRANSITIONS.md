@@ -18,7 +18,7 @@ Start with the closest case below. Each row links to a developer guide and a reg
 
 | Where to start | Race to reproduce | Expected result and regression case |
 |---|---|---|
-| [Shared client](SESSION_RECOVERY.md) | Evict text, receive an execution end, then catch up with the live tail. | The final history settles even when a cached part is missing. [Late tail](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs) |
+| [Shared client](STREAMING.md#execution-ended-but-the-last-message-is-incomplete) | End execution with text still pending or while the user is reading older history. | Check the final text and tool status when the reader reaches the live end. [Late results](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs) |
 | [Desktop plugin readiness](OPENCODE_COMPATIBILITY.md#agent-conventions) | Replace a request or acknowledgement while a previous writer cleans up. | Cleanup only removes files belonging to that writer. [Ownership collisions](../packages/opencode-plugins/src/opencode/desktop-plugin-readiness-ownership.test.ts) |
 | [Missions](MISSIONS_NATIVE_CONTRACTS.md#critical-transition-diagnostics) | Start a manual pass during a branch read, or replace the rule before the read returns. | The manual pass leaves the event pending. A superseded rule cannot run its command or advance the replacement's checkpoint. [Schedule races](../packages/opencode-plugins/src/missions-v3/events-schedule.test.ts) |
 | [Desktop profiles](DESKTOP_DATA_PROFILES.md) | Request deletion between profile selection and window registration. | The opening window already owns the profile. Recheck availability when it closes. [Selection and presence](../packages/rune-app/src/platform/data_profiles/selection/tests.rs) |

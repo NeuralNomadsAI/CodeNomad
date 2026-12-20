@@ -56,6 +56,55 @@ The first later stream event reaching this check clears the overlap. A repeated
 letter after the boundary can therefore be a legitimate continuation. The fixture
 sends `Chunk1` after the overlap and checks that the reader emits it.
 
+## Execution ended but the last message is incomplete
+
+The activity indicator can go idle before the final history page arrives.
+On a live reader, the [execution event handler](../crates/codenomad-client/src/recovery/transport/stream_events.rs)
+publishes `ObservedRunning { running: false }` and schedules a read. To trace
+what actually reaches the transcript, follow the next `ReaderSync` in the
+[two recovery fixtures](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs).
+
+### A large reply pushes earlier text out of the window
+
+In `evicted_text_does_not_block_settlement_of_a_late_tail`, the stream starts
+three assistant rows: `old`, `pivot`, `late`. The first and last receive text
+larger than `LIVE_TEXT_BUDGET`. The reader records text still awaiting
+confirmation in `owed`, keyed by message ID and text ordinal.
+
+| Read after execution ends | What to check |
+|---|---|
+| `latest` returns `old`, `pivot` and an idle session. | The history service already has `old`. The client bounds the resident window. The newer `late` text still needs confirmation. |
+| `around` returns `pivot`, `late`, with an older cursor naming `pivot` and no newer cursor. | The settled `ReaderSync` contains both rows in order, the full `late` fragment and an older cursor for paging back. |
+
+In [`apply_sync_page`](../crates/codenomad-client/src/recovery/reader/sync.rs),
+inspect the incoming rows **before** merging live content.
+[`evicted_live_prefix`](../crates/codenomad-client/src/recovery/reader/dedup.rs)
+can retire pending text for rows before the first shared row only when:
+
+- the page reaches the live end and `older.messageID` names its first row;
+- that row occurs after at least one resident row;
+- the [shared message IDs keep their order](../crates/codenomad-client/src/history/join.rs).
+
+If any check fails, this step retires nothing. After the merge,
+`retain_unclosed_owed_text` removes entries whose matching text part has
+`TextProvenance::Closed`. A missing part stays pending. When a quiet live
+read transitions from busy or terminal to idle with text outstanding, the
+reader defers publication and schedules another read after 100 ms. After
+three such deferrals, another unresolved read returns
+`text settlement remains unconfirmed`.
+
+### The user was reading older messages
+
+In `paging_back_to_live_settles_an_execution_finished_in_history`, execution
+ends while the oldest page still has a newer cursor. The
+[historical event handler](../crates/codenomad-client/src/recovery/transport/native_events.rs)
+records the pending execution check. When the user pages forward, the
+accepted `after` page reaches the live end but still shows a `running` tool.
+[Page admission](../crates/codenomad-client/src/recovery/reader/pages.rs)
+checks `needs_settlement()` and schedules a refresh. The next `around` read
+returns the tool as `completed`. Compare the tool call ID across these two
+responses. Execution and tool retries use [their own backoff](../crates/codenomad-client/src/recovery/reader/reconcile.rs).
+
 ## If the fragment never reached the reader
 
 Start with the scope of the gap. If one subscriber fell behind while its sibling
