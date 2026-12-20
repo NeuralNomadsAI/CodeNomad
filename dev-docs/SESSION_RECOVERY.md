@@ -20,12 +20,10 @@ until the parent proves ownership, dropping entries settled meanwhile
 `crates/codenomad-client/src/agent_api/tests/control_tests.rs`). Reconnect
 revalidates native state through read-only recovery.
 
-During concurrent sync, `OverlapSnapshot` tracks only non-empty persisted text
-and reasoning parts at or below `overlap_fence` (`live_version`);
-`is_overlap_delta` skips only those parts so empty-part and post-fence deltas
-apply normally (`crates/codenomad-client/src/recovery/reader/{sync,dedup}.rs`,
-`recovery/transport/stream_events.rs`; tests `reader/tests.rs`,
-`wake_tests/live_sse_reconciliation.rs`). On close or auth expiry,
+During concurrent sync, [the streaming reader](STREAMING.md) suppresses
+overlapping deltas for populated parts of incomplete assistant messages.
+The [snapshot tests](../crates/codenomad-client/src/recovery/reader/tests.rs)
+cover the distinction between empty and populated parts. On close or auth expiry,
 `recovery/transport/settle.rs` closes command admission before drain, waits for
 admitted shell receipts and keeps current-epoch inbox evidence
 (`recovery/transport/tests.rs`).
