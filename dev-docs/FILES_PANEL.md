@@ -115,9 +115,10 @@ Rendered Markdown links dispatch like transcript links
 destinations inside the reader, resolved against the document's directory and
 confined to the browsed directory, whose containment root is the filesystem
 root, a drive or a UNC share, so `..` clamps at it. Middle or Ctrl/Cmd clicks
-open the backend-resolved URL externally; Shift/Alt and other clicks,
-same-document anchors, `file:` URLs and destinations that leave the browsed
-scope do nothing.
+open validated destinations externally, and relative links that stay in the
+browsed scope through the backend-resolved URL; Shift/Alt and other clicks,
+same-document anchors, `file:` URLs, rejected destinations and paths that
+leave the browsed scope do nothing.
 Stage, unstage and commit settlement invalidate shared Changes, History and
 Files data. A local Git preview refresh or action UI update requires the
 original checkout and tree epoch (`packages/rune-app/src/git/settle.rs`).

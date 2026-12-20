@@ -11,9 +11,13 @@ pub(super) fn open(ui: &mut Ui, href: &str, tx: &mut Tx) {
     match link_click(tx) {
         // Shift/Alt and non-primary buttons never activate a reader link.
         LinkClick::Other => {}
-        // Middle and Ctrl/Cmd clicks open outside the app, like the transcript.
+        // Middle and Ctrl/Cmd clicks open outside the app, like the transcript:
+        // validated external URLs, or backend-resolved URLs for relative links
+        // that stay in the browsed scope. Everything else does nothing.
         LinkClick::External => {
             if !crate::links::open_external(href, tx)
+                && let Some(target) = ui.reader.target()
+                && scoped_path(target, href).is_some()
                 && let Some(url) = ui.backend.file_link(href)
             {
                 let _ = tx.open_url(&url);

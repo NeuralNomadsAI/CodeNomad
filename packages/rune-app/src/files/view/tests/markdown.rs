@@ -603,6 +603,89 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
 }
 
 #[test]
+fn rejected_external_destinations_do_not_fall_back_to_the_backend_link_url() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "markdown-fallback"));
+        markup(&mut rt, &http).await;
+        let destinations = [
+            "http://alice:demo@evil.example/",
+            "https://a..b.com/",
+            "mailto://evil.example/a@b",
+            "mailto:a@b%00",
+            "#reader",
+            "../../escape.md",
+            "./notes.md",
+        ];
+        let markdown = destinations
+            .iter()
+            .enumerate()
+            .map(|(i, url)| format!("[destination{i}]({url})"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        rt.update(|state, _| {
+            let ui = state.files.as_mut().unwrap();
+            let scope = ui.document.scope();
+            ui.document.input(scope).text = markdown;
+            ui.document.changed(scope);
+        });
+        for _ in 0..30 {
+            rt.frame(0.02);
+        }
+        let gestures: [(&str, fn(&mut Runtime<State>, &str)); 2] = [
+            ("ctrl", |rt, url| {
+                let (x, y) = rt.find(url).unwrap();
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                }));
+                rt.frame(0.0);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.02);
+                rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+                rt.frame(0.0);
+            }),
+            ("middle", |rt, url| {
+                let (x, y) = rt.find(url).unwrap();
+                rune_theme_codenomad::markdown::middle_click(rt, x, y);
+                rt.frame(0.02);
+            }),
+        ];
+        let still_on_markup = |rt: &Runtime<State>| {
+            assert_eq!(
+                rt.state
+                    .files
+                    .as_ref()
+                    .unwrap()
+                    .reader
+                    .target()
+                    .unwrap()
+                    .path,
+                "markup.md"
+            );
+        };
+        // External gestures never reach the backend-resolved URL for rejected
+        // destinations, anchors or escapes: neither gesture opens anything.
+        for url in &destinations[..destinations.len() - 1] {
+            for (gesture, activate) in gestures {
+                activate(&mut rt, url);
+                assert!(rt.take_url_requests().is_empty(), "{gesture} {url}");
+                still_on_markup(&rt);
+            }
+        }
+        // An in-scope relative link still opens the backend-resolved URL.
+        let external = format!("{}notes.md", http.backend.base);
+        for (gesture, activate) in gestures {
+            activate(&mut rt, "./notes.md");
+            assert_eq!(rt.take_url_requests(), [external.clone()], "{gesture}");
+            still_on_markup(&rt);
+        }
+        http.quiet().await;
+    });
+}
+
+#[test]
 fn reader_links_resolve_from_the_document_directory_within_the_browsing_scope() {
     crate::platform::block_on(async {
         use base64::Engine;
