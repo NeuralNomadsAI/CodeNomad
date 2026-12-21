@@ -98,6 +98,16 @@ impl WebPushState {
         }
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn begin_mutation(&mut self, rx: Receiver<ActionOutcome>) {
+        // Fence any pre-mutation passive status read so it cannot overwrite the mutation outcome.
+        self.status_rx = None;
+        self.dirty = false;
+        self.busy = true;
+        self.error = None;
+        self.action_rx = Some((self.generation, rx));
+    }
+
     pub(super) fn mark_dirty(&mut self) {
         if self.bound.is_some() {
             self.dirty = true;
@@ -143,10 +153,11 @@ impl WebPushState {
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => self.status_rx = Some((req_gen, rx)),
-                Err(TryRecvError::Closed) => {
+                Err(TryRecvError::Closed) if req_gen == generation => {
                     self.error = Some("settings.notifications.push.error");
                     changed = true;
                 }
+                Err(TryRecvError::Closed) => {}
             }
         }
 
@@ -168,11 +179,12 @@ impl WebPushState {
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => self.action_rx = Some((req_gen, rx)),
-                Err(TryRecvError::Closed) => {
+                Err(TryRecvError::Closed) if req_gen == generation => {
                     self.busy = false;
                     self.error = Some("settings.notifications.push.error");
                     changed = true;
                 }
+                Err(TryRecvError::Closed) => {}
             }
         }
 
@@ -195,9 +207,8 @@ impl WebPushState {
             && let Some(backend) = current.clone()
         {
             self.pending_resync = false;
-            self.busy = true;
             let (tx, rx) = bounded(1);
-            self.action_rx = Some((generation, rx));
+            self.begin_mutation(rx);
             let wake = wake.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let outcome = resync_after_subscription_change(&backend).await;
@@ -210,6 +221,8 @@ impl WebPushState {
         if active
             && auth_ready
             && self.dirty
+            && !self.busy
+            && self.action_rx.is_none()
             && self.status_rx.is_none()
             && self.capability() == Some(PushCapability::Supported)
             && let Some(backend) = current
@@ -371,11 +384,8 @@ fn enable(s: &mut State) {
         } else {
             None
         };
-        push.busy = true;
-        push.error = None;
-        let generation = push.generation;
         let (tx, rx) = bounded(1);
-        push.action_rx = Some((generation, rx));
+        push.begin_mutation(rx);
         let wake = s.wake.clone();
         wasm_bindgen_futures::spawn_local(async move {
             if let Some(promise) = perm_promise {
@@ -416,11 +426,8 @@ fn disable(s: &mut State) {
             return;
         };
         let prev = push.status.clone();
-        push.busy = true;
-        push.error = None;
-        let generation = push.generation;
         let (tx, rx) = bounded(1);
-        push.action_rx = Some((generation, rx));
+        push.begin_mutation(rx);
         let wake = s.wake.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let result = match codenomad_client::push::unsubscribe(&backend).await {
@@ -464,11 +471,8 @@ fn toggle_pref(s: &mut State, field: PrefField) {
             PrefField::NeedsInput => next.needs_input = !next.needs_input,
             PrefField::SessionDone => next.session_done = !next.session_done,
         }
-        push.busy = true;
-        push.error = None;
-        let generation = push.generation;
         let (tx, rx) = bounded(1);
-        push.action_rx = Some((generation, rx));
+        push.begin_mutation(rx);
         let wake = s.wake.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let outcome =
@@ -672,5 +676,70 @@ mod tests {
         assert!(!state.browser_subscribed);
         assert!(!state.pending_resync);
         assert!(state.dirty);
+    }
+
+    #[test]
+    fn mutation_fences_in_flight_status_read_and_blocks_concurrent_status_poll() {
+        let mut state = WebPushState {
+            test_capability: Some(PushCapability::Supported),
+            ..Default::default()
+        };
+        let wake: rune::Waker = Arc::new(|| {});
+        let backend = Backend::unauthenticated("http://127.0.0.1:4201/").unwrap();
+        let mut prefs = Preferences::default();
+        prefs.backend = Some(backend);
+
+        // Passive status read is in flight.
+        state.poll(&prefs, &wake, true, true);
+        let (stale_status_tx, stale_status_rx) = bounded(1);
+        state.status_rx = Some((state.generation, stale_status_rx));
+
+        // Starting a mutation cancels the passive status read and clears dirty.
+        let (action_tx, action_rx) = bounded(1);
+        state.begin_mutation(action_rx);
+        assert!(state.status_rx.is_none());
+        assert!(state.busy);
+
+        // Sending on the cancelled status channel fails because receiver was dropped.
+        assert!(
+            stale_status_tx
+                .try_send(StatusOutcome {
+                    result: Ok((
+                        PushStatus {
+                            enabled: true,
+                            vapid_public_key: "BKey".into(),
+                            subscribed: true,
+                            preferences: PushPreferences::default(),
+                        },
+                        true,
+                    )),
+                })
+                .is_err()
+        );
+
+        // Even if mark_dirty() runs while busy, poll() must not launch a concurrent status_rx.
+        state.mark_dirty();
+        state.poll(&prefs, &wake, true, true);
+        assert!(state.status_rx.is_none());
+        assert!(state.action_rx.is_some());
+
+        // Delivering the mutation settles cleanly without being overwritten.
+        action_tx
+            .try_send(ActionOutcome {
+                result: Ok((
+                    PushStatus {
+                        enabled: true,
+                        vapid_public_key: "BKey".into(),
+                        subscribed: false,
+                        preferences: PushPreferences::default(),
+                    },
+                    false,
+                )),
+            })
+            .unwrap();
+        assert!(state.poll(&prefs, &wake, true, true));
+        assert!(!state.busy);
+        assert!(!state.browser_subscribed);
+        assert!(!state.status.as_ref().unwrap().subscribed);
     }
 }

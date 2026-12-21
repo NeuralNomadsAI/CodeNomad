@@ -333,6 +333,7 @@ impl Host {
 
 pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx) {
     crate::shell::Panels::dismiss_outside(s, tx);
+    s.command_palette.dismiss();
     #[cfg(any(target_arch = "wasm32", mobile, test))]
     crate::settings::close_web(s);
     match target.kind {

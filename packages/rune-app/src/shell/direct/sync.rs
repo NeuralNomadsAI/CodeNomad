@@ -339,9 +339,23 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     // 9. Drain and dispatch Web Push notification click route tokens after authentication.
+    let auth_blocked = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required);
+    let push_ready = !auth_blocked && {
+        #[cfg(target_arch = "wasm32")]
+        {
+            !crate::platform::pairing::required(s)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    };
     if let Some((req_gen, rx)) = s.shell.direct.push_route_in_flight.take() {
         match rx.try_recv() {
-            Ok(Ok(Some(target))) if req_gen == generation => {
+            Ok(Ok(Some(target))) if req_gen == generation && push_ready => {
                 open_from_push(s, target, tx);
                 changed = true;
             }
@@ -359,20 +373,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    let auth_blocked = s
-        .screen
-        .launcher()
-        .is_some_and(|l| l.authentication_required);
-    let push_ready = !auth_blocked && {
-        #[cfg(target_arch = "wasm32")]
-        {
-            !crate::platform::pairing::required(s)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            true
-        }
-    };
     if push_ready
         && s.shell.direct.push_route_in_flight.is_none()
         && let Some(backend) = current
