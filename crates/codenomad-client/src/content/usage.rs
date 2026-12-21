@@ -1,5 +1,7 @@
 use serde_json::Value;
 mod family;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod family_tests;
 pub use family::{FAMILY_LIMIT, Family, FamilyChange, FamilyMember, FamilySnapshot};
 
 /// Native counters and USD cost on an assistant step or session.
