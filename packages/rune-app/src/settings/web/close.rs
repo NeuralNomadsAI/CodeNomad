@@ -31,11 +31,13 @@ pub(in crate::settings) fn finish_server_open(s: &mut State) {
 }
 
 pub(super) fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
+    panel.deferred_open = None;
     if panel.config_files.busy()
         || panel.memory_editor.busy()
         || panel.sidecars.busy()
         || prefs.memory.has_pending_entry_write()
     {
+        panel.sync_general_memory(prefs);
         return;
     }
     panel.general.settle_save(prefs);
@@ -175,7 +177,7 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.config_files = Default::default();
     if matches!(
         panel.section,
-        Section::OpenCode | Section::Remote | Section::ConfigFiles
+        Section::OpenCode | Section::Remote | Section::Servers | Section::ConfigFiles
     ) {
         panel.section = Section::General;
     }
@@ -201,21 +203,28 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     }
     if panel.confirm_config_close {
         panel.confirm_config_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.confirm_palette_close {
         panel.confirm_palette_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.confirm_memory_close {
         panel.confirm_memory_close = false;
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
         return true;
     }
     if panel.save_warning {
         acknowledge_save_warning(s);
         return true;
     }
-    if panel.pending_section.take().is_some() || panel.general.dismiss_overlay() {
+    if panel.pending_section.take().is_some() {
+        panel.sync_general_memory(&mut s.settings.shared.borrow_mut());
+        return true;
+    }
+    if panel.general.dismiss_overlay() {
         return true;
     }
     if panel.section == Section::OpenCode && panel.opencode.dismiss_overlays() {

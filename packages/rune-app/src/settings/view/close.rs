@@ -52,6 +52,7 @@ impl Window {
     }
 
     pub(super) fn request_close(&mut self, tx: &mut rune::Tx) {
+        self.deferred_open = None;
         if self.config_files.busy()
             || self.memory_editor.busy()
             || self.sidecars.busy()
@@ -64,6 +65,7 @@ impl Window {
             {
                 self.cancel_close_main();
             }
+            self.sync_general_memory();
             return;
         }
         {
@@ -77,6 +79,7 @@ impl Window {
         self.info.close();
         {
             let mut prefs = self.shared.borrow_mut();
+            prefs.open_section = None;
             prefs.hide_opencode();
             prefs.show_environment(false);
             prefs.show_speech(false);
@@ -167,7 +170,9 @@ impl Window {
         if self.general.dirty() || palette_saving {
             *request.palette_reopen.borrow_mut() = Some(std::mem::take(self.general.as_mut()));
         }
+        self.deferred_open = None;
         let mut prefs = self.shared.borrow_mut();
+        prefs.open_section = None;
         prefs.window_wake = None;
         if let Some(wake) = &prefs.main_wake {
             wake();
@@ -176,6 +181,7 @@ impl Window {
     }
 
     pub(in crate::settings) fn close(&mut self, warn: impl FnOnce(&'static str)) {
+        self.deferred_open = None;
         self.missions.close();
         self.speech.close();
         self.providers.suspend();

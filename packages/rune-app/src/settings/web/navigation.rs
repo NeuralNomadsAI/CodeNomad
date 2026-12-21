@@ -1,5 +1,6 @@
 use super::super::{
     Preferences,
+    host_support::DeferredOpen,
     providers::Target,
     responsive::{Section, resolve_requested_section},
 };
@@ -19,11 +20,20 @@ fn toggle(s: &mut State) {
         let mut prefs = s.settings.shared.borrow_mut();
         request_close_panel(&mut s.settings.web, &mut prefs);
     } else {
+        s.settings.web.deferred_open = None;
         open_panel(s);
     }
 }
 
 pub(in crate::settings) fn open(s: &mut State) {
+    if s.settings.web.is_closing() {
+        return;
+    }
+    s.settings.web.deferred_open = None;
+    if s.settings.web.shown && s.settings.web.confirmation_or_close_blocked() {
+        (s.wake)();
+        return;
+    }
     open_panel(s);
 }
 
@@ -36,10 +46,11 @@ fn open_panel(s: &mut State) {
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.missions.capture_opener(opener, target.as_ref());
     prefs.provider_target = target;
+    let was_shown = s.settings.web.shown;
     #[cfg(mobile)]
     {
         prefs.memory.bind_seen(seen_store);
-        if !s.settings.web.shown && prefs.backend.is_some() {
+        if !was_shown && prefs.backend.is_some() {
             prefs.refresh();
         }
     }
@@ -49,17 +60,23 @@ fn open_panel(s: &mut State) {
         .narrow
         .seed_touch(compact_touch(s.shell.touch()));
     s.settings.web.narrow.close_picker();
-    s.settings.web.save_warning = false;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        s.settings.web.closing_drain = None;
+    if !was_shown {
+        s.settings.web.save_warning = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            s.settings.web.closing_drain = None;
+        }
     }
-    prefs.show_memory(s.settings.web.section == Section::General);
+    s.settings.web.shown = true;
+    if s.settings.web.section != Section::General {
+        prefs.show_memory(false);
+    } else if s.settings.web.should_show_general_memory() {
+        prefs.show_memory(true);
+    }
     prefs.show_sidecars(s.settings.web.section == Section::SideCars);
     if s.settings.web.section == Section::Notifications {
         s.settings.web.push.mark_dirty();
     }
-    s.settings.web.shown = true;
     (s.wake)();
 }
 
@@ -67,56 +84,100 @@ pub(super) fn compact_touch(touch: bool) -> bool {
     touch && cfg!(any(mobile, test))
 }
 
+impl Panel {
+    pub(super) fn confirmation_or_close_blocked(&self) -> bool {
+        self.is_closing()
+            || self.confirm_config_close
+            || self.confirm_palette_close
+            || self.confirm_memory_close
+            || self.save_warning
+            || self.pending_section.is_some()
+            || matches!(self.after_palette_save, Some((_, AfterPaletteSave::Close)))
+    }
+
+    pub(super) fn editor_or_section_blocked(&self, prefs: &Preferences, target: Section) -> bool {
+        self.config_files.busy()
+            || self.memory_editor.busy()
+            || self.memory_editor.has_unsaved()
+            || prefs.memory.has_pending_entry_write()
+            || (target != self.section
+                && ((self.section == Section::Servers
+                    && self.servers.has_active_draft_or_confirm())
+                    || (self.section == Section::ConfigFiles && self.config_files.has_confirm())))
+    }
+
+    pub(super) fn should_show_general_memory(&self) -> bool {
+        self.shown
+            && self.section == Section::General
+            && self.deferred_open.is_none()
+            && !self.confirmation_or_close_blocked()
+            && self.after_palette_save.is_none()
+    }
+
+    pub(super) fn sync_general_memory(&self, prefs: &mut Preferences) -> bool {
+        self.should_show_general_memory() && prefs.restore_general_memory()
+    }
+
+    pub(super) fn transition_to_section(&mut self, prefs: &mut Preferences, target: Section) {
+        if target == self.section {
+            self.sync_general_memory(prefs);
+            return;
+        }
+        if self.general.busy(prefs) {
+            self.after_palette_save =
+                Some((prefs.binding_epoch(), AfterPaletteSave::Section(target)));
+        } else if self.general.dirty() {
+            self.pending_section = Some(target);
+        } else {
+            apply_web_section(self, prefs, target);
+        }
+    }
+}
+
 pub(in crate::settings) fn open_section(s: &mut State, requested: Section) {
     if s.settings.web.is_closing() {
         return;
     }
-    let (allowed, defer_local) = {
+    if s.settings.web.shown && s.settings.web.confirmation_or_close_blocked() {
+        s.settings.web.deferred_open = None;
+        (s.wake)();
+        return;
+    }
+    let pairing = super::pairing_required(s);
+    let (allowed, deferred) = {
         let prefs = s.settings.shared.borrow();
         let allowed = if requested == Section::Stats {
             super::super::stats::supported_in_state(s, &prefs)
         } else {
             s.settings.web.can_open_section(&prefs, requested)
         };
-        let defer = !allowed
-            && matches!(requested, Section::Remote | Section::OpenCode)
-            && prefs.backend.is_some()
-            && !s.settings.web.scope.local_unsupported(&prefs)
-            && !s.settings.web.scope.local_failed(&prefs);
-        (allowed, defer)
+        let deferred = (!allowed && !pairing && s.settings.web.scope.can_defer(&prefs, requested))
+            .then(|| DeferredOpen::new(&prefs, requested))
+            .flatten();
+        (allowed, deferred)
     };
-    let panel = &mut s.settings.web;
-    panel.deferred_open = None;
-    let target = resolve_requested_section(requested, allowed);
-    if target != panel.section
-        && (panel.config_files.busy()
-            || panel.memory_editor.busy()
-            || panel.memory_editor.has_unsaved()
-            || s.settings.shared.borrow().memory.has_pending_entry_write())
     {
-        open_panel(s);
-        return;
-    }
-    if defer_local {
-        panel.deferred_open = Some(requested);
-    }
-    if target != panel.section {
-        let prefs = s.settings.shared.borrow();
-        if panel.general.busy(&prefs) {
-            panel.after_palette_save =
-                Some((prefs.binding_epoch(), AfterPaletteSave::Section(target)));
-            drop(prefs);
-            open_panel(s);
-            return;
-        }
-        drop(prefs);
-        if panel.general.dirty() {
-            panel.pending_section = Some(target);
-            open_panel(s);
-            return;
-        }
+        let panel = &mut s.settings.web;
         let mut prefs = s.settings.shared.borrow_mut();
-        apply_web_section(panel, &mut prefs, target);
+        panel.deferred_open = None;
+        if !panel.confirmation_or_close_blocked() {
+            if matches!(
+                panel.after_palette_save,
+                Some((_, AfterPaletteSave::Section(_)))
+            ) {
+                panel.after_palette_save = None;
+            }
+            if let Some(deferred) = deferred {
+                if !panel.editor_or_section_blocked(&prefs, deferred.section()) {
+                    panel.deferred_open = Some(deferred);
+                }
+            } else if allowed || !matches!(requested, Section::Servers | Section::ConfigFiles) {
+                let target = resolve_requested_section(requested, allowed);
+                if target != panel.section && !panel.editor_or_section_blocked(&prefs, target) {
+                    panel.transition_to_section(&mut prefs, target);
+                }
+            }
+        }
     }
     open_panel(s);
 }
@@ -132,8 +193,11 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
         panel.narrow.close_picker();
     }
     let mut prefs = s.settings.shared.borrow_mut();
-    if !panel.shown
-        || (section == Section::Stats && !super::super::stats::supported(&prefs))
+    if !panel.shown {
+        return;
+    }
+    panel.deferred_open = None;
+    if (section == Section::Stats && !super::super::stats::supported(&prefs))
         || (matches!(
             section,
             Section::OpenCode | Section::Remote | Section::Servers
@@ -141,7 +205,14 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
         || (section == Section::ConfigFiles
             && !panel.can_open_section(&prefs, Section::ConfigFiles))
     {
+        panel.sync_general_memory(&mut prefs);
         return;
+    }
+    if matches!(
+        panel.after_palette_save,
+        Some((_, AfterPaletteSave::Section(_)))
+    ) {
+        panel.after_palette_save = None;
     }
     if section != panel.section
         && (panel.config_files.busy()
@@ -149,22 +220,15 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
             || panel.memory_editor.has_unsaved()
             || prefs.memory.has_pending_entry_write())
     {
+        panel.sync_general_memory(&mut prefs);
         return;
     }
-    panel.deferred_open = None;
     if section != panel.section {
-        if panel.general.busy(&prefs) {
-            panel.after_palette_save =
-                Some((prefs.binding_epoch(), AfterPaletteSave::Section(section)));
-            return;
-        }
-        if panel.general.dirty() {
-            panel.pending_section = Some(section);
-            return;
-        }
-        apply_web_section(panel, &mut prefs, section);
+        panel.transition_to_section(&mut prefs, section);
     } else if !panel.narrow.is_narrow() {
         apply_web_section(panel, &mut prefs, section);
+    } else {
+        panel.sync_general_memory(&mut prefs);
     }
 }
 
@@ -224,6 +288,7 @@ pub(super) fn open_remote_from_info(s: &mut State) {
         && panel.section == Section::Info
         && panel.remote_ready(&prefs)
     {
+        panel.deferred_open = None;
         panel.info.close();
         panel.section = Section::Remote;
         panel.narrow.close_picker();

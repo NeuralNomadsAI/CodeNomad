@@ -151,6 +151,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         s.request_close(tx);
                     } else {
                         s.cancel_close_main();
+                        s.sync_general_memory();
                     }
                 },
             ));
@@ -165,6 +166,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         s.request_close(tx);
                     } else {
                         s.cancel_close_main();
+                        s.sync_general_memory();
                     }
                 },
             ));
@@ -180,6 +182,7 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         s.request_close(tx);
                     } else {
                         s.cancel_close_main();
+                        s.sync_general_memory();
                     }
                 },
             ));
@@ -195,8 +198,10 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             s.general.discard_draft(&mut prefs);
                             drop(prefs);
                             s.switch_section(next_section);
+                            return;
                         }
                     }
+                    s.sync_general_memory();
                 },
             ));
         }

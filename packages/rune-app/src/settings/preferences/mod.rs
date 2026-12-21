@@ -171,6 +171,15 @@ impl Preferences {
         if self.backend.as_ref().map(|b| &b.client_id) == owner.as_ref().map(|b| &b.client_id) {
             return false;
         }
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
+        if self.backend.is_some()
+            || matches!(
+                self.open_section,
+                Some(super::responsive::Section::Servers | super::responsive::Section::ConfigFiles)
+            )
+        {
+            self.open_section = None;
+        }
         let same_address = self
             .backend
             .as_ref()
@@ -455,6 +464,13 @@ impl Preferences {
 
     pub fn require_authentication(&mut self) {
         self.authentication_required = true;
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
+        if matches!(
+            self.open_section,
+            Some(super::responsive::Section::Servers | super::responsive::Section::ConfigFiles)
+        ) {
+            self.open_section = None;
+        }
         self.revoke_send_authority();
         self.memory.on_authentication_required();
         self.missions.on_transport_lost();

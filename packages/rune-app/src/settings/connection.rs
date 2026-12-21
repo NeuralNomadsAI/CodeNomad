@@ -36,12 +36,22 @@ impl HostKind {
 }
 
 impl super::Preferences {
-    pub(super) fn show_memory(&mut self, general: bool) {
-        let relayed = self
-            .provider_target
+    fn provider_relayed(&self) -> bool {
+        self.provider_target
             .as_ref()
-            .is_some_and(|target| target.backend().client.relayed());
-        self.memory.show(general && !relayed);
+            .is_some_and(|target| target.backend().client.relayed())
+    }
+
+    pub(super) fn show_memory(&mut self, general: bool) {
+        self.memory.show(general && !self.provider_relayed());
+    }
+
+    pub(super) fn restore_general_memory(&mut self) -> bool {
+        if self.provider_relayed() || self.memory.visible {
+            return false;
+        }
+        self.memory.show(true);
+        true
     }
 }
 

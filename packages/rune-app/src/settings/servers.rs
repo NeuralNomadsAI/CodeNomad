@@ -108,6 +108,13 @@ impl Servers {
         self.busy || self.unconfirmed
     }
 
+    pub(super) fn has_active_draft_or_confirm(&self) -> bool {
+        self.busy
+            || self.editor_open
+            || self.confirm_remove.is_some()
+            || !self.add_input.text.trim().is_empty()
+    }
+
     pub(super) fn dismiss_overlay(&mut self) -> bool {
         if self.editor.ssh_aliases.is_open() {
             self.editor.ssh_aliases.close();

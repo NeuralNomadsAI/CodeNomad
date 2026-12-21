@@ -1,4 +1,4 @@
-use super::super::{Preferences, responsive::Section};
+use super::super::{Preferences, host_support::DeferredOutcome, responsive::Section};
 #[cfg(target_arch = "wasm32")]
 use super::PermissionRequest;
 #[cfg(not(target_arch = "wasm32"))]
@@ -252,11 +252,16 @@ impl Panel {
                 }
             }
         }
+        let memory_restored = paired && self.sync_general_memory(prefs);
+        if memory_restored {
+            wake();
+        }
         picker_closed
             | drain_settled
             | editor
             | palette_settled
             | scope_changed
+            | memory_restored
             | environment
             | opencode
             | missions
@@ -296,28 +301,32 @@ impl Panel {
     fn poll_scope(&mut self, prefs: &mut Preferences, wake: &rune::Waker, paired: bool) -> bool {
         let shown = self.shown && paired;
         let mut changed = self.scope.poll(prefs, wake, shown);
-        if shown && let Some(requested) = self.deferred_open {
-            if self.can_open_section(prefs, requested) {
-                if !self.config_files.busy() && !self.memory_editor.busy() {
+        if !shown {
+            if !paired && self.deferred_open.take().is_some() {
+                changed = true;
+            }
+        } else if let Some(deferred) = self.deferred_open.as_ref() {
+            let target = deferred.section();
+            let outcome = if self.confirmation_or_close_blocked()
+                || self.editor_or_section_blocked(prefs, target)
+            {
+                DeferredOutcome::Invalid
+            } else {
+                let can_open = self.can_open_section(prefs, target);
+                deferred.resolve(&self.scope, prefs, can_open)
+            };
+            match outcome {
+                DeferredOutcome::Pending => {}
+                DeferredOutcome::Invalid => {
                     self.deferred_open = None;
-                    if requested != self.section {
-                        if self.general.busy(prefs) {
-                            self.after_palette_save =
-                                Some((prefs.binding_epoch(), AfterPaletteSave::Section(requested)));
-                        } else if self.general.dirty() {
-                            self.pending_section = Some(requested);
-                        } else {
-                            apply_web_section(self, prefs, requested);
-                        }
-                    }
+                    changed = true;
+                }
+                DeferredOutcome::Ready(requested) => {
+                    self.deferred_open = None;
+                    self.transition_to_section(prefs, requested);
                     self.narrow.close_picker();
                     changed = true;
                 }
-            } else if self.scope.local_unsupported(prefs)
-                || self.scope.local_failed(prefs)
-                || prefs.backend.is_none()
-            {
-                self.deferred_open = None;
             }
         }
         #[cfg(target_arch = "wasm32")]
