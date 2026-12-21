@@ -6,7 +6,13 @@ CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the buil
 
 The bundled automation plugin (`packages/opencode-plugins/src/opencode/automation/desktop-plugin.ts`) seeds `codenomad.browser` on session creation when the runtime exposes the session context hook, instruction-entry PUT and event subscription. PUT failures are advisory. The context hook honors the latest native update or removal over the initial prefix, including in the instructions passed to Claude Code. It supplies the current built-in guide for an unset entry and updates an exact older built-in value. The guide follows backend presence independently of whether a preview is open.
 
-`tabs.list({})` returns an empty inventory until the session has a preview. `tabs.open({url, focus?})` can create the session's primary preview without selecting its project or conversation; the same renderer appears when the owning tab shows that conversation. On a direct desktop preview, additional `tabs.open({url, focus?})` calls open independent floating child windows (up to eight per session), and `focus` controls window activation only. `tabs.focus({tabID})` raises a child window or selects the primary tab without switching conversations; `tabs.close({tabID})` closes a child window while closing the primary preview remains unsupported.
+`tabs.list({})` returns an empty inventory until the session has a preview.
+`tabs.open({url, focus?})` creates the primary preview without selecting its project
+or conversation; the same renderer appears when the owning tab shows that
+conversation. `tabs.focus({tabID})` selects the primary tab or raises a child window
+without switching conversations; see
+[Preserving a live form across windows](#preserving-a-live-form-across-windows) for
+subsequent opens, `tabs.close` and child-window rules.
 
 ## Integration and shared bridge
 
@@ -15,7 +21,17 @@ Browser previews are an ordinary desktop feature and must work in user projects 
 - Rune holds selected sessions, sessions with a live or pending preview, and sessions observed working in connected project tabs (`packages/rune-app/src/preview/native_browser_hold.rs`). A background turn can acquire a hold before it has a preview. After selection moves away, a session without a preview or live work retains its hold for up to 60 seconds after its last page command. At the 16-session cap, a non-idle hold needing a new slot can displace a session only if every hold for it is an idle Rune channel with no pending command or preview; without an eligible session the server rejects the new hold (`packages/server-rs/src/native_browser/mod.rs`, `packages/server-rs/src/native_browser/channel.rs`). Holds (`PUT/DELETE /api/native-browser/holds/:holdId`) renew every 15 seconds and expire after 45 seconds.
 - A hold naming the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) admits local UI requests and paired servers via the local relay. A hold without that header is served by the host's own window and requires the local-caller flag. The local gate checks the immediate peer is loopback and rejects a device cookie, `X-CodeNomad-Server-Request` or `Via` (`packages/server-rs/src/auth/mod.rs`). For channel polls and replies, the server checks the caller class, then resolves the channel by live hold UUID (`packages/server-rs/src/native_browser/channel.rs`, `packages/server-rs/src/native_browser/mod.rs`). Rune checks the owning window and exact backend binding before dispatching to the preview (`packages/rune-app/src/preview/native_browser_hold.rs`, `packages/rune-app/src/preview/native_browser_bridge/`).
 - `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views. The attachment requires a server-local Location for all browser operations, including reads: a native `location.workspaceID` is rejected before checkout ownership lookup. The server verifies ownership with `worktrees::ownership::resolve_checked` and rechecks it before every command. Probes name verified owners so only their project occurrences can serve the session. Internal `rpc.experimental.browser.control` events stay on the server bus. Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
-- The server exposes the owned primary preview plus any direct desktop child windows (up to eight per session), each with its own `tabID`, registration, document witness, generation, refs, uploads and diagnostics (`packages/server-rs/src/native_browser/tab.rs`, `tab/actions.rs`). Closing a child window (manually, via `window.close()` or via `tabs.close`) removes its `tabID` and makes stale references fail without falling back to the primary preview. Probes and hold renewals report preview ownership separately from page availability. When multiple windows own a preview, the server prefers an available page, then an active preview, then the last window used by a browser command. Opening a URL uses the chosen owner even when all previews are off-site. Inventory publications and commands are serialized per session (`PROBE = 5 s`, `COMMAND = 55 s`); different sessions can use different guests in a window concurrently. Unsupported options and operations name a supported alternative where available.
+- The server exposes the owned primary preview plus direct desktop child windows
+  ([`tab.rs`](../packages/server-rs/src/native_browser/tab.rs),
+  [`actions.rs`](../packages/server-rs/src/native_browser/tab/actions.rs); see
+  [Preserving a live form across windows](#preserving-a-live-form-across-windows)).
+  Probes and hold renewals report preview ownership separately from page
+  availability. When multiple windows own a preview, the server prefers an available
+  page, then an active preview, then the last window used by a browser command.
+  Opening a URL uses the chosen owner even when all previews are off-site. Inventory
+  publications and commands serialize per session (`PROBE = 5 s`, `COMMAND = 55 s`);
+  different sessions can use different guests concurrently. Unsupported options and
+  operations name a supported alternative where available.
 - The unified `codenomad` plugin exposes `inspect`, `act`, and `screenshot` and the `codenomad.browser` context hook when the backend's lease carries `automation: true`, which `packages/server-rs/src/bundled_plugins/lifecycle/lease.rs` includes when `CODENOMAD_NATIVE_PARENT=1` is set (`packages/server-rs/src/config.rs`, `packages/server-rs/src/bundled_plugins/provision.rs`). Its definitions follow backend presence and expose desktop UI automation for CodeNomad.
 - Provisioning uses the connected daemon's discovery root and defaults to leases in its sibling `.codenomad/<root-hash>/` namespace. It retains existing managed storage outside the watched root and carries forward the shim's recorded presence paths. See [OpenCode compatibility](OPENCODE_COMPATIBILITY.md#agent-conventions).
 - Developer inspection probes registered local backends and ranks windows by the invoking session's presence: visible, open in another tab or listed in the local launcher, elsewhere, then unknown (`packages/rune-app/src/platform/automation/mod.rs`, `packages/opencode-plugins/src/opencode/automation-plugin.ts`). `inspect({targets:true})` lists eligible windows; `inspect({target})` selects an exact returned identifier, including on another backend. A plain inspection keeps its selected window. Presence ranks discovery; actions use the invoking session's inspection pin for the exact window, run and document (`packages/server-rs/src/automation/developer.rs`). Document changes require a fresh inspection; a lost window requires a new selection.
@@ -222,13 +238,83 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 
 - `crates/codenomad-desktop-webview/` (`lib.rs`, `policy.rs`, `storage.rs`, `windows_impl.rs`, `macos_impl.rs`, `linux_impl.rs`, `android_impl.rs`) owns native child WebView creation, parent-window attachment (`Win32`, `AppKit`, `X11`, Android JNI), geometry, visibility, closure, cookie seeding for SideCars, isolated storage and mandatory navigation/permission/download protections. WKWebView saves downloads (including `Content-Disposition: attachment` responses) in `~/Downloads` under `policy::download_destination`: one safe file name, a ` (n)` suffix instead of overwriting, never opened. WebView2 and WebKitGTK keep their own destinations; WebKitGTK refuses to overwrite.
 - Native views follow the preview bounds and hide whenever overlays or modals occlude the preview (`packages/rune-app/src/shell/shortcuts.rs` `occludes_preview`). A session switching out of the preview slot keeps the same hidden native guest (`packages/rune-app/src/preview/native_browser_views.rs`); showing it applies the latest bounds before revealing the retained document. On Android, Rune opens allowed new-window URLs in the system browser (`packages/rune-app/src/preview/mod.rs`).
-- The toolbar's **Floating window** action (`packages/rune-app/src/preview/detached.rs`) moves one session's preview into a shared-state window owned by the main window (Win32 owner, X11 `transient_for`; an independent window on macOS), leaving the conversation in the main window. The floating guest serves its session's existing hold through the owning tab's connection, including when minimized. Another tab takes the preview only through the revision-checked **Open here**, which closes the window; **Go to tab** raises it. Detaching and re-docking transfer the session’s `PlatformHost` together with its native primary view and live child windows, preserving their `tabID`s, registrations and state. The destination reapplies geometry and visibility. A failed transfer keeps the guest under the original parent. Agent operations follow the guest with the same registration and document checks; an inactive session returns to its parked slot. **Dock in conversation** or the session header's preview button docks it back into its tab; closing the window closes the preview and its child windows. One window (`keep_running`) serves the run, so hiding it keeps the window open. The floating toolbar omits Comment mode and the viewport picker.
+- **Floating window** ([`detached.rs`](../packages/rune-app/src/preview/detached.rs))
+  moves one session's preview into a shared-state window owned by the main window
+  (Win32 owner, X11 `transient_for`; independent on macOS), leaving the conversation
+  in the main window. The floating guest serves its session's hold through the owning
+  tab's connection, including when minimized. Another tab takes it only via the
+  revision-checked **Open here** (which closes the window); **Go to tab** raises it.
+  **Dock in conversation** or the header's preview button docks it back (returning an
+  inactive session to its parked slot). One window (`keep_running`) serves the run,
+  so hiding keeps it open. The [floating toolbar](../packages/rune-app/src/preview/detached/view.rs)
+  keeps the [viewport picker](../packages/rune-app/src/preview/tests/viewport_picker.rs)
+  and omits Comment mode.
+  See [Preserving a live form across windows](#preserving-a-live-form-across-windows)
+  for transfer, child-window and close semantics.
 - Typed/restored URLs accept credential-free HTTP(S); file and application schemes remain blocked (`policy.rs`).
-- Desktop new tabs navigate in place. In direct Web previews, user-initiated site popups and agent-opened child windows run in separate native floating windows (`windows_impl/popup.rs`, `macos_impl/popup.rs`, `linux_impl/popup.rs`), capped at eight per session and managed as child `PlatformHost` entries (`packages/rune-app/src/preview/native.rs`) with independent `tabID`, registration, document witness, generation, refs, uploads and diagnostics. Site popups keep the opener document alive for `postMessage` and `window.closed`, subject to the site's opener policy: WebView2 takes a `NewWindowRequested` deferral and binds a host-owned child via `SetNewWindow` when `ShouldDisplayToolbar` is false; WKWebView returns a child with the supplied configuration; WebKitGTK classifies a related view at `ready-to-show` and installs `webkit-popup.js` where WebKit lacks a public popup flag. Agent-opened child windows share the platform preview store without an opener link and honor `focus` for window activation only. SideCars and restricted previews keep site requests in place and refuse child windows; offline documents reject both.
 - `ViewKind::WebPreview` (`browser/shared-v1`) and `ViewKind::SideCar` (`sidecars/shared-v1`) use separate stores scoped to the `(profile, configIdentity)` pair on Windows/Linux and on macOS with WebKit's identified-store API (macOS 14+; `crates/codenomad-desktop-webview/src/storage.rs`). Without that API, previews use WebKit's default persistent store and SideCars use a nonpersistent store (`crates/codenomad-desktop-webview/src/macos_impl.rs`).
 - Rune's Web preview (`packages/rune-app/src/preview/web.rs`, `web/bridge.rs`) accepts messages only from the active guest's window proxy, issued proxy path and expected origin (`null` on the application host or the exact `http://<capability>.preview.localhost:<port>` origin), restricting guest navigation with `frame-src`. Address and history retain logical site URLs.
 - Native WebViews read Comment mode selections with a fixed main-frame program in an isolated world (`packages/rune-app/src/preview/comment.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). For WebAssembly previews the proxy injects the comment handler into the guest page (`packages/server-rs/src/previews/rewrite.rs`, `packages/server-rs/src/previews/runtime.html`); Rune checks the active guest's window, expected origin, issued proxy base and current document ID before accepting its messages (`packages/rune-app/src/preview/web/bridge.rs`). Confirmed comments enter the current conversation's draft.
 - `packages/rune-app/src/preview/owners.rs` coordinates ownership across tabs within each desktop window, allowing at most one primary native preview per session in that window (plus its direct floating child windows). Closing the owning tab or window releases the preview and its child windows.
+
+### Preserving a live form across windows
+
+Type `draft` into `#field` in a direct desktop preview. Keep the primary
+page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
+
+1. **Site-requested new tab.** A `target="_blank"` link or `window.open` with default
+   chrome navigates the opening view in place
+   ([`handlers.rs`](../crates/codenomad-desktop-webview/src/windows_impl/handlers.rs),
+   [`signals.rs`](../crates/codenomad-desktop-webview/src/linux_impl/signals.rs)):
+   from the primary it replaces the form, from a child only that child.
+   Back uses that view's history.
+2. **User-initiated site popup.** A gesture-driven popup (`width=600,height=800`)
+   opens a floating child under primary `PlatformHost::popups` (nested popups
+   included, cap eight; [`native.rs`](../packages/rune-app/src/preview/native.rs)).
+   WebView2 binds via `SetNewWindow` (`IsUserInitiated`, `!ShouldDisplayToolbar`),
+   WKWebView returns a child with the supplied config, WebKitGTK classifies at
+   `ready-to-show`, and WebKit injects
+   [`webkit-popup.js`](../crates/codenomad-desktop-webview/src/webkit-popup.js) when
+   lacking a popup flag. The opening page stays live for `postMessage` and
+   `window.closed`, subject to opener policy.
+3. **The agent calls `tabs.open` again.** When `popupCapable` is true,
+   [`Tab::run`](../packages/server-rs/src/native_browser/tab/actions.rs) dispatches
+   `popup` via
+   [`dispatch.rs`](../packages/rune-app/src/preview/native_browser_bridge/dispatch.rs)
+   into an independent child sharing the preview store without an opener link;
+   `focus` (default `true`) controls activation and `focusedTabID` only. Proxied or
+   restricted previews navigate the primary view in place. Use the returned
+   child `tabID` for `snapshot` or `navigate`, then the original `tabID`
+   to check the form. Focus alone never selects a command target.
+4. **Detach, re-dock and close.**
+   [`detach_active`](../packages/rune-app/src/preview/detached/lifecycle.rs) and
+   `redock` move `PlatformHost` (primary plus live `popups`) via `transfer_to` and
+   `reparent`, waiting on `Document::geometry`; DOM state, uploads, registrations,
+   `tabID`s and leases survive (`View::same_target_class`), and failed transfers keep
+   the old parent. Re-docking hides the window and returns the live guest to its tab
+   (or parked slot). Closing the detached window closes the primary and its
+   children and releases ownership.
+
+[**Open here**](../packages/rune-app/src/preview/session.rs) transfers
+ownership to the requesting tab. If the preview was detached, the transfer
+closes the floating guest and its children and opens a docked preview.
+If it was already docked, the same live direct preview can be reused
+without navigating, preserving the form and its children.
+
+**`tabID`, invalidation and isolation.**
+[`Tab::refresh`](../packages/server-rs/src/native_browser/tab.rs) mints `tab_<uuid>`
+per `(window, opener registration, child registration)` until registration or window
+changes; each child keeps its own witness, generation, refs, uploads and diagnostics.
+Manual close, `window.close()`, `tabs.close({tabID})`, `set_site` (proxied), or
+closing the owning tab or detached window drops the child and its `tabID`: stale
+`tabID`s and targets fail in `Tab::run` and `route`
+([`native_browser_bridge/mod.rs`](../packages/rune-app/src/preview/native_browser_bridge/mod.rs))
+without parent fallback, and `tabs.close` refuses the primary. Non-gesture popups are
+suppressed; SideCars and restricted previews keep site requests in place and refuse
+child windows; offline HTML rejects both. Witnesses:
+[`reparent_test.rs`](../crates/codenomad-desktop-webview/src/windows_impl/reparent_test.rs),
+[`tab_contract.rs`](../packages/server-rs/src/native_browser/tests/tab_contract.rs),
+[`native_browser_bridge/tests.rs`](../packages/rune-app/src/preview/native_browser_bridge/tests.rs).
 
 ### Preview permissions
 
@@ -243,7 +329,8 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 - Rune automation bridge: unit and offscreen tests in `packages/rune-app/src/platform/automation/tests.rs`, `driver_tests.rs`, and `offscreen_tests.rs`.
 - Rune preview and viewport picker: unit tests in `packages/rune-app/src/preview/tests.rs`.
 - Rust server automation and native browser holds: tests in `packages/server-rs/src/native_browser/tests.rs`, `packages/server-rs/src/automation/`, and `packages/server-rs/src/previews/ssh/tests.rs`.
-- `npm run test:native:automation -- <absolute-cli>` checks the shipped OpenCode tools, Rust bridge, provisioning and independent presence leases in a [private fixture](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
+- `bun scripts/test-automation-native.mjs <absolute-cli>` checks the shipped OpenCode tools, Rust bridge, provisioning and independent presence leases in a [private fixture](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
+- For Web preview history, compare [Back followed by a save or reload](RUNE_WEB.md#web-preview-iframe-navigation-after-back) with the [Chromium checks](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
 - WebView storage and policy: unit tests in `crates/codenomad-desktop-webview/src/storage.rs` and `policy.rs`.
 
 ## Agent conventions
