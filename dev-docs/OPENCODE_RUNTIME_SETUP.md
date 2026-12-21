@@ -108,8 +108,9 @@ The Rust daemon lifecycle requires a host CLI and rejects WSL executables before
 
 Opening the [log window](../packages/rune-app/src/settings/opencode/logs.rs)
 or pressing **Refresh** requests `GET /api/opencode/logs`. The file may
-contain private data. Only the local host can request it, and the response
-uses `Cache-Control: no-store`.
+contain private data. The local host can read its own log or
+[request a paired server's log](REMOTE_CONTROL.md#opencode-log-access).
+The response uses `Cache-Control: no-store`.
 
 The [server](../packages/server-rs/src/opencode/logs.rs) runs `debug paths log`
 with the selected host CLI and reads the regular file `opencode.log` in the
