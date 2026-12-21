@@ -23,6 +23,8 @@ Native Fragen, Forms und Berechtigungsanfragen werden im Unterbrechungsdock dire
 2. Wenn ein Auswahlfeld eigene Antworten erlaubt, erscheint ein zusätzliches Textfeld: Geben Sie dort Ihre eigene Antwort statt einer angebotenen Auswahl ein (oder ergänzen Sie eigene Werte bei einem Mehrfachauswahlfeld). Beantworten Sie jede Pflichtfrage.
 3. Wählen Sie **Absenden**; verwenden Sie **Abbrechen** bei einer Frage oder einem Form nur, wenn Sie diesen nativen Abbruch beabsichtigen.
 
+In einer aufgeklappten nativen Frage außerhalb von Textfeldern wählt `1`–`9` eine Option: Bei einer einzelnen Frage mit Einfachauswahl wird sofort abgesendet, bei Mehrfachauswahl werden Optionen umgeschaltet, und die Ziffer nach der letzten Option springt zum eigenen Textfeld, sofern vorhanden. `Umschalt+Eingabe` wählt oder schaltet ohne Absenden um, `Eingabe` geht weiter oder sendet, sobald jede Frage beantwortet ist, und `Strg+Eingabe` / `Cmd+Eingabe` sendet aus jedem Feld. Neu eingetroffene oder ersetzte Fragen ignorieren das Absenden per Tastatur 800 ms lang, sofern Sie nicht zuerst im Dock interagieren; Zeigersteuerung, Berechtigungen und andere Forms bleiben unverändert.
+
 Teilantworten und Ablehnungsentwürfe überstehen Warteschlangenaktualisierungen und Unterhaltungsnavigation im laufenden Client. Sie sind keine übermittelte Entscheidung und garantieren keine Wiederherstellung nach dem Löschen von Client-Daten.
 
 Einige Forms bieten **Externes Formular öffnen** für einen Browser-Ablauf. Folgen Sie den Anweisungen und kehren Sie zum Status zurück, statt eine geöffnete Seite als erfolgreiche Antwort zu betrachten. Beliebige Anbieter-/Authentifizierungs-Forms sind nicht zwangsläufig Unterhaltungsartefakte.

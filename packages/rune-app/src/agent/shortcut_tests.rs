@@ -117,4 +117,6 @@ fn permission_queue() -> (Ui, Receiver<PendingJob>, Sender<Result>) {
 mod diff_review;
 mod form_shortcuts;
 mod permission_shortcuts;
+mod question_guards;
+mod question_shortcuts;
 mod queue_and_recovery;

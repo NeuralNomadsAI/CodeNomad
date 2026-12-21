@@ -40,9 +40,12 @@ pub fn form_panel(s: &State, form: &Form) -> (El, El) {
         return (rune::el(), rune::el());
     };
     let eval = agent_forms::evaluate_form(form, &a.drafts);
+    let supported =
+        eval.supported && !eval.has_unanswerable_active && !eval.has_invalid_hidden_active;
+    let expected = a.observe_rendered_form(form, supported);
     (
         fields_with_eval(s, form, &eval),
-        actions_with_eval(s, form, eval.can_answer),
+        actions_with_eval(s, expected, eval.can_answer),
     )
 }
 
@@ -192,16 +195,20 @@ pub fn actions(s: &State, form: &Form) -> El {
         return rune::el();
     };
     let can_answer = agent_forms::answer(form, &a.drafts).is_ok();
-    actions_with_eval(s, form, can_answer)
+    let expected = a.observe_rendered_form(form, false);
+    actions_with_eval(s, expected, can_answer)
 }
 
-fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
+fn actions_with_eval(
+    s: &State,
+    expected: Rc<super::question_keys::FormIdentity>,
+    can_answer: bool,
+) -> El {
     let Some(a) = s.agent.as_ref() else {
         return rune::el();
     };
     let scope = s.input_scope.clone();
-    let id = form.id.clone();
-    let cancel = id.clone();
+    let cancel_expected = Rc::clone(&expected);
     let submit_label = if a.forms_mutating() {
         t("formRequest.submitting")
     } else {
@@ -212,8 +219,10 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
             t("formRequest.cancel"),
             a.forms_locked(),
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                if let Some(a) = s.agent.as_mut() {
-                    a.cancel_form(cancel.clone());
+                if let Some(a) = s.agent.as_mut()
+                    && a.matches_rendered_form_identity(&cancel_expected)
+                {
+                    a.cancel_form(cancel_expected.id.clone());
                     tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),
@@ -224,8 +233,10 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
             submit_label,
             a.forms_locked() || !can_answer,
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                if let Some(a) = s.agent.as_mut() {
-                    a.answer_form(&id);
+                if let Some(a) = s.agent.as_mut()
+                    && a.matches_rendered_form_identity(&expected)
+                {
+                    a.answer_form(&expected.id);
                     tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),

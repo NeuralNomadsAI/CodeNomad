@@ -23,6 +23,8 @@ Las preguntas nativas, los formularios y las solicitudes de permiso se responden
 2. Cuando un campo de selección permite respuestas personalizadas, aparece un campo de texto adicional: escribe allí tu propia respuesta en lugar de una opción ofrecida (o añade valores personalizados en un campo de selección múltiple). Responde todas las preguntas obligatorias.
 3. Elige **Enviar**; usa **Cancelar** para una pregunta o formulario solo cuando quieras esa cancelación nativa.
 
+En una pregunta nativa expandida fuera de los campos de texto, `1`–`9` elige una opción: en una única pregunta de selección simple envía de inmediato, en preguntas de selección múltiple alterna opciones y el número siguiente a la última opción salta al campo personalizado cuando está disponible. `Mayús+Intro` selecciona o alterna sin enviar, `Intro` avanza o envía cuando todas las preguntas tienen respuesta y `Ctrl+Intro` / `Cmd+Intro` envía desde cualquier campo. Las preguntas recién llegadas o reemplazadas ignoran el envío por teclado durante 800 ms salvo interacción previa en el panel; los controles con puntero, los permisos y los demás formularios permanecen sin cambios.
+
 Las respuestas parciales y los borradores de rechazo sobreviven a las actualizaciones de la cola y a la navegación entre conversaciones dentro del cliente en ejecución. No son una decisión enviada ni una garantía de recuperación después de borrar los datos del cliente.
 
 Algunos formularios ofrecen **Abrir formulario externo** para un flujo en el navegador. Sigue las instrucciones de la solicitud y vuelve a su estado en lugar de considerar una página abierta como una respuesta correcta. Los formularios arbitrarios de proveedor/autenticación no son necesariamente artefactos de una conversación.

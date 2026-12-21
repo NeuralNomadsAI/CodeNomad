@@ -1,5 +1,6 @@
 //! Session-owned controls. Session, permissions, forms, model catalogue and stop use separate HTTP lanes.
 mod actions;
+mod dock_keys;
 mod drafts;
 mod focus;
 pub(crate) mod form_view;
@@ -10,6 +11,7 @@ mod forms_sync;
 mod permission_diff;
 mod permissions_sync;
 mod poll;
+mod question_keys;
 mod session;
 #[cfg(test)]
 mod shortcut_tests;
@@ -308,6 +310,7 @@ pub struct Ui {
     reused_catalog_results: Option<Receiver<Result>>,
     skip_initial_catalog_refresh: bool,
     pub(crate) panel_mounted: std::cell::Cell<bool>,
+    question_guard: std::cell::RefCell<question_keys::QuestionKeyGuard>,
     pub(crate) dock_collapsed: bool,
     pub(crate) selected_explicit: bool,
     pub(crate) descendant_sessions: std::collections::HashSet<String>,
@@ -650,6 +653,7 @@ impl Ui {
             reused_catalog_results: None,
             skip_initial_catalog_refresh: false,
             panel_mounted: std::cell::Cell::new(false),
+            question_guard: std::cell::RefCell::default(),
             dock_collapsed: false,
             selected_explicit: false,
             descendant_sessions: std::collections::HashSet::new(),

@@ -23,6 +23,8 @@ OpenCode soruları, Formları ve izin istekleri, konuşma dökümündeki bekleye
 2. Bir seçim alanı özel yanıtlara izin verdiğinde ek bir metin alanı gösterilir: sunulan bir seçenek yerine kendi yanıtınızı buraya yazın (veya çoklu seçim alanına özel değerler ekleyin). Gerekli tüm soruları yanıtlayın.
 3. **Gönder** öğesini seçin; **İptal** öğesini yalnızca yerel iptali istediğinizde bir soru veya Form için kullanın.
 
+Genişletilmiş bir yerel soruda metin alanları dışındayken `1`–`9` bir seçenek seçer: tek sorulu tek seçimde rakam hemen gönderir, çoklu seçimde seçenekleri açıp kapatır ve son seçenekten sonraki numara varsa özel yanıt alanına geçer. `Shift+Enter` göndermeden seçer ya da değiştirir, `Enter` ilerler veya her sorunun yanıtı olduğunda gönderir ve `Ctrl+Enter` / `Cmd+Enter` herhangi bir alandan gönderir. Yeni gelen veya değişen sorular, önce panel içinde etkileşimde bulunulmadıkça 800 ms boyunca klavyeyle göndermeyi yoksayar; işaretçi kontrolleri, izinler ve diğer Formlar değişmeden kalır.
+
 Kısmi yanıtlar ve ret taslakları çalışan istemcide kuyruk yenilemeleri ve konuşma değişimleri boyunca korunur. Bunlar gönderilmiş karar veya istemci verileri temizlendikten sonra kurtarma garantisi değildir.
 
 Bazı Formlar, tarayıcı akışı için **Harici formu aç** sağlar. Açılan sayfayı başarılı bir yanıt olarak değerlendirmek yerine isteğin talimatlarını izleyin ve durumuna geri dönün. Rastgele sağlayıcı/yetkilendirme Formlarının mutlaka konuşma eserleri olması gerekmez.

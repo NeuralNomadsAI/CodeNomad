@@ -136,6 +136,69 @@ before looking for a failed HTTP write. Both `agent_form_action` and
 with the freshly decoded kind alongside the ID and fields. In the last
 row the fixture submits a matching ordinary answer explicitly.
 
+## Question choice keyboard shortcuts
+
+[`question_keys`](../packages/rune-app/src/agent/question_keys/mod.rs) and its
+[arrival guard](../packages/rune-app/src/agent/question_keys/guard.rs) provide
+dock-local keyboard shortcuts for verified native Questions while leaving
+permissions, Web Search provider Forms, global Forms and generic Forms on their
+own controls. `is_question_form` gates solely on
+[`Form::is_question()`](../crates/codenomad-client/src/agent_api/types.rs)
+(`Form.kind == Some(FormKind::Question)`), session ownership, `!infer_websearch`
+and supported choice-field safety (`string` or `multiselect` with an `options`
+array, non-empty `key`, no `hidden` or `when`; `custom: false` is admitted for
+closed choices).
+
+- **Arrival guard (800 ms) and rendered fence.** `view()` and
+  `form_panel` record the painted expanded request (either the
+  rendered permission ID or an `Rc<FormIdentity>` covering `(id, owner, kind,
+  infer_websearch, tool, title, fields)`) alongside Question `presentation_epoch`,
+  `shown_at` and `interacted` in `QuestionKeyGuard`. `forget_pending_request`
+  clears any settled request's rendered identity. Before running any dock
+  keyboard decision, choice, cancel or submit shortcut, `dock_keys.rs` verifies
+  that the currently selected request matches what was painted, blocking stale
+  keys across `Question -> Permission`, `Question -> Form`, `Form -> Permission`
+  or `Permission -> Permission` replacements until the next frame paints; the
+  `answer-question` and `cancel-question` click handlers check the same
+  `Rc<FormIdentity>` (plus open dock, active selection and permission priority)
+  so stale clicks on reused or superseded Forms cannot act before paint. Each newly presented, replaced or
+  re-expanded Question bumps `presentation_epoch` and mounts a zero-size
+  `layout::layout_probe("question-arrival-{epoch}")` whose `on_mount` stamps
+  `tx.clock()` once on the presentation frame (even when `id` and layout height
+  are unchanged, without touching functional keys or remounting editors). For
+  800 ms after presentation, bare `Enter` (including on non-final Question
+  fields), `Mod+Enter`, `Enter`/`Space` on `answer-question` and sole
+  single-choice `1–9` are consumed without mutating, advancing, lifting the
+  guard or falling through until the window elapses or the user interacts in the
+  dock (pointer selection, arrow/Tab navigation, `Space` on choices,
+  `Shift+Enter`, or editing the custom input including `Mod+V`/`X`/`Z`).
+  Deliberate pointer clicks on a painted `answer-question` stay immediate. Keys
+  during `forms_locked()`, on repeat (`tx.key_repeat()`), during IME
+  composition, behind a modal/overlay or inside a text input are blocked.
+- **Digits `1–9`, `Enter` and `Mod+Enter`.** Dock dispatch in
+  [`dock_keys.rs`](../packages/rune-app/src/agent/dock_keys.rs) reuses focus
+  helpers in [`focus.rs`](../packages/rune-app/src/agent/focus.rs) and choice
+  mutations in [`actions.rs`](../packages/rune-app/src/agent/actions.rs).
+  Outside text inputs and command/alt/logo modifiers, `1–9` reads the unshifted
+  physical digit row (`tx.physical_key()` via `physical_slot`) and logical
+  `'1'..='9'`: it targets the focused field (or the sole field), submitting a
+  single-choice sole question after the guard, advancing multi-question radios,
+  toggling multiselects, and focusing `custom-{key}` on `n + 1` when `custom` is
+  enabled. Bare `Enter` acts only on focused choice cards (`focused_form_choice`)
+  and the `Submit` button: on a choice card, `Shift+Enter` selects or toggles
+  without submitting, while bare `Enter` advances or submits on the last/only
+  question only when every field has an answer (otherwise focusing the first
+  unanswered field). Dock disclosures (`pending-toggle`,
+  `pending-external-preview`) and other controls keep their native `Enter`
+  activation, `Submit` keeps deliberate optional submission, `Mod+Enter` accepts
+  `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while rejecting standalone
+  `logo` on Questions and Forms, and permission shortcuts stay unchanged.
+
+Witnesses in
+[`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs)
+and
+[`question_guards.rs`](../packages/rune-app/src/agent/shortcut_tests/question_guards.rs).
+
 ## Pending recovery
 
 `GET /api/workspaces/:id/pending-requests` uses
