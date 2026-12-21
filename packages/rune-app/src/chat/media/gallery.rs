@@ -46,15 +46,32 @@ pub(super) struct AuthorityStamp {
 }
 
 impl AuthorityStamp {
+    pub(super) fn from_rows(
+        revision: u64,
+        rows_len: usize,
+        children_generation: u64,
+        queue_revision: u64,
+        history_detached: bool,
+    ) -> Self {
+        Self {
+            revision,
+            rows_len,
+            children_generation,
+            queue_revision,
+            history_detached,
+        }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(super) fn capture(s: &crate::State) -> Self {
         let rows = s.transcript_display.messages.visible(&s.messages);
-        Self {
-            revision: s.revision,
-            rows_len: rows.len(),
-            children_generation: s.transcript_display.children.generation(),
-            queue_revision: s.transcript_display.queue.content_revision(),
-            history_detached: s.history_detached,
-        }
+        Self::from_rows(
+            s.revision,
+            rows.len(),
+            s.transcript_display.children.generation(),
+            s.transcript_display.queue.content_revision(),
+            s.history_detached,
+        )
     }
 }
 

@@ -18,14 +18,32 @@ use std::{
 };
 
 fn run_preview_pass(s: &mut State, include_gallery_poll: bool) -> bool {
-    if !include_gallery_poll && !s.transcript_display.pictures.preview_open() {
-        return false;
+    let view = Some((
+        &s.transcript_display.tool_clock,
+        s.tool_diff_preferences.history_bounds.get(),
+    ));
+    if !s.transcript_display.pictures.preview_open() {
+        return include_gallery_poll
+            && s.transcript_display.pictures.poll_with(
+                &s.reads,
+                &s.wake,
+                view,
+                AuthorityStamp::default(),
+                &|_| true,
+                &mut |_| true,
+            );
     }
-    let stamp = AuthorityStamp::capture(s);
     let rows = s.transcript_display.messages.visible(&s.messages);
     let queue = s.transcript_display.queue.items();
     let children = &*s.transcript_display.children;
     let history_detached = s.history_detached;
+    let stamp = AuthorityStamp::from_rows(
+        s.revision,
+        rows.len(),
+        children.generation(),
+        s.transcript_display.queue.content_revision(),
+        history_detached,
+    );
     let epochs_ok = |origin: &super::gallery::PreviewOrigin| origin.epochs_current(children);
     let mut verify = |item: &PreviewItem| {
         super::view::item_authorized(rows, queue, history_detached, children, item)
@@ -34,10 +52,6 @@ fn run_preview_pass(s: &mut State, include_gallery_poll: bool) -> bool {
         s.transcript_display
             .pictures
             .reconcile_current(stamp, &epochs_ok, &mut verify);
-    let view = Some((
-        &s.transcript_display.tool_clock,
-        s.tool_diff_preferences.history_bounds.get(),
-    ));
     if include_gallery_poll {
         reconciled
             | s.transcript_display.pictures.poll_with(

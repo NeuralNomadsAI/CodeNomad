@@ -90,11 +90,17 @@ pub(super) fn current_preview_authorized(s: &State, session: &PreviewSession) ->
     if !item.origin.epochs_current(children) {
         return false;
     }
-    let stamp = AuthorityStamp::capture(s);
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    let stamp = AuthorityStamp::from_rows(
+        s.revision,
+        rows.len(),
+        children.generation(),
+        s.transcript_display.queue.content_revision(),
+        s.history_detached,
+    );
     if session.verified_stamp == stamp {
         return true;
     }
-    let rows = s.transcript_display.messages.visible(&s.messages);
     let queue = s.transcript_display.queue.items();
     item_authorized(rows, queue, s.history_detached, children, item)
 }
@@ -104,10 +110,16 @@ fn open_enlarged(s: &mut State, gallery: &Gallery, index: usize, anchor: &str) {
     let Some(item) = items.get(index) else {
         return;
     };
-    let stamp = AuthorityStamp::capture(s);
     let rows = s.transcript_display.messages.visible(&s.messages);
     let queue = s.transcript_display.queue.items();
     let history_detached = s.history_detached;
+    let stamp = AuthorityStamp::from_rows(
+        s.revision,
+        rows.len(),
+        s.transcript_display.children.generation(),
+        s.transcript_display.queue.content_revision(),
+        history_detached,
+    );
     if !item_authorized(
         rows,
         queue,
@@ -150,11 +162,17 @@ fn handle_preview_key(s: &mut State, rtl: bool, event: &rune::KeyEvent, tx: &mut
     if s.transcript_display.pictures.zoom.owns_escape() {
         return true;
     }
-    let stamp = AuthorityStamp::capture(s);
     let rows = s.transcript_display.messages.visible(&s.messages);
     let queue = s.transcript_display.queue.items();
     let children = &*s.transcript_display.children;
     let history_detached = s.history_detached;
+    let stamp = AuthorityStamp::from_rows(
+        s.revision,
+        rows.len(),
+        children.generation(),
+        s.transcript_display.queue.content_revision(),
+        history_detached,
+    );
     let mut verify =
         |item: &PreviewItem| item_authorized(rows, queue, history_detached, children, item);
     if s.transcript_display.pictures.reconcile_current(
