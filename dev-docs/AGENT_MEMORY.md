@@ -143,6 +143,34 @@ The disclosure starts folded and renders rows when expanded. Its summary repeats
 
 If transport or backend verification is lost, Rune retains the last verified snapshot and open drafts in state. **Entries** is read-only while Preferences can retry and the selected scope is available, and hidden when reauthentication is required. In Project scope, an offline target hides **Entries** and shows **Memory is unavailable.** while retaining the snapshot and draft. Reauthentication to the same server and scope keeps the draft and refreshes the snapshot to confirm revisions.
 
+### When does General read the Memory setting?
+
+If `GET /api/memory/settings` appears while another section is opening,
+compare three paths through Preferences:
+
+- **Poll only.** In the [Missions fixture](../packages/rune-app/src/settings/preferences/tests/missions.rs),
+  `make_window` constructs the window and `tick` polls it without running
+  `setup`. `settle_meta` expects `GET /api/meta` first. The default General
+  selection leaves Memory hidden and `memory_deferred` clear.
+- **Open Servers.** In the [desktop fixture](../packages/rune-app/src/settings/view/tests/mobile_responsive.rs),
+  [`setup`](../packages/rune-app/src/settings/view/lifecycle.rs) sets
+  `memory_deferred` while General waits for the [host check](COMMAND_PALETTE.md#why-did-preferences-open-on-general-instead-of-servers).
+  Expect one read each for metadata, Config and State, in any order.
+  Entering Servers clears the flag and keeps Memory hidden.
+- **Cancel closing.** In the [inline fixture](../packages/rune-app/src/settings/web_tests/navigation_and_drafts.rs),
+  request Config Files from a closed panel and create a palette while
+  waiting. The first **Escape** cancels the pending navigation and asks
+  about the draft. Memory stays hidden. The second **Escape** dismisses
+  the confirmation and leaves General open with Memory visible.
+
+[`sync_general_memory`](../packages/rune-app/src/settings/web/navigation.rs)
+consumes the deferred flag once General can show Memory again.
+[`restore_general_memory`](../packages/rune-app/src/settings/connection.rs)
+skips relayed targets and already visible settings. On a new visit,
+[`Setting::show`](../packages/rune-app/src/settings/memory.rs) marks the
+setting for refresh. With a verified connection and no pending write or
+request in flight, `Setting::poll` can then start the read.
+
 ### Why did Save report a read error?
 
 Check which operation reached `/api/memory`. Both `list` and `save` use POST.
