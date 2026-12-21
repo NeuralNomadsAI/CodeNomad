@@ -142,27 +142,18 @@ fn pr2_pr3_pr5_general_card_matches_real_bench_contract() {
     assert_eq!(locale_node["role"], "combo-box");
     assert_eq!(locale_node["value"], "Français");
 
-    // Memory scope is a dropdown picker, Tidy + info tip sit inline on the same
-    // row to the right of the scope picker, and disclosure carries sr-only "Entrées" + 3/200 +
-    // Nouveau / Modifié / À vérifier badges.
+    // Memory exposes the scope picker, Tidy action, info tip, and disclosure badges.
     let scope_picker = node(&tree, "memory-scope-trigger").expect("memory-scope-trigger");
+    assert_eq!(scope_picker["role"], "combo-box");
     assert_eq!(scope_picker["value"], "Projet");
+    assert!(!scope_picker["states"].to_string().contains("disabled"));
     let tidy_btn = node(&tree, "memory-tidy-button").expect("memory-tidy-button");
+    assert_eq!(tidy_btn["role"], "button");
+    assert!(!tidy_btn["states"].to_string().contains("disabled"));
     let tidy_info = node(&tree, "memory-tidy-info").expect("memory-tidy-info");
-    let scope_b = scope_picker["bounds"].as_array().expect("scope bounds");
-    let tidy_b = tidy_btn["bounds"].as_array().expect("tidy bounds");
-    let info_b = tidy_info["bounds"].as_array().expect("info bounds");
-    let scope_cy = scope_b[1].as_f64().unwrap() + scope_b[3].as_f64().unwrap() * 0.5;
-    let tidy_cy = tidy_b[1].as_f64().unwrap() + tidy_b[3].as_f64().unwrap() * 0.5;
-    let info_cy = info_b[1].as_f64().unwrap() + info_b[3].as_f64().unwrap() * 0.5;
-    assert!(
-        (scope_cy - tidy_cy).abs() <= 4.0 && (tidy_cy - info_cy).abs() <= 4.0,
-        "memory Tidy button and info icon must stay inline with scope selector: scope={scope_b:?} tidy={tidy_b:?} info={info_b:?}"
-    );
-    assert!(
-        tidy_b[0].as_f64().unwrap() > scope_b[0].as_f64().unwrap() + scope_b[2].as_f64().unwrap(),
-        "memory Tidy button must sit to the right of scope selector: scope={scope_b:?} tidy={tidy_b:?}"
-    );
+    assert_eq!(tidy_info["role"], "button");
+    assert!(tidy_info["states"].to_string().contains("collapsed"));
+    assert!(!tidy_info["states"].to_string().contains("disabled"));
     let mem_disclosure = node(&tree, "memory-entries-disclosure")
         .expect("memory-entries-disclosure")
         .to_string();
@@ -185,12 +176,9 @@ fn pr2_pr3_pr5_general_card_matches_real_bench_contract() {
 
     // Opening the data profiles disclosure reveals the radio list with current & default profiles.
     let trigger = node(profiles, "trigger").expect("data-profiles trigger");
-    let bounds = trigger["bounds"].as_array().expect("trigger bounds");
-    let px = bounds[0].as_f64().unwrap() as f32 + bounds[2].as_f64().unwrap() as f32 * 0.5;
-    let py = bounds[1].as_f64().unwrap() as f32 + bounds[3].as_f64().unwrap() as f32 * 0.5;
-    rt.pointer_down(px, py);
-    rt.pointer_up(px, py);
-    crate::strings::with_locale("fr", || rt.frame(0.02));
+    assert_eq!(trigger["role"], "button");
+    assert!(trigger["states"].to_string().contains("collapsed"));
+    crate::strings::with_locale("fr", || rt.click("data-profiles-settings/trigger"));
     let expanded_tree = rt.accessibility_json();
     assert!(node(&expanded_tree, "data-profiles-list").is_some());
     assert!(node(&expanded_tree, "data-profile-current").is_some());

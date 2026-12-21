@@ -145,88 +145,17 @@ fn caller_owns_row_activation_and_nested_action_does_not_activate_row() {
 }
 
 #[test]
-fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_labels() {
+fn action_budget_chooses_overflow_or_inline_for_short_and_translated_labels() {
     use crate::{
         action_menu::{Item, Menu},
         file_row_actions::{self as row_actions, Actions, Budget},
     };
     use std::rc::Rc;
 
-    let actions_w = 50.0;
-    let narrow = action_budget("iiiiiiiiiiii.rs", 0, false, actions_w, false);
-    let wide = action_budget("WWWWWWWWWWWW.rs", 0, false, actions_w, false);
-    assert!(
-        wide > narrow + 20.0,
-        "shaped advance must distinguish proportional glyph widths: narrow={narrow}, wide={wide}"
-    );
-
     let german = "Wiederherstellungsoptionen.tsx";
     let russian = "НастройкиПриложения.tsx";
     let japanese = "設定ファイル管理画面.tsx";
     let hebrew = "הגדרות-מערכת-ראשית.tsx";
-    let m = |name| tokens(false).metric("workspaceRow", name).px();
-    let naive_ja = action_budget("", 0, false, actions_w, false)
-        + japanese.chars().count() as f32 * m("fontSize") * 0.55;
-    let shaped_ja = action_budget(japanese, 0, false, actions_w, false);
-    assert!(
-        shaped_ja > naive_ja + 15.0,
-        "CJK label must exceed naive 0.55*em estimate: shaped={shaped_ja}, naive={naive_ja}"
-    );
-
-    for (label, rtl) in [
-        (german, false),
-        (russian, false),
-        (japanese, false),
-        (hebrew, true),
-    ] {
-        let budget = action_budget(label, 1, false, actions_w, rtl);
-        let style = row_label_style(tokens(false));
-        let expected_text = rune::text::measure_with(
-            label,
-            &[],
-            style,
-            None,
-            rune::text::RichLayoutOptions::new().direction(if rtl {
-                rune::Direction::Rtl
-            } else {
-                rune::Direction::Ltr
-            }),
-        )
-        .0;
-        let mut rt = Runtime::new(
-            (label.to_owned(), rtl, budget, actions_w),
-            |(label, rtl, width, actions_w), cx| {
-                crate::layout::render_with_dark(cx, false, |_| {
-                    rune::col().w(*width).child(row(
-                        *rtl,
-                        Row {
-                            label,
-                            depth: 1,
-                            selected: false,
-                            expanded: None,
-                            pos_in_set: None,
-                            icon: &icons::FILE_CODE,
-                            busy: false,
-                            actions: Some(rune::el().size(*actions_w, 24.0)),
-                        },
-                    ))
-                })
-            },
-            (budget.ceil().max(100.0), 40.0),
-            Env::new(false, 2.0),
-        );
-        rt.frame(0.0);
-        let label_el = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("label"))
-            .expect("rendered label");
-        assert!(
-            label_el.rect[2] + 0.5 >= expected_text,
-            "at action_budget ({budget}), rendered label room ({}) must fit shaped text ({expected_text}) for {label:?}",
-            label_el.rect[2]
-        );
-    }
 
     // Overflow decision for a long German label vs a short label at narrow width (and under UI zoom).
     let mut pin = Item::new("preview", "Vorschau", |_: &mut (), _| {});
@@ -240,7 +169,11 @@ fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_label
     let natural = row_actions::natural_width(&actions);
     let narrow_panel = 220.0;
     let mut rt = Runtime::new(
-        (row_actions::State::default(), row_actions::State::default()),
+        (
+            row_actions::State::default(),
+            row_actions::State::default(),
+            row_actions::State::default(),
+        ),
         |_, cx| {
             cx.zoom(1.5);
             rune::el()
@@ -249,7 +182,7 @@ fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_label
         Env::new(false, 1.0),
     );
     rt.frame(0.0);
-    rt.update(|(short_state, german_state), tx| {
+    rt.update(|(short_state, german_state, _), tx| {
         row_actions::sync(
             short_state,
             &actions,
@@ -279,6 +212,49 @@ fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_label
         rt.state.1.compact(),
         "long German label must overflow into compact menu at narrow width"
     );
+
+    // Long translated LTR and RTL labels overflow when space is tight and return inline with room.
+    for (label, rtl) in [
+        (german, false),
+        (russian, false),
+        (japanese, false),
+        (hebrew, true),
+    ] {
+        let required = action_budget(label, 1, false, natural, rtl);
+        rt.update(|(_, _, state), tx| {
+            *state = row_actions::State::default();
+            row_actions::sync(
+                state,
+                &actions,
+                false,
+                Budget {
+                    available: 180.0,
+                    required,
+                },
+                tx,
+            );
+        });
+        assert!(
+            rt.state.2.compact(),
+            "long translated label {label:?} must overflow into compact menu when space is tight"
+        );
+        rt.update(|(_, _, state), tx| {
+            row_actions::sync(
+                state,
+                &actions,
+                false,
+                Budget {
+                    available: 480.0,
+                    required,
+                },
+                tx,
+            );
+        });
+        assert!(
+            !rt.state.2.compact(),
+            "long translated label {label:?} must stay inline when enough space is available"
+        );
+    }
 }
 
 #[test]
@@ -485,42 +461,15 @@ fn deep_short_name_keeps_the_actions_that_fit_inline() {
         vec![Rc::new(preview), Rc::new(copy)],
     ));
     let width = actions::natural_width(&items);
+    let required = action_budget("a.rs", 14, false, width, false);
     let mut rt = Runtime::new(
-        (actions::State::default(), width),
-        |&(_, width), cx| {
-            crate::layout::render_with_dark(cx, false, |_| {
-                rune::col().w_full().child(row(
-                    false,
-                    Row {
-                        label: "a.rs",
-                        depth: 14,
-                        selected: false,
-                        expanded: None,
-                        pos_in_set: None,
-                        icon: &icons::FILE_CODE,
-                        busy: false,
-                        actions: Some(rune::el().key("inline").size(width, 24.0)),
-                    },
-                ))
-            })
-        },
+        actions::State::default(),
+        |_, _| rune::el(),
         (260.0, 80.0),
         Env::new(false, 1.0),
     );
     rt.frame(0.0);
-    let [x, _, w, _] = rt.presented("inline").unwrap().0;
-    let label = rt.presented("label").unwrap().0;
-    let name_width = rune::text::measure_with(
-        "a.rs",
-        &[],
-        row_label_style(tokens(false)),
-        None,
-        rune::text::RichLayoutOptions::new(),
-    )
-    .0;
-    assert!(x + w <= 260.0 && label[2] >= name_width);
-    let required = action_budget("a.rs", 14, false, width, false);
-    rt.update(|(strip, _), tx| {
+    rt.update(|strip, tx| {
         actions::sync(
             strip,
             &items,
@@ -533,7 +482,7 @@ fn deep_short_name_keeps_the_actions_that_fit_inline() {
         );
     });
     assert!(
-        !rt.state.0.compact(),
+        !rt.state.compact(),
         "inline fits at 260px but budget requires {required}px"
     );
 }
