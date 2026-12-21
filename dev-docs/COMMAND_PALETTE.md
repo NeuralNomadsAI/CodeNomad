@@ -111,7 +111,46 @@ Settings navigation entries dispatch through `settings::open_*` and `settings::o
 | `settings-config-files` | `settings::open_palette_section` | `Section::ConfigFiles` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` (attested, verified, non-relayed `Launcher::host()` matching `prefs.backend`, and `Http::supports("config-files")`, plus inline `HostSupport` when already resolved; revalidated in collection and execution) | None |
 | `settings-advanced` | `settings::open_palette_section` | `Section::Advanced` | Non-empty search only (`QueryParse::Ready`), workspace or bound backend, and `settings::can_open_palette_section` | None |
 
-Settings section entries carry `settings.title` as search context and their section label as an alias when the displayed command label differs, so queries combining Settings and section names resolve cleanly without duplicate commands. The seven search-only entries come from the opaque `settings::PaletteSection::ALL` list (`packages/rune-app/src/settings/responsive.rs`), are appended in `targets::visible_entries_for_query` only on `QueryParse::Ready` via `commands::collect_search_settings_sections(s, query)`, and keep the empty-query catalog unchanged. **Servers** and **Config Files** open the Settings host once without palette network calls and defer switching through `host_support::DeferredOpen` on both desktop `view::Window` and inline `web::Panel` until the existing `HostSupport` `/api/meta` check settles, invalidating stale intents on replacement, reopen, manual navigation, close, `binding_epoch` or owner change, pairing/auth loss, failure, or absent support while preserving current sections, drafts and confirmations.
+Settings commands use `settings.title` as search context and include the
+section label as an alias when it differs from the command label.
+For `QueryParse::Ready`, `visible_entries_for_query` calls
+`collect_search_settings_sections` to consider the seven entries in
+[`PaletteSection::ALL`](../packages/rune-app/src/settings/responsive.rs).
+
+### Why did Preferences open on General instead of Servers?
+
+Follow `srv-home` in the [desktop fixtures](../packages/rune-app/src/settings/view/tests/mobile_responsive.rs).
+Two checks happen at different times:
+
+1. **While searching and on activation**, [`can_open_palette_section`](../packages/rune-app/src/settings/window.rs)
+   checks the host and the Preferences backend against the same verified
+   connection. It uses existing metadata. A relayed project connection
+   cannot supply the host's authority. **Servers** requires `multiBackend`
+   and `allows_servers()`; **Config Files** requires `config-files`.
+2. **When Preferences opens**, its own [`HostSupport`](../packages/rune-app/src/settings/host_support.rs)
+   can still be waiting for `GET /api/meta`. On a cold open, General is
+   selected with Memory inactive. `DeferredOpen` records the requested
+   section, backend client ID and binding epoch. With `serversUsable: true`
+   the fixture enters Servers. In a separate run, `serversUsable: false`
+   and `capabilities: ["config-files"]` still allow Config Files.
+
+If the response arrives after another action, inspect the pending section:
+
+- **Manual navigation.** Select **Info** while Servers is pending.
+  [Desktop navigation](../packages/rune-app/src/settings/view/navigation.rs)
+  clears `deferred_open`. A different backend binding also invalidates
+  the request. When an active section falls back to General, the
+  [window poll](../packages/rune-app/src/settings/view/lifecycle.rs) checks
+  data profile visibility after the Config Files, Stats and Servers checks.
+- **Unsaved palette.** Create a color palette while waiting. Once the host
+  allows Servers, `pending_section` holds the destination during discard
+  confirmation. Cancel to stay on General with the draft intact and
+  Memory visible.
+- **Inline Settings.** In the [Web and mobile fixture](../packages/rune-app/src/settings/web_tests/navigation_and_drafts.rs),
+  open **Chat** (`Section::Conversation`), then request Config Files.
+  A successful response lacking `config-files` and an HTTP 500 both
+  leave Chat selected. The [inline poll](../packages/rune-app/src/settings/web/poll.rs)
+  also drops a pending request when pairing is lost.
 
 ## Search and ranking
 
