@@ -361,6 +361,38 @@ and [output window](UI_SHELL.md#following-a-background-shell). The server proxy
 allowlists PTY list, get, create, update and delete operations. Attaching an
 interactive terminal requires routes outside that allowlist.
 
+### Pasting into a changing draft
+
+Start a paste with the caret after `hello`. Type `x`, delete it and start
+another paste. Both callbacks can see `hello` and the same caret position.
+Only the second can insert ` world`.
+
+Follow [`finish_request`](../packages/rune-app/src/composer/clipboard.rs)
+and the tests in that file. The callback first checks whether it owns the
+pending read. A stale callback leaves the newer request alone. The owner
+clears its wait, then checks the input scope,
+[draft epoch](../packages/rune-app/src/composer/actions/mod.rs), text and
+selection. An observed move away from the original selection and back
+also invalidates the paste.
+
+For an accepted text read, follow the
+[four-line fixture](../packages/rune-app/src/composer/long_paste.rs):
+
+1. Select `selection` in `before selection after`. The incoming text
+   contains `@./literal` and `[pasted #8]`. Three newline characters
+   trigger compact paste, as would more than 150 UTF-16 units.
+2. The editor shows `before [pasted #9] after`. The new marker avoids the
+   incoming ID. Undo restores the selection text and hides the attachment;
+   redo brings it back.
+3. [Prompt preparation](../packages/rune-app/src/composer/draft/submission.rs)
+   expands the marker once. The single outgoing prompt contains normalized
+   line endings, the literal path and `[pasted #8]`. Its file list is empty.
+
+If a paste leaves the editor unchanged, check the
+[serialized body limit](../crates/codenomad-client/src/prompt.rs).
+The backslash fixture fits in 16 MiB before JSON escaping. Escaping doubles
+the backslashes, leaving no room for the rest of the 32 MiB request.
+
 ## Workspace and qualification
 
 The root `Cargo.toml` pins Rune and the platform patches; `Cargo.lock` records resolved dependencies. Packaging scripts resolve Rune assets from locked Cargo metadata. Use [the qualification commands](../scripts/rune/QUALIFICATION.md) for native builds and [the web harness](../scripts/rune/web-README.md) for browser and Android runs. Keep physical-device focus, IME, accessibility and performance observations distinct from automated scenes.
