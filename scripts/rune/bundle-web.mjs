@@ -11,7 +11,7 @@ import {parseArgs} from 'node:util'
 import path from 'node:path'
 import {constants, createBrotliCompress, createGzip} from 'node:zlib'
 import sharp from 'sharp'
-import {pairShell, shell, themeCss} from './web-shell.mjs'
+import {pairShell, shell, themeCss, webManifest} from './web-shell.mjs'
 import {bundleMermaid, runeSource} from './source.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -81,13 +81,17 @@ try {
   const index = JSON.parse(await readFile(`${catalogueRoot}.json`, 'utf8'))
   const pairingKeys = JSON.parse(await readFile(new URL('./web-pair-keys.json', import.meta.url), 'utf8'))
   assert.equal(index.locales.length, 10, 'Bundle must preserve all supported catalogues')
-  const messages = {}, pairing = {}
+  const messages = {}, pairing = {}, pushMessages = {}
   for (const locale of index.locales) {
     const catalogue = JSON.parse(await readFile(path.join(catalogueRoot, `${locale}.json`), 'utf8'))
     messages[locale] = {direction: index.directions[locale]}
     pairing[locale] = {direction: index.directions[locale]}
-    for (const [target, keys] of [[messages, {title: 'window.title.main', loading: 'rune.loading', failed: 'rune.failed', retry: 'sessionList.loadError.retry'}],
-      [pairing, pairingKeys]]) {
+    pushMessages[locale] = {}
+    for (const [target, keys] of [
+      [messages, {title: 'window.title.main', loading: 'rune.loading', failed: 'rune.failed', retry: 'sessionList.loadError.retry'}],
+      [pairing, pairingKeys],
+      [pushMessages, {title: 'window.title.main', directMessage: 'push.alert.directMessage', needsInput: 'push.alert.needsInput', sessionDone: 'push.alert.sessionDone'}],
+    ]) {
       for (const [name, key] of Object.entries(keys)) {
         assert.equal(typeof catalogue[key], 'string', `Missing ${locale} web message ${key}`)
         target[locale][name] = catalogue[key]
@@ -97,14 +101,21 @@ try {
   const bootstrap = await readFile(new URL('./web-bootstrap.mjs', import.meta.url), 'utf8')
   assert.equal(bootstrap.split('__RUNE_WEB_MESSAGES__').length, 2)
   await writeFile(path.join(staging, 'boot.js'), bootstrap.replace('__RUNE_WEB_MESSAGES__', JSON.stringify(messages)))
+  const pushSw = await readFile(new URL('./web-push-sw.mjs', import.meta.url), 'utf8')
+  assert.equal(pushSw.split('__RUNE_WEB_PUSH_MESSAGES__').length, 2)
+  await writeFile(path.join(staging, 'push-sw.js'), pushSw.replace('__RUNE_WEB_PUSH_MESSAGES__', JSON.stringify(pushMessages)))
   const css = themeCss(theme)
   const pageStyle = await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/web-shell.css'), 'utf8')
   await writeFile(path.join(staging, 'theme.css'), css)
   await writeFile(path.join(staging, 'shell.css'), pageStyle)
   const icon = path.join(root, 'images/CodeNomad-Icon-32.png')
+  const appIcon = path.join(root, 'images/CodeNomad-Icon.png')
   const dot = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="25" cy="7" r="6" fill="#dc2626" stroke="#fff" stroke-width="2"/></svg>')
   await copyFile(icon, path.join(staging, 'favicon.png'))
   await sharp(icon).composite([{input:dot}]).png().toFile(path.join(staging, 'favicon-unread.png'))
+  await sharp(appIcon).resize(192, 192).png().toFile(path.join(staging, 'icon-192.png'))
+  await sharp(appIcon).resize(512, 512).png().toFile(path.join(staging, 'icon-512.png'))
+  await writeFile(path.join(staging, 'manifest.webmanifest'), webManifest(messages.en, theme))
   await writeFile(path.join(staging, 'index.html'), shell(messages.en, index.directions.en, 'en'))
   const uiVersion = process.env.CODENOMAD_RUNE_VERSION?.trim()
   if (uiVersion) await writeFile(path.join(staging, 'ui-version.json'), JSON.stringify({uiVersion}) + '\n')

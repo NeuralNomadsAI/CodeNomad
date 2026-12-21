@@ -173,6 +173,28 @@ pub(crate) fn invalidate_direct(s: &State) {
     s.settings.shared.borrow_mut().direct_changed = true;
 }
 
+#[cfg(any(target_arch = "wasm32", mobile, test))]
+pub(crate) fn close_web(s: &mut State) {
+    if s.settings.web.shown() {
+        web::close_panel(s);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_web_shown_for_test(s: &mut State, shown: bool) {
+    s.settings.web.shown = shown;
+}
+
+#[cfg(test)]
+pub(crate) fn web_shown_for_test(s: &State) -> bool {
+    s.settings.web.shown()
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn on_pairing_lost(s: &mut State) {
+    s.settings.web.on_pairing_lost();
+}
+
 pub(crate) struct Hooks {
     pub(crate) apply_sidecar_preview_events: fn(
         &mut State,

@@ -262,6 +262,11 @@ impl Panel {
             | missions
             | speech
             | self.poll_notification_permission()
+            | self.push.poll(
+                prefs,
+                wake,
+                self.shown && paired && self.section == Section::Notifications,
+            )
             | (self.shown && paired && self.section == Section::Info && self.info.poll(prefs, wake))
             | (self.shown
                 && paired

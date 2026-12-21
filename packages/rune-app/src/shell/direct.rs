@@ -11,6 +11,7 @@ use codenomad_client::{
         self, DirectMessage, DirectThread, DirectThreadSummary, Error, ReplyRequest, ReplyResponse,
         SourceRef,
     },
+    push::{self, PushAlertKind, PushRouteTarget},
 };
 use rune::{Tx, edit::TextEdit};
 use rune_theme_codenomad::shell::direct as theme;
@@ -75,6 +76,9 @@ pub(crate) struct Host {
     pub(super) pending_retry_client_id: HashMap<String, (String, String)>,
     pub(super) pending_choice_client_id: HashMap<(String, String, String), String>,
     pub(super) read_in_flight: Option<InFlightRead>,
+    pub(super) pending_push_route: Option<String>,
+    pub(super) push_route_in_flight:
+        Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,
     reply_seq: u64,
     pub(super) empty_draft: TextEdit,
     #[cfg(test)]
@@ -111,6 +115,8 @@ impl Default for Host {
             pending_retry_client_id: HashMap::new(),
             pending_choice_client_id: HashMap::new(),
             read_in_flight: None,
+            pending_push_route: None,
+            push_route_in_flight: None,
             reply_seq: 0,
             empty_draft: TextEdit::new(""),
             #[cfg(test)]
@@ -233,7 +239,13 @@ impl Host {
         }
     }
 
+    pub(crate) fn clear_pending_push_route(&mut self) {
+        self.pending_push_route = None;
+        self.push_route_in_flight = None;
+    }
+
     fn reset_for_backend(&mut self, next: Option<Backend>) {
+        let switched_between_backends = self.bound.is_some() && next.is_some();
         self.generation = self.generation.wrapping_add(1);
         self.bound = next;
         self.view = View::Inbox;
@@ -255,6 +267,10 @@ impl Host {
         self.pending_retry_client_id.clear();
         self.pending_choice_client_id.clear();
         self.read_in_flight = None;
+        self.push_route_in_flight = None;
+        if switched_between_backends {
+            self.pending_push_route = None;
+        }
         self.list_dirty = self.bound.is_some();
     }
 
@@ -308,6 +324,38 @@ impl Host {
             .collect();
         let prefix = if prefix.is_empty() { "ui" } else { &prefix };
         format!("cn-{prefix}-{}-{}", now_epoch_ms(), self.reply_seq)
+    }
+}
+
+pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx) {
+    crate::shell::Panels::dismiss_outside(s, tx);
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
+    crate::settings::close_web(s);
+    match target.kind {
+        PushAlertKind::DirectMessage => {
+            s.shell.direct.opened = true;
+            if active_backend(s).is_some() {
+                s.shell.direct.list_dirty = true;
+            }
+            if let Some(tid) = target.thread_id {
+                open_thread(s, tid, tx);
+            } else {
+                s.shell.direct.view = View::Inbox;
+                tx.focus_when_shown(theme::CLOSE_KEY, tx.focus_visible());
+                tx.instant();
+            }
+        }
+        PushAlertKind::NeedsInput | PushAlertKind::SessionDone => {
+            if let Some(tid) = target.thread_id {
+                s.shell.direct.opened = true;
+                if active_backend(s).is_some() {
+                    s.shell.direct.list_dirty = true;
+                }
+                open_thread(s, tid, tx);
+            } else {
+                crate::shell::notifications::open_history(s, tx);
+            }
+        }
     }
 }
 

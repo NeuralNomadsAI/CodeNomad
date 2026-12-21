@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {test} from 'node:test'
-import {pairShell, shell, themeCss, themeMetric, themeNumbers} from './web-shell.mjs'
+import {pairShell, shell, themeCss, themeMetric, themeNumbers, webManifest} from './web-shell.mjs'
 
 test('HTML escapes catalogue values, enables viewport-fit=cover, and preserves browser zoom', () => {
   const html = shell({title: '<title>', failed: '"<error>', loading: '<loading>', retry: '<retry>'}, 'rtl', 'he')
@@ -16,9 +16,16 @@ test('HTML escapes catalogue values, enables viewport-fit=cover, and preserves b
   assert(pairHtml.includes('content="width=device-width,initial-scale=1,viewport-fit=cover"'))
   assert(!pairHtml.includes('user-scalable=no') && !pairHtml.includes('maximum-scale=1'))
 })
-test('the normal and unread favicons are ordinary PNG assets', () => {
+test('the normal and unread favicons are ordinary PNG assets and PWA manifest uses credentials', () => {
   const html = shell({title: 'CodeNomad'}, 'ltr')
   assert(html.includes('type="image/png" href="./favicon.png" data-unread-href="./favicon-unread.png"'))
+  assert(html.includes('<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">'))
+  assert(html.includes('<link rel="apple-touch-icon" href="./icon-192.png">'))
+  const manifest = JSON.parse(webManifest({title: 'CodeNomad'}, {strings: {dark: {'surface-canvas': '#18181b'}}}))
+  assert.equal(manifest.name, 'CodeNomad')
+  assert.equal(manifest.start_url, './')
+  assert.equal(manifest.display, 'standalone')
+  assert.equal(manifest.icons.length, 2)
 })
 test('web boot theme uses both generated appearances and refuses CSS injection', async () => {
   const theme = JSON.parse(await readFile(new URL('../../crates/rune-theme-codenomad/assets/theme.json', import.meta.url), 'utf8'))

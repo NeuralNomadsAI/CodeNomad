@@ -309,3 +309,19 @@ test('web boot does not loop-reload once the sessionStorage guard is set', async
   assert.equal(state.unregistered.length, 1)
   assert.deepEqual(state.cleared, [DEFAULT_PRECACHE])
 })
+
+test('web boot preserves first-party push-sw.js without reloading', async () => {
+  const state = {unregistered: [], cleared: []}
+  const {observed, state: reloadState, guard} = await boot({
+    serviceWorker: fakeServiceWorker(
+      [registration(`${DEFAULT_SCOPE}push-sw.js`, state, {scope: DEFAULT_SCOPE})],
+      `${DEFAULT_SCOPE}push-sw.js`,
+    ),
+    caches: fakeCaches(state),
+  })
+  assert.equal(observed.state, 'ready')
+  assert.equal(reloadState.reloads, 0)
+  assert.equal(guard, null)
+  assert.deepEqual(state.unregistered, [])
+  assert.deepEqual(state.cleared, [])
+})

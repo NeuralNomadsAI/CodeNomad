@@ -56,6 +56,9 @@ fn open_panel(s: &mut State) {
     }
     prefs.show_memory(s.settings.web.section == Section::General);
     prefs.show_sidecars(s.settings.web.section == Section::SideCars);
+    if s.settings.web.section == Section::Notifications {
+        s.settings.web.push.mark_dirty();
+    }
     s.settings.web.shown = true;
     (s.wake)();
 }
@@ -223,6 +226,9 @@ pub(super) fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, sect
     }
     if panel.section != Section::Info {
         panel.info.close();
+    }
+    if panel.section == Section::Notifications {
+        panel.push.mark_dirty();
     }
     panel.general.close();
     panel.advanced_help = None;

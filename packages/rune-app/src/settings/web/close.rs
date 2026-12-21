@@ -4,7 +4,7 @@ use super::PermissionRequest;
 use super::{AfterPaletteSave, Panel};
 use crate::State;
 
-pub(super) fn close(s: &mut State) {
+pub(in crate::settings) fn close(s: &mut State) {
     let panel = &mut s.settings.web;
     if panel.config_files.busy() || panel.memory_editor.busy() {
         return;

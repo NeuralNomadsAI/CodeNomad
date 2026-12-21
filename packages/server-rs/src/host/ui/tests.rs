@@ -129,3 +129,29 @@ async fn regression_web_cache() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn rune_pwa_assets_serve_expected_content_types_and_revalidate() {
+    let root = crate::shared::test_dir("rune-pwa-assets");
+    fs::write(root.join("push-sw.js"), b"self.addEventListener('push', () => {});").unwrap();
+    fs::write(root.join("manifest.webmanifest"), b"{\"name\":\"CodeNomad\"}").unwrap();
+    fs::write(root.join("icon-192.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    fs::write(root.join("icon-512.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let bundle = RemoteBundle::Rune(root.clone());
+
+    for (path, expected_ct) in [
+        ("/push-sw.js", "application/javascript; charset=utf-8"),
+        ("/manifest.webmanifest", "application/manifest+json"),
+        ("/icon-192.png", "image/png"),
+        ("/icon-512.png", "image/png"),
+    ] {
+        assert_eq!(bundle.path(&Method::GET, path), Some(path));
+        let req = axum::http::Request::builder().method(Method::GET).uri(path).body(Body::empty()).unwrap();
+        let response = bundle.serve(req, path).await;
+        assert_eq!(response.status(), Status::OK, "{path}");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], expected_ct, "{path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-cache", "{path}");
+    }
+    assert_eq!(bundle.path(&Method::GET, "/sw.js"), None);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -27,7 +27,7 @@ const observed = globalThis.__codenomadRuneBoot = {locale, state: 'loading', sta
 // this bundle's scope (`./sw.js` and `workbox-precache-v2-<scope>`) so sibling
 // apps and ambiguous registrations or caches on a shared origin stay untouched.
 // Unregistering does not uncontrol the current page, hence one reload.
-const OWN_SERVICE_WORKERS = []
+const OWN_SERVICE_WORKERS = ['./push-sw.js']
 const healed = 'codenomadRuneSwHeal'
 try {
   if (navigator.serviceWorker?.getRegistrations) {
