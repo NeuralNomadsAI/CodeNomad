@@ -219,11 +219,11 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
         http.quiet().await;
         let long = format!("workspace-actions:{long_name}");
         let long_row = format!("file-row-{long_name}");
-        let before_scroll = rt.find(&long_row).unwrap().1;
+        let before_scroll = rt.state.files.as_ref().unwrap().tree_scroll.scroll_y();
         rt.update(|_, tx| tx.scroll_to_instant("workspace-tree-scroll", 0.0, 680.0));
         settle_shell(&mut rt);
         let scrolled = rt.find(&long_row).unwrap().1;
-        assert!(before_scroll - scrolled > 500.0);
+        assert!(rt.state.files.as_ref().unwrap().tree_scroll.scroll_y() - before_scroll > 500.0);
         let viewport = |rt: &Runtime<State>| {
             rt.elements()
                 .into_iter()

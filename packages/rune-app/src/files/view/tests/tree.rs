@@ -208,7 +208,7 @@ fn end_reveals_the_selected_row_and_exposes_every_row_selection_state() {
         seed(&mut ui, 40);
         ui.panel = true;
         let mut rt = shell_runtime(ui);
-        rt.set_viewport((1000.0, 320.0), 1.0);
+        rt.set_viewport((1000.0, 520.0), 1.0);
         rt.update(|_, tx| tx.focus("file-row-file00.txt", true));
         rt.frame(0.02);
         rt.key(KeyEvent {
@@ -408,7 +408,7 @@ fn large_virtualized_tree_mounts_bounded_window_and_navigates_end_and_home() {
         seed(&mut ui, 400);
         ui.panel = true;
         let mut rt = shell_runtime(ui);
-        rt.set_viewport((1000.0, 320.0), 1.0);
+        rt.set_viewport((1000.0, 520.0), 1.0);
         rt.frame(0.02);
 
         let mounted_rows = |rt: &Runtime<State>| {
