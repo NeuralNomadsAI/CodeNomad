@@ -130,8 +130,9 @@ fn exposes_only_current_draft_media_and_preserves_other_mentions_and_slash_comma
         s.draft = TextEdit::new("@");
         s.draft.set_caret(1);
         s.composer.picker.set_attachments_supported(false);
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
-        s.composer.picker.sync_draft_media(&s.composer.draft);
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     });
     assert!(
         rt.state
@@ -148,8 +149,9 @@ fn exposes_only_current_draft_media_and_preserves_other_mentions_and_slash_comma
         s.composer.picker.add_test_command("review");
         s.draft = TextEdit::new("/rev");
         s.draft.set_caret(4);
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
-        s.composer.picker.sync_draft_media(&s.composer.draft);
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     });
     assert!(
         rt.state
@@ -546,7 +548,9 @@ fn isolates_shared_blob_duplicates_hijacked_tokens_partial_selection_and_selecti
     assert_eq!(rt.state.composer.picker.selected, 1);
     rt.update(|s, _| {
         s.composer.draft.attachments[1] = media_device("dup.png", "image/png", b"OTHER", None);
-        s.composer.picker.sync_draft_media(&s.composer.draft);
+        s.composer
+            .picker
+            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     });
     assert_eq!(
         rt.state.composer.picker.selected, 0,
@@ -645,4 +649,161 @@ fn isolates_shared_blob_duplicates_hijacked_tokens_partial_selection_and_selecti
     assert!(draft.delete_mention(&mut edit, true));
     assert_eq!(draft.attachments.len(), 1);
     assert_eq!(edit.text, " [Image #1]");
+}
+
+#[test]
+fn syncs_picker_across_clipboard_paste_queued_edit_chip_remove_and_closed_drop() {
+    // 1. `@` open then clipboard image paste closes the stale picker and unblocks Enter/send.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rune::clipboard::{ClipboardContent, ClipboardImage};
+
+        let mut rt = runtime();
+        let (cmd_tx, cmd_rx) = bounded(2);
+        rt.state.commands = Some(cmd_tx);
+        rt.paste("@");
+        rt.frame(0.0);
+        assert!(rt.state.composer.picker.open());
+
+        let png = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+        ];
+        let content = ClipboardContent::default()
+            .with_image(ClipboardImage::from_png(png.as_slice()).unwrap());
+        rt.update(|s, tx| {
+            let prev_wake = s.wake.clone();
+            let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+            s.wake = Arc::new(move || {
+                let _ = wake_tx.send(());
+            });
+            assert!(crate::composer::device::paste(s, &content));
+            crate::composer::device::poll(s, tx);
+            while s.composer.device.busy() {
+                wake_rx
+                    .recv_timeout(std::time::Duration::from_secs(3))
+                    .unwrap();
+                crate::composer::device::poll(s, tx);
+            }
+            s.wake = prev_wake;
+        });
+        assert_eq!(rt.state.draft.text, "@[Image #1]");
+        assert!(!rt.state.composer.picker.open());
+        assert!(!rt.state.composer.picker.blocks_send());
+        assert!(crate::composer::can_send(&rt.state));
+        press(&mut rt, Key::Enter, Mods::default());
+        let Command::Prompt(sent) = cmd_rx.try_recv().unwrap() else {
+            panic!("expected Enter after clipboard image paste to send prompt");
+        };
+        assert_eq!(sent.text, "@[Image #1]");
+        assert_eq!(sent.files.len(), 1);
+        assert_eq!(
+            sent.files[0].mention,
+            Some(Mention {
+                start: 1,
+                end: 11,
+                text: "[Image #1]".into(),
+            })
+        );
+        drop(cmd_rx);
+    }
+
+    // 2. Editing a queued/past prompt ending with the same `check @photo` clears stale media
+    //    without triggering a network file re-read; isolated add/remove syncs while open and
+    //    never wakes a closed `@` picker.
+    let mut rt = runtime();
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "ws-sync".into();
+    backend.session = "ses-sync".into();
+    backend.session_directory = Some("/repo".into());
+
+    rt.update(|s, tx| {
+        s.composer.picker.bind(backend);
+        s.composer.picker.set_attachments_supported(true);
+        s.composer
+            .draft
+            .attachments
+            .push(media_device("photo.png", "image/png", b"OLD", None));
+        s.draft.replace_text("check @photo");
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
+        assert!(s.composer.picker.open());
+        assert!(
+            s.composer
+                .picker
+                .entries
+                .iter()
+                .any(|item| matches!(item, Item::Media(m) if m.name == "photo.png"))
+        );
+        // Simulate a settled file lookup for `"photo"`.
+        s.composer.picker.mentions.file_read = None;
+
+        // Replacing draft with an empty queued/past prompt sharing the exact `check @photo` suffix.
+        s.composer.draft = Default::default();
+        s.draft.replace_text("check @photo");
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
+        assert!(s.composer.picker.open());
+        assert!(
+            s.composer
+                .picker
+                .entries
+                .iter()
+                .all(|item| !matches!(item, Item::Media(_))),
+            "stale media from the replaced draft must not remain in the open picker"
+        );
+        assert!(
+            s.composer.picker.mentions.file_read.is_none(),
+            "clearing draft media with unchanged query must not trigger a network file search"
+        );
+
+        // Isolated attachment admission while `@photo` is open adds media with zero network read.
+        s.composer
+            .draft
+            .attachments
+            .push(media_device("photo.png", "image/png", b"NEW", None));
+        s.composer
+            .picker
+            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
+        assert!(
+            s.composer
+                .picker
+                .entries
+                .iter()
+                .any(|item| matches!(item, Item::Media(m) if m.name == "photo.png"))
+        );
+        assert!(s.composer.picker.mentions.file_read.is_none());
+
+        // Removing the attachment chip while `@photo` is open drops media with zero network read.
+        s.composer.draft.remove(&mut s.draft, 0);
+        crate::composer::view::attachment_removed(s, tx);
+        assert!(s.composer.picker.open());
+        assert!(
+            s.composer
+                .picker
+                .entries
+                .iter()
+                .all(|item| !matches!(item, Item::Media(_)))
+        );
+        assert!(s.composer.picker.mentions.file_read.is_none());
+
+        // When `@photo` is closed, isolated attachment addition and chip removal never wake it.
+        s.composer.picker.reset();
+        assert!(!s.composer.picker.open());
+        s.composer
+            .draft
+            .attachments
+            .push(media_device("photo.png", "image/png", b"CLOSED", None));
+        s.composer
+            .picker
+            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
+        assert!(!s.composer.picker.open());
+        assert!(s.composer.picker.mentions.file_read.is_none());
+
+        s.composer.draft.remove(&mut s.draft, 0);
+        crate::composer::view::attachment_removed(s, tx);
+        assert!(!s.composer.picker.open());
+        assert!(s.composer.picker.mentions.file_read.is_none());
+    });
 }

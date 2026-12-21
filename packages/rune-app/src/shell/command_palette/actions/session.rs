@@ -209,7 +209,9 @@ pub(super) fn poll_undo(
                     s.draft.replace_text(&text);
                     s.composer.draft_was_empty.set(s.draft.text.is_empty());
                     crate::composer::record_undo_prefill(s);
-                    s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+                    s.composer
+                        .picker
+                        .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
                     tx.focus("composer", false);
                     workspace::capture(s);
                 }

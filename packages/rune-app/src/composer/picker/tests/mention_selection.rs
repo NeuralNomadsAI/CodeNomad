@@ -467,7 +467,7 @@ fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout()
 
         // 1. Open `@f` -> initial file + catalogue reads start.
         s.draft.replace_text("@f");
-        picker.changed(&s.draft, &s.reads, &s.wake);
+        picker.changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(picker.open());
         assert!(picker.mentions.catalog_read.is_some());
         assert!(picker.mentions.file_read.is_some());
@@ -511,7 +511,7 @@ fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout()
 
         // 2. Typing `@fo` starts a new debounced file search WITHOUT clearing `mentions.files`.
         s.draft.replace_text("@fo");
-        picker.changed(&s.draft, &s.reads, &s.wake);
+        picker.changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(picker.mentions.file_read.is_some());
         assert_eq!(
             picker.mentions.files.len(),
@@ -526,7 +526,7 @@ fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout()
         assert!(picker.mentions.files.is_empty());
         assert_eq!(picker.mentions.catalog.len(), 1);
         s.draft.replace_text("hello @r");
-        picker.changed(&s.draft, &s.reads, &s.wake);
+        picker.changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(
             picker.mentions.catalog_read.is_none(),
             "reopening @ in the same checkout must reuse the cached mentions catalogue"
@@ -543,7 +543,7 @@ fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout()
         picker.close(&s.draft.text);
         assert!(picker.mentions.catalog_read.is_none());
         s.draft.replace_text("reopen @r");
-        picker.changed(&s.draft, &s.reads, &s.wake);
+        picker.changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(
             picker.mentions.catalog_read.is_some(),
             "reopening @ after closing an in-flight catalogue_changed refresh must reload the catalogue"
@@ -569,7 +569,7 @@ fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout()
         picker.close(&s.draft.text);
         picker.mentions_changed(&s.reads, &s.wake);
         s.draft.replace_text("again @r");
-        picker.changed(&s.draft, &s.reads, &s.wake);
+        picker.changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(
             picker.mentions.catalog_read.is_some(),
             "mentions_changed while closed must invalidate cached catalogue for the next open"

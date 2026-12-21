@@ -280,7 +280,7 @@ impl Picker {
         self.mentions.reset();
     }
 
-    pub fn changed(&mut self, edit: &TextEdit, reads: &Reads, wake: &Waker) {
+    pub fn changed(&mut self, edit: &TextEdit, draft: &Draft, reads: &Reads, wake: &Waker) {
         self.commands.retain_intent(&edit.text);
         let Some(token) = self.token(edit) else {
             self.reset();
@@ -289,12 +289,12 @@ impl Picker {
         let range = match &token {
             Query::Command(range) | Query::Mention(range) => range,
         };
-        let draft = &edit.text[range.start + 1..range.end];
+        let query = &edit.text[range.start + 1..range.end];
         if match token {
             Query::Mention(_) => self
                 .dismissed_mention
                 .as_ref()
-                .is_some_and(|(start, query)| *start == range.start && query == draft),
+                .is_some_and(|(start, prev)| *start == range.start && prev == query),
             Query::Command(_) => self.dismissed_command.as_deref() == Some(edit.text.as_str()),
         } {
             return;
@@ -306,8 +306,11 @@ impl Picker {
         if self
             .current
             .as_ref()
-            .is_some_and(|(old, query)| old == &token && query == draft)
+            .is_some_and(|(old, prev)| old == &token && prev == query)
         {
+            if !slash && self.mentions.sync_media(draft) {
+                self.refresh_preserving_selection();
+            }
             return;
         }
         if !same_mode {
@@ -318,14 +321,21 @@ impl Picker {
                 self.refresh_commands(reads, wake);
             }
         } else {
+            self.mentions.sync_media(draft);
             self.mentions
-                .search(self.backend.as_ref(), draft, !same_mode, reads, wake);
+                .search(self.backend.as_ref(), query, !same_mode, reads, wake);
         }
-        self.current = Some((token, draft.to_owned()));
+        self.current = Some((token, query.to_owned()));
         self.selected = 0;
         self.selection_moved = false;
         self.reveal = Rc::new(Cell::new(Reveal::Reset));
         self.refresh_entries();
+    }
+
+    pub fn draft_updated(&mut self, edit: &TextEdit, draft: &Draft, reads: &Reads, wake: &Waker) {
+        if self.open() {
+            self.changed(edit, draft, reads, wake);
+        }
     }
 
     pub fn poll(&mut self, reads: &Reads, wake: &Waker, tx: &mut Tx) -> bool {
@@ -398,17 +408,6 @@ impl Picker {
             return Some(Query::Mention(range.start..caret));
         }
         query(&edit.text, caret)
-    }
-
-    pub(in crate::composer) fn sync_draft_media(&mut self, draft: &Draft) -> bool {
-        if !self.open() || self.slash() {
-            return false;
-        }
-        if !self.mentions.sync_media(draft) {
-            return false;
-        }
-        self.refresh_preserving_selection();
-        true
     }
 
     fn refresh_entries(&mut self) {

@@ -244,7 +244,16 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                             if let (Some(marker), PendingTarget::Image(target)) = (marker, target) {
                                 target.insert(s, &marker);
                             }
-                            s.composer.picker.sync_draft_media(&s.composer.draft);
+                            if s.composer.shell_mode {
+                                s.composer.picker.reset();
+                            } else {
+                                s.composer.picker.draft_updated(
+                                    &s.draft,
+                                    &s.composer.draft,
+                                    &s.reads,
+                                    &s.wake,
+                                );
+                            }
                             super::draft_changed(s, tx);
                             None
                         } else {

@@ -37,6 +37,14 @@ pub(crate) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) 
 }
 
 pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
+    sync_after_edit(s, tx, true);
+}
+
+pub(super) fn attachment_removed(s: &mut State, tx: &mut Tx) {
+    sync_after_edit(s, tx, false);
+}
+
+fn sync_after_edit(s: &mut State, tx: &mut Tx, allow_open_picker: bool) {
     s.composer.device.cancel_pending_input();
     #[cfg(target_arch = "wasm32")]
     if enter_shell_from_edit(s, tx, super::super::web_bang::take()) {
@@ -49,9 +57,14 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {
         s.composer.picker.reset();
+    } else if allow_open_picker {
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     } else {
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
-        s.composer.picker.sync_draft_media(&s.composer.draft);
+        s.composer
+            .picker
+            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     }
     super::super::draft_changed(s, tx);
 }
@@ -91,8 +104,9 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
         {
             s.draft = edit;
             s.composer.draft = draft;
-            s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
-            s.composer.picker.sync_draft_media(&s.composer.draft);
+            s.composer
+                .picker
+                .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
             layout::announce_polite(tx, t("promptInput.attachFiles.errorTitle"));
             return;
         }
@@ -104,7 +118,9 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
             super::super::draft_changed(s, tx);
         }
     } else if is_media {
-        s.composer.picker.sync_draft_media(&s.composer.draft);
+        s.composer
+            .picker
+            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     }
 }
 
