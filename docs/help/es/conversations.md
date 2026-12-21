@@ -87,7 +87,7 @@ Los borradores son estado de trabajo del cliente, no mensajes nativos compartido
 
 ## Comandos y modo shell {#commands-shell}
 
-1. Escribe `/` y selecciona un comando personalizado descubierto; después, proporciona sus argumentos.
+1. Escribe `/`, selecciona un comando personalizado e introduce sus argumentos. Para usar un borrador como argumentos, escribe `/` al principio del borrador y elige el comando. Se conserva el texto que sigue al cursor.
 2. Para un comando de shell directo, escribe `!` al principio de un editor vacío —o mientras lees la conversación con el editor vacío— para enfocarlo y entrar en **Modo shell**.
 3. Envía el comando. El comando y su salida aparecen en la conversación como una llamada de shell del agente. Para salir del modo shell sin ejecutarlo, usa Escape o Retroceso con el campo vacío.
 

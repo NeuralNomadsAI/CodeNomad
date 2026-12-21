@@ -87,7 +87,7 @@ Taslaklar paylaşılan OpenCode mesajları değil, istemci çalışma durumudur.
 
 ## Komutlar ve Shell modu {#commands-shell}
 
-1. `/` yazın ve bulunan özel bir komutu seçin, ardından bağımsız değişkenlerini sağlayın.
+1. `/` yazın, özel bir komut seçin ve bağımsız değişkenlerini girin. Mevcut taslağı bağımsız değişken olarak kullanmak için taslağın başına `/` yazıp komutu seçin. İmleçten sonraki metin korunur.
 2. Doğrudan kabuk komutu için boş ileti düzenleyicisinin başına `!` yazın — ya da ileti düzenleyicisi boşken konuşmayı okurken `!` yazın — böylece alan odaklanır ve **Shell modu** açılır.
 3. Komutu gönderin. Komut ve çıktısı, sohbet içinde bir aracı kabuk çağrısı gibi görünür. Shell modundan çalıştırmadan çıkmak için Escape veya boş alanda Backspace kullanın.
 

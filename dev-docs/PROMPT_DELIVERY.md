@@ -237,6 +237,19 @@ with `/btw`, recall puts the entire text in a paste attachment. The composer see
 then expands the marker back to the original text.
 For entries read from storage, follow [project history](SESSION_RECOVERY.md#which-project-receives-a-recalled-command).
 
+## Adding a slash command before an existing draft
+
+Start with `Why is this blue?`, press Home, type `/` and click `/btw`.
+The [composer test](../packages/rune-app/src/composer/picker/tests/slash_commands.rs)
+expects `/btw Why is this blue?` with the caret before `Why` and no send.
+The [query](../packages/rune-app/src/composer/tokens.rs) ends at the caret
+when the menu opens or its filter changes. The [picker](../packages/rune-app/src/composer/picker/mod.rs)
+validates that stored prefix before applying a click, Enter or Tab.
+[Completion](../packages/rune-app/src/composer/picker/commands.rs) reuses
+one leading space from the remaining text or inserts a space if needed.
+Moving the caret alone keeps the visible suggestion tied to its original
+range, as in `caret_motion_does_not_disable_the_visible_command`.
+
 ## Which compact command runs?
 
 In the [composer fixture](../packages/rune-app/src/composer/aside_and_focus_tests/builtin_slash.rs),

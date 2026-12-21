@@ -272,6 +272,41 @@ fn literal_space_is_the_only_command_argument_separator() {
 }
 
 #[test]
+fn choosing_a_slash_prefix_preserves_the_existing_draft() {
+    for (prefix, draft, command, key) in [
+        ("/", "Why is this blue?", "btw", None),
+        ("/btw", "Compare the two lamp renders", "btw", None),
+        ("/bt", "Éclaircir 🦀", "btw", Some(Key::Enter)),
+        ("/rev", "src/lib.rs", "review", Some(Key::Tab)),
+        ("/rev", "  keep spacing", "review", Some(Key::Enter)),
+    ] {
+        let mut rt = runtime();
+        let (sender, receiver) = bounded(1);
+        rt.state.commands = Some(sender);
+        rt.state.composer.picker.add_test_command("review");
+        rt.paste(draft);
+        rt.frame(0.0);
+        press(&mut rt, Key::Home, Mods::default());
+        rt.paste(prefix);
+        rt.frame(0.0);
+        if let Some(key) = key {
+            press(&mut rt, key, Mods::default());
+        } else {
+            let (x, y) = rt.find(&item_key(0)).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.0);
+        }
+        let inserted = format!("/{command} ");
+        let tail = draft.strip_prefix(' ').unwrap_or(draft);
+        assert_eq!(rt.state.draft.text, format!("{inserted}{tail}"));
+        assert_eq!(rt.state.draft.range(), (inserted.len(), inserted.len()));
+        assert!(!rt.state.composer.picker.open());
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
 fn caret_motion_does_not_disable_the_visible_command() {
     let mut rt = runtime();
     rt.state

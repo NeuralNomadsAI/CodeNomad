@@ -6,6 +6,7 @@ use super::{
 use crate::{backend::Backend, platform::reads::Reads};
 use codenomad_client::prompt_catalogue::Named;
 use rune::{Waker, edit::TextEdit};
+use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::composer) enum CommandOrigin {
@@ -76,7 +77,7 @@ impl Commands {
         self.items.iter().any(|command| command.label() == name)
     }
 
-    pub(super) fn choose(&mut self, edit: &mut TextEdit, command: &Named) {
+    pub(super) fn choose(&mut self, edit: &mut TextEdit, mut range: Range<usize>, command: &Named) {
         self.intent = Some(Intent {
             name: command.name.clone(),
             origin: if command.id.strip_prefix("builtin:") == Some(command.name.as_str()) {
@@ -85,11 +86,11 @@ impl Commands {
                 CommandOrigin::Custom
             },
         });
-        let end = edit
-            .text
-            .find(super::super::tokens::whitespace)
-            .unwrap_or(edit.text.len());
-        replace(edit, 0..end, &format!("/{} ", command.name));
+        // Reuse a literal argument separator, keeping the caret just after it.
+        if edit.text[range.end..].starts_with(' ') {
+            range.end += 1;
+        }
+        replace(edit, range, &format!("/{} ", command.name));
     }
 
     fn selected_origin(&self, name: &str) -> Option<CommandOrigin> {

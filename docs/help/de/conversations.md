@@ -87,7 +87,7 @@ Entwürfe sind clientseitiger Arbeitszustand, keine gemeinsamen nativen Nachrich
 
 ## Befehle und Shell-Modus {#commands-shell}
 
-1. Geben Sie `/` ein, wählen Sie einen gefundenen benutzerdefinierten Befehl und geben Sie dessen Argumente an.
+1. Geben Sie `/` ein, wählen Sie einen benutzerdefinierten Befehl und geben Sie dessen Argumente an. Um einen Entwurf als Argumente zu verwenden, geben Sie am Anfang des Entwurfs `/` ein und wählen Sie den Befehl. Der Text hinter dem Cursor bleibt erhalten.
 2. Für einen direkten Shell-Befehl geben Sie `!` am Anfang eines leeren Eingabefelds ein — oder beim Lesen der Unterhaltung bei leerem Eingabefeld —, um es zu fokussieren und den **Shell-Modus** zu aktivieren.
 3. Senden Sie den Befehl. Der Befehl und seine Ausgabe erscheinen wie ein Shell-Aufruf des Agents im Gespräch. Verlassen Sie den Shell-Modus ohne Ausführung mit Escape oder mit Backspace im leeren Feld.
 
