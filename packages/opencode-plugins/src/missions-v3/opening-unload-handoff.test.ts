@@ -565,9 +565,9 @@ for (const outcome of ["matching-pin", "different-parent", "adopted"] as const) 
         scan: (i: Parameters<typeof bScan>[0]) => {
           if (!failB) {
             takeOverScans++
-            // Scan 1 is findOwnerBySessionID (unpinned doc -> idleOwner recreated from prior.opening.owner).
-            // Scan 2 is assertCoordinator inside acceptsOpeningSignal (after first child move or adoption).
-            if (takeOverScans === 2 && !moved) {
+            // findOwnerBySessionID reuses the warm _epoch snapshot (0 scans).
+            // Scan 1 is assertCoordinator inside acceptsOpeningSignal (after first child move or adoption).
+            if (takeOverScans === 1 && !moved) {
               moved = true
               const cur = s.doc()
               const mutated = outcome === "adopted"

@@ -16,11 +16,11 @@ import {
 import { type MissionReconciler } from "./runtime-reconcile"
 import { isScheduledPass, isShellPass } from "./runtime-schedule"
 import {
-  ownedByProject,
+  GLOBAL_PROJECT_ID, ownedByProject,
   type MissionDocV3, type MissionTreeRollup,
 } from "./schema"
 import {
-  MissionStoreError, type MissionStoreV3, computeRollup, findOwnerInDocs,
+  MissionStoreError, type MissionStoreV3, computeRollup, snapshotOwner,
 } from "./store"
 
 export interface MissionIdleHost {
@@ -35,22 +35,49 @@ export interface MissionIdleHost {
 }
 
 export class MissionIdleHandler {
+  private static readonly ANCESTRY_CACHE_LIMIT = 512
+  private readonly parentCache = new Map<string, string | null>()
+  private parentCacheEpoch = 0
+
   constructor(
     private readonly host: MissionIdleHost,
     private readonly reconciler: MissionReconciler,
   ) {}
 
+  forgetSessionParent(sessionID: string): void {
+    this.parentCacheEpoch += 1
+    this.parentCache.delete(sessionID)
+  }
+
+  private getCachedParent(sessionID: string): string | null | undefined {
+    if (!this.parentCache.has(sessionID)) return undefined
+    const parentID = this.parentCache.get(sessionID)!
+    this.parentCache.delete(sessionID)
+    this.parentCache.set(sessionID, parentID)
+    return parentID
+  }
+
+  private setCachedParent(sessionID: string, parentID: string | null): void {
+    if (this.parentCache.has(sessionID)) this.parentCache.delete(sessionID)
+    else if (this.parentCache.size >= MissionIdleHandler.ANCESTRY_CACHE_LIMIT) {
+      const oldest = this.parentCache.keys().next().value
+      if (oldest !== undefined) this.parentCache.delete(oldest)
+    }
+    this.parentCache.set(sessionID, parentID)
+  }
+
   async resolveSessionContext(
     sessionID: string, step = false,
   ): Promise<{ readonly role: "coordinator" | "task" | "descendant" | "none"; readonly missionID?: string; readonly taskKey?: string; readonly taskID?: string; readonly workerOrder?: number; readonly snippet?: string }> {
     if (this.host.isAborted()) throw new Error("Mission plugin aborted")
-    const docs = await this.host.store.list()
+    const snapshot = await this.host.store.readSnapshot()
     if (this.host.isAborted()) throw new Error("Mission plugin aborted")
+    const { docs } = snapshot
     if (docs.length === 0) return { role: "none" }
-    const direct = findOwnerInDocs(docs, sessionID)
+    const direct = snapshotOwner(snapshot, sessionID)
     if (direct) {
       this.host.autonomy.bindUsage(sessionID, direct.mission, docs, step)
-      const view = !direct.node ? projectMissionLinks(direct.mission, docs) : direct.mission
+      const view = !direct.node ? projectMissionLinks(direct.mission, docs, snapshot.byId) : direct.mission
       return !direct.node
         ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(view) }
         : { role: "task", missionID: direct.mission.id, taskKey: direct.node.key, taskID: direct.node.id,
@@ -66,17 +93,27 @@ export class MissionIdleHandler {
     let cursor = sessionID
     for (let depth = 0; depth < 32; depth += 1) {
       if (this.host.isAborted()) throw new Error("Mission plugin aborted")
-      const info = await this.host.native.run(
-        this.host.ctx.session
-          .get({ sessionID: Session.ID.make(cursor) })
-          .pipe(Effect.catch(error => (isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error)))),
-      )
-      const parentID = info && (!info.projectID
-        || ownedByProject(info.projectID, info.location?.directory, this.host.store.projectID, this.host.store.projectCanonical))
-        ? info.parentID : undefined
+      const cached = this.getCachedParent(cursor)
+      let parentID: string | undefined
+      if (cached !== undefined) {
+        parentID = cached ?? undefined
+      } else {
+        const cacheEpoch = this.parentCacheEpoch
+        const info = await this.host.native.run(
+          this.host.ctx.session
+            .get({ sessionID: Session.ID.make(cursor) })
+            .pipe(Effect.catch(error => (isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error)))),
+        )
+        const owned = Boolean(info && (!info.projectID
+          || ownedByProject(info.projectID, info.location?.directory, this.host.store.projectID, this.host.store.projectCanonical)))
+        if (this.parentCacheEpoch === cacheEpoch && info && info.projectID && info.projectID !== GLOBAL_PROJECT_ID && owned) {
+          this.setCachedParent(cursor, info.parentID ?? null)
+        }
+        parentID = owned ? info!.parentID : undefined
+      }
       if (!parentID || seen.has(parentID)) return { role: "none" }
       seen.add(parentID)
-      const ancestor = findOwnerInDocs(docs, parentID)
+      const ancestor = snapshotOwner(snapshot, parentID)
       if (ancestor) {
         this.host.autonomy.bindUsage(sessionID, ancestor.mission, docs, step)
         return { role: "descendant", missionID: ancestor.mission.id, snippet: renderDescendantContext(ancestor.mission) }

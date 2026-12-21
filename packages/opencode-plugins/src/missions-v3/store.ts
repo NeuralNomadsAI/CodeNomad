@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { commitPreparedWrites, repairTerminalDocs, type MissionWrite } from "./store-commit"
 import {
@@ -9,18 +10,18 @@ import {
   type MissionStorageAdapter, type MissionStoreErrorCode,
 } from "./store-graph"
 import {
-  findOwnerInDocs, hasDeferredAssignments, invalidateWakePaths, normalizeAndValidateDoc,
-  openingDispatches, openingPaths, prepareMissionDoc, removingMissions, reportOrder,
+  bumpReadEpoch, findOwnerInDocs, hasDeferredAssignments, invalidateWakePaths, normalizeAndValidateDoc,
+  openingDispatches, openingPaths, prepareMissionDoc, readSnapshots, removingMissions, reportOrder,
   requireExclusiveCoordinator, reserveControlSessions, reserveUnclaimedSessions,
-  reservedSessions, retainHistoryTies, sessionOwners, wakePaths, withProjectLock,
-  type BuildParentNode, type ReportWorker, type TaskAssignment, type WorkerChange,
+  reservedSessions, retainHistoryTies, sessionOwners, snapshotOwner, wakePaths, withProjectLock,
+  type BuildParentNode, type MissionReadSnapshot, type ReportWorker, type SessionOwner, type TaskAssignment, type WorkerChange,
 } from "./store-ownership"
 import {
   applyOpeningPathRevocations, applyParentLinkUpdates, collectDescendantRootChanges,
   normalizeUpdateCandidate,
 } from "./store-update"
 import {
-  decodeMissionDocOption, isLiveMissionStatus, missionDocKey, missionProjectPrefix,
+  decodeMissionDocOption, isLiveMissionStatus, missionDocKey, missionEpochKey, missionProjectPrefix,
   passID, projectTokenFor, stableToken,
   type MissionDocV3, type MissionNodeV3, type MissionTreeRollup,
 } from "./schema"
@@ -29,9 +30,9 @@ export {
   MissionAncestorConflict, MissionRevisionConflict, MissionStoreError,
   allowsChildAdmission, assertChildAdmission, computeRollup, findOwnerInDocs,
   hasBlockedByCycle, hasParentCycle, openingDispatches, recomputeNodeReadiness,
-  releasedWork, reportOrder, requireRevision, suspendedCalendar, uniqueSubMissionNodeKey,
+  releasedWork, reportOrder, requireRevision, snapshotOwner, suspendedCalendar, uniqueSubMissionNodeKey,
   unlinkChild, withReportTiming,
-  type MissionStorageAdapter, type MissionStoreErrorCode,
+  type MissionReadSnapshot, type MissionStorageAdapter, type MissionStoreErrorCode, type SessionOwner,
 }
 
 export class MissionStoreV3 {
@@ -135,12 +136,53 @@ export class MissionStoreV3 {
     })
   }
 
+  private bumpReadEpoch(): Promise<void> {
+    return bumpReadEpoch(this.storage, this.projectToken)
+  }
+
+  async readSnapshot(replay = false): Promise<MissionReadSnapshot> {
+    const epochKey = missionEpochKey(this.projectToken)
+    const readEpoch = () => this.storage.get(epochKey)
+    const getEpoch = () => this.pointRetries === 2 ? readEpoch().catch(readEpoch).catch(readEpoch)
+      : replay || this.pointRetries ? readEpoch().catch(readEpoch) : readEpoch()
+    if (readSnapshots.has(this.projectToken)) {
+      const epoch = await getEpoch()
+      if (typeof epoch === "string") {
+        const cached = readSnapshots.get(this.projectToken)
+        if (cached && cached.epoch === epoch) return cached
+      }
+    }
+    return this.lock(async () => {
+      let currentEpoch = await getEpoch()
+      if (typeof currentEpoch === "string") {
+        const cached = readSnapshots.get(this.projectToken)
+        if (cached && cached.epoch === currentEpoch) return cached
+      } else {
+        const fresh = randomUUID()
+        currentEpoch = await this.storage.set(epochKey, fresh).then(() => fresh, () => undefined)
+      }
+      const docs = await this.listUnlocked(false, replay)
+      const snapshot: MissionReadSnapshot = {
+        epoch: typeof currentEpoch === "string" ? currentEpoch : "",
+        docs,
+        byId: new Map(docs.map(doc => [doc.id, doc])),
+        ownerOf: sessionOwners(docs),
+      }
+      if (typeof currentEpoch === "string") {
+        readSnapshots.set(this.projectToken, snapshot)
+      } else {
+        readSnapshots.delete(this.projectToken)
+      }
+      return snapshot
+    })
+  }
+
   async findBySessionID(sessionID: string): Promise<MissionDocV3 | undefined> {
     return (await this.findOwnerBySessionID(sessionID))?.mission
   }
 
-  findOwnerBySessionID(sessionID: string, replay = false): Promise<{ mission: MissionDocV3; node?: MissionNodeV3 } | undefined> {
-    return this.lock(async () => findOwnerInDocs(await this.listUnlocked(false, replay), sessionID))
+  async findOwnerBySessionID(sessionID: string, replay = false): Promise<SessionOwner | undefined> {
+    return snapshotOwner(await this.readSnapshot(replay), sessionID)
   }
 
   /** Resolve the native parent in the same snapshot as the coordinator.
@@ -150,12 +192,20 @@ export class MissionStoreV3 {
     ref: { sessionID: string } | { id: string },
     select: (owner: MissionDocV3, stored: MissionDocV3) => MissionDocV3 | undefined = owner => owner,
   ) {
+    if ("sessionID" in ref) {
+      return this.readSnapshot(true).then(snapshot => {
+        const doc = snapshotOwner(snapshot, ref.sessionID)?.mission
+        if (!doc || doc.sessionID !== ref.sessionID) return
+        if (doc.nativeParentSessionID !== undefined) return select(doc, doc)
+        const parent = doc.parentID ? snapshot.byId.get(doc.parentID) : undefined
+        return select({ ...doc, nativeParentSessionID: parent?.sessionID ?? null }, doc)
+      })
+    }
     return this.lock(async () => {
-      const docs = "sessionID" in ref ? await this.listUnlocked(false, true) : undefined
-      const doc = "id" in ref ? await this.getUnlocked(ref.id, true) : findOwnerInDocs(docs!, ref.sessionID)?.mission
-      if (!doc || ("sessionID" in ref && doc.sessionID !== ref.sessionID)) return
+      const doc = await this.getUnlocked(ref.id, true)
+      if (!doc) return
       if (doc.nativeParentSessionID !== undefined) return select(doc, doc)
-      const parent = doc.parentID ? (docs ? docs.find(d => d.id === doc.parentID) : await this.getUnlocked(doc.parentID, true)) : undefined
+      const parent = doc.parentID ? await this.getUnlocked(doc.parentID, true) : undefined
       return select({ ...doc, nativeParentSessionID: parent?.sessionID ?? null }, doc)
     })
   }
@@ -279,15 +329,18 @@ export class MissionStoreV3 {
     }))
   }
 
-  private commit(retired: Map<MissionDocV3, MissionDocV3>, changes: MissionWrite[], policy?: "confirm" | "retry") {
-    return commitPreparedWrites({
+  private async commit(retired: Map<MissionDocV3, MissionDocV3>, changes: MissionWrite[], policy?: "confirm" | "retry") {
+    readSnapshots.delete(this.projectToken)
+    await commitPreparedWrites({
       storage: this.storage,
       projectToken: this.projectToken,
       retired,
       changes,
       sampleExact: key => this.sampleExact(key),
       policy,
+      onUncertain: () => this.bumpReadEpoch(),
     })
+    await this.bumpReadEpoch()
   }
 
   create(input: MissionDocV3): Promise<MissionDocV3> {
@@ -562,14 +615,19 @@ export class MissionStoreV3 {
         await this.storage.set(this.retainedKey(current.sessionID), current.adoptedMarkerID ?? current.id)
       }
       invalidateWakePaths(this.projectToken, missionID)
+      readSnapshots.delete(this.projectToken)
       const key = missionDocKey(this.projectToken, missionID)
       try {
         await this.storage.remove(key)
       } catch (error) {
         // A lost acknowledgement permits unlinking only on confirmed absence.
-        const saved = await this.storage.get(key).catch(() => this.storage.get(key))
+        const saved = await this.storage.get(key).catch(() => this.storage.get(key)).catch(async readError => {
+          await this.bumpReadEpoch()
+          throw readError
+        })
         if (saved !== undefined) throw error
       }
+      await this.bumpReadEpoch()
       return current
     })
   }

@@ -107,6 +107,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     let failScan = false
     let failSessionGet = false
     const h = await createMockPluginHarness({
+      failStorageGet: () => failScan,
       failStorageScan: () => failScan,
       failSessionGet: () => failSessionGet,
       skipStartupReconcile: true,
@@ -219,7 +220,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       failSessionGet = true
       const getErrTools = makeTools()
       const getErrSystem: Array<{ type: "text"; text: string }> = []
-      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_subagent_coord", system: getErrSystem, tools: getErrTools }))
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_subagent_uncached", system: getErrSystem, tools: getErrTools }))
       assert.deepEqual(Object.keys(getErrTools).sort(), ["read", "shell"])
       assert.equal(getErrSystem.length, 0)
       failSessionGet = false
@@ -304,12 +305,12 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       failScan = true
       await assert.rejects(
         h.callTool("mission_manage", { action: "create", title: "Fail", objective: "Fail" }, "ses_ordinary_root"),
-        /storage scan failed/,
+        /storage (get|scan) failed/,
       )
       failScan = false
       failSessionGet = true
       await assert.rejects(
-        h.callTool("mission_manage", { action: "create", title: "Fail", objective: "Fail" }, "ses_subagent_coord"),
+        h.callTool("mission_manage", { action: "create", title: "Fail", objective: "Fail" }, "ses_subagent_uncached"),
         /session\.get failed/,
       )
       failSessionGet = false

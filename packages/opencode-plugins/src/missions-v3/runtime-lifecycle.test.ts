@@ -33,7 +33,7 @@ describe("Mission lifecycle consistency", () => {
       let armed = false, scans = 0, writes = 0
       h = await createMockPluginHarness({ autonomous, skipStartupReconcile: true,
         failStorageScan: () => armed && ++scans <= failures,
-        failStorageSet: () => { if (armed) writes++; return false } })
+        failStorageSet: key => { if (armed && !key.endsWith("/_epoch")) writes++; return false } })
       const m = await create({ schedules, start: true })
       const sid = m.sessionID!
       if (!autonomous) h.goals.set(sid, { ...h.goals.get(sid)!, status: "complete", updatedAt: Date.now() })
