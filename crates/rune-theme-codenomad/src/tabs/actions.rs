@@ -171,7 +171,7 @@ pub(crate) fn badged_bar_action<S: 'static>(
     )
     .tab_index(if skip_tab { -1 } else { 0 })
     .key(anchor_key);
-    with_unread_badge(&t, button, unread, badge_key, t.color("accent-primary"))
+    with_unread_badge(t, button, unread, badge_key, t.color("accent-primary"))
 }
 
 pub(super) fn bar_button<S: 'static>(
@@ -237,5 +237,5 @@ pub fn overflow_trigger<S: 'static>(
     } else {
         t.color("accent-primary")
     };
-    with_unread_badge(&t, button, unread, "notification-bell-badge", badge_color)
+    with_unread_badge(t, button, unread, "notification-bell-badge", badge_color)
 }

@@ -20,7 +20,7 @@ pub(crate) fn is_collapsed(s: &State) -> bool {
     breakpoints::tab_strip_actions_collapsed(s.shell.width())
 }
 
-pub(crate) fn anchor_or(s: &State, default: &'static str) -> &'static str {
+pub(super) fn anchor_or(s: &State, default: &'static str) -> &'static str {
     if s.workspace.is_some() && is_collapsed(s) {
         TRIGGER
     } else {
@@ -28,11 +28,11 @@ pub(crate) fn anchor_or(s: &State, default: &'static str) -> &'static str {
     }
 }
 
-pub(crate) fn unread_label(count: usize, label_key: &'static str) -> String {
+pub(super) fn unread_label(count: impl std::fmt::Display, label_key: &'static str) -> String {
     t(label_key).replace("{count}", &count.to_string())
 }
 
-pub(crate) fn unread_badge(count: usize, label_key: &'static str) -> Option<(String, String)> {
+pub(super) fn unread_badge(count: usize, label_key: &'static str) -> Option<(String, String)> {
     (count > 0).then(|| {
         let badge = if count > 9 {
             "9+".into()
@@ -43,7 +43,7 @@ pub(crate) fn unread_badge(count: usize, label_key: &'static str) -> Option<(Str
     })
 }
 
-pub(crate) fn exact_unread_badge(
+pub(super) fn exact_unread_badge(
     count: usize,
     label_key: &'static str,
 ) -> Option<(String, String)> {

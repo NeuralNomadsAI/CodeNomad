@@ -158,10 +158,7 @@ fn render_inbox(s: &State, scope: &std::rc::Rc<()>, anchor: &'static str, output
                     .unwrap_or("");
                 let time = format_hhmm(thread.updated_at);
                 let unread_aria = (thread.unread_count > 0).then(|| {
-                    crate::shell::tab_strip_menu::unread_label(
-                        thread.unread_count as usize,
-                        "direct.unread",
-                    )
+                    crate::shell::tab_strip_menu::unread_label(thread.unread_count, "direct.unread")
                 });
                 let scope = scope.clone();
                 theme::thread_row(

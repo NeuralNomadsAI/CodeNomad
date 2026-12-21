@@ -11,7 +11,7 @@
 //! - [`SegmentedActivation::ExplicitCommit`]: arrow / `Home` / `End` moves focus only
 //!   (`El::no_focus_follows`); `Enter`, `Space`, or pointer press commits the focused segment.
 
-use crate::layout;
+use crate::layout::{self, Layout};
 use crate::selection_controls::{Radio, RadioGroup};
 use crate::{Length, Space, TextRole, tokens};
 use rune::{Color, Direction, El, Tx, row, text};
