@@ -4,10 +4,10 @@ use super::{
         self, FieldRole, MAX_FIELD_BYTES, MAX_QUERY_BYTES, MAX_QUERY_CHARS, MAX_QUERY_TOKENS,
         MAX_RAW_QUERY_BYTES,
     },
+    targets::{Group, PaletteEntry, visible_entries, visible_entries_for_query},
     tests::{
         click, primary_mods, runtime, search_active_descendant, send_key, settle, workspace_state,
     },
-    visible_commands,
 };
 use crate::{Screen, backend::Backend, init, settings, strings};
 use rune::{Key, Mods};
@@ -15,18 +15,18 @@ use rune_theme_codenomad::catalogue::SUPPORTED_LOCALES;
 use serde_json::json;
 use std::collections::HashSet;
 
-fn assert_categories_contiguous(items: &[commands::CommandItem]) {
+fn assert_groups_contiguous(items: &[PaletteEntry]) {
     let mut seen = Vec::new();
     let mut current = None;
     for item in items {
-        if current != Some(item.category) {
+        if current != Some(item.group) {
             assert!(
-                !seen.contains(&item.category),
-                "category {:?} repeated across non-contiguous groups",
-                item.category
+                !seen.contains(&item.group),
+                "group {:?} repeated across non-contiguous groups",
+                item.group
             );
-            seen.push(item.category);
-            current = Some(item.category);
+            seen.push(item.group);
+            current = Some(item.group);
         }
     }
 }
@@ -36,39 +36,41 @@ fn search_preserves_empty_order_groups_without_duplicates_and_ranks_unicode_and_
     let s = workspace_state(1);
 
     let empty_ids: Vec<&str> = strings::with_locale("en", || {
-        let items = commands::filter("", commands::collect(&s));
-        assert_categories_contiguous(&items);
-        items.into_iter().map(|c| c.id).collect()
+        let items = visible_entries_for_query(&s, "");
+        assert_groups_contiguous(&items);
+        items.into_iter().filter_map(|c| c.command_id()).collect()
     });
     let space_ids: Vec<&str> = strings::with_locale("en", || {
-        commands::filter("   \t  ", commands::collect(&s))
+        visible_entries_for_query(&s, "   \t  ")
             .into_iter()
-            .map(|c| c.id)
+            .filter_map(|c| c.command_id())
             .collect()
     });
     assert_eq!(empty_ids, space_ids);
 
     let ranked = |locale: &'static str, query: &str| -> Vec<&'static str> {
         strings::with_locale(locale, || {
-            let items = commands::filter(query, commands::collect(&s));
-            assert_categories_contiguous(&items);
-            items.into_iter().map(|c| c.id).collect()
+            let items = visible_entries_for_query(&s, query);
+            assert_groups_contiguous(&items);
+            items.into_iter().filter_map(|c| c.command_id()).collect()
         })
     };
 
     // Exact label beats prefix, word-prefix, and context matches; groups stay contiguous.
-    let settings_items =
-        strings::with_locale("en", || commands::filter("settings", commands::collect(&s)));
-    assert_categories_contiguous(&settings_items);
-    assert_eq!(settings_items.first().map(|c| c.id), Some("open-settings"));
+    let settings_items = strings::with_locale("en", || visible_entries_for_query(&s, "settings"));
+    assert_groups_contiguous(&settings_items);
     assert_eq!(
-        settings_items.first().map(|c| c.category),
-        Some(commands::Category::System)
+        settings_items.first().and_then(PaletteEntry::command_id),
+        Some("open-settings")
+    );
+    assert_eq!(
+        settings_items.first().map(|c| c.group),
+        Some(Group::Command(commands::Category::System))
     );
     assert!(
         settings_items
             .iter()
-            .any(|c| c.category == commands::Category::Instance),
+            .any(|c| c.group == Group::Command(commands::Category::Instance)),
         "expected cross-category matches to verify non-repeating group headers"
     );
     assert_eq!(ranked("en", "set").first().copied(), Some("open-settings"));
@@ -481,14 +483,17 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     send_key(&mut rt_disabled, Key::Command('p'), primary_mods(true));
     rt_disabled.paste("new session");
     settle(&mut rt_disabled);
-    let matches = strings::with_locale("en", || visible_commands(&rt_disabled.state));
-    assert_eq!(matches.first().map(|c| c.id), Some("new-session"));
+    let matches = strings::with_locale("en", || visible_entries(&rt_disabled.state));
+    assert_eq!(
+        matches.first().and_then(PaletteEntry::command_id),
+        Some("new-session")
+    );
     assert!(matches[0].disabled);
     assert!(
         matches
             .iter()
             .skip(1)
-            .any(|c| c.id == "auto-cleanup-blank-sessions" && !c.disabled),
+            .any(|c| c.command_id() == Some("auto-cleanup-blank-sessions") && !c.disabled),
         "expected a secondary enabled match to verify Enter does not jump to it"
     );
     assert_eq!(
@@ -540,9 +545,9 @@ fn settings_navigation_requires_explicit_activation_and_opens_real_targets() {
     rt_providers.paste("providers");
     settle(&mut rt_providers);
     assert_eq!(
-        strings::with_locale("en", || visible_commands(&rt_providers.state))
+        strings::with_locale("en", || visible_entries(&rt_providers.state))
             .first()
-            .map(|c| c.id),
+            .and_then(PaletteEntry::command_id),
         Some("open-providers")
     );
     assert!(!settings::has_window(&rt_providers.state));

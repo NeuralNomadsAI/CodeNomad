@@ -48,17 +48,21 @@ pub(super) struct CommandItem {
     pub category: Category,
     pub shortcut_id: Option<&'static str>,
     pub disabled: bool,
-    pub exact_match: bool,
 }
 
 impl CommandItem {
+    #[cfg(test)]
     pub(super) fn shortcut(&self, s: &State) -> Option<String> {
         let id = self.shortcut_id?;
         let label = settings::shortcut_label(s, id);
         (!label.is_empty()).then_some(label)
     }
 
-    fn rank(&self, query: &PreparedQuery, scratch: &mut SearchScratch) -> Option<MatchRank> {
+    pub(super) fn rank(
+        &self,
+        query: &PreparedQuery,
+        scratch: &mut SearchScratch,
+    ) -> Option<MatchRank> {
         let mut fields = Vec::with_capacity(8);
         fields.push((FieldRole::Primary, self.label.as_ref()));
         for kw in self
@@ -98,7 +102,6 @@ fn static_item(
         category,
         shortcut_id,
         disabled,
-        exact_match: false,
     }
 }
 
@@ -196,7 +199,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 category: Category::Instance,
                 shortcut_id: Some(editor.command_id()),
                 disabled: !can_open_workspace,
-                exact_match: false,
             });
         }
     }
@@ -240,7 +242,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::Instance,
             shortcut_id: Some("switch-to-info"),
             disabled: !opencode_admin,
-            exact_match: false,
         });
     }
     if launcher_replaces_project(s)
@@ -358,7 +359,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::Session,
             shortcut_id: Some("compact"),
             disabled: !actions::can_compact(s),
-            exact_match: false,
         });
         items.push(static_item(
             "export-session",
@@ -387,7 +387,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::Session,
             shortcut_id: Some("undo"),
             disabled: !actions::can_undo(s),
-            exact_match: false,
         });
         items.push(CommandItem {
             id: "redo",
@@ -398,7 +397,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::Session,
             shortcut_id: Some("redo"),
             disabled: !actions::can_redo(s),
-            exact_match: false,
         });
     }
     if project_open {
@@ -534,7 +532,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::System,
             shortcut_id: None,
             disabled: false,
-            exact_match: false,
         });
         items.push(CommandItem {
             id: "open-voice-settings",
@@ -549,7 +546,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::System,
             shortcut_id: None,
             disabled: false,
-            exact_match: false,
         });
         if host_supports_remote_control(s) {
             items.push(CommandItem {
@@ -565,7 +561,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 category: Category::System,
                 shortcut_id: None,
                 disabled: false,
-                exact_match: false,
             });
         }
         items.push(CommandItem {
@@ -577,7 +572,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::System,
             shortcut_id: None,
             disabled: false,
-            exact_match: false,
         });
     }
     if crate::platform::titlebar::available() {
@@ -636,7 +630,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             category: Category::System,
             shortcut_id: None,
             disabled: false,
-            exact_match: false,
         });
     }
     items.push(CommandItem {
@@ -652,41 +645,9 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
         category: Category::System,
         shortcut_id: Some("open-about"),
         disabled: false,
-        exact_match: false,
     });
 
     items
-}
-
-pub(super) fn filter(query: &str, mut items: Vec<CommandItem>) -> Vec<CommandItem> {
-    items.sort_by_key(|item| item.category);
-    let Some(scored) = search::rank_scored(locale(), query, &items, |prepared, scratch, item| {
-        item.rank(prepared, scratch)
-    }) else {
-        return items;
-    };
-    let mut category_order = Vec::with_capacity(5);
-    for &(index, _) in &scored {
-        let cat = items[index].category;
-        if !category_order.contains(&cat) {
-            category_order.push(cat);
-        }
-    }
-    let mut slots: Vec<Option<CommandItem>> = items.into_iter().map(Some).collect();
-    let mut ordered = Vec::with_capacity(scored.len());
-    for cat in category_order {
-        for &(index, rank) in &scored {
-            if slots[index]
-                .as_ref()
-                .is_some_and(|item| item.category == cat)
-                && let Some(mut item) = slots[index].take()
-            {
-                item.exact_match = rank.is_exact();
-                ordered.push(item);
-            }
-        }
-    }
-    ordered
 }
 
 pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {

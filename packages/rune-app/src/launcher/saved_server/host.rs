@@ -53,6 +53,16 @@ impl Launcher {
         }
     }
 
+    pub(crate) fn host_version_meta(&self) -> Option<&VersionMeta> {
+        if self.saved_server.is_some() {
+            self.home_server
+                .as_ref()
+                .and_then(|connection| connection.version_meta.as_ref())
+        } else {
+            self.version_meta.as_ref()
+        }
+    }
+
     pub(crate) fn backend_scope(&self) -> (Option<String>, Option<String>) {
         if let Some(selected) = &self.saved_server {
             return (Some(selected.profile.id.clone()), self.server_id.clone());
@@ -66,13 +76,7 @@ pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
 }
 
 pub(crate) fn host_version_meta(l: &Launcher) -> Option<&VersionMeta> {
-    if l.saved_server.is_some() {
-        l.home_server
-            .as_ref()
-            .and_then(|connection| connection.version_meta.as_ref())
-    } else {
-        l.version_meta.as_ref()
-    }
+    l.host_version_meta()
 }
 
 pub(in crate::launcher) fn home_connection(

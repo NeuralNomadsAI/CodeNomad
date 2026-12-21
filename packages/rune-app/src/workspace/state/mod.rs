@@ -40,6 +40,12 @@ mod panel_state;
 mod persistence_state;
 mod polling;
 pub(super) use polling::settle_prompt_receipts_for_finish;
+mod session_targets;
+#[cfg(test)]
+use session_targets::can_open_session_target;
+pub(crate) use session_targets::{
+    LoadedSessionCandidate, SessionTarget, open_session_target, visit_loaded_session_targets,
+};
 mod snapshot;
 mod snapshot_fallback;
 mod snapshot_packing;

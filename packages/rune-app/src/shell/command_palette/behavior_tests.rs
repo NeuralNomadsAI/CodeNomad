@@ -1,4 +1,4 @@
-use super::{commands, execute_by_id};
+use super::{commands, execute_by_entry, targets::EntryId};
 use crate::{State, files::test_http::Http, platform, settings, strings};
 use rune::Tx;
 use rune_theme_codenomad::catalogue::SUPPORTED_LOCALES;
@@ -99,7 +99,10 @@ fn each_behavior_command_saves_its_preference_and_preserves_independent_choices(
             ),
         ] {
             wait_for_command(&mut s, command, &mut tx).await;
-            assert!(execute_by_id(&mut s, command, &mut tx), "{command}");
+            assert!(
+                execute_by_entry(&mut s, &EntryId::Command(command), &mut tx),
+                "{command}"
+            );
             loop {
                 let request = tokio::time::timeout(Duration::from_secs(5), async {
                     let mut accept = std::pin::pin!(http.accept());

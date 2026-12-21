@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "Instance",
   "commandPalette.category.other": "Other",
   "commandPalette.category.session": "Session",
+  "commandPalette.category.sessions": "Open Sessions",
   "commandPalette.category.system": "System",
   "commandPalette.description": "Search and execute commands",
   "commandPalette.empty": "No commands found for \"{query}\"",

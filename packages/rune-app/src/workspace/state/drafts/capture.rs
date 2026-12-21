@@ -104,13 +104,24 @@ pub(crate) fn sync_no_session_draft(s: &mut State) -> bool {
 }
 
 impl Ui {
-    pub(crate) fn unconfirmed_drafts_full(&self, s: &State) -> bool {
-        if s.composer.unconfirmed_id().is_none() && !s.composer.blocks_navigation() {
-            return false;
-        }
-        let Some(item) = self.entries.get(self.active) else {
+    pub(in crate::workspace::state) fn entry_unconfirmed_drafts_full(
+        &self,
+        index: usize,
+        s: &State,
+    ) -> bool {
+        let Some(item) = self.entries.get(index) else {
             return false;
         };
+        let has_active_unconfirmed = if index == self.active {
+            s.composer.unconfirmed_id().is_some() || s.composer.blocks_navigation()
+        } else {
+            item.cache.as_ref().is_some_and(|cache| {
+                cache.unconfirmed_id().is_some() || cache.composer_blocks_navigation()
+            })
+        };
+        if !has_active_unconfirmed {
+            return false;
+        }
         let Tab::Workspace(saved) = &item.saved else {
             return false;
         };
@@ -130,8 +141,20 @@ impl Ui {
                 >= crate::workspace::MAX_DRAFTS
     }
 
+    pub(crate) fn unconfirmed_drafts_full(&self, s: &State) -> bool {
+        self.entry_unconfirmed_drafts_full(self.active, s)
+    }
+
     pub(crate) fn can_change_session(&self, s: &State) -> bool {
         self.ready && !self.unconfirmed_drafts_full(s)
+    }
+
+    pub(in crate::workspace::state) fn entry_can_change_session(
+        &self,
+        index: usize,
+        s: &State,
+    ) -> bool {
+        self.ready && !self.entry_unconfirmed_drafts_full(index, s)
     }
 }
 

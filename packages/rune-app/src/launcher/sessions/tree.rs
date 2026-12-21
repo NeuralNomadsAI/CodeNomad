@@ -2,7 +2,7 @@ use super::super::Launcher;
 use std::{cell::LazyCell, collections::HashSet};
 
 impl Launcher {
-    pub(crate) const MAX_TREE_DEPTH: usize = 10;
+    pub(crate) const MAX_TREE_DEPTH: usize = crate::workspace::MAX_SESSION_TREE_DEPTH;
 
     /// A known edge alone cannot replace a fallback row: its branch may be on another page.
     fn has_loaded_ancestor(&self, id: &str, loaded: impl Fn(&str) -> bool) -> bool {

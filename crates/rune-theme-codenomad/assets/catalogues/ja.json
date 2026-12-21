@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "インスタンス",
   "commandPalette.category.other": "その他",
   "commandPalette.category.session": "セッション",
+  "commandPalette.category.sessions": "開いているセッション",
   "commandPalette.category.system": "システム",
   "commandPalette.description": "コマンドを検索して実行",
   "commandPalette.empty": "「{query}」に一致するコマンドが見つかりません",

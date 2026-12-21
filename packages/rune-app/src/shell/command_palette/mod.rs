@@ -10,13 +10,17 @@ mod search;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]
+mod target_tests;
+mod targets;
+#[cfg(test)]
 mod tests;
 mod view;
 
 use super::blocked_by_higher_modal;
-use crate::{State, settings};
+use crate::{State, settings, workspace};
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{floating_window::FloatingWindow, shell::command_palette as theme};
+use targets::{EntryId, Selection, default_selection, resolve_selection, visible_entries};
 
 pub(crate) use actions::{run_compact, run_redo, run_remove_technical_parts, run_undo};
 pub(crate) use view::{overlay, trigger};
@@ -34,7 +38,7 @@ pub(crate) struct Palette {
     open: bool,
     scope: Option<std::rc::Rc<()>>,
     query: TextEdit,
-    selected_id: Option<&'static str>,
+    selected: Selection,
     ignore_pointer_hover: bool,
     last_pointer_pos: Option<(f32, f32)>,
     return_focus: Option<String>,
@@ -49,7 +53,7 @@ impl Palette {
         self.open = false;
         self.scope = None;
         self.query = TextEdit::new("");
-        self.selected_id = None;
+        self.selected = Selection::Pending;
         self.ignore_pointer_hover = false;
         self.last_pointer_pos = None;
         self.return_focus = None;
@@ -61,7 +65,23 @@ impl Palette {
     #[cfg(test)]
     pub(in crate::shell) fn query_for_test(&mut self, text: &str) {
         self.query = TextEdit::new(text);
-        self.selected_id = None;
+        self.selected = Selection::Pending;
+    }
+
+    #[cfg(test)]
+    pub(super) fn selected_command_id(&self) -> Option<&'static str> {
+        match &self.selected {
+            Selection::Pinned(EntryId::Command(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn selected_session_target(&self) -> Option<&workspace::SessionTarget> {
+        match &self.selected {
+            Selection::Pinned(EntryId::Session(target)) => Some(target),
+            _ => None,
+        }
     }
 }
 
@@ -136,13 +156,21 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     palette.scope = Some(scope);
     palette.query = TextEdit::new("");
     palette.query.focused = true;
-    palette.selected_id = None;
     palette.ignore_pointer_hover = true;
     palette.last_pointer_pos = None;
     palette.return_focus = return_focus;
+    pin_default_selection(s);
     tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
     tx.focus_when_shown(FOCUS, true);
     tx.instant();
+}
+
+pub(super) fn pin_default_selection(s: &mut State) {
+    let items = visible_entries(s);
+    s.command_palette.selected = match default_selection(&items) {
+        Some(index) => Selection::Pinned(items[index].id.clone()),
+        None => Selection::Empty,
+    };
 }
 
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
@@ -180,69 +208,73 @@ fn restore_focus(target: Option<String>, tx: &mut Tx) {
     tx.return_focus(focus_target, tx.focus_visible() || tx.by_keys());
 }
 
-fn visible_commands(s: &State) -> Vec<commands::CommandItem> {
-    commands::filter(&s.command_palette.query.text, commands::collect(s))
-}
-
 #[cfg(test)]
 pub(in crate::shell) fn item_disabled(s: &State, id: &str) -> Option<bool> {
-    visible_commands(s)
+    visible_entries(s)
         .into_iter()
-        .find(|item| item.id == id)
+        .find(|item| item.command_id() == Some(id))
         .map(|item| item.disabled)
 }
 
-fn resolved_selection(
-    items: &[commands::CommandItem],
-    current: Option<&'static str>,
-) -> Option<usize> {
-    if items.is_empty() {
-        return None;
-    }
-    if let Some(id) = current
-        && let Some(index) = items.iter().position(|item| item.id == id)
-    {
-        return Some(index);
-    }
-    if items[0].disabled && items[0].exact_match {
-        return Some(0);
-    }
-    items.iter().position(|item| !item.disabled).or(Some(0))
-}
-
 fn move_selection(s: &mut State, delta: isize, tx: &mut Tx) {
-    let items = visible_commands(s);
-    let Some(current) = resolved_selection(&items, s.command_palette.selected_id) else {
-        s.command_palette.selected_id = None;
+    let items = visible_entries(s);
+    if items.is_empty() {
+        s.command_palette.selected = Selection::Empty;
         return;
+    }
+    let next = match resolve_selection(&items, &s.command_palette.selected) {
+        Some(current) => {
+            let len = items.len();
+            if delta >= 0 {
+                (current + (delta as usize)) % len
+            } else {
+                let step = delta.unsigned_abs() % len;
+                (current + len - step) % len
+            }
+        }
+        None => {
+            if delta >= 0 {
+                0
+            } else {
+                items.len() - 1
+            }
+        }
     };
-    let len = items.len();
-    let next = if delta >= 0 {
-        (current + (delta as usize)) % len
-    } else {
-        let step = delta.unsigned_abs() % len;
-        (current + len - step) % len
-    };
-    let id = items[next].id;
-    s.command_palette.selected_id = Some(id);
+    let row_key = items[next].row_key();
+    s.command_palette.selected = Selection::Pinned(items[next].id.clone());
     s.command_palette.ignore_pointer_hover = true;
     if next == 0 {
         tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
     }
-    tx.scroll_into_view_in(theme::LIST, item_key(id));
+    tx.scroll_into_view_in(theme::LIST, row_key);
 }
 
 fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
-    let items = visible_commands(s);
+    let items = visible_entries(s);
     let target = if end { items.last() } else { items.first() };
-    let id = target.map(|item| item.id);
-    s.command_palette.selected_id = id;
+    s.command_palette.selected = match target {
+        Some(item) => Selection::Pinned(item.id.clone()),
+        None => Selection::Empty,
+    };
     s.command_palette.ignore_pointer_hover = true;
-    if let Some(id) = id {
+    if let Some(item) = target {
         if !end {
             tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
         }
-        tx.scroll_into_view_in(theme::LIST, item_key(id));
+        tx.scroll_into_view_in(theme::LIST, item.row_key());
+    }
+}
+
+fn dispatch_entry(s: &mut State, id: EntryId, target: Option<String>, tx: &mut Tx) {
+    match id {
+        EntryId::Command(command_id) => dispatch_item(s, command_id, target, tx),
+        EntryId::Session(session_target) => {
+            restore_focus(target, tx);
+            if workspace::open_session_target(s, &session_target, tx) {
+                crate::timeline::search::cancel_destination(s);
+            }
+            tx.instant();
+        }
     }
 }
 
@@ -300,31 +332,31 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
     tx.instant();
 }
 
-pub(super) fn execute_by_id(s: &mut State, id: &'static str, tx: &mut Tx) -> bool {
-    let items = visible_commands(s);
-    let Some(item) = items.into_iter().find(|item| item.id == id) else {
+pub(super) fn execute_by_entry(s: &mut State, id: &EntryId, tx: &mut Tx) -> bool {
+    let items = visible_entries(s);
+    let Some(item) = items.into_iter().find(|item| &item.id == id) else {
         return false;
     };
     if item.disabled {
         return false;
     }
     let target = take_closed_state(s);
-    dispatch_item(s, item.id, target, tx);
+    dispatch_entry(s, item.id, target, tx);
     true
 }
 
 fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
-    let items = visible_commands(s);
-    let Some(index) = resolved_selection(&items, s.command_palette.selected_id) else {
+    let items = visible_entries(s);
+    let Some(index) = resolve_selection(&items, &s.command_palette.selected) else {
         return false;
     };
     let item = &items[index];
     if item.disabled {
         return false;
     }
-    let id = item.id;
+    let id = item.id.clone();
     let target = take_closed_state(s);
-    dispatch_item(s, id, target, tx);
+    dispatch_entry(s, id, target, tx);
     true
 }
 

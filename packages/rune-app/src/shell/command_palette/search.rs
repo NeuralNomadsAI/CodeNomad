@@ -84,14 +84,14 @@ pub(super) struct PreparedQuery {
     tokens: Vec<QueryTerm>,
 }
 
-enum QueryParse {
+pub(super) enum QueryParse {
     Empty,
     NoMatch,
     Ready(PreparedQuery),
 }
 
 impl PreparedQuery {
-    fn parse(locale: &str, raw_query: &str) -> QueryParse {
+    pub(super) fn parse(locale: &str, raw_query: &str) -> QueryParse {
         if raw_query.len() > MAX_RAW_QUERY_BYTES {
             return QueryParse::NoMatch;
         }
@@ -186,36 +186,42 @@ impl PreparedQuery {
             quality: full_quality.saturating_add(avg_token_quality),
         })
     }
+
+    pub(super) fn rank_scored<T>(
+        &self,
+        items: &[T],
+        scratch: &mut SearchScratch,
+        mut score_item: impl FnMut(&Self, &mut SearchScratch, &T) -> Option<MatchRank>,
+    ) -> Vec<(usize, MatchRank)> {
+        let mut ranked: Vec<(MatchRank, usize)> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| score_item(self, scratch, item).map(|rank| (rank, index)))
+            .collect();
+        ranked.sort_by_key(|&(rank, index)| (Reverse(rank), index));
+        ranked
+            .into_iter()
+            .map(|(rank, index)| (index, rank))
+            .collect()
+    }
 }
 
 /// Scores and sorts matching `items` by `(Reverse(rank), index)`.
 /// Returns `None` for empty/whitespace-only queries (caller preserves original order) and
 /// `Some(Vec::new())` for non-empty unmatched, invalid or over-budget queries.
+#[cfg(test)]
 pub(super) fn rank_scored<T>(
     locale: &str,
     query: &str,
     items: &[T],
-    mut score_item: impl FnMut(&PreparedQuery, &mut SearchScratch, &T) -> Option<MatchRank>,
+    score_item: impl FnMut(&PreparedQuery, &mut SearchScratch, &T) -> Option<MatchRank>,
 ) -> Option<Vec<(usize, MatchRank)>> {
     match PreparedQuery::parse(locale, query) {
         QueryParse::Empty => None,
         QueryParse::NoMatch => Some(Vec::new()),
         QueryParse::Ready(prepared) => {
             let mut scratch = SearchScratch::default();
-            let mut ranked: Vec<(MatchRank, usize)> = items
-                .iter()
-                .enumerate()
-                .filter_map(|(index, item)| {
-                    score_item(&prepared, &mut scratch, item).map(|rank| (rank, index))
-                })
-                .collect();
-            ranked.sort_by_key(|&(rank, index)| (Reverse(rank), index));
-            Some(
-                ranked
-                    .into_iter()
-                    .map(|(rank, index)| (index, rank))
-                    .collect(),
-            )
+            Some(prepared.rank_scored(items, &mut scratch, score_item))
         }
     }
 }

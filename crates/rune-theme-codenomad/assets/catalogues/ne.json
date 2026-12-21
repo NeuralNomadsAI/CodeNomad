@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "उदाहरण (Instance)",
   "commandPalette.category.other": "अन्य",
   "commandPalette.category.session": "सत्र (Session)",
+  "commandPalette.category.sessions": "खुला सत्रहरू",
   "commandPalette.category.system": "प्रणाली (System)",
   "commandPalette.description": "कमाण्डहरू खोज्नुहोस् र कार्यान्वयन गर्नुहोस्",
   "commandPalette.empty": "\"{query}\" को लागि कुनै कमाण्ड भेटिएन",

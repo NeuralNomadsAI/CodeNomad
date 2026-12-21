@@ -64,6 +64,7 @@
   "commandPalette.category.instance": "实例",
   "commandPalette.category.other": "其他",
   "commandPalette.category.session": "会话",
+  "commandPalette.category.sessions": "已打开的会话",
   "commandPalette.category.system": "系统",
   "commandPalette.description": "搜索并执行命令",
   "commandPalette.empty": "未找到与 \"{query}\" 匹配的命令",
