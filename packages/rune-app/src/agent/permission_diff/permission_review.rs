@@ -193,6 +193,7 @@ fn render_automation(
     section = section.child(render_paged_frame(
         scope,
         &permission.id,
+        permission.target_session(agent.session_id()),
         paged,
         source,
         PagedFrameSpec {

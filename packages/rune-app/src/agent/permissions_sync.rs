@@ -101,7 +101,11 @@ impl Ui {
     }
 
     pub(super) fn sync_permission_aux_state(&mut self) {
-        permission_diff::reconcile(&mut self.permission_reviews, &self.permissions);
+        permission_diff::reconcile(
+            &mut self.permission_reviews,
+            &self.permissions,
+            &self.handle.session_id,
+        );
         let complete = self.permissions_lane.known
             && !self.permissions_lane.truncated
             && self.external_permissions_complete;

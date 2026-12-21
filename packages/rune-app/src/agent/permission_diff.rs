@@ -48,42 +48,19 @@ pub(in crate::agent) struct ReviewLoadTarget {
 }
 
 pub(in crate::agent) struct DetailJob {
-    pub(in crate::agent) id: String,
-    pub(in crate::agent) generation: u64,
+    pub(in crate::agent) target: ReviewLoadTarget,
     pub(in crate::agent) request_id: u64,
     pub(in crate::agent) kind: DetailKind,
-    pub(in crate::agent) target_session: String,
-    pub(in crate::agent) is_own: bool,
     pub(in crate::agent) scope_session: String,
-    pub(in crate::agent) summary: PermissionReview,
-    _cancel: Sender<()>,
+    pub(super) _cancel: Sender<()>,
 }
 
-impl DetailJob {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        id: String,
-        generation: u64,
-        request_id: u64,
-        kind: DetailKind,
-        target_session: String,
-        is_own: bool,
-        scope_session: String,
-        summary: PermissionReview,
-        cancel: Sender<()>,
-    ) -> Self {
-        Self {
-            id,
-            generation,
-            request_id,
-            kind,
-            target_session,
-            is_own,
-            scope_session,
-            summary,
-            _cancel: cancel,
-        }
-    }
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum LoadedDiff {
+    #[default]
+    None,
+    FromDeferred,
+    FromAbsent,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,33 +77,19 @@ struct CopyReview {
     reviewed: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum PagedIdentity {
-    Diff(String),
-    Automation(AutomationReview),
-}
-
-impl PagedIdentity {
-    fn matches(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Diff(a), Self::Diff(b)) => a == b,
-            (Self::Automation(a), Self::Automation(b)) => {
-                a.name == b.name
-                    && a.trigger == b.trigger
-                    && match (&a.payload, &b.payload) {
-                        (AutomationPayload::Command(x), AutomationPayload::Command(y)) => {
-                            Arc::ptr_eq(x, y) || x == y
-                        }
-                        (
-                            AutomationPayload::Code { code: x, tools: xt },
-                            AutomationPayload::Code { code: y, tools: yt },
-                        ) => (Arc::ptr_eq(x, y) || x == y) && xt == yt,
-                        _ => false,
-                    }
-            }
-            _ => false,
-        }
-    }
+    Diff {
+        target_session: String,
+        fingerprint: String,
+    },
+    Automation {
+        target_session: String,
+        action: String,
+        resources: Vec<String>,
+        save: Vec<String>,
+        review: AutomationReview,
+    },
 }
 
 pub(super) struct PagedText {
@@ -221,7 +184,7 @@ impl PagedText {
 pub(super) struct Review {
     pub(super) diff: Option<PagedText>,
     pub(super) payload: Option<PagedText>,
-    pub(super) loaded_from_deferred_diff: bool,
+    pub(super) loaded_diff: LoadedDiff,
     pub(super) loaded_from_deferred_detail: bool,
 }
 
@@ -233,12 +196,30 @@ impl Review {
     fn is_empty(&self) -> bool {
         self.diff.is_none()
             && self.payload.is_none()
-            && !self.loaded_from_deferred_diff
+            && self.loaded_diff == LoadedDiff::None
             && !self.loaded_from_deferred_detail
     }
 }
 
-pub(super) fn reconcile(reviews: &mut HashMap<String, Review>, permissions: &[Permission]) {
+pub(super) fn guarded_detail_visible(agent: &super::Ui, permission: &Permission) -> bool {
+    agent.online
+        && agent.permissions_lane.known
+        && !agent.scope_missing
+        && !agent.dock_collapsed
+        && permission.review_v2
+        && matches!(
+            permission.detail,
+            Some(
+                PermissionReviewDetail::Automation(_) | PermissionReviewDetail::ArtifactPublish(_)
+            )
+        )
+}
+
+pub(super) fn reconcile(
+    reviews: &mut HashMap<String, Review>,
+    permissions: &[Permission],
+    current_session: &str,
+) {
     let mut previous = std::mem::take(reviews);
     for permission in permissions {
         let prior = previous.remove(&permission.id);
@@ -246,24 +227,46 @@ pub(super) fn reconcile(reviews: &mut HashMap<String, Review>, permissions: &[Pe
             Some(review) => (
                 review.diff,
                 review.payload,
-                review.loaded_from_deferred_diff,
+                review.loaded_diff,
                 review.loaded_from_deferred_detail,
             ),
-            None => (None, None, false, false),
+            None => (None, None, LoadedDiff::None, false),
         };
-        let diff = match &permission.diff {
-            Some(diff @ PermissionDiff::Source { text, .. }) => {
-                PermissionDiff::fingerprint(Some(diff))
-                    .ok()
-                    .map(|fingerprint| {
-                        let identity = PagedIdentity::Diff(fingerprint);
-                        prior_diff
-                            .filter(|review| review.identity.matches(&identity))
-                            .unwrap_or_else(|| PagedText::new(identity, text))
-                    })
+        let target_session = permission.target_session(current_session).to_owned();
+        let guarded_unloaded = permission.detail.is_some()
+            && (!permission.review_v2
+                || !matches!(
+                    permission.detail,
+                    Some(
+                        PermissionReviewDetail::Automation(_)
+                            | PermissionReviewDetail::ArtifactPublish(_)
+                    )
+                ));
+        let diff = if guarded_unloaded {
+            None
+        } else {
+            match &permission.diff {
+                Some(diff @ PermissionDiff::Source { text, .. }) => {
+                    PermissionDiff::fingerprint(Some(diff))
+                        .ok()
+                        .map(|fingerprint| {
+                            let identity = PagedIdentity::Diff {
+                                target_session: target_session.clone(),
+                                fingerprint,
+                            };
+                            prior_diff
+                                .filter(|review| review.identity == identity)
+                                .unwrap_or_else(|| PagedText::new(identity, text))
+                        })
+                }
+                Some(PermissionDiff::Deferred) => prior_diff.filter(|review| {
+                    matches!(
+                        &review.identity,
+                        PagedIdentity::Diff { target_session: prior, .. } if prior == &target_session
+                    )
+                }),
+                _ => None,
             }
-            Some(PermissionDiff::Deferred) => prior_diff,
-            _ => None,
         };
         let payload = match &permission.detail {
             Some(PermissionReviewDetail::Automation(automation)) if permission.review_v2 => {
@@ -271,17 +274,28 @@ pub(super) fn reconcile(reviews: &mut HashMap<String, Review>, permissions: &[Pe
                     AutomationPayload::Command(command) => command.as_ref(),
                     AutomationPayload::Code { code, .. } => code.as_ref(),
                 };
-                let identity = PagedIdentity::Automation((**automation).clone());
+                let identity = PagedIdentity::Automation {
+                    target_session,
+                    action: permission.action.clone(),
+                    resources: permission.resources.clone(),
+                    save: permission.save.clone(),
+                    review: (**automation).clone(),
+                };
                 Some(
                     prior_payload
-                        .filter(|review| review.identity.matches(&identity))
+                        .filter(|review| review.identity == identity)
                         .unwrap_or_else(|| PagedText::new(identity, source)),
                 )
             }
             _ => None,
         };
-        let loaded_from_deferred_diff =
-            prior_loaded_diff && !matches!(permission.diff, None | Some(PermissionDiff::Deferred));
+        let loaded_diff = if guarded_unloaded
+            || matches!(permission.diff, None | Some(PermissionDiff::Deferred))
+        {
+            LoadedDiff::None
+        } else {
+            prior_loaded_diff
+        };
         let loaded_from_deferred_detail = prior_loaded_detail
             && !matches!(
                 permission.detail,
@@ -290,7 +304,7 @@ pub(super) fn reconcile(reviews: &mut HashMap<String, Review>, permissions: &[Pe
         let review = Review {
             diff,
             payload,
-            loaded_from_deferred_diff,
+            loaded_diff,
             loaded_from_deferred_detail,
         };
         if !review.is_empty() {
@@ -319,28 +333,25 @@ pub(super) struct PagedFrameSpec<'a> {
     pub(super) review_required_notice: Option<&'a str>,
 }
 
-fn slot_source<'a>(
-    agent: &'a super::Ui,
-    permission: &'a Permission,
-    slot: PagedSlot,
-) -> Option<&'a str> {
+fn slot_source(agent: &super::Ui, permission: &Permission, slot: PagedSlot) -> Option<Arc<str>> {
     match slot {
-        PagedSlot::Diff => match permission.diff.as_ref()? {
-            PermissionDiff::Source { text, .. } => Some(text.as_ref()),
-            _ => None,
-        },
+        PagedSlot::Diff => {
+            if permission.detail.is_some() && !guarded_detail_visible(agent, permission) {
+                return None;
+            }
+            match permission.diff.as_ref()? {
+                PermissionDiff::Source { text, .. } => Some(Arc::clone(text)),
+                _ => None,
+            }
+        }
         PagedSlot::Payload => {
-            if !agent.online
-                || !agent.permissions_lane.known
-                || agent.scope_missing
-                || !permission.review_v2
-            {
+            if !guarded_detail_visible(agent, permission) {
                 return None;
             }
             match permission.detail.as_ref()? {
                 PermissionReviewDetail::Automation(automation) => match &automation.payload {
-                    AutomationPayload::Command(command) => Some(command.as_ref()),
-                    AutomationPayload::Code { code, .. } => Some(code.as_ref()),
+                    AutomationPayload::Command(command) => Some(Arc::clone(command)),
+                    AutomationPayload::Code { code, .. } => Some(Arc::clone(code)),
                 },
                 _ => None,
             }
@@ -358,11 +369,13 @@ fn slot_paged_mut(review: &mut Review, slot: PagedSlot) -> Option<&mut PagedText
 fn action(
     scope: &Rc<()>,
     id: &str,
+    expected_session: &str,
     slot: PagedSlot,
     paged: &PagedText,
     run: impl Fn(&mut PagedText, &str, &mut Tx) + 'static,
 ) -> impl Fn(&mut State, &mut Tx) + 'static {
     let id = id.to_owned();
+    let expected_session = expected_session.to_owned();
     let key = paged.copy_token();
     crate::screen::action_tx(scope, move |s, tx| {
         if let Some(agent) = &mut s.agent
@@ -372,9 +385,11 @@ fn action(
             && let Some(source) = agent
                 .permissions
                 .iter()
-                .find(|permission| permission.id == id)
+                .find(|permission| {
+                    permission.id == id
+                        && permission.target_session(agent.session_id()) == expected_session
+                })
                 .and_then(|permission| slot_source(agent, permission, slot))
-                .map(str::to_owned)
             && let Some(review) = agent.permission_reviews.get_mut(&id)
             && let Some(paged) = slot_paged_mut(review, slot)
             && paged.matches_token(&key)
@@ -387,6 +402,7 @@ fn action(
 pub(super) fn render_paged_frame(
     scope: &Rc<()>,
     permission_id: &str,
+    target_session: &str,
     paged: &PagedText,
     source: &str,
     spec: PagedFrameSpec<'_>,
@@ -397,9 +413,14 @@ pub(super) fn render_paged_frame(
             icon_button::copy_button(
                 spec.copy_label,
                 paged.copy.get().status == CopyStatus::Copying,
-                action(scope, permission_id, spec.slot, paged, |paged, text, tx| {
-                    paged.copy_text(text, tx)
-                }),
+                action(
+                    scope,
+                    permission_id,
+                    target_session,
+                    spec.slot,
+                    paged,
+                    |paged, text, tx| paged.copy_text(text, tx),
+                ),
             )
             .key(spec.copy_key),
         );
@@ -412,6 +433,7 @@ pub(super) fn render_paged_frame(
             action(
                 scope,
                 permission_id,
+                target_session,
                 spec.slot,
                 paged,
                 move |paged, _, tx| {
@@ -472,10 +494,10 @@ pub(super) fn render_paged_frame(
 
 pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -> Option<El> {
     let diff = permission.diff.as_ref()?;
+    if permission.detail.is_some() && !guarded_detail_visible(agent, permission) {
+        return None;
+    }
     if *diff == PermissionDiff::Deferred {
-        if permission.detail.is_some() {
-            return None;
-        }
         if agent.permission_detail_failed.as_deref() == Some(permission.id.as_str()) {
             let id = permission.id.clone();
             return Some(
@@ -521,6 +543,7 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
     Some(render_paged_frame(
         scope,
         &permission.id,
+        permission.target_session(agent.session_id()),
         paged,
         source,
         PagedFrameSpec {

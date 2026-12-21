@@ -1,4 +1,4 @@
-use super::{DetailJob, DetailKind, DetailPurge, ReviewLoadTarget, reconcile};
+use super::{DetailJob, DetailKind, DetailPurge, LoadedDiff, ReviewLoadTarget, reconcile};
 use crate::{
     agent::{PendingJob, Ui},
     agent_api::{Permission, PermissionDiff, PermissionReviewDetail},
@@ -23,7 +23,7 @@ impl Ui {
     pub(in crate::agent) fn is_loading_permission_review(&self, id: &str) -> bool {
         self.permission_detail_job
             .as_ref()
-            .is_some_and(|job| job.id == id && job.kind == DetailKind::GuardedReview)
+            .is_some_and(|job| job.target.id == id && job.kind == DetailKind::GuardedReview)
     }
 
     pub(in crate::agent) fn purge_permission_detail(
@@ -33,7 +33,7 @@ impl Ui {
     ) {
         let guarded_only = mode == DetailPurge::Guarded;
         if self.permission_detail_job.as_ref().is_some_and(|job| {
-            target_id.is_none_or(|id| job.id == id)
+            target_id.is_none_or(|id| job.target.id == id)
                 && (!guarded_only || job.kind == DetailKind::GuardedReview)
         }) {
             // Dropping `DetailJob` closes its cancellation sender immediately.
@@ -56,14 +56,11 @@ impl Ui {
                 continue;
             }
             let was_loaded = self.permission_detail_loaded.as_deref() == Some(row.id.as_str());
-            let (from_deferred_diff, from_deferred_detail) = self
+            let (loaded_diff, from_deferred_detail) = self
                 .permission_reviews
                 .get(&row.id)
-                .map_or((false, false), |review| {
-                    (
-                        review.loaded_from_deferred_diff,
-                        review.loaded_from_deferred_detail,
-                    )
+                .map_or((LoadedDiff::None, false), |review| {
+                    (review.loaded_diff, review.loaded_from_deferred_detail)
                 });
             let reset_detail = matches!(
                 row.detail,
@@ -73,24 +70,28 @@ impl Ui {
                 )
             ) || (row.detail == Some(PermissionReviewDetail::Unavailable)
                 && (from_deferred_detail || was_loaded));
-            let reset_diff = matches!(
+            let has_loaded_diff = matches!(
                 row.diff,
                 Some(PermissionDiff::Source { .. } | PermissionDiff::Unavailable)
-            ) && ((!guarded_only && was_loaded)
-                || (reset_detail && from_deferred_diff));
+            );
+            let reset_diff = has_loaded_diff && (reset_detail || (!guarded_only && was_loaded));
             if reset_detail {
                 row.detail = Some(PermissionReviewDetail::Deferred);
                 changed = true;
             }
             if reset_diff {
-                row.diff = Some(PermissionDiff::Deferred);
+                row.diff = if reset_detail && loaded_diff != LoadedDiff::FromDeferred {
+                    None
+                } else {
+                    Some(PermissionDiff::Deferred)
+                };
                 changed = true;
             }
             if was_loaded && (!guarded_only || reset_detail) {
                 self.permission_detail_loaded = None;
                 changed = true;
             }
-            if reset_diff && !guarded_only {
+            if reset_detail || (reset_diff && !guarded_only) {
                 self.permission_reviews.remove(&row.id);
                 changed = true;
             }
@@ -102,7 +103,11 @@ impl Ui {
             self.permission_detail_loaded = None;
         }
         if changed {
-            reconcile(&mut self.permission_reviews, &self.permissions);
+            reconcile(
+                &mut self.permission_reviews,
+                &self.permissions,
+                &self.handle.session_id,
+            );
         }
     }
 
@@ -140,11 +145,11 @@ impl Ui {
             }
         }
         let keep_job = self.permission_detail_job.as_ref().is_some_and(|job| {
-            job.generation == self.permissions_lane.generation
+            job.target.generation == self.permissions_lane.generation
                 && self
                     .permissions
                     .iter()
-                    .find(|p| p.id == job.id)
+                    .find(|p| p.id == job.target.id)
                     .is_some_and(|row| self.job_matches_row(job, row))
         });
         if !keep_job {
@@ -154,8 +159,8 @@ impl Ui {
 
     fn job_matches_row(&self, job: &DetailJob, row: &Permission) -> bool {
         job.scope_session == self.session_id()
-            && self.is_own_permission(row) == job.is_own
-            && row.target_session(self.session_id()) == job.target_session
+            && self.is_own_permission(row) == job.target.is_own
+            && row.target_session(self.session_id()) == job.target.target_session
             && match job.kind {
                 DetailKind::Diff => {
                     row.diff == Some(PermissionDiff::Deferred) && row.detail.is_none()
@@ -163,7 +168,7 @@ impl Ui {
                 DetailKind::GuardedReview => {
                     row.detail == Some(PermissionReviewDetail::Deferred)
                         && row.review_v2
-                        && row.review() == job.summary
+                        && row.review() == job.target.summary
                 }
             }
     }
@@ -173,36 +178,36 @@ impl Ui {
         self.permission_detail_seq = self.permission_detail_seq.wrapping_add(1).max(1);
         let request_id = self.permission_detail_seq;
         let row = &self.permissions[index];
-        let id = row.id.clone();
         let is_own = self.is_own_permission(row);
         let target_session_opt = (!is_own).then(|| row.session_id.clone());
-        let target_session = row.target_session(self.session_id()).to_owned();
         let scope_session = self.session_id().to_owned();
-        let summary = row.review();
+        let target = ReviewLoadTarget {
+            id: row.id.clone(),
+            generation,
+            target_session: row.target_session(self.session_id()).to_owned(),
+            is_own,
+            summary: row.review(),
+        };
         let (cancel, cancelled) = codenomad_client::bounded(1);
         if self
             .handle
             .permissions
             .try_send(PendingJob::PermissionDetail {
                 target_session: target_session_opt,
-                id: id.clone(),
+                id: target.id.clone(),
                 generation,
                 request_id,
                 cancelled,
             })
             .is_ok()
         {
-            self.permission_detail_job = Some(DetailJob::new(
-                id,
-                generation,
+            self.permission_detail_job = Some(DetailJob {
+                target,
                 request_id,
                 kind,
-                target_session,
-                is_own,
                 scope_session,
-                summary,
-                cancel,
-            ));
+                _cancel: cancel,
+            });
             true
         } else {
             false
@@ -276,7 +281,9 @@ impl Ui {
         detail: Option<Permission>,
     ) {
         let matches_active = self.permission_detail_job.as_ref().is_some_and(|job| {
-            job.id == id && job.generation == generation && job.request_id == request_id
+            job.target.id == id
+                && job.target.generation == generation
+                && job.request_id == request_id
         });
         if !matches_active {
             return;
@@ -308,7 +315,10 @@ impl Ui {
         };
         let detail_is_own = self.is_own_permission(&detail);
         let detail_target = detail.target_session(self.session_id());
-        if detail.id != id || detail_is_own != job.is_own || detail_target != job.target_session {
+        if detail.id != id
+            || detail_is_own != job.target.is_own
+            || detail_target != job.target.target_session
+        {
             self.permission_detail_failed = Some(id);
             return;
         }
@@ -325,21 +335,23 @@ impl Ui {
                 }
                 *row = detail;
                 self.permission_detail_loaded = Some(id.clone());
-                self.permission_reviews
-                    .entry(id)
-                    .or_default()
-                    .loaded_from_deferred_diff = true;
-                reconcile(&mut self.permission_reviews, &self.permissions);
+                self.permission_reviews.entry(id).or_default().loaded_diff =
+                    LoadedDiff::FromDeferred;
+                reconcile(
+                    &mut self.permission_reviews,
+                    &self.permissions,
+                    &self.handle.session_id,
+                );
             }
             DetailKind::GuardedReview => {
-                if detail.action != job.summary.action
-                    || detail.resources != job.summary.resources
-                    || detail.save != job.summary.save
+                if detail.action != job.target.summary.action
+                    || detail.resources != job.target.summary.resources
+                    || detail.save != job.target.summary.save
                 {
                     self.permission_detail_failed = Some(id);
                     return;
                 }
-                let expect_artifact = job.summary.action == "artifact_publish";
+                let expect_artifact = job.target.summary.action == "artifact_publish";
                 let valid_projection = detail.review_v2
                     && match &detail.detail {
                         Some(PermissionReviewDetail::ArtifactPublish(_)) => expect_artifact,
@@ -355,22 +367,33 @@ impl Ui {
                         .entry(id)
                         .or_default()
                         .loaded_from_deferred_detail = true;
-                    reconcile(&mut self.permission_reviews, &self.permissions);
+                    reconcile(
+                        &mut self.permission_reviews,
+                        &self.permissions,
+                        &self.handle.session_id,
+                    );
                     return;
                 }
                 let row = &mut self.permissions[index];
-                let had_deferred_diff = row.diff == Some(PermissionDiff::Deferred);
                 detail.supported &= row.supported;
                 if detail.diff == Some(PermissionDiff::Deferred) {
                     detail.diff = Some(PermissionDiff::Unavailable);
                 }
-                let has_loaded_diff = had_deferred_diff && detail.diff.is_some();
+                let loaded_diff = match (&row.diff, &detail.diff) {
+                    (Some(PermissionDiff::Deferred), Some(_)) => LoadedDiff::FromDeferred,
+                    (None, Some(_)) => LoadedDiff::FromAbsent,
+                    _ => LoadedDiff::None,
+                };
                 *row = detail;
                 self.permission_detail_loaded = Some(id.clone());
                 let entry = self.permission_reviews.entry(id).or_default();
                 entry.loaded_from_deferred_detail = true;
-                entry.loaded_from_deferred_diff = has_loaded_diff;
-                reconcile(&mut self.permission_reviews, &self.permissions);
+                entry.loaded_diff = loaded_diff;
+                reconcile(
+                    &mut self.permission_reviews,
+                    &self.permissions,
+                    &self.handle.session_id,
+                );
             }
         }
     }
