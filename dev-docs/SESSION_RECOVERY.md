@@ -229,6 +229,29 @@ Keep explicit row deletion on its own confirmed mutation path.
 See [busy-session revert recovery](SESSION_HISTORY_NAVIGATION.md#busy-session-revert-recovery)
 for staged undo.
 
+### Selecting a session during cleanup
+
+Start with the [Scrub Sessions fixture](../packages/rune-app/src/shell/blank_cleanup/tests/confirm_and_sweep.rs).
+Of six sessions, only two reach the cleanup POST. The active session, the
+one with a draft and the schedule carrier need no request. The message read
+rules out `ses_non_empty`.
+
+Now select a candidate. The [launcher](../packages/rune-app/src/launcher/sessions/select.rs)
+checks manual and automatic cleanup. Compare the two sessions in the
+[automatic sweep fixture](../packages/rune-app/src/workspace/state/blank_cleanup/sweep_tests.rs):
+
+| Selection timing | Outcome |
+|---|---|
+| `ses_preflight` is waiting for its message page. | [`abort_for_session`](../packages/rune-app/src/shell/blank_cleanup/mod.rs) cancels verification. The session remains listed and sends no cleanup POST. |
+| `ses_dispatch` already has a cleanup POST in flight. | Selection is blocked. The client keeps the request and removes the session after `deleted: true`. |
+
+That POST starts a second set of checks on the server. When investigating
+a missing reply, distinguish it from the native DELETE in
+[`settle_delete`](../packages/server-rs/src/sessions/cleanup.rs). For example,
+a native 202 without observed deletion leaves the backend uncertain. The
+cleanup caller can receive 503 while the backend still blocks addressed
+proxy writes for that session.
+
 ## Undo and redo on a message
 
 Take user message `prompt` and reply `answer`
