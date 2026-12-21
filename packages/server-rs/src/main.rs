@@ -30,6 +30,7 @@ mod opencode_wire;
 mod plugin_controls;
 mod previews;
 mod provider_usage;
+mod push;
 mod release_sources;
 mod remote_control;
 mod search;
@@ -255,6 +256,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
         .merge(usage::routes())
         .merge(provider_usage::routes())
         .merge(previews::routes())
+        .merge(push::routes())
         .merge(native_browser::routes())
         .merge(opencode::routes())
         .merge(opencode_proxy::routes())

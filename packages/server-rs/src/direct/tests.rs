@@ -747,3 +747,102 @@ async fn routing_uses_canonical_session_identity_not_display_label_and_enforces_
 
     server.abort();
 }
+
+#[tokio::test]
+async fn direct_publish_triggers_push_and_read_suppresses_stale_alert() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use ring::{
+        agreement::{ECDH_P256, EphemeralPrivateKey},
+        rand::{SecureRandom, SystemRandom},
+    };
+
+    let (app, _fake, _opened, server) = fixture().await;
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sent_hook = sent.clone();
+    app.push.set_test_sender(Some(Arc::new(move |endpoint, _, _, _| {
+        sent_hook.lock().unwrap().push(endpoint.url.to_string());
+        crate::push::transport::PushSendOutcome::Delivered
+    })));
+
+    let rng = SystemRandom::new();
+    let priv_key = EphemeralPrivateKey::generate(&ECDH_P256, &rng).unwrap();
+    let pub_key = priv_key.compute_public_key().unwrap();
+    let mut auth = [0u8; 16];
+    rng.fill(&mut auth).unwrap();
+    let caller = crate::push::store::PushCaller::for_device(uuid::Uuid::new_v4(), "https://remote.example".into());
+    app.push
+        .upsert_subscription(
+            &caller,
+            "https://fcm.googleapis.com/fcm/send/direct-e2e",
+            &URL_SAFE_NO_PAD.encode(pub_key.as_ref()),
+            &URL_SAFE_NO_PAD.encode(auth),
+            crate::push::store::PushPreferences::default(),
+            1_000,
+        )
+        .unwrap();
+
+    // Publish via direct bridge -> triggers one push alert.
+    let published = bridge(
+        &app,
+        "direct-publish",
+        "ses_orion_a",
+        Some(json!({ "text": "Validation requise", "kind": "question", "clientMessageId": "push-e2e-1" })),
+    )
+    .await
+    .unwrap()
+    .0;
+    let tid = published["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let mid = published["result"]["message"]["id"].as_str().unwrap().to_owned();
+    assert!(app.direct.has_unhandled_message(&tid, &mid));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(sent.lock().unwrap().len(), 1);
+
+    // Marking thread read marks it handled; has_unhandled_message flips to false and suppresses further push.
+    let principal = Principal(CancellationToken::new());
+    let (read_status, _) =
+        call_route(&app, Method::POST, &format!("/api/direct/threads/{tid}/read"), principal.clone(), None, None).await;
+    assert_eq!(read_status, Status::OK);
+    assert!(!app.direct.has_unhandled_message(&tid, &mid));
+    crate::push::notify_direct_message(&app, &tid, "ses_orion_a", &mid);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(sent.lock().unwrap().len(), 1, "read thread must not re-alert");
+
+    // Partial read of M2 must NOT suppress a newer unread message M3 (even within the same millisecond).
+    let pub_2 = bridge(
+        &app,
+        "direct-publish",
+        "ses_orion_a",
+        Some(json!({ "threadId": tid, "text": "Message M2", "clientMessageId": "push-e2e-2" })),
+    )
+    .await
+    .unwrap()
+    .0;
+    let mid2 = pub_2["result"]["message"]["id"].as_str().unwrap().to_owned();
+    let pub_3 = bridge(
+        &app,
+        "direct-publish",
+        "ses_orion_a",
+        Some(json!({ "threadId": tid, "text": "Message M3", "clientMessageId": "push-e2e-3" })),
+    )
+    .await
+    .unwrap()
+    .0;
+    let mid3 = pub_3["result"]["message"]["id"].as_str().unwrap().to_owned();
+    let (partial_status, partial_body) = call_route(
+        &app,
+        Method::POST,
+        &format!("/api/direct/threads/{tid}/read"),
+        principal,
+        None,
+        Some(json!({ "messageId": mid2 })),
+    )
+    .await;
+    assert_eq!(partial_status, Status::OK);
+    assert_eq!(partial_body["thread"]["unreadCount"], 1);
+    assert!(!app.direct.has_unhandled_message(&tid, &mid2));
+    assert!(app.direct.has_unhandled_message(&tid, &mid3));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(sent.lock().unwrap().len() >= 2, "partial read up to M2 must never suppress newer unread message M3");
+
+    server.abort();
+}

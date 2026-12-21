@@ -157,8 +157,9 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
         // Refuse the old token immediately even if durable revocation fails.
         d.doc = doc;
     }
-    // Cut off any live remote preview streams owned by this device immediately before disk I/O.
+    // Cut off any live remote preview streams and Web Push subscriptions owned by this device immediately before disk I/O.
     app.previews.revoke_device(id);
+    app.push.revoke_device(id);
     let app_task = app.clone();
     let persisted = tokio::spawn(async move {
         let ok = mutate_persisted_async(&devices, move |disk| {
@@ -177,6 +178,7 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
                 d.drop_all_principals();
             }
             app_task.previews.revoke_devices();
+            app_task.push.revoke_all_devices();
         }
         ok
     })
