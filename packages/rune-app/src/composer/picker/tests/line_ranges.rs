@@ -1,7 +1,14 @@
 use super::super::lookup::{Read, Reply};
 use super::*;
 use crate::composer::draft::Attachment;
-use codenomad_client::{files::EntryKind, prompt::Delivery};
+use codenomad_client::{Receiver, files::EntryKind, prompt::Delivery};
+
+fn send_runtime() -> (Runtime<State>, Receiver<crate::transport::Command>) {
+    let mut rt = runtime();
+    let (cmd_tx, cmd_rx) = bounded(2);
+    rt.state.commands = Some(cmd_tx);
+    (rt, cmd_rx)
+}
 
 fn seed_files(rt: &mut Runtime<State>, directory: Option<&str>, entries: &[(&str, EntryKind)]) {
     let dir = directory.map(str::to_owned);
@@ -28,37 +35,39 @@ fn seed_files(rt: &mut Runtime<State>, directory: Option<&str>, entries: &[(&str
 #[test]
 fn disambiguates_literal_hash_names_and_keeps_tab_shift_enter_text_agents_skills_read_free() {
     // 1. Exact literal match `dir/foo#7` appears first; ranged `dir/foo#7#7` appears second.
-    let mut rt = runtime();
-    rt.paste("@foo#7");
-    rt.frame(0.0);
-    seed_files(&mut rt, Some("/project"), &[("dir/foo#7", EntryKind::File)]);
-    assert_eq!(rt.state.composer.picker.entries.len(), 2);
-    assert!(matches!(
-        &rt.state.composer.picker.entries[0],
-        Item::File(file) if file.path == "dir/foo#7"
-    ));
-    assert!(matches!(
-        &rt.state.composer.picker.entries[1],
-        Item::FileRange(file, range) if file.path == "dir/foo#7" && range.start == 7 && range.end == 7
-    ));
-    let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("dir/foo#7"), "literal row missing: {tree}");
-    assert!(
-        tree.contains("dir/foo#7 · line 7"),
-        "ranged row missing: {tree}"
-    );
-    // Choosing row 0 attaches the real literal file without any `?start=` query.
-    press(&mut rt, Key::Enter, Mods::default());
-    assert_eq!(rt.state.draft.text, "@./dir/foo#7 ");
-    assert_eq!(
-        rt.state.composer.draft.attachments,
-        vec![Attachment::Project {
-            name: "foo#7".into(),
-            path: "./dir/foo#7".into(),
-            uri: "file:///project/dir/foo%237".into(),
-            directory: false,
-        }]
-    );
+    crate::strings::with_locale("en", || {
+        let mut rt = runtime();
+        rt.paste("@foo#7");
+        rt.frame(0.0);
+        seed_files(&mut rt, Some("/project"), &[("dir/foo#7", EntryKind::File)]);
+        assert_eq!(rt.state.composer.picker.entries.len(), 2);
+        assert!(matches!(
+            &rt.state.composer.picker.entries[0],
+            Item::File(file) if file.path == "dir/foo#7"
+        ));
+        assert!(matches!(
+            &rt.state.composer.picker.entries[1],
+            Item::FileRange(file, range) if file.path == "dir/foo#7" && range.start == 7 && range.end == 7
+        ));
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("dir/foo#7"), "literal row missing: {tree}");
+        assert!(
+            tree.contains("dir/foo#7 · line 7"),
+            "ranged row missing: {tree}"
+        );
+        // Choosing row 0 attaches the real literal file without any `?start=` query.
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.draft.text, "@./dir/foo#7 ");
+        assert_eq!(
+            rt.state.composer.draft.attachments,
+            vec![Attachment::Project {
+                name: "foo#7".into(),
+                path: "./dir/foo#7".into(),
+                uri: "file:///project/dir/foo%237".into(),
+                directory: false,
+            }]
+        );
+    });
 
     // 2. Substring-only match `dir/foo#70.rs` puts the ranged entry first and keeps literal second.
     let mut rt = runtime();
@@ -196,103 +205,103 @@ fn disambiguates_literal_hash_names_and_keeps_tab_shift_enter_text_agents_skills
 
 #[test]
 fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_errored() {
-    // Both `dir/foo` and `dir/foo#7` match `@foo#7`: visual, accessible, and keyboard
-    // announcement labels must distinguish line 7 of `dir/foo` from literal `dir/foo#7`.
-    let mut rt = runtime();
-    rt.paste("@foo#7");
-    rt.frame(0.0);
-    seed_files(
-        &mut rt,
-        Some("/project"),
-        &[("dir/foo", EntryKind::File), ("dir/foo#7", EntryKind::File)],
-    );
-    let labels: Vec<String> = rt
-        .state
-        .composer
-        .picker
-        .entries
-        .iter()
-        .map(|item| item.display_label().into_owned())
-        .collect();
-    assert_eq!(
-        labels,
-        vec![
-            "dir/foo · line 7".to_owned(),
-            "dir/foo#7".to_owned(),
-            "dir/foo#7 · line 7".to_owned(),
-        ]
-    );
-    let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("dir/foo · line 7"), "{tree}");
-    assert!(tree.contains("dir/foo#7"), "{tree}");
-    assert!(tree.contains("dir/foo#7 · line 7"), "{tree}");
-    assert!(tree.contains("foo · line 7"), "{tree}");
+    crate::strings::with_locale("en", || {
+        // Both `dir/foo` and `dir/foo#7` match `@foo#7`: visual, accessible, and keyboard
+        // announcement labels must distinguish line 7 of `dir/foo` from literal `dir/foo#7`.
+        let mut rt = runtime();
+        rt.paste("@foo#7");
+        rt.frame(0.0);
+        seed_files(
+            &mut rt,
+            Some("/project"),
+            &[("dir/foo", EntryKind::File), ("dir/foo#7", EntryKind::File)],
+        );
+        let labels: Vec<String> = rt
+            .state
+            .composer
+            .picker
+            .entries
+            .iter()
+            .map(|item| item.display_label().into_owned())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "dir/foo · line 7".to_owned(),
+                "dir/foo#7".to_owned(),
+                "dir/foo#7 · line 7".to_owned(),
+            ]
+        );
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("dir/foo · line 7"), "{tree}");
+        assert!(tree.contains("dir/foo#7"), "{tree}");
+        assert!(tree.contains("dir/foo#7 · line 7"), "{tree}");
+        assert!(tree.contains("foo · line 7"), "{tree}");
 
-    // Filenames containing literal `{start}` / `{end}` stay distinct from `7` / `10-25`.
-    let mut rt = runtime();
-    rt.paste("@guide#7");
-    rt.frame(0.0);
-    seed_files(
-        &mut rt,
-        Some("/project"),
-        &[
-            ("dir/guide-{start}.rs", EntryKind::File),
-            ("dir/guide-7.rs", EntryKind::File),
-        ],
-    );
-    let labels: Vec<String> = rt
-        .state
-        .composer
-        .picker
-        .entries
-        .iter()
-        .map(|item| item.display_label().into_owned())
-        .collect();
-    assert_eq!(
-        labels,
-        vec![
-            "dir/guide-{start}.rs · line 7".to_owned(),
-            "dir/guide-7.rs · line 7".to_owned(),
-        ]
-    );
-    let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("dir/guide-{start}.rs · line 7"), "{tree}");
-    assert!(tree.contains("dir/guide-7.rs · line 7"), "{tree}");
+        // Filenames containing literal `{start}` / `{end}` stay distinct from `7` / `10-25`.
+        let mut rt = runtime();
+        rt.paste("@guide#7");
+        rt.frame(0.0);
+        seed_files(
+            &mut rt,
+            Some("/project"),
+            &[
+                ("dir/guide-{start}.rs", EntryKind::File),
+                ("dir/guide-7.rs", EntryKind::File),
+            ],
+        );
+        let labels: Vec<String> = rt
+            .state
+            .composer
+            .picker
+            .entries
+            .iter()
+            .map(|item| item.display_label().into_owned())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "dir/guide-{start}.rs · line 7".to_owned(),
+                "dir/guide-7.rs · line 7".to_owned(),
+            ]
+        );
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("dir/guide-{start}.rs · line 7"), "{tree}");
+        assert!(tree.contains("dir/guide-7.rs · line 7"), "{tree}");
 
-    // Multi-line span separates lines clearly from the path too.
-    let mut rt = runtime();
-    rt.paste("@foo#10-25");
-    rt.frame(0.0);
-    seed_files(
-        &mut rt,
-        Some("/project"),
-        &[
-            ("dir/foo", EntryKind::File),
-            ("dir/foo#10-25", EntryKind::File),
-        ],
-    );
-    let labels: Vec<String> = rt
-        .state
-        .composer
-        .picker
-        .entries
-        .iter()
-        .map(|item| item.display_label().into_owned())
-        .collect();
-    assert_eq!(
-        labels,
-        vec![
-            "dir/foo · lines 10 to 25".to_owned(),
-            "dir/foo#10-25".to_owned(),
-            "dir/foo#10-25 · lines 10 to 25".to_owned(),
-        ]
-    );
+        // Multi-line span separates lines clearly from the path too.
+        let mut rt = runtime();
+        rt.paste("@foo#10-25");
+        rt.frame(0.0);
+        seed_files(
+            &mut rt,
+            Some("/project"),
+            &[
+                ("dir/foo", EntryKind::File),
+                ("dir/foo#10-25", EntryKind::File),
+            ],
+        );
+        let labels: Vec<String> = rt
+            .state
+            .composer
+            .picker
+            .entries
+            .iter()
+            .map(|item| item.display_label().into_owned())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "dir/foo · lines 10 to 25".to_owned(),
+                "dir/foo#10-25".to_owned(),
+                "dir/foo#10-25 · lines 10 to 25".to_owned(),
+            ]
+        );
+    });
 
     // While a range search is in flight or errored with no entries, Enter/Send must never
     // send globally; Escape still closes the picker cleanly.
-    let mut rt = runtime();
-    let (cmd_tx, cmd_rx) = bounded(2);
-    rt.state.commands = Some(cmd_tx);
+    let (mut rt, cmd_rx) = send_runtime();
     rt.paste("@foo#7");
     rt.frame(0.0);
     let (out, _keep_cancel) = {
@@ -347,9 +356,7 @@ fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_er
         "@src/main.rs#",
         "@src/main.rs#10-25",
     ] {
-        let mut rt = runtime();
-        let (cmd_tx, cmd_rx) = bounded(2);
-        rt.state.commands = Some(cmd_tx);
+        let (mut rt, cmd_rx) = send_runtime();
         rt.paste(typed);
         rt.frame(0.0);
         seed_files(&mut rt, Some("/project"), &[]);
@@ -365,7 +372,7 @@ fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_er
         assert!(!rt.state.composer.picker.blocks_send(), "{typed}");
     }
 
-    let mut rt = runtime();
+    let (mut rt, _cmd_rx) = send_runtime();
     rt.paste("@plain-miss");
     rt.frame(0.0);
     seed_files(&mut rt, Some("/project"), &[]);
@@ -376,7 +383,7 @@ fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_er
 
     // Escape and `State::renew_scope` cancel an in-flight range snapshot immediately on all
     // targets (including Web).
-    let mut rt = runtime();
+    let (mut rt, _cmd_rx) = send_runtime();
     rt.paste("@main#1");
     rt.frame(0.0);
     rt.update(|s, _| {
