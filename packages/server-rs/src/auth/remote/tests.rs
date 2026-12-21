@@ -95,6 +95,7 @@ fn remote_catalog_admits_raw_file_content_routes() {
     assert!(!admitted("DELETE", "/api/workspaces/ws-1/files/content-search"));
     assert!(admitted("GET", "/api/workspaces/ws-1/permission/saved"));
     assert!(!admitted("POST", "/api/workspaces/ws-1/permission/saved"));
+    assert!(!admitted("PUT", "/api/workspaces/ws-1/permission/saved"));
     assert!(!admitted("PATCH", "/api/workspaces/ws-1/permission/saved"));
     assert!(!admitted("DELETE", "/api/workspaces/ws-1/permission/saved"));
 }

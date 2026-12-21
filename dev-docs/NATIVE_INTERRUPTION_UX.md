@@ -282,18 +282,24 @@ exposing `/api/permission/saved` through the generic proxy allowlist.
 The route is admitted for remote `GET` requests in
 `packages/server-rs/src/auth_types/catalog.rs` and returns `Cache-Control: no-store`.
 
-- Query parameters reject any `projectID`, `project`, or workspace override
-  (`403`) and any unknown or duplicate key (`400`). Omitting `directory`
-  targets the workspace root; supplying `directory` requires live ownership
-  proof (`worktrees::owns_proof`) and never falls back to the root on refusal.
+- Strict query parsing rejects empty `&` segments, malformed `%` escapes,
+  invalid UTF-8, unknown/duplicate keys, or control characters (`400`), and
+  rejects any `projectID`, `project`, or workspace override (`403`). Omitting
+  `directory` targets the workspace root; supplying `directory` requires live
+  ownership proof (`worktrees::owns_proof`) bounded by the 12 s route budget,
+  principal cancellation, and workspace closure, and never falls back to the
+  root on refusal.
 - The server resolves the non-empty `project.id` from native `GET /api/location`
-  for the admitted directory, verifies directory and Git-project consistency,
-  and passes that explicit `projectID` to `GET /api/permission/saved` (avoiding
-  OpenCode's unfiltered listing when `projectID` is empty). Non-VCS folders
-  receive their own per-directory `project.id` from OpenCode and are admitted
-  normally; scope is never inferred from the absence of `.git`. Only a literal
-  `"global"` `project.id` is refused with `403` (`code: "global_scope_not_allowed"`)
-  rather than simulating an empty list.
+  for the admitted directory, verifies scoped canonical identity for `directory`,
+  `project.directory`, and `project.canonical` (requiring shared Git common
+  directory ownership whenever `project.directory` or `project.canonical`
+  differs from the admitted checkout, plus Git project-ID consistency on linked
+  worktrees), and passes that explicit `projectID` to `GET /api/permission/saved`
+  (avoiding OpenCode's unfiltered listing when `projectID` is empty). Non-VCS
+  folders receive their own per-directory `project.id` from OpenCode and are
+  admitted normally; scope is never inferred from the absence of `.git`. Only a
+  literal `"global"` `project.id` is refused with `403`
+  (`code: "global_scope_not_allowed"`) rather than simulating an empty list.
 - Every returned row is validated against the resolved `project.id`; mixed or
   malformed rows fail the full request (`502`). Responses are capped at 2 MiB
   and 2,000 items (`413`, `code: "too_large"`), with no silent truncation.

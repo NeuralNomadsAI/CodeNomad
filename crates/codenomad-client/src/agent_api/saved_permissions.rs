@@ -15,7 +15,8 @@ const MAX_DIRECTORY_CHARS: usize = 4_096;
 const MAX_ID_CHARS: usize = 256;
 const MAX_ACTION_CHARS: usize = 512;
 const MAX_RESOURCE_CHARS: usize = 4_096;
-const MAX_SAFE_INTEGER_MS: f64 = 9_007_199_254_740_991.0;
+const MAX_SAFE_INTEGER_MS_U64: u64 = 9_007_199_254_740_991;
+const MAX_SAFE_INTEGER_MS_F64: f64 = 9_007_199_254_740_991.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedPermission {
@@ -155,10 +156,7 @@ pub(crate) fn classify_status(
         reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::UNPROCESSABLE_ENTITY => {
             SavedPermissionsError::InvalidRequest(text("Invalid saved permissions request"))
         }
-        reqwest::StatusCode::INTERNAL_SERVER_ERROR
-        | reqwest::StatusCode::BAD_GATEWAY
-        | reqwest::StatusCode::SERVICE_UNAVAILABLE
-        | reqwest::StatusCode::GATEWAY_TIMEOUT => {
+        status if status.is_server_error() => {
             SavedPermissionsError::TemporaryUnavailable(text("Saved permissions unavailable"))
         }
         other => SavedPermissionsError::Transport(format!("HTTP {}", other.as_u16())),
@@ -189,10 +187,10 @@ fn non_empty_text(value: Option<&Value>, max_chars: usize, reject_control: bool)
 fn parse_epoch_ms(value: Option<&Value>) -> Option<u64> {
     let value = value?;
     if let Some(n) = value.as_u64() {
-        return Some(n);
+        return (n <= MAX_SAFE_INTEGER_MS_U64).then_some(n);
     }
     let f = value.as_f64()?;
-    if f.is_finite() && f >= 0.0 && f <= MAX_SAFE_INTEGER_MS && f.fract() == 0.0 {
+    if f.is_finite() && f >= 0.0 && f <= MAX_SAFE_INTEGER_MS_F64 && f.fract() == 0.0 {
         return Some(f as u64);
     }
     None
@@ -203,7 +201,7 @@ pub(crate) fn decode_saved_permissions(data: &Value) -> Result<SavedPermissions>
         return Err(SavedPermissionsError::UnexpectedResponse.into());
     };
     let Some(project_id) =
-        non_empty_text(obj.get("projectId"), MAX_ID_CHARS, true).filter(|id| !id.trim().is_empty())
+        non_empty_text(obj.get("projectId"), MAX_ID_CHARS, true).filter(|id| id == id.trim())
     else {
         return Err(SavedPermissionsError::UnexpectedResponse.into());
     };
@@ -218,12 +216,12 @@ pub(crate) fn decode_saved_permissions(data: &Value) -> Result<SavedPermissions>
         let Some(row_obj) = row.as_object() else {
             return Err(SavedPermissionsError::UnexpectedResponse.into());
         };
-        if let Some(row_project) = row_obj
-            .get("projectId")
-            .or_else(|| row_obj.get("projectID"))
-            && row_project.as_str() != Some(project_id.as_str())
-        {
-            return Err(SavedPermissionsError::UnexpectedResponse.into());
+        for key in ["projectId", "projectID"] {
+            if let Some(row_project) = row_obj.get(key)
+                && row_project.as_str() != Some(project_id.as_str())
+            {
+                return Err(SavedPermissionsError::UnexpectedResponse.into());
+            }
         }
         let Some(id) = non_empty_text(row_obj.get("id"), MAX_ID_CHARS, true) else {
             return Err(SavedPermissionsError::UnexpectedResponse.into());

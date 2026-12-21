@@ -216,13 +216,31 @@ async fn rejects_project_id_override_foreign_directory_and_invalid_queries_witho
         .append_pair("directory", &foreign.to_string_lossy())
         .finish();
 
-    for q in ["projectID=proj_other", "projectID=", "directory=x&projectID=proj_other", "workspaceID=ws_1"] {
+    for q in [
+        "projectID=proj_other",
+        "projectID=",
+        "projectId=proj_other",
+        "location[projectID]=proj_other",
+        "directory=x&projectID=proj_other",
+        "workspaceID=ws_1",
+    ] {
         let (status, cc, _) = call_route(app.clone(), &wid.to_string(), Some(q)).await;
         assert_eq!(status, Status::FORBIDDEN, "query {q}");
         assert_eq!(cc.as_deref(), Some("no-store"));
     }
 
-    for q in ["unknown=1", "directory=", "directory=relative/path"] {
+    for q in [
+        "unknown=1",
+        "directory=",
+        "directory=relative/path",
+        "&",
+        "&&",
+        "directory=/repo&",
+        "&directory=/repo",
+        "directory=%FF",
+        "directory=/repo/%ZZ",
+        "directory=/repo%0Aevil",
+    ] {
         let (status, _, _) = call_route(app.clone(), &wid.to_string(), Some(q)).await;
         assert_eq!(status, Status::BAD_REQUEST, "query {q}");
     }
@@ -361,4 +379,97 @@ async fn fails_closed_when_workspace_closes_during_upstream_read() {
     assert_eq!(status, Status::NOT_FOUND);
     assert_eq!(body["error"], "Workspace not found");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn rejects_mismatched_location_project_paths_without_calling_saved_list() {
+    let dir = dunce::canonicalize(crate::shared::test_dir("saved-perm-loc-root")).unwrap();
+    let foreign = dunce::canonicalize(crate::shared::test_dir("saved-perm-loc-foreign")).unwrap();
+    let dir_str = dir.to_string_lossy().into_owned();
+    let foreign_str = foreign.to_string_lossy().into_owned();
+    let saved_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let saved_calls_srv = saved_calls.clone();
+    let loc_dir = dir_str.clone();
+    let loc_foreign = foreign_str.clone();
+
+    let router = Router::new()
+        .route(
+            "/api/location",
+            get(move || {
+                let d = loc_dir.clone();
+                let f = loc_foreign.clone();
+                async move {
+                    Json(json!({
+                        "directory": d,
+                        "project": { "id": "proj_foreign", "directory": f, "canonical": f }
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/api/permission/saved",
+            get(move || {
+                let calls = saved_calls_srv.clone();
+                async move {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Json(json!({ "data": [] }))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+
+    let auth = crate::auth::Auth::new(crate::auth::Settings {
+        username: "opencode".into(),
+        password: None,
+        file: None,
+        cookie: "cn".into(),
+        token: false,
+        skip: true,
+        managed_local: false,
+        idle: Duration::from_secs(60),
+        absolute: Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        dir.join("config.yaml").to_str().unwrap(),
+    ));
+    let app = Arc::new(App::new(
+        auth,
+        0,
+        dir.clone(),
+        dir.clone(),
+        false,
+        settings,
+        Value::Null,
+        crate::opencode::Native::test_connection(addr),
+        std::path::PathBuf::new(),
+        None,
+        crate::files::watch::Watches::new(tx),
+    ));
+    let wid = Uuid::new_v4();
+    app.inner.lock().unwrap().workspaces.push(Workspace {
+        id: wid,
+        request_id: None,
+        path: dir.clone(),
+        name: None,
+        status: "ready",
+        proxy_path: format!("/workspaces/{wid}/instance"),
+        binary_id: std::path::PathBuf::new(),
+        binary_label: String::new(),
+        created_at: "2026-12-21T00:00:00Z".into(),
+        updated_at: "2026-12-21T00:00:00Z".into(),
+        location: json!({ "directory": dir_str }),
+        temporary: None,
+    });
+
+    let (status, _, _) = call_route(app, &wid.to_string(), None).await;
+    assert_eq!(status, Status::BAD_GATEWAY);
+    assert_eq!(saved_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&foreign);
 }

@@ -10,6 +10,13 @@ use crate::agent_api::{
     MAX_SAVED_PERMISSIONS_ITEMS, SavedPermission, SavedPermissions, SavedPermissionsError,
 };
 
+fn test_rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
 #[test]
 fn saved_permissions_works_without_session_and_preserves_project_id_when_empty() {
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -39,7 +46,7 @@ fn saved_permissions_works_without_session_and_preserves_project_id_when_empty()
 
     // Empty session is explicitly valid: saved permissions do not require a session.
     let backend = test_backend(server.addr, "");
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = test_rt();
 
     let root = rt.block_on(backend.saved_permissions(None)).unwrap();
     assert_eq!(
@@ -85,7 +92,7 @@ fn saved_permissions_rejects_invalid_directory_without_network_io() {
         json!({ "projectId": "proj_alpha", "items": [] }).to_string()
     });
     let backend = test_backend(server.addr, "");
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = test_rt();
 
     let err = rt
         .block_on(backend.saved_permissions(Some("relative/path")))
@@ -99,7 +106,7 @@ fn saved_permissions_rejects_invalid_directory_without_network_io() {
 
 #[test]
 fn saved_permissions_distinguishes_all_http_error_categories() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = test_rt();
     let cases: Vec<(&'static str, String, fn(&SavedPermissionsError) -> bool)> = vec![
         (
             "404 Not Found",
@@ -144,6 +151,11 @@ fn saved_permissions_distinguishes_all_http_error_categories() {
             json!({ "error": "Saved permissions unavailable" }).to_string(),
             |e| matches!(e, SavedPermissionsError::TemporaryUnavailable(_)),
         ),
+        (
+            "507 Insufficient Storage",
+            json!({ "error": "Backend storage full" }).to_string(),
+            |e| matches!(e, SavedPermissionsError::TemporaryUnavailable(_)),
+        ),
     ];
 
     for (status, body, check) in cases {
@@ -163,7 +175,7 @@ fn saved_permissions_distinguishes_all_http_error_categories() {
 
 #[test]
 fn saved_permissions_returns_too_large_for_oversized_body_or_item_count() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = test_rt();
 
     // Exceeds item count cap (2001 > MAX_SAVED_PERMISSIONS_ITEMS).
     let rows: Vec<_> = (0..=MAX_SAVED_PERMISSIONS_ITEMS)
@@ -202,11 +214,14 @@ fn saved_permissions_returns_too_large_for_oversized_body_or_item_count() {
 
 #[test]
 fn saved_permissions_rejects_malformed_or_divergent_project_payloads() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = test_rt();
     let invalid_bodies = [
         json!({ "projectId": "", "items": [] }).to_string(),
         json!({ "projectId": "proj_alpha", "items": [{ "id": "psv_1", "projectId": "proj_other", "action": "edit", "resource": "a", "createdMs": 1, "updatedMs": 1 }] }).to_string(),
+        json!({ "projectId": "proj_alpha", "items": [{ "id": "psv_1", "projectId": "proj_alpha", "projectID": "proj_other", "action": "edit", "resource": "a", "createdMs": 1, "updatedMs": 1 }] }).to_string(),
+        json!({ "projectId": " proj_alpha ", "items": [] }).to_string(),
         json!({ "projectId": "proj_alpha", "items": [{ "id": "psv_1", "action": "edit", "resource": "a", "createdMs": "bad", "updatedMs": 1 }] }).to_string(),
+        json!({ "projectId": "proj_alpha", "items": [{ "id": "psv_1", "action": "edit", "resource": "a", "createdMs": 9_007_199_254_740_992u64, "updatedMs": 1 }] }).to_string(),
         "not-json".to_owned(),
     ];
     for body in invalid_bodies {
@@ -218,4 +233,8 @@ fn saved_permissions_rejects_malformed_or_divergent_project_payloads() {
             Some(&SavedPermissionsError::UnexpectedResponse)
         );
     }
+
+    let unauth: crate::history::Error = SavedPermissionsError::Unauthorized.into();
+    assert!(crate::http::is_unauthorized(&unauth));
+    assert!(crate::http::authentication_expired(&unauth));
 }
