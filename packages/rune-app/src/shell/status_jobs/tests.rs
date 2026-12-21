@@ -687,8 +687,8 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
             .messages
             .seed_backend(b3.clone());
         rt.state.status_services.switch_session(&b3);
-        inflight_old_session
-            .reply(
+        let _ = inflight_old_session
+            .try_reply(
                 200,
                 single_job_json("job_stale_session", "ses_2", "image", "running"),
             )
@@ -707,8 +707,8 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         });
         let inflight_old_location = http.accept().await;
         rt.state.status_services.location_moved();
-        inflight_old_location
-            .reply(
+        let _ = inflight_old_location
+            .try_reply(
                 200,
                 single_job_json("job_stale_location", "ses_3", "video", "running"),
             )
