@@ -163,6 +163,44 @@ app [badge_pruning.rs](../packages/rune-app/src/agent/tests/badge_pruning.rs),
 [global_forms_scan.rs](../packages/rune-app/src/agent/tests/global_forms_scan.rs),
 [reconcile/tests.rs](../packages/rune-app/src/workspace/state/idle_markers/reconcile/tests.rs).
 
+## Why can a queued prompt stay visible with its actions disabled?
+
+After an inbox read fails, [the queue](../packages/rune-app/src/chat/queue.rs)
+keeps its rows and marks them stale. The user can still
+[copy text](../packages/rune-app/src/chat/queue/tests/actions_and_navigation.rs).
+Changing delivery, editing or removing a prompt requires a current queue.
+
+Compare two cases in the [queue tests](../packages/rune-app/src/chat/queue/tests/gestures_and_attachments.rs):
+
+- **A newer event arrived.** Removing `m1` leaves `q-att` visible. An empty
+  list marked `authoritative: false` leaves the queue stale. Even an
+  authoritative list captured at revision 1 arrives too late once the
+  [inbox revision](../crates/codenomad-client/src/inbox.rs) reaches 2.
+  The current empty list at revision 2 clears both the row and the error.
+- **A local action succeeded.** Choose **Steer now** on `q1`. The successful
+  PATCH advances `mutation_epoch` to 1 and requests `SyncInbox(1)`. Even
+  with a current revision, the snapshot from epoch 0 would switch `q1`
+  back to `Queue`. [`receive_authoritative`](../packages/rune-app/src/chat/queue/sync.rs)
+  rejects it before replacing the rows.
+
+### What if the conversation was hidden?
+
+In the [cancellation test](../packages/rune-app/src/chat/queue/tests/reconciliation.rs),
+`InboxDelta::Removed` identifies a prompt whose HTTP reply was lost.
+The [event handler](../packages/rune-app/src/chat/events/content.rs)
+settles the matching attempt and drops its optimistic row before checking
+visibility. The hidden tab keeps its suspended queue. If the event was
+already waiting when the tab [suspended](../packages/rune-app/src/chat/reader/lifecycle.rs),
+[`settle_discarded_inbox`](../packages/rune-app/src/chat/reader/sync.rs)
+uses the captured ID to release the same hold on Send.
+
+An empty inbox on return can also mean the prompt reached history. In the
+[bookmark test](../packages/rune-app/src/chat/queue/tests/sync_and_bookmarks.rs),
+the inbox empties before the history page arrives. While `resume_pending`
+is set, [`reconcile_queued_bookmark`](../packages/rune-app/src/chat/reader/reconcile.rs)
+leaves the bookmark on `q-commit`. The incoming page contains a user
+message with that ID, so the reader keeps its place.
+
 ## Rebinding after a worktree move
 
 Suppose window A moves a conversation while window B has a prompt queued
