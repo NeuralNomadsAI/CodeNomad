@@ -73,6 +73,41 @@ share that backend. OpenCode runs as a separate service.
 - **Remote ingress** pairs devices on an admissible direct HTTPS origin or through OpenTunnel (`packages/server-rs/src/auth/remote.rs`, `remote_control/`). The gate uses `route_path` to validate and interpret the target before applying its origin, device and method/path policy. Keep the route decision on the validated path. A revoked device loses its bound sockets; the reviewed server-device catalogue and host-only paths remain separate. Headless `serve --remote-control` starts or resumes the tunnel under the owner lease. The `pair` CLI uses the private loopback route in `packages/server-rs/src/remote_control/cli_pair.rs`.
 - **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_UX.md#conversation-permissions).
 
+### Discarding a temporary project
+
+The [native fixture](../scripts/test-temporary-workspaces-native.mjs) creates
+`scratch.txt`, a parent conversation and a child in a temporary folder. A
+conversation in a second project survives **Discard**. Move the child there,
+however, and deleting the parent could also delete that child. The server
+refuses the whole operation before the first session deletion.
+
+Follow `POST /api/workspaces/{id}/discard` from the
+[close dialog](PROJECTS.md#temporary-projects) to
+[`discard_owned`](../packages/server-rs/src/temporary_workspaces/handlers.rs):
+
+1. [Inventory](../packages/server-rs/src/temporary_workspaces/sessions.rs)
+   scans session pages for the folder and its subfolders, then follows
+   `parentID` queries to find descendants outside the tree. Check activity,
+   session ownership and family boundaries before proceeding.
+2. The server rechecks overlapping tabs and reserves the deletion root
+   against new opens. For explicit discard it checks the folder identity
+   and nested mounts before deleting sessions deepest first. Each native
+   `DELETE` needs a success status or a 404 with `SessionNotFoundError`
+   and the matching `sessionID`.
+3. The server removes the folder, closes the workspace record, then updates
+   the temporary registry. `onlyIfEmpty` uses an empty-directory removal
+   and skips session deletion.
+
+If the caller disconnects, the spawned task can finish. Compare the
+[failure cases](../packages/server-rs/src/temporary_workspaces/tests/discard.rs)
+before interpreting [the tab's recovery](SESSION_RECOVERY.md#when-a-temporary-project-closes):
+
+| Last failure | What remains |
+|---|---|
+| Unconfirmed session deletion | Folder and workspace remain. Earlier deletions stand. |
+| Folder removal after session deletion | The workspace and registry entry remain available for retry. |
+| Registry cleanup | The folder and workspace are already gone. Even HTTP 500 can carry `temporary_not_found`. |
+
 ### Conditional file write path
 
 [`PUT /api/workspaces/{id}/files/content`](../packages/server-rs/src/files/mod.rs)

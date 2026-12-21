@@ -50,6 +50,7 @@ start at the last result you can confirm.
 - [Application shell](UI_SHELL.md): panel toggles, drawers, tabs, session sidebar and native menus.
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
+- Closing a temporary project: follow [Keep or Discard](PROJECTS.md#temporary-projects), [which deletions succeeded](architecture.md#discarding-a-temporary-project) and [what happens to the draft](SESSION_RECOVERY.md#when-a-temporary-project-closes).
 - [Public user help](USER_HELP.md): multilingual static site, stable anchors, local search, app entry points and Pages validation.
 - [Files panel](FILES_PANEL.md): workspace editing, Git changes/history and preview lifecycle. Follow a save through the [editor check](FILES_PANEL.md#saving-a-source-file), [server write](architecture.md#conditional-file-write-path) and [draft recovery](RUNE.md#settling-a-file-save-after-put).
 - Git commits: follow [bulk staging](CACHE_REFRESH_CONVENTIONS.md#a-bulk-git-action-spans-several-requests), [the commit controls](RUNE.md#staging-and-replacing-a-commit-in-changes), [subfolder checks](FILES_PANEL.md#committing-from-a-root-or-subfolder) and [branch replacement](architecture.md#git-commit-replacement-path).
