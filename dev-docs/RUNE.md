@@ -265,7 +265,7 @@ the displayed target as well as the text in the editor.
 
 ### Transcript, history and media
 
-- The Files reader keeps a `StageZoom` per image. It uses `rune_kit::image_zoom::Stage::build_auto` for the initial measurement, then passes the space above the floating controls to `Stage::build`. Rune tracks both rectangles so the fit and pan bounds follow reader resizes. Enlarged attachments and tool images share `Preview::build_auto` with the native bottom zoom and close controls and `Preview::on_key` for bare `←`/`→` stepping across the images actually presented in the same response or attachment group (following locale direction so `←` advances and `→` steps back in RTL locales; collected lazily on `Pictures` via `GalleryScope`, allocating only when images are present; virtualized child-task tool galleries stay isolated from the parent conversation). Stepping runs only at fit scale (`ImageZoom::owns_escape()` consumes bare arrows without switching while zoomed), never wraps or leaks to the transcript, snaps with `Tx::instant()`, preserves the initial `focus_return` anchor on close, fetches offscreen/evicted authorized items on demand through the shared `PictureFetch` path within the decode budget without duplicate reads, skips unavailable images and revalidates user, queued, root-tool and child-tool authority on activation, presentation, navigation, reads and promotions while keeping steady-state and loading checks O(1) via `AuthorityStamp` (transcript revision, child generation, queue content revision and detached flag) and child epochs, reconciled once at the end of the common window poll (`chat::reconcile_preview`). Losing conversation presentation (`show_launcher`, `pending_selection`, `renew_scope`) dismisses gallery overlays and cancels their reads while preserving thumbnails and acquired dimensions. `chat/media.rs` owns `ImageZoom` and `chat/actions.rs` advances its glide. Both views use `Kit::metrics.image_zoom`.
+- The Files reader keeps a `StageZoom` per image. It uses `rune_kit::image_zoom::Stage::build_auto` for the initial measurement, then passes the space above the floating controls to `Stage::build`. Rune tracks both rectangles so the fit and pan bounds follow reader resizes. [Enlarged transcript images](#switching-images-while-a-read-is-pending) use `Preview::build_auto` with the native zoom and close controls. `chat/media.rs` owns `ImageZoom` and `chat/actions.rs` advances its glide. Both views use `Kit::metrics.image_zoom`.
 
 - `chat/reader/` admits bounded history, fences late completions and reconciles with the native stream. Cold prefetch requires an agreeing server, native session, project, directory and undo boundary. A gap or streaming activity leaves the placement-checked first window provisional. Live history governs mutations, prompt receipts and attachment admission. A parked tab retains its observer but releases reader state and resumes around the top reading anchor or tail. Start passive panel and outline reads after the foreground conversation draws its first window, empty state or error.
 - `chat/session_cache.rs` keeps up to 12 recent conversations. Its warm transcript cache retains up to 120 settled rows per session, including message parts, within a total budget of 24 MiB on native hosts or 8 MiB on WebAssembly. The separate prose-only startup snapshot retains up to 32 rows and 48 KiB per session; the native disk file is capped at 1 MiB (`chat/session_cache/disk.rs`).
@@ -274,6 +274,42 @@ the displayed target as well as the text in the editor.
 - `chat/media.rs` and `chat/attachments.rs` keep image sources, filenames and owned download authority separate. `chat/document/local_images.rs` can match an exact normalized absolute path to a completed tool image in the owning conversation. A relative suffix must resolve uniquely and requires complete history: the root history must be attached with no older pages, and a child uses its own verified tool history with no older pages. Unmatched paths fall back to their labels. Public HTTP images load without credentials or a referrer, and Web requires CORS for bytes. Passive raster decoding enforces format, byte and dimension bounds. Owned images can use [deferred references](architecture.md#deferred-transcript-media). Attachment enlargement is keyboard-operable and restores focus on close.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
+
+### Switching images while a read is pending
+
+Open `First.png` with **Enter** in the [navigation tests](../packages/rune-app/src/chat/media/navigation_tests.rs).
+At fit scale, **Right** skips `Notes.txt` and shows `Second.png`. In Hebrew,
+**Left** advances. [The key handler](../packages/rune-app/src/chat/media/view.rs)
+consumes both bare arrows while zoomed. **Escape** fits the image again.
+At fit scale, **Escape** closes the preview and returns focus to `First.png`,
+even after visiting other images.
+
+[`GalleryScope`](../packages/rune-app/src/chat/media/gallery.rs) collects images
+as they appear in one response or attachment group. Navigation stops at
+the ends. A child task has its own gallery.
+
+In the HTTP fixture, `A.png` and `C.png` are ready. `Slow.png` sits between
+them. Trace [`step_preview`](../packages/rune-app/src/chat/media/full_res.rs)
+with the current and pending indices side by side:
+
+1. Open A. The server sees no request for Slow.
+2. Step forward. `GET /slow.png` starts and A stays visible. Step back
+   before the reply. The request disconnects and A stays selected.
+3. Step forward twice. The second step starts from the pending index,
+   reaches C and cancels the new read for Slow. `promote` advances the
+   generation, clears the pending target and resets zoom.
+4. Compare the other fixtures. `Shared.png` reuses a read already in
+   flight for a visible image. A `404` for `Missing.png` moves to C;
+   stepping back skips the failed item and returns to A.
+
+For a disappearing source, follow the [ownership tests](../packages/rune-app/src/chat/media/authority_tests.rs).
+Remove the child while `ChildB.png` is loading. The second **Right**
+lands on C exactly once. Removing the source of the **displayed** image
+closes its preview. At the end of the [window poll](../packages/rune-app/src/main.rs),
+[`reconcile_preview`](../packages/rune-app/src/chat/media/poll.rs) checks
+the transcript revision and row count, child generation, queue revision,
+detached state and child epochs. This catches a queued prompt removed
+after media polling. Leaving the conversation cancels pending preview reads.
 
 ### Downloading a transcript attachment
 
