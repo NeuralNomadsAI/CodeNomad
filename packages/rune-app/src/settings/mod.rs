@@ -176,7 +176,7 @@ pub(crate) fn invalidate_direct(s: &State) {
 #[cfg(any(target_arch = "wasm32", mobile, test))]
 pub(crate) fn close_web(s: &mut State) {
     if s.settings.web.shown() {
-        web::close_panel(s);
+        web::close_for_navigation(s);
     }
 }
 

@@ -265,6 +265,7 @@ impl Panel {
             | self.push.poll(
                 prefs,
                 wake,
+                paired,
                 self.shown && paired && self.section == Section::Notifications,
             )
             | (self.shown && paired && self.section == Section::Info && self.info.poll(prefs, wake))

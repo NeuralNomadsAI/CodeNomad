@@ -90,9 +90,12 @@ impl WebPushState {
         let bound = self.bound.clone();
         self.reset(bound);
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async {
-            let _ = crate::platform::push_web::unsubscribe().await;
-        });
+        {
+            crate::platform::push_web::clear_subscription_changed();
+            wasm_bindgen_futures::spawn_local(async {
+                let _ = crate::platform::push_web::unsubscribe().await;
+            });
+        }
     }
 
     pub(super) fn mark_dirty(&mut self) {
@@ -102,7 +105,13 @@ impl WebPushState {
         }
     }
 
-    pub(super) fn poll(&mut self, prefs: &Preferences, wake: &rune::Waker, active: bool) -> bool {
+    pub(super) fn poll(
+        &mut self,
+        prefs: &Preferences,
+        wake: &rune::Waker,
+        paired: bool,
+        active: bool,
+    ) -> bool {
         let mut changed = false;
         let current = prefs.backend.clone();
         let same = match (&self.bound, &current) {
@@ -167,25 +176,31 @@ impl WebPushState {
             }
         }
 
+        let auth_ready = paired && !prefs.authentication_required();
+        if !auth_ready {
+            self.pending_resync = false;
+            #[cfg(target_arch = "wasm32")]
+            crate::platform::push_web::clear_subscription_changed();
+        }
         #[cfg(target_arch = "wasm32")]
-        if crate::platform::push_web::take_subscription_changed() {
+        if auth_ready && crate::platform::push_web::take_subscription_changed() {
             self.pending_resync = true;
         }
         #[cfg(target_arch = "wasm32")]
-        if self.pending_resync
+        if auth_ready
+            && self.pending_resync
             && !self.busy
             && self.action_rx.is_none()
             && self.capability() == Some(PushCapability::Supported)
             && let Some(backend) = current.clone()
         {
             self.pending_resync = false;
-            let cached = self.status.clone();
             self.busy = true;
             let (tx, rx) = bounded(1);
             self.action_rx = Some((generation, rx));
             let wake = wake.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let outcome = resync_after_subscription_change(&backend, cached).await;
+                let outcome = resync_after_subscription_change(&backend).await;
                 let _ = tx.send(ActionOutcome { result: outcome }).await;
                 wake();
             });
@@ -193,6 +208,7 @@ impl WebPushState {
         }
 
         if active
+            && auth_ready
             && self.dirty
             && self.status_rx.is_none()
             && self.capability() == Some(PushCapability::Supported)
@@ -491,22 +507,9 @@ async fn fetch_status(backend: &Backend) -> Result<(PushStatus, bool), &'static 
 #[cfg(target_arch = "wasm32")]
 async fn resync_after_subscription_change(
     backend: &Backend,
-    cached: Option<PushStatus>,
 ) -> Result<(PushStatus, bool), &'static str> {
-    let status = match cached {
-        Some(status) => status,
-        None => {
-            let (status, browser_sub) = fetch_status(backend).await?;
-            if !status.enabled || !status.subscribed || status.vapid_public_key.is_empty() {
-                return Ok((status, browser_sub));
-            }
-            status
-        }
-    };
+    let (status, browser_sub) = fetch_status(backend).await?;
     if !status.enabled || !status.subscribed || status.vapid_public_key.is_empty() {
-        let browser_sub = crate::platform::push_web::current_subscription()
-            .await
-            .is_some();
         return Ok((status, browser_sub));
     }
     resync_browser_subscription(backend, &status.vapid_public_key, status.preferences, false).await
@@ -555,7 +558,7 @@ mod tests {
         prefs.backend = Some(backend_a);
 
         // First poll binds backend A and starts a status fetch slot.
-        assert!(state.poll(&prefs, &wake, true));
+        assert!(state.poll(&prefs, &wake, true, true));
         assert!(state.status_rx.is_some());
 
         // Deliver a loaded subscribed status.
@@ -574,14 +577,22 @@ mod tests {
         })
         .unwrap();
         state.status_rx = Some((generation, rx));
-        assert!(state.poll(&prefs, &wake, true));
+        assert!(state.poll(&prefs, &wake, true, true));
         assert!(state.browser_subscribed);
         assert!(state.status.as_ref().unwrap().subscribed);
         assert!(state.view(Permission::Granted).is_some());
 
+        // Unpaired poll clears pending_resync without dispatching unauthenticated status/resync.
+        state.pending_resync = true;
+        state.dirty = true;
+        state.poll(&prefs, &wake, false, true);
+        assert!(!state.pending_resync);
+        assert!(state.status_rx.is_none());
+        assert!(state.action_rx.is_none());
+
         // Stale response from an older generation is ignored after backend switch.
         prefs.backend = Some(backend_b);
-        assert!(state.poll(&prefs, &wake, false));
+        assert!(state.poll(&prefs, &wake, true, false));
         assert!(state.status.is_none());
         assert!(!state.browser_subscribed);
         let (stale_tx, stale_rx) = bounded(1);
@@ -599,7 +610,7 @@ mod tests {
             })
             .unwrap();
         state.action_rx = Some((generation, stale_rx));
-        state.poll(&prefs, &wake, false);
+        state.poll(&prefs, &wake, true, false);
         assert!(state.status.is_none());
         assert!(!state.browser_subscribed);
     }
@@ -644,7 +655,7 @@ mod tests {
         let backend = Backend::unauthenticated("http://127.0.0.1:4201/").unwrap();
         let mut prefs = Preferences::default();
         prefs.backend = Some(backend);
-        state.poll(&prefs, &wake, true);
+        state.poll(&prefs, &wake, true, true);
         let old_gen = state.generation;
         state.status = Some(PushStatus {
             enabled: true,

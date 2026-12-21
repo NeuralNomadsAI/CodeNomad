@@ -1,4 +1,6 @@
 //! Direct channel ("Fil direct") state, SSE/HTTP synchronization, and actions.
+#[cfg(test)]
+mod push_tests;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -242,6 +244,8 @@ impl Host {
     pub(crate) fn clear_pending_push_route(&mut self) {
         self.pending_push_route = None;
         self.push_route_in_flight = None;
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::push_web::clear_route_queue();
     }
 
     fn reset_for_backend(&mut self, next: Option<Backend>) {
@@ -353,6 +357,7 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
                 }
                 open_thread(s, tid, tx);
             } else {
+                s.shell.direct.opened = false;
                 crate::shell::notifications::open_history(s, tx);
             }
         }

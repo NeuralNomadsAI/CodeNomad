@@ -16,7 +16,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         crate::platform::push_web::install_listener(&s.wake);
-        if let Some(token) = crate::platform::push_web::take_route_token() {
+        if crate::platform::pairing::required(s) {
+            crate::platform::push_web::clear_route_queue();
+            s.shell.direct.pending_push_route = None;
+        } else if let Some(token) = crate::platform::push_web::take_route_token() {
             s.shell.direct.pending_push_route = Some(token);
         }
     }
@@ -356,7 +359,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    let push_ready = {
+    let auth_blocked = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required);
+    let push_ready = !auth_blocked && {
         #[cfg(target_arch = "wasm32")]
         {
             !crate::platform::pairing::required(s)

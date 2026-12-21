@@ -6,7 +6,7 @@ mod push;
 mod sections;
 mod view;
 
-pub(super) use close::{close as close_panel, finish_server_open};
+pub(super) use close::{close_for_navigation, finish_server_open};
 #[cfg(any(target_arch = "wasm32", mobile))]
 pub(super) use navigation::open_voice;
 pub(super) use navigation::{

@@ -103,7 +103,7 @@ try {
   await writeFile(path.join(staging, 'boot.js'), bootstrap.replace('__RUNE_WEB_MESSAGES__', JSON.stringify(messages)))
   const pushSw = await readFile(new URL('./web-push-sw.mjs', import.meta.url), 'utf8')
   assert.equal(pushSw.split('__RUNE_WEB_PUSH_MESSAGES__').length, 2)
-  await writeFile(path.join(staging, 'push-sw.js'), pushSw.replace('__RUNE_WEB_PUSH_MESSAGES__', JSON.stringify(pushMessages)))
+  await writeFile(path.join(staging, 'push-sw.js'), pushSw.replace('__RUNE_WEB_PUSH_MESSAGES__', () => JSON.stringify(pushMessages)))
   const css = themeCss(theme)
   const pageStyle = await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/web-shell.css'), 'utf8')
   await writeFile(path.join(staging, 'theme.css'), css)

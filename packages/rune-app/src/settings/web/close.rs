@@ -4,7 +4,7 @@ use super::PermissionRequest;
 use super::{AfterPaletteSave, Panel};
 use crate::State;
 
-pub(in crate::settings) fn close(s: &mut State) {
+pub(super) fn close(s: &mut State) {
     let panel = &mut s.settings.web;
     if panel.config_files.busy() || panel.memory_editor.busy() {
         return;
@@ -12,6 +12,16 @@ pub(in crate::settings) fn close(s: &mut State) {
     if panel.general.dismiss_overlay() {
         return;
     }
+    let mut prefs = s.settings.shared.borrow_mut();
+    request_close_panel(panel, &mut prefs);
+}
+
+pub(in crate::settings) fn close_for_navigation(s: &mut State) {
+    let panel = &mut s.settings.web;
+    if panel.config_files.busy() || panel.memory_editor.busy() {
+        return;
+    }
+    let _ = panel.general.dismiss_overlay();
     let mut prefs = s.settings.shared.borrow_mut();
     request_close_panel(panel, &mut prefs);
 }

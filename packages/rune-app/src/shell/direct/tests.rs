@@ -41,7 +41,12 @@ fn focused_key(rt: &Runtime<State>) -> Option<String> {
         .and_then(|e| e.key)
 }
 
-fn make_thread(id: &str, title: &str, unread: u32, messages: Vec<DirectMessage>) -> DirectThread {
+pub(super) fn make_thread(
+    id: &str,
+    title: &str,
+    unread: u32,
+    messages: Vec<DirectMessage>,
+) -> DirectThread {
     let needs_reply = messages
         .iter()
         .rposition(|m| {
@@ -74,7 +79,7 @@ fn make_thread(id: &str, title: &str, unread: u32, messages: Vec<DirectMessage>)
     }
 }
 
-fn agent_msg(
+pub(super) fn agent_msg(
     tid: &str,
     mid: &str,
     kind: MessageKind,
@@ -99,7 +104,7 @@ fn agent_msg(
     }
 }
 
-fn desktop_runtime(size: (f32, f32)) -> Runtime<State> {
+pub(super) fn desktop_runtime(size: (f32, f32)) -> Runtime<State> {
     let mut state = crate::init();
     fixture(&mut state);
     let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
@@ -910,78 +915,5 @@ fn round2_read_error_latch_backend_reset_unfocused_escape_stale_read_unbound_and
         assert!(s.shell.direct.drafts.is_empty());
         assert!(s.shell.direct.thread_dirty.is_none());
         assert!(s.shell.direct.thread_in_flight.is_none());
-    });
-}
-
-#[test]
-fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
-    let mut rt = desktop_runtime((1100.0, 800.0));
-    let thread = make_thread(
-        "dth_push_1",
-        "Push target",
-        1,
-        vec![agent_msg(
-            "dth_push_1",
-            "dmsg_p1",
-            MessageKind::Update,
-            "Deploy ready",
-            vec![],
-            None,
-        )],
-    );
-
-    // 1. Resolved DirectMessage route opens Direct straight into the target thread.
-    rt.update(|s, tx| {
-        s.shell.direct.apply_thread(thread);
-        let generation = s.shell.direct.generation;
-        let (out, rx) = codenomad_client::bounded(1);
-        out.try_send(Ok(Some(PushRouteTarget {
-            kind: PushAlertKind::DirectMessage,
-            thread_id: Some("dth_push_1".into()),
-            workspace_id: None,
-            session_id: None,
-        })))
-        .unwrap();
-        s.shell.direct.push_route_in_flight = Some((generation, rx));
-        poll(s, tx);
-        assert!(s.shell.direct.opened);
-        assert_eq!(s.shell.direct.view, View::Thread("dth_push_1".into()));
-    });
-
-    // 2. Expired (Ok(None)) route token drops cleanly without re-queuing or closing current UI.
-    rt.update(|s, tx| {
-        view::close(s, tx);
-        let generation = s.shell.direct.generation;
-        let (out, rx) = codenomad_client::bounded(1);
-        out.try_send(Ok(None)).unwrap();
-        s.shell.direct.push_route_in_flight = Some((generation, rx));
-        poll(s, tx);
-        assert!(!s.shell.direct.opened);
-        assert!(s.shell.direct.pending_push_route.is_none());
-        assert!(s.shell.direct.push_route_in_flight.is_none());
-    });
-
-    // 3. Opening from push closes the web settings overlay so the Direct thread is visible,
-    //    and pairing loss clears queued/in-flight push routes.
-    rt.update(|s, tx| {
-        crate::settings::set_web_shown_for_test(s, true);
-        s.shell.direct.pending_push_route = Some("rtok_0123456789abcdef_pending".into());
-        crate::chat::events::connection::on_pairing_lost(s);
-        assert!(s.shell.direct.pending_push_route.is_none());
-        assert!(s.shell.direct.push_route_in_flight.is_none());
-
-        open_from_push(
-            s,
-            PushRouteTarget {
-                kind: PushAlertKind::DirectMessage,
-                thread_id: Some("dth_push_1".into()),
-                workspace_id: None,
-                session_id: None,
-            },
-            tx,
-        );
-        assert!(!crate::settings::web_shown_for_test(s));
-        assert!(s.shell.direct.opened);
-        assert_eq!(s.shell.direct.view, View::Thread("dth_push_1".into()));
     });
 }

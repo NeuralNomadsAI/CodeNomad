@@ -65,10 +65,10 @@ function serializeSubscription(sub) {
 }
 
 export function webPushCapability() {
-    if (!window.isSecureContext || !('serviceWorker' in navigator) || !('Notification' in window)) {
-        return 'unsupported'
+    if (!window.isSecureContext) return 'unsupported'
+    if ('serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window) {
+        return 'supported'
     }
-    if ('PushManager' in window) return 'supported'
     if (isIosBrowser() && !isStandalone()) return 'ios_home_screen'
     return 'unsupported'
 }
@@ -261,6 +261,14 @@ pub(crate) fn take_route_token() -> Option<String> {
     })
 }
 
+pub(crate) fn clear_route_queue() {
+    ROUTE_QUEUE.with(|q| q.borrow_mut().clear());
+}
+
 pub(crate) fn take_subscription_changed() -> bool {
     SUB_CHANGED.with(|c| c.replace(false))
+}
+
+pub(crate) fn clear_subscription_changed() {
+    SUB_CHANGED.with(|c| c.set(false));
 }
