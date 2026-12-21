@@ -80,6 +80,37 @@ endpoint untouched.
 - A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
 - Browser clients use the server's manual API dictation path.
 
+## Speak message works but Classic stays silent
+
+Check the reply before tracing audio. [Speak message](../packages/rune-app/src/chat/message_actions/menu.rs)
+passes the message text straight to synthesis. In the [manual playback test](../packages/rune-app/src/composer/p95_composer_tests/voice.rs),
+`msg_a1` contains just `Read this answer aloud.` The first click makes one
+streaming request and reaches `Playing`; the second returns to `Idle`.
+
+Classic asks for a short `spoken` block at the start of the reply. The
+[voice instruction](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch)
+can fail while the prompt still goes through. Follow the three messages in
+the [Classic test](../packages/rune-app/src/composer/live_voice_tests/classic_and_mode_switches.rs):
+
+| Completed assistant message | What happens |
+| --- | --- |
+| `old_1` is present when Classic starts. | The client marks it as seen. |
+| `plain_1` arrives with ordinary prose. | The client marks it as seen and skips synthesis. |
+| `new_1` arrives while paused. | Only `Ready for review.` enters the queue. `Full details.` stays in the transcript. |
+
+In [chat playback](../packages/rune-app/src/chat/speech.rs), `spoken_ids`
+tracks the last 512 IDs marked as seen, including silent replies.
+`extract_conversation_spoken_text` accepts a leading fenced block after
+whitespace. An empty block ends at its closing fence, even when detailed
+prose and a code sample follow. Switching sessions clears the queue and
+marks completed replies in the new session as seen. Paging, detached history
+and child sessions also mark completed replies as seen.
+
+The [Classic controls](../packages/rune-app/src/composer/live_voice/view.rs)
+distinguish **Pause** from **Stop playback**. Pause cancels active synthesis
+or playback and keeps waiting summaries queued. Resume takes the next one.
+Stop playback also clears the queue and leaves Classic enabled.
+
 ## A read-aloud request finishes without sound
 
 Check the two receivers in [chat playback](../packages/rune-app/src/chat/speech.rs).
