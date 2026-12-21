@@ -52,13 +52,26 @@ impl Drop for MockServer {
 
 impl MockServer {
     fn start(replies: Vec<MockReply>) -> Self {
-        Self::start_with(replies, TEMPORARY_CAPABILITIES, None)
+        Self::start_with_state(replies, TEMPORARY_CAPABILITIES, None, json!({}))
+    }
+
+    fn start_with_ui_state(replies: Vec<MockReply>, initial_ui_state: serde_json::Value) -> Self {
+        Self::start_with_state(replies, TEMPORARY_CAPABILITIES, None, initial_ui_state)
     }
 
     fn start_with(
         replies: Vec<MockReply>,
         capabilities_json: &str,
         temporary_list_body: Option<&'static str>,
+    ) -> Self {
+        Self::start_with_state(replies, capabilities_json, temporary_list_body, json!({}))
+    }
+
+    fn start_with_state(
+        replies: Vec<MockReply>,
+        capabilities_json: &str,
+        temporary_list_body: Option<&'static str>,
+        initial_ui_state: serde_json::Value,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -72,7 +85,7 @@ impl MockServer {
         let mut queue = VecDeque::from(replies);
         let handle = thread::spawn(move || {
             let mut event_streams = Vec::new();
-            let mut ui_state = serde_json::json!({});
+            let mut ui_state = initial_ui_state;
             while !stop_flag.load(Ordering::SeqCst) {
                 let Ok((mut stream, _)) = listener.accept() else {
                     break;
