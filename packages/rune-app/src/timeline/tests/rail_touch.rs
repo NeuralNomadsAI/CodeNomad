@@ -337,6 +337,8 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
     let (halt_cmd_tx, _halt_cmd_rx) = codenomad_client::bounded(4);
     rt.update(|s, tx| {
         s.commands = Some(halt_cmd_tx);
+        // Enable anchor commands without starting the outline HTTP read queued by the remount.
+        owner(s).refresh = false;
         owner(s).online = true;
         navigation::seek_message(s, "distant-search-hit", tx);
     });
@@ -473,6 +475,11 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
     rt.frame(0.016);
     rt.poll = Some(crate::poll);
     rt.frame(0.016);
+    assert_eq!(
+        owner(&mut rt.state).scroll.get().rail_glide,
+        Some(0.0),
+        "measure the watchdog from the frame that starts the glide"
+    );
     let glide_wake_origin = rt.clock;
     let before_tap_glide = owner(&mut rt.state).scroll.get().at.offset[1];
     rt.frame(0.016);
