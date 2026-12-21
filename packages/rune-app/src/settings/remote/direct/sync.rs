@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{backend::Backend, platform};
 use codenomad_client::{
-    bounded,
+    TryRecvError, bounded,
     settings::remote::{self, DirectSetting},
 };
 use rune::{TextEdit, Waker};
@@ -188,12 +188,12 @@ impl DirectAccess {
                     }
                     changed = true;
                 }
-                Err(_) if flight.is_closed() => {
+                Err(TryRecvError::Closed) => {
                     self.on_unverified();
                     self.meta_error = Some(ErrorText::Key("rune.connect_error"));
                     changed = true;
                 }
-                Err(_) => {}
+                Err(TryRecvError::Empty) => {}
             }
         }
         if let Some((flight_stamp, flight)) = &self.mode_flight {
@@ -251,7 +251,7 @@ impl DirectAccess {
                     }
                     changed = true;
                 }
-                Err(_) if flight.is_closed() => {
+                Err(TryRecvError::Closed) => {
                     self.mode_flight = None;
                     #[cfg(mobile)]
                     {
@@ -261,7 +261,7 @@ impl DirectAccess {
                     self.mode_error = Some(ErrorText::Key("settings.preferenceSaveFailed"));
                     changed = true;
                 }
-                Err(_) => {}
+                Err(TryRecvError::Empty) => {}
             }
         }
         if let Some((flight_stamp, flight)) = &self.password_flight {
@@ -343,7 +343,7 @@ impl DirectAccess {
                     }
                     changed = true;
                 }
-                Err(_) if flight.is_closed() => {
+                Err(TryRecvError::Closed) => {
                     self.password_flight = None;
                     prefs.clear_direct_access_lock();
                     self.password_error = Some(ErrorText::Key("settings.preferenceSaveFailed"));
@@ -352,7 +352,7 @@ impl DirectAccess {
                     }
                     changed = true;
                 }
-                Err(_) => {}
+                Err(TryRecvError::Empty) => {}
             }
         }
         if self.pending_refresh

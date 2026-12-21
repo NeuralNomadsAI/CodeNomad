@@ -2,6 +2,63 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn delayed_port_save_confirms_by_readback_without_repeating_the_patch() {
+    platform::block_on(async {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let held = release.clone();
+        let config = Arc::new(Mutex::new(json!({"listeningMode":"local"})));
+        let server = MockServer::start_async(move |method, path, body| {
+            let held = held.clone();
+            let config = config.clone();
+            async move {
+                let value = match (method.as_str(), path.as_str()) {
+                    ("GET", "/api/meta") => {
+                        json!({"listeningMode":"local","localRequest":true,"remotePort":9898})
+                    }
+                    ("GET", "/api/storage/config/server?authoritative=1") => {
+                        config.lock().unwrap().clone()
+                    }
+                    ("PATCH", "/api/storage/config/server") => {
+                        held.notified().await;
+                        *config.lock().unwrap() = serde_json::from_str(&body).unwrap();
+                        return (500, "application/json", "{}".into());
+                    }
+                    _ => json!({}),
+                };
+                (200, "application/json", value.to_string())
+            }
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "listener", |s| s.remote.direct.meta_loaded()).await;
+        rt.update(|s, _| {
+            let prefs = s.shared.borrow();
+            s.remote.direct.start_setting(
+                &prefs,
+                prefs.backend.as_ref().unwrap(),
+                &s.wake,
+                remote::DirectSetting::HttpsPort(Some(10443)),
+            );
+            s.remote.poll(&prefs, &s.wake);
+            assert!(!s.remote.direct.mode_idle());
+        });
+        release.notify_one();
+        pump(&mut rt, "confirmed port", |s| {
+            s.remote.direct.restart_notice_shown()
+        })
+        .await;
+        let log = server.log.lock().unwrap();
+        assert_eq!(log.iter().filter(|(m, _, _)| m == "PATCH").count(), 1);
+        assert!(
+            log.iter()
+                .skip_while(|(m, _, _)| m != "PATCH")
+                .any(|(m, path, _)| m == "GET"
+                    && path == "/api/storage/config/server?authoritative=1")
+        );
+    });
+}
+
+#[test]
 fn audit_prefs_listening_change_can_be_undone_before_restart() {
     platform::block_on(async {
         let server = MockServer::start(|method, path, body| {

@@ -79,6 +79,29 @@ one layer cause a conflict. A write can also conflict if the project
 document changed since the read. In that case `edit` rejects the stale
 expectation before replacing the file.
 
+## Did Remote Access save the change?
+
+In the [listening mode test](../packages/rune-app/src/settings/remote/tests/direct_access.rs),
+the server listens on all interfaces. Switch to local access and reopen
+Preferences while the saved configuration read returns `503`. The restart
+notice still reflects the confirmed change. Retry restores editing once
+the configuration is readable again.
+
+For a port or listening mode change, follow
+[`set_direct_setting`](../crates/codenomad-client/src/settings/remote/direct_setting.rs).
+If the PATCH loses its response or returns a server error, the client
+reads `/api/storage/config/server?authoritative=1`. A matching value
+confirms the save. An explicit server error message can remain as a warning.
+The [running addresses](../packages/rune-app/src/settings/remote/direct.rs)
+still come from the live server until restart.
+
+If the server confirmed a change but the UI reports failure, check the
+[direct access](../packages/rune-app/src/settings/remote/direct/sync.rs)
+and [tunnel](../packages/rune-app/src/settings/remote/poll.rs) reply handlers.
+An [empty poll](PROMPT_DELIVERY.md#a-reply-arrives-between-polls) leaves the
+receiver in place. The worker can send its last reply and exit before the
+next poll. Only a receive returning `Closed` indicates a drained channel.
+
 ## When a notification waits for settings
 
 In the [delivery fixture](../packages/rune-app/src/shell/notifications/tests.rs),
