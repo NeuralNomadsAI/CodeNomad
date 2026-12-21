@@ -52,6 +52,16 @@ in recovery. In the [cold switch fixture](../packages/rune-app/src/chat/cross_lo
 switching checkouts twice, A's [Send command](PROMPT_DELIVERY.md) carries
 `draft A edited` and one file. The late result reaches neither draft.
 
+### Releasing the microphone before the recording is ready
+
+The [deferred capture fixture](../packages/rune-app/src/composer/speech_tests.rs)
+releases the microphone and enters Shell mode while the recorder finishes.
+The [capture loop](../packages/rune-app/src/composer/speech/dictation.rs)
+keeps listening after `Empty`. The recorder queues `Finished` and exits.
+The queued audio reaches transcription once, and `preserved during finalization`
+appears in recovery. Cancelling before `Finished` leaves the transcription
+endpoint untouched.
+
 ## Native audio capture and limits
 
 - `packages/rune-app/src/platform/speech/wav.rs` defines `MAX_RECORDING_SECONDS = 120` and `MAX_WAV_BYTES = 44 + PCM_RATE * 2 * MAX_RECORDING_SECONDS`.
