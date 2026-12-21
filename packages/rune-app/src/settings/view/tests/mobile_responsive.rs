@@ -838,14 +838,20 @@ fn desktop_window_defers_host_sections_and_invalidates_stale_intents() {
     rt_close.state.memory_editor.fixture_dirty();
     rt_close.update(|s, tx| s.request_close(tx));
     assert!(rt_close.state.deferred_open.is_none());
-    assert_eq!(rt_close.state.confirm_close, Some(CloseConfirm::Memory));
+    assert!(matches!(
+        rt_close.state.confirm_close,
+        Some(CloseConfirm::Memory)
+    ));
     assert!(!rt_close.state.shared.borrow().memory.visible);
     rt_close.state.shared.borrow_mut().open_section = Some(Section::ConfigFiles);
     rt_close.update(|s, tx| {
         lifecycle::spec().poll.unwrap()(s, 0.0, tx);
     });
     assert!(rt_close.state.deferred_open.is_none());
-    assert_eq!(rt_close.state.confirm_close, Some(CloseConfirm::Memory));
+    assert!(matches!(
+        rt_close.state.confirm_close,
+        Some(CloseConfirm::Memory)
+    ));
     assert!(!rt_close.state.shared.borrow().memory.visible);
     press_key(&mut rt_close, Key::Escape);
     assert!(rt_close.state.confirm_close.is_none());
