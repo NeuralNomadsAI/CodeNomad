@@ -19,7 +19,7 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("GET",r"^/api/panel-scripts/[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}/sources$"),
     ("POST",r"^/api/panel-scripts/[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}/(?:call|worktree|viewport-frame)$"),
     ("PUT",r"^/api/panel-scripts/[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}/data$"),
-    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|git-branches|repository-source|worktrees|pending-requests|sessions/[^/]+/(?:permission-receipts|automations|goal)))?$"),
+    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|git-branches|repository-source|worktrees|pending-requests|permission/saved|sessions/[^/]+/(?:permission-receipts|automations|goal)))?$"),
     ("POST",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+/(?:pause|resume|run)$"),
     ("DELETE",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+$"),
     ("GET PUT",r"^/api/workspaces/[^/]+/sessions/[^/]+/permission-mode$"),

@@ -12,6 +12,7 @@ mod forms_reconcile_tests;
 mod pending_scan_tests;
 mod pending_split_tests;
 mod permissions_tests;
+mod saved_permissions_tests;
 
 pub(super) fn test_backend(addr: std::net::SocketAddr, session: &str) -> Backend {
     let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
