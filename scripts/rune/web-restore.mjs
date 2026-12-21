@@ -14,7 +14,7 @@ import {mobileDrawersBrowser} from './web-mobile-drawers.mjs'
 import {keyboardViewport} from './web-keyboard-viewport.mjs'
 import {outlineRestore} from './web-outline-restore.mjs'
 import {themeNumbers} from './web-shell.mjs'
-import {privateWebFixture,appendPrivateFile,assertPrivateDirStat,bundleAssetPaths,createPrivateOutputDir,privateChromiumEnv,workspacePolicy,writeExclusivePrivateFile,writePrivateFile} from './web-workspace-policy.mjs'
+import {GITHUB_STARS_URL,githubStarsResponse,privateWebFixture,appendPrivateFile,assertPrivateDirStat,bundleAssetPaths,createPrivateOutputDir,privateChromiumEnv,workspacePolicy,writeExclusivePrivateFile,writePrivateFile} from './web-workspace-policy.mjs'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const {values}=parseArgs({options:{url:{type:'string'},project:{type:'string'},'storage-state':{type:'string'},'target-pid':{type:'string'},'launcher-pid':{type:'string'},out:{type:'string'},executable:{type:'string'},workspace:{type:'string'},'pending-open':{type:'boolean'},'file-wrap':{type:'boolean'},'mobile-drawers':{type:'boolean'},'keyboard-viewport':{type:'boolean'},outline:{type:'boolean'}}})
@@ -97,8 +97,7 @@ const results=[]
 const runMode=['pending-open','file-wrap','mobile-drawers','keyboard-viewport','outline'].find(mode=>values[mode])??'restore'
 // Passive reads from the fixture document stay local. The reader and drawers use real file listings.
 const restoreRead=async(req,requested,policy)=>{
-  if(requested.href==='https://api.github.com/repos/NeuralNomadsAI/CodeNomad')
-    return {json:{stargazers_count:0},headers:{'Access-Control-Allow-Origin':url.origin}}
+  if(requested.href===GITHUB_STARS_URL)return githubStarsResponse(url.origin,0)
   const p=requested.pathname,q=requested.searchParams,directory=values.project,location={directory}
   if(requested.origin!==url.origin||!/^\/(?:api|workspaces)\//.test(p)||!(await req.allHeaders()).cookie)return
   if(p==='/api/speech/capabilities'&&!q.size)return {json:{available:false,configured:false}}

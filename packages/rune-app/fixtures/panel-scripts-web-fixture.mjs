@@ -3,7 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import path from 'node:path'
 import {activateControl,launchChromium} from '../../../scripts/rune/web-chromium.mjs'
-import {bundleAssetPaths} from '../../../scripts/rune/web-workspace-policy.mjs'
+import {bundleAssetPaths,routeGithubStars} from '../../../scripts/rune/web-workspace-policy.mjs'
 
 const bundle = path.resolve(process.argv[2] ?? 'target/rune-web-connected')
 const files = await bundleAssetPaths(bundle)
@@ -163,6 +163,7 @@ try {
   const page = await browser.newPage({viewport:{width:1280,height:800},colorScheme:'dark'})
   page.on('pageerror', err => errors.push(`pageerror: ${err.message}`))
   page.on('console', msg => { if (msg.type() === 'error') errors.push(`console: ${msg.text()}`) })
+  await routeGithubStars(page, origin)
   await page.goto(`${origin}/?locale=en`)
 
   const click = async (locator, timeout = 15_000) => {
