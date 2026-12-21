@@ -299,7 +299,7 @@ fn narrow_mobile_twelve_step_delta_chart_preserves_accessible_steps() {
                         on_key: Box::new(|_: &mut (), _, _| false),
                     },
                 );
-                layout::with_overlays(col().full_width().full_height(), [dlg])
+                layout::with_overlays(col().full_width().full_height(), vec![dlg])
             })
         },
         (360.0, 640.0),
