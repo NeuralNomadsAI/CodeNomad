@@ -99,6 +99,7 @@ impl Window {
             self.confirm_close = Some(CloseConfirm::Memory);
         } else {
             self.closing = true;
+            self.memory_deferred = false;
             self.opencode.close();
             use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
             close_secondary(SETTINGS_WINDOW_ID);
