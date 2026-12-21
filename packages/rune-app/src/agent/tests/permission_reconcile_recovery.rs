@@ -57,11 +57,17 @@ fn failed_external_permission_reply_and_refresh_controls_invalidate_stale_deferr
     );
     ui.selected = "perm_ext".into();
     ui.poll();
-    let detail_gen = match perm_rx.try_recv().unwrap() {
-        super::super::PendingJob::PermissionDetail(Some(sid), id, g) => {
+    let (detail_gen, detail_req) = match perm_rx.try_recv().unwrap() {
+        super::super::PendingJob::PermissionDetail {
+            target_session: Some(sid),
+            id,
+            generation: g,
+            request_id: r,
+            ..
+        } => {
             assert_eq!(sid, "ses_b");
             assert_eq!(id, "perm_ext");
-            g
+            (g, r)
         }
         _ => panic!("expected initial PermissionDetail fetch"),
     };
@@ -72,6 +78,7 @@ fn failed_external_permission_reply_and_refresh_controls_invalidate_stale_deferr
     out.try_send(super::super::Result::PermissionDetail(
         "perm_ext".into(),
         detail_gen,
+        detail_req,
         Some(Permission {
             diff: Some(stale_diff.clone()),
             ..deferred_perm.clone()
@@ -122,11 +129,17 @@ fn failed_external_permission_reply_and_refresh_controls_invalidate_stale_deferr
     );
     assert_eq!(ui.permissions[0].diff, Some(PermissionDiff::Deferred));
     // And poll() must have queued a fresh PermissionDetail fetch for the updated diff.
-    let refetch_gen = match perm_rx.try_recv().unwrap() {
-        super::super::PendingJob::PermissionDetail(Some(sid), id, g) => {
+    let (refetch_gen, refetch_req) = match perm_rx.try_recv().unwrap() {
+        super::super::PendingJob::PermissionDetail {
+            target_session: Some(sid),
+            id,
+            generation: g,
+            request_id: r,
+            ..
+        } => {
             assert_eq!(sid, "ses_b");
             assert_eq!(id, "perm_ext");
-            g
+            (g, r)
         }
         _ => panic!("expected fresh PermissionDetail fetch after failed external reply"),
     };
@@ -137,6 +150,7 @@ fn failed_external_permission_reply_and_refresh_controls_invalidate_stale_deferr
     out.try_send(super::super::Result::PermissionDetail(
         "perm_ext".into(),
         refetch_gen,
+        refetch_req,
         Some(Permission {
             diff: Some(fresh_diff.clone()),
             ..deferred_perm.clone()
@@ -468,16 +482,23 @@ fn failed_own_permission_reply_invalidates_only_acted_loaded_detail() {
     );
     ui.selected = "perm_own".into();
     ui.poll();
-    let detail_gen = match perm_rx.try_recv().unwrap() {
-        super::super::PendingJob::PermissionDetail(None, id, g) => {
+    let (detail_gen, detail_req) = match perm_rx.try_recv().unwrap() {
+        super::super::PendingJob::PermissionDetail {
+            target_session: None,
+            id,
+            generation: g,
+            request_id: r,
+            ..
+        } => {
             assert_eq!(id, "perm_own");
-            g
+            (g, r)
         }
         _ => panic!("expected own PermissionDetail fetch"),
     };
     out.try_send(super::super::Result::PermissionDetail(
         "perm_own".into(),
         detail_gen,
+        detail_req,
         Some(Permission {
             diff: Some(own_diff.clone()),
             ..perm_own

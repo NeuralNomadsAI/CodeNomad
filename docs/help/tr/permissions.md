@@ -49,6 +49,15 @@ Tamamlanan OpenCode soru araçları geçmişte soruyu, seçili yanıtı, seçene
 
 Başka bir istemci isteği sonuçlandırırsa istek buradan kaybolabilir. Zaman aşımından veya başarısız bir yanıttan sonra tekrar yanıt vermeye karar vermeden önce kesinti panelinin bekleyen isteği güncellemesini bekleyin.
 
+### Korumalı otomasyon ve yayınlama ayrıntılarını inceleme {#protected-permission-details}
+
+Gözetimsiz zamanlanmış otomasyonlara ve yapı yayınlamalarına yönelik korumalı istekler, siz incelemeyi talep edene kadar yalnızca özetlerini (işlem, kaynaklar ve varsa **Her Zaman İzin Ver kapsamı**) gösterir. İsteğe bağlı olarak tam ayrıntıları almak için paneli genişletin ve **Ayrıntıları yükle** (yükleme hatasından sonra **Yeniden dene**) düğmesini seçin. Paneli daraltmak, başka bir isteğe geçmek, yenilemek, çevrimdışı olmak veya reddetmek yüklenen ayrıntıları temizler.
+
+- **Gözetimsiz otomasyonlar**, **Gözetimsiz zamanlanmış çalıştırma** göstergesini, **Otomasyon** adını, **Tetikleyici** zamanlamasını (`at`, `every` veya `cron`, tanımlıysa saat dilimiyle birlikte) ve tam **Shell komutu** ya da tam **Kod** ile bildirilen tüm **Araçlar** listesini gösterir. Uzun komutlar veya kodlar sayfalara bölünür (**Önceki sayfa** / **Sonraki sayfa**) ve herhangi bir **İstenen diff** bölümünden ayrı olarak kendi **Komutu kopyala** / **Kodu kopyala** eylemine sahiptir.
+- **Yapı yayınlamaları**, **Görünürlük** (**Yerel**, **Özel** veya **Herkese açık**), **Başlık**, **Sağlayıcı** ve **Hedef** bilgilerini gösterir.
+
+Bu görünüm salt okunurdur. Korumalı otomasyon ve yayınlama isteklerinde tüm ayrıntılar yüklendikten sonra bile (ve ayrıntılar kullanılamadığında) **Bir Kez İzin Ver** ve **Her Zaman İzin Ver** devre dışı kalır. İsteğe bağlı geri bildirimle **Reddet** kullanılabilir durumda kalır.
+
 ## İzin makbuzlarını okuma {#permission-receipts}
 
 1. Yerel araç kartları gizlenmiş olsa bile, ilgili konuşma dökümü içeriğinin yanında **İzin kararları** öğesini arayın.

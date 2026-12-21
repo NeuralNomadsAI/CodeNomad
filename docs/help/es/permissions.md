@@ -49,6 +49,15 @@ La aprobación puede permitir que la herramienta se ejecute de inmediato. Los l�
 
 Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Tras un tiempo de espera agotado o un fallo al responder, espera a que el panel actualice la solicitud pendiente antes de decidir si respondes de nuevo.
 
+### Consultar detalles de automatizaciones y publicaciones protegidas {#protected-permission-details}
+
+Las solicitudes protegidas de automatizaciones programadas sin supervisión y publicaciones de artefactos muestran solo su resumen (operación, recursos y cualquier **Alcance de Permitir siempre**) hasta que pides consultarlas. Despliega el panel y elige **Cargar detalles** (o **Reintentar** tras un error de carga) para obtener los detalles completos bajo demanda. Plegar el panel, cambiar de solicitud, actualizar, perder la conexión o denegar borra los detalles cargados.
+
+- **Automatizaciones sin supervisión**: muestran el indicador **Ejecución programada sin supervisión**, el nombre de **Automatización**, el **Disparador** (`at`, `every` o `cron`, con su zona horaria si está definida) y el **Comando shell** exacto o el **Código** exacto junto con todas las **Herramientas** declaradas. Los comandos o códigos largos se dividen en páginas (**Página anterior** / **Página siguiente**) con su propia acción **Copiar comando** / **Copiar código**, independiente de cualquier **Diff solicitado**.
+- **Publicaciones de artefactos**: muestran **Visibilidad** (**Local**, **Privado** o **Público**), **Título**, **Proveedor** y **Destino**.
+
+Esta consulta es de solo lectura. **Permitir una vez** y **Permitir siempre** permanecen desactivados en las solicitudes protegidas de automatización y publicación incluso después de cargar todos los detalles (y siempre que los detalles no estén disponibles). **Denegar**, con comentarios opcionales, sigue disponible.
+
 ## Leer los comprobantes de permisos {#permission-receipts}
 
 1. Busca **Decisiones de permisos** junto al contenido asociado de la transcripción, incluso cuando las tarjetas nativas de herramientas estén ocultas.

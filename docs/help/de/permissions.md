@@ -49,6 +49,15 @@ Eine Genehmigung kann die Werkzeugausführung sofort freigeben. Diff-/Lesegrenze
 
 Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Warten Sie nach einer Zeitüberschreitung oder fehlgeschlagenen Antwort, bis das Dock die offene Anfrage aktualisiert hat, bevor Sie entscheiden, ob Sie noch einmal antworten.
 
+### Geschützte Automatisierungs- und Veröffentlichungsdetails prüfen {#protected-permission-details}
+
+Geschützte Anfragen für geplante unbeaufsichtigte Automatisierungen und Artefakt-Veröffentlichungen zeigen zunächst nur ihre Zusammenfassung (Vorgang, Ressourcen und gegebenenfalls **Bereich für „Immer erlauben“**). Klappen Sie das Dock auf und wählen Sie **Details laden** (oder nach einem Ladefehler **Erneut versuchen**), um die vollständigen Prüfdetails bei Bedarf abzurufen. Beim Einklappen des Docks, Wechseln der Anfrage, Aktualisieren, Trennen der Verbindung oder Ablehnen werden die geladenen Details wieder entfernt.
+
+- **Unbeaufsichtigte Automatisierungen** zeigen den Hinweis **Geplante unbeaufsichtigte Ausführung**, den Namen unter **Automatisierung**, den **Auslöser** (`at`, `every` oder `cron` samt Zeitzone, sofern gesetzt) sowie entweder den genauen **Shell-Befehl** oder den genauen **Code** zusammen mit allen angegebenen **Werkzeugen**. Lange Befehle oder langer Code werden in Seiten aufgeteilt (**Vorherige Seite** / **Nächste Seite**) mit eigener Aktion **Befehl kopieren** / **Code kopieren**, getrennt von jedem **Angefordertes Diff**.
+- **Artefakt-Veröffentlichungen** zeigen **Sichtbarkeit** (**Lokal**, **Privat** oder **Öffentlich**), **Titel**, **Anbieter** und **Ziel**.
+
+Diese Ansicht ist schreibgeschützt. **Einmalig erlauben** und **Immer erlauben** bleiben bei geschützten Automatisierungs- und Veröffentlichungsanfragen auch nach dem Laden aller Details (und immer, wenn Details nicht verfügbar sind) deaktiviert. **Ablehnen** mit optionalem Feedback bleibt verfügbar.
+
 ## Berechtigungsbelege lesen {#permission-receipts}
 
 1. Suchen Sie **Berechtigungsentscheidungen** neben dem zugehörigen Verlaufsinhalt, auch bei ausgeblendeten nativen Werkzeugkarten.

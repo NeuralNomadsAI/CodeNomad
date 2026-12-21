@@ -273,6 +273,7 @@ impl Ui {
                         .find(|p| {
                             p.id == id
                                 && !self.is_own_permission(p)
+                                && p.detail.is_none()
                                 && p.diff != Some(PermissionDiff::Deferred)
                         })
                         .cloned()
@@ -291,8 +292,7 @@ impl Ui {
                         continue;
                     }
                     if let Some(ref loaded) = loaded_detail
-                        && perm.id == loaded.id
-                        && perm.diff == Some(PermissionDiff::Deferred)
+                        && Self::can_graft_external_diff(loaded, &perm)
                     {
                         perm.diff = loaded.diff.clone();
                         perm.supported &= loaded.supported;
@@ -311,14 +311,10 @@ impl Ui {
                         combined.push(existing.clone());
                     }
                 }
-                if let Some(loaded_id) = &self.permission_detail_loaded
-                    && !combined.iter().any(|p| p.id == *loaded_id)
-                {
-                    self.permission_detail_loaded = None;
-                }
                 self.permission_detail_failed = None;
                 self.permissions = combined;
                 self.sync_permission_aux_state();
+                self.reconcile_permission_detail_tracking();
             }
             self.external_observations
                 .retain(|(form, id), (sid, _, _)| {

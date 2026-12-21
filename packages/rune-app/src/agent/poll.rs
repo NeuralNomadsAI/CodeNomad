@@ -125,8 +125,8 @@ impl Ui {
                         self.sync_error();
                     }
                 }
-                Result::PermissionDetail(id, generation, detail) => {
-                    self.apply_permission_detail(id, generation, detail);
+                Result::PermissionDetail(id, generation, request_id, detail) => {
+                    self.apply_permission_detail(id, generation, request_id, detail);
                 }
                 Result::SessionForms(session_forms, generation) => {
                     self.session_forms_reading = false;
