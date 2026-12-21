@@ -152,6 +152,30 @@ fences are process-local. Checkout links may resolve outside the root. OS rename
 and in-place writes omit atomic inode or hash checks; an outside edit after final
 verification can race publication.
 
+### Saving an OpenCode configuration file
+
+[`PUT /api/config-files/{id}/content`](../packages/server-rs/src/settings/config_files.rs)
+maps `opencode-global-config` to `opencode.json` and
+`opencode-global-config-jsonc` to `opencode.jsonc` in the
+[daemon's global directory](OPENCODE_RUNTIME_SETUP.md#finding-the-config-files-directory).
+
+1. **Destination.** In the [directory change fixture](../packages/server-rs/src/opencode_settings/tests/config_and_panel.rs),
+   the daemon switches to `new-global` during Save. `save_current` checks
+   the directory again under `CONFIG_FILE_WRITES`. The request returns
+   409, leaving the original intact and the new file absent.
+2. **Version.** `read_current` reads up to 4 MiB. The version covers the
+   resolved path, existence and raw bytes. If another editor creates an
+   empty file where none existed, the supplied `expectedVersion` now
+   differs and Save returns 409. Omitting it skips this comparison.
+3. **Write.** `write_current` reopens an existing regular file in place
+   or creates a missing file exclusively. The lock serializes Config Files
+   saves in one server process. External edits can race the reopen.
+
+Success returns 204 with the new version in `ETag`. In the partial write
+test, only the first byte of `{}` reaches the writer. The server returns
+500 with `config_file_partial_write`. Follow [draft recovery](SETTINGS.md#recovering-a-config-files-draft)
+to see what the editor keeps.
+
 ### Git commit replacement path
 
 Suppose the user selects **Replace** while `main` points to commit `A`.

@@ -58,6 +58,7 @@ start at the last result you can confirm.
 - Notifications: [verify a question or completion](architecture.md#checking-a-question-or-completion-before-notifying), [check delivery settings](SETTINGS.md#when-a-notification-waits-for-settings) and [follow a click back to the conversation](architecture.md#following-a-notification-back-to-its-conversation).
 - Background Shells: [which processes belong to the workspace](OPENCODE_COMPATIBILITY.md#background-shell-inventory) and [how to follow output and stop a process](UI_SHELL.md#following-a-background-shell).
 - [Settings and Preferences](SETTINGS.md): settings rows, the Preferences window, Providers/Web search, Stats and notifications.
+- Config Files: [locate the daemon's directory](OPENCODE_RUNTIME_SETUP.md#finding-the-config-files-directory), [check which file Save targets](architecture.md#saving-an-opencode-configuration-file) and [trace a draft that becomes dirty on reconnect](SETTINGS.md#recovering-a-config-files-draft).
 - [Projects and tabs](PROJECTS.md): closing tabs, temporary workspaces, the new-instance launcher and Git-unavailable mode.
 - Closing a temporary project: follow [Keep or Discard](PROJECTS.md#temporary-projects), [which deletions succeeded](architecture.md#discarding-a-temporary-project) and [what happens to the draft](SESSION_RECOVERY.md#when-a-temporary-project-closes).
 - [Public user help](USER_HELP.md): multilingual static site, stable anchors, local search, app entry points and Pages validation.
