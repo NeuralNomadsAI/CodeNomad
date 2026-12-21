@@ -139,9 +139,31 @@ Memory and **Tidy up** use the owning backend on local and direct connections. B
 
 `packages/rune-app/src/settings/memory/seen.rs` records the successful read's `observedAt` while Entries is expanded, including when opening Entries displays a snapshot fetched while folded. The consultation mark is keyed by backend and namespace and advances monotonically in the native preference store or Web local storage. A visit keeps the prior mark as its baseline across refreshes. An entry shows **New** if its creation is after that baseline, or **Modified** if only its update is after the baseline. Flagged entries retain **Needs review**.
 
-The disclosure starts folded and renders rows when expanded. Its summary repeats **New**, **Modified** and **Needs review** badges from the rows. Failed reads leave the previous consultation mark intact and report a retryable error. The editor asks for confirmation on explicit dismissal of a draft with unsaved edits or on reload of a conflicting entry. The native and embedded Preferences close flows also prompt for an unsaved memory draft after checking configuration and palette drafts. A backend owner change resets the editor immediately, including any unsaved edits (`packages/rune-app/src/settings/memory/editor.rs`). Review reads revalidate backend identity across asynchronous work; unknown write outcomes reconcile through the current scope snapshot (`packages/rune-app/src/settings/memory/review.rs`). `memory.changed` and connection recovery invalidate the relevant review.
+The disclosure starts folded and renders rows when expanded. Its summary repeats **New**, **Modified** and **Needs review** badges from the rows. Failed reads leave the previous consultation mark intact and report a retryable error. The editor asks for confirmation on explicit dismissal of a draft with unsaved edits or on reload of a conflicting entry. The native and embedded Preferences close flows also prompt for an unsaved memory draft after checking configuration and palette drafts. A backend owner change resets the editor immediately, including any unsaved edits (`packages/rune-app/src/settings/memory/editor.rs`). Review reads revalidate backend identity across asynchronous work. `memory.changed` and connection recovery invalidate the relevant review.
 
 If transport or backend verification is lost, Rune retains the last verified snapshot and open drafts in state. **Entries** is read-only while Preferences can retry and the selected scope is available, and hidden when reauthentication is required. In Project scope, an offline target hides **Entries** and shows **Memory is unavailable.** while retaining the snapshot and draft. Reauthentication to the same server and scope keeps the draft and refreshes the snapshot to confirm revisions.
+
+### Did the memory change survive a lost reply?
+
+Follow the two [Preferences tests](../packages/rune-app/src/settings/preferences/tests/memory.rs)
+that drop the HTTP response after receiving the write. In both, the
+[review](../packages/rune-app/src/settings/memory/review/sync.rs) records an
+`Uncertain` outcome, checks the session directory again and fetches the list.
+[`confirmed_by`](../packages/rune-app/src/settings/memory/review.rs) first
+checks the server, scope, project context and `scopeKey`.
+
+- **Save.** The entry at `/repo` changes from `Before` to `After`. The
+  [editor](../packages/rune-app/src/settings/memory/editor.rs) stays submitted
+  [during the read](../packages/rune-app/src/settings/memory/review/actions.rs).
+  The same ID now has a different revision and exactly the submitted title,
+  type and text. The review confirms the save and the editor closes without
+  a discard prompt. If the same target returns mismatched fields, the editor
+  keeps the draft and shows the error.
+- **Forget.** An absent ID confirms deletion only in the original namespace.
+  Here the Git remote changes while the directory remains `/repo`. The new
+  `scopeKey` comes with an empty list. **Entries** shows that list while
+  [native Preferences](../packages/rune-app/src/settings/preferences/drain.rs)
+  still counts the deletion as unconfirmed.
 
 ## Cleanup sessions from Preferences
 
