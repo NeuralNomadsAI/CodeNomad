@@ -17,6 +17,10 @@ fn active_bubble_keeps_a_single_logical_wake_deadline_across_idle_frames() {
         },
         BubbleOptions::Default,
     );
+    // With the viewport probe already measured, poll no longer requests startup frames, so
+    // the bubble's wake is the only deadline.
+    s.shell
+        .measure(900.0, 650.0, false, false, &mut rune::Tx::default());
     let mut rt = rune::Runtime::new(s, crate::view, (900.0, 650.0), rune::Env::new(false, 1.0));
     rt.poll = Some(crate::poll);
     rt.frame(0.0);

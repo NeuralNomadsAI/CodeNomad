@@ -56,6 +56,8 @@ pub struct Panels {
     pub(crate) touch_override: bool,
     #[cfg(test)]
     pub(super) test_orientation_pending: Option<Option<bool>>,
+    measured: bool,
+    first_wake_attempts: u8,
 }
 impl Default for Panels {
     fn default() -> Self {
@@ -91,6 +93,8 @@ impl Default for Panels {
             touch_override: false,
             #[cfg(test)]
             test_orientation_pending: None,
+            measured: false,
+            first_wake_attempts: 0,
         }
     }
 }
@@ -236,6 +240,15 @@ impl Panels {
         panel_overlay_open: bool,
         tx: &mut Tx,
     ) -> (bool, Option<usize>) {
+        // The viewport probe's on_layout callback is queued as a rune action that a fully idle
+        // window may never deliver (nothing requests the next frame), leaving the docked side
+        // panels hidden until pointer input. Ask for the next frame from the poll until the
+        // probe has first measured; the attempt cap keeps a pathological window from waking
+        // forever.
+        if !self.measured && self.first_wake_attempts < 8 {
+            self.first_wake_attempts += 1;
+            tx.wake_after(std::time::Duration::ZERO);
+        }
         let _ = (wake, panel_overlay_open);
         let tab_scroll_changed = self.tab_strip.poll_scroll(tx);
         #[cfg(target_arch = "wasm32")]
@@ -301,6 +314,7 @@ impl Panels {
         panel_overlay_open: bool,
         tx: &mut Tx,
     ) -> Option<usize> {
+        self.measured |= width > 0.0;
         if width > 0.0 && !self.right_width_initialized {
             self.preferred[1] = shell::default_right_panel(width);
             self.right_width_initialized = true;

@@ -37,6 +37,48 @@ fn orientation_before_resize_preserves_portrait_with_ime() {
 }
 
 #[test]
+fn poll_requests_a_frame_until_the_viewport_probe_first_measures() {
+    let mut s = init();
+    fixture(&mut s);
+    let mut tx = Tx::default();
+    crate::shell::poll(&mut s, &mut tx);
+    assert!(
+        tx.wakes.contains(&std::time::Duration::ZERO),
+        "unmeasured shell poll must request the next frame: {:?}",
+        tx.wakes
+    );
+}
+
+#[test]
+fn poll_stops_requesting_startup_wakes_after_the_cap() {
+    let mut s = init();
+    let mut requested = Vec::new();
+    for _ in 0..10 {
+        let mut tx = Tx::default();
+        crate::shell::poll(&mut s, &mut tx);
+        requested.push(tx.wakes.contains(&std::time::Duration::ZERO));
+    }
+    assert!(
+        requested[..8].iter().all(|&asked| asked),
+        "poll must request the next frame on the first 8 polls while unmeasured: {requested:?}"
+    );
+    assert!(
+        !requested[8..].iter().any(|&asked| asked),
+        "poll must stop requesting frames once the attempt cap is reached: {requested:?}"
+    );
+}
+
+#[test]
+fn poll_stops_requesting_frames_once_the_probe_has_measured() {
+    let mut s = init();
+    let mut tx = Tx::default();
+    s.shell.measure(1400.0, 900.0, false, false, &mut tx);
+    let mut tx = Tx::default();
+    crate::shell::poll(&mut s, &mut tx);
+    assert!(tx.wakes.is_empty(), "residual wakes: {:?}", tx.wakes);
+}
+
+#[test]
 fn context_gauge_stays_full_above_input_limit() {
     let mut s = init();
     fixture(&mut s);

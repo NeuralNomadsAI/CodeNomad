@@ -323,7 +323,15 @@ mod tests {
             rune::Env::new(false, 1.0),
         );
         rt.poll = Some(crate::poll);
-        rt.frame(1.0);
+        // Poll requests next frames at startup until the viewport probe first measures;
+        // this harness renders no view, so run past those requests before asserting a
+        // quiet deadline.
+        for _ in 0..16 {
+            rt.frame(1.0 / 60.0);
+            if rt.wake_deadline().is_none() {
+                break;
+            }
+        }
         assert!(rt.wake_deadline().is_none());
         rt.state
             .documents
