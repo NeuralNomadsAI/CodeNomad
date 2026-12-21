@@ -286,7 +286,8 @@ even after visiting other images.
 
 [`GalleryScope`](../packages/rune-app/src/chat/media/gallery.rs) collects images
 as they appear in one response or attachment group. Navigation stops at
-the ends. A child task has its own gallery.
+the ends. Each tool call in a [child task](../packages/rune-app/src/chat/tools/task/steps.rs)
+has its own gallery.
 
 In the HTTP fixture, `A.png` and `C.png` are ready. `Slow.png` sits between
 them. Trace [`step_preview`](../packages/rune-app/src/chat/media/full_res.rs)
