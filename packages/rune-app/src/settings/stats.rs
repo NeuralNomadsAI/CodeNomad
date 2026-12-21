@@ -233,7 +233,8 @@ impl Dashboard {
             self.stale = true;
             return new_scope || changed || lost;
         }
-        if !self.visible {
+        let became_visible = !self.visible;
+        if became_visible {
             self.visible = true;
             self.invalidate(now + EVENT_DEBOUNCE);
         }
@@ -244,7 +245,7 @@ impl Dashboard {
         } else if previous[1] != hints[1] && self.window_anchor_to.is_none() && !blocks_passive {
             self.invalidate((now + EVENT_DEBOUNCE).max(self.activity_after));
         }
-        let mut paint = new_scope || changed || previous != hints;
+        let mut paint = new_scope || changed || became_visible || previous != hints;
         paint |= self.drain_flight(now);
         if let Some(due) = self.due.filter(|_| !self.busy) {
             if due <= now {

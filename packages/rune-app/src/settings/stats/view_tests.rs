@@ -442,7 +442,7 @@ fn next_period_to_initial_window_keeps_anchor_and_latest_action_with_focus() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn hide_cancels_filtered_flight_and_return_revalidates_without_workspace_leak() {
-    use super::{Flight, FlightKind};
+    use super::{EVENT_DEBOUNCE, Flight, FlightKind};
     use crate::settings::providers::Target;
     use codenomad_client::{TryRecvError, bounded, settings::stats::Proof};
     use std::sync::Arc;
@@ -490,13 +490,25 @@ fn hide_cancels_filtered_flight_and_return_revalidates_without_workspace_leak() 
     assert_eq!(rt.state.tools, ToolMode::Detail);
     assert_eq!(rt.state.window_offset, 1);
 
-    // Returning schedules revalidation of the active filtered view.
+    // Returning redraws immediately for control activation and schedules debounced revalidation.
     rt.update(|d, tx| {
         assert!(d.poll(Some(&target), true, &wake, 3.0, tx));
     });
     assert!(rt.state.visible);
     assert!(rt.state.due.is_some());
+    assert_eq!(rt.state.due, Some(3.0 + EVENT_DEBOUNCE));
+    assert!(!rt.state.busy);
+    assert!(rt.state.flight.is_none());
     assert!(!rt.state.restore);
+
+    // A second poll before the debounce deadline keeps the scheduled read without repainting again.
+    rt.update(|d, tx| {
+        assert!(!d.poll(Some(&target), true, &wake, 3.0 + EVENT_DEBOUNCE / 2.0, tx));
+    });
+    assert!(rt.state.visible);
+    assert_eq!(rt.state.due, Some(3.0 + EVENT_DEBOUNCE));
+    assert!(!rt.state.busy);
+    assert!(rt.state.flight.is_none());
 
     // Switching workspace resets filters back to the default Service view.
     let other_backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
