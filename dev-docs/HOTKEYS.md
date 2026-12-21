@@ -24,6 +24,29 @@ mode and live voice before checking for an abort. Both the composer and
 In a conversation with placement resolved, either a running phase or a
 running agent is enough to keep the stop shortcut active.
 
+## Did Mod+B reach the running session?
+
+With the default **Move blocking tools to background** shortcut, the
+[keyboard fixture](../packages/rune-app/src/shell/shortcuts_tests/active_catalog.rs)
+records no request while idle. Once `session-1` is running, the same keys
+send `POST /workspaces/ws-m4/instance/api/session/session-1/background`.
+
+If the request is missing, check the [composer](../packages/rune-app/src/composer/view/input.rs)
+for an active composition or a repeated key event. Both the composer and
+the [shell dispatcher](../packages/rune-app/src/shell/shortcuts.rs) check
+whether the session is busy. The [request handler](../packages/rune-app/src/chat/tools/children/navigation.rs)
+needs a bound backend and resolved placement. It ignores another request
+while `background_pending` holds the first reply receiver.
+
+If the request arrived, follow the [client](../crates/codenomad-client/src/backend.rs)
+and [proxy tests](../packages/server-rs/src/opencode_proxy/background_tests.rs).
+The empty POST reaches OpenCode as `/api/session/{session}/background`
+with no body or `Content-Type`. The proxy preserves a `204` response.
+It rejects a session owned elsewhere with `403` and passes through an
+upstream `409 SessionBusyError`. Both failures produce **Unable to move
+blocking tools to the background** in `poll_actions`; the HTTP status
+distinguishes them.
+
 ## Agent conventions
 
 - Rune-rendered menus and Command Palette options expose effective bindings through `MenuItem::shortcut` or `El::shortcut_hint`, independently of the visible hint budget. `primitives::shortcut_keys` converts the display separator ` / ` to a space for assistive technology. Keep action names and descriptions independent of the binding.
