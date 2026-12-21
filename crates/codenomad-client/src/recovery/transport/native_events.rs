@@ -10,6 +10,18 @@ use crate::{
 };
 use std::{sync::Arc, time::Duration};
 
+pub(super) fn agent_control_lane(kind: &str) -> Option<crate::transport::AgentLane> {
+    if kind.starts_with("permission.") {
+        Some(crate::transport::AgentLane::Permissions)
+    } else if kind.starts_with("form.") {
+        Some(crate::transport::AgentLane::Forms)
+    } else if kind.contains("model") || kind == "session.agent.selected" {
+        Some(crate::transport::AgentLane::Session)
+    } else {
+        None
+    }
+}
+
 impl TransportLoop<'_> {
     pub(super) async fn handle_native_event(
         &mut self,
@@ -97,29 +109,11 @@ impl TransportLoop<'_> {
                         | crate::transport::WorkspaceEvent::SessionRequestResolved { .. }
                 )
             );
-        if !attention_handled {
-            if kind.starts_with("permission.") {
-                publish(
-                    &self.out,
-                    &self.wake,
-                    Event::AgentControl(crate::transport::AgentLane::Permissions),
-                )
-                .await;
-            } else if kind.starts_with("form.") {
-                publish(
-                    &self.out,
-                    &self.wake,
-                    Event::AgentControl(crate::transport::AgentLane::Forms),
-                )
-                .await;
-            } else if kind.contains("model") {
-                publish(
-                    &self.out,
-                    &self.wake,
-                    Event::AgentControl(crate::transport::AgentLane::Session),
-                )
-                .await;
-            }
+        if !attention_handled && let Some(lane) = agent_control_lane(kind) {
+            publish(&self.out, &self.wake, Event::AgentControl(lane)).await;
+        }
+        if matches!(kind, "session.model.selected" | "session.agent.selected") {
+            return Step::Continue;
         }
         if kind == "session.usage.updated" {
             if let Some(usage) = content::Usage::decode(&native["data"]) {
