@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "נהל ספקים",
   "modelSelector.none": "ללא",
   "modelSelector.placeholder.search": "חפש מודלים...",
+  "modelSelector.section.favorites": "מועדפים",
+  "modelSelector.section.recent": "אחרונים",
   "modelSelector.trigger.ariaLabel": "מודל: {model}, ספק: {provider}, מזהה: {id}",
   "modelSelector.trigger.primary": "מודל: {model}",
   "modelSelector.unavailableModel": "{model} (לא זמין)",

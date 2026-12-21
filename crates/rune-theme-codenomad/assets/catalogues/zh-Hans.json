@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "管理提供商",
   "modelSelector.none": "无",
   "modelSelector.placeholder.search": "搜索模型...",
+  "modelSelector.section.favorites": "收藏",
+  "modelSelector.section.recent": "最近使用",
   "modelSelector.trigger.ariaLabel": "模型：{model}，提供商：{provider}，ID：{id}",
   "modelSelector.trigger.primary": "模型：{model}",
   "modelSelector.unavailableModel": "{model}（不可用）",

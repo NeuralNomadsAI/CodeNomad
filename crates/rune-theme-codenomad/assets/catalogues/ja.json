@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "プロバイダーを管理",
   "modelSelector.none": "なし",
   "modelSelector.placeholder.search": "モデルを検索...",
+  "modelSelector.section.favorites": "お気に入り",
+  "modelSelector.section.recent": "最近使用",
   "modelSelector.trigger.ariaLabel": "モデル: {model}、プロバイダー: {provider}、ID: {id}",
   "modelSelector.trigger.primary": "モデル: {model}",
   "modelSelector.unavailableModel": "{model}（利用不可）",

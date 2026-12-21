@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "Anbieter verwalten",
   "modelSelector.none": "Keines",
   "modelSelector.placeholder.search": "Modelle suchen...",
+  "modelSelector.section.favorites": "Favoriten",
+  "modelSelector.section.recent": "Zuletzt verwendet",
   "modelSelector.trigger.ariaLabel": "Modell: {model}, Anbieter: {provider}, ID: {id}",
   "modelSelector.trigger.primary": "Modell: {model}",
   "modelSelector.unavailableModel": "{model} (nicht verfügbar)",

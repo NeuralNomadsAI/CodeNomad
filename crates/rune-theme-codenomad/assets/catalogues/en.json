@@ -1857,6 +1857,8 @@
   "modelSelector.manageProviders": "Manage Providers",
   "modelSelector.none": "None",
   "modelSelector.placeholder.search": "Search models...",
+  "modelSelector.section.favorites": "Favorites",
+  "modelSelector.section.recent": "Recent",
   "modelSelector.trigger.ariaLabel": "Model: {model}, provider: {provider}, ID: {id}",
   "modelSelector.trigger.primary": "Model: {model}",
   "modelSelector.unavailableModel": "{model} (unavailable)",
