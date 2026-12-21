@@ -31,6 +31,104 @@ fn same_session_target(initial: &Value, current: &Value) -> bool {
         && current["time"]["created"] == initial["time"]["created"]
 }
 
+struct VerifiedDeliveryTarget {
+    workspace: crate::Workspace,
+    owned: crate::worktrees::ownership::Owned,
+    raw_dir: String,
+    physical: std::path::PathBuf,
+    file_id: String,
+    proof: crate::worktrees::ownership::DirectoryProof,
+    record: Value,
+}
+
+impl VerifiedDeliveryTarget {
+    fn matches(&self, other: &Self, checkout_key: &str) -> bool {
+        self.workspace.id == other.workspace.id
+            && self.workspace.path == other.workspace.path
+            && self.owned.directory == other.owned.directory
+            && crate::worktrees::fence::identity(&self.owned.checkout) == checkout_key
+            && self.raw_dir == other.raw_dir
+            && self.physical == other.physical
+            && self.file_id == other.file_id
+            && other.proof.same_checkout(&self.proof)
+            && same_session_target(&other.record, &self.record)
+    }
+}
+
+async fn verify_delivery_target_at(
+    app: &App,
+    endpoint: &Arc<opencode_wire::Endpoint>,
+    session_id: &str,
+) -> Result<VerifiedDeliveryTarget, String> {
+    let (workspace, owned, record) = verify_owned_session_at(app, endpoint, session_id)
+        .await
+        .map_err(|(_, axum::Json(body))| body["error"].as_str().unwrap_or("target session is not owned").to_owned())?;
+    let raw_dir = record["location"]["directory"]
+        .as_str()
+        .ok_or_else(|| "target session location is not owned".to_owned())?
+        .to_owned();
+    let supported = crate::worktrees::exact_root_supported(app, &workspace)
+        .await
+        .map_err(|_| "target workspace root is unavailable".to_owned())?;
+    if !supported {
+        return Err("target workspace root is unsupported".to_owned());
+    }
+    let scope = app.scope.clone();
+    let anchor = workspace.path.clone();
+    let raw_for_fs = raw_dir.clone();
+    let (physical, file_id) = tokio::task::spawn_blocking(move || {
+        let physical = crate::fs_util::paths::canonical_for(&scope, &anchor, &raw_for_fs)?;
+        let file_id = crate::fs_util::host_identity(&physical).ok()?;
+        Some((physical, file_id))
+    })
+    .await
+    .map_err(|_| "target session directory verification failed".to_owned())?
+    .ok_or_else(|| "target session directory no longer exists".to_owned())?;
+    if physical.to_string_lossy() != owned.directory {
+        return Err("target session directory does not match owned path".to_owned());
+    }
+    let proof = crate::worktrees::ownership::capture_directory_with_refresh(app, &workspace, &physical, false)
+        .await
+        .map_err(|_| "target session checkout verification failed".to_owned())?
+        .ok_or_else(|| "target session checkout is not owned".to_owned())?;
+    Ok(VerifiedDeliveryTarget { workspace, owned, raw_dir, physical, file_id, proof, record })
+}
+
+fn ensure_delivery_live(
+    app: &App,
+    endpoint: &Arc<opencode_wire::Endpoint>,
+    principal: &Principal,
+    target: &VerifiedDeliveryTarget,
+    checkout_key: &str,
+) -> Result<(), String> {
+    if principal.live().is_err() {
+        return Err("caller session is no longer authorized".to_owned());
+    }
+    if !app.native.current(endpoint) {
+        return Err("OpenCode endpoint changed before delivery".to_owned());
+    }
+    if !app.workspace_current(&target.workspace) {
+        return Err("target workspace closed before delivery".to_owned());
+    }
+    if crate::worktrees::fence::is_deleting_root(checkout_key) {
+        return Err("Worktree deletion is in progress".to_owned());
+    }
+    let Some(current_physical) =
+        crate::fs_util::paths::canonical_for(&app.scope, &target.workspace.path, &target.raw_dir)
+    else {
+        return Err("target session directory no longer exists".to_owned());
+    };
+    let current_id = crate::fs_util::host_identity(&current_physical)
+        .map_err(|_| "target session directory identity changed".to_owned())?;
+    if current_physical != target.physical || current_id != target.file_id {
+        return Err("target session directory changed before delivery".to_owned());
+    }
+    if !target.proof.current(app) || !target.proof.live(&target.physical) {
+        return Err("target session checkout changed before delivery".to_owned());
+    }
+    Ok(())
+}
+
 /// Verifies that `session_id` is a live, non-carrier OpenCode session owned by an open
 /// CodeNomad workspace on `endpoint`, returning its owning workspace, canonical directory
 /// + checkout root, and session record.
@@ -201,10 +299,8 @@ pub async fn deliver_reply(
         .session_cleanup
         .enter_mutation(&thread.target.session_id)
         .ok_or_else(|| "session cleanup is in progress".to_owned())?;
-    let (owning_ws, owning_dir, initial_record) = verify_owned_session_at(app, &endpoint, &thread.target.session_id)
-        .await
-        .map_err(|(_, axum::Json(body))| body["error"].as_str().unwrap_or("target session is not owned").to_owned())?;
-    let checkout_key = crate::worktrees::fence::identity(&owning_dir.checkout);
+    let initial = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    let checkout_key = crate::worktrees::fence::identity(&initial.owned.checkout);
     let session_key = crate::worktrees::fence::session(&thread.target.session_id);
     if crate::worktrees::fence::is_deleting_root(&checkout_key) {
         return Err("Worktree deletion is in progress".to_owned());
@@ -214,45 +310,28 @@ pub async fn deliver_reply(
             body["error"].as_str().unwrap_or("worktree deletion or session move is in progress").to_owned()
         })?;
 
-    // Re-verify caller, endpoint, workspace, checkout, and target identity UNDER the fence
-    // (closing any TOCTOU window between initial ownership lookup and fence admission) before
-    // mutating the session environment or refreshing Supervised permissions.
-    if principal.live().is_err() {
-        return Err("caller session is no longer authorized".to_owned());
-    }
-    if !app.native.current(&endpoint) {
-        return Err("OpenCode endpoint changed before delivery".to_owned());
-    }
-    if !app.workspace_current(&owning_ws) {
-        return Err("target workspace closed before delivery".to_owned());
-    }
-    if crate::worktrees::fence::is_deleting_root(&checkout_key) {
-        return Err("Worktree deletion is in progress".to_owned());
-    }
-    let (verified_ws, verified_dir, record) = verify_owned_session_at(app, &endpoint, &thread.target.session_id)
-        .await
-        .map_err(|(_, axum::Json(body))| body["error"].as_str().unwrap_or("target session is not owned").to_owned())?;
-    if verified_ws.id != owning_ws.id
-        || verified_ws.path != owning_ws.path
-        || verified_dir.directory != owning_dir.directory
-        || crate::worktrees::fence::identity(&verified_dir.checkout) != checkout_key
-        || !same_session_target(&initial_record, &record)
-    {
+    // Re-verify caller, endpoint, workspace, checkout proof, directory identity, and target
+    // identity UNDER the fence (closing any TOCTOU window between initial ownership lookup
+    // and fence admission) with synchronous checks immediately after the async lookup.
+    let verified = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    if !verified.matches(&initial, &checkout_key) {
         return Err("target session location changed before delivery".to_owned());
     }
-    let canonical_dir = verified_dir.directory;
+    ensure_delivery_live(app, &endpoint, principal, &verified, &checkout_key)?;
+    let canonical_dir = verified.owned.directory.clone();
 
     put_session_environment(app, &endpoint, &thread.target.session_id, &env_snapshot.variables).await?;
 
     let mut permission_refreshed = false;
-    if crate::sessions::permission_mode::needs_refresh(&record) {
+    if crate::sessions::permission_mode::needs_refresh(&verified.record) {
         let budget = ProofReadBudget::single(PRE_SEND_TIMEOUT);
-        crate::sessions::permission_mode::refresh_before_send_with_budget(app, &endpoint, &record, &budget, || {
-            principal.live().is_ok()
-                && app.native.current(&endpoint)
-                && app.workspace_current(&verified_ws)
-                && !crate::worktrees::fence::is_deleting_root(&checkout_key)
-        })
+        crate::sessions::permission_mode::refresh_before_send_with_budget(
+            app,
+            &endpoint,
+            &verified.record,
+            &budget,
+            || ensure_delivery_live(app, &endpoint, principal, &verified, &checkout_key).is_ok(),
+        )
         .await
         .map_err(|(_, axum::Json(body))| {
             body["error"].as_str().unwrap_or("failed to refresh session permissions").to_owned()
@@ -260,35 +339,21 @@ pub async fn deliver_reply(
         permission_refreshed = true;
     }
 
-    // Final fail-closed re-verification right before persisting the attempt and posting the prompt.
-    if principal.live().is_err() {
-        return Err("caller session is no longer authorized".to_owned());
-    }
-    if !app.native.current(&endpoint) {
-        return Err("OpenCode endpoint changed before delivery".to_owned());
-    }
-    if !app.workspace_current(&verified_ws) {
-        return Err("target workspace closed before delivery".to_owned());
-    }
-    if crate::worktrees::fence::is_deleting_root(&checkout_key) {
-        return Err("Worktree deletion is in progress".to_owned());
-    }
-    let (final_ws, final_dir, final_record) = verify_owned_session_at(app, &endpoint, &thread.target.session_id)
-        .await
-        .map_err(|(_, axum::Json(body))| body["error"].as_str().unwrap_or("target session is not owned").to_owned())?;
-    if final_ws.id != verified_ws.id
-        || final_ws.path != verified_ws.path
-        || final_dir.directory != canonical_dir
-        || crate::worktrees::fence::identity(&final_dir.checkout) != checkout_key
-        || !same_session_target(&record, &final_record)
-    {
+    // Final fail-closed re-verification right before persisting the attempt and posting the prompt,
+    // followed synchronously by liveness checks so no revocation, endpoint switch, or deletion root
+    // reservation can land during the async lookup.
+    let final_target = verify_delivery_target_at(app, &endpoint, &thread.target.session_id).await?;
+    if !final_target.matches(&verified, &checkout_key) {
         return Err("target session location changed before delivery".to_owned());
     }
-    if (!permission_refreshed && crate::sessions::permission_mode::needs_refresh(&final_record))
-        || (permission_refreshed && !final_record["permissions"].is_null() && !final_record["permissions"].is_array())
+    if (!permission_refreshed && crate::sessions::permission_mode::needs_refresh(&final_target.record))
+        || (permission_refreshed
+            && !final_target.record["permissions"].is_null()
+            && !final_target.record["permissions"].is_array())
     {
         return Err("target session permissions changed before delivery".to_owned());
     }
+    ensure_delivery_live(app, &endpoint, principal, &final_target, &checkout_key)?;
 
     if let Err(err) = app.direct.record_delivery_attempt(&thread.id, &reply.id) {
         eprintln!("direct delivery attempt persistence failed: {err:?}");

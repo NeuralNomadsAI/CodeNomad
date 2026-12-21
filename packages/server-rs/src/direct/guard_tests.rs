@@ -342,3 +342,47 @@ async fn delivery_fails_closed_when_session_target_changes_mid_flight() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn delivery_refuses_deleted_nested_worktree_directory() {
+    let (app, fake, opened, server) = fixture().await;
+    let principal = Principal(CancellationToken::new());
+
+    let published = bridge(
+        &app,
+        "direct-publish",
+        "ses_orion_guard_deleted",
+        Some(json!({ "title": "Deleted worktree", "kind": "question", "text": "Still here?" })),
+    )
+    .await
+    .unwrap()
+    .0;
+    let tid = published["result"]["thread"]["id"].as_str().unwrap().to_owned();
+
+    // Point the session at a deleted nested worktree path under the opened workspace root.
+    let deleted_nested = opened.join(".codenomad").join("worktrees").join("deleted-slug");
+    assert!(!deleted_nested.exists());
+    *fake.override_session_dir.lock().unwrap() = Some(deleted_nested.to_string_lossy().into_owned());
+
+    let (status, resp) = call_route(
+        &app,
+        Method::POST,
+        &format!("/api/direct/threads/{tid}/replies"),
+        principal,
+        None,
+        Some(json!({ "clientMessageId": "cid-deleted-nested", "text": "Must refuse deleted path" })),
+    )
+    .await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(resp["message"]["delivery"]["status"], "failed");
+    assert!(
+        fake.env_puts.lock().unwrap().is_empty(),
+        "deleted nested worktree path must be refused before PUT /environment"
+    );
+    assert!(
+        fake.prompts.lock().unwrap().is_empty(),
+        "deleted nested worktree path must be refused before POST /prompt"
+    );
+
+    server.abort();
+}

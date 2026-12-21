@@ -185,7 +185,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .pending_choice_client_id
                         .retain(|_, cid| cid != &flight.client_message_id);
                     if active_backend(s).is_some() {
-                        s.shell.direct.thread_dirty = Some(tid.clone());
+                        if matches!(&s.shell.direct.view, View::Thread(active) if active == &tid) {
+                            s.shell.direct.thread_dirty = Some(tid.clone());
+                        } else {
+                            s.shell.direct.list_dirty = true;
+                        }
                     }
                 }
                 s.shell.direct.send_error = Some((tid.clone(), "direct.error.send"));

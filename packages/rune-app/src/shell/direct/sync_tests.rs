@@ -596,5 +596,153 @@ fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
         s.shell.direct.send_in_flight.clear();
         s.shell.direct.thread_in_flight = None;
         s.shell.direct.list_in_flight = None;
+
+        // 7. A refreshed snapshot showing DeliveryStatus::Pending must NOT retire pending draft
+        //    or choice retry IDs, whereas Failed retires the draft (inline Retry takes over) while
+        //    keeping send_error and keeping pending_choice_client_id.
+        let choice_q = agent_msg(
+            "dth_p",
+            "dmsg_cp1",
+            MessageKind::Decision,
+            "Approve?",
+            vec![codenomad_client::direct::Choice {
+                id: "approve".into(),
+                label: "Approve".into(),
+            }],
+            Some(sr1.clone()),
+        );
+        s.shell.direct.view = View::Thread("dth_p".into());
+        s.shell
+            .direct
+            .apply_thread(make_thread("dth_p", "Orion", 1, vec![choice_q.clone()]));
+        s.shell
+            .direct
+            .drafts
+            .insert("dth_p".into(), TextEdit::new("Yes"));
+        submit_draft_reply(s, tx);
+        let p_req = s.shell.direct.test_reply_requests.last().unwrap().1.clone();
+        let p_cid = p_req.client_message_id.clone();
+        let choice_key = ("dth_p".to_owned(), "dmsg_cp1".to_owned(), "approve".to_owned());
+        s.shell
+            .direct
+            .pending_choice_client_id
+            .insert(choice_key.clone(), "cid-choice-pending".into());
+
+        // 7a. apply_thread arrives while send_in_flight is STILL active -> defers reconciliation
+        //     until send settles, then reconciles on transport failure.
+        let pending_msg = DirectMessage {
+            id: "dmsg_up1".into(),
+            thread_id: "dth_p".into(),
+            sender: Sender::User,
+            kind: MessageKind::Reply,
+            text: "Yes".into(),
+            choices: vec![],
+            in_reply_to: Some("dmsg_cp1".into()),
+            choice_id: None,
+            source_ref: Some(sr1.clone()),
+            client_message_id: Some(p_cid.clone()),
+            device_id: None,
+            created_at: 3_000,
+            delivery: Some(DeliveryState {
+                status: DeliveryStatus::Pending,
+                opencode_message_id: "msg_pending_1".into(),
+                delivered_at: None,
+                error: None,
+                attempts: 0,
+            }),
+        };
+        let pending_choice_msg = DirectMessage {
+            id: "dmsg_uc1".into(),
+            client_message_id: Some("cid-choice-pending".into()),
+            choice_id: Some("approve".into()),
+            ..pending_msg.clone()
+        };
+        s.shell.direct.apply_thread(make_thread(
+            "dth_p",
+            "Orion",
+            1,
+            vec![
+                choice_q.clone(),
+                pending_msg.clone(),
+                pending_choice_msg.clone(),
+            ],
+        ));
+        assert!(s.shell.direct.pending_retry_client_id.contains_key("dth_p"));
+        let (p_err_tx, p_err_rx) = codenomad_client::bounded(1);
+        p_err_tx.try_send(Err(Error::Unavailable)).unwrap();
+        s.shell
+            .direct
+            .send_in_flight
+            .get_mut("dth_p")
+            .unwrap()
+            .rx = p_err_rx;
+        poll(s, tx);
+        // DeliveryStatus::Pending must preserve pending_retry_client_id, draft, send_error, and choice ID.
+        assert!(
+            s.shell.direct.pending_retry_client_id.contains_key("dth_p"),
+            "Pending snapshot must preserve pending_retry_client_id for idempotent retry"
+        );
+        assert_eq!(
+            s.shell.direct.drafts.get("dth_p").map(|d| d.text.as_str()),
+            Some("Yes")
+        );
+        assert!(s.shell.direct.send_error.is_some());
+        assert!(
+            s.shell
+                .direct
+                .pending_choice_client_id
+                .contains_key(&choice_key),
+            "Pending choice snapshot must preserve pending_choice_client_id"
+        );
+
+        // 7b. Transitioning the persisted messages to Failed retires the draft retry ID (inline
+        //     Retry button takes over) while preserving send_error and pending_choice_client_id.
+        let mut failed_msg = pending_msg.clone();
+        failed_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Failed;
+        let mut failed_choice_msg = pending_choice_msg.clone();
+        failed_choice_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Failed;
+        s.shell.direct.apply_thread(make_thread(
+            "dth_p",
+            "Orion",
+            1,
+            vec![choice_q.clone(), failed_msg, failed_choice_msg],
+        ));
+        assert!(!s.shell.direct.pending_retry_client_id.contains_key("dth_p"));
+        assert_eq!(
+            s.shell.direct.drafts.get("dth_p").map(|d| d.text.as_str()),
+            Some("")
+        );
+        assert!(
+            s.shell.direct.send_error.is_some(),
+            "Failed snapshot must keep send_error visible"
+        );
+        assert!(
+            s.shell
+                .direct
+                .pending_choice_client_id
+                .contains_key(&choice_key),
+            "Failed choice snapshot must retain pending_choice_client_id for choice re-click retry"
+        );
+
+        // 7c. Once choice transitions to Delivered, pending_choice_client_id is retired.
+        let mut delivered_choice_msg = pending_choice_msg;
+        delivered_choice_msg.delivery.as_mut().unwrap().status = DeliveryStatus::Delivered;
+        s.shell.direct.apply_thread(make_thread(
+            "dth_p",
+            "Orion",
+            0,
+            vec![choice_q, delivered_choice_msg],
+        ));
+        assert!(
+            !s.shell
+                .direct
+                .pending_choice_client_id
+                .contains_key(&choice_key),
+            "Delivered choice snapshot must retire pending_choice_client_id"
+        );
+
+        s.shell.direct.send_in_flight.clear();
+        s.shell.direct.thread_in_flight = None;
+        s.shell.direct.list_in_flight = None;
     });
 }

@@ -338,24 +338,24 @@ impl Host {
                     && m.client_message_id.as_deref() == Some(pending.client_message_id.as_str())
             })
         {
-            let sent_text = pending.text.clone();
-            let delivered = recorded
-                .delivery
-                .as_ref()
-                .is_none_or(|d| d.status != DeliveryStatus::Failed);
-            self.pending_retry_client_id.remove(thread_id);
-            if let Some(draft) = self.drafts.get_mut(thread_id)
-                && draft.text.trim() == sent_text.as_str()
-            {
-                *draft = TextEdit::new("");
-            }
-            if delivered
-                && self
-                    .send_error
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == thread_id)
-            {
-                self.send_error = None;
+            let status = recorded.delivery.as_ref().map(|d| d.status);
+            if status != Some(DeliveryStatus::Pending) {
+                let sent_text = pending.text.clone();
+                let delivered = status != Some(DeliveryStatus::Failed);
+                self.pending_retry_client_id.remove(thread_id);
+                if let Some(draft) = self.drafts.get_mut(thread_id)
+                    && draft.text.trim() == sent_text.as_str()
+                {
+                    *draft = TextEdit::new("");
+                }
+                if delivered
+                    && self
+                        .send_error
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == thread_id)
+                {
+                    self.send_error = None;
+                }
             }
         }
         self.pending_choice_client_id.retain(|(tid, _, _), cid| {
@@ -367,7 +367,7 @@ impl Host {
                     && m.client_message_id.as_deref() == Some(cid.as_str())
                     && m.delivery
                         .as_ref()
-                        .is_none_or(|d| d.status != DeliveryStatus::Failed)
+                        .is_none_or(|d| d.status == DeliveryStatus::Delivered)
             })
         });
     }

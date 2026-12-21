@@ -8,8 +8,8 @@ Direct threads provide a short, human-facing messaging layer above raw session t
 - `target.sessionId` fixes the destination. A new agent publication updates
   `target.directory` in the [store](../packages/server-rs/src/direct/store.rs).
   Delivery reads the session's current location and uses
-  [`resolve_session_owner`](../packages/server-rs/src/worktrees/ownership/mod.rs)
-  to find the owning workspace and canonical directory. `missionId`, `title`
+  [`resolve_session_ownership`](../packages/server-rs/src/worktrees/ownership/mod.rs)
+  to find the owning workspace, canonical directory and checkout root. `missionId`, `title`
   and `label` are display metadata.
 - Schedule carrier sessions (`opencode_wire::is_carrier_session`) and unowned locations are refused.
 - Agents act only through the loopback automation bridge (`direct-probe`, `direct-publish`, `direct-read` in `packages/server-rs/src/automation/mod.rs`), passing OpenCode's `ctx.sessionID` via `tools.codenomad.direct` (`packages/opencode-plugins/src/opencode/direct/desktop-plugin.ts`). An agent can publish to or read only threads bound to its own canonical `sessionID`. When the CodeNomad backend is unreachable, the tool fails cleanly without blocking OpenCode or Missions autonomy.

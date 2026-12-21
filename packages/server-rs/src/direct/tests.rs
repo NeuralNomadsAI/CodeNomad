@@ -79,7 +79,8 @@ pub(super) async fn fixture() -> (Shared, Arc<FakeOpenCodeState>, std::path::Pat
                         | "ses_orion_b"
                         | "ses_orion_guard_idem"
                         | "ses_orion_guard_fence"
-                        | "ses_orion_guard_drift" => {
+                        | "ses_orion_guard_drift"
+                        | "ses_orion_guard_deleted" => {
                             let created =
                                 fake_session.override_created_at.lock().unwrap().unwrap_or(1_700_000_000_000u64);
                             let mut data = json!({
