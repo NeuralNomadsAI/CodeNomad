@@ -252,6 +252,38 @@ a native 202 without observed deletion leaves the backend uncertain. The
 cleanup caller can receive 503 while the backend still blocks addressed
 proxy writes for that session.
 
+## When a bulk session deletion stops midway
+
+Select several conversations in sidebar search and confirm deletion.
+[`confirm_delete`](../packages/rune-app/src/shell/session_actions/actions.rs)
+cancels if the search is no longer confirmed or a selected ID has left
+the visible results. It orders candidates by known depth, deepest first,
+and skips disabled rows and those without a cached directory.
+
+The client processes the remaining IDs serially. For each one,
+[`delete_matching_session`](../crates/codenomad-client/src/session_actions.rs)
+reads the session again and checks its ID, directory, title and archive
+state before issuing a separate DELETE. A rename detected here stops the
+batch before that DELETE. Earlier deletions stand.
+
+Compare the [partial results](../packages/rune-app/src/shell/session_actions/tests/bulk_delete.rs)
+in [`poll`](../packages/rune-app/src/shell/session_actions/poll.rs):
+
+- `ses_1` succeeds while `ses_2` is pending. The client removes the first
+  row and defers the catalogue refresh. When `ses_2` fails, the client
+  invalidates the search and schedules the refresh.
+- A failed item followed by an aborted one counts as one failure. An
+  authorization failure requests sign-in. Aborted items lose their
+  pending markers without adding errors.
+
+If the active session belongs to a deleted subtree, the
+[parent deletion fixture](../packages/rune-app/src/shell/session_actions/tests/deletion.rs)
+shows why the client skips `ses_deleting` and selects `ses_survivor`.
+The fallback uses the displayed order captured before removing favorites.
+The same file checks that a confirmed deletion can
+[recover an unsent draft](#transfer-after-session-deletion) without waiting
+for a deletion event.
+
 ## Undo and redo on a message
 
 Take user message `prompt` and reply `answer`
