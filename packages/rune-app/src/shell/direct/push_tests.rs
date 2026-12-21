@@ -122,7 +122,7 @@ fn push_route_target_opens_direct_thread_and_ignores_expired_or_stale_tokens() {
                 .direct
                 .thread_in_flight
                 .as_ref()
-                .map(|(_, tid, _)| tid.as_str()),
+                .map(|flight| flight.thread_id.as_str()),
             Some("dth_uncached"),
             "uncached push thread must dispatch thread fetch on the same poll tick"
         );

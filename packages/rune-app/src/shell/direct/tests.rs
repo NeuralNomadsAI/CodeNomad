@@ -811,7 +811,7 @@ fn round2_read_error_latch_backend_reset_unfocused_escape_stale_read_unbound_and
             .direct
             .thread_in_flight
             .as_ref()
-            .map(|(_, tid, _)| tid.as_str());
+            .map(|flight| flight.thread_id.as_str());
         assert_eq!(
             fetched_tid,
             Some("dth_b"),

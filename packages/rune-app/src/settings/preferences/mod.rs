@@ -33,6 +33,40 @@ use serde_json::json;
 use std::sync::{Arc, atomic::AtomicU64};
 
 #[derive(Default)]
+pub(crate) struct DirectUpdates {
+    pub(crate) full: bool,
+    pub(crate) threads: std::collections::HashSet<String>,
+}
+
+impl DirectUpdates {
+    pub(crate) fn invalidate_all(&mut self) {
+        self.full = true;
+        self.threads.clear();
+    }
+
+    pub(crate) fn invalidate_thread(&mut self, thread_id: &str) {
+        if self.full {
+            return;
+        }
+        if thread_id.is_empty() || self.threads.len() >= 128 {
+            self.invalidate_all();
+            return;
+        }
+        self.threads.insert(thread_id.to_owned());
+    }
+
+    pub(crate) fn merge(&mut self, full: bool, threads: impl IntoIterator<Item = String>) {
+        if full {
+            self.invalidate_all();
+            return;
+        }
+        for id in threads {
+            self.invalidate_thread(&id);
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Preferences {
     pub(super) backend: Option<Backend>,
     pub(super) device_approval: super::remote::approval::Approval,
@@ -49,7 +83,7 @@ pub(crate) struct Preferences {
     pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
-    pub(super) direct_changed: bool,
+    pub(super) direct_updates: DirectUpdates,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
@@ -320,8 +354,8 @@ impl Preferences {
         std::mem::take(&mut self.sidecar_preview_events)
     }
 
-    pub(super) fn take_direct_changed(&mut self) -> bool {
-        std::mem::take(&mut self.direct_changed)
+    pub(super) fn take_direct_updates(&mut self) -> DirectUpdates {
+        std::mem::take(&mut self.direct_updates)
     }
 
     pub(super) fn authentication_required(&self) -> bool {

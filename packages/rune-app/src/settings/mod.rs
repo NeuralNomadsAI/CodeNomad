@@ -165,12 +165,24 @@ pub(crate) use window::{
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use window::{settle_close, warn_save_failed};
 
-pub(crate) fn take_direct_changed(s: &mut State) -> bool {
-    s.settings.shared.borrow_mut().take_direct_changed()
+pub(crate) fn take_direct_updates(s: &mut State) -> preferences::DirectUpdates {
+    s.settings.shared.borrow_mut().take_direct_updates()
 }
 
-pub(crate) fn invalidate_direct(s: &State) {
-    s.settings.shared.borrow_mut().direct_changed = true;
+pub(crate) fn invalidate_direct_all(s: &State) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .direct_updates
+        .invalidate_all();
+}
+
+pub(crate) fn invalidate_direct_thread(s: &State, thread_id: &str) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .direct_updates
+        .invalidate_thread(thread_id);
 }
 
 #[cfg(any(target_arch = "wasm32", mobile, test))]

@@ -259,15 +259,18 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
         {
             crate::settings::invalidate_device_requests(s, backend);
         }
-        if reconnected_or_overflow
-            || other.iter().any(|ev| {
-                matches!(
-                    ev,
-                    codenomad_client::transport::WorkspaceEvent::DirectThreadUpdated { .. }
-                )
-            })
-        {
-            crate::settings::invalidate_direct(s);
+        if reconnected_or_overflow {
+            crate::settings::invalidate_direct_all(s);
+        } else {
+            for ev in &other {
+                if let codenomad_client::transport::WorkspaceEvent::DirectThreadUpdated {
+                    thread_id,
+                    ..
+                } = ev
+                {
+                    crate::settings::invalidate_direct_thread(s, thread_id);
+                }
+            }
         }
         if let Some(folders) = temporary_folders
             && !relayed_server
