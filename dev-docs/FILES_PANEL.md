@@ -159,19 +159,6 @@ and history.
 
 ## Central reader
 
-On Windows, macOS and Linux, the Workspace reader can move into an owned
-`SharedWindowSpec` (`files/detached.rs`). The tab keeps its `files::Ui`,
-document, draft and selection. Only one window renders that reader at a time.
-The main window shows the conversation while detached. Switching project tabs
-hides the window until the owning reader is active again. Closing the native
-window or docking remounts the reader in the tab without saving. Keep the
-existing explicit save and conflict checks in both windows.
-Use `WindowHandle::set_visible` when switching tabs to leave focus with
-the current conversation. Scope callbacks to the tab, document and host.
-Transfer a live offline HTML view only after its controller is ready,
-keeping the original parent on failure. Rune restores a selectable text
-range within one rendered node; editor selections live in `TextEdit`.
-
 The reader above the composer shows editable source, rendered Markdown or
 Mermaid, offline HTML where supported, images, binary fallback, or a read-only
 Git diff. The eye opens a preview; row selection can stay in the panel. Workspace
@@ -235,6 +222,39 @@ dirty file drafts it cannot retain. If a file-draft checkpoint fails with
 no draft text to copy, the window still opens to report the save error
 (`packages/rune-app/src/workspace/persistence.rs`,
 `packages/rune-app/src/files/document/recovery.rs`).
+
+### Detaching a reader with unsaved edits
+
+In the [floating editor fixture](../packages/rune-app/src/files/view/tests/floating.rs),
+replace the contents of `main.rs` with `unsaved`, select `nsa` and leave
+`chat draft` in the composer. Detach the reader, then close its window.
+The editor returns with the selection intact and the file still dirty.
+The conversation keeps its own draft. Only [Save](#saving-a-source-file)
+starts the explicit write.
+
+On Windows, macOS and Linux, the project tab owns `files::Ui` and its
+document. Tabs share a native reader window. Only one window renders a
+given reader at a time. Follow [`detached.rs`](../packages/rune-app/src/files/detached.rs):
+
+1. `toggle` captures the selection and records the input and document scopes
+   before opening or reusing the window. `sync` checks both scopes when the
+   window is ready. Open `second.rs` while detachment of `first.rs` is
+   pending: the late callback leaves `second.rs` in the main window.
+2. `finish_open` remounts the reader and returns the main window to chat.
+   `remount` retains scroll state and clears the measured width. On tab
+   switches, `set_visible` keeps keyboard focus in the main window. Returning
+   to a detached reader triggers a fresh layout.
+3. Closing the floating window or docking calls `redock`. A live
+   [offline HTML view](../packages/rune-app/src/files/html_preview/mod.rs)
+   needs a ready controller to change parents. If detaching fails, the
+   reader stays docked. If transfer back fails, `redock` closes the HTML
+   view and shows the document source.
+
+For a lost selection, check [the transfer](../packages/rune-app/src/files/view/transfer.rs).
+`TextEdit` retains the editor selection. Rendered Markdown can transfer one
+selected node by relative path and range. Restoration requires the same
+document scope, revision and display mode. A source text range also needs
+the same fold generation.
 
 ### Saving a source file
 
