@@ -30,6 +30,7 @@ Paths are under `packages/rune-app/src/` (Rune), `packages/server-rs/src/` (serv
 - **Session state and recovery** (saved activity reconciliation, blank-session cleanup): `dev-docs/SESSION_RECOVERY.md`.
 - **Agent memory** (server `memory/`; plugins `memory/`, `opencode/memory/`; Rune `settings/memory.rs`, `settings/memory/`): `dev-docs/AGENT_MEMORY.md`.
 - **Direct channel** (server `direct/`; client `crates/codenomad-client/src/direct.rs`; plugins `opencode/direct/`; Rune `shell/direct.rs`, `shell/direct/`; theme `crates/rune-theme-codenomad/src/shell/direct.rs`): `dev-docs/DIRECT_CHANNEL.md`.
+- **Native Telegram bridge** (server `telegram/`; client `crates/codenomad-client/src/telegram.rs`): `dev-docs/TELEGRAM_BRIDGE.md`.
 - **Web Push** (server `push/`; client `crates/codenomad-client/src/push.rs`; PWA `scripts/rune/web-push-sw.mjs`; Rune `platform/push_web.rs`, `settings/web/push.rs`): `dev-docs/WEB_PUSH.md`.
 - **Settings and Preferences** (settings rows/actions, Preferences window and project context, Providers/Web search, Stats, notifications, bug report): `dev-docs/SETTINGS.md`; provider accounts and usage `dev-docs/PROVIDER_ACCOUNTS.md`; hotkeys `dev-docs/HOTKEYS.md`; palettes `dev-docs/PALETTE_SOURCES.md`; plugin controls `dev-docs/PLUGIN_CONTROLS.md`; right-panel customization and panel extensions `dev-docs/PANEL_EXTENSIONS.md`.
 - **Projects and tabs** (closing tabs, temporary workspaces, new-instance launcher, Git-unavailable mode): `dev-docs/PROJECTS.md`.

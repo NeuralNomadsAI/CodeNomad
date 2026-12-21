@@ -78,6 +78,7 @@ pub struct App {
     pub memory_sync: crate::memory::SyncState,
     pub direct: crate::direct::DirectState,
     pub push: crate::push::PushState,
+    pub telegram: crate::telegram::TelegramState,
 }
 
 pub struct ActiveCursor {
@@ -212,6 +213,7 @@ impl App {
         let remote_control = crate::remote_control::Manager::new(&data);
         let direct = crate::direct::DirectState::new(&data);
         let push = crate::push::PushState::new(&data);
+        let telegram = crate::telegram::TelegramState::new(&data);
         let events = Arc::new(events::Hub::default());
         let integration_catalog = crate::plugin_controls::catalog::CatalogSource::new(
             Some(data.join("integrations-catalog.json")),
@@ -245,6 +247,7 @@ impl App {
             memory_sync: Default::default(),
             direct,
             push,
+            telegram,
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
             auth,

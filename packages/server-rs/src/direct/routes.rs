@@ -103,6 +103,72 @@ struct ReplyBody {
     source_ref: Option<SourceRef>,
 }
 
+pub struct SubmitReplyOutcome {
+    pub thread: DirectThread,
+    pub message: super::model::DirectMessage,
+    pub deduplicated: bool,
+}
+
+/// Shared idempotent human-reply submission path used by both `/api/direct/threads/{id}/replies`
+/// and external bridges (such as the native Telegram bridge). Enforces per-(thread, clientMessageId)
+/// singleflight serialization, detached OpenCode delivery with full proxy guards, SSE fan-out,
+/// and outbound bridge mirroring for non-Telegram replies.
+pub async fn submit_user_reply(
+    app: &Shared,
+    principal: &Principal,
+    input: ReplyInput,
+) -> Result<SubmitReplyOutcome, Error> {
+    let lock = app.direct.reply_lock(&input.thread_id, &input.client_message_id);
+    let guard = lock.lock_owned().await;
+    principal.live()?;
+
+    let ts = now_ms();
+    let prepared = app.direct.prepare_user_reply(input, ts).map_err(map_store_error)?;
+
+    if prepared.already_delivered {
+        principal.live()?;
+        return Ok(SubmitReplyOutcome { thread: prepared.thread, message: prepared.message, deduplicated: true });
+    }
+
+    // Detach delivery from HTTP request cancellation so a client disconnect mid-flight cannot
+    // tear down the OpenCode prompt or leave delivery status unrecorded.
+    let task_app = app.clone();
+    let task_principal = principal.clone();
+    let task_thread = prepared.thread.clone();
+    let task_msg = prepared.message.clone();
+    let task_choice_label = prepared.choice_label.clone();
+    let needs_reconcile = prepared.needs_reconcile;
+    let (delivery_res, reconciled) = tokio::spawn(async move {
+        let _guard = guard;
+        let outcome = delivery::deliver_reply(
+            &task_app,
+            &task_principal,
+            &task_thread,
+            &task_msg,
+            task_choice_label.as_deref(),
+            needs_reconcile,
+        )
+        .await;
+        let reconciled = outcome.as_ref().is_ok_and(|o| o.reconciled);
+        let finished = task_app.direct.finish_delivery(&task_thread.id, &task_msg.id, outcome.map(|_| now_ms()));
+        if let Ok((ref thread, ref message)) = finished {
+            emit_thread_updated(&task_app, thread);
+            if message.delivery.as_ref().is_some_and(|d| d.status == super::model::DeliveryStatus::Delivered)
+                && !message.device_id.as_deref().is_some_and(|d| d.starts_with("telegram:"))
+            {
+                task_app.telegram.notify_direct_message(thread.id.clone(), message.id.clone());
+            }
+        }
+        (finished, reconciled)
+    })
+    .await
+    .map_err(|_| crate::error(Status::INTERNAL_SERVER_ERROR, "Direct reply delivery task failed"))?;
+
+    principal.live()?;
+    let (thread, message) = delivery_res.map_err(map_store_error)?;
+    Ok(SubmitReplyOutcome { thread, message, deduplicated: reconciled })
+}
+
 async fn post_reply(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -151,74 +217,16 @@ async fn post_reply(
     };
     let device_id = admission.map(|Extension(a)| a.id.to_string());
 
-    // Serialize concurrent retries of the exact same (thread_id, client_message_id) so at most
-    // one OpenCode prompt is ever dispatched. Hold the owned guard inside the detached task so
-    // an HTTP client disconnect mid-flight cannot let a retry overlap the in-flight POST.
-    let lock = app.direct.reply_lock(&id, &client_message_id);
-    let guard = lock.lock_owned().await;
-    principal.live()?;
-
-    let ts = now_ms();
-    let prepared = app
-        .direct
-        .prepare_user_reply(
-            ReplyInput {
-                thread_id: id.clone(),
-                text,
-                in_reply_to,
-                choice_id,
-                source_ref,
-                client_message_id,
-                device_id,
-            },
-            ts,
-        )
-        .map_err(map_store_error)?;
-
-    if prepared.already_delivered {
-        principal.live()?;
-        return Ok(Json(json!({
-            "thread": prepared.thread,
-            "message": prepared.message,
-            "deduplicated": true,
-        })));
-    }
-
-    // Detach delivery from HTTP request cancellation so a client disconnect mid-flight cannot
-    // tear down the OpenCode prompt or leave delivery status unrecorded.
-    let task_app = app.clone();
-    let task_principal = principal.clone();
-    let task_thread = prepared.thread.clone();
-    let task_msg = prepared.message.clone();
-    let task_choice_label = prepared.choice_label.clone();
-    let needs_reconcile = prepared.needs_reconcile;
-    let (delivery_res, reconciled) = tokio::spawn(async move {
-        let _guard = guard;
-        let outcome = delivery::deliver_reply(
-            &task_app,
-            &task_principal,
-            &task_thread,
-            &task_msg,
-            task_choice_label.as_deref(),
-            needs_reconcile,
-        )
-        .await;
-        let reconciled = outcome.as_ref().is_ok_and(|o| o.reconciled);
-        let finished = task_app.direct.finish_delivery(&task_thread.id, &task_msg.id, outcome.map(|_| now_ms()));
-        if let Ok((ref thread, _)) = finished {
-            emit_thread_updated(&task_app, thread);
-        }
-        (finished, reconciled)
-    })
-    .await
-    .map_err(|_| crate::error(Status::INTERNAL_SERVER_ERROR, "Direct reply delivery task failed"))?;
-
-    principal.live()?;
-    let (thread, message) = delivery_res.map_err(map_store_error)?;
+    let outcome = submit_user_reply(
+        &app,
+        &principal,
+        ReplyInput { thread_id: id, text, in_reply_to, choice_id, source_ref, client_message_id, device_id },
+    )
+    .await?;
     Ok(Json(json!({
-        "thread": thread,
-        "message": message,
-        "deduplicated": reconciled,
+        "thread": outcome.thread,
+        "message": outcome.message,
+        "deduplicated": outcome.deduplicated,
     })))
 }
 
@@ -407,6 +415,7 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                     &outcome.thread.target.session_id,
                     &outcome.message.id,
                 );
+                app.telegram.notify_direct_message(outcome.thread.id.clone(), outcome.message.id.clone());
             }
             Ok(Json(json!({
                 "result": {
