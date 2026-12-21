@@ -213,7 +213,7 @@ Check which request failed before retrying:
   the error.
 - **A saved server returned 401.** In the [Buildbox fixture](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_auth.rs),
   `login-start-human-required` leaves the server connected and the error
-  on the card. With `auth`, the server becomes unauthorized. **Retry**
+  on the card. With `auth`, the server becomes unauthorized. **Try again**
   obtains a new [relay proof](REMOTE_CONTROL.md#saved-profile-relay)
   before refreshing status.
 
