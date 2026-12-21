@@ -69,7 +69,7 @@ Use **+** and **−** to zoom. Select the percentage to fit the image to the win
 | Agent mention | Attaches the selected agent reference rather than changing past messages |
 | Skill | Searches the Location's skills by name/description and attaches a removable skill selection |
 
-Device files must be readable and fit the attachment budget: at most 5 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
+Device files must be readable and fit the attachment budget: at most 20 MiB each, 10 files and 20 MiB total. A rejected file is not attached; review the notice instead of assuming the whole selection succeeded.
 
 Choosing a skill removes the `@query` token and adds a chip. Sending clears that composer selection, not the instructions already stored by OpenCode with the sent message. Historical messages retain skill labels.
 
