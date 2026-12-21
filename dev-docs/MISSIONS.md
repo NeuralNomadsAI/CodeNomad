@@ -26,6 +26,39 @@ Ready or running tasks take priority over an autonomous child wait, including ta
 
 `tokenBudget` on creation is an optional token allowance for the pass. The context hook associates observed steps with the owning Mission and ancestors. Accounting uses OpenCode step totals; concurrent requests can finish after the threshold. Resuming an exhausted budget grants another allowance. Quota errors use persisted cooldown deadlines (1, 4 and 16 minutes), then pause a one-time Mission or fail a scheduled pass. Qualify against an isolated service with `scripts/test-mission-autonomy-native.mjs`.
 
+### When two children finish
+
+Start with a parent and two running sub-Missions, A and B. In the
+[two-child fixture](../packages/opencode-plugins/src/missions-v3/child-wait-matrix.test.ts)
+both completion orders produce the same result. To trace the wake, first
+check which driver owns the parent.
+
+**Autonomous parent.** At idle,
+[`waitForChildren`](../packages/opencode-plugins/src/missions-v3/autonomy.ts)
+records `[A, B]` in `autonomy.waiting` and sets `phase` to `children`.
+When A reports completion, `checkChildren` finds that A can no longer
+advance. It rechecks the parent session and pass, then starts one turn.
+The parent returns to `working` and clears `waiting`. If B finishes while
+that turn is running, its report updates the plan without another wake.
+
+**Native Goal parent.** On a progress report with `waitForChildren: true`,
+[`runtime-crud.ts`](../packages/opencode-plugins/src/missions-v3/runtime-crud.ts)
+reserves `goal.childWait` in the report write. If A reports completion
+after the pause, [`wakeForChildren`](../packages/opencode-plugins/src/missions-v3/child-wait.ts)
+resumes the matching Goal once. The fixture records A in `goal.childResult`
+and the prompt count stays constant. Waiting again clears A's result.
+B's report can now trigger a second resume. If A had simply stopped while
+B could still report, the original wait would have continued.
+
+For either driver, end the turn when the [report receipt](../packages/opencode-plugins/src/missions-v3/tools.ts)
+returns `waitingForChildren: true`. Read the updated plan on continuation.
+In the [three-level fixture](../packages/opencode-plugins/src/missions-v3/autonomy-child-wait.test.ts),
+60 idle callbacks leave the three opening prompts unchanged. The leaf's
+report wakes the middle coordinator, whose report then wakes the root.
+The same file checks a quiet child: with `autoReport: false`, its completion
+releases an autonomous parent while the summary stays private. A native
+Goal wait requires a reporting child.
+
 ## Playbooks
 - `missions/one_time_view/` shares one form for creation and editing. A Mission detail header carries editable metadata at its revision; the controller reads full objective and notes through the bounded content reader. Changing the parent uses the same cycle-checked store operation as `tools.mission.manage`.
 - `missions-v3/playbooks.json` is the single source of the five playbooks (`custom`, `debug`, `wayfinder`, `delivery`, `compare`): sequence, coordinator contract, roles (purpose, instructions, deliverable, and an `objective` override such as the Compare judge's neutral one), plus shared coordinator, sub-mission, bounded-work and safety rules. `playbooks.ts` renders from it the coordinator brief of each start and `mission` schedule launch (`buildOpeningPrompt`; a `prompt` schedule sends its own text) and each task's assignment, returned by `tools.mission.task` for the coordinator to pass to the task's subagent. The subagent returns its result and the coordinator records it with `tools.mission.report`, so a task subagent going idle changes nothing.
