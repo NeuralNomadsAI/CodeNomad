@@ -8,7 +8,7 @@ OpenCode may already be acting on the first one.
 Follow one ordinary prompt. Keep the server, workspace,
 session and attempted message ID together throughout the trace. The same text can
 belong to two independent drafts. For commands, see
-[Shell delivery](#did-the-shell-command-run) and
+[side questions](#asking-a-side-question), [Shell delivery](#did-the-shell-command-run) and
 [saved command receipts](SESSION_RECOVERY.md#unconfirmed-sends).
 
 ## First Send in a project without a selected conversation
@@ -158,6 +158,32 @@ If confirmation never arrives, follow [Keep as draft](SESSION_RECOVERY.md):
 after the local POST settles, the user can request an exact message lookup and
 a fresh activity check. Only a matching missing-message result followed by an
 idle session releases the hold through this action. Never automatically replay the prompt.
+
+## Asking a side question
+
+Send `/btw What does this module do?` in a connected conversation. The
+[composer fixture](../packages/rune-app/src/composer/p95_composer_tests/btw_and_floating.rs)
+receives a Markdown answer in a separate window. Both the main transcript
+and the ordinary prompt channel stay empty in this example.
+
+Outside Shell mode, [Send](../packages/rune-app/src/composer/actions/send.rs)
+recognizes `/btw` alone or followed by whitespace. The bare command opens
+the window without starting a request. With a question, the
+[client](../crates/codenomad-client/src/btw.rs) prefixes `BTW_INSTRUCTIONS`
+and posts `{prompt}` to `/workspaces/:id/instance/api/session/:sessionID/generate`.
+The [proxy fixture](../packages/server-rs/src/opencode_proxy/p95_contracts_tests/session_contracts.rs)
+checks that the session environment stays untouched and that a worktree
+deletion in progress returns 409.
+
+To diagnose an interrupted answer, check the
+[window controller](../packages/rune-app/src/composer/btw.rs):
+
+| What happened? | What remains? |
+|---|---|
+| A second `/btw` question was submitted while the first was pending. | The second question stays in the main composer. |
+| The event stream disconnected during generation. | The window keeps the question and cancels the pending read. |
+| The stream disconnected after the answer arrived. | The question and answer remain visible through reconnection. |
+| The user switched conversations. | The window closes and resets. A late answer must match both the input scope and the workspace/session pair. |
 
 ## Did the Shell command run?
 
