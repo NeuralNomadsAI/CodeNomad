@@ -239,6 +239,29 @@ To diagnose an interrupted answer, check the
 | The stream disconnected after the answer arrived. | The question and answer remain visible through reconnection. |
 | The user switched conversations. | The window closes and resets. A late answer must match both the input scope and the workspace/session pair. |
 
+### A reply arrives between polls
+
+The `/btw` worker sends one answer, wakes the app and exits. If `try_recv()`
+returns `Empty`, keep the receiver for the next poll. The worker can queue
+the answer and close the channel before the current poll returns. Only
+`TryRecvError::Closed` means the channel has closed with no answer left.
+In the [side question fixture](../packages/rune-app/src/composer/p95_composer_tests/btw_and_floating.rs),
+`empty-case` returns a reply containing spaces. That reaches the empty-answer
+error, while a closed channel with no reply reports a failed request.
+
+For `/undo`, follow the result into
+[`SlashResult::Undone`](../packages/rune-app/src/composer/slash_builtin.rs).
+On the same input scope and session, the client invalidates history and
+checks the composer again. Compare these [command cases](../packages/rune-app/src/composer/p95_composer_tests/builtin_slash.rs):
+
+- An empty, editable composer receives `Restore this prompt`.
+- Typing `New question` while the session read is pending keeps that text.
+- An empty field can still have an attachment, a recalled draft in reserve
+  or a busy device picker. Each prevents the prefill.
+
+For a changed session or revert boundary, see
+[Undo and redo on a message](SESSION_RECOVERY.md#undo-and-redo-on-a-message).
+
 ## Did the Shell command run?
 
 In the [Shell fixture](../packages/rune-app/src/composer/shell_mode_tests.rs),

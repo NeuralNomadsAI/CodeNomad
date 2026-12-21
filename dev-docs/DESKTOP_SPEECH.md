@@ -70,6 +70,19 @@ switching checkouts twice, A's [Send command](PROMPT_DELIVERY.md) carries
 - A desktop window connected to a remote server uses its local `device-speech/choice.json`. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
 - Browser clients use the server's manual API dictation path.
 
+## A read-aloud request finishes without sound
+
+Check the two receivers in [chat playback](../packages/rune-app/src/chat/speech.rs).
+The first returns audio or a synthesis error. In the
+[message action fixture](../packages/rune-app/src/chat/message_actions/tests/dialogs_and_speech.rs),
+the speech endpoint returns 501 and the message action opens an error dialog.
+If playback starts, [`PlaybackHandle::done`](../packages/rune-app/src/platform/speech/playback.rs)
+reports `Finished` or `Failed`. A failure here also opens an error dialog.
+
+Both stages [keep the receiver after an empty poll](PROMPT_DELIVERY.md#a-reply-arrives-between-polls).
+Returning to the launcher or changing the input scope stops playback
+before the client applies a late result.
+
 ## Live voice conversation
 
 `packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic, Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).

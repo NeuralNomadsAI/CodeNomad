@@ -364,6 +364,10 @@ fn builtin_undo_prefill_preserves_recall_attachments_and_busy_device() {
         s.composer.device.choosing = true;
     });
     assert_eq!(rt_busy.state.draft.text, "");
+
+    let rt_edited = run_undo(|s, _| s.draft.replace_text("New question"));
+    assert_eq!(rt_edited.state.draft.text, "New question");
+    assert!(rt_edited.state.composer.builtin_slash.notice.is_none());
 }
 
 #[test]
