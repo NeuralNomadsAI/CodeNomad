@@ -2,7 +2,7 @@
 //! interruption dock.
 
 use super::super::Ui;
-use crate::agent_api::{Form, FormOwner, ToolSource};
+use crate::agent_api::{Form, FormKind, FormOwner, ToolSource};
 use serde_json::Value;
 
 /// Newly shown or replaced Questions ignore submit keys (`Enter`, `Ctrl+Enter`/`Cmd+Enter`,
@@ -13,6 +13,8 @@ const ARRIVAL_SUBMIT_GUARD_SECS: f64 = 0.8;
 struct QuestionIdentity {
     id: String,
     owner: FormOwner,
+    kind: Option<FormKind>,
+    infer_websearch: bool,
     tool: Option<ToolSource>,
     title: String,
     fields: Vec<Value>,
@@ -23,6 +25,8 @@ impl QuestionIdentity {
         Self {
             id: form.id.clone(),
             owner: form.owner.clone(),
+            kind: form.kind,
+            infer_websearch: form.infer_websearch,
             tool: form.tool.clone(),
             title: form.title.clone(),
             fields: form.fields.clone(),
@@ -32,6 +36,8 @@ impl QuestionIdentity {
     fn matches(&self, form: &Form) -> bool {
         self.id == form.id
             && self.owner == form.owner
+            && self.kind == form.kind
+            && self.infer_websearch == form.infer_websearch
             && self.tool == form.tool
             && self.title == form.title
             && self.fields == form.fields
@@ -83,6 +89,10 @@ impl QuestionKeyGuard {
         }
     }
 
+    fn has_rendered(&self) -> bool {
+        self.active.is_some()
+    }
+
     fn matches_rendered(&self, form: &Form) -> bool {
         self.active.as_ref().is_some_and(|cur| cur.matches(form))
     }
@@ -114,26 +124,19 @@ impl QuestionKeyGuard {
     }
 }
 
-/// Single provenance boundary for native OpenCode Questions.
-///
-/// Once `agent_api::Form` projects `metadata.kind`, replace this structural check with that
-/// marker without touching key dispatch callers.
+/// Single provenance and choice-field safety boundary for Question keyboard shortcuts.
 pub(super) fn is_question_form(form: &Form) -> bool {
-    if form.infer_websearch
+    if !form.is_question()
+        || form.infer_websearch
         || matches!(form.owner, FormOwner::Global(_))
-        || form.tool.is_none()
-        || form.title != "Questions"
         || form.fields.is_empty()
     {
         return false;
     }
-    form.fields.iter().enumerate().all(|(index, field)| {
-        field["key"]
-            .as_str()
-            .is_some_and(|key| key == format!("q{index}"))
+    form.fields.iter().all(|field| {
+        field["key"].as_str().is_some_and(|key| !key.is_empty())
             && matches!(field["type"].as_str(), Some("string" | "multiselect"))
             && field["options"].is_array()
-            && field["custom"] == true
             && field["hidden"] != true
             && field["when"].is_null()
     })
@@ -160,6 +163,10 @@ impl Ui {
 
     pub(super) fn note_question_interaction_active(&self) {
         self.question_guard.borrow_mut().note_interacted_active();
+    }
+
+    pub(super) fn has_rendered_question(&self) -> bool {
+        self.question_guard.borrow().has_rendered()
     }
 
     pub(super) fn rendered_question_matches(&self, form: &Form) -> bool {

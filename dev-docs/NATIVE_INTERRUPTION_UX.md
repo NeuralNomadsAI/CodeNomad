@@ -118,59 +118,52 @@ before following the [decision receipt](#transcript-history).
 ## Question choice keyboard shortcuts
 
 [`question_keys`](../packages/rune-app/src/agent/question_keys/mod.rs) and its
-[arrival guard](../packages/rune-app/src/agent/question_keys/guard.rs) add dock-local
-keyboard shortcuts for OpenCode `question` tool Forms while leaving permissions,
-Web Search provider Forms, global Forms and generic Forms on their own controls.
-Because [`Form`](../crates/codenomad-client/src/agent_api/types.rs) preserves
-`infer_websearch` and `tool` rather than raw `metadata.kind`, Rune identifies
-Questions by OpenCode's exact `question` tool shape (`!infer_websearch`,
-non-global owner, `tool.is_some()`, `title == "Questions"`, sequential `q0..qN`
-`string`/`multiselect` fields with `options` array, `custom: true`, and no
-`hidden` or `when`).
+[arrival guard](../packages/rune-app/src/agent/question_keys/guard.rs) provide
+dock-local keyboard shortcuts for verified native Questions while leaving
+permissions, Web Search provider Forms, global Forms and generic Forms on their
+own controls. `is_question_form` gates solely on
+[`Form::is_question()`](../crates/codenomad-client/src/agent_api/types.rs)
+(`Form.kind == Some(FormKind::Question)`), session ownership, `!infer_websearch`
+and supported choice-field safety (`string` or `multiselect` with an `options`
+array, non-empty `key`, no `hidden` or `when`; `custom: false` is admitted for
+closed choices).
 
 - **Arrival guard (800 ms) and rendered fence.** `view()` passes the
   single-pass `form_panel_with_support` result into `QuestionKeyGuard`, which
-  tracks one rendered identity `(id, owner, tool, title, fields)`, an arrival
-  timestamp `shown_at` and an `interacted` flag. `on_layout_tx` /
+  records one rendered identity `(id, owner, kind, infer_websearch, tool, title,
+  fields)`, `shown_at` and `interacted`. `on_layout_tx` and
   `poll_forms_followup` stamp `tx.clock()`. For 800 ms after arrival,
   replacement (including same `id` and options with a changed prompt or tool
-  source) or re-expansion, keyboard submit paths (`Enter`,
-  `Ctrl+Enter`/`Cmd+Enter`, `Enter`/`Space` on `answer-question`, and
-  single-question single-choice `1–9`) are consumed without mutating, lifting
-  the guard, falling through or submitting until the window elapses or the user
-  interacts inside the dock (pointer selection, arrow/Tab navigation, `Space`
-  on choices, `Shift+Enter`, or editing the custom input including macOS
-  `Cmd+V`/`X`/`Z`). Deliberate pointer clicks on `answer-question` stay
-  immediate. Keys arriving for an unrendered/replaced Form, during
-  `forms_locked()`, on held-key repeat (`tx.key_repeat()`), during IME
-  composition, behind a modal/overlay, or inside a text input are blocked.
-- **Digits `1–9`, `Enter` and `Shift+Enter`.** Dock key dispatch in
-  [`dock_keys.rs`](../packages/rune-app/src/agent/dock_keys.rs) delegates
-  Question keys to `question_keys`, reusing focus matching in
-  [`focus.rs`](../packages/rune-app/src/agent/focus.rs) and choice mutations in
-  [`actions.rs`](../packages/rune-app/src/agent/actions.rs). Outside text
-  inputs and with no `Ctrl`/`Cmd`/`Alt`/`Logo` modifier, `1–9` accepts both the
-  unshifted physical digit row (`tx.physical_key()` via `physical_slot`) and
-  logical `'1'..='9'` characters, targeting the focused question field (or the
-  sole question when only one exists; multi-question forms ignore ambiguous
-  dock-header focus). On single-choice Questions, `1..=n` selects and submits
-  when it is the sole question (after the 800 ms guard), or selects and
-  advances focus to the next question on multi-question forms without
-  auto-submitting the last question. On multi-choice Questions, `1..=n` toggles
-  without submitting. Digit `n + 1` (when `n < 9`) focuses `custom-{key}`. On a
-  focused choice card, `Shift+Enter` selects or toggles without submitting,
-  while bare `Enter` advances to the next question or submits on the last/only
-  question only when every question field has an answer (otherwise focusing the
-  first unanswered field without submitting `{}` or partial answers). Focused
-  buttons and disclosures (`Cancel`, `Submit`, collapse toggle, navigation)
-  keep their own `Enter` activation (with `Submit` preserving deliberate
-  optional submission after the arrival guard or on pointer click), `Mod+Enter`
-  supports both `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while
-  rejecting standalone `logo`, and non-Question Forms keep their own
-  `Mod+Enter` and `Escape` shortcuts.
+  source) or re-expansion, keyboard submit paths (`Enter`, `Mod+Enter`,
+  `Enter`/`Space` on `answer-question`, and sole single-choice `1–9`) are
+  consumed without mutating, lifting the guard or falling through until the
+  window elapses or the user interacts in the dock (pointer selection,
+  arrow/Tab navigation, `Space` on choices, `Shift+Enter`, or editing the custom
+  input including `Mod+V`/`X`/`Z`). Deliberate pointer clicks on
+  `answer-question` stay immediate. Keys arriving before the next render (for a
+  replaced Question or a `Question -> Form` requalification to `kind: None`),
+  during `forms_locked()`, on repeat (`tx.key_repeat()`), during IME
+  composition, behind a modal/overlay or inside a text input are blocked.
+- **Digits `1–9`, `Enter` and `Mod+Enter`.** Dock dispatch in
+  [`dock_keys.rs`](../packages/rune-app/src/agent/dock_keys.rs) reuses focus
+  helpers in [`focus.rs`](../packages/rune-app/src/agent/focus.rs) and choice
+  mutations in [`actions.rs`](../packages/rune-app/src/agent/actions.rs).
+  Outside text inputs and command/alt/logo modifiers, `1–9` reads the unshifted
+  physical digit row (`tx.physical_key()` via `physical_slot`) and logical
+  `'1'..='9'`: it targets the focused field (or the sole field), submitting a
+  single-choice sole question after the guard, advancing multi-question radios,
+  toggling multiselects, and focusing `custom-{key}` on `n + 1` when `custom` is
+  enabled. On a focused choice card, `Shift+Enter` selects or toggles without
+  submitting; bare `Enter` advances or submits on the last/only question only
+  when every field has an answer (otherwise focusing the first unanswered
+  field). `Submit` keeps deliberate optional submission, `Mod+Enter` accepts
+  `Ctrl+Enter` and macOS `Cmd+Enter` (`cmd + logo`) while rejecting standalone
+  `logo` on Questions and Forms, and permission shortcuts stay unchanged.
 
 Witnesses in
-[`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs).
+[`question_shortcuts.rs`](../packages/rune-app/src/agent/shortcut_tests/question_shortcuts.rs)
+and
+[`question_guards.rs`](../packages/rune-app/src/agent/shortcut_tests/question_guards.rs).
 
 ## Pending recovery
 

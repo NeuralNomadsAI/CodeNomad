@@ -162,6 +162,27 @@ fn selected_question(a: &Ui) -> Option<&Form> {
         .find(|f| f.id == a.selected && is_question_form(f))
 }
 
+fn stale_requalified_form(a: &Ui) -> Option<&Form> {
+    if a.dock_collapsed
+        || !a.has_rendered_question()
+        || a.permissions.iter().any(|p| p.id == a.selected)
+    {
+        return None;
+    }
+    a.forms
+        .iter()
+        .find(|f| f.id == a.selected && !is_question_form(f))
+}
+
+fn is_answer_button_key(event: &KeyEvent, tx: &Tx) -> bool {
+    tx.focused() == Some("answer-question")
+        && !event.mods.ctrl
+        && !event.mods.cmd
+        && !event.mods.alt
+        && !event.mods.logo
+        && (event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " "))
+}
+
 fn submit_selected_form(s: &mut State, form_id: &str, tx: &mut Tx) {
     if let Some(a) = s.agent.as_mut() {
         a.answer_form(form_id);
@@ -179,18 +200,29 @@ pub(super) fn handle_preview_key(
     tx: &mut Tx,
 ) -> Option<bool> {
     let a = s.agent.as_ref()?;
-    let form = selected_question(a)?;
+    let Some(form) = selected_question(a) else {
+        // A rendered Question replaced or requalified into a non-Question Form before the next
+        // render must block stale keyboard submissions until the new Form has painted.
+        let form = stale_requalified_form(a)?;
+        if is_answer_button_key(event, tx)
+            || (primary_command_mods(event.mods) && !event.mods.shift && event.key == Key::Enter)
+            || (!in_text
+                && !event.mods.ctrl
+                && !event.mods.cmd
+                && !event.mods.alt
+                && !event.mods.logo
+                && event.key == Key::Enter
+                && focused_form_choice(form, &a.drafts, tx.focused()).is_some())
+        {
+            return Some(true);
+        }
+        return None;
+    };
     let rendered_matches = a.rendered_question_matches(form);
 
     // Guard keyboard activation of the static Submit button before interaction tracking so Space
     // or Enter on a replaced Question cannot bypass or lift the 800 ms window.
-    if tx.focused() == Some("answer-question")
-        && !event.mods.ctrl
-        && !event.mods.cmd
-        && !event.mods.alt
-        && !event.mods.logo
-        && (event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " "))
-    {
+    if is_answer_button_key(event, tx) {
         if tx.key_repeat()
             || !rendered_matches
             || a.forms_locked()
@@ -402,6 +434,11 @@ pub(super) fn handle_key(s: &mut State, event: &KeyEvent, in_text: bool, tx: &mu
         return false;
     };
     let Some(form) = selected_question(a) else {
+        if stale_requalified_form(a).is_some()
+            && (digit_option(event, tx).is_some() || (event.key == Key::Enter && !event.mods.shift))
+        {
+            return true;
+        }
         return false;
     };
     let rendered_matches = a.rendered_question_matches(form);

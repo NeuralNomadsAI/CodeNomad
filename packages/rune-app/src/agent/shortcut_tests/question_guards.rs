@@ -2,7 +2,7 @@ use super::question_shortcuts::{
     focused_key, multi_choice_field, question_form, send_key, single_choice_field,
 };
 use super::*;
-use crate::agent_api::ToolSource;
+use crate::agent_api::{FormKind, ToolSource};
 
 #[test]
 fn question_shortcuts_reject_stale_locked_collapsed_and_replaced_requests() {
@@ -85,9 +85,10 @@ fn question_shortcuts_reject_stale_locked_collapsed_and_replaced_requests() {
     rt.frame(0.85);
     send_key(&mut rt, Key::Text("1".into()), Mods::default());
     match form_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
             assert_eq!(id, "q-new");
             assert_eq!(answer, json!({"q0": "fast"}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
         }
         other => panic!(
             "expected replacement Answer after fresh 800 ms window, got {}",
@@ -183,9 +184,10 @@ fn question_same_id_and_options_with_changed_prompt_or_tool_rearms_guard() {
     rt.frame(0.85);
     send_key(&mut rt, Key::Enter, Mods::default());
     match form_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
             assert_eq!(id, "q-same");
             assert_eq!(answer, json!({"q0": "fast"}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
         }
         other => panic!(
             "expected Answer after tool-change 800 ms window, got {}",
@@ -246,6 +248,7 @@ fn question_keys_stay_scoped_to_dock_and_keep_other_forms_ctrl_enter() {
             ]
         })],
         tool: None,
+        kind: None,
         infer_websearch: true,
         owner: FormOwner::Session,
     };
@@ -270,9 +273,10 @@ fn question_keys_stay_scoped_to_dock_and_keep_other_forms_ctrl_enter() {
         },
     );
     match wrx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
             assert_eq!(id, "ws-ctrl");
             assert_eq!(answer, json!({"choice": "allow"}));
+            assert_eq!(expected_kind, None);
         }
         other => panic!(
             "expected non-question Form Ctrl+Enter to keep submitting, got {}",
@@ -326,7 +330,7 @@ fn answer_question_button_keyboard_obeys_arrival_guard_while_pointer_click_stays
     click(&mut rt, "answer-question");
     assert!(matches!(
         form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _))
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
             if id == "q-b" && answer == json!({})
     ));
 
@@ -344,7 +348,7 @@ fn answer_question_button_keyboard_obeys_arrival_guard_while_pointer_click_stays
     send_key(&mut rt2, Key::Text(" ".into()), Mods::default());
     assert!(matches!(
         rx2.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _))
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
             if id == "q-c" && answer == json!({})
     ));
 }
@@ -401,7 +405,7 @@ fn bare_enter_never_submits_empty_or_partial_multi_field_question_and_keeps_butt
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(matches!(
         form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _))
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
             if id == "q-mix" && answer == json!({"q0": "fast", "q1": ["web"]})
     ));
 
@@ -420,7 +424,7 @@ fn bare_enter_never_submits_empty_or_partial_multi_field_question_and_keeps_butt
     click(&mut opt_rt, "answer-question");
     assert!(matches!(
         opt_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _))
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
             if id == "q-opt" && answer == json!({})
     ));
 }
@@ -471,7 +475,8 @@ fn macos_cmd_logo_works_for_questions_and_forms_while_windows_logo_never_submits
     send_key(&mut rt, Key::Enter, mac_cmd);
     assert!(matches!(
         form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, _, _, _), _)) if id == "q-mac"
+        Ok(PendingJob::Act(Action::Answer(id, _, _, _, Some(FormKind::Question)), _))
+            if id == "q-mac"
     ));
 
     // Non-Question Form accepts macOS Cmd+Enter while rejecting standalone Logo and Ctrl+Logo.
@@ -487,6 +492,7 @@ fn macos_cmd_logo_works_for_questions_and_forms_while_windows_logo_never_submits
             "options": [{"value": "allow", "label": "Allow"}]
         })],
         tool: None,
+        kind: None,
         infer_websearch: true,
         owner: FormOwner::Session,
     };
@@ -506,9 +512,26 @@ fn macos_cmd_logo_works_for_questions_and_forms_while_windows_logo_never_submits
     send_key(&mut frt, Key::Enter, mac_cmd);
     assert!(matches!(
         frx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _))
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, None), _))
             if id == "form-mac" && answer == json!({"choice": "allow"})
     ));
+
+    // Permissions keep their existing contract: macOS Cmd+Enter (cmd + logo) adds no new approval.
+    let (mut prt, perm_rx, _) = runtime_with_channels(
+        |ui| {
+            ui.permissions = vec![permission("perm-mac", true)];
+            ui.reasons.insert("perm-mac".into(), TextEdit::new(""));
+            ui.selected = "perm-mac".into();
+        },
+        view_en,
+    );
+    prt.update(|_, tx| tx.focus("pending-toggle", true));
+    prt.frame(0.02);
+    send_key(&mut prt, Key::Enter, mac_cmd);
+    assert!(
+        perm_rx.try_recv().is_err(),
+        "Cmd+Enter (cmd + logo) must not introduce a new permission approval path"
+    );
 }
 
 #[test]
@@ -586,7 +609,150 @@ fn physical_digit_row_selects_options_without_affecting_text_or_shifted_symbols(
     send_physical(&mut rt, rune::PhysicalKeyCode::Digit1, "&", Mods::default());
     assert!(matches!(
         form_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _))
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
             if id == "q-phys" && answer == json!({"q0": "fast"})
+    ));
+}
+
+#[test]
+fn unmarked_same_shape_form_and_question_to_form_requalification_block_accidental_submit() {
+    let unmarked = Form {
+        kind: None,
+        ..question_form("q-req", vec![single_choice_field("q0")])
+    };
+    // Direct render of a non-Question Form with identical id/title/tool/fields/options ignores 1-9.
+    let (mut urt, _, urx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![unmarked.clone()];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-req".into();
+        },
+        view_en,
+    );
+    urt.frame(0.85);
+    let fast_key = crate::agent_forms::string_option_key("q0", "fast");
+    urt.update(|_, tx| tx.focus(fast_key.clone(), true));
+    urt.frame(0.02);
+    send_key(&mut urt, Key::Text("1".into()), Mods::default());
+    assert!(
+        urx.try_recv().is_err(),
+        "unmarked Form with identical Questions title/shape must never trigger Question digits"
+    );
+    assert!(
+        urt.state.agent.as_ref().unwrap().drafts[&("q-req".into(), "q0".into())]
+            .choice
+            .is_none()
+    );
+
+    // Requalifying a rendered Question into a non-Question Form (same id/title/fields/options,
+    // kind: None) before the next render blocks stale 1, Enter, Space on Submit and Mod+Enter.
+    let (mut rt, _, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form("q-req", vec![single_choice_field("q0")])];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-req".into();
+        },
+        view_en,
+    );
+    rt.frame(0.85);
+    rt.update(|_, tx| tx.focus("answer-question", true));
+    rt.frame(0.02);
+
+    rt.update(|s, _| {
+        let a = s.agent.as_mut().unwrap();
+        a.forms = vec![unmarked.clone()];
+        crate::agent_forms::seed(&a.forms, &mut a.drafts);
+    });
+    for (key, mods) in [
+        (Key::Text("1".into()), Mods::default()),
+        (Key::Enter, Mods::default()),
+        (Key::Text(" ".into()), Mods::default()),
+        (
+            Key::Enter,
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        ),
+        (
+            Key::Enter,
+            Mods {
+                cmd: true,
+                logo: true,
+                ..Mods::default()
+            },
+        ),
+    ] {
+        rt.key(KeyEvent { key, mods });
+    }
+    assert!(
+        form_rx.try_recv().is_err(),
+        "Question -> Form requalification must block stale submit keys before next render"
+    );
+
+    // After the next render paints the non-Question Form, digits stay inert and Ctrl+Enter submits
+    // with expected_kind == None.
+    rt.frame(0.02);
+    rt.update(|_, tx| tx.focus(fast_key, true));
+    rt.frame(0.02);
+    send_key(&mut rt, Key::Text("1".into()), Mods::default());
+    assert!(form_rx.try_recv().is_err());
+    send_key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert!(matches!(
+        form_rx.try_recv(),
+        Ok(PendingJob::Act(Action::Answer(id, _, _, _, None), _)) if id == "q-req"
+    ));
+}
+
+#[test]
+fn closed_choice_question_without_tool_or_question_title_supports_digits_and_enter() {
+    let closed = Form {
+        id: "q-closed".into(),
+        title: "Choose release channel".into(),
+        fields: vec![json!({
+            "key": "channel",
+            "title": "Channel",
+            "type": "string",
+            "custom": false,
+            "options": [
+                {"value": "stable", "label": "Stable"},
+                {"value": "beta", "label": "Beta"}
+            ]
+        })],
+        tool: None,
+        kind: Some(FormKind::Question),
+        infer_websearch: false,
+        owner: FormOwner::Session,
+    };
+    let (mut rt, _, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![closed];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-closed".into();
+        },
+        view_en,
+    );
+    rt.frame(0.85);
+    let stable_key = crate::agent_forms::string_option_key("channel", "stable");
+    rt.update(|_, tx| tx.focus(stable_key, true));
+    rt.frame(0.02);
+
+    // Closed choices (custom: false) ignore n + 1 (digit 3).
+    send_key(&mut rt, Key::Text("3".into()), Mods::default());
+    assert!(form_rx.try_recv().is_err());
+
+    // Digit 2 selects beta and submits without requiring title "Questions", key q0 or tool.is_some().
+    send_key(&mut rt, Key::Text("2".into()), Mods::default());
+    assert!(matches!(
+        form_rx.try_recv(),
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, Some(FormKind::Question)), _))
+            if id == "q-closed" && answer == json!({"channel": "beta"})
     ));
 }

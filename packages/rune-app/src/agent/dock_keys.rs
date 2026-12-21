@@ -93,26 +93,25 @@ pub(super) fn handle_preview_key(
         return false;
     }
 
-    if !a.dock_collapsed
-        && primary_command_mods(event.mods)
-        && !event.mods.shift
-        && event.key == Key::Enter
-    {
+    if !a.dock_collapsed && !event.mods.shift && event.key == Key::Enter {
         if let Some(permission) = selected_permission {
-            let id = permission.id.clone();
-            let reason_focused = a.reasons.get(&id).is_some_and(|e| e.focused)
-                || tx.focus_within(&format!("reason-{id}"));
-            let decision = if reason_focused { "reject" } else { "once" };
-            let sent = s
-                .agent
-                .as_mut()
-                .is_some_and(|a| a.reply_permission(id, decision));
-            if sent {
-                tx.focus("pending-toggle", tx.focus_visible());
+            if (event.mods.ctrl || event.mods.cmd) && !event.mods.alt && !event.mods.logo {
+                let id = permission.id.clone();
+                let reason_focused = a.reasons.get(&id).is_some_and(|e| e.focused)
+                    || tx.focus_within(&format!("reason-{id}"));
+                let decision = if reason_focused { "reject" } else { "once" };
+                let sent = s
+                    .agent
+                    .as_mut()
+                    .is_some_and(|a| a.reply_permission(id, decision));
+                if sent {
+                    tx.focus("pending-toggle", tx.focus_visible());
+                }
+                return sent;
             }
-            return sent;
-        }
-        if let Some((id, valid)) = selected_form {
+        } else if primary_command_mods(event.mods)
+            && let Some((id, valid)) = selected_form
+        {
             if !a.forms_locked() && valid {
                 if let Some(a) = s.agent.as_mut() {
                     a.answer_form(&id);

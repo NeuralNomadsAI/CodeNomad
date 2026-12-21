@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_api::ToolSource;
+use crate::agent_api::{FormKind, ToolSource};
 
 pub(super) fn question_form(id: &str, fields: Vec<serde_json::Value>) -> Form {
     Form {
@@ -10,6 +10,7 @@ pub(super) fn question_form(id: &str, fields: Vec<serde_json::Value>) -> Form {
             message: "msg_q1".into(),
             call: "call_q1".into(),
         }),
+        kind: Some(FormKind::Question),
         infer_websearch: false,
         owner: FormOwner::Session,
     }
@@ -95,9 +96,10 @@ fn single_choice_question_arrival_guard_blocks_early_submit_and_allows_after_del
     rt.frame(0.80);
     send_key(&mut rt, Key::Text("2".into()), Mods::default());
     match form_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
             assert_eq!(id, "q-1");
             assert_eq!(answer, json!({"q0": "deep"}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
         }
         other => panic!("expected Answer after 800 ms, got {}", other.is_ok()),
     }
@@ -118,9 +120,10 @@ fn single_choice_question_arrival_guard_blocks_early_submit_and_allows_after_del
     );
     send_key(&mut rt_fast, Key::Enter, Mods::default());
     match fast_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
             assert_eq!(id, "q-2");
             assert_eq!(answer, json!({"q0": "fast"}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
         }
         other => panic!(
             "expected Enter submit after interaction, got {}",
@@ -209,9 +212,10 @@ fn multiselect_question_digits_toggle_custom_jumps_and_enter_requires_selection(
     send_key(&mut rt, Key::Text("2".into()), Mods::default());
     send_key(&mut rt, Key::Enter, Mods::default());
     match form_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
             assert_eq!(id, "q-multi");
             assert_eq!(answer, json!({"q0": ["desktop"]}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
         }
         other => panic!(
             "expected multiselect Answer on Enter, got {}",
@@ -281,9 +285,10 @@ fn multi_question_digits_and_enter_advance_without_premature_submit_or_ambiguous
     // Bare Enter on the last question submits both answers.
     send_key(&mut rt, Key::Enter, Mods::default());
     match form_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Answer(id, answer, _, _), _)) => {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
             assert_eq!(id, "q-pair");
             assert_eq!(answer, json!({"q0": "fast", "q1": "deep"}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
         }
         other => panic!(
             "expected multi-question Answer on Enter, got {}",
@@ -423,6 +428,7 @@ fn question_shortcuts_guard_text_input_ime_repeat_modifiers_buttons_and_non_ques
             ]
         })],
         tool: None,
+        kind: None,
         infer_websearch: true,
         owner: FormOwner::Session,
     };
