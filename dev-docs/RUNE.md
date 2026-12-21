@@ -400,7 +400,7 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 
 - The composer adapts to viewport room, reserving accessible chrome and keeping a focused field or caret reachable. When the conversation runs, the alternate follow-up action inverts the confirmed delivery preference. More actions also owns file selection, recall, jump and undoable clear.
 - `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Native snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs; browser reload restores device attachments as missing. Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
-- Explicit line-range mentions (`@file#7`, `@file#10-25`) search by path, disambiguate literal `#` filenames in the picker, and capture UTF-8 text on activation via `Backend::preview_file` (`Reads::visible`, cancellable, 5 MiB cap) scoped through `git::file_link_scope` and known worktree inventory. Local positive inclusive slicing keeps internal line endings, attaches a deduplicated `text/plain` `Attachment::Device` (`[./path#range]`), and shares Device/Paste busy, cancellation and budget controls; `Tab` completes the draft text and `Shift+Enter` keeps the path with its suffix.
+- [Line-range mentions](#which-bytes-does-a-line-mention-send) capture the selected text when the user activates a range in the file picker.
 - `composer/recall/` keeps up to 100 resolved inputs in instance storage owned by the backend and exact directory, including linked checkouts. Reads start on focus after the visible transcript installs. Draft edits retain priority across refused or lost sends; cached command attempts cannot be replayed automatically.
 - `!` at the start of an empty composer enters session Shell mode and changes the field and Send action. Empty Backspace or the configured exit shortcut returns to normal. Shell expands pasted text inside the 128 KiB bound and submits the native attempt ID. Prompt, command and Shell paths preserve uncertain delivery until exact native evidence or an authoritative route settles it. Local sends waiting for admission can be cancelled without discarding the draft.
 
@@ -413,6 +413,44 @@ For a running process in Status, follow the [workspace inventory](OPENCODE_COMPA
 and [output window](UI_SHELL.md#following-a-background-shell). The server proxy
 allowlists PTY list, get, create, update and delete operations. Attaching an
 interactive terminal requires routes outside that allowlist.
+
+### Which bytes does a line mention send?
+
+Type `@foo#7` with both `dir/foo` and `dir/foo#7` in the
+[picker fixture](../packages/rune-app/src/composer/picker/tests/line_ranges.rs).
+Check the selected row before inspecting the prompt:
+
+| Selection | What the draft holds |
+|---|---|
+| `dir/foo · line 7` | A `text/plain` device attachment named `dir/foo#7`. Its decoded bytes are `l7`. |
+| `dir/foo#7` | A project file reference to `file:///project/dir/foo%237`. The `#` belongs to the filename. Selecting this row skips the preview read. |
+
+For a range, **Tab** completes the text and keeps the picker open.
+**Shift+Enter** keeps the path and suffix as text in the prepared prompt.
+Neither action reads file contents. Follow **Enter** or a click on the
+range row for `@main#2-3`:
+
+1. Typing searches paths with `q=main`. Activation starts a cancellable
+   [`preview_file`](../crates/codenomad-client/src/files.rs) read through
+   `Reads::visible`. The 5 MiB limit applies to the whole preview, even
+   when selecting one line.
+2. [`slice_lines`](../packages/rune-app/src/composer/line_snapshot.rs)
+   checks UTF-8, rejects NUL and strips a leading BOM. Both
+   [line numbers](../packages/rune-app/src/composer/picker/line_range.rs)
+   are positive and inclusive. From `one\r\ntwo\r\nthree\r\nfour\r\n`,
+   it keeps `two\r\nthree`, including only the internal line ending.
+3. The fixture changes the backing bytes after `[./src/main.rs#2-3]`
+   appears. Decode the sole `data:text/plain;base64,` attachment from
+   `draft.prepare`: it still contains `two\r\nthree`. Selecting the same
+   range again with identical bytes reuses the attachment.
+
+**If the excerpt is missing**, check the worktree and draft separately.
+With a known inventory, `resolve_preview_scope` maps `/mnt/d/repo-wt1`
+to `D:/repo-wt1` for the active `wt-1`. Marking that checkout missing
+stops the read before `/files/preview`. During a read, Send is locked.
+Editing the draft, pressing **Escape**, starting IME composition or
+renewing the input scope cancels the pending attachment. A late reply
+leaves the current draft and its notices alone.
 
 ### Pasting into a changing draft
 
