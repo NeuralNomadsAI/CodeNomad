@@ -1,5 +1,5 @@
 use super::{
-    THUMBNAIL_MAX_EDGE,
+    HoverPreview, THUMBNAIL_MAX_EDGE,
     full_res::StepOutcome,
     gallery::{
         AuthorityStamp, Gallery, GalleryScope, PreviewItem, PreviewOrigin, PreviewSession,
@@ -82,7 +82,7 @@ pub(super) fn item_authorized(
     }
 }
 
-pub(super) fn presentation_active(s: &State) -> bool {
+pub(in crate::chat) fn presentation_active(s: &State) -> bool {
     !s.screen.is_launcher()
         && crate::launcher::pending_selection(s).is_none()
         && !s.launcher_replaces_project()
@@ -388,14 +388,17 @@ pub fn attachment_chip(
     mime: &str,
     download_button: Option<El>,
 ) -> El {
-    let key = source_key(&key, source, mime);
-    let preview = !presentation_active(s);
-    let entry = (!preview)
+    let base_key = key;
+    let storage_key = source_key(&base_key, source, mime);
+    let pictures = &s.transcript_display.pictures;
+    let observing = presentation_active(s) && pictures.can_observe(source);
+    let bind_gen = pictures.bind_gen();
+    let obs_key = pictures.observation_key(&base_key, source, mime, &s.input_scope, observing);
+    let entry = observing
         .then(|| {
-            s.transcript_display
-                .pictures
+            pictures
                 .images
-                .get(&key)
+                .get(&storage_key)
                 .filter(|entry| entry.media == *source)
         })
         .flatten();
@@ -416,7 +419,7 @@ pub fn attachment_chip(
         || entry.is_some_and(|entry| {
             entry.settled && image.is_none_or(|image| image.error().is_some())
         });
-    let gallery_slot = (!preview && !unavailable).then(|| {
+    let gallery_slot = (observing && !unavailable).then(|| {
         let origin = match queued_prompt {
             Some(prompt_id) => PreviewOrigin::QueuedFile {
                 prompt_id: prompt_id.to_owned(),
@@ -426,22 +429,20 @@ pub fn attachment_chip(
                 file_id: file_id.to_owned(),
             },
         };
-        s.transcript_display
-            .pictures
-            .register_gallery_item(PreviewItem::new(
-                key.clone(),
-                name.to_owned(),
-                source.clone(),
-                mime.to_owned(),
-                None,
-                origin,
-            ))
+        pictures.register_gallery_item(PreviewItem::new(
+            storage_key.clone(),
+            name.to_owned(),
+            source.clone(),
+            mime.to_owned(),
+            None,
+            origin,
+        ))
     });
     let ready = image.filter(|image| is_valid_ready_image(image));
     let leading = ready
         .zip(gallery_slot)
         .and_then(|(image, (gallery, index))| {
-            let anchor = format!("{key}-enlarge");
+            let anchor = format!("{storage_key}-enlarge");
             attachment::chip_thumbnail(
                 image,
                 name,
@@ -458,54 +459,68 @@ pub fn attachment_chip(
         Some(&rune_theme_codenomad::workspace_tree::icons::IMAGE),
         download_button,
     );
-    if ready.is_some() && !preview {
-        let (anchor, label, scope) = (key.clone(), name.to_owned(), s.input_scope.clone());
+    if ready.is_some() && observing {
+        let (lookup, anchor, label, scope) = (
+            storage_key.clone(),
+            obs_key.clone(),
+            name.to_owned(),
+            s.input_scope.clone(),
+        );
         chip = chip.on_hover_change(move |s: &mut State, inside, tx| {
-            if !s.current_scope(&scope) || !presentation_active(s) {
+            if !s.current_scope(&scope)
+                || s.transcript_display.pictures.bind_gen() != bind_gen
+                || !presentation_active(s)
+            {
                 return;
             }
             let pictures = &mut s.transcript_display.pictures;
             if inside && pictures.preview.is_none() {
-                pictures.hover = Some((anchor.clone(), label.clone()));
-                if pictures.ensure_full_res(&anchor) {
+                pictures.hover = Some(HoverPreview::new(
+                    lookup.clone(),
+                    anchor.clone(),
+                    label.clone(),
+                ));
+                if pictures.ensure_full_res(&lookup) {
                     tx.wake_after(std::time::Duration::ZERO);
                 }
             } else if pictures
                 .hover
                 .as_ref()
-                .is_some_and(|(key, _)| key == &anchor)
+                .is_some_and(|hover| hover.key == lookup && hover.anchor == anchor)
             {
                 pictures.hover = None;
                 pictures.drop_unused_full_res();
             }
         });
     }
-    if preview {
-        return chip.key(key);
+    if !observing {
+        return chip.key(obs_key);
     }
     let (request, mime, scope, target) = (
         source.clone(),
         mime.to_owned(),
         s.input_scope.clone(),
-        key.clone(),
+        storage_key,
     );
-    chip.key(key).on_visible(move |s: &mut State, visible, tx| {
-        if s.current_scope(&scope)
-            && presentation_active(s)
-            && s.transcript_display.pictures.visibility_with_scale(
-                &target,
-                &request,
-                &mime,
-                None,
-                &lease,
-                visible,
-                Some(THUMBNAIL_MAX_EDGE),
-            )
-        {
-            tx.wake_after(std::time::Duration::ZERO);
-        }
-        tx.live_only();
-    })
+    chip.key(obs_key)
+        .on_visible(move |s: &mut State, visible, tx| {
+            if s.current_scope(&scope)
+                && s.transcript_display.pictures.bind_gen() == bind_gen
+                && presentation_active(s)
+                && s.transcript_display.pictures.visibility_with_scale(
+                    &target,
+                    &request,
+                    &mime,
+                    None,
+                    &lease,
+                    visible,
+                    Some(THUMBNAIL_MAX_EDGE),
+                )
+            {
+                tx.wake_after(std::time::Duration::ZERO);
+            }
+            tx.live_only();
+        })
 }
 
 #[cfg(test)]
@@ -545,14 +560,17 @@ fn view_on_platform_with_owner(
     attachment: bool,
     web: bool,
 ) -> El {
-    let key = source_key(&key, source, mime);
-    let preview = !presentation_active(s);
-    let entry = (!preview)
+    let base_key = key;
+    let storage_key = source_key(&base_key, source, mime);
+    let pictures = &s.transcript_display.pictures;
+    let observing = presentation_active(s) && pictures.can_observe(source);
+    let bind_gen = pictures.bind_gen();
+    let obs_key = pictures.observation_key(&base_key, source, mime, &s.input_scope, observing);
+    let entry = observing
         .then(|| {
-            s.transcript_display
-                .pictures
+            pictures
                 .images
-                .get(&key)
+                .get(&storage_key)
                 .filter(|entry| entry.media == *source)
         })
         .flatten();
@@ -573,17 +591,15 @@ fn view_on_platform_with_owner(
         || entry.is_some_and(|entry| {
             entry.settled && image.is_none_or(|image| image.error().is_some())
         });
-    let gallery_slot = (!preview && !unavailable).then(|| {
-        s.transcript_display
-            .pictures
-            .register_gallery_item(PreviewItem::new(
-                key.clone(),
-                name.to_owned(),
-                source.clone(),
-                mime.to_owned(),
-                child.map(Rc::from),
-                origin,
-            ))
+    let gallery_slot = (observing && !unavailable).then(|| {
+        pictures.register_gallery_item(PreviewItem::new(
+            storage_key.clone(),
+            name.to_owned(),
+            source.clone(),
+            mime.to_owned(),
+            child.map(Rc::from),
+            origin,
+        ))
     });
     let ready = image.filter(|image| is_valid_ready_image(image));
     let placeholder_size = (!unavailable)
@@ -592,11 +608,11 @@ fn view_on_platform_with_owner(
     let external = external_url(source, unavailable, web);
     let error_text = (unavailable && external.is_none()).then(|| t("toolCall.image.unavailable"));
     let mut content = if !attachment
-        && !preview
+        && observing
         && ready.is_some()
         && let Some((gallery, index)) = gallery_slot.as_ref()
     {
-        let anchor = format!("{key}-enlarge");
+        let anchor = format!("{storage_key}-enlarge");
         let gallery = Rc::clone(gallery);
         let index = *index;
         attachment::picture_with_enlarge(
@@ -629,7 +645,7 @@ fn view_on_platform_with_owner(
         content = content.child(
             rune_theme_codenomad::button::Button::link(t("toolCall.image.openExternal"))
                 .navigation_link(true)
-                .key(format!("{key}-external"))
+                .key(format!("{storage_key}-external"))
                 .on_press_tx(screen::action_tx(&s.input_scope, move |_, tx| {
                     let _ = tx.open_url(&url);
                 }))
@@ -637,11 +653,11 @@ fn view_on_platform_with_owner(
         );
     }
     if attachment
-        && !preview
+        && observing
         && ready.is_some()
         && let Some((gallery, index)) = gallery_slot
     {
-        let anchor = format!("{key}-enlarge");
+        let anchor = format!("{storage_key}-enlarge");
         content = content.child(
             layout::button(
                 t("messageItem.attachment.enlarge"),
@@ -655,38 +671,51 @@ fn view_on_platform_with_owner(
             )
             .key(anchor),
         );
-        let (anchor, label, scope) = (key.clone(), name.to_owned(), s.input_scope.clone());
+        let (lookup, anchor, label, scope) = (
+            storage_key.clone(),
+            obs_key.clone(),
+            name.to_owned(),
+            s.input_scope.clone(),
+        );
         content = content.on_hover_change(move |s: &mut State, inside, _| {
-            if !s.current_scope(&scope) || !presentation_active(s) {
+            if !s.current_scope(&scope)
+                || s.transcript_display.pictures.bind_gen() != bind_gen
+                || !presentation_active(s)
+            {
                 return;
             }
             let pictures = &mut s.transcript_display.pictures;
             if inside && pictures.preview.is_none() {
-                pictures.hover = Some((anchor.clone(), label.clone()));
+                pictures.hover = Some(HoverPreview::new(
+                    lookup.clone(),
+                    anchor.clone(),
+                    label.clone(),
+                ));
             } else if pictures
                 .hover
                 .as_ref()
-                .is_some_and(|(key, _)| key == &anchor)
+                .is_some_and(|hover| hover.key == lookup && hover.anchor == anchor)
             {
                 pictures.hover = None;
                 pictures.drop_unused_full_res();
             }
         });
     }
-    if preview {
-        return content.key(key);
+    if !observing {
+        return content.key(obs_key);
     }
     let (request, mime, scope, target) = (
         source.clone(),
         mime.to_owned(),
         s.input_scope.clone(),
-        key.clone(),
+        storage_key,
     );
     let child = child.map(Rc::from);
     content
-        .key(key)
+        .key(obs_key)
         .on_visible(move |s: &mut State, visible, tx| {
             if s.current_scope(&scope)
+                && s.transcript_display.pictures.bind_gen() == bind_gen
                 && presentation_active(s)
                 && s.transcript_display.pictures.visibility(
                     &target,
@@ -742,13 +771,13 @@ pub(in crate::chat) fn preview(s: &State, reduced_motion: bool) -> Option<El> {
             },
         );
     }
-    let (anchor, name) = pictures.hover.as_ref()?;
+    let hover = pictures.hover.as_ref()?;
     let image = pictures
         .full_res
         .as_ref()
-        .filter(|slot| slot.key == *anchor)
+        .filter(|slot| slot.key == hover.key)
         .and_then(|slot| slot.fetch.image.as_ref())
         .filter(|image| is_valid_ready_image(image))
-        .or_else(|| pictures.images.get(anchor)?.image.as_ref())?;
-    attachment::picture_hover(image, name, anchor)
+        .or_else(|| pictures.images.get(&hover.key)?.image.as_ref())?;
+    attachment::picture_hover(image, &hover.label, &hover.anchor)
 }

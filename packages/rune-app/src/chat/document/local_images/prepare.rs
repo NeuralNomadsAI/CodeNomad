@@ -27,8 +27,7 @@ pub(in super::super) fn prepare(
     conversation: Conversation<'_>,
 ) -> Plan {
     let clip = s.transcript_display.tool_clock.current_clip();
-    if matches!(conversation, Conversation::None) || crate::launcher::pending_selection(s).is_some()
-    {
+    if matches!(conversation, Conversation::None) || !crate::chat::media::presentation_active(s) {
         return Plan::empty(clip);
     }
     if !shown.contains("![") {
@@ -90,6 +89,7 @@ pub(in super::super) fn prepare(
         sentinel_ready: sentinel.is_some(),
         sentinel,
         clip,
+        bind_gen: s.transcript_display.pictures.bind_gen(),
         stamp: Vec::new(),
     };
     let mut resolved: HashMap<&str, Option<&Candidate>> = HashMap::new();
@@ -118,8 +118,18 @@ pub(in super::super) fn prepare(
             }),
             _ => None,
         };
+        let base_key = format!("{group}-local-image-{index}");
+        let observe = s.transcript_display.pictures.can_observe(&matched.source);
+        let obs_key = s.transcript_display.pictures.observation_key_with_origin(
+            &base_key,
+            &matched.source,
+            &matched.mime,
+            origin,
+            &s.input_scope,
+            observe,
+        );
         let (key, lease, drawn, state) = s.transcript_display.pictures.local_slot_for(
-            &format!("{group}-local-image-{index}"),
+            &base_key,
             &matched.source,
             &matched.mime,
             origin,
@@ -136,6 +146,8 @@ pub(in super::super) fn prepare(
                     .or_default()
                     .push(Some(Slot {
                         key,
+                        obs_key,
+                        observe,
                         source: matched.source.clone(),
                         mime: matched.mime.clone(),
                         lease,
@@ -157,6 +169,8 @@ pub(in super::super) fn prepare(
                         .or_default()
                         .push(Some(Slot {
                             key,
+                            obs_key,
+                            observe,
                             source: matched.source.clone(),
                             mime: matched.mime.clone(),
                             lease,
@@ -182,6 +196,8 @@ pub(in super::super) fn prepare(
                         .or_default()
                         .push(Some(Slot {
                             key,
+                            obs_key,
+                            observe,
                             source: matched.source.clone(),
                             mime: matched.mime.clone(),
                             lease,

@@ -187,7 +187,7 @@ impl Display {
         self.task_deliveries.get_mut().clear();
         self.tool_clock.reset();
         self.usage_family = Default::default();
-        self.pictures.clear();
+        self.pictures.unbind();
         self.receipts.clear();
         self.diffs = Default::default();
         self.focused_key = None;
@@ -230,7 +230,7 @@ impl Display {
             self.task_deliveries.get_mut().clear();
             self.tool_clock.reset();
             self.usage_family.close();
-            self.pictures.clear();
+            self.pictures.unbind();
             self.receipts.clear();
             self.diffs = Default::default();
             self.focused_key = None;

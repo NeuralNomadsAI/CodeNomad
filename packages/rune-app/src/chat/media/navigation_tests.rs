@@ -1,5 +1,5 @@
 use super::{
-    Pictures,
+    HoverPreview, Pictures,
     full_res::StepOutcome,
     gallery::{AuthorityStamp, PreviewItem, PreviewOrigin},
 };
@@ -741,7 +741,7 @@ fn pending_selection_and_show_launcher_cancel_gallery_reads_and_prevent_reappear
         let _ = crate::poll(&mut s, 0.0, &mut tx);
         let slow_req = http.accept().await;
         assert!(slow_req.header.starts_with("GET /switch-slow.png "));
-        s.transcript_display.pictures.hover = Some(("a".into(), "A.png".into()));
+        s.transcript_display.pictures.hover = Some(HoverPreview::new("a", "a", "A.png"));
 
         crate::launcher::fixture_pending_selection(&mut s, "b", "Session B");
         assert!(super::preview(&s, true).is_none());
@@ -786,7 +786,7 @@ fn pending_selection_and_show_launcher_cancel_gallery_reads_and_prevent_reappear
         let _ = crate::poll(&mut s, 0.0, &mut tx);
         let slow_req = http.accept().await;
         assert!(slow_req.header.starts_with("GET /switch-slow.png "));
-        s.transcript_display.pictures.hover = Some(("a".into(), "A.png".into()));
+        s.transcript_display.pictures.hover = Some(HoverPreview::new("a", "a", "A.png"));
 
         s.show_launcher();
         slow_req.disconnected().await;

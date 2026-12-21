@@ -319,7 +319,7 @@ pub(super) fn handle_workspace_missing(s: &mut State) {
     }
     s.transcript_display.children.clear();
     s.transcript_display.tool_clock.reset();
-    s.transcript_display.pictures.clear();
+    s.transcript_display.pictures.unbind();
     s.transcript_display.queue.clear();
     s.transcript_display.usage_family.close();
     #[cfg(target_arch = "wasm32")]
@@ -394,7 +394,7 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
     s.transcript_display.tool_clock.pause();
     s.transcript_display.receipts.clear();
     s.transcript_display.children.clear();
-    s.transcript_display.pictures.clear();
+    s.transcript_display.pictures.unbind();
     s.transcript_display.usage_family.close();
     #[cfg(target_arch = "wasm32")]
     if !platform::pairing::required(s) {

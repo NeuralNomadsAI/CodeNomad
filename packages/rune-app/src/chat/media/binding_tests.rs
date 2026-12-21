@@ -1,0 +1,374 @@
+#![cfg(not(target_arch = "wasm32"))]
+
+use super::attachment_chip;
+use crate::{
+    Phase, Screen, State,
+    backend::Backend,
+    chat::events::poll_chat,
+    content::{PictureSource, Reference},
+    files::test_http::Http,
+    history, init,
+    launcher::{Launcher, fixture_pending_selection},
+    transport::Event,
+    view,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use codenomad_client::{Sender, bounded, runtime::until_closed};
+use rune::{Env, Runtime};
+use serde_json::json;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const TINY_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC";
+const SESSION_ACTIVE: &str = "ses_short";
+const SESSION_PREV: &str = "ses_prev";
+
+struct FixtureServer {
+    backend: Backend,
+    reads: Arc<Mutex<Vec<String>>>,
+    _live: codenomad_client::Receiver<()>,
+}
+
+async fn start_attachment_server(allowed_paths: Vec<String>) -> FixtureServer {
+    let http = Http::new().await;
+    let backend = http.backend.clone();
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&reads);
+    let png = Arc::new(STANDARD.decode(TINY_PNG_B64).expect("fixture png"));
+    let (hold, live) = bounded::<()>(1);
+    crate::platform::spawn(async move {
+        while let Some(socket) = until_closed(&hold, http.accept_socket()).await {
+            let hold = hold.clone();
+            let recorded = Arc::clone(&recorded);
+            let allowed = allowed_paths.clone();
+            let png = Arc::clone(&png);
+            crate::platform::spawn(async move {
+                let Some(req) = Http::read_until_closed(socket, &hold).await else {
+                    return;
+                };
+                let target = req
+                    .header
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .and_then(|raw| raw.split('?').next())
+                    .unwrap_or("")
+                    .to_owned();
+                if target.starts_with("/api/workspaces/owned/session-attachment/") {
+                    recorded.lock().unwrap().push(target.clone());
+                    if allowed.iter().any(|path| path == &target) {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            png.len()
+                        );
+                        req.send(&header, &png).await;
+                        return;
+                    }
+                }
+                // Auxiliary Event::Connected requests (agent/settings/status) settle cleanly on 404.
+                let _ = req.try_reply(404, json!({})).await;
+            });
+        }
+    });
+    FixtureServer {
+        backend,
+        reads,
+        _live: live,
+    }
+}
+
+fn sha(ch: char) -> String {
+    std::iter::repeat_n(ch, 64).collect()
+}
+
+fn attachment_path(session: &str, message: &str, ordinal: usize, digest: &str) -> String {
+    format!("/api/workspaces/owned/session-attachment/{session}/{message}/{ordinal}/{digest}")
+}
+
+fn user_with_deferred_pngs(id: &str, files: &[(&str, &str)]) -> crate::history::Row {
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, digest)| {
+            json!({
+                "name": name,
+                "mime": "image/png",
+                "source": { "type": "deferred", "sha256": digest },
+            })
+        })
+        .collect();
+    history::decode_message(&json!({
+        "id": id,
+        "type": "user",
+        "text": format!("Message {id}"),
+        "files": entries,
+    }))
+    .expect("user message with deferred pngs")
+    .into()
+}
+
+fn prehydrated_messages(sha_a: &str, sha_b: &str, sha_off: &str) -> Vec<crate::history::Row> {
+    let mut rows = Vec::with_capacity(30);
+    rows.push(user_with_deferred_pngs(
+        "m_offscreen",
+        &[("off.png", sha_off)],
+    ));
+    for i in 0..28 {
+        rows.push(
+            history::decode_message(&json!({
+                "id": format!("filler-{i:02}"),
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "content": [{ "type": "text", "text": "Filler paragraph line.\n".repeat(4) }],
+            }))
+            .expect("filler row")
+            .into(),
+        );
+    }
+    rows.push(user_with_deferred_pngs(
+        "m_visible",
+        &[("alpha.png", sha_a), ("beta.png", sha_b)],
+    ));
+    rows
+}
+
+fn build_chat_runtime(
+    base_backend: &Backend,
+    previous_session: Option<&str>,
+    messages: Vec<crate::history::Row>,
+) -> (Runtime<State>, Sender<Event>, Backend) {
+    let mut target = base_backend.clone();
+    target.session = SESSION_ACTIVE.into();
+    let (events_tx, incoming_rx) = bounded(16);
+    let mut s = init();
+    s.phase = Phase::Ready;
+    if let Some(prev) = previous_session {
+        let mut stale = base_backend.clone();
+        stale.session = prev.into();
+        s.transcript_display
+            .bind(&stale.base, &stale.workspace, &stale.session);
+        s.transcript_display.pictures.bind(stale);
+    }
+    s.transcript_display
+        .bind(&target.base, &target.workspace, &target.session);
+    s.messages = messages;
+    s.incoming = Some(incoming_rx);
+    s.show_chat();
+    let rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || view(s, cx)),
+        (960.0, 500.0),
+        Env::new(false, 1.0),
+    );
+    (rt, events_tx, target)
+}
+
+fn has_both_visible_enlarge_buttons(rt: &Runtime<State>) -> bool {
+    let keys: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.key)
+        .filter(|key| key.ends_with("-enlarge"))
+        .collect();
+    keys.iter()
+        .any(|key| key.starts_with("m_visible-file-0-image-"))
+        && keys
+            .iter()
+            .any(|key| key.starts_with("m_visible-file-1-image-"))
+}
+
+async fn drive_until_both_enlarge(rt: &mut Runtime<State>) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        rt.update(|s, tx| {
+            if poll_chat(s, 16) {
+                tx.instant();
+            }
+        });
+        rt.frame(1.0 / 60.0);
+        if has_both_visible_enlarge_buttons(rt) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "visible attachments never produced both -enlarge buttons without scrolling"
+        );
+        tokio::task::yield_now().await;
+    }
+    for _ in 0..4 {
+        rt.update_if(|s, _| poll_chat(s, 16));
+        rt.frame(1.0 / 60.0);
+    }
+    tokio::time::sleep(Duration::from_millis(60)).await;
+}
+
+fn assert_only_two_visible_reads(reads: &[String], expected_a: &str, expected_b: &str) {
+    assert!(
+        reads
+            .iter()
+            .all(|path| !path.contains(&format!("/{SESSION_PREV}/"))),
+        "stale previous-session attachment read observed: {reads:?}"
+    );
+    assert!(
+        reads.iter().all(|path| !path.contains("/m_offscreen/")),
+        "off-screen attachment read observed: {reads:?}"
+    );
+    assert!(
+        reads.iter().any(|path| path == expected_a) && reads.iter().any(|path| path == expected_b),
+        "expected both visible session-attachment reads, got: {reads:?}"
+    );
+    assert_eq!(
+        reads.len(),
+        2,
+        "expected exactly 2 session-attachment reads, got: {reads:?}"
+    );
+}
+
+#[test]
+fn prefetched_visible_attachments_load_when_connected_precedes_queued_visibility() {
+    crate::platform::block_on(async {
+        let (sha_a, sha_b, sha_off) = (sha('a'), sha('b'), sha('c'));
+        let expected_a = attachment_path(SESSION_ACTIVE, "m_visible", 0, &sha_a);
+        let expected_b = attachment_path(SESSION_ACTIVE, "m_visible", 1, &sha_b);
+        let server = start_attachment_server(vec![expected_a.clone(), expected_b.clone()]).await;
+        let (mut rt, events_tx, target) = build_chat_runtime(
+            &server.backend,
+            None,
+            prehydrated_messages(&sha_a, &sha_b, &sha_off),
+        );
+
+        // Frame 1 paints the pre-hydrated window and queues Action::Visible(true) before Connected.
+        rt.frame(0.0);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "no session-attachment read may occur before Event::Connected"
+        );
+
+        // Ordering A: Event::Connected runs poll_chat (renew_scope + pictures.bind) before the
+        // queued Action::Visible(true) from frame 1 is dispatched on frame 2.
+        events_tx.try_send(Event::Connected(target)).unwrap();
+        rt.update(|s, tx| {
+            if poll_chat(s, 16) {
+                tx.instant();
+            }
+        });
+        drive_until_both_enlarge(&mut rt).await;
+
+        let reads = server.reads.lock().unwrap().clone();
+        assert_only_two_visible_reads(&reads, &expected_a, &expected_b);
+    });
+}
+
+#[test]
+fn prefetched_visible_attachments_rearm_after_visible_ran_before_connected_without_stale_reads() {
+    crate::platform::block_on(async {
+        let (sha_a, sha_b, sha_off) = (sha('a'), sha('b'), sha('c'));
+        let expected_a = attachment_path(SESSION_ACTIVE, "m_visible", 0, &sha_a);
+        let expected_b = attachment_path(SESSION_ACTIVE, "m_visible", 1, &sha_b);
+        let server = start_attachment_server(vec![expected_a.clone(), expected_b.clone()]).await;
+        let (mut rt, events_tx, target) = build_chat_runtime(
+            &server.backend,
+            Some(SESSION_PREV),
+            prehydrated_messages(&sha_a, &sha_b, &sha_off),
+        );
+
+        // Ordering B: frame 1 queues Action::Visible(true), frame 2 runs it before Event::Connected.
+        // Switching from SESSION_PREV must never issue a read on the previous session's backend.
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt.update_if(|s, _| poll_chat(s, 16));
+        rt.frame(1.0 / 60.0);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "no read may fire against previous or unbound backend before Event::Connected: {:?}",
+            server.reads.lock().unwrap()
+        );
+
+        events_tx.try_send(Event::Connected(target)).unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+
+        let reads = server.reads.lock().unwrap().clone();
+        assert_only_two_visible_reads(&reads, &expected_a, &expected_b);
+    });
+}
+
+#[test]
+fn pending_selection_suppresses_attachment_reads_even_when_chips_are_mounted() {
+    crate::platform::block_on(async {
+        let (sha_a, sha_b) = (sha('a'), sha('b'));
+        let expected_a = attachment_path(SESSION_ACTIVE, "m_visible", 0, &sha_a);
+        let expected_b = attachment_path(SESSION_ACTIVE, "m_visible", 1, &sha_b);
+        let server = start_attachment_server(vec![expected_a, expected_b]).await;
+        let mut target = server.backend.clone();
+        target.session = SESSION_ACTIVE.into();
+
+        let mut s = init();
+        s.screen = Screen::Chat {
+            launcher: Some(Box::new(Launcher::new(s.wake.clone()))),
+        };
+        s.phase = Phase::Ready;
+        s.transcript_display.pictures.bind(target);
+        fixture_pending_selection(&mut s, "ses_next", "Next conversation");
+        assert!(crate::launcher::pending_selection(&s).is_some());
+
+        let src_a = PictureSource::Attachment(Reference {
+            message: "m_visible".into(),
+            ordinal: 0,
+            sha256: sha_a,
+        });
+        let src_b = PictureSource::Attachment(Reference {
+            message: "m_visible".into(),
+            ordinal: 1,
+            sha256: sha_b,
+        });
+        let mut rt = Runtime::new(
+            s,
+            move |s, _| {
+                crate::strings::with_locale("en", || {
+                    rune::row()
+                        .child(attachment_chip(
+                            s,
+                            "m_visible-file-0-image".into(),
+                            "m_visible-file-0",
+                            None,
+                            &src_a,
+                            "alpha.png",
+                            "image/png",
+                            None,
+                        ))
+                        .child(attachment_chip(
+                            s,
+                            "m_visible-file-1-image".into(),
+                            "m_visible-file-1",
+                            None,
+                            &src_b,
+                            "beta.png",
+                            "image/png",
+                            None,
+                        ))
+                })
+            },
+            (640.0, 240.0),
+            Env::new(false, 1.0),
+        );
+
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+            rt.update_if(|s, _| poll_chat(s, 16));
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        assert!(
+            server.reads.lock().unwrap().is_empty(),
+            "pending_selection must suppress all session-attachment reads: {:?}",
+            server.reads.lock().unwrap()
+        );
+        assert!(
+            !has_both_visible_enlarge_buttons(&rt),
+            "pending_selection must not mount -enlarge buttons"
+        );
+    });
+}
