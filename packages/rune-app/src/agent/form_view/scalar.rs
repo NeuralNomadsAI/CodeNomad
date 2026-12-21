@@ -135,9 +135,19 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
     }
     if allow_custom {
         let id = ctx.identity.clone();
-        let custom_hint = t("formRequest.customValuesPlaceholder");
+        let (custom_hint, other_label) = if ctx.is_question {
+            (
+                t("toolCall.question.custom.placeholder"),
+                t("toolCall.question.custom.label"),
+            )
+        } else {
+            (
+                t("formRequest.customValuesPlaceholder"),
+                t("rune.other_values"),
+            )
+        };
         let custom_label = if !valid.is_empty() {
-            format!("{} · {}", ctx.field_name, t("rune.other_values"))
+            format!("{} · {other_label}", ctx.field_name)
         } else {
             ctx.field_name.to_string()
         };
@@ -146,17 +156,34 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             shared_req_note,
             custom_invalid.then_some(ctx.error_text).flatten(),
         ]);
-        children.push(form_controls::form_text_input(
-            &agent_forms::custom_editor_key(ctx.key),
-            &d.custom,
-            &custom_label,
-            custom_hint,
-            custom_desc.as_deref(),
-            ctx.locked,
-            ctx.required && valid.is_empty(),
-            custom_invalid,
-            crate::screen::edit(ctx.scope, crate::screen::Editor::Custom(id)),
-        ));
+        let key = agent_forms::custom_editor_key(ctx.key);
+        let edit = crate::screen::edit(ctx.scope, crate::screen::Editor::Custom(id));
+        let editor = if ctx.is_question {
+            form_controls::question_custom_textarea(
+                &key,
+                &d.custom,
+                &custom_label,
+                custom_hint,
+                custom_desc.as_deref(),
+                ctx.locked,
+                ctx.required && valid.is_empty(),
+                custom_invalid,
+                edit,
+            )
+        } else {
+            form_controls::form_text_input(
+                &key,
+                &d.custom,
+                &custom_label,
+                custom_hint,
+                custom_desc.as_deref(),
+                ctx.locked,
+                ctx.required && valid.is_empty(),
+                custom_invalid,
+                edit,
+            )
+        };
+        children.push(editor);
     }
     let clear_empty = allow_custom
         && valid.is_empty()

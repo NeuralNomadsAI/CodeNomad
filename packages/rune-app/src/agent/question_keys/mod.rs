@@ -4,7 +4,7 @@
 
 mod guard;
 
-pub(super) use guard::{FormIdentity, QuestionKeyGuard};
+pub(super) use guard::{FormIdentity, QuestionKeyGuard, is_question_form};
 
 use super::{
     Ui,
@@ -16,7 +16,6 @@ use crate::{
     agent_api::Form,
     agent_forms::{self, Draft, Drafts},
 };
-use guard::is_question_form;
 use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
 

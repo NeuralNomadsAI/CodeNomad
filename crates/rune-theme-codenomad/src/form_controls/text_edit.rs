@@ -27,6 +27,12 @@ struct InputSemantics {
     ltr: bool,
 }
 
+#[derive(Clone, Copy)]
+enum TextAreaKind {
+    Compact,
+    QuestionCustom,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn form_textarea<S: 'static>(
     key: &str,
@@ -48,6 +54,36 @@ pub fn form_textarea<S: 'static>(
         required,
         invalid,
         MAX_FORM_EDITOR_UTF16,
+        TextAreaKind::Compact,
+        on_edit,
+    )
+}
+
+/// Auto-growing multiline editor (1 to 6 lines, then internal scroll) for a verified scalar
+/// Question's single free-text "Other" answer.
+#[allow(clippy::too_many_arguments)]
+pub fn question_custom_textarea<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    description: Option<&str>,
+    disabled: bool,
+    required: bool,
+    invalid: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
+    kit_textarea(
+        key,
+        edit,
+        label,
+        Some(placeholder),
+        description,
+        disabled,
+        required,
+        invalid,
+        MAX_FORM_EDITOR_UTF16,
+        TextAreaKind::QuestionCustom,
         on_edit,
     )
 }
@@ -74,6 +110,7 @@ pub fn bounded_textarea<S: 'static>(
         false,
         false,
         max_utf16,
+        TextAreaKind::Compact,
         on_edit,
     )
 }
@@ -208,6 +245,7 @@ fn kit_textarea<S: 'static>(
     required: bool,
     invalid: bool,
     max_utf16: usize,
+    kind: TextAreaKind,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
     let dark = layout::dark();
@@ -215,12 +253,19 @@ fn kit_textarea<S: 'static>(
     let shown_edit = display_edit(edit, disabled, max_utf16);
     let mut area = rune_kit::TextArea::new(&shown_edit)
         .width(None)
-        .auto_grow(1, 1)
         .label(label)
         .disabled(disabled)
         .required(required)
         .invalid(invalid)
         .selection_style(form_selection_style(dark));
+    area = match kind {
+        TextAreaKind::Compact => area.auto_grow(1, 1),
+        TextAreaKind::QuestionCustom => area
+            .auto_grow(1, 6)
+            .return_inserts_newline(true)
+            .indent_with_tab(false)
+            .scroll_bar_styled(layout::scroll_bar_style()),
+    };
     if let Some(hint) = placeholder.filter(|h| !h.trim().is_empty()) {
         area = area.placeholder(hint);
     }

@@ -309,7 +309,7 @@ fn question_shortcuts_guard_text_input_ime_repeat_modifiers_buttons_and_non_ques
     );
     rt.frame(0.85);
 
-    // Typing digits and Enter inside custom text field must stay in the field.
+    // Typing digits and Enter inside scalar Question custom editor inserts a newline and does not submit.
     let custom_key = crate::agent_forms::custom_editor_key("q0");
     click(&mut rt, &custom_key);
     send_key(&mut rt, Key::Text("1".into()), Mods::default());
@@ -319,7 +319,7 @@ fn question_shortcuts_guard_text_input_ime_repeat_modifiers_buttons_and_non_ques
         rt.state.agent.as_ref().unwrap().drafts[&("q-guard".into(), "q0".into())]
             .custom
             .text,
-        "1"
+        "1\n"
     );
 
     // IME preedit blocks digit, Enter and Ctrl+Enter.
@@ -643,5 +643,248 @@ fn enter_on_dock_disclosures_toggles_collapse_and_external_preview_without_submi
     assert!(
         perm_rx.try_recv().is_err() && form_rx.try_recv().is_err(),
         "Enter on pending-external-preview must not submit or cancel a ready Question"
+    );
+}
+
+fn a11y_node<'a>(
+    tree: &'a rune::rune_json::Value,
+    key: &str,
+) -> Option<&'a rune::rune_json::Value> {
+    if tree["key"] == key {
+        return Some(tree);
+    }
+    tree["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| a11y_node(child, key))
+}
+
+#[test]
+fn scalar_question_custom_editor_is_multiline_and_keeps_guard_ime_and_multiselect_intact() {
+    // 1. Verified scalar Question uses multiline Custom answer with Enter/Shift+Enter newlines,
+    //    verbatim commas/newlines, caret scroll past 6 lines, and Mod+Enter dock submit.
+    let (mut rt, _perm_rx, form_rx) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form("q-custom", vec![single_choice_field("q0")])];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-custom".into();
+        },
+        view_en,
+    );
+    let custom_key = crate::agent_forms::custom_editor_key("q0");
+
+    // Accessibility exposes multiline-text-input and localized Custom answer label.
+    let tree = rt.accessibility_json();
+    let custom_input = a11y_node(
+        a11y_node(&tree, &custom_key).expect("custom-q0 node"),
+        "input",
+    )
+    .expect("custom-q0 inner input");
+    assert_eq!(custom_input["role"], "multiline-text-input");
+    assert_eq!(custom_input["name"], "Mode · Custom answer");
+
+    // Digit n+1 (3) jumps focus into the multiline custom editor and lifts the arrival guard.
+    let fast_key = crate::agent_forms::string_option_key("q0", "fast");
+    rt.update(|_, tx| tx.focus(fast_key.clone(), true));
+    rt.frame(0.02);
+    send_key(&mut rt, Key::Text("3".into()), Mods::default());
+    assert!(
+        rt.state.agent.as_ref().unwrap().drafts[&("q-custom".into(), "q0".into())]
+            .custom
+            .focused
+    );
+    send_key(&mut rt, Key::Text("alpha, beta".into()), Mods::default());
+    send_key(&mut rt, Key::Enter, Mods::default());
+    send_key(&mut rt, Key::Text("line 2".into()), Mods::default());
+    send_key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    rt.paste("line 3\r\nline 4\nline 5\nline 6\nline 7\nline 8");
+    for _ in 0..35 {
+        rt.frame(0.02);
+    }
+    assert!(form_rx.try_recv().is_err());
+
+    let expected = "alpha, beta\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8";
+    assert_eq!(
+        rt.state.agent.as_ref().unwrap().drafts[&("q-custom".into(), "q0".into())]
+            .custom
+            .text,
+        expected
+    );
+
+    // Caret past 6 lines scrolls the editor's own internal viewport rather than growing unboundedly.
+    let scroll_path = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("scroll") && e.path.contains(&format!("/{custom_key}/")))
+        .expect("custom-q0 internal scroll viewport")
+        .path;
+    let (_, max_y) = rt
+        .scroll_max_f64(&scroll_path)
+        .expect("custom-q0 inner vertical scroll range");
+    let (_, offset_y) = rt
+        .scroll_offset_f64(&scroll_path)
+        .expect("custom-q0 inner vertical scroll offset");
+    assert!(max_y > 0.0, "overflowing custom answer must scroll");
+    assert!(
+        offset_y > 0.0,
+        "caret on line 8 must scroll internal custom viewport down"
+    );
+
+    // Mod+Enter dispatches the verbatim multiline/comma answer through the dock.
+    send_key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    match form_rx.try_recv() {
+        Ok(PendingJob::Act(Action::Answer(id, answer, _, _, expected_kind), _)) => {
+            assert_eq!(id, "q-custom");
+            assert_eq!(answer, json!({"q0": expected}));
+            assert_eq!(expected_kind, Some(FormKind::Question));
+        }
+        other => panic!("expected verbatim multiline Answer, got {}", other.is_ok()),
+    }
+
+    // 2. Arrival guard (800 ms) still blocks early Ctrl+Enter from a prefilled scalar custom
+    //    editor without inserting a stray newline, and IME blocks both Enter and Ctrl+Enter.
+    let (mut rt_guard, _, guard_rx) = runtime_with_channels(
+        |ui| {
+            let mut field = single_choice_field("q0");
+            field["default"] = json!("prefilled");
+            ui.forms = vec![question_form("q-early", vec![field])];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-early".into();
+        },
+        view_en,
+    );
+    rt_guard.update(|s, tx| {
+        let d = s
+            .agent
+            .as_mut()
+            .unwrap()
+            .drafts
+            .get_mut(&("q-early".into(), "q0".into()))
+            .unwrap();
+        d.custom.focused = true;
+        tx.focus(custom_key.clone(), false);
+    });
+    rt_guard.frame(0.02);
+    send_key(
+        &mut rt_guard,
+        Key::Enter,
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert!(
+        guard_rx.try_recv().is_err(),
+        "800 ms arrival guard must still block Ctrl+Enter from custom textarea"
+    );
+    assert_eq!(
+        rt_guard.state.agent.as_ref().unwrap().drafts[&("q-early".into(), "q0".into())]
+            .custom
+            .text,
+        "prefilled",
+        "guarded Ctrl+Enter must not insert a newline"
+    );
+    rt_guard.frame(0.85);
+    rt_guard.update(|s, _| {
+        s.agent
+            .as_mut()
+            .unwrap()
+            .drafts
+            .get_mut(&("q-early".into(), "q0".into()))
+            .unwrap()
+            .custom
+            .ime(&rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+    });
+    rt_guard.frame(0.02);
+    send_key(&mut rt_guard, Key::Enter, Mods::default());
+    send_key(
+        &mut rt_guard,
+        Key::Enter,
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert!(
+        guard_rx.try_recv().is_err(),
+        "IME preedit must block Ctrl+Enter submission"
+    );
+    assert_eq!(
+        rt_guard.state.agent.as_ref().unwrap().drafts[&("q-early".into(), "q0".into())]
+            .custom
+            .text,
+        "prefilled",
+        "IME preedit must block Enter newline insertion"
+    );
+
+    // 3. Multiselect Question keeps single-line custom input (comma/newline separator contract).
+    let (mut rt_multi, _, _) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![question_form("q-multi", vec![multi_choice_field("q0")])];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "q-multi".into();
+        },
+        view_en,
+    );
+    let multi_tree = rt_multi.accessibility_json();
+    let multi_input = a11y_node(
+        a11y_node(&multi_tree, &custom_key).expect("multiselect custom-q0"),
+        "input",
+    )
+    .expect("multiselect inner input");
+    assert_ne!(multi_input["role"], "multiline-text-input");
+    assert_eq!(multi_input["name"], "Targets · Other values");
+    click(&mut rt_multi, &custom_key);
+    rt_multi.paste("one\ntwo");
+    rt_multi.frame(0.02);
+    send_key(&mut rt_multi, Key::Enter, Mods::default());
+    assert_eq!(
+        rt_multi.state.agent.as_ref().unwrap().drafts[&("q-multi".into(), "q0".into())]
+            .custom
+            .text,
+        "one two"
+    );
+
+    // 4. Unmarked same-shape Form (kind: None) keeps single-line custom input.
+    let (mut rt_plain, _, _) = runtime_with_channels(
+        |ui| {
+            let mut unmarked = question_form("f-plain", vec![single_choice_field("q0")]);
+            unmarked.kind = None;
+            ui.forms = vec![unmarked];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "f-plain".into();
+        },
+        view_en,
+    );
+    let plain_tree = rt_plain.accessibility_json();
+    let plain_input = a11y_node(
+        a11y_node(&plain_tree, &custom_key).expect("unmarked custom-q0"),
+        "input",
+    )
+    .expect("unmarked inner input");
+    assert_ne!(plain_input["role"], "multiline-text-input");
+    assert_eq!(plain_input["name"], "Mode · Other values");
+    click(&mut rt_plain, &custom_key);
+    rt_plain.paste("a\nb");
+    rt_plain.frame(0.02);
+    assert_eq!(
+        rt_plain.state.agent.as_ref().unwrap().drafts[&("f-plain".into(), "q0".into())]
+            .custom
+            .text,
+        "a b"
     );
 }
