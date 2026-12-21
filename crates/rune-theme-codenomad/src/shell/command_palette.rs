@@ -159,12 +159,8 @@ pub fn command_row<S: 'static>(
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let shortcut = shortcut.map(str::trim).filter(|s| !s.is_empty());
-    let accessible = match (description, shortcut) {
-        (Some(desc), Some(binding)) if !desc.is_empty() => {
-            format!("{label} · {desc} ({binding})")
-        }
-        (Some(desc), _) if !desc.is_empty() => format!("{label} · {desc}"),
-        (_, Some(binding)) => format!("{label} ({binding})"),
+    let accessible = match description {
+        Some(desc) if !desc.is_empty() => format!("{label} · {desc}"),
         _ => label.to_owned(),
     };
     let help = match shortcut {
@@ -174,7 +170,7 @@ pub fn command_row<S: 'static>(
     let trailing = shortcut
         .and_then(|binding| crate::primitives::keybind_hint_within(binding, shortcut_budget))
         .map(El::a11y_hidden);
-    crate::popup_list::palette_option_row(
+    let row = crate::popup_list::palette_option_row(
         key,
         None,
         label,
@@ -188,6 +184,11 @@ pub fn command_row<S: 'static>(
         on_hover,
         on_press,
     )
+    .description("");
+    match shortcut {
+        Some(binding) => row.shortcut_hint(crate::primitives::shortcut_keys(binding)),
+        None => row,
+    }
 }
 
 pub const PRUNE_DIALOG: &str = "command-palette-prune-dialog";

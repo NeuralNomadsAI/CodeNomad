@@ -114,11 +114,11 @@ pub(super) fn item_row_in<S>(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let combined_description = match (description, shortcut) {
+    let combined_help = match (description, shortcut) {
         (Some(desc), Some(binding)) => Some(format!("{desc} ({binding})")),
         _ => None,
     };
-    let effective_description = combined_description.as_deref().or(description).or(shortcut);
+    let help = combined_help.as_deref().or(description).or(shortcut);
     let inline_shortcut = shortcut.and_then(|binding| {
         crate::primitives::keybind_hint_within(binding, shortcut_width_budget(viewport_width, dark))
     });
@@ -177,12 +177,16 @@ pub(super) fn item_row_in<S>(
             entry.checked(checked)
         };
     }
-    if let Some(description) = effective_description {
-        entry = entry.description(description).help(description);
+    if let Some(binding) = shortcut {
+        entry = entry.shortcut(crate::primitives::shortcut_keys(binding));
     }
     let mut row = entry
         .build_menu_item(key, false)
         .aria_disabled(item.disabled);
+    if let Some(help) = help {
+        // Only El preserves an empty description to suppress the tooltip fallback.
+        row = row.description(description.unwrap_or_default()).help(help);
+    }
     if item.selected {
         row = row.fill(t.color("menu-item-selected-bg"));
     }

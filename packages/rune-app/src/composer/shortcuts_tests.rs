@@ -67,15 +67,19 @@ fn settle_sent(rt: &mut Runtime<State>, cmd: Command) -> String {
     prompt.text
 }
 
-fn menu_item_description(rt: &mut Runtime<State>, item_key: &str) -> Option<String> {
+fn menu_item_shortcut(rt: &mut Runtime<State>, item_key: &str) -> Option<String> {
     click(rt, "composer-more:trigger");
     let tree = rt.accessibility_json();
     let item = node(&tree, item_key).unwrap_or_else(|| panic!("missing {item_key}"));
-    let description = item["description"].as_str().map(str::to_owned);
+    assert!(
+        item["description"].is_null(),
+        "duplicate shortcut on {item_key}"
+    );
+    let shortcut = item["shortcut"].as_str().map(str::to_owned);
     send_key(rt, Key::Escape, Mods::default());
     rt.update(|_, tx| tx.focus("composer", false));
     rt.frame(0.0);
-    description
+    shortcut
 }
 
 #[test]
@@ -252,7 +256,7 @@ fn prompt_alternate_send_honors_custom_and_disabled_overrides_and_menu_label() {
     });
     rt.frame(0.0);
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:queue").as_deref(),
+        menu_item_shortcut(&mut rt, "composer-more:item:queue").as_deref(),
         Some("F10")
     );
 
@@ -281,7 +285,7 @@ fn prompt_alternate_send_honors_custom_and_disabled_overrides_and_menu_label() {
     acknowledge(&mut rt.state, &id, PromptOutcome::Confirmed(id.clone()));
     rt.frame(0.0);
 
-    // Disabled override ([]): neither defaults nor F10 sends, and menu hides description.
+    // Disabled override ([]): neither defaults nor F10 sends, and menu hides the shortcut.
     rt.update(|s, tx| {
         crate::settings::fixture_shortcuts(s, json!({ "prompt-alternate-send": [] }));
         s.draft.replace_text("blocked");
@@ -289,7 +293,7 @@ fn prompt_alternate_send_honors_custom_and_disabled_overrides_and_menu_label() {
     });
     rt.frame(0.0);
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:queue"),
+        menu_item_shortcut(&mut rt, "composer-more:item:queue"),
         None
     );
 
@@ -330,11 +334,11 @@ fn prompt_history_prev_and_next_honor_custom_and_disabled_overrides_and_menu_lab
     });
     rt.frame(0.0);
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:previous").as_deref(),
+        menu_item_shortcut(&mut rt, "composer-more:item:previous").as_deref(),
         Some("F7")
     );
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:next").as_deref(),
+        menu_item_shortcut(&mut rt, "composer-more:item:next").as_deref(),
         Some("F8")
     );
 
@@ -367,13 +371,10 @@ fn prompt_history_prev_and_next_honor_custom_and_disabled_overrides_and_menu_lab
     });
     rt.frame(0.0);
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:previous"),
+        menu_item_shortcut(&mut rt, "composer-more:item:previous"),
         None
     );
-    assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:next"),
-        None
-    );
+    assert_eq!(menu_item_shortcut(&mut rt, "composer-more:item:next"), None);
     send_key(&mut rt, Key::Up, Mods::default());
     send_key(&mut rt, Key::Function(7), Mods::default());
     assert!(rt.state.draft.text.is_empty());
@@ -413,15 +414,15 @@ fn clear_input_and_user_message_jump_honor_custom_and_disabled_overrides() {
     });
     rt.frame(0.0);
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:clear").as_deref(),
+        menu_item_shortcut(&mut rt, "composer-more:item:clear").as_deref(),
         Some("F4")
     );
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:user-message-prev").as_deref(),
+        menu_item_shortcut(&mut rt, "composer-more:item:user-message-prev").as_deref(),
         Some("F2")
     );
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:user-message-next").as_deref(),
+        menu_item_shortcut(&mut rt, "composer-more:item:user-message-next").as_deref(),
         Some("F3")
     );
 
@@ -472,15 +473,15 @@ fn clear_input_and_user_message_jump_honor_custom_and_disabled_overrides() {
     });
     rt.frame(0.0);
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:clear"),
+        menu_item_shortcut(&mut rt, "composer-more:item:clear"),
         None
     );
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:user-message-prev"),
+        menu_item_shortcut(&mut rt, "composer-more:item:user-message-prev"),
         None
     );
     assert_eq!(
-        menu_item_description(&mut rt, "composer-more:item:user-message-next"),
+        menu_item_shortcut(&mut rt, "composer-more:item:user-message-next"),
         None
     );
     send_key(&mut rt, Key::Command('k'), primary_mods(false));

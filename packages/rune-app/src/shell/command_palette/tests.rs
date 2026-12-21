@@ -852,9 +852,14 @@ fn palette_row_a11y_and_help_track_custom_and_disabled_shortcuts() {
             .find(|el| el.key.as_deref() == Some(row_key.as_str()))
             .and_then(|el| el.help)
             .unwrap_or_default();
+        assert_eq!(node["shortcut"].as_str(), binding);
+        assert!(node["description"].is_null());
         match binding {
             Some(shortcut) => {
-                assert!(name.ends_with(&format!("({shortcut})")), "AT name: {name}");
+                assert!(
+                    name.starts_with(label) && !name.contains(shortcut),
+                    "AT name: {name}"
+                );
                 assert_eq!(help, format!("{label} ({shortcut})"));
             }
             None => {
@@ -874,6 +879,19 @@ fn palette_row_a11y_and_help_track_custom_and_disabled_shortcuts() {
     });
     settle(&mut rt);
     assert_row_shortcut(&rt, Some("F8"));
+
+    rt.update(|s, _| {
+        settings::fixture_shortcuts(
+            s,
+            json!({ "new-instance": [{ "key": "F8" }, { "key": "F9" }] }),
+        );
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        find_a11y_by_key(&tree, &row_key).unwrap()["shortcut"],
+        "F8 F9"
+    );
 
     rt.update(|s, _| settings::fixture_shortcuts(s, json!({ "new-instance": [] })));
     settle(&mut rt);
