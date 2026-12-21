@@ -385,6 +385,52 @@ fn focus_targets_inner_kit_input_and_editing_or_case_toggle_invalidates_stale_re
 }
 
 #[test]
+fn long_content_search_results_stay_clickable_at_bottom_after_end() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = no_session_project_runtime(&http);
+        click(&mut rt, "files-content-search-input");
+        rt.paste("alpha");
+        rt.frame(0.02);
+        press(&mut rt, Key::Enter, Mods::default());
+        rt.frame(0.02);
+        let items: Vec<_> = (0..40)
+            .map(|i| {
+                json!({
+                    "path": format!("match-{i:02}.txt"),
+                    "line": i + 1,
+                    "text": format!("alpha line {i}"),
+                    "submatches": [{"start": 0, "end": 5}]
+                })
+            })
+            .collect();
+        http.accept()
+            .await
+            .reply(200, json!({ "items": items, "truncated": false }))
+            .await;
+        settle_content_search(&mut rt).await;
+
+        click(&mut rt, "files-content-search-input");
+        press(&mut rt, Key::Down, Mods::default());
+        press(&mut rt, Key::End, Mods::default());
+        settle_shell(&mut rt);
+
+        rt.click("files-content-search-result-39");
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .map(|target| target.path.as_str()),
+            Some("match-39.txt"),
+            "clicking the last search result after End must open match-39.txt"
+        );
+    });
+}
+
+#[test]
 fn workspace_content_search_cancel_unavailable_and_ctrl_f_independence() {
     crate::platform::block_on(async {
         let http = http::Http::new().await;

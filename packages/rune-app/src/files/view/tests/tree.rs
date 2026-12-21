@@ -448,6 +448,25 @@ fn large_virtualized_tree_mounts_bounded_window_and_navigates_end_and_home() {
             rt.state.files.as_ref().unwrap().tree.selected(),
             Some("file399.txt")
         );
+        rt.update(|s, tx| {
+            crate::files::view::poll_actions(s, tx);
+        });
+        rt.click("workspace-actions:file399.txt:pinned:preview");
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .map(|target| target.path.as_str()),
+            Some("file399.txt"),
+            "clicking the last row's preview eye must open file399.txt"
+        );
+        rt.click("workspace-actions:file399.txt:pinned:preview");
+        assert!(rt.state.files.as_ref().unwrap().reader.target().is_none());
+        rt.update(|_, tx| tx.focus("file-row-file399.txt", true));
+        rt.frame(0.02);
 
         rt.key(KeyEvent {
             key: Key::Home,
