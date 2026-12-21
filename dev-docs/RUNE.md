@@ -242,6 +242,25 @@ the displayed target as well as the text in the editor.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
 
+### Downloading a transcript attachment
+
+Open the [attachment fixture](../packages/rune-app/src/chat/attachments/tests.rs)
+with `Inline.png`, `Local.png`, `Bad.png` and `Notes.txt`. Only `Inline.png`
+has a download button. Its valid inline image is available without a backend.
+The two `file:` URLs and the invalid image bytes supply no downloadable source.
+
+[`download_source`](../packages/rune-app/src/chat/attachments.rs) prefers a
+[stored file reference](architecture.md#deferred-transcript-media) when present.
+`Reader::request_source` checks that the source still belongs to the transcript,
+then acquires a preview read permit. Follow two ways to lose the source:
+
+- **While waiting for bytes:** remove the message. `poll` cancels the pending
+  read before starting a save, even if a result is waiting.
+- **While the desktop save dialog is open:** the callback checks the input
+  scope. `confirm_save_dialog` checks the active save token and source again
+  before starting the write. Dismissing an older dialog leaves a newer save
+  alone. Web uses `download_file` directly.
+
 ### Matching a report to a subagent launch
 
 Open the first card in the [two-launch fixture](../packages/rune-app/src/chat/tools/task/tests.rs).
