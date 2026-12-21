@@ -332,6 +332,9 @@ pub(crate) fn connection_event_with_peer(
         Event::Workspace(WorkspaceEvent::DeviceRequestsChanged) if affects_preferences => {
             s.settings.shared.borrow_mut().device_approval.invalidate();
         }
+        Event::Workspace(WorkspaceEvent::TelegramStatusUpdated) if affects_preferences => {
+            s.settings.shared.borrow_mut().invalidate_telegram();
+        }
         Event::Workspace(WorkspaceEvent::StatsChanged {
             workspace_id,
             urgent,

@@ -117,3 +117,18 @@ TLS termina en el backend de CodeNomad. El relé reenvía texto cifrado y no pue
 ## Política del administrador {#administrator-policy}
 
 Establece `CODENOMAD_REMOTE_CONTROL=disabled` en todo el equipo y reinicia CodeNomad para desactivar el túnel, el emparejamiento y el acceso de dispositivos emparejados por túnel y por HTTPS directo. Los ajustes muestran **Desactivado por el administrador**. Los dispositivos ya emparejados siguen en la lista para revocarlos. Sin valor o con una cadena vacía no se aplica ninguna política. Si el valor no está vacío, el servidor quita los espacios en blanco de los extremos y lo compara con `disabled` sin distinguir mayúsculas de minúsculas. Cualquier valor que no coincida, incluso si solo contiene espacios en blanco, impide que arranque el servidor.
+## Puente de Telegram {#telegram-bridge}
+
+El puente nativo de Telegram refleja de forma bidireccional los hilos directos entre CodeNomad y los chats de Telegram vinculados.
+
+Usa **un bot de Telegram dedicado por host de CodeNomad**, separado de cualquier otro bot o relé de Telegram: Telegram solo permite un consumidor activo de `getUpdates` por token de bot y mantener separado el bot del canal directo evita conflictos de enrutamiento.
+
+1. En el host local, abre **Ajustes → Acceso remoto → Telegram**.
+2. Elige **Configurar bot**, pega el token de BotFather en **Token del bot** y elige **Verificar y guardar**. CodeNomad verifica el token con Telegram antes de guardarlo con permisos solo para el propietario y limpia el campo de inmediato.
+3. Activa **Activar puente de Telegram** y elige **Crear código de vinculación**.
+4. Envía el comando `/pair <CODE>` generado a tu bot desde una cuenta personal de Telegram (chat privado o tema de foro). Cada código caduca tras **diez minutos**, permite **diez intentos** y solo funciona **una vez**.
+5. Opcional: selecciona un **Chat predeterminado** y activa **Reflejar automáticamente nuevos hilos directos** para reflejar nuevos hilos directos automáticamente en ese chat.
+
+La administración del puente de Telegram es **solo local en el host** (`/api/telegram/*` está bloqueado en clientes remotos vinculados). Cada chat vinculado solo admite respuestas del usuario de Telegram que canjeó su código. Las respuestas citadas y los botones de opción se envían a la sesión propietaria; los mensajes ambiguos se rechazan de forma segura hasta que respondas a un mensaje concreto.
+
+Los permisos, formularios nativos e hitos de Wayfinder permanecen en CodeNomad y no pueden aprobarse desde Telegram. Elige **Desvincular** en un chat o **Eliminar bot** para revocar el acceso de inmediato.

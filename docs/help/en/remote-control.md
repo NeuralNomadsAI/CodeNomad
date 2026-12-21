@@ -117,3 +117,18 @@ TLS terminates in the CodeNomad backend. The relay forwards ciphertext and canno
 ## Administrator policy {#administrator-policy}
 
 Set `CODENOMAD_REMOTE_CONTROL=disabled` machine-wide and restart CodeNomad to turn off the tunnel and disable pairing and paired-device access on both the tunnel and direct HTTPS. Settings shows **Disabled by administrator**. Previously paired devices remain listed for revocation. An unset or empty value applies no policy. For a nonempty value, the backend trims surrounding whitespace and compares with `disabled` case-insensitively. Any value that fails that comparison, including whitespace alone, prevents the backend from starting.
+## Telegram bridge {#telegram-bridge}
+
+The native Telegram bridge mirrors Direct channel threads bidirectionally between CodeNomad and paired Telegram chats.
+
+Use **one dedicated Telegram bot per CodeNomad host**, separate from any other Telegram bot or relay: Telegram allows only one active `getUpdates` consumer per bot token, and keeping the Direct channel bot distinct avoids routing conflicts.
+
+1. On the local host, open **Settings → Remote Access → Telegram**.
+2. Choose **Configure bot**, paste the bot token from BotFather into **Bot token**, and choose **Verify and save**. CodeNomad verifies the token with Telegram before saving it with owner-only file permissions and clears the input immediately.
+3. Turn on **Enable Telegram bridge** and choose **Create pairing code**.
+4. Send the generated `/pair <CODE>` command to your bot from a personal Telegram account (private chat or forum topic). Each code expires after **ten minutes**, allows **ten attempts**, and succeeds **once**.
+5. Optional: select a **Default chat** and turn on **Auto-mirror new Direct threads** so new Direct threads mirror to that chat automatically.
+
+Telegram bridge administration is **host-only** (`/api/telegram/*` is blocked on paired remote clients). Each paired chat accepts replies only from the Telegram user who redeemed its pairing code. Swipe-replies and inline choice buttons route back to the owning session; ambiguous plain messages fail closed until you reply to a specific message.
+
+Permissions, native forms, and Wayfinder human gates stay inside CodeNomad and cannot be approved from Telegram. Choose **Unpair** on a chat or **Remove bot** to revoke access immediately.

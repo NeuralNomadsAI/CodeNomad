@@ -41,6 +41,7 @@ impl Remote {
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 if is_local {
                     self.direct.poll(prefs, Some(backend), wake);
+                    self.telegram.poll(prefs, Some(backend), wake);
                 }
             }
             return true;
@@ -72,10 +73,12 @@ impl Remote {
             self.owner_auth_gen = auth_gen;
             if is_local {
                 self.direct.on_unverified();
+                self.telegram.on_unverified();
             }
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
             if is_local {
                 self.direct.refresh(prefs, backend, wake);
+                self.telegram.refresh(prefs, backend, wake);
             }
             changed = true;
         }
@@ -93,6 +96,7 @@ impl Remote {
         }
         if is_local {
             changed |= self.direct.poll(prefs, backend, wake);
+            changed |= self.telegram.poll(prefs, backend, wake);
         }
         changed |= self.copy.poll();
         let expired = self

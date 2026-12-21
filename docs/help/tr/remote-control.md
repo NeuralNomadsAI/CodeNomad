@@ -117,3 +117,18 @@ TLS, CodeNomad arka ucunda sonlanır. Röle şifreli metni iletir ve uygulama i�
 ## Yönetici ilkesi {#administrator-policy}
 
 Tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Bu, tüneli kapatır ve hem tünel hem doğrudan HTTPS üzerinden eşleştirmeyi ve eşleştirilmiş cihaz erişimini devre dışı bırakır. Ayarlarda **Yönetici tarafından devre dışı** görünür. Önceden eşleştirilen cihazlar, erişimlerinin iptal edilebilmesi için listede kalır. Değer ayarlanmamışsa veya boşsa ilke uygulanmaz. Boş olmayan değerin başındaki ve sonundaki boşluklar atılır; sunucu değeri büyük/küçük harfe bakmadan `disabled` ile karşılaştırır. Yalnızca boşluk içeren değerler dahil, eşleşmeyen değerler sunucunun başlamasını engeller.
+## Telegram köprüsü {#telegram-bridge}
+
+Yerleşik Telegram köprüsü, CodeNomad ile eşleştirilmiş Telegram sohbetleri arasında Doğrudan kanal ileti dizilerini çift yönlü yansıtır.
+
+**Her CodeNomad ana bilgisayarı için tek bir özel Telegram botu** kullanın ve bunu diğer Telegram botlarından veya rölelerinden ayrı tutun: Telegram her bot belirteci için yalnızca bir etkin `getUpdates` tüketicisine izin verir ve Doğrudan kanal botunu ayrı tutmak yönlendirme çakışmalarını önler.
+
+1. Yerel ana bilgisayarda **Ayarlar → Uzaktan Erişim → Telegram** bölümünü açın.
+2. **Botu yapılandır** seçeneğini seçin, BotFather belirtecini **Bot belirteci** alanına yapıştırın ve **Doğrula ve kaydet** seçeneğine tıklayın. CodeNomad belirteci yalnızca sahibin erişebileceği izinlerle kaydetmeden önce Telegram üzerinden doğrular ve alanı hemen temizler.
+3. **Telegram köprüsünü etkinleştir** anahtarını açın ve **Eşleştirme kodu oluştur** seçeneğini seçin.
+4. Oluşturulan `/pair <CODE>` komutunu kişisel bir Telegram hesabından (özel sohbet veya forum konusu) botunuza gönderin. Her kod **on dakika** geçerlidir, **on deneme** hakkı tanır ve **bir kez** kullanılır.
+5. İsteğe bağlı: Yeni Doğrudan ileti dizilerinin otomatik yansıtılması için bir **Varsayılan sohbet** seçin ve **Yeni Doğrudan ileti dizilerini otomatik yansıt** anahtarını açın.
+
+Telegram köprüsü yönetimi **yalnızca yerel ana bilgisayarda** kullanılabilir (`/api/telegram/*` eşleştirilmiş uzak istemcilerde engellenir). Her eşleştirilmiş sohbet yalnızca eşleştirme kodunu kullanan Telegram kullanıcısının yanıtlarını kabul eder. Mesaja yanıtlar ve satır içi seçim düğmeleri ilgili oturuma yönlendirilir; belirsiz düz mesajlar belirli bir mesaja yanıt verene kadar güvenli biçimde reddedilir.
+
+İzinler, yerleşik formlar ve Wayfinder onayları CodeNomad içinde kalır ve Telegram üzerinden onaylanamaz. Erişimi hemen iptal etmek için bir sohbette **Eşleştirmeyi kaldır** veya **Botu kaldır** seçeneğini kullanın.

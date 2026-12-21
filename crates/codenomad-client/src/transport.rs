@@ -65,6 +65,7 @@ pub enum WorkspaceEvent {
     DirectThreadUpdated {
         thread_id: String,
     },
+    TelegramStatusUpdated,
     PanelScriptsChanged,
     DeviceRequestsChanged,
     /// A panel script wrote a note: package `id`'s panels read their notes again.

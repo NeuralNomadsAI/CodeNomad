@@ -117,3 +117,18 @@ TLS se termine dans le backend CodeNomad. Le relais transfère du texte chiffré
 ## Politique de l’administrateur {#administrator-policy}
 
 Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, puis redémarrez CodeNomad pour désactiver le tunnel, l’appairage et l’accès des appareils appairés, aussi bien par le tunnel qu’en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils déjà appairés restent listés pour révocation. Une valeur absente ou vide n’applique aucune politique. Pour une valeur non vide, le serveur retire les espaces aux extrémités, puis compare le résultat à `disabled` sans tenir compte de la casse. Toute valeur qui échoue à cette comparaison, y compris une valeur composée uniquement de blancs, empêche le démarrage du serveur.
+## Pont Telegram {#telegram-bridge}
+
+Le pont Telegram natif reflète de façon bidirectionnelle les fils directs entre CodeNomad et vos chats Telegram appairés.
+
+Utilisez **un bot Telegram dédié par hôte CodeNomad**, distinct de tout autre bot ou relais Telegram : Telegram n’autorise qu’un seul lecteur `getUpdates` actif par jeton de bot, et séparer le bot du Fil direct évite tout conflit de routage.
+
+1. Sur l’hôte local, ouvrez **Paramètres → Accès distant → Telegram**.
+2. Choisissez **Configurer le bot**, collez le jeton fourni par BotFather dans **Jeton du bot**, puis choisissez **Vérifier et enregistrer**. CodeNomad vérifie le jeton auprès de Telegram avant de l’enregistrer avec des droits réservés au propriétaire, puis vide immédiatement le champ.
+3. Activez **Activer le pont Telegram** et choisissez **Créer un code d’appairage**.
+4. Envoyez la commande `/pair <CODE>` générée à votre bot depuis un compte Telegram personnel (chat privé ou sujet de forum). Chaque code expire après **dix minutes**, autorise **dix essais** et ne fonctionne qu’**une seule fois**.
+5. En option : choisissez un **Chat par défaut** et activez **Refléter automatiquement les nouveaux fils directs** pour miroiter automatiquement les nouveaux fils directs vers ce chat.
+
+L’administration du pont Telegram est **réservée à l’hôte local** (`/api/telegram/*` est bloqué sur les clients distants appairés). Chaque chat appairé n’accepte les réponses que de l’utilisateur Telegram ayant validé son code d’appairage. Les réponses par citation et les boutons de choix sont routés vers la session propriétaire ; les messages libres ambigus échouent de manière sûre tant que vous ne répondez pas à un message précis.
+
+Les permissions, formulaires natifs et jalons humains Wayfinder restent dans CodeNomad et ne peuvent pas être validés depuis Telegram. Choisissez **Désappairer** sur un chat ou **Supprimer le bot** pour révoquer l’accès immédiatement.

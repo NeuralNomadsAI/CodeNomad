@@ -50,6 +50,29 @@ pub fn remote_status_card(
     trailing: Option<El>,
     error: Option<El>,
 ) -> El {
+    remote_status_card_with_key(
+        "remote-control-status-card",
+        tone,
+        state_label,
+        info,
+        subtitle,
+        subtitle_mono,
+        trailing,
+        error,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn remote_status_card_with_key(
+    key: &'static str,
+    tone: &str,
+    state_label: &str,
+    info: Option<El>,
+    subtitle: &str,
+    subtitle_mono: bool,
+    trailing: Option<El>,
+    error: Option<El>,
+) -> El {
     let t = tokens(layout::dark());
     let dot_tone = match tone {
         "connected" => DotTone::Success,
@@ -116,9 +139,7 @@ pub fn remote_status_card(
             .child(status_body)
             .children(trailing)
     };
-    let mut card = Card::inset()
-        .key("remote-control-status-card")
-        .pad_style(CardPadding::Compact);
+    let mut card = Card::inset().key(key).pad_style(CardPadding::Compact);
     if error.is_none() {
         card = card.no_gap();
     } else {
