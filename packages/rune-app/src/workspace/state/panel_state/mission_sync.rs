@@ -148,49 +148,51 @@ pub(in crate::workspace::state) fn poll_missions(
         if let Some(panel) = &mut entry.missions {
             panel.bind_brief_host(brief_host.as_ref());
             panel.confirm_delete = confirm_delete;
-            use codenomad_client::missions::ActorState;
-            let mut session_states: std::collections::HashMap<_, _> = entry
-                .idle_markers
-                .mission_working_sessions()
-                .map(|id| (id.to_owned(), ActorState::Running))
-                .collect();
-            for (id, is_perm) in entry.idle_markers.mission_pending_sessions() {
-                session_states.insert(
-                    id.to_owned(),
-                    if is_perm {
-                        ActorState::Permission
-                    } else {
-                        ActorState::Form
-                    },
-                );
-            }
-            if let Some(agent) = &s.agent {
-                let fallback = active_session
-                    .as_deref()
-                    .unwrap_or_else(|| agent.session_id());
-                for f in &agent.forms {
-                    if matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
-                        continue;
-                    }
-                    let sid = f.owner.session_id(fallback);
-                    if !sid.is_empty() {
-                        session_states.insert(sid.to_owned(), ActorState::Form);
-                    }
-                }
-                for p in &agent.permissions {
-                    let sid = p.target_session(fallback);
-                    if !sid.is_empty() {
-                        session_states.insert(sid.to_owned(), ActorState::Permission);
-                    }
-                }
-            }
-            changed |= panel.session_activity(session_states);
             changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             if replaced {
                 panel.suspend();
                 continue;
             }
             let visible = mounted && saved.view.right_panel == RightPanelTab::Missions;
+            if visible || panel.has_reader() {
+                use codenomad_client::missions::ActorState;
+                let mut session_states: std::collections::HashMap<_, _> = entry
+                    .idle_markers
+                    .mission_working_sessions()
+                    .map(|id| (id.to_owned(), ActorState::Running))
+                    .collect();
+                for (id, is_perm) in entry.idle_markers.mission_pending_sessions() {
+                    session_states.insert(
+                        id.to_owned(),
+                        if is_perm {
+                            ActorState::Permission
+                        } else {
+                            ActorState::Form
+                        },
+                    );
+                }
+                if let Some(agent) = &s.agent {
+                    let fallback = active_session
+                        .as_deref()
+                        .unwrap_or_else(|| agent.session_id());
+                    for f in &agent.forms {
+                        if matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
+                            continue;
+                        }
+                        let sid = f.owner.session_id(fallback);
+                        if !sid.is_empty() {
+                            session_states.insert(sid.to_owned(), ActorState::Form);
+                        }
+                    }
+                    for p in &agent.permissions {
+                        let sid = p.target_session(fallback);
+                        if !sid.is_empty() {
+                            session_states.insert(sid.to_owned(), ActorState::Permission);
+                        }
+                    }
+                }
+                changed |= panel.session_activity(session_states);
+            }
             if visible && refresh_recovery {
                 panel.refresh();
             }

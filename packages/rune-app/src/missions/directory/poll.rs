@@ -59,6 +59,7 @@ impl Panel {
                 Err(error) if self.visible && error.is::<DirectoryChanged>() => {
                     // A concurrent edit invalidated the cursor. Keep the last rows until the next pass.
                     self.lanes[done.kind as usize].failed = false;
+                    self.passive_refresh = super::PassiveRefresh::Full;
                     self.refresh_due.get_or_insert(self.now + 1.5);
                     (self.wake)();
                 }

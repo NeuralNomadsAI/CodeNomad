@@ -1,4 +1,5 @@
 mod coordinator_activity;
+mod foreign_events;
 mod pause_activity;
 mod selection_refresh;
 
