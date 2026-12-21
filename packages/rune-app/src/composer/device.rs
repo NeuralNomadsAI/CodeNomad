@@ -108,6 +108,13 @@ impl Device {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cancel_clipboard(&mut self) {
         self.clipboard = None;
+    }
+
+    pub(crate) fn cancel_pending_input(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.clipboard = None;
+        }
         self.range_snapshot = None;
     }
 

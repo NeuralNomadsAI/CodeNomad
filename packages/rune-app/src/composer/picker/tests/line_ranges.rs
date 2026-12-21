@@ -307,7 +307,44 @@ fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_er
     assert!(!rt.state.composer.picker.open());
     assert!(!rt.state.composer.picker.blocks_send());
 
-    // Escape cancels an in-flight range snapshot on all targets (including Web).
+    // Invalid or unmatched range intents (`#10-5`, `#0`, `#`, `#10-25`) never send raw text
+    // via Enter or the Send button while the picker is open; Escape exits cleanly, and plain
+    // non-range mentions keep normal send behavior.
+    for typed in [
+        "@src/main.rs#10-5",
+        "@src/main.rs#0",
+        "@src/main.rs#",
+        "@src/main.rs#10-25",
+    ] {
+        let mut rt = runtime();
+        let (cmd_tx, cmd_rx) = bounded(2);
+        rt.state.commands = Some(cmd_tx);
+        rt.paste(typed);
+        rt.frame(0.0);
+        seed_files(&mut rt, Some("/project"), &[]);
+        assert!(rt.state.composer.picker.open(), "{typed}");
+        assert!(rt.state.composer.picker.entries.is_empty(), "{typed}");
+        assert!(rt.state.composer.picker.blocks_send(), "{typed}");
+        assert!(!crate::composer::can_send(&rt.state), "{typed}");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(cmd_rx.try_recv().is_err(), "{typed} must not send on Enter");
+        assert!(rt.state.composer.picker.open(), "{typed}");
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.composer.picker.open(), "{typed}");
+        assert!(!rt.state.composer.picker.blocks_send(), "{typed}");
+    }
+
+    let mut rt = runtime();
+    rt.paste("@plain-miss");
+    rt.frame(0.0);
+    seed_files(&mut rt, Some("/project"), &[]);
+    assert!(rt.state.composer.picker.open());
+    assert!(rt.state.composer.picker.entries.is_empty());
+    assert!(!rt.state.composer.picker.blocks_send());
+    assert!(crate::composer::can_send(&rt.state));
+
+    // Escape and `State::renew_scope` cancel an in-flight range snapshot immediately on all
+    // targets (including Web).
     let mut rt = runtime();
     rt.paste("@main#1");
     rt.frame(0.0);
@@ -320,6 +357,17 @@ fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_er
     press(&mut rt, Key::Escape, Mods::default());
     assert!(!rt.state.composer.device.busy());
     assert!(rt.state.draft.focused);
+
+    rt.update(|s, _| crate::composer::line_snapshot::seed_pending_for_test(s));
+    assert!(rt.state.composer.device.has_range_snapshot());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        rt.state.composer.device.cancel_clipboard();
+        assert!(rt.state.composer.device.has_range_snapshot());
+    }
+    rt.state.renew_scope();
+    assert!(!rt.state.composer.device.has_range_snapshot());
+    assert!(!rt.state.composer.device.busy());
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -174,9 +174,7 @@ impl Picker {
     }
 
     pub fn blocks_send(&self) -> bool {
-        self.open()
-            && (!self.entries.is_empty()
-                || (self.mentions_range_intent() && (self.loading() || self.error())))
+        self.open() && (!self.entries.is_empty() || self.mentions_range_intent())
     }
 
     fn mentions_range_intent(&self) -> bool {
