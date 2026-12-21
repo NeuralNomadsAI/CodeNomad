@@ -6,6 +6,16 @@ Before adding a new qualification driver, browser probe or standalone test harne
 
 Document new drivers, probes and standalone test harnesses in those method documents in the same change so contributors and agents can discover and reuse them.
 
+## Checking the synthetic OpenCode request log
+
+The [Android server fixture test](../packages/rune-app/fixtures/android-native-serve.test.mjs)
+checks each HTTP response, then waits up to two seconds for all seven
+status and path pairs. The [synthetic endpoint](../packages/rune-app/fixtures/synthetic-opencode.mjs)
+appends each line asynchronously. The final `200 GET /api/location` can
+appear before the earlier `400 POST /api/session/ses_short/prompt`.
+Compare complete lines: a rejected session creation and a rejected prompt
+share the prefix `400 POST /api/session`.
+
 ## Diagnosing a Chromium preview failure
 
 The [native workflow](../.github/workflows/rune-native.yml) groups two suites
