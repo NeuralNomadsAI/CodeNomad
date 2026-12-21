@@ -57,6 +57,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     let mut home_auth_expired: Option<Backend> = None;
     if let Some(expired_backend) = expired_backend {
+        let expired_client = expired_backend.client.clone();
+        let mut unbind_expired = false;
         let pin_mismatch = expired_backend.client.tls_pin_mismatch();
         if let Some(launcher) = s.screen.launcher_mut() {
             if launcher
@@ -65,6 +67,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 .is_some_and(|c| c.client.same_connection(&expired_backend.client))
             {
                 expired = true;
+                unbind_expired = true;
                 launcher.authentication_required = true;
                 #[cfg(not(target_arch = "wasm32"))]
                 if expired_backend.client.is_paired_device() {
@@ -78,6 +81,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             {
                 // Recover home server A in place without touching saved server B's connection
                 // or active project.
+                unbind_expired = true;
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     if expired_backend.client.is_paired_device() {
@@ -88,13 +92,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             }
         } else {
             expired = true;
+            unbind_expired = true;
             #[cfg(not(target_arch = "wasm32"))]
             {
                 direct_auth_expired = Some(expired_backend);
             }
         }
+        if unbind_expired {
+            crate::workspace::unbind_pictures_for_connection(s, &expired_client);
+        }
         if expired {
-            s.transcript_display.pictures.unbind();
             s.phase = if renewing {
                 crate::Phase::Reconnecting
             } else {

@@ -151,6 +151,50 @@ impl Pictures {
         }
     }
 
+    pub(crate) fn unbind_connection(&mut self, connection: &codenomad_client::http::Http) {
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|bound| bound.client.same_connection(connection))
+        {
+            self.unbind();
+        }
+    }
+
+    pub(crate) fn unbind_unless_connection(&mut self, connection: &codenomad_client::http::Http) {
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|bound| !bound.client.same_connection(connection))
+        {
+            self.unbind();
+        }
+    }
+
+    pub(crate) fn unbind_replaced_connection(&mut self, current: &Backend) {
+        if self.backend.as_ref().is_some_and(|bound| {
+            bound.base == current.base
+                && bound.client.server_identity().is_some()
+                && bound.client.server_identity() == current.client.server_identity()
+                && !bound.client.same_connection(&current.client)
+        }) {
+            self.unbind();
+        }
+    }
+
+    pub(crate) fn unbind_workspace(
+        &mut self,
+        workspace_id: &str,
+        connection: Option<&codenomad_client::http::Http>,
+    ) {
+        if self.backend.as_ref().is_some_and(|bound| {
+            bound.workspace == workspace_id
+                && connection.is_none_or(|conn| bound.client.same_connection(conn))
+        }) {
+            self.unbind();
+        }
+    }
+
     pub(in crate::chat) fn can_observe(&self, source: &PictureSource) -> bool {
         match source {
             PictureSource::Unavailable => false,

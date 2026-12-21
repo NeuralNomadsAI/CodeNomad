@@ -32,10 +32,18 @@ struct FixtureServer {
 }
 
 async fn start_attachment_server(allowed_paths: Vec<String>) -> FixtureServer {
+    start_attachment_server_with_id(allowed_paths, "fixture-server").await
+}
+
+async fn start_attachment_server_with_id(
+    allowed_paths: Vec<String>,
+    server_id: &str,
+) -> FixtureServer {
     let http = Http::new().await;
     let backend = http.backend.clone();
     let reads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&reads);
+    let server_id = server_id.to_owned();
     let png = Arc::new(STANDARD.decode(TINY_PNG_B64).expect("fixture png"));
     let (hold, live) = bounded::<()>(1);
     crate::platform::spawn(async move {
@@ -43,6 +51,7 @@ async fn start_attachment_server(allowed_paths: Vec<String>) -> FixtureServer {
             let hold = hold.clone();
             let recorded = Arc::clone(&recorded);
             let allowed = allowed_paths.clone();
+            let server_id = server_id.clone();
             let png = Arc::clone(&png);
             crate::platform::spawn(async move {
                 let Some(req) = Http::read_until_closed(socket, &hold).await else {
@@ -56,6 +65,12 @@ async fn start_attachment_server(allowed_paths: Vec<String>) -> FixtureServer {
                     .and_then(|raw| raw.split('?').next())
                     .unwrap_or("")
                     .to_owned();
+                if target == "/api/meta" {
+                    let _ = req
+                        .try_reply(200, json!({"apiContract": 1, "serverId": server_id}))
+                        .await;
+                    return;
+                }
                 if target.starts_with("/api/workspaces/owned/session-attachment/") {
                     recorded.lock().unwrap().push(target.clone());
                     if allowed.iter().any(|path| path == &target) {
@@ -555,6 +570,266 @@ fn dead_cached_workspace_blocks_reads_on_return_until_rebound() {
         drive_until_both_enlarge(&mut rt).await;
         assert_only_two_visible_reads(
             &server.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+    });
+}
+
+#[test]
+fn auth_loss_and_renew_connection_unbind_same_server_caches_while_preserving_other_servers() {
+    crate::platform::block_on(async {
+        let (sha_a, sha_b, sha_off) = (sha('a'), sha('b'), sha('c'));
+        let expected_a = attachment_path(SESSION_ACTIVE, "m_visible", 0, &sha_a);
+        let expected_b = attachment_path(SESSION_ACTIVE, "m_visible", 1, &sha_b);
+        let server_a =
+            start_attachment_server_with_id(vec![expected_a.clone(), expected_b.clone()], "srv-a")
+                .await;
+        let server_b =
+            start_attachment_server_with_id(vec![expected_a.clone(), expected_b.clone()], "srv-b")
+                .await;
+        let mut backend_a = server_a.backend.clone();
+        backend_a.session = SESSION_ACTIVE.into();
+        backend_a.attest_server().await.unwrap();
+        let mut backend_b = server_b.backend.clone();
+        backend_b.session = SESSION_ACTIVE.into();
+        backend_b.attest_server().await.unwrap();
+
+        let project_a = crate::catalog::Project {
+            id: "owned".into(),
+            path: "C:/fixture-a".into(),
+            temporary: false,
+        };
+        let project_b = crate::catalog::Project {
+            id: "owned".into(),
+            path: "C:/fixture-b".into(),
+            temporary: false,
+        };
+
+        let mut s = init();
+        s.phase = Phase::Ready;
+        let mut launcher = Launcher::fixture();
+        launcher.connection = Some(backend_a.clone());
+        launcher.project = Some(project_a.clone());
+        launcher.server_id = Some("srv-a".into());
+        s.screen = Screen::Chat {
+            launcher: Some(Box::new(launcher)),
+        };
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        crate::workspace::opened(&mut s, &project_a);
+        s.transcript_display
+            .bind(&backend_a.base, &backend_a.workspace, &backend_a.session);
+        s.messages = prehydrated_messages(&sha_a, &sha_b, &sha_off);
+        s.show_chat();
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("en", || view(s, cx)),
+            (960.0, 500.0),
+            Env::new(false, 1.0),
+        );
+
+        let _tx_a = install_connected_channel(&mut rt, backend_a.clone());
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server_a.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // Open tab 1 on distinct server B so tab 0 (server A) is cached.
+        rt.update(|s, tx| {
+            crate::workspace::new_tab(s, tx);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend_b.clone());
+                l.project = Some(project_b.clone());
+                l.server_id = Some("srv-b".into());
+            }
+            crate::workspace::opened(s, &project_b);
+            s.transcript_display
+                .bind(&backend_b.base, &backend_b.workspace, &backend_b.session);
+            s.messages = prehydrated_messages(&sha_a, &sha_b, &sha_off);
+            s.show_chat();
+        });
+        let _tx_b = install_connected_channel(&mut rt, backend_b.clone());
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server_b.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // Switch to tab 2 (blank/Home) so both tab 0 (server A) and tab 1 (server B) are cached,
+        // then expire auth on server A without authentication_required left set on return.
+        rt.update(|s, tx| crate::workspace::new_tab(s, tx));
+        server_a.reads.lock().unwrap().clear();
+        server_b.reads.lock().unwrap().clear();
+        rt.update(|s, _| {
+            crate::workspace::unbind_pictures_for_connection(s, &backend_a.client);
+        });
+
+        // Returning to cached tab 0 (server A) must issue zero reads without authentication_required.
+        rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
+        assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 0);
+        settle_quiet(&mut rt).await;
+        assert!(
+            server_a.reads.lock().unwrap().is_empty(),
+            "cached tab on expired server A must not issue reads on return: {:?}",
+            server_a.reads.lock().unwrap()
+        );
+        assert!(!has_both_visible_enlarge_buttons(&rt));
+
+        // Returning to cached tab 1 (server B) must preserve its live connection and reload cleanly.
+        rt.update(|s, tx| crate::workspace::select_index(s, 1, tx));
+        assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 1);
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server_b.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+
+        // Rebind tab 0 on server A, stash it again, then renew server A's connection (new Http client):
+        // renew_connection sets rebind_after_send and must unbind cached old-connection reads until rebound.
+        rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
+        let _tx_a2 = install_connected_channel(&mut rt, backend_a.clone());
+        drive_until_both_enlarge(&mut rt).await;
+        rt.update(|s, tx| crate::workspace::select_index(s, 1, tx));
+
+        let mut renewed_a = Backend::unauthenticated(&server_a.backend.base).unwrap();
+        renewed_a.workspace = "owned".into();
+        renewed_a.session = SESSION_ACTIVE.into();
+        renewed_a.attest_server().await.unwrap();
+        server_a.reads.lock().unwrap().clear();
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(renewed_a.clone());
+                l.server_id = Some("srv-a".into());
+            }
+            crate::workspace::renew_connection(s);
+        });
+        rt.update(|s, tx| crate::workspace::select_index(s, 0, tx));
+        assert_eq!(
+            rt.state
+                .screen
+                .launcher()
+                .and_then(|l| l.rebind_after_send.as_deref()),
+            Some(SESSION_ACTIVE),
+            "renew_connection must defer rebind on cached tab with an active session"
+        );
+        settle_quiet(&mut rt).await;
+        assert!(
+            server_a.reads.lock().unwrap().is_empty(),
+            "renewed cached tab waiting on rebind_after_send must not read via old connection: {:?}",
+            server_a.reads.lock().unwrap()
+        );
+
+        let _tx_renewed = install_connected_channel(&mut rt, renewed_a);
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server_a.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+    });
+}
+
+#[test]
+fn catalogue_stopped_unbinds_active_tab_only_for_exact_workspace_and_connection() {
+    crate::platform::block_on(async {
+        let (sha_a, sha_b, sha_off) = (sha('a'), sha('b'), sha('c'));
+        let expected_a = attachment_path(SESSION_ACTIVE, "m_visible", 0, &sha_a);
+        let expected_b = attachment_path(SESSION_ACTIVE, "m_visible", 1, &sha_b);
+        let server_a =
+            start_attachment_server_with_id(vec![expected_a.clone(), expected_b.clone()], "srv-a")
+                .await;
+        let server_b =
+            start_attachment_server_with_id(vec![expected_a.clone(), expected_b.clone()], "srv-b")
+                .await;
+        let (mut rt, events_tx, target) = build_chat_runtime(
+            &server_a.backend,
+            None,
+            prehydrated_messages(&sha_a, &sha_b, &sha_off),
+        );
+        rt.update(|s, _| {
+            let mut launcher = Launcher::fixture();
+            launcher.connection = Some(target.clone());
+            s.screen = Screen::Chat {
+                launcher: Some(Box::new(launcher)),
+            };
+        });
+
+        events_tx
+            .try_send(Event::Connected(target.clone()))
+            .unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server_a.reads.lock().unwrap().clone(),
+            &expected_a,
+            &expected_b,
+        );
+        server_a.reads.lock().unwrap().clear();
+
+        // Different workspace on the same server must not disturb active workspace media.
+        rt.update(|s, _| {
+            crate::workspace::deliver_detached_events(
+                s,
+                &[WorkspaceEvent::Stopped {
+                    workspace_id: "other-workspace".into(),
+                    deleted: false,
+                    temporary_retained: false,
+                }],
+            );
+        });
+        settle_quiet(&mut rt).await;
+        assert!(has_both_visible_enlarge_buttons(&rt));
+        assert!(server_a.reads.lock().unwrap().is_empty());
+
+        // Same workspace ID on a different server connection must not disturb server A's media.
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(server_b.backend.clone());
+            }
+            crate::workspace::deliver_detached_events(
+                s,
+                &[WorkspaceEvent::Stopped {
+                    workspace_id: "owned".into(),
+                    deleted: false,
+                    temporary_retained: false,
+                }],
+            );
+        });
+        settle_quiet(&mut rt).await;
+        assert!(has_both_visible_enlarge_buttons(&rt));
+        assert!(server_a.reads.lock().unwrap().is_empty());
+
+        // Exact workspace + connection Stopped via catalogue must unbind active tab immediately.
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(target.clone());
+            }
+            crate::workspace::deliver_detached_events(
+                s,
+                &[WorkspaceEvent::Stopped {
+                    workspace_id: "owned".into(),
+                    deleted: false,
+                    temporary_retained: false,
+                }],
+            );
+        });
+        settle_quiet(&mut rt).await;
+        assert!(
+            server_a.reads.lock().unwrap().is_empty(),
+            "catalogue Stopped on active workspace must not rearm reads: {:?}",
+            server_a.reads.lock().unwrap()
+        );
+        assert!(!has_both_visible_enlarge_buttons(&rt));
+
+        events_tx.try_send(Event::Connected(target)).unwrap();
+        drive_until_both_enlarge(&mut rt).await;
+        assert_only_two_visible_reads(
+            &server_a.reads.lock().unwrap().clone(),
             &expected_a,
             &expected_b,
         );

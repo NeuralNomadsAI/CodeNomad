@@ -161,6 +161,43 @@ impl Cache {
             .add_unique_inline_usage(seen, self.composer.recall.is_some())
     }
 
+    pub(super) fn unbind_pictures_for_connection(
+        &mut self,
+        connection: &codenomad_client::http::Http,
+    ) {
+        self.transcript_display
+            .pictures
+            .unbind_connection(connection);
+    }
+
+    pub(super) fn unbind_pictures_unless_connection(
+        &mut self,
+        connection: &codenomad_client::http::Http,
+    ) {
+        self.transcript_display
+            .pictures
+            .unbind_unless_connection(connection);
+    }
+
+    pub(super) fn unbind_pictures_replaced_connection(
+        &mut self,
+        current: &crate::backend::Backend,
+    ) {
+        self.transcript_display
+            .pictures
+            .unbind_replaced_connection(current);
+    }
+
+    pub(super) fn unbind_pictures_for_workspace(
+        &mut self,
+        workspace_id: &str,
+        connection: Option<&codenomad_client::http::Http>,
+    ) {
+        self.transcript_display
+            .pictures
+            .unbind_workspace(workspace_id, connection);
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub(super) fn revoke_pairing(&mut self) {
         self.composer.picker.set_attachments_supported(false);
@@ -286,17 +323,9 @@ impl Cache {
         if matches!(
             event,
             codenomad_client::transport::WorkspaceEvent::Stopped { .. }
-        ) {
-            if self
-                .transcript_display
-                .scope()
-                .is_some_and(|(_, ws, _)| ws == target)
-            {
-                self.transcript_display.pictures.unbind();
-            }
-            if let Some(agent) = &mut self.agent {
-                delivered |= agent.workspace_stopped(target);
-            }
+        ) && let Some(agent) = &mut self.agent
+        {
+            delivered |= agent.workspace_stopped(target);
         }
         delivered
     }

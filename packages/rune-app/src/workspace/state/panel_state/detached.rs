@@ -25,6 +25,11 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
     }
     let mut delivered = false;
     let active_detached = s.screen.is_launcher() && s.incoming.is_none();
+    let catalogue_connection = s
+        .screen
+        .launcher()
+        .and_then(|l| l.connection.as_ref())
+        .map(|b| b.client.clone());
     for event in events {
         if matches!(event, WorkspaceEvent::IntegrationCatalogChanged { .. }) {
             if active_detached {
@@ -114,10 +119,13 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
                 panel.on_goal_changed(workspace_id, session_id, snapshot);
                 delivered = true;
             }
-            if matches!(event, WorkspaceEvent::Stopped { .. })
-                && let Some(agent) = &mut s.agent
-            {
-                delivered |= agent.workspace_stopped(target);
+            if matches!(event, WorkspaceEvent::Stopped { .. }) {
+                s.transcript_display
+                    .pictures
+                    .unbind_workspace(target, catalogue_connection.as_ref());
+                if let Some(agent) = &mut s.agent {
+                    delivered |= agent.workspace_stopped(target);
+                }
             }
         }
     }
@@ -129,6 +137,12 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
             }
             if let Some(cache) = entry.cache.as_mut() {
                 for event in events {
+                    if let WorkspaceEvent::Stopped { workspace_id, .. } = event {
+                        cache.unbind_pictures_for_workspace(
+                            workspace_id,
+                            catalogue_connection.as_ref(),
+                        );
+                    }
                     delivered |= cache.deliver_detached_event(event);
                 }
             } else if entry.background_only {
@@ -146,6 +160,16 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
                     entry.idle_markers.clear();
                     delivered = true;
                 }
+            }
+        }
+    }
+    if let Some(stashed) = s.temporary.stashed_for_snapshot_mut()
+        && same_catalogue(&stashed.entry, &scope)
+        && let Some(cache) = stashed.entry.cache.as_mut()
+    {
+        for event in events {
+            if let WorkspaceEvent::Stopped { workspace_id, .. } = event {
+                cache.unbind_pictures_for_workspace(workspace_id, catalogue_connection.as_ref());
             }
         }
     }
