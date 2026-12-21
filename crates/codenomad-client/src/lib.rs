@@ -16,6 +16,7 @@ pub mod btw;
 pub mod catalog;
 pub mod content;
 pub mod device_approval;
+pub mod direct;
 pub mod files;
 pub mod folders;
 pub mod git;

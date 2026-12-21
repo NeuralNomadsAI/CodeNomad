@@ -1,0 +1,414 @@
+//! Authenticated user HTTP routes (`/api/direct/*`) and loopback plugin bridge modes
+//! (`direct-probe`, `direct-publish`, `direct-read`).
+use axum::{
+    Extension, Json, Router,
+    body::Bytes,
+    extract::{Path, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode as Status, header},
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{
+    delivery,
+    model::{
+        Choice, DirectThread, MAX_CLIENT_MESSAGE_ID_CHARS, MAX_LABEL_CHARS, MAX_TEXT_CHARS, MAX_TITLE_CHARS,
+        MessageKind, SourceRef, now_ms, sanitize_line, sanitize_text, valid_message_id, valid_mission_id,
+        valid_thread_id, valid_token, validate_choices, validate_source_ref,
+    },
+    store::{PublishInput, ReplyInput, StoreError},
+};
+use crate::{
+    Error, Shared,
+    auth::{Principal, remote::DeviceAdmission},
+    shared::fastify,
+};
+
+const MAX_BODY_BYTES: usize = 64 * 1024;
+
+pub fn routes() -> Router<Shared> {
+    let unavailable = || async { crate::unavailable() };
+    Router::new()
+        .route("/api/direct/threads", get(list_threads).fallback(unavailable))
+        .route("/api/direct/threads/{id}", get(get_thread).fallback(unavailable))
+        .route("/api/direct/threads/{id}/replies", post(post_reply).fallback(unavailable))
+        .route("/api/direct/threads/{id}/read", post(post_read).fallback(unavailable))
+        .layer(middleware::from_fn(apply_no_store))
+}
+
+async fn apply_no_store(req: Request, next: Next) -> Response {
+    let mut response = next.run(req).await;
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn map_store_error(err: StoreError) -> Error {
+    match err {
+        StoreError::NotFound(msg) => crate::error(Status::NOT_FOUND, msg),
+        StoreError::Forbidden(msg) => crate::error(Status::FORBIDDEN, msg),
+        StoreError::Invalid(msg) => crate::error(Status::BAD_REQUEST, msg),
+        StoreError::Io(detail) => {
+            eprintln!("direct thread storage failed: {detail}");
+            crate::error(Status::INTERNAL_SERVER_ERROR, "Direct thread storage failed")
+        }
+    }
+}
+
+fn emit_thread_updated(app: &Shared, thread: &DirectThread) {
+    app.emit(json!({
+        "type": "direct.threadUpdated",
+        "threadId": thread.id,
+        "updatedAt": thread.updated_at,
+        "unreadCount": thread.unread_count,
+        "needsReply": thread.needs_reply,
+    }));
+}
+
+async fn list_threads(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Json<Value>, Error> {
+    principal.live()?;
+    let threads = app.direct.list_summaries().map_err(map_store_error)?;
+    Ok(Json(json!({ "threads": threads })))
+}
+
+async fn get_thread(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, Error> {
+    principal.live()?;
+    if !valid_thread_id(&id) {
+        return Err(crate::error(Status::BAD_REQUEST, "Invalid direct thread ID"));
+    }
+    let thread = app.direct.get_thread(&id).map_err(map_store_error)?;
+    Ok(Json(json!({ "thread": thread })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReplyBody {
+    client_message_id: String,
+    text: String,
+    #[serde(default)]
+    in_reply_to: Option<String>,
+    #[serde(default)]
+    choice_id: Option<String>,
+    #[serde(default)]
+    source_ref: Option<SourceRef>,
+}
+
+async fn post_reply(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    admission: Option<Extension<DeviceAdmission>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Value>, Error> {
+    principal.live()?;
+    if !valid_thread_id(&id) {
+        return Err(crate::error(Status::BAD_REQUEST, "Invalid direct thread ID"));
+    }
+    if bytes.len() > MAX_BODY_BYTES {
+        return Err(fastify::error(
+            Status::PAYLOAD_TOO_LARGE,
+            "FST_ERR_CTP_BODY_TOO_LARGE",
+            "Request body is too large",
+        ));
+    }
+    let raw = match fastify::body(&headers, &bytes)? {
+        Some(fastify::Body::Json(value)) => value,
+        _ => return Err(crate::error(Status::BAD_REQUEST, "JSON request body is required")),
+    };
+    let parsed: ReplyBody =
+        serde_json::from_value(raw).map_err(|_| crate::error(Status::BAD_REQUEST, "Invalid reply payload"))?;
+
+    let client_message_id = parsed.client_message_id.trim().to_owned();
+    if !valid_token(&client_message_id, MAX_CLIENT_MESSAGE_ID_CHARS) {
+        return Err(crate::error(Status::BAD_REQUEST, "Invalid clientMessageId"));
+    }
+    let text = sanitize_text(&parsed.text, MAX_TEXT_CHARS).map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?;
+    let in_reply_to = match parsed.in_reply_to {
+        Some(mid) => {
+            let trimmed = mid.trim().to_owned();
+            if !valid_message_id(&trimmed) {
+                return Err(crate::error(Status::BAD_REQUEST, "Invalid inReplyTo message ID"));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    let choice_id = parsed.choice_id.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
+    let source_ref = match parsed.source_ref {
+        Some(sr) => Some(validate_source_ref(sr).map_err(|msg| crate::error(Status::BAD_REQUEST, msg))?),
+        None => None,
+    };
+    let device_id = admission.map(|Extension(a)| a.id.to_string());
+
+    // Serialize concurrent retries of the exact same (thread_id, client_message_id) so at most
+    // one OpenCode prompt is ever dispatched. Hold the owned guard inside the detached task so
+    // an HTTP client disconnect mid-flight cannot let a retry overlap the in-flight POST.
+    let lock = app.direct.reply_lock(&id, &client_message_id);
+    let guard = lock.lock_owned().await;
+    principal.live()?;
+
+    let ts = now_ms();
+    let prepared = app
+        .direct
+        .prepare_user_reply(
+            ReplyInput {
+                thread_id: id.clone(),
+                text,
+                in_reply_to,
+                choice_id,
+                source_ref,
+                client_message_id,
+                device_id,
+            },
+            ts,
+        )
+        .map_err(map_store_error)?;
+
+    if prepared.already_delivered {
+        principal.live()?;
+        return Ok(Json(json!({
+            "thread": prepared.thread,
+            "message": prepared.message,
+            "deduplicated": true,
+        })));
+    }
+
+    // Detach delivery from HTTP request cancellation so a client disconnect mid-flight cannot
+    // tear down the OpenCode prompt or leave delivery status unrecorded.
+    let task_app = app.clone();
+    let task_principal = principal.clone();
+    let task_thread = prepared.thread.clone();
+    let task_msg = prepared.message.clone();
+    let task_choice_label = prepared.choice_label.clone();
+    let needs_reconcile = prepared.needs_reconcile;
+    let (delivery_res, reconciled) = tokio::spawn(async move {
+        let _guard = guard;
+        let outcome = delivery::deliver_reply(
+            &task_app,
+            &task_principal,
+            &task_thread,
+            &task_msg,
+            task_choice_label.as_deref(),
+            needs_reconcile,
+        )
+        .await;
+        let reconciled = outcome.as_ref().is_ok_and(|o| o.reconciled);
+        let finished = task_app.direct.finish_delivery(&task_thread.id, &task_msg.id, outcome.map(|_| now_ms()));
+        if let Ok((ref thread, _)) = finished {
+            emit_thread_updated(&task_app, thread);
+        }
+        (finished, reconciled)
+    })
+    .await
+    .map_err(|_| crate::error(Status::INTERNAL_SERVER_ERROR, "Direct reply delivery task failed"))?;
+
+    principal.live()?;
+    let (thread, message) = delivery_res.map_err(map_store_error)?;
+    Ok(Json(json!({
+        "thread": thread,
+        "message": message,
+        "deduplicated": reconciled,
+    })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReadBody {
+    #[serde(default)]
+    message_id: Option<String>,
+}
+
+async fn post_read(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Value>, Error> {
+    principal.live()?;
+    if !valid_thread_id(&id) {
+        return Err(crate::error(Status::BAD_REQUEST, "Invalid direct thread ID"));
+    }
+    if bytes.len() > MAX_BODY_BYTES {
+        return Err(fastify::error(
+            Status::PAYLOAD_TOO_LARGE,
+            "FST_ERR_CTP_BODY_TOO_LARGE",
+            "Request body is too large",
+        ));
+    }
+    let body: ReadBody = match fastify::body(&headers, &bytes)? {
+        None => ReadBody::default(),
+        Some(fastify::Body::Json(value)) => {
+            serde_json::from_value(value).map_err(|_| crate::error(Status::BAD_REQUEST, "Invalid read payload"))?
+        }
+        _ => return Err(crate::error(Status::BAD_REQUEST, "Invalid read payload")),
+    };
+    let message_id = match body.message_id {
+        Some(mid) => {
+            let trimmed = mid.trim().to_owned();
+            if !valid_message_id(&trimmed) {
+                return Err(crate::error(Status::BAD_REQUEST, "Invalid messageId"));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    let (thread, changed) = app.direct.mark_read(&id, message_id.as_deref()).map_err(map_store_error)?;
+    if changed {
+        emit_thread_updated(&app, &thread);
+    }
+    Ok(Json(json!({ "thread": thread })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BridgePublishCommand {
+    #[serde(default)]
+    thread_id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    mission_id: Option<String>,
+    #[serde(default)]
+    kind: Option<MessageKind>,
+    text: String,
+    #[serde(default)]
+    choices: Vec<Choice>,
+    #[serde(default)]
+    source_ref: Option<SourceRef>,
+    #[serde(default)]
+    client_message_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BridgeReadCommand {
+    #[serde(default)]
+    thread_id: Option<String>,
+}
+
+/// Loopback automation bridge handler for `direct-publish` and `direct-read`.
+/// Canonical identity is always `session` (OpenCode's `ctx.sessionID`), verified live and owned.
+pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Value>) -> Result<Json<Value>, Error> {
+    if !matches!(mode, "direct-publish" | "direct-read") {
+        return Err(crate::error(Status::BAD_REQUEST, "Invalid automation bridge request"));
+    }
+    let directory = delivery::verify_owned_session(app, session).await?;
+    match mode {
+        "direct-read" => {
+            let cmd: BridgeReadCommand = match command {
+                None | Some(Value::Null) => BridgeReadCommand::default(),
+                Some(v) => serde_json::from_value(v)
+                    .map_err(|_| crate::error(Status::BAD_REQUEST, "Invalid direct-read command"))?,
+            };
+            let thread_id = match cmd.thread_id {
+                Some(tid) => {
+                    let trimmed = tid.trim().to_owned();
+                    if !valid_thread_id(&trimmed) {
+                        return Err(crate::error(Status::BAD_REQUEST, "Invalid threadId"));
+                    }
+                    Some(trimmed)
+                }
+                None => None,
+            };
+            let threads = app.direct.list_for_session(session, thread_id.as_deref()).map_err(map_store_error)?;
+            Ok(Json(json!({ "result": { "threads": threads } })))
+        }
+        "direct-publish" => {
+            let cmd: BridgePublishCommand = serde_json::from_value(command.unwrap_or(Value::Null))
+                .map_err(|_| crate::error(Status::BAD_REQUEST, "Invalid direct-publish command"))?;
+            let thread_id = match cmd.thread_id {
+                Some(tid) => {
+                    let trimmed = tid.trim().to_owned();
+                    if !valid_thread_id(&trimmed) {
+                        return Err(crate::error(Status::BAD_REQUEST, "Invalid threadId"));
+                    }
+                    Some(trimmed)
+                }
+                None => None,
+            };
+            let mission_id = match cmd.mission_id {
+                Some(mid) => {
+                    let trimmed = mid.trim().to_owned();
+                    if !valid_mission_id(&trimmed) {
+                        return Err(crate::error(Status::BAD_REQUEST, "Invalid missionId"));
+                    }
+                    Some(trimmed)
+                }
+                None => None,
+            };
+            let title = match cmd.title {
+                Some(t) if !t.trim().is_empty() => {
+                    Some(sanitize_line(&t, MAX_TITLE_CHARS).map_err(|m| crate::error(Status::BAD_REQUEST, m))?)
+                }
+                _ => None,
+            };
+            let label = match cmd.label {
+                Some(l) if !l.trim().is_empty() => {
+                    Some(sanitize_line(&l, MAX_LABEL_CHARS).map_err(|m| crate::error(Status::BAD_REQUEST, m))?)
+                }
+                _ => None,
+            };
+            let kind = cmd.kind.unwrap_or(MessageKind::Update);
+            if !kind.is_agent_kind() {
+                return Err(crate::error(Status::BAD_REQUEST, "Agent messages cannot use kind=reply"));
+            }
+            let text = sanitize_text(&cmd.text, MAX_TEXT_CHARS).map_err(|m| crate::error(Status::BAD_REQUEST, m))?;
+            let choices = validate_choices(cmd.choices).map_err(|m| crate::error(Status::BAD_REQUEST, m))?;
+            let source_ref = match cmd.source_ref {
+                Some(sr) => Some(validate_source_ref(sr).map_err(|m| crate::error(Status::BAD_REQUEST, m))?),
+                None => None,
+            };
+            let client_message_id = match cmd.client_message_id {
+                Some(cid) => {
+                    let trimmed = cid.trim().to_owned();
+                    if !valid_token(&trimmed, MAX_CLIENT_MESSAGE_ID_CHARS) {
+                        return Err(crate::error(Status::BAD_REQUEST, "Invalid clientMessageId"));
+                    }
+                    Some(trimmed)
+                }
+                None => None,
+            };
+            let outcome = app
+                .direct
+                .publish_agent_message(
+                    PublishInput {
+                        thread_id,
+                        target: super::model::ThreadTarget { session_id: session.to_owned(), directory, mission_id },
+                        title,
+                        label,
+                        kind,
+                        text,
+                        choices,
+                        source_ref,
+                        client_message_id,
+                    },
+                    now_ms(),
+                )
+                .map_err(map_store_error)?;
+            if !outcome.deduplicated {
+                emit_thread_updated(app, &outcome.thread);
+            }
+            Ok(Json(json!({
+                "result": {
+                    "thread": outcome.thread,
+                    "message": outcome.message,
+                    "deduplicated": outcome.deduplicated,
+                }
+            })))
+        }
+        _ => unreachable!(),
+    }
+}

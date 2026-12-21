@@ -73,6 +73,8 @@ pub(crate) static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
     ("PUT DELETE",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}$"),
     ("GET POST",r"^/api/native-browser/holds/[0-9a-fA-F-]{36}/channel$"),
     ("GET",r"^/api/workspaces/[^/]+/service-usage(?:/(?:owner|cache))?$"),
+    ("GET",r"^/api/direct/threads(?:/dth_[A-Za-z0-9_-]{1,60})?$"),
+    ("POST",r"^/api/direct/threads/dth_[A-Za-z0-9_-]{1,60}/(?:replies|read)$"),
 ].into_iter().map(|(method,path)|(method,Regex::new(path).unwrap())).collect()
 });
 
