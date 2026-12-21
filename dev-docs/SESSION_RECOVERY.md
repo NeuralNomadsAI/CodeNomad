@@ -517,5 +517,31 @@ exceed snapshot limits or a sibling has independent edits
 (`packages/rune-app/src/workspace/state/drafts/capture.rs`,
 `packages/rune-app/src/workspace/state/snapshot.rs`).
 
-For recovery triage, trace the initial owner, the fact intervening in flight,
-and the final consumer's authority gate across the module/test pairs above.
+## Which project receives a recalled command?
+
+[Draft recovery](#draft-recovery) restores a window's unsent drafts,
+attachments and send holds. [Prompt history](../crates/codenomad-client/src/prompt_history.rs)
+stores resolved text in `messageHistory` alongside `agentModelSelections`
+at `/api/storage/instances/:directory`. Compare the backend and exact
+session directory, including linked checkouts, when an entry appears in
+one project's [recall list](PROMPT_DELIVERY.md#recalling-a-rejected-prompt).
+
+Follow `/review changes` in
+[persistence/tests.rs](../packages/rune-app/src/composer/recall/persistence/tests.rs).
+At submission,
+[`defer_until_receipt`](../packages/rune-app/src/composer/recall/persistence.rs)
+captures the attempt ID, resolved text, project key and picker backend for
+`/original`. Switching projects rebinds or clears the picker; when
+[confirmation arrives](../packages/rune-app/src/composer/actions/reconcile.rs),
+`settle_recall` consumes the receipt once and enqueues `Job::Append` for `/original`.
+
+Now follow `draft_review_retry_keeps_history_written_by_another_window`
+in the same fixture. Window A's `PUT` for `first` returns 503. Window B
+saves `other` and changes the `build` model. When A submits `second`, a
+fresh `GET` lets `PendingChanges::rebase` apply A's pending edits to B's
+document. The resulting order is `second`, `first`, `other`, `old`, and
+the model stays at B's choice.
+
+Check the bounds if history is incomplete: up to 100 entries within a
+1 MiB encoded document on write, 24 deferred receipts and 16 projects
+with pending edits in `FailedWrites`.
