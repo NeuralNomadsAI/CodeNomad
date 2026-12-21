@@ -139,18 +139,21 @@ impl PreparedQuery {
         fields: &[(FieldRole, &str)],
         scratch: &mut SearchScratch,
     ) -> Option<MatchRank> {
+        let prefer_contiguous = self.full.is_some();
         let mut worst_token_kind = MatchKind::Exact;
+        let mut best_role = FieldRole::Context;
         let mut worst_role = FieldRole::Primary;
         let mut role_score: i32 = 0;
         let mut token_quality: i32 = 0;
         let mut single_best_bucket: u8 = 0;
 
         for token in &self.tokens {
-            let (bucket, role, fm) = best_field_match(fields, token, scratch)?;
-            if self.tokens.len() == 1 {
+            let (bucket, role, fm) = best_field_match(fields, token, prefer_contiguous, scratch)?;
+            if !prefer_contiguous {
                 single_best_bucket = bucket;
             }
             worst_token_kind = worst_token_kind.min(fm.kind);
+            best_role = best_role.min(role);
             worst_role = worst_role.max(role);
             role_score = role_score.saturating_add(role_weight(role));
             token_quality = token_quality.saturating_add(fm.quality);
@@ -165,16 +168,18 @@ impl PreparedQuery {
             });
         };
 
-        let multi_bucket = match (worst_role, worst_token_kind) {
-            (FieldRole::Primary, kind) if kind >= MatchKind::Substring => 7,
-            (FieldRole::Primary, _) => 5,
-            (FieldRole::Alias, kind) if kind >= MatchKind::Substring => 5,
-            (FieldRole::Alias, _) => 3,
-            (_, kind) if kind >= MatchKind::Substring => 2,
-            _ => 1,
+        let all_contiguous = worst_token_kind >= MatchKind::Substring;
+        let multi_bucket = match (best_role, worst_role, all_contiguous) {
+            (_, FieldRole::Primary, true) => 7,
+            (_, FieldRole::Alias, true) => 6,
+            (FieldRole::Primary | FieldRole::Alias, _, true) => 5,
+            (_, FieldRole::Primary, false) => 3,
+            (_, _, true) | (_, FieldRole::Alias, false) => 2,
+            (_, _, false) => 1,
         };
-        let (full_bucket, full_quality) = match best_field_match(fields, full, scratch) {
-            Some((bucket, _, fm)) => (bucket, fm.quality.max(0)),
+        let (full_bucket, full_quality) = match best_field_match(fields, full, true, scratch) {
+            Some((bucket, _, fm)) if fm.kind >= MatchKind::Substring => (bucket, fm.quality.max(0)),
+            Some((_, _, fm)) => (0, fm.quality.max(0)),
             None => (0, 0),
         };
         let avg_token_quality = token_quality / (self.tokens.len() as i32);
@@ -245,6 +250,7 @@ pub(super) fn rank_indices<T>(
 fn best_field_match(
     fields: &[(FieldRole, &str)],
     term: &QueryTerm,
+    prefer_contiguous: bool,
     scratch: &mut SearchScratch,
 ) -> Option<(u8, FieldRole, FieldMatch)> {
     let mut best: Option<(u8, FieldRole, FieldMatch)> = None;
@@ -258,7 +264,19 @@ fn best_field_match(
             continue;
         };
         let bucket = single_bucket(role, fm.kind);
-        if best.is_none_or(|prev| (bucket, fm.quality) > (prev.0, prev.2.quality)) {
+        let rank_key = (
+            prefer_contiguous && fm.kind >= MatchKind::Substring,
+            bucket,
+            fm.quality,
+        );
+        if best.is_none_or(|prev| {
+            let prev_key = (
+                prefer_contiguous && prev.2.kind >= MatchKind::Substring,
+                prev.0,
+                prev.2.quality,
+            );
+            rank_key > prev_key
+        }) {
             best = Some((bucket, role, fm));
         }
     }

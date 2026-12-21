@@ -154,6 +154,14 @@ fn search_preserves_empty_order_groups_without_duplicates_and_ranks_unicode_and_
         ranked("fr", "a propos").first().copied(),
         Some("open-about")
     );
+    assert_eq!(
+        ranked("fr", "stats parametres").first().copied(),
+        Some("settings-stats")
+    );
+    assert_eq!(
+        ranked("fr", "paramètres stats").first().copied(),
+        Some("settings-stats")
+    );
     assert!(ranked("fr", "apercu").contains(&"open-sidecars"));
     assert!(ranked("es", "sesion").contains(&"new-session"));
     assert_eq!(
@@ -291,6 +299,32 @@ fn search_engine_handles_phrase_scores_multibyte_bounds_ties_and_loaded_sessions
         )
     });
     assert_eq!(cross, vec![1]);
+
+    // Contiguous label + exact context beats fuzzy primary subsequence in either token order,
+    // and an exact context match is never shadowed by a fuzzy primary subsequence on the same item.
+    let context_vs_fuzzy = [("Alpha status updates", "Other"), ("Stats report", "Alpha")];
+    for query in ["stats alpha", "alpha stats"] {
+        let ranked = search::rank_indices("en", query, &context_vs_fuzzy, |q, scratch, item| {
+            q.score_fields(
+                &[(FieldRole::Primary, item.0), (FieldRole::Context, item.1)],
+                scratch,
+            )
+        });
+        assert_eq!(ranked, vec![1, 0], "query `{query}`");
+    }
+    let same_title_context = [("Status updates", "Other"), ("Status updates", "Stats")];
+    let ranked_ctx = search::rank_indices(
+        "en",
+        "updates stats",
+        &same_title_context,
+        |q, scratch, item| {
+            q.score_fields(
+                &[(FieldRole::Primary, item.0), (FieldRole::Context, item.1)],
+                scratch,
+            )
+        },
+    );
+    assert_eq!(ranked_ctx, vec![1, 0]);
 }
 
 #[test]
