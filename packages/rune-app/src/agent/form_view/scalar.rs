@@ -156,34 +156,32 @@ pub(super) fn render_string_options(ctx: &FieldContext<'_>) -> El {
             shared_req_note,
             custom_invalid.then_some(ctx.error_text).flatten(),
         ]);
-        let key = agent_forms::custom_editor_key(ctx.key);
-        let edit = crate::screen::edit(ctx.scope, crate::screen::Editor::Custom(id));
-        let editor = if ctx.is_question {
-            form_controls::question_custom_textarea(
-                &key,
-                &d.custom,
-                &custom_label,
-                custom_hint,
-                custom_desc.as_deref(),
-                ctx.locked,
-                ctx.required && valid.is_empty(),
-                custom_invalid,
-                edit,
-            )
+        let custom_editor: fn(
+            &str,
+            &rune::TextEdit,
+            &str,
+            &str,
+            Option<&str>,
+            bool,
+            bool,
+            bool,
+            _,
+        ) -> El = if ctx.is_question {
+            form_controls::question_custom_textarea
         } else {
-            form_controls::form_text_input(
-                &key,
-                &d.custom,
-                &custom_label,
-                custom_hint,
-                custom_desc.as_deref(),
-                ctx.locked,
-                ctx.required && valid.is_empty(),
-                custom_invalid,
-                edit,
-            )
+            form_controls::form_text_input
         };
-        children.push(editor);
+        children.push(custom_editor(
+            &agent_forms::custom_editor_key(ctx.key),
+            &d.custom,
+            &custom_label,
+            custom_hint,
+            custom_desc.as_deref(),
+            ctx.locked,
+            ctx.required && valid.is_empty(),
+            custom_invalid,
+            crate::screen::edit(ctx.scope, crate::screen::Editor::Custom(id)),
+        ));
     }
     let clear_empty = allow_custom
         && valid.is_empty()

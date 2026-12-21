@@ -186,8 +186,9 @@ impl QuestionKeyGuard {
     }
 }
 
-/// Single provenance and choice-field safety boundary for Question keyboard shortcuts.
-pub(super) fn is_question_form(form: &Form) -> bool {
+/// Single provenance and choice-field safety boundary for Question keyboard shortcuts and custom
+/// answers.
+pub(in crate::agent) fn is_question_form(form: &Form) -> bool {
     if !form.is_question()
         || form.infer_websearch
         || matches!(form.owner, FormOwner::Global(_))
