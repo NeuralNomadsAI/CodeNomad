@@ -161,7 +161,8 @@ checks the server, scope, project context and `scopeKey`.
   keeps the draft and shows the error.
 - **Forget.** An absent ID confirms deletion only in the original namespace.
   Here the Git remote changes while the directory remains `/repo`. The new
-  `scopeKey` comes with an empty list. **Entries** shows that list while
+  `scopeKey` comes with an empty list. The [review panel](../packages/rune-app/src/settings/memory/review/view.rs)
+  shows **No memories yet** while
   [native Preferences](../packages/rune-app/src/settings/preferences/drain.rs)
   still counts the deletion as unconfirmed.
 
