@@ -98,6 +98,7 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
         } else {
             #[cfg(not(target_arch = "wasm32"))]
             s.composer.device.cancel_clipboard();
+            s.composer.device.cancel_range_snapshot();
             s.composer.bump_draft_epoch(&s.draft);
             super::super::draft_changed(s, tx);
         }
@@ -135,7 +136,9 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && event.key == Key::Escape
         && s.composer.device.has_range_snapshot()
     {
-        s.composer.device.cancel_range_snapshot();
+        if !tx.key_repeat() {
+            s.composer.device.cancel_range_snapshot();
+        }
         return true;
     }
     if tx.key_repeat()
@@ -192,6 +195,13 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             {
                 return true;
             }
+        } else if s.composer.picker.blocks_send()
+            && (matches!(event.key, Key::Enter | Key::Tab)
+                || Action::Send.matches(s, event, tx)
+                || Action::Alternate.matches(s, event, tx)
+                || Action::Newline.matches(s, event, tx))
+        {
+            return true;
         } else if matches!(event.key, Key::Enter | Key::Tab)
             || Action::Send.matches(s, event, tx)
             || Action::Alternate.matches(s, event, tx)

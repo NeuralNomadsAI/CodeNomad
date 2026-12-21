@@ -8,7 +8,7 @@ pub use platform::device_picker::{Error, Offer};
 type Read = Receiver<(Offer, Result<Arc<[u8]>, Error>)>;
 
 #[derive(Clone)]
-struct ImageTarget {
+pub(super) struct ImageTarget {
     scope: std::rc::Rc<()>,
     draft_epoch: u64,
     range: (usize, usize),
@@ -22,7 +22,7 @@ enum PendingTarget {
 }
 
 impl ImageTarget {
-    fn capture(s: &mut State) -> Self {
+    pub(super) fn capture(s: &mut State) -> Self {
         let draft_epoch = s.composer.sync_draft_epoch(&s.draft);
         Self {
             scope: s.input_scope.clone(),
@@ -32,7 +32,13 @@ impl ImageTarget {
         }
     }
 
-    fn matches(&self, other: &Self) -> bool {
+    pub(super) fn matches_quick(&self, s: &mut State) -> bool {
+        std::rc::Rc::ptr_eq(&self.scope, &s.input_scope)
+            && s.composer.sync_draft_epoch(&s.draft) == self.draft_epoch
+            && s.draft.range() == self.range
+    }
+
+    pub(super) fn matches(&self, other: &Self) -> bool {
         std::rc::Rc::ptr_eq(&self.scope, &other.scope)
             && self.draft_epoch == other.draft_epoch
             && self.range == other.range

@@ -3510,6 +3510,8 @@
   "transcriptFilters.toolGroups.enable": "Enable tool grouping",
   "unifiedPicker.badge.subagent": "subagent",
   "unifiedPicker.empty": "No results found",
+  "unifiedPicker.fileRange.single": "{name} · line {start}",
+  "unifiedPicker.fileRange.span": "{name} · lines {start} to {end}",
   "unifiedPicker.footer.close": "close",
   "unifiedPicker.footer.navigate": "navigate",
   "unifiedPicker.footer.select": "select",

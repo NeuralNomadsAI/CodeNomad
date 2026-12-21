@@ -15,6 +15,21 @@ impl LineRange {
             format!("#{}-{}", self.start, self.end)
         }
     }
+
+    pub(in crate::composer) fn display_label(self, name: &str) -> String {
+        let start = self.start.to_string();
+        if self.start == self.end {
+            crate::strings::t("unifiedPicker.fileRange.single")
+                .replace("{name}", name)
+                .replace("{start}", &start)
+        } else {
+            let end = self.end.to_string();
+            crate::strings::t("unifiedPicker.fileRange.span")
+                .replace("{name}", name)
+                .replace("{start}", &start)
+                .replace("{end}", &end)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

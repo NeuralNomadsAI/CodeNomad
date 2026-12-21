@@ -3508,6 +3508,8 @@
   "transcriptFilters.toolGroups.enable": "启用工具分组",
   "unifiedPicker.badge.subagent": "子智能体",
   "unifiedPicker.empty": "未找到结果",
+  "unifiedPicker.fileRange.single": "{name} · 第 {start} 行",
+  "unifiedPicker.fileRange.span": "{name} · 第 {start} 至 {end} 行",
   "unifiedPicker.footer.close": "关闭",
   "unifiedPicker.footer.navigate": "导航",
   "unifiedPicker.footer.select": "选择",

@@ -3512,6 +3512,8 @@
   "transcriptFilters.toolGroups.enable": "Activer le regroupement des outils",
   "unifiedPicker.badge.subagent": "sous-agent",
   "unifiedPicker.empty": "Aucun résultat",
+  "unifiedPicker.fileRange.single": "{name} · ligne {start}",
+  "unifiedPicker.fileRange.span": "{name} · lignes {start} à {end}",
   "unifiedPicker.footer.close": "fermer",
   "unifiedPicker.footer.navigate": "naviguer",
   "unifiedPicker.footer.select": "sélectionner",

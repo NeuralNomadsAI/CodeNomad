@@ -3512,6 +3512,8 @@
   "transcriptFilters.toolGroups.enable": "הפעלת קיבוץ כלים",
   "unifiedPicker.badge.subagent": "תת-סוכן",
   "unifiedPicker.empty": "לא נמצאו תוצאות",
+  "unifiedPicker.fileRange.single": "{name} · שורה {start}",
+  "unifiedPicker.fileRange.span": "{name} · שורות {start} עד {end}",
   "unifiedPicker.footer.close": "סגירה",
   "unifiedPicker.footer.navigate": "ניווט",
   "unifiedPicker.footer.select": "בחירה",

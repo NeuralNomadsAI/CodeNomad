@@ -3510,6 +3510,8 @@
   "transcriptFilters.toolGroups.enable": "उपकरण समूहीकरण सक्रिय गर्नुहोस्",
   "unifiedPicker.badge.subagent": "उप-एजेन्ट",
   "unifiedPicker.empty": "कुनै परिणाम भेटिएन",
+  "unifiedPicker.fileRange.single": "{name} · पङ्क्ति {start}",
+  "unifiedPicker.fileRange.span": "{name} · पङ्क्ति {start} देखि {end}",
   "unifiedPicker.footer.close": "बन्द",
   "unifiedPicker.footer.navigate": "नेभिगेट",
   "unifiedPicker.footer.select": "चयन",

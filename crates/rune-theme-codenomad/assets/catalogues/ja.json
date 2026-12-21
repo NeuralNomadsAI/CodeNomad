@@ -3508,6 +3508,8 @@
   "transcriptFilters.toolGroups.enable": "ツールのグループ化を有効にする",
   "unifiedPicker.badge.subagent": "サブエージェント",
   "unifiedPicker.empty": "結果が見つかりません",
+  "unifiedPicker.fileRange.single": "{name} · {start} 行目",
+  "unifiedPicker.fileRange.span": "{name} · {start}〜{end} 行目",
   "unifiedPicker.footer.close": "閉じる",
   "unifiedPicker.footer.navigate": "移動",
   "unifiedPicker.footer.select": "選択",

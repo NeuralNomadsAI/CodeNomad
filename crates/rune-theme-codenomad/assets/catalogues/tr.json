@@ -3510,6 +3510,8 @@
   "transcriptFilters.toolGroups.enable": "Araç gruplamayı etkinleştir",
   "unifiedPicker.badge.subagent": "alt ajan",
   "unifiedPicker.empty": "Sonuç bulunamadı",
+  "unifiedPicker.fileRange.single": "{name} · satır {start}",
+  "unifiedPicker.fileRange.span": "{name} · satır {start}-{end}",
   "unifiedPicker.footer.close": "kapat",
   "unifiedPicker.footer.navigate": "gezin",
   "unifiedPicker.footer.select": "seç",

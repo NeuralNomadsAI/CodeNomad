@@ -84,7 +84,7 @@ impl Item {
 
     pub(super) fn display_label(&self) -> std::borrow::Cow<'_, str> {
         match self {
-            Self::FileRange(item, range) => format!("{}{}", item.path, range.suffix()).into(),
+            Self::FileRange(item, range) => range.display_label(&item.path).into(),
             _ => self.label().into(),
         }
     }
@@ -174,7 +174,17 @@ impl Picker {
     }
 
     pub fn blocks_send(&self) -> bool {
-        self.open() && !self.entries.is_empty()
+        self.open()
+            && (!self.entries.is_empty()
+                || (self.mentions_range_intent() && (self.loading() || self.error())))
+    }
+
+    fn mentions_range_intent(&self) -> bool {
+        matches!(
+            self.current.as_ref(),
+            Some((Query::Mention(_), query))
+                if !matches!(line_range::parse(query), line_range::MentionQuery::Plain(_))
+        )
     }
 
     pub fn slash(&self) -> bool {

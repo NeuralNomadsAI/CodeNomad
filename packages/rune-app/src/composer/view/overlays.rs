@@ -94,9 +94,8 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
             }
             Item::FileRange(file, range) => {
                 let (primary, secondary) = split_display_path(&file.path, false);
-                let suffix = range.suffix();
-                let primary = format!("{primary}{suffix}");
-                let accessible = format!("{}{suffix}", file.path);
+                let primary = range.display_label(&primary);
+                let accessible = range.display_label(&file.path);
                 prompt_picker::picker_row(
                     row_key,
                     prompt_picker::RowKind::File,

@@ -1,3 +1,4 @@
+use super::super::lookup::{Read, Reply};
 use super::*;
 use crate::composer::draft::Attachment;
 use codenomad_client::{files::EntryKind, prompt::Delivery};
@@ -42,7 +43,10 @@ fn disambiguates_literal_hash_names_and_keeps_tab_shift_enter_text_agents_skills
     ));
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("dir/foo#7"), "literal row missing: {tree}");
-    assert!(tree.contains("dir/foo#7#7"), "ranged row missing: {tree}");
+    assert!(
+        tree.contains("dir/foo#7 · line 7"),
+        "ranged row missing: {tree}"
+    );
     // Choosing row 0 attaches the real literal file without any `?start=` query.
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.state.draft.text, "@./dir/foo#7 ");
@@ -188,6 +192,134 @@ fn disambiguates_literal_hash_names_and_keeps_tab_shift_enter_text_agents_skills
         .unwrap();
     assert_eq!(prompt.text, "See @src/main.rs#10-25 and @./src/main.rs#7");
     assert!(prompt.files.is_empty());
+}
+
+#[test]
+fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_errored() {
+    // Both `dir/foo` and `dir/foo#7` match `@foo#7`: visual, accessible, and keyboard
+    // announcement labels must distinguish line 7 of `dir/foo` from literal `dir/foo#7`.
+    let mut rt = runtime();
+    rt.paste("@foo#7");
+    rt.frame(0.0);
+    seed_files(
+        &mut rt,
+        Some("/project"),
+        &[("dir/foo", EntryKind::File), ("dir/foo#7", EntryKind::File)],
+    );
+    let labels: Vec<String> = rt
+        .state
+        .composer
+        .picker
+        .entries
+        .iter()
+        .map(|item| item.display_label().into_owned())
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            "dir/foo · line 7".to_owned(),
+            "dir/foo#7".to_owned(),
+            "dir/foo#7 · line 7".to_owned(),
+        ]
+    );
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("dir/foo · line 7"), "{tree}");
+    assert!(tree.contains("dir/foo#7"), "{tree}");
+    assert!(tree.contains("dir/foo#7 · line 7"), "{tree}");
+    assert!(tree.contains("foo · line 7"), "{tree}");
+
+    // Multi-line span separates lines clearly from the path too.
+    let mut rt = runtime();
+    rt.paste("@foo#10-25");
+    rt.frame(0.0);
+    seed_files(
+        &mut rt,
+        Some("/project"),
+        &[
+            ("dir/foo", EntryKind::File),
+            ("dir/foo#10-25", EntryKind::File),
+        ],
+    );
+    let labels: Vec<String> = rt
+        .state
+        .composer
+        .picker
+        .entries
+        .iter()
+        .map(|item| item.display_label().into_owned())
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            "dir/foo · lines 10 to 25".to_owned(),
+            "dir/foo#10-25".to_owned(),
+            "dir/foo#10-25 · lines 10 to 25".to_owned(),
+        ]
+    );
+
+    // While a range search is in flight or errored with no entries, Enter/Send must never
+    // send globally; Escape still closes the picker cleanly.
+    let mut rt = runtime();
+    let (cmd_tx, cmd_rx) = bounded(2);
+    rt.state.commands = Some(cmd_tx);
+    rt.paste("@foo#7");
+    rt.frame(0.0);
+    let (out, _keep_cancel) = {
+        let (cancel, _cancelled) = bounded(1);
+        let (out, replies) = bounded(1);
+        rt.update(|s, _| {
+            let picker = &mut s.composer.picker;
+            picker.mentions.files.clear();
+            picker.mentions.file_read = Some(Read {
+                _cancel: cancel,
+                replies,
+            });
+            picker.refresh_entries();
+        });
+        (out, _cancelled)
+    };
+    assert!(rt.state.composer.picker.entries.is_empty());
+    assert!(rt.state.composer.picker.loading());
+    assert!(rt.state.composer.picker.blocks_send());
+    assert!(!crate::composer::can_send(&rt.state));
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(cmd_rx.try_recv().is_err());
+    assert!(rt.state.composer.picker.open());
+
+    // Deliver search error with empty results: still blocks global send until Escape.
+    out.try_send(Reply {
+        directory: "/project".into(),
+        items: Vec::new(),
+        error: true,
+    })
+    .ok()
+    .unwrap();
+    rt.frame(0.0);
+    assert!(rt.state.composer.picker.entries.is_empty());
+    assert!(rt.state.composer.picker.error());
+    assert!(rt.state.composer.picker.blocks_send());
+    assert!(!crate::composer::can_send(&rt.state));
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(cmd_rx.try_recv().is_err());
+    assert!(rt.state.composer.picker.open());
+
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.composer.picker.open());
+    assert!(!rt.state.composer.picker.blocks_send());
+
+    // Escape cancels an in-flight range snapshot on all targets (including Web).
+    let mut rt = runtime();
+    rt.paste("@main#1");
+    rt.frame(0.0);
+    rt.update(|s, _| {
+        s.composer.picker.close(&s.draft.text);
+        crate::composer::line_snapshot::seed_pending_for_test(s);
+    });
+    assert!(rt.state.composer.device.busy());
+    assert!(!crate::composer::can_send(&rt.state));
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.composer.device.busy());
+    assert!(rt.state.draft.focused);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -672,5 +804,111 @@ mod snapshot_tests {
         rt.update(|s, _| s.composer.draft.remove(&mut s.draft, 0));
         assert!(rt.state.composer.draft.attachments.is_empty());
         assert_eq!(rt.state.draft.text, "Keep [./src/main.rs#2-3] and   ");
+    }
+
+    #[test]
+    fn foo_and_foo_hash_7_together_selects_intended_target_and_rejects_git_segments() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = Arc::clone(&seen);
+        let mock = crate::composer::mock_http::spawn_mock(move |request, _| {
+            log.lock().unwrap().push(request.to_owned());
+            if request.contains("/files/preview") {
+                if request.contains("dir%2Ffoo%237") {
+                    (200, preview_json("dir/foo#7", b"WHOLE_LITERAL_FILE\n"))
+                } else {
+                    (
+                        200,
+                        preview_json("dir/foo", b"l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n"),
+                    )
+                }
+            } else {
+                (200, "[]".into())
+            }
+        });
+
+        // Choosing row 0 (`dir/foo · line 7`) by keyboard or pointer snapshots only line 7 of `dir/foo`.
+        for use_pointer in [false, true] {
+            let mut rt = snapshot_runtime(&mock.base, "/project");
+            rt.paste("@foo#7");
+            rt.frame(0.0);
+            seed_files(
+                &mut rt,
+                Some("/project"),
+                &[("dir/foo", EntryKind::File), ("dir/foo#7", EntryKind::File)],
+            );
+            if use_pointer {
+                let (x, y) = rt.find(&item_key(0)).expect("ranged row");
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.0);
+            } else {
+                press(&mut rt, Key::Enter, Mods::default());
+            }
+            wait_until(&mut rt, |s| {
+                !s.composer.device.busy() && !s.composer.draft.attachments.is_empty()
+            });
+            let (prompt, _) = rt
+                .state
+                .composer
+                .draft
+                .prepare(&rt.state.draft, "msg_disambig", Delivery::Steer)
+                .unwrap();
+            assert_eq!(prompt.files.len(), 1);
+            assert_eq!(prompt.files[0].name.as_deref(), Some("dir/foo#7"));
+            let payload = prompt.files[0]
+                .uri
+                .strip_prefix("data:text/plain;base64,")
+                .expect("ranged snapshot URI");
+            assert_eq!(STANDARD.decode(payload).unwrap(), b"l7");
+        }
+
+        // Navigating to row 1 (`dir/foo#7`) attaches the literal file without calling `/files/preview`.
+        seen.lock().unwrap().clear();
+        let mut rt = snapshot_runtime(&mock.base, "/project");
+        rt.paste("@foo#7");
+        rt.frame(0.0);
+        seed_files(
+            &mut rt,
+            Some("/project"),
+            &[("dir/foo", EntryKind::File), ("dir/foo#7", EntryKind::File)],
+        );
+        press(&mut rt, Key::Down, Mods::default());
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(!rt.state.composer.device.busy());
+        assert_eq!(
+            rt.state.composer.draft.attachments,
+            vec![Attachment::Project {
+                name: "foo#7".into(),
+                path: "./dir/foo#7".into(),
+                uri: "file:///project/dir/foo%237".into(),
+                directory: false,
+            }]
+        );
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .all(|r| !r.contains("/files/preview"))
+        );
+
+        // Protected `.git` segments must fail before issuing any `/files/preview` request.
+        for protected in [".git/config", "sub/.git/HEAD"] {
+            seen.lock().unwrap().clear();
+            let mut rt = snapshot_runtime(&mock.base, "/project");
+            rt.paste("@git#1");
+            rt.frame(0.0);
+            seed_files(&mut rt, Some("/project"), &[(protected, EntryKind::File)]);
+            press(&mut rt, Key::Enter, Mods::default());
+            assert!(!rt.state.composer.device.busy());
+            assert!(rt.state.composer.draft.attachments.is_empty());
+            assert!(rt.state.composer.device.notice.is_some());
+            assert!(
+                seen.lock()
+                    .unwrap()
+                    .iter()
+                    .all(|r| !r.contains("/files/preview")),
+                "{protected} must never trigger /files/preview"
+            );
+        }
     }
 }

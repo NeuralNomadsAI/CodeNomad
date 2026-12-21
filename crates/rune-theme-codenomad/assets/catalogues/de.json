@@ -3510,6 +3510,8 @@
   "transcriptFilters.toolGroups.enable": "Werkzeuggruppierung aktivieren",
   "unifiedPicker.badge.subagent": "unteragent",
   "unifiedPicker.empty": "Keine Ergebnisse gefunden",
+  "unifiedPicker.fileRange.single": "{name} · Zeile {start}",
+  "unifiedPicker.fileRange.span": "{name} · Zeilen {start} bis {end}",
   "unifiedPicker.footer.close": "schließen",
   "unifiedPicker.footer.navigate": "navigieren",
   "unifiedPicker.footer.select": "auswählen",

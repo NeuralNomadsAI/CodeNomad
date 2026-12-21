@@ -3514,6 +3514,8 @@
   "transcriptFilters.toolGroups.enable": "Включить группировку инструментов",
   "unifiedPicker.badge.subagent": "субагент",
   "unifiedPicker.empty": "Ничего не найдено",
+  "unifiedPicker.fileRange.single": "{name} · строка {start}",
+  "unifiedPicker.fileRange.span": "{name} · строки с {start} по {end}",
   "unifiedPicker.footer.close": "закрыть",
   "unifiedPicker.footer.navigate": "навигация",
   "unifiedPicker.footer.select": "выбрать",

@@ -1,4 +1,5 @@
 use super::{
+    device::ImageTarget,
     draft::{Attachment, MAX_FILE, MAX_FILES, MAX_PARTS, MAX_TOTAL},
     picker::LineRange,
 };
@@ -9,13 +10,13 @@ use crate::{
     strings::t,
 };
 use codenomad_client::{
-    Receiver, Sender, TryRecvError, bounded,
-    files::{FileError, Preview},
-    git::Worktrees,
+    Receiver, Sender, TryRecvError, bounded, files::FileError, git::Worktrees, http::Http,
 };
 use rune::Tx;
 use rune_theme_codenomad::layout;
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{collections::HashSet, ops::Range, rc::Rc, sync::Arc};
+
+const MAX_TOKEN_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SnapshotError {
@@ -28,42 +29,32 @@ pub(super) enum SnapshotError {
 
 pub(super) struct Pending {
     _cancel: Sender<()>,
-    reply: Receiver<Result<Preview, SnapshotError>>,
-    scope: Rc<()>,
+    reply: Receiver<Result<Arc<[u8]>, SnapshotError>>,
+    target: ImageTarget,
     binding_scope: Rc<()>,
-    draft_epoch: u64,
-    text: String,
-    selection: (usize, usize),
     replace_range: Range<usize>,
-    backend: Backend,
+    workspace: String,
+    session: String,
+    client: Http,
     host_directory: String,
-    path: String,
-    lines: LineRange,
+    display_name: String,
 }
 
 impl Pending {
-    fn display_name(&self) -> String {
-        format!("{}{}", self.path, self.lines.suffix())
-    }
-
-    fn is_current(&self, s: &mut State) -> bool {
-        if !s.current_scope(&self.scope)
+    fn is_current_quick(&self, s: &mut State) -> bool {
+        if !self.target.matches_quick(s)
             || !Rc::ptr_eq(&s.composer.picker.binding_scope(), &self.binding_scope)
             || s.draft.is_composing()
             || s.composer.shell_mode
-            || !super::device::available(s)
-            || s.composer.sync_draft_epoch(&s.draft) != self.draft_epoch
-            || s.draft.text != self.text
-            || s.draft.range() != self.selection
             || s.draft.text.get(self.replace_range.clone()).is_none()
         {
             return false;
         }
         resolve_preview_scope(s).is_some_and(|(backend, host_directory)| {
-            backend.workspace == self.backend.workspace
-                && backend.session == self.backend.session
-                && backend.client.same_connection(&self.backend.client)
-                && codenomad_client::same_server_path(&host_directory, &self.host_directory)
+            backend.workspace == self.workspace
+                && backend.session == self.session
+                && backend.client.same_connection(&self.client)
+                && codenomad_client::same_server_path(host_directory, &self.host_directory)
         })
     }
 }
@@ -85,7 +76,7 @@ pub(super) fn start(
     s.composer.picker.close(&s.draft.text);
     s.composer.device.clear_notice();
     let display_name = format!("{path}{}", lines.suffix());
-    if display_name.len() > 4096 || s.draft.text.get(replace_range.clone()).is_none() {
+    if display_name.len() > MAX_TOKEN_BYTES || s.draft.text.get(replace_range.clone()).is_none() {
         set_error(s, &display_name, SnapshotError::Unreadable, tx);
         return;
     }
@@ -110,33 +101,52 @@ pub(super) fn start(
             return;
         }
     }
-    let Some((backend, host_directory)) = resolve_preview_scope(s) else {
+    let Some((req_backend, host_directory)) =
+        resolve_preview_scope(s).map(|(backend, dir)| (backend.clone(), dir.to_owned()))
+    else {
         set_error(s, &display_name, SnapshotError::Unreadable, tx);
         return;
     };
-    if !valid_relative_path(&path, &host_directory) {
+    let platform = req_backend.client.server_platform();
+    if !valid_relative_path(&path, &host_directory, platform.as_deref()) {
         set_error(s, &display_name, SnapshotError::Unreadable, tx);
         return;
     }
 
-    let draft_epoch = s.composer.sync_draft_epoch(&s.draft);
+    let target = ImageTarget::capture(s);
+    let binding_scope = s.composer.picker.binding_scope();
+    let workspace = req_backend.workspace.clone();
+    let session = req_backend.session.clone();
+    let client = req_backend.client.clone();
     let (cancel, cancelled) = bounded(1);
     let (out, reply) = bounded(1);
     let reads = s.reads.clone();
     let wake = s.wake.clone();
-    let req_backend = backend.clone();
     let req_dir = host_directory.clone();
-    let req_path = path.clone();
     platform::spawn(async move {
         let Some(_slot) = reads.visible(&cancelled).await else {
             return;
         };
-        let Some(result) =
-            cancellable(&cancelled, req_backend.preview_file(&req_dir, &req_path)).await
+        let Some(result) = cancellable(&cancelled, req_backend.preview_file(&req_dir, &path)).await
         else {
             return;
         };
-        let outcome = result.map_err(classify_preview_error);
+        let outcome = match result {
+            Ok(preview) => {
+                if preview.workspace_id != req_backend.workspace || preview.path != path {
+                    Err(SnapshotError::Unreadable)
+                } else {
+                    slice_lines(&preview.bytes, lines).and_then(|sliced| {
+                        if sliced.len() > MAX_FILE {
+                            Err(SnapshotError::Limit)
+                        } else {
+                            Ok(Arc::from(sliced.as_bytes()))
+                        }
+                    })
+                }
+            }
+            Err(error) => Err(classify_preview_error(error)),
+        };
         if out.send(outcome).await.is_ok() {
             wake();
         }
@@ -145,16 +155,14 @@ pub(super) fn start(
     s.composer.device.range_snapshot = Some(Pending {
         _cancel: cancel,
         reply,
-        scope: s.input_scope.clone(),
-        binding_scope: s.composer.picker.binding_scope(),
-        draft_epoch,
-        text: s.draft.text.clone(),
-        selection: s.draft.range(),
+        target,
+        binding_scope,
         replace_range,
-        backend,
+        workspace,
+        session,
+        client,
         host_directory,
-        path,
-        lines,
+        display_name,
     });
 }
 
@@ -162,12 +170,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(pending) = s.composer.device.range_snapshot.take() else {
         return false;
     };
-    if !pending.is_current(s) {
+    if !pending.is_current_quick(s) {
         return true;
     }
     match pending.reply.try_recv() {
         Ok(result) => {
-            finish(s, pending, result, tx);
+            if pending.target.matches(&ImageTarget::capture(s)) {
+                finish(s, pending, result, tx);
+            }
             true
         }
         Err(TryRecvError::Empty) => {
@@ -175,38 +185,23 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             false
         }
         Err(TryRecvError::Closed) => {
-            let name = pending.display_name();
-            set_error(s, &name, SnapshotError::Unreadable, tx);
+            if pending.target.matches(&ImageTarget::capture(s)) {
+                set_error(s, &pending.display_name, SnapshotError::Unreadable, tx);
+            }
             true
         }
     }
 }
 
-fn finish(s: &mut State, pending: Pending, result: Result<Preview, SnapshotError>, tx: &mut Tx) {
-    let display_name = pending.display_name();
-    let preview = match result {
-        Ok(preview) => preview,
+fn finish(s: &mut State, pending: Pending, result: Result<Arc<[u8]>, SnapshotError>, tx: &mut Tx) {
+    let display_name = pending.display_name;
+    let bytes = match result {
+        Ok(bytes) => bytes,
         Err(error) => {
             set_error(s, &display_name, error, tx);
             return;
         }
     };
-    if preview.workspace_id != pending.backend.workspace || preview.path != pending.path {
-        set_error(s, &display_name, SnapshotError::Unreadable, tx);
-        return;
-    }
-    let sliced = match slice_lines(&preview.bytes, pending.lines) {
-        Ok(text) => text,
-        Err(error) => {
-            set_error(s, &display_name, error, tx);
-            return;
-        }
-    };
-    let bytes: Arc<[u8]> = Arc::from(sliced.as_bytes());
-    if bytes.len() > MAX_FILE {
-        set_error(s, &display_name, SnapshotError::Limit, tx);
-        return;
-    }
 
     if let Some(existing_token) = s
         .composer
@@ -240,16 +235,15 @@ fn finish(s: &mut State, pending: Pending, result: Result<Preview, SnapshotError
         return;
     }
 
-    let token = range_marker(
+    let Some(token) = range_marker(
         &s.draft.text,
         &pending.replace_range,
         &s.composer.draft.attachments,
         &display_name,
-    );
-    if token.len() > 4096 {
+    ) else {
         set_error(s, &display_name, SnapshotError::Limit, tx);
         return;
-    }
+    };
 
     let prior_edit = s.draft.clone();
     let prior_draft = s.composer.draft.clone();
@@ -281,39 +275,67 @@ fn insert_token(edit: &mut rune::edit::TextEdit, replace_range: Range<usize>, to
     super::long_paste::insert_marker(edit, &format!("{token} "));
 }
 
+fn parse_marker_index(raw: &str) -> Option<u64> {
+    if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u64>().ok().filter(|&n| n >= 2)
+}
+
+fn collect_used_marker_indices(haystack: &str, prefix: &str, used: &mut HashSet<u64>) {
+    for (pos, _) in haystack.match_indices(prefix) {
+        let rest = &haystack[pos + prefix.len()..];
+        if rest.starts_with(']') {
+            used.insert(1);
+        } else if let Some(after_hash) = rest.strip_prefix(" #")
+            && let Some(end) = after_hash.bytes().take(21).position(|b| b == b']')
+            && let Some(index) = parse_marker_index(&after_hash[..end])
+        {
+            used.insert(index);
+        }
+    }
+}
+
 fn range_marker(
     text: &str,
     replace_range: &Range<usize>,
     attachments: &[Attachment],
     display_name: &str,
-) -> String {
+) -> Option<String> {
+    let prefix = format!("[./{display_name}");
+    if prefix.len() + 1 > MAX_TOKEN_BYTES {
+        return None;
+    }
     let before = text.get(..replace_range.start).unwrap_or("");
     let after = text.get(replace_range.end..).unwrap_or("");
-    let used = |candidate: &str| {
-        before.contains(candidate)
-            || after.contains(candidate)
-            || attachments.iter().any(|part| match part {
-                Attachment::Device {
-                    token: Some(token), ..
-                } => token == candidate,
-                _ => false,
-            })
-    };
-    let primary = format!("[./{display_name}]");
-    if !used(&primary) {
-        return primary;
-    }
-    let mut index = 2u64;
-    loop {
-        let candidate = format!("[./{display_name} #{index}]");
-        if !used(&candidate) {
-            return candidate;
+    let mut used = HashSet::new();
+    collect_used_marker_indices(before, &prefix, &mut used);
+    collect_used_marker_indices(after, &prefix, &mut used);
+    for part in attachments {
+        if let Attachment::Device {
+            token: Some(token), ..
+        } = part
+            && let Some(rest) = token.strip_prefix(&prefix)
+        {
+            if rest == "]" {
+                used.insert(1);
+            } else if let Some(num) = rest.strip_prefix(" #").and_then(|s| s.strip_suffix(']'))
+                && let Some(index) = parse_marker_index(num)
+            {
+                used.insert(index);
+            }
         }
-        index = index.saturating_add(1);
     }
+    let candidate = if !used.contains(&1) {
+        format!("{prefix}]")
+    } else {
+        let index = (2u64..).find(|n| !used.contains(n))?;
+        format!("{prefix} #{index}]")
+    };
+    (candidate.len() <= MAX_TOKEN_BYTES).then_some(candidate)
 }
 
-fn resolve_preview_scope(s: &State) -> Option<(Backend, String)> {
+fn resolve_preview_scope(s: &State) -> Option<(&Backend, &str)> {
     let picker_backend = s.composer.picker.backend()?;
     let mention_dir = s.composer.picker.mentions_directory()?;
     if !codenomad_client::absolute_server_path(mention_dir) || crate::git::placement_unconfirmed(s)
@@ -329,24 +351,24 @@ fn resolve_preview_scope(s: &State) -> Option<(Backend, String)> {
         }
         if let Some(inventory) = crate::git::worktrees_inventory(s) {
             let mapped = map_known_inventory(inventory, mention_dir, crate::git::placement(s))?;
-            return Some((git_backend.clone(), mapped));
+            return Some((git_backend, mapped));
         }
         return codenomad_client::same_server_path(mention_dir, host_dir)
-            .then(|| (git_backend.clone(), host_dir.to_owned()));
+            .then_some((git_backend, host_dir));
     }
     if crate::git::placement(s).is_some() || crate::git::worktrees_inventory(s).is_some() {
         return None;
     }
     let session_dir = picker_backend.session_directory.as_deref()?;
     codenomad_client::same_server_path(mention_dir, session_dir)
-        .then(|| (picker_backend.clone(), mention_dir.to_owned()))
+        .then_some((picker_backend, mention_dir))
 }
 
-fn map_known_inventory(
-    inventory: &Worktrees,
+fn map_known_inventory<'a>(
+    inventory: &'a Worktrees,
     mention_dir: &str,
     active_slug: Option<&str>,
-) -> Option<String> {
+) -> Option<&'a str> {
     let slug = active_slug?;
     let tree = inventory
         .trees
@@ -357,17 +379,55 @@ fn map_known_inventory(
         .as_deref()
         .is_some_and(|path| codenomad_client::same_server_path(path, mention_dir));
     let matches_host = codenomad_client::same_server_path(&tree.directory, mention_dir);
-    (matches_service || matches_host).then(|| tree.directory.clone())
+    (matches_service || matches_host).then_some(tree.directory.as_str())
 }
 
-fn valid_relative_path(path: &str, directory: &str) -> bool {
-    !path.is_empty()
-        && !path.contains('\0')
-        && path
-            .split('/')
-            .all(|segment| !matches!(segment, "" | "." | ".."))
-        && (directory.starts_with('/')
-            || (!path.contains('\\') && !codenomad_client::absolute_server_path(path)))
+fn valid_relative_path(path: &str, directory: &str, platform: Option<&str>) -> bool {
+    if path.is_empty()
+        || path.len() > MAX_TOKEN_BYTES
+        || path.starts_with('/')
+        || path.contains('\\')
+        || (!directory.starts_with('/') && codenomad_client::absolute_server_path(path))
+    {
+        return false;
+    }
+    let windows_host = matches!(platform, Some("win32")) || !directory.starts_with('/');
+    let case_insensitive_git = !matches!(platform, Some("linux"));
+    path.split('/').all(|segment| {
+        if segment.is_empty()
+            || matches!(segment, "." | "..")
+            || segment == ".git"
+            || (case_insensitive_git && segment.eq_ignore_ascii_case(".git"))
+            || segment.chars().any(char::is_control)
+        {
+            return false;
+        }
+        if windows_host {
+            if segment.ends_with(['.', ' '])
+                || segment
+                    .chars()
+                    .any(|c| matches!(c, ':' | '*' | '?' | '<' | '>' | '|' | '"'))
+            {
+                return false;
+            }
+            let stem = segment.split('.').next().unwrap_or_default();
+            if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+                .iter()
+                .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+            {
+                return false;
+            }
+            if stem.get(..3).is_some_and(|prefix| {
+                prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT")
+            }) && matches!(
+                stem.get(3..),
+                Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            ) {
+                return false;
+            }
+        }
+        true
+    })
 }
 
 fn classify_preview_error(error: crate::history::Error) -> SnapshotError {
@@ -378,47 +438,40 @@ fn classify_preview_error(error: crate::history::Error) -> SnapshotError {
 }
 
 /// Strictly decodes UTF-8 without NUL (stripping a leading UTF-8 BOM, matching
-/// `files::document::content`) and returns the positive inclusive line slice while
-/// preserving internal line endings.
-pub(super) fn slice_lines(bytes: &[u8], range: LineRange) -> Result<String, SnapshotError> {
+/// `files::document::content`) and returns the borrowed positive inclusive line slice
+/// while preserving internal line endings.
+pub(super) fn slice_lines(bytes: &[u8], range: LineRange) -> Result<&str, SnapshotError> {
     let text = std::str::from_utf8(bytes).map_err(|_| SnapshotError::Binary)?;
     if text.contains('\0') {
         return Err(SnapshotError::Binary);
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.is_empty() {
-        return Err(SnapshotError::LineRange);
-    }
     let start_line = usize::try_from(range.start).map_err(|_| SnapshotError::LineRange)?;
     let end_line = usize::try_from(range.end).map_err(|_| SnapshotError::LineRange)?;
-    let mut line_no = 0usize;
-    let mut offset = 0usize;
-    let mut start_byte = None;
-    let mut end_byte = None;
-    for chunk in text.split_inclusive('\n') {
-        line_no += 1;
-        let line_start = offset;
-        offset += chunk.len();
-        let line_end = chunk
-            .strip_suffix("\r\n")
-            .or_else(|| chunk.strip_suffix('\n'))
-            .map_or(offset, |trimmed| line_start + trimmed.len());
-        if line_no == start_line {
-            start_byte = Some(line_start);
+    let (mut start_byte, mut end_byte, mut offset) = (None, None, 0);
+    for (index, chunk) in text.split_inclusive('\n').enumerate() {
+        let line = index + 1;
+        if line == start_line {
+            start_byte = Some(offset);
         }
-        if line_no == end_line {
-            end_byte = Some(line_end);
+        if line == end_line {
+            let trimmed = chunk
+                .strip_suffix("\r\n")
+                .or_else(|| chunk.strip_suffix('\n'))
+                .unwrap_or(chunk);
+            end_byte = Some(offset + trimmed.len());
             break;
         }
+        offset += chunk.len();
     }
-    let (Some(start), Some(end)) = (start_byte, end_byte) else {
-        return Err(SnapshotError::LineRange);
-    };
-    let slice = text.get(start..end).ok_or(SnapshotError::LineRange)?;
+    let slice = start_byte
+        .zip(end_byte)
+        .and_then(|(start, end)| text.get(start..end))
+        .ok_or(SnapshotError::LineRange)?;
     if slice.is_empty() || slice.bytes().all(|b| matches!(b, b'\r' | b'\n')) {
         return Err(SnapshotError::LineRange);
     }
-    Ok(slice.to_owned())
+    Ok(slice)
 }
 
 fn error_notice(name: &str, error: SnapshotError) -> String {
@@ -439,6 +492,25 @@ fn set_error(s: &mut State, name: &str, error: SnapshotError, tx: &mut Tx) {
 }
 
 #[cfg(test)]
+pub(super) fn seed_pending_for_test(s: &mut State) {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let (cancel, _cancelled) = bounded(1);
+    let (_out, reply) = bounded(1);
+    s.composer.device.range_snapshot = Some(Pending {
+        _cancel: cancel,
+        reply,
+        target: ImageTarget::capture(s),
+        binding_scope: s.composer.picker.binding_scope(),
+        replace_range: 0..s.draft.text.len(),
+        workspace: "ws_1".into(),
+        session: "ses_1".into(),
+        client: backend.client,
+        host_directory: "/project".into(),
+        display_name: "src/main.rs#1".into(),
+    });
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -446,26 +518,26 @@ mod tests {
     fn slices_positive_inclusive_lines_preserving_internal_line_endings_and_rejecting_invalid() {
         assert_eq!(
             slice_lines(b"one\ntwo\nthree\n", LineRange { start: 2, end: 2 }),
-            Ok("two".into())
+            Ok("two")
         );
         assert_eq!(
             slice_lines(b"one\r\ntwo\r\nthree\r\n", LineRange { start: 1, end: 2 }),
-            Ok("one\r\ntwo".into())
+            Ok("one\r\ntwo")
         );
         assert_eq!(
             slice_lines(b"one\r\ntwo\nthree", LineRange { start: 1, end: 3 }),
-            Ok("one\r\ntwo\nthree".into())
+            Ok("one\r\ntwo\nthree")
         );
         assert_eq!(
             slice_lines(
                 "\u{feff}é\n🦀\n日本語\n".as_bytes(),
                 LineRange { start: 2, end: 3 }
             ),
-            Ok("🦀\n日本語".into())
+            Ok("🦀\n日本語")
         );
         assert_eq!(
             slice_lines(b"a\n\nc\n", LineRange { start: 1, end: 3 }),
-            Ok("a\n\nc".into())
+            Ok("a\n\nc")
         );
         assert_eq!(
             slice_lines(b"a\n\nc\n", LineRange { start: 2, end: 2 }),
@@ -498,6 +570,76 @@ mod tests {
     }
 
     #[test]
+    fn validates_relative_paths_against_git_segments_backslashes_controls_and_host_rules() {
+        assert!(valid_relative_path("src/main.rs", "/repo", Some("linux")));
+        assert!(valid_relative_path(".gitignore", "/repo", Some("linux")));
+        assert!(valid_relative_path(
+            ".github/workflows/ci.yml",
+            "D:/repo",
+            Some("win32")
+        ));
+        assert!(valid_relative_path(
+            "notes d'été/café (v2) #1 %.txt",
+            "D:/repo",
+            Some("win32")
+        ));
+        assert!(valid_relative_path(".GIT/file", "/repo", Some("linux")));
+        for bad in [
+            "",
+            ".",
+            "..",
+            "src/../a.rs",
+            "/etc/passwd",
+            ".git",
+            ".git/config",
+            "sub/.git/HEAD",
+            "a/b/.git",
+            "src\\main.rs",
+            "src/a\0b.rs",
+            "src/a\nb.rs",
+            "src/a\tb.rs",
+            "src/\x1b.rs",
+        ] {
+            assert!(
+                !valid_relative_path(bad, "/repo", Some("linux")),
+                "linux must reject {bad:?}"
+            );
+        }
+        for bad_case in [".GIT", "sub/.Git/config"] {
+            assert!(!valid_relative_path(bad_case, "/repo", Some("darwin")));
+            assert!(!valid_relative_path(bad_case, "/repo", None));
+            assert!(!valid_relative_path(bad_case, "D:/repo", Some("win32")));
+        }
+        for bad_win in ["CON", "sub/nul.txt", "COM1.rs", "LPT¹", "a:b.rs", "trail "] {
+            assert!(
+                !valid_relative_path(bad_win, "D:/repo", Some("win32")),
+                "windows must reject {bad_win:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn range_marker_picks_first_free_index_in_one_pass_and_enforces_token_bound() {
+        let mut draft = String::from("[./a.rs#1] ");
+        for i in 2..=25 {
+            draft.push_str(&format!("[./a.rs#1 #{i}] "));
+        }
+        draft.push_str("@a#1");
+        let start = draft.len() - 4;
+        let end = draft.len();
+        assert_eq!(
+            range_marker(&draft, &(start..end), &[], "a.rs#1").as_deref(),
+            Some("[./a.rs#1 #26]")
+        );
+        assert_eq!(
+            range_marker("[./a.rs#10] @a#1", &(12..16), &[], "a.rs#1").as_deref(),
+            Some("[./a.rs#1]")
+        );
+        let huge = format!("{}.rs#1", "a".repeat(MAX_TOKEN_BYTES));
+        assert_eq!(range_marker("@a#1", &(0..4), &[], &huge), None);
+    }
+
+    #[test]
     fn maps_service_directory_strictly_through_owned_non_missing_inventory_without_root_fallback() {
         use codenomad_client::git::{Repository, Worktree};
         let tree = |slug: &str, dir: &str, svc: &str, missing: bool| Worktree {
@@ -520,11 +662,11 @@ mod tests {
             non_removable: Default::default(),
         };
         assert_eq!(
-            map_known_inventory(&inventory, "/mnt/d/repo-wt1", Some("wt-1")).as_deref(),
+            map_known_inventory(&inventory, "/mnt/d/repo-wt1", Some("wt-1")),
             Some("D:/repo-wt1")
         );
         assert_eq!(
-            map_known_inventory(&inventory, "D:/repo-wt1", Some("wt-1")).as_deref(),
+            map_known_inventory(&inventory, "D:/repo-wt1", Some("wt-1")),
             Some("D:/repo-wt1")
         );
         assert_eq!(
