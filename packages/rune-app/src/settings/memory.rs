@@ -540,6 +540,7 @@ pub(super) fn view<S: 'static>(
                     }),
             ),
     )
+    .key("general-memory")
 }
 
 pub(super) fn review_action(prefs: &mut Preferences, action: review::Action) -> bool {

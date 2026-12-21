@@ -114,5 +114,6 @@ impl General {
                     rune_theme_codenomad::feedback::inline_error(t("commands.openHelp.failed"))
                 })),
         )
+        .key("general-behavior")
     }
 }
