@@ -147,7 +147,7 @@ async fn form_read(
 
 async fn after_form_failure(backend: &Backend, action: &Action, generation: u64) -> Result {
     match action {
-        Action::Answer(_, _, _, owner) | Action::Cancel(_, owner) => {
+        Action::Answer(_, _, _, owner, _) | Action::Cancel(_, owner) => {
             form_read(backend, owner, generation, true).await
         }
         _ => Result::ActFormSnapshot(None, generation),

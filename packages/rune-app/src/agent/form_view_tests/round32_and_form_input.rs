@@ -414,7 +414,7 @@ fn form_input_invalid_optional_radio_can_be_omitted() {
         tap(&mut rt, &agent_forms::clear_option_key("choice"));
     }
     tap(&mut rt, "answer-question");
-    let super::super::PendingJob::Act(crate::agent_api::Action::Answer(_, answer, _, _), _) =
+    let super::super::PendingJob::Act(crate::agent_api::Action::Answer(_, answer, _, _, _), _) =
         rx.try_recv().unwrap()
     else {
         panic!("expected form submission");

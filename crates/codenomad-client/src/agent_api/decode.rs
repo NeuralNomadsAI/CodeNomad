@@ -183,6 +183,7 @@ fn decode_form_row(
     )
     .or_else(|| tool_source(row));
     let kind = (!matches!(owner, FormOwner::Global(_))
+        && row["sessionID"] != "global"
         && metadata
             .as_object()
             .and_then(|map| map.get("kind"))

@@ -1,5 +1,10 @@
-use crate::agent_api::{FormKind, FormOwner, ToolSource, forms};
+use super::{TestServer, test_backend};
+use crate::agent_api::{Action, FormKind, FormOwner, FormReplyOutcome, ToolSource, forms};
 use serde_json::json;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 fn sample_fields() -> serde_json::Value {
     json!([
@@ -265,4 +270,137 @@ fn workspace_rows_mark_other_session_question_and_reject_global_spoof() {
     assert_eq!(out[2].owner, FormOwner::OtherSession("ses_other".into()));
     assert_eq!(out[2].kind, None);
     assert!(!out[2].is_question());
+}
+
+#[test]
+fn direct_forms_decode_never_marks_global_session_id_as_question() {
+    let payload = json!({
+        "data": [
+            {
+                "id": "frm_global_direct",
+                "sessionID": "global",
+                "title": "Questions",
+                "metadata": {
+                    "kind": "question",
+                    "tool": { "messageID": "msg_1", "id": "call_1" }
+                },
+                "fields": sample_fields()
+            }
+        ]
+    });
+    let decoded = forms(&payload, "global").expect("valid global rows");
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].kind, None);
+    assert!(!decoded[0].is_question());
+}
+
+#[test]
+fn answer_recheck_refuses_question_reclassified_to_ordinary_form_at_same_id_and_fields() {
+    let fields_json = sample_fields();
+    let fields = fields_json.as_array().unwrap().clone();
+    let live_metadata = Arc::new(Mutex::new(Some(json!({
+        "kind": "question",
+        "tool": { "messageID": "msg_1", "id": "call_1" }
+    }))));
+    let post_count = Arc::new(AtomicUsize::new(0));
+    let meta_srv = live_metadata.clone();
+    let fields_srv = fields_json.clone();
+    let posts_srv = post_count.clone();
+    let server = TestServer::spawn(move |line, _| {
+        if line.starts_with("GET ") && line.contains("/session/ses_q/form") {
+            let mut row = json!({
+                "id": "frm_same",
+                "sessionID": "ses_q",
+                "title": "Questions",
+                "fields": fields_srv
+            });
+            if let Some(meta) = meta_srv.lock().unwrap().clone() {
+                row["metadata"] = meta;
+            }
+            json!({ "data": [row] }).to_string()
+        } else if line.starts_with("POST ") && line.contains("/session/ses_q/form/frm_same/reply") {
+            posts_srv.fetch_add(1, Ordering::SeqCst);
+            r#"{"ok":true}"#.into()
+        } else {
+            r#"{"data":[]}"#.into()
+        }
+    });
+    let backend = test_backend(server.addr, "ses_q");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let answer_as_question = Action::Answer(
+        "frm_same".into(),
+        json!({ "q0": "A" }),
+        fields.clone(),
+        FormOwner::Session,
+        Some(FormKind::Question),
+    );
+    let answer_as_form = Action::Answer(
+        "frm_same".into(),
+        json!({ "q0": "A" }),
+        fields,
+        FormOwner::Session,
+        None,
+    );
+
+    // Live request is a verified Question: matching kind posts once; plain-Form expectation fails before POST.
+    assert_eq!(
+        rt.block_on(backend.agent_form_action(&answer_as_question)),
+        FormReplyOutcome::Ok
+    );
+    assert_eq!(post_count.load(Ordering::SeqCst), 1);
+
+    assert_eq!(
+        rt.block_on(backend.agent_form_action(&answer_as_form)),
+        FormReplyOutcome::Failed
+    );
+    assert!(rt.block_on(backend.agent_action(&answer_as_form)).is_err());
+    assert_eq!(
+        post_count.load(Ordering::SeqCst),
+        1,
+        "kind mismatch (Form -> Question) must never send POST"
+    );
+
+    // Reclassify live request at the exact same ID and fields to an ordinary Form (no metadata).
+    *live_metadata.lock().unwrap() = None;
+    assert_eq!(
+        rt.block_on(backend.agent_form_action(&answer_as_question)),
+        FormReplyOutcome::Failed
+    );
+    assert!(
+        rt.block_on(backend.agent_action(&answer_as_question))
+            .is_err()
+    );
+    assert_eq!(
+        post_count.load(Ordering::SeqCst),
+        1,
+        "reclassified Question -> ordinary Form must be refused before POST"
+    );
+
+    // Also refuse when metadata keeps kind="question" but drops tool provenance.
+    *live_metadata.lock().unwrap() = Some(json!({ "kind": "question" }));
+    assert_eq!(
+        rt.block_on(backend.agent_form_action(&answer_as_question)),
+        FormReplyOutcome::Failed
+    );
+    assert!(
+        rt.block_on(backend.agent_action(&answer_as_question))
+            .is_err()
+    );
+    assert_eq!(
+        post_count.load(Ordering::SeqCst),
+        1,
+        "loss of tool provenance must be refused before POST"
+    );
+
+    // Matching ordinary Form kind succeeds.
+    *live_metadata.lock().unwrap() = None;
+    assert_eq!(
+        rt.block_on(backend.agent_form_action(&answer_as_form)),
+        FormReplyOutcome::Ok
+    );
+    assert_eq!(post_count.load(Ordering::SeqCst), 2);
 }

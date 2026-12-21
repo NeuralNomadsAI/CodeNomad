@@ -245,9 +245,12 @@ impl Backend {
                     .await?;
                 super::confirm_control(response)
             }
-            Action::Answer(id, answer, fields, owner) => {
+            Action::Answer(id, answer, fields, owner, expected_kind) => {
                 let pending = self.pending_forms_for_owner(owner).await?;
-                if !pending.iter().any(|f| f.id == *id && f.fields == *fields) {
+                if !pending
+                    .iter()
+                    .any(|f| f.id == *id && f.fields == *fields && f.kind == *expected_kind)
+                {
                     return Err("question changed".into());
                 }
                 let base = self.owner_form_base(owner);
@@ -273,7 +276,7 @@ impl Backend {
         }
     }
     pub async fn agent_form_action(&self, action: &Action) -> FormReplyOutcome {
-        let Action::Answer(id, answer, fields, owner) = action else {
+        let Action::Answer(id, answer, fields, owner, expected_kind) = action else {
             return match self.agent_action(action).await {
                 Ok(()) => FormReplyOutcome::Ok,
                 Err(_) => FormReplyOutcome::Failed,
@@ -282,7 +285,10 @@ impl Backend {
         let Ok(pending) = self.pending_forms_for_owner(owner).await else {
             return FormReplyOutcome::Failed;
         };
-        if !pending.iter().any(|f| f.id == *id && f.fields == *fields) {
+        if !pending
+            .iter()
+            .any(|f| f.id == *id && f.fields == *fields && f.kind == *expected_kind)
+        {
             return FormReplyOutcome::Failed;
         }
         let base = self.owner_form_base(owner);

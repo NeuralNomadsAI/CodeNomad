@@ -152,6 +152,7 @@ fn global_forms_discovered_and_routed_with_native_location_headers() {
         json!({"auth": true}),
         discovered[1].fields.clone(),
         discovered[1].owner.clone(),
+        discovered[1].kind,
     )));
     assert_eq!(reply_outcome, FormReplyOutcome::Ok);
     rt.block_on(backend.agent_action(&Action::Cancel(
@@ -217,6 +218,7 @@ fn global_forms_discovered_and_routed_with_native_location_headers() {
         json!({"auth": true}),
         discovered_fallback[1].fields.clone(),
         discovered_fallback[1].owner.clone(),
+        discovered_fallback[1].kind,
     )));
     assert_eq!(plain_outcome, FormReplyOutcome::Ok);
     let plain_calls = recorded.lock().unwrap().clone();
@@ -256,6 +258,7 @@ fn global_forms_discovered_and_routed_with_native_location_headers() {
         json!({"ok": true}),
         discovered_fallback[0].fields.clone(),
         FormOwner::Session,
+        discovered_fallback[0].kind,
     )));
     assert_eq!(sess_outcome, FormReplyOutcome::Ok);
     let sess_calls = recorded.lock().unwrap().clone();

@@ -360,7 +360,7 @@ pub enum Action {
         Option<PermissionDiff>,
         Option<String>,
     ),
-    Answer(String, Value, Vec<Value>, FormOwner),
+    Answer(String, Value, Vec<Value>, FormOwner, Option<FormKind>),
     Cancel(String, FormOwner),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

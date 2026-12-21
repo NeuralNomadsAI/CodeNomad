@@ -73,7 +73,7 @@ reads that refresh the dock. A new request can arrive during that same interval.
    `form_mutations` [worker](../packages/rune-app/src/agent/worker.rs).
 2. **Send.**
    [`agent_form_action`](../crates/codenomad-client/src/agent_api/actions.rs)
-   re-reads the owning scope to verify the same `id` and `fields` schema, then sends
+   re-reads the owning scope to verify the same `id`, `fields` schema and `kind`, then sends
    `POST .../form/:id/reply`. On 2xx, the worker emits `ActFormOutcome(Ok, act_gen)`.
    On an uncertain failure, follow the owning scope read (`ActFormSnapshot`)
    through [pending request recovery](SESSION_RECOVERY.md#pending-request-recovery-after-reconnect).
