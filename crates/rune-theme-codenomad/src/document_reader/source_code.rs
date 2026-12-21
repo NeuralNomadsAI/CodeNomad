@@ -28,11 +28,12 @@ pub fn hold_source(
         ),
         || {
             let view = build().key(key);
-            if wrap {
+            let area = if wrap {
                 view.hover_scrollbar()
             } else {
                 view.hover_scrollbars_xy()
-            }
+            };
+            area.literal_direction()
         },
     )
 }
@@ -192,6 +193,7 @@ pub(super) fn source_view_for(dark: bool, content: El, wrap: bool) -> El {
     let t = tokens(dark);
     focus_scroll(dark, viewport(content, wrap))
         .key("file-source-scroll")
+        .literal_direction()
         .fill(t.color("surface-inset"))
         .px(t.space(Space::Sm).px())
 }
