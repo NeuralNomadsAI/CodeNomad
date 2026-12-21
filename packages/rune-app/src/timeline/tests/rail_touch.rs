@@ -402,13 +402,8 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
 
     // Late-subsystem changed=true (shell::notifications::poll at the tail of crate::poll, after
     // Display::poll / files::poll / git::poll) must STILL defer poll_reveal on that tx.instant() frame.
-    // Settle the notification settings fixture first and verify a quiet frame reports changed=false
-    // so only shell::notifications::poll produces changed=true on the tested frame.
-    rt.update(|s, tx| {
-        crate::settings::notification_fixture(s);
-        crate::settings::notification_test_config(s, None);
-        navigation::select(s, "tp-39:User:0:false", tx);
-    });
+    // Use a local notice so the preferences stream cannot wake the fixture.
+    rt.update(|s, tx| navigation::select(s, "tp-39:User:0:false", tx));
     for _ in 0..45 {
         rt.frame(0.016);
     }
@@ -428,13 +423,7 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
     rt.update(|s, tx| navigation::select(s, "tp-0:User:0:false", tx));
     rt.frame(0.016);
     rt.update(|s, _| {
-        crate::shell::notifications::emit_outcome(
-            s,
-            crate::shell::notifications::Category::Settings,
-            None,
-            "late-poll-change",
-            true,
-        );
+        crate::shell::notifications::local_error(s, "settings", "late-poll-change");
     });
     TRACKED_POLL_CHANGED.store(false, std::sync::atomic::Ordering::SeqCst);
     rt.poll = Some(tracked_poll);

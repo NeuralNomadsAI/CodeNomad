@@ -295,16 +295,17 @@ During reflow, either the scroll viewport or the drawn bounds can report
 the new size before layout commits. A temporary bottom clamp during this
 interval keeps the reading anchor. Live
 follow can hold at the start of a long reply; Latest returns to following.
-Window admission and automatic rail reveals yield to queued Rune UI input
-([`poll_reveal`](../packages/rune-app/src/timeline/navigation/poll.rs)).
+[Window admission](../packages/rune-app/src/timeline/navigation.rs)
+(`input_precedes_admission`) and [automatic rail reveals](../packages/rune-app/src/timeline/navigation/poll.rs)
+(`poll_reveal`) yield to queued Rune UI input.
 
 A poll that needs an instant commit defers the start of the glide.
 In the [touch fixture](../packages/rune-app/src/timeline/tests/rail_touch.rs),
 measure the 50 ms wake from the frame that starts the glide toward `tp-0`.
 A tap between markers stops the rail in place. The next check lets it
-resume toward the active marker. The fixture enables anchor commands
-with the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
-disabled so an HTTP response cannot shift the starting frame.
+resume toward the active marker. The fixture uses a local notification
+and disables the [outline refresh](../packages/rune-app/src/timeline/poll.rs)
+to keep network timing out of the measurement.
 
 #### A search result moves after a filter change
 
