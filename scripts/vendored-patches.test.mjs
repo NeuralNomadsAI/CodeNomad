@@ -68,11 +68,16 @@ test("an update past the vendored version is detected", () => {
   assert.deepEqual(patchedCrates('[patch.crates-io]\ntao = { path = "vendor/tao-1.0.0" }\n'), [{ name: "tao", dir: "vendor/tao-1.0.0" }])
 })
 
-test("GLib string variant iterators preserve borrowed strings in optimized builds", { skip: process.platform !== "linux" }, () => {
+const glibRegressionCargoTimeoutMs = 300_000
+
+test("GLib string variant iterators preserve borrowed strings in optimized builds", {
+  skip: process.platform !== "linux",
+  timeout: glibRegressionCargoTimeoutMs + 30_000,
+}, () => {
   const target = mkdtempSync(path.join(tmpdir(), "codenomad-glib-regression-"))
   try {
     const result = spawnSync("cargo", ["test", "--release", "--locked", "--jobs", "1", "--target-dir", target,
-      "-p", "codenomad-glib-variant-str-regression"], { cwd: workspace, encoding: "utf8", windowsHide: true, timeout: 300_000 })
+      "-p", "codenomad-glib-variant-str-regression"], { cwd: workspace, encoding: "utf8", windowsHide: true, timeout: glibRegressionCargoTimeoutMs })
     assert.ifError(result.error)
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   } finally {
