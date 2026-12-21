@@ -49,6 +49,15 @@ Permission approval can release tool execution immediately. Diff/read bounds and
 
 If another client settles a request, it may disappear here. After a timeout or failed reply, wait for the dock to refresh the pending request before deciding whether to answer again.
 
+### Inspect protected automation and publication details {#protected-permission-details}
+
+Protected requests for unattended scheduled automations and artifact publications show only their summary (operation, resources, and any **Always Allow scope**) until you ask to inspect them. Expand the dock and choose **Load details** (or **Retry** after a load failure) to fetch the full review details on demand. Collapsing the dock, switching requests, refreshing, going offline, or denying clears the loaded details.
+
+- **Unattended automations** show the **Unattended scheduled run** indicator, **Automation** name, **Trigger** schedule (`at`, `every`, or `cron`, with its timezone when set), and either the exact **Shell command** or the exact **Code** together with all declared **Tools**. Long commands or code split into pages (**Previous page** / **Next page**) with their own **Copy command** / **Copy code** action, separate from any **Requested diff**.
+- **Artifact publications** show **Visibility** (**Local**, **Private**, or **Public**), **Title**, **Provider**, and **Destination**.
+
+This view is read-only. **Allow Once** and **Always Allow** stay disabled on protected automation and publication requests even after full details load (and whenever details are unavailable). **Deny**, with optional feedback, remains available.
+
 ## Read permission receipts {#permission-receipts}
 
 1. Look for **Permission decisions** beside the associated transcript content, even when native tool cards are hidden.

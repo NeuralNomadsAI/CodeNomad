@@ -49,6 +49,15 @@ L’approbation peut déclencher immédiatement l’exécution de l’outil. Les
 
 Si un autre client traite une demande, elle peut disparaître ici. Après un délai dépassé ou un échec d’envoi, attendez que le dock actualise la demande en attente avant de décider s’il faut répondre de nouveau.
 
+### Consulter les détails des automatisations et publications protégées {#protected-permission-details}
+
+Les demandes protégées concernant des automatisations planifiées sans surveillance ou des publications d’artefacts n’affichent que leur résumé (opération, ressources et éventuelle **Portée Toujours autoriser**) tant que vous ne demandez pas leur consultation. Déployez le dock et choisissez **Charger les détails** (ou **Réessayer** après un échec de chargement) pour récupérer les détails complets à la demande. Replier le dock, changer de demande, actualiser, passer hors ligne ou refuser efface les détails chargés.
+
+- **Automatisations sans surveillance** : affichent l’indicateur **Exécution planifiée sans surveillance**, le nom d’**Automatisation**, le **Déclencheur** (`at`, `every` ou `cron`, avec son fuseau horaire s’il est défini) et soit la **Commande shell** exacte, soit le **Code** exact accompagné de tous les **Outils** déclarés. Les commandes ou codes longs sont paginés (**Page précédente** / **Page suivante**) avec leur propre action **Copier la commande** / **Copier le code**, séparée de tout **Diff demandé**.
+- **Publications d’artefacts** : affichent la **Visibilité** (**Local**, **Privé** ou **Public**), le **Titre**, le **Fournisseur** et la **Destination**.
+
+Cette consultation est en lecture seule. **Autoriser une fois** et **Toujours autoriser** restent désactivés sur les demandes protégées d’automatisation et de publication même lorsque tous les détails sont chargés (et chaque fois que les détails sont indisponibles). **Refuser**, avec commentaire facultatif, reste disponible.
+
 ## Lire les reçus d’autorisation {#permission-receipts}
 
 1. Cherchez **Décisions d’autorisation** à côté du contenu de transcription associé, même si les cartes d’outils natives sont masquées.
