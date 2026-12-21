@@ -70,7 +70,7 @@ Utilisez **+** et **−** pour zoomer, et sélectionnez le pourcentage pour ajus
 
 | Entrée | Source et effet |
 | --- | --- |
-| Pièce jointe de l’appareil | Le sélecteur, le dépôt ou le presse-papiers lit des octets depuis l’appareil exécutant l’interface ; ce n’est pas un chemin serveur |
+| Pièce jointe de l’appareil | Le sélecteur, le dépôt ou le presse-papiers lit des octets depuis l’appareil exécutant l’interface ; ce n’est pas un chemin serveur. Tapez `@` pour mentionner les pièces jointes image, audio ou vidéo déjà dans ce brouillon sous **Pièces jointes**, en insérant un marqueur tel que `[Image #1]` sans dupliquer la pièce jointe |
 | Référence de projet `@` | Résolue dans le projet/la Location de la conversation sur le backend, y compris son worktree. Ajouter `#7` ou `#10-25` puis sélectionner le résultat joint un instantané texte UTF-8 de ces lignes (lecture limitée à 5 Mio, comptée dans le budget de pièces jointes) ; **Tab** complète sans lire et **Maj+Entrée** conserve uniquement le chemin |
 | Mention d’agent | Joint la référence de l’agent sélectionné plutôt que de modifier les messages passés |
 | Compétence | Recherche les compétences de la Location par nom/description et joint une sélection de compétence retirable |

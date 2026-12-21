@@ -3540,6 +3540,7 @@
   "unifiedPicker.loading.loadingWorkspace": "Cargando workspace...",
   "unifiedPicker.loading.searching": "Buscando...",
   "unifiedPicker.sections.agents": "AGENTES",
+  "unifiedPicker.sections.attachments": "ADJUNTOS",
   "unifiedPicker.sections.commands": "COMANDOS",
   "unifiedPicker.sections.files": "ARCHIVOS",
   "unifiedPicker.sections.skills": "SKILLS",

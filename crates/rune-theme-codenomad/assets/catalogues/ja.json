@@ -3536,6 +3536,7 @@
   "unifiedPicker.loading.loadingWorkspace": "ワークスペースを読み込み中...",
   "unifiedPicker.loading.searching": "検索中...",
   "unifiedPicker.sections.agents": "エージェント",
+  "unifiedPicker.sections.attachments": "添付ファイル",
   "unifiedPicker.sections.commands": "コマンド",
   "unifiedPicker.sections.files": "ファイル",
   "unifiedPicker.sections.skills": "スキル",

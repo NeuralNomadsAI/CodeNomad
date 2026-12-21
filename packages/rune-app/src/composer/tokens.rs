@@ -40,24 +40,41 @@ pub fn query(text: &str, caret: usize) -> Option<Query> {
     None
 }
 
-pub fn mention(text: &str, token: &str, pasted: &[Range<usize>]) -> Option<Mention> {
-    if token.is_empty() {
-        return None;
-    }
-    let (at, _) = text.match_indices(token).find(|(start, _)| {
-        let end = start + token.len();
-        mention_start(text, *start)
-            && text[end..].chars().next().is_none_or(whitespace)
-            && pasted
-                .iter()
-                .all(|span| end <= span.start || *start >= span.end)
+pub fn token_matches<'a>(text: &'a str, token: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    let bracketed = token.starts_with('[') && token.ends_with(']');
+    (!token.is_empty())
+        .then(move || text.match_indices(token))
+        .into_iter()
+        .flatten()
+        .filter_map(move |(start, found)| {
+            let end = start + found.len();
+            let boundary = bracketed
+                || mention_start(text, start) && text[end..].chars().next().is_none_or(whitespace);
+            boundary.then_some(start..end)
+        })
+}
+
+pub fn mention_span(
+    text: &str,
+    token: &str,
+    excluded: &[Range<usize>],
+) -> Option<(Range<usize>, Mention)> {
+    let range = token_matches(text, token).find(|range| {
+        excluded
+            .iter()
+            .all(|span| range.end <= span.start || range.start >= span.end)
     })?;
-    let start = text[..at].encode_utf16().count();
-    Some(Mention {
+    let start = text[..range.start].encode_utf16().count();
+    let mention = Mention {
         start,
         end: start + token.encode_utf16().count(),
         text: token.into(),
-    })
+    };
+    Some((range, mention))
+}
+
+pub fn mention(text: &str, token: &str, pasted: &[Range<usize>]) -> Option<Mention> {
+    mention_span(text, token, pasted).map(|(_, mention)| mention)
 }
 
 #[cfg(test)]
@@ -90,6 +107,18 @@ mod tests {
                 start: 7,
                 end: 16,
                 text: "@reviewer".into(),
+            })
+        );
+        let text = "🦀 [Image #1] and [Image #1], ok";
+        let first = text.find("[Image #1]").unwrap();
+        let skipped = first..first + "[Image #1]".len();
+        let second = text[skipped.end..].find("[Image #1]").unwrap() + skipped.end;
+        assert_eq!(
+            mention(text, "[Image #1]", &[skipped]),
+            Some(Mention {
+                start: text[..second].encode_utf16().count(),
+                end: text[..second].encode_utf16().count() + "[Image #1]".encode_utf16().count(),
+                text: "[Image #1]".into(),
             })
         );
     }

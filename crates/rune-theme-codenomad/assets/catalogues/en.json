@@ -3538,6 +3538,7 @@
   "unifiedPicker.loading.loadingWorkspace": "Loading workspace...",
   "unifiedPicker.loading.searching": "Searching...",
   "unifiedPicker.sections.agents": "AGENTS",
+  "unifiedPicker.sections.attachments": "ATTACHMENTS",
   "unifiedPicker.sections.commands": "COMMANDS",
   "unifiedPicker.sections.files": "FILES",
   "unifiedPicker.sections.skills": "SKILLS",

@@ -3538,6 +3538,7 @@
   "unifiedPicker.loading.loadingWorkspace": "कार्यस्थान लोड गर्दै...",
   "unifiedPicker.loading.searching": "खोज्दै...",
   "unifiedPicker.sections.agents": "एजेन्टहरू",
+  "unifiedPicker.sections.attachments": "संलग्नकहरू",
   "unifiedPicker.sections.commands": "कमाण्डहरू",
   "unifiedPicker.sections.files": "फाइलहरू",
   "unifiedPicker.sections.skills": "सीपहरू",

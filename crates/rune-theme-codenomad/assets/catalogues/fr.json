@@ -3540,6 +3540,7 @@
   "unifiedPicker.loading.loadingWorkspace": "Chargement de l'espace de travail...",
   "unifiedPicker.loading.searching": "Recherche...",
   "unifiedPicker.sections.agents": "AGENTS",
+  "unifiedPicker.sections.attachments": "PIÈCES JOINTES",
   "unifiedPicker.sections.commands": "COMMANDES",
   "unifiedPicker.sections.files": "FICHIERS",
   "unifiedPicker.sections.skills": "SKILLS",

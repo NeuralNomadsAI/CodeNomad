@@ -3538,6 +3538,7 @@
   "unifiedPicker.loading.loadingWorkspace": "Arbeitsbereich wird geladen...",
   "unifiedPicker.loading.searching": "Suche...",
   "unifiedPicker.sections.agents": "AGENTEN",
+  "unifiedPicker.sections.attachments": "ANHÄNGE",
   "unifiedPicker.sections.commands": "BEFEHLE",
   "unifiedPicker.sections.files": "DATEIEN",
   "unifiedPicker.sections.skills": "SKILLS",

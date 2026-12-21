@@ -293,7 +293,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             s.composer.draft_was_empty.set(s.draft.text.is_empty());
                             super::record_undo_prefill(s);
                             s.composer.mark_edited();
-                            s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+                            s.composer.picker.changed(
+                                &s.draft,
+                                &s.composer.draft,
+                                &s.reads,
+                                &s.wake,
+                            );
                             tx.focus("composer", false);
                             super::capture_workspace(s);
                         }

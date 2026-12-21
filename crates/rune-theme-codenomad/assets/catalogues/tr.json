@@ -3538,6 +3538,7 @@
   "unifiedPicker.loading.loadingWorkspace": "Workspace yükleniyor...",
   "unifiedPicker.loading.searching": "Aranıyor...",
   "unifiedPicker.sections.agents": "AGENT'LER",
+  "unifiedPicker.sections.attachments": "EKLER",
   "unifiedPicker.sections.commands": "KOMUTLAR",
   "unifiedPicker.sections.files": "DOSYALAR",
   "unifiedPicker.sections.skills": "BECERİLER",

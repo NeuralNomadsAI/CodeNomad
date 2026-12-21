@@ -438,6 +438,7 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 - The composer adapts to viewport room, reserving accessible chrome and keeping a focused field or caret reachable. When the conversation runs, the alternate follow-up action inverts the confirmed delivery preference. More actions also owns file selection, recall, jump and undoable clear.
 - `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Native snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs; browser reload restores device attachments as missing. Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
 - [Line-range mentions](#which-bytes-does-a-line-mention-send) capture the selected text when the user activates a range in the file picker.
+- [Draft media mentions](#how-does-a-draft-media-mention-attach) list image, audio and video `Attachment::Device` items already attached to the current draft under the `@` picker's **Attachments** section without reading blobs or hitting the server.
 - `composer/recall/` keeps up to 100 resolved inputs in instance storage owned by the backend and exact directory, including linked checkouts. Reads start on focus after the visible transcript installs. Draft edits retain priority across refused or lost sends; cached command attempts cannot be replayed automatically.
 - `!` at the start of an empty composer enters session Shell mode and changes the field and Send action. Empty Backspace or the configured exit shortcut returns to normal. Shell expands pasted text inside the 128 KiB bound and submits the native attempt ID. Prompt, command and Shell paths preserve uncertain delivery until exact native evidence or an authoritative route settles it. Local sends waiting for admission can be cancelled without discarding the draft.
 
@@ -488,6 +489,15 @@ stops the read before `/files/preview`. During a read, Send is locked.
 Editing the draft, pressing **Escape**, starting IME composition or
 renewing the input scope cancels the pending attachment. A late reply
 leaves the current draft and its notices alone.
+
+### How does a draft media mention attach?
+
+Open the [draft media fixture](../packages/rune-app/src/composer/picker/tests/draft_media.rs).
+[`composer/draft_media.rs`](../packages/rune-app/src/composer/draft_media.rs) exposes only non-empty `image/*`, `audio/*` and `video/*` `Attachment::Device` entries already in the current draft (picked, pasted, dropped, restored or recalled), keeping `Weak<[u8]>` references so byte buffers are never cloned and `sole_owner_bytes` stays exact. Text snapshots, project files, external history and missing restored parts stay excluded.
+
+Selecting an entry reuses its canonical unique marker (`[Image #N]`, `[Audio #N]` or `[Video #N]`) or allocates the next unused number in place without adding a second `Attachment::Device`. **Tab** completes without allocating a marker; **Shift+Enter** inserts the marker without creating `Attachment::Path`. Picker identity tracks name, MIME, canonical and raw token, pointer and occurrence so replacements or shared-`Arc` duplicates never redirect keyboard selection.
+
+At send time, [`draft/submission.rs`](../packages/rune-app/src/composer/draft/submission.rs) matches each unique canonical token through [`tokens::mention_span`](../packages/rune-app/src/composer/tokens.rs) on the final projected text (after path resolution and long-paste expansion), skipping literal spans, expanded pastes and spans already claimed by an earlier file, and writes its UTF-16 `Prompt::File.mention`. Non-canonical or duplicated restored tokens never produce a mention or delete prose on chip removal; partial-selection `delete_mention` keeps a device attachment only when an intact occurrence survives outside the deleted span.
 
 ### Pasting into a changing draft
 

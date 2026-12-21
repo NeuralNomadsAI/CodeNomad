@@ -14,6 +14,7 @@ pub(crate) mod command_receipts;
 pub(crate) mod device;
 pub(crate) mod device_picker;
 pub(crate) mod draft;
+mod draft_media;
 pub(crate) mod draft_storage;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gesture_tests;
@@ -77,6 +78,13 @@ pub(in crate::composer) fn capture_workspace(s: &mut crate::State) {
 }
 
 pub(in crate::composer) fn draft_changed(s: &mut crate::State, tx: &mut rune::Tx) {
+    if s.composer.shell_mode {
+        s.composer.picker.reset();
+    } else {
+        s.composer
+            .picker
+            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
+    }
     let f = s.workspace_hooks.composer().draft_changed;
     f(s, tx);
 }

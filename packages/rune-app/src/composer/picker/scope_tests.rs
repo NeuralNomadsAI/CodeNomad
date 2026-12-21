@@ -55,17 +55,17 @@ fn query_aba_binding_aba_and_stale_manual_scroll_are_rejected() {
 
     let mut edit = TextEdit::new("/dep");
     edit.set_caret(4);
-    picker.changed(&edit, &reads, &wake);
+    picker.changed(&edit, &Draft::default(), &reads, &wake);
     let first_entries = picker.entries_scope();
     let stale_scroll = picker.on_manual_scroll();
 
     // Text/query A -> B -> A rotates both entries_scope and manual-scroll reveal owner.
     edit = TextEdit::new("/doc");
     edit.set_caret(4);
-    picker.changed(&edit, &reads, &wake);
+    picker.changed(&edit, &Draft::default(), &reads, &wake);
     edit = TextEdit::new("/dep");
     edit.set_caret(4);
-    picker.changed(&edit, &reads, &wake);
+    picker.changed(&edit, &Draft::default(), &reads, &wake);
     let returned_entries = picker.entries_scope();
     assert!(!Rc::ptr_eq(&first_entries, &returned_entries));
     assert!(!picker.same_entries(&first_entries));
@@ -108,11 +108,11 @@ fn closed_lookup_releases_loading_without_disturbing_replacement_and_unchanged_q
     let mut edit = TextEdit::new("/dep");
     edit.set_caret(4);
     picker.add_test_command("deploy");
-    picker.changed(&edit, &reads, &wake);
+    picker.changed(&edit, &Draft::default(), &reads, &wake);
     let scope_before = picker.entries_scope();
 
     // Legitimate unchanged-query re-notification preserves entries_scope and allows choose().
-    picker.changed(&edit, &reads, &wake);
+    picker.changed(&edit, &Draft::default(), &reads, &wake);
     assert!(picker.same_entries(&scope_before));
 
     // A closed-empty command lookup clears loading and reports error instead of wedging forever.

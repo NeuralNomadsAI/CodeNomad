@@ -433,7 +433,9 @@ fn empty_picker_does_not_block_send_newline_or_tab_and_click_restores_focus() {
     // 2. Empty @ mention: Enter closes picker and sends the prompt instead of stalling.
     rt.update(|s, tx| {
         s.draft.replace_text("email @nomatch");
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         tx.focus("composer", false);
     });
     rt.frame(0.0);
@@ -449,7 +451,9 @@ fn empty_picker_does_not_block_send_newline_or_tab_and_click_restores_focus() {
     // 3. Empty @ mention: Tab closes picker without trapping keyboard focus.
     rt.update(|s, tx| {
         s.draft.replace_text("@stillnone");
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         tx.focus("composer", false);
     });
     rt.frame(0.0);
@@ -459,10 +463,14 @@ fn empty_picker_does_not_block_send_newline_or_tab_and_click_restores_focus() {
 
     // 4. Clicking an entry in a populated prompt picker restores focus to the composer.
     rt.update(|s, tx| {
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(!s.composer.picker.open());
         s.draft.replace_text("@rev");
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
         assert!(s.composer.picker.open());
         s.composer.picker.mentions.directory = Some("D:/test".into());
         s.composer

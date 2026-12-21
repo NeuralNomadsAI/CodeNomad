@@ -28,6 +28,8 @@ pub(super) enum Chosen {
 #[derive(Default)]
 pub(super) struct Mentions {
     pub(super) directory: Option<String>,
+    pub(super) media: Vec<Item>,
+    media_fingerprint: (usize, u64),
     pub(super) catalog: Vec<Item>,
     pub(super) files: Vec<Item>,
     pub(super) catalog_read: Option<Read>,
@@ -42,6 +44,8 @@ pub(super) struct Mentions {
 
 impl Mentions {
     pub(super) fn reset(&mut self) {
+        self.media.clear();
+        self.media_fingerprint = (0, 0);
         self.files.clear();
         self.catalog_read = None;
         self.catalog_dirty = false;
@@ -50,6 +54,19 @@ impl Mentions {
         self.in_flight_file_query = None;
         self.catalog_error = false;
         self.file_error = false;
+    }
+
+    pub(super) fn sync_media(&mut self, draft: &Draft) -> bool {
+        let fingerprint = crate::composer::draft_media::fingerprint(&draft.attachments);
+        if fingerprint == self.media_fingerprint {
+            return false;
+        }
+        self.media_fingerprint = fingerprint;
+        self.media = crate::composer::draft_media::collect(&draft.attachments)
+            .into_iter()
+            .map(Item::Media)
+            .collect();
+        true
     }
 
     pub(super) fn invalidate_catalog(&mut self) {
@@ -169,6 +186,9 @@ impl Mentions {
 
     pub(super) fn entries(&self, text: &str, out: &mut Vec<Item>) {
         let root = matches!(text.trim(), "." | "./");
+        if !root && !self.media.is_empty() {
+            matching(&self.media, text, out);
+        }
         if root {
             out.push(Item::File(ProjectMatch {
                 path: ".".into(),
@@ -317,6 +337,23 @@ impl Mentions {
                     },
                 );
                 String::new()
+            }
+            Item::Media(media) => {
+                if mode == Mode::Text {
+                    return None;
+                }
+                if tab {
+                    media.find_in_draft(&draft.attachments)?;
+                    let completion = match media.token.as_deref() {
+                        Some(token) if media.ordinal > 0 => token,
+                        _ => media.primary_label(),
+                    };
+                    let prefix = format!("@{completion}");
+                    let prefix_len = prefix.len();
+                    replace(edit, range, &prefix);
+                    return Some(Chosen::Completed { prefix_len });
+                }
+                return media.select(edit, draft, range).then_some(Chosen::Closed);
             }
             Item::Command(_) => return None,
         };

@@ -37,6 +37,14 @@ pub(crate) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) 
 }
 
 pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
+    sync_after_edit(s, tx, true);
+}
+
+pub(super) fn attachment_removed(s: &mut State, tx: &mut Tx) {
+    sync_after_edit(s, tx, false);
+}
+
+fn sync_after_edit(s: &mut State, tx: &mut Tx, allow_open_picker: bool) {
     s.composer.device.cancel_pending_input();
     #[cfg(target_arch = "wasm32")]
     if enter_shell_from_edit(s, tx, super::super::web_bang::take()) {
@@ -49,14 +57,16 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {
         s.composer.picker.reset();
-    } else {
-        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+    } else if allow_open_picker {
+        s.composer
+            .picker
+            .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     }
     super::super::draft_changed(s, tx);
 }
 
 pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_only: bool) {
-    if s.composer.device.busy() {
+    if s.composer.device.busy() || s.draft.is_composing() {
         return;
     }
     if let Some((range, path, lines)) = s
@@ -67,6 +77,7 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
         super::super::line_snapshot::start(s, range, path, lines, tx);
         return;
     }
+    let is_media = matches!(s.composer.picker.entries.get(index), Some(Item::Media(_)));
     let adds_part = s.composer.picker.attachments_supported()
         && match s.composer.picker.entries.get(index) {
             Some(Item::File(_) | Item::FileRange(_, _)) => !tab,
@@ -77,17 +88,21 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
         layout::announce_polite(tx, t("promptInput.attachFiles.errorTitle"));
         return;
     }
-    let previous = adds_part.then(|| (s.draft.clone(), s.composer.draft.clone()));
+    let guard_draft = adds_part || (is_media && !tab && s.composer.picker.attachments_supported());
+    let previous = guard_draft.then(|| (s.draft.clone(), s.composer.draft.clone()));
     if s.composer
         .picker
         .choose(&mut s.draft, &mut s.composer.draft, index, tab, path_only)
     {
         if let Some((edit, draft)) = previous
-            && !super::super::attachment_draft_admissible(s)
+            && (!super::super::attachment_draft_admissible(s)
+                || (is_media && !super::super::long_paste::prompt_body_admissible(s)))
         {
             s.draft = edit;
             s.composer.draft = draft;
-            s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+            s.composer
+                .picker
+                .changed(&s.draft, &s.composer.draft, &s.reads, &s.wake);
             layout::announce_polite(tx, t("promptInput.attachFiles.errorTitle"));
             return;
         }
@@ -98,6 +113,10 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
             s.composer.bump_draft_epoch(&s.draft);
             super::super::draft_changed(s, tx);
         }
+    } else if is_media {
+        s.composer
+            .picker
+            .draft_updated(&s.draft, &s.composer.draft, &s.reads, &s.wake);
     }
 }
 

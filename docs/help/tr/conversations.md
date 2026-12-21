@@ -70,7 +70,7 @@ Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullan
 
 | Giriş | Kaynak ve etki |
 | --- | --- |
-| Cihaz eki | Seçici, bırakma veya pano, kullanıcı arayüzünü çalıştıran cihazdaki baytları okur; bu bir sunucu yolu değil |
+| Cihaz eki | Seçici, bırakma veya pano, kullanıcı arayüzünü çalıştıran cihazdaki baytları okur; bu bir sunucu yolu değil. Bu taslağa ekli görsel, ses veya video dosyalarına **Ekler** altında başvurmak için `@` yazın; ek çoğaltılmadan `[Image #1]` gibi bir işaretçi eklenir |
 | Proje `@` referansı | Çalışma ağacı dahil konuşmanın arka uçtaki projesi/Location bağlamında çözümlenir. `#7` veya `#10-25` ekleyip sonucu seçmek bu satırların UTF-8 metin anlık görüntüsünü ekler (en fazla 5 MiB okuma, ek bütçesine sayılır); **Tab** okumadan tamamlar ve **Shift+Enter** yalnızca yolu korur |
 | Ajan anma | Geçmiş mesajları değiştirmeden seçili ajan referansını ekler |
 | Beceri | Location bağlamının becerilerini ada/açıklamaya göre arar ve çıkarılabilir bir beceri seçimi ekler |
