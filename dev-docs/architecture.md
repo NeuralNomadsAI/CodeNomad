@@ -216,6 +216,32 @@ History windows and message-list reads opt in with `x-codenomad-media: deferred`
 
 A saved `ssh: { host }` uses `packages/server-rs/src/previews/ssh.rs` for an on-demand private loopback forward with the saved origin retained for HTTP and TLS identity. OpenSSH resolves the host and provides host-key and key/agent authentication. Destination changes, Forget and shutdown dispose of their owned forwards. The host reads `ui.settings.multiBackend` authoritatively for remote admission; missing defaults to enabled and invalid values are refused. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership).
 
+### Following a notification back to its conversation
+
+The [two-server fixture](../packages/rune-app/src/shell/notifications/tests.rs)
+opens a local tab and a saved server tab with the same session ID. Reading
+the remote conversation leaves the local notice unread. Compare three
+decisions when investigating a notification:
+
+1. **Delivery.** For a saved server, [`delivery`](../packages/rune-app/src/shell/notifications.rs)
+   uses the host's notification settings and keeps the remote target for
+   activation. [`notification_relay_name`](../packages/rune-app/src/workspace/state/notification.rs)
+   checks the current destination. Renaming `Studio` to `Render farm`
+   changes the label. Changing its URL suppresses the stale notice.
+2. **Read state.** With the conversation in view,
+   [`read_session`](../packages/rune-app/src/shell/notifications/in_app.rs)
+   compares the [session and server identities](../packages/rune-app/src/settings/delivery.rs).
+   When both server IDs are absent it compares backend URLs. A web preview
+   covering the conversation or a pending selection defers acknowledgement.
+   Closing the remote tab removes its relayed history and leaves the local
+   notice in place.
+3. **Desktop click.** The [activation fixture](../packages/rune-app/src/workspace/state/tests/tabs/notifications_and_panels.rs)
+   clicks a notice for `session-first` while `session-second` is selected
+   and the launcher is busy. `check_notification` verifies the workspace and session.
+   If switching has to wait, the client checks again before returning to
+   the first tab. Replaying the same click has no effect. Closing the
+   active tab supersedes the pending navigation ticket.
+
 ### Server metadata contract
 
 `GET /api/meta` exposes `apiContract` (currently **1**), named `capabilities`, listener information and an optional `serverId` (`packages/server-rs/src/meta.rs`). `settings/{mod,document}.rs` uses an existing valid `server.serverId` as-is and rejects an invalid stored value. Only a missing `server.serverId` uses the exclusive `<config-target>.server-id` claim to elect a UUID for the actual config target, including symlink aliases. A concurrent reader gives the claim one second to complete; a complete claim survives a failed YAML write. Identity failures leave the field absent and prevent identity-dependent remote use.
