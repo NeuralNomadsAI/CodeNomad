@@ -39,7 +39,7 @@ pub fn question_prompt_markdown(key: &str, prompt: &str) -> El {
     if !needs_markdown_admission(prompt) {
         return question_prompt(prompt).selectable(true).key(key.to_owned());
     }
-    rune::memo(key.to_owned(), (layout::appearance_key(), prompt), || {
+    markdown::hold_frame(key.to_owned(), prompt, || {
         if !admit_candidate_markdown(prompt) {
             return question_prompt(prompt).selectable(true);
         }
@@ -110,7 +110,7 @@ fn admit_candidate_markdown(prompt: &str) -> bool {
     {
         return false;
     }
-    if has_math_delimiter(prompt) || prompt.contains("[~]") || has_table_delimiter_line(prompt) {
+    if has_math_delimiter(prompt) || prompt.contains("[~]") || prompt.contains('|') {
         return false;
     }
 
@@ -187,20 +187,6 @@ fn may_contain_markdown(src: &str) -> bool {
 
 fn has_math_delimiter(src: &str) -> bool {
     src.contains('$') || src.contains("\\(") || src.contains("\\[")
-}
-
-fn has_table_delimiter_line(src: &str) -> bool {
-    if !src.contains('|') {
-        return false;
-    }
-    src.split(['\n', '\r']).any(|line| {
-        let trimmed = line.trim_start_matches([' ', '\t', '>']).trim();
-        trimmed.contains('|')
-            && trimmed.contains('-')
-            && trimmed
-                .bytes()
-                .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
-    })
 }
 
 fn admit_fence_info(info: &str) -> bool {
@@ -300,6 +286,8 @@ mod tests {
             "**Matrix**\n\n| A | B |\n|---|---|\n| 1 | 2 |",
             "**Matrix**\n| A | B |\n|---|---|\n| 1 | 2 |",
             "**Matrix**\r| A | B |\r|---|---|\r| 1 | 2 |",
+            "| **fast** | **deep** |",
+            "| **a** | **b** |\n| : | : |",
             "**Keep** <!-- hidden comment -->",
             "**Keep** <details>extra</details>",
             "- [~] Check config",

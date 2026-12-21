@@ -269,18 +269,16 @@ closed choices).
   without likely Markdown delimiters and oversized prompts (> 30,000 bytes)
   short-circuit directly to selectable plain text without hashing or parsing;
   candidate prompts run one bounded `pulldown_cmark` admission pass and render
-  via `rune::memo` keyed on `(layout::appearance_key(), prompt)` (no global
-  content cache) using shared `markdown::prose_style` and `TextRole` fonts with
-  selectable plain-text copy (`copy_html(false)`), read-only tasks
+  via `markdown::hold_frame` (`rune::memo` keyed on `(appearance_key(), prompt)`,
+  no global content cache) using shared `markdown::prose_style` and `TextRole`
+  fonts with selectable plain-text copy (`copy_html(false)`), read-only tasks
   (`tasks_read_only`), no links or external loading, and disabled diagram/math
-  renderers. Links, images, reference definitions, tables (including bare-CR
-  and paragraph-interrupting delimiter lines), raw HTML, `[~]` active-task
-  markers, `$` / `\(` / `\[` math
-  delimiters, special or non-simple fence tags (`mermaid`, `math`, `latex`,
-  `tex`, `diff`, `patch`, or any attribute/punctuation metadata), deep nesting,
-  or prompts over 10,000 UTF-16 units fall back to full untrimmed selectable
-  plain text without truncation. Generic Forms stay plain text via
-  `form_controls::question_prompt`.
+  renderers. Links, images, reference definitions, tables, raw HTML,
+  conservative Kit-special delimiters (`|`, `[~]`, `$`, `\(`, `\[`), special or
+  non-simple fence tags (`mermaid`, `math`, `latex`, `tex`, `diff`, `patch`, or
+  any attribute/punctuation metadata), deep nesting, or prompts over 10,000
+  UTF-16 units fall back to full untrimmed selectable plain text without
+  truncation. Generic Forms stay plain text via `form_controls::question_prompt`.
 
 ### Does Enter add a line or submit the answer?
 
