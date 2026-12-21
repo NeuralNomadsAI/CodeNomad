@@ -183,11 +183,10 @@ pub fn command_row<S: 'static>(
         disabled,
         on_hover,
         on_press,
-    );
+    )
+    .description("");
     match shortcut {
-        Some(binding) => row
-            .description("")
-            .shortcut_hint(crate::primitives::shortcut_keys(binding)),
+        Some(binding) => row.shortcut_hint(crate::primitives::shortcut_keys(binding)),
         None => row,
     }
 }

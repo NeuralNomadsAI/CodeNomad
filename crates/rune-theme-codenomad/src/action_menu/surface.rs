@@ -180,15 +180,13 @@ pub(super) fn item_row_in<S>(
     if let Some(binding) = shortcut {
         entry = entry.shortcut(crate::primitives::shortcut_keys(binding));
     }
-    if let Some(help) = help {
-        // An empty description keeps Rune from announcing the tooltip as a second shortcut.
-        entry = entry
-            .description(description.unwrap_or_default())
-            .help(help);
-    }
     let mut row = entry
         .build_menu_item(key, false)
         .aria_disabled(item.disabled);
+    if let Some(help) = help {
+        // Only El preserves an empty description to suppress the tooltip fallback.
+        row = row.description(description.unwrap_or_default()).help(help);
+    }
     if item.selected {
         row = row.fill(t.color("menu-item-selected-bg"));
     }
