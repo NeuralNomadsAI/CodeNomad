@@ -78,7 +78,11 @@ self.addEventListener('notificationclick', event => {
   const scope = self.registration?.scope ?? new URL('./', self.location.href).href
   event.waitUntil((async () => {
     const list = await self.clients.matchAll({type: 'window', includeUncontrolled: true})
-    const sameScope = list.filter(client => typeof client?.url === 'string' && client.url.startsWith(scope))
+    const sameScope = list.filter(
+      client => typeof client?.url === 'string'
+        && client.url.startsWith(scope)
+        && !client.url.startsWith(`${scope}remote-pair`),
+    )
     const target = sameScope.find(client => client.focused)
       ?? sameScope.find(client => client.visibilityState === 'visible')
       ?? sameScope[0]
@@ -102,7 +106,12 @@ self.addEventListener('pushsubscriptionchange', event => {
   event.waitUntil((async () => {
     const list = await self.clients.matchAll({type: 'window', includeUncontrolled: true})
     for (const client of list) {
-      if (typeof client?.url === 'string' && client.url.startsWith(scope) && typeof client.postMessage === 'function') {
+      if (
+        typeof client?.url === 'string'
+        && client.url.startsWith(scope)
+        && !client.url.startsWith(`${scope}remote-pair`)
+        && typeof client.postMessage === 'function'
+      ) {
         client.postMessage({type: 'codenomad.push.subscriptionChanged'})
       }
     }

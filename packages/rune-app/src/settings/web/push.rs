@@ -195,7 +195,8 @@ impl WebPushState {
             crate::platform::push_web::clear_subscription_changed();
         }
         #[cfg(target_arch = "wasm32")]
-        if auth_ready && crate::platform::push_web::take_subscription_changed() {
+        if auth_ready && current.is_some() && crate::platform::push_web::take_subscription_changed()
+        {
             self.pending_resync = true;
         }
         #[cfg(target_arch = "wasm32")]

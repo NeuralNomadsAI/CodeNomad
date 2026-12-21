@@ -249,7 +249,7 @@ impl Host {
     }
 
     fn reset_for_backend(&mut self, next: Option<Backend>) {
-        let switched_between_backends = self.bound.is_some() && next.is_some();
+        let leaving_backend = self.bound.is_some();
         self.generation = self.generation.wrapping_add(1);
         self.bound = next;
         self.view = View::Inbox;
@@ -272,7 +272,7 @@ impl Host {
         self.pending_choice_client_id.clear();
         self.read_in_flight = None;
         self.push_route_in_flight = None;
-        if switched_between_backends {
+        if leaving_backend {
             self.pending_push_route = None;
         }
         self.list_dirty = self.bound.is_some();

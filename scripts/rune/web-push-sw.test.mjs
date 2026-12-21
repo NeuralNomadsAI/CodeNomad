@@ -142,9 +142,27 @@ test('pushsubscriptionchange notifies same-scope clients only', async () => {
     scope: 'https://host.example/app/',
     matchedClients: [
       {url: 'https://host.example/other/'},
+      {url: 'https://host.example/app/remote-pair'},
       {url: 'https://host.example/app/session'},
     ],
   })
   await sw.dispatch('pushsubscriptionchange')
   assert.deepEqual(sw.posted, [{url: 'https://host.example/app/session', msg: {type: 'codenomad.push.subscriptionChanged'}}])
+})
+
+test('notificationclick skips remote-pair page and opens app fragment instead', async () => {
+  const pairClient = {url: 'https://host.example/remote-pair?code=123', focused: true}
+  const sw = loadSw({
+    scope: 'https://host.example/',
+    matchedClients: [pairClient],
+  })
+  await sw.dispatch('notificationclick', {
+    notification: {
+      close() {},
+      data: {kind: 'direct_message', routeToken: 'rtok_0123456789abcdef_pair'},
+    },
+  })
+  assert.equal(pairClient._focused, undefined)
+  assert.deepEqual(sw.posted, [])
+  assert.deepEqual(sw.opened, ['https://host.example/#push=rtok_0123456789abcdef_pair'])
 })

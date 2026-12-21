@@ -251,6 +251,42 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    // 5b. Drain settled Web Push notification click route tokens BEFORE list/thread dispatch
+    //     so uncached Direct threads start loading on the same poll() tick.
+    let auth_blocked = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required);
+    let push_ready = !auth_blocked && {
+        #[cfg(target_arch = "wasm32")]
+        {
+            !crate::platform::pairing::required(s)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    };
+    if let Some((req_gen, rx)) = s.shell.direct.push_route_in_flight.take() {
+        match rx.try_recv() {
+            Ok(Ok(Some(target))) if req_gen == generation && push_ready => {
+                open_from_push(s, target, tx);
+                changed = true;
+            }
+            Ok(Ok(None)) if req_gen == generation => {}
+            Ok(Err(push::Error::Unauthorized)) if req_gen == generation => {
+                if let Some(backend) = current.as_ref() {
+                    crate::shell::handle_unauthorized(s, backend);
+                }
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => {
+                s.shell.direct.push_route_in_flight = Some((req_gen, rx));
+            }
+            Err(TryRecvError::Closed) => {}
+        }
+    }
+
     // 6. Start coalesced list fetch when dirty and idle.
     if s.shell.direct.list_dirty
         && s.shell.direct.list_in_flight.is_none()
@@ -338,41 +374,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         });
     }
 
-    // 9. Drain and dispatch Web Push notification click route tokens after authentication.
-    let auth_blocked = s
-        .screen
-        .launcher()
-        .is_some_and(|l| l.authentication_required);
-    let push_ready = !auth_blocked && {
-        #[cfg(target_arch = "wasm32")]
-        {
-            !crate::platform::pairing::required(s)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            true
-        }
-    };
-    if let Some((req_gen, rx)) = s.shell.direct.push_route_in_flight.take() {
-        match rx.try_recv() {
-            Ok(Ok(Some(target))) if req_gen == generation && push_ready => {
-                open_from_push(s, target, tx);
-                changed = true;
-            }
-            Ok(Ok(None)) if req_gen == generation => {}
-            Ok(Err(push::Error::Unauthorized)) if req_gen == generation => {
-                if let Some(backend) = current.as_ref() {
-                    crate::shell::handle_unauthorized(s, backend);
-                }
-            }
-            Ok(_) => {}
-            Err(TryRecvError::Empty) => {
-                s.shell.direct.push_route_in_flight = Some((req_gen, rx));
-            }
-            Err(TryRecvError::Closed) => {}
-        }
-    }
-
+    // 9. Dispatch newly queued Web Push notification click route tokens after authentication.
     if push_ready
         && s.shell.direct.push_route_in_flight.is_none()
         && let Some(backend) = current
