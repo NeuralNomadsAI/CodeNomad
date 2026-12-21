@@ -40,8 +40,12 @@ fn focused_key(rt: &Runtime<Dashboard>) -> Option<String> {
 }
 
 fn press_enter(rt: &mut Runtime<Dashboard>) {
+    press(rt, Key::Enter);
+}
+
+fn press(rt: &mut Runtime<Dashboard>, key: Key) {
     let ev = KeyEvent {
-        key: Key::Enter,
+        key,
         mods: Mods::default(),
     };
     rt.key(ev.clone());
@@ -134,6 +138,34 @@ fn large_snapshot(query: StatsQuery, count: usize) -> Snapshot {
     .unwrap();
     snap.proof = proof("owner", Some("root"), "live");
     snap
+}
+
+#[test]
+fn keyboard_selection_stays_within_the_focused_filter() {
+    let mut rt = render_dashboard(
+        Dashboard {
+            scope: Some(("http://127.0.0.1:9/".into(), "ws-1".into())),
+            visible: true,
+            ..Dashboard::default()
+        },
+        "en",
+        720.0,
+    );
+    rt.update(|_, tx| tx.focus("stats-tools-0", true));
+    rt.frame(0.02);
+    press(&mut rt, Key::Right);
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-tools-1"));
+    assert_eq!(rt.state.tools, ToolMode::None);
+    press_enter(&mut rt);
+    assert_eq!(rt.state.tools, ToolMode::Summary);
+    assert_eq!(rt.state.scope_filter, StatsScope::Service);
+    rt.update(|_, tx| tx.focus("stats-scope-0", true));
+    rt.frame(0.02);
+    press(&mut rt, Key::Right);
+    assert_eq!(focused_key(&rt).as_deref(), Some("stats-scope-1"));
+    press_enter(&mut rt);
+    assert_eq!(rt.state.scope_filter, StatsScope::Project);
+    assert_eq!(rt.state.tools, ToolMode::Summary);
 }
 
 #[test]
