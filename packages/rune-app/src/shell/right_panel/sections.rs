@@ -129,7 +129,10 @@ pub(super) fn customizable_section_ids(s: &State) -> Vec<&'static str> {
     if attached || has_session {
         ids.push(SECTION_TOKENS);
     }
-    if status_supports(s, "conversation-permissions") || s.status_permissions.has_backend() {
+    if status_supports(s, "conversation-permissions")
+        || s.status_permissions.has_backend()
+        || super::super::status_permissions::customizable_in_panel(s)
+    {
         ids.push(SECTION_PERMISSIONS);
     }
     if s.status_usage.attached() || status_supports(s, "provider-usage") {
