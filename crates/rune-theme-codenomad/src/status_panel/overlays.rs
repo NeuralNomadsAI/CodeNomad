@@ -261,14 +261,19 @@ fn scroll_key(scroll: Option<&str>, event: &rune::KeyEvent, tx: &mut Tx) -> bool
     true
 }
 
-pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, reason: &str) -> El {
+fn summary_hint<S: 'static>(
+    key: &str,
+    trigger: El,
+    body: &str,
+    reason: &str,
+) -> Result<(El, Hints, Option<String>), El> {
     let Some(hints) = current_hints() else {
         let trigger = trigger.help(body);
-        return if reason.is_empty() {
+        return Err(if reason.is_empty() {
             trigger
         } else {
             trigger.help_row(reason)
-        };
+        });
     };
     let paragraphs = [("", body), ("", reason)];
     let count = if reason.is_empty() { 1 } else { 2 };
@@ -279,7 +284,16 @@ pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, re
         &paragraphs[..count],
         HintKind::Summary,
     );
-    trigger.on_key(move |_: &mut S, event, tx| scroll_key(scroll.as_deref(), event, tx))
+    Ok((trigger, hints, scroll))
+}
+
+pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, reason: &str) -> El {
+    match summary_hint::<S>(key, trigger, body, reason) {
+        Ok((trigger, _, scroll)) => {
+            trigger.on_key(move |_: &mut S, event, tx| scroll_key(scroll.as_deref(), event, tx))
+        }
+        Err(fallback) => fallback,
+    }
 }
 
 /// Summary hint that opens on hover or keyboard focus like `passive_summary` and also supports
@@ -290,23 +304,10 @@ pub(super) fn interactive_summary<S: 'static>(
     body: &str,
     reason: &str,
 ) -> El {
-    let Some(hints) = current_hints() else {
-        let trigger = trigger.help(body);
-        return if reason.is_empty() {
-            trigger
-        } else {
-            trigger.help_row(reason)
-        };
+    let (trigger, hints, scroll) = match summary_hint::<S>(key, trigger, body, reason) {
+        Ok(parts) => parts,
+        Err(fallback) => return fallback,
     };
-    let paragraphs = [("", body), ("", reason)];
-    let count = if reason.is_empty() { 1 } else { 2 };
-    let (trigger, scroll) = hint::<S>(
-        key,
-        trigger,
-        &hints,
-        &paragraphs[..count],
-        HintKind::Summary,
-    );
     let press_key = key.to_owned();
     let press_hints = hints.clone();
     let key_id = key.to_owned();

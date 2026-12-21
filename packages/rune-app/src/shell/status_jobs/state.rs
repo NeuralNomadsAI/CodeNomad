@@ -158,22 +158,40 @@ impl JobsPanel {
         self.bind(backend);
     }
 
+    fn mark_reconnected(&mut self) {
+        self.online = true;
+        if self.error == Some(JobsErrorKind::Unavailable) {
+            self.error = None;
+        }
+        self.pending_event_coalesce = false;
+        self.scheduled_wake = None;
+        if self.expanded {
+            if self.backend.as_ref().is_some_and(is_valid_session_scope) {
+                self.dirty = true;
+            }
+        } else {
+            self.snapshot = None;
+            self.page = 0;
+            self.dirty = false;
+        }
+    }
+
     pub(crate) fn online(&mut self, online: bool) {
         if self.online != online {
-            self.online = online;
-            self.scheduled_wake = None;
-            self.pending_event_coalesce = false;
-            if !online {
+            if online {
+                self.mark_reconnected();
+            } else {
+                self.online = false;
+                self.scheduled_wake = None;
+                self.pending_event_coalesce = false;
                 self.cancel_read_preserving_dirty();
-            } else if self.expanded && self.backend.is_some() {
-                self.dirty = true;
             }
         }
     }
 
     pub(crate) fn synchronized(&mut self) {
         if !self.online {
-            self.online(true);
+            self.mark_reconnected();
         }
     }
 
@@ -256,21 +274,7 @@ impl JobsPanel {
     }
 
     pub(crate) fn invalidate_on_reconnect(&mut self) {
-        self.online(true);
-        if self.error == Some(JobsErrorKind::Unavailable) {
-            self.error = None;
-        }
-        self.pending_event_coalesce = false;
-        self.scheduled_wake = None;
-        if self.expanded {
-            if self.backend.as_ref().is_some_and(is_valid_session_scope) {
-                self.dirty = true;
-            }
-        } else {
-            self.snapshot = None;
-            self.page = 0;
-            self.dirty = false;
-        }
+        self.mark_reconnected();
     }
 
     fn cancel_read_preserving_dirty(&mut self) -> bool {

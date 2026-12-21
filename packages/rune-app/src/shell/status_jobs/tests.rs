@@ -144,6 +144,14 @@ fn render_en(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
     })
 }
 
+fn emit_jobs_changed(s: &mut State, workspace_id: &str, session_id: &str) {
+    s.status_services
+        .event(&WorkspaceEvent::SessionJobsChanged {
+            workspace_id: workspace_id.into(),
+            session_id: session_id.into(),
+        });
+}
+
 fn poll_visible(s: &mut State, now: f64, status_visible: bool, tx: &mut Tx) -> bool {
     s.status_services.show(status_visible);
     poll(s, now, tx)
@@ -157,6 +165,19 @@ async fn settle_jobs(s: &mut State, now: f64, tx: &mut Tx) {
         }
     })
     .await;
+}
+
+async fn settle_jobs_rt(rt: &mut Runtime<State>, now: f64) {
+    wait(async {
+        while rt.state.status_services.jobs.loading() {
+            rt.update(|s, tx| {
+                let _ = poll_visible(s, now, true, tx);
+            });
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    rt.frame(now);
 }
 
 fn prog(progress: Option<f64>, total: Option<f64>, eta_seconds: Option<f64>) -> SessionJobProgress {
@@ -321,11 +342,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         // Polling while folded (even after SessionJobsChanged) sends zero HTTP requests.
         rt.update(|s, tx| {
             let _ = poll_visible(s, 0.1, true, tx);
-            s.status_services
-                .event(&WorkspaceEvent::SessionJobsChanged {
-                    workspace_id: "owned".into(),
-                    session_id: "ses_1".into(),
-                });
+            emit_jobs_changed(s, "owned", "ses_1");
             let _ = poll_visible(s, 0.5, true, tx);
         });
         assert!(!rt.state.status_services.jobs.loading());
@@ -347,9 +364,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         );
         req.reply(200, json!({ "jobs": [] })).await;
 
-        let mut tx = Tx::default();
-        settle_jobs(&mut rt.state, 1.0, &mut tx).await;
-        rt.frame(1.0);
+        settle_jobs_rt(&mut rt, 1.0).await;
         assert!(
             rt.find("status-jobs-empty").is_some(),
             "successful empty response must render the empty state"
@@ -388,8 +403,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
             }),
         )
         .await;
-        settle_jobs(&mut rt.state, 2.0, &mut tx).await;
-        rt.frame(2.0);
+        settle_jobs_rt(&mut rt, 2.0).await;
         assert!(rt.find("status-job-row-job_reopen").is_some());
 
         // Collapse after populated: SessionJobsChanged while folded invalidates the cached
@@ -398,11 +412,7 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         assert!(!rt.state.status_services.jobs.expanded);
         assert!(rt.find("status-section-summary-jobs").is_some());
         rt.update(|s, tx| {
-            s.status_services
-                .event(&WorkspaceEvent::SessionJobsChanged {
-                    workspace_id: "owned".into(),
-                    session_id: "ses_1".into(),
-                });
+            emit_jobs_changed(s, "owned", "ses_1");
             let _ = poll_visible(s, 3.0, true, tx);
         });
         rt.frame(3.0);
@@ -423,34 +433,47 @@ fn folded_by_default_zero_get_before_expand_empty_state_and_reopen_after_empty()
         );
         req3.reply(
             200,
-            json!({
-                "jobs": [{
-                    "id": "job_after_fold_change",
-                    "sessionId": "ses_1",
-                    "kind": "codemode",
-                    "status": "completed",
-                    "title": "Updated after fold",
-                    "startedMs": 1_700_000_001_000u64,
-                    "completedMs": 1_700_000_002_000u64
-                }]
-            }),
+            single_job_json("job_after_fold_change", "ses_1", "codemode", "completed"),
         )
         .await;
-        settle_jobs(&mut rt.state, 4.0, &mut tx).await;
-        rt.frame(4.0);
+        settle_jobs_rt(&mut rt, 4.0).await;
         assert!(rt.find("status-job-row-job_after_fold_change").is_some());
 
-        // Reconnect while folded clears stale summary and sends zero GETs before reopening.
+        // Reconnect while folded via online(false) -> synchronized() (and NativeStreamStatus)
+        // purges stale summary and clears 501 Unavailable with zero GETs before reopening.
         click_jobs_trigger(&mut rt);
+        assert!(rt.find("status-section-summary-jobs").is_some());
         rt.update(|s, tx| {
+            s.status_services.jobs.error = Some(JobsErrorKind::Unavailable);
+            s.status_services.online(false);
+            s.status_services.synchronized();
+            let _ = poll_visible(s, 5.0, true, tx);
+        });
+        rt.frame(5.0);
+        assert!(rt.state.status_services.jobs.snapshot.is_none());
+        assert!(!rt.state.status_services.jobs.is_unsupported());
+        assert!(rt.find("status-section-summary-jobs").is_none());
+        assert!(!rt.state.status_services.jobs.loading());
+        http.quiet().await;
+
+        rt.update(|s, tx| {
+            s.status_services.jobs.snapshot = Some(vec![sample_job(
+                "job_stale_sse",
+                "ses_1",
+                SessionJobKind::Subagent,
+                SessionJobStatus::Running,
+                1_700_000_000_000,
+                None,
+                None,
+            )]);
             s.status_services
                 .event(&WorkspaceEvent::NativeStreamStatus {
                     workspace_id: "owned".into(),
                     connected: true,
                 });
-            let _ = poll_visible(s, 5.0, true, tx);
+            let _ = poll_visible(s, 6.0, true, tx);
         });
-        rt.frame(5.0);
+        rt.frame(6.0);
         assert!(rt.state.status_services.jobs.snapshot.is_none());
         assert!(rt.find("status-section-summary-jobs").is_none());
         assert!(!rt.state.status_services.jobs.loading());
@@ -635,10 +658,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         );
         let mut b1_none_dir = b1.clone();
         b1_none_dir.session_directory = None;
-        rt.state
-            .transcript_display
-            .messages
-            .seed_backend(b1_none_dir);
+        rt.update(|s, _| s.transcript_display.messages.seed_backend(b1_none_dir));
         rt.frame(1.08);
         assert!(
             rt.find("status-job-row-job_s1").is_none(),
@@ -646,10 +666,7 @@ fn switching_sessions_and_location_moves_drop_in_flight_replies_and_verify_ident
         );
 
         // Before poll runs, changing active session_target to ses_2 also blocks ses_1 rows.
-        rt.state
-            .transcript_display
-            .messages
-            .seed_backend(b2.clone());
+        rt.update(|s, _| s.transcript_display.messages.seed_backend(b2.clone()));
         rt.frame(1.1);
         assert!(
             rt.find("status-job-row-job_s1").is_none(),
@@ -774,11 +791,9 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
 
         // Returning to Ready on the same connection without SSE exposes accessible Retry;
         // activating it via keyboard dispatches one GET, and hiding cancels it mid-flight.
-        rt.state
-            .screen
-            .launcher_mut()
-            .unwrap()
-            .authentication_required = false;
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().authentication_required = false;
+        });
         rt.frame(0.45);
         assert!(
             rt.find("status-jobs-retry").is_some(),
@@ -787,10 +802,14 @@ fn blocks_reads_outside_confirmed_panel_placement_and_auth() {
         rt.update(|_, tx| tx.focus("status-jobs-retry", true));
         rt.frame(0.46);
         send_key(&mut rt, Key::Enter);
-        poll_visible(&mut rt.state, 0.5, true, &mut tx);
+        rt.update(|s, tx| {
+            let _ = poll_visible(s, 0.5, true, tx);
+        });
         assert!(rt.state.status_services.jobs.loading());
         let _inflight = http.accept().await;
-        poll_visible(&mut rt.state, 0.6, false, &mut tx);
+        rt.update(|s, tx| {
+            let _ = poll_visible(s, 0.6, false, tx);
+        });
         assert!(
             !rt.state.status_services.jobs.loading(),
             "hiding panel must cancel in-flight visible read"
@@ -874,26 +893,14 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
         settle_jobs(&mut s, 1.0, &mut tx).await;
 
         // Unrelated session/workspace events are ignored.
-        s.status_services
-            .event(&WorkspaceEvent::SessionJobsChanged {
-                workspace_id: "owned".into(),
-                session_id: "ses_other".into(),
-            });
-        s.status_services
-            .event(&WorkspaceEvent::SessionJobsChanged {
-                workspace_id: "other_ws".into(),
-                session_id: "ses_1".into(),
-            });
+        emit_jobs_changed(&mut s, "owned", "ses_other");
+        emit_jobs_changed(&mut s, "other_ws", "ses_1");
         poll_visible(&mut s, 2.0, true, &mut tx);
         assert!(!s.status_services.jobs.loading());
 
         // Burst within coalesce window waits until deadline then issues one GET.
         for _ in 0..5 {
-            s.status_services
-                .event(&WorkspaceEvent::SessionJobsChanged {
-                    workspace_id: "owned".into(),
-                    session_id: "ses_1".into(),
-                });
+            emit_jobs_changed(&mut s, "owned", "ses_1");
         }
         poll_visible(&mut s, 1.05, true, &mut tx);
         assert!(!s.status_services.jobs.loading());
@@ -904,11 +911,7 @@ fn coalesces_event_bursts_for_expanded_session_and_handles_refusals_and_retry() 
         let req = http.accept().await;
         // Burst during flight coalesces into one trailing refresh.
         for _ in 0..4 {
-            s.status_services
-                .event(&WorkspaceEvent::SessionJobsChanged {
-                    workspace_id: "owned".into(),
-                    session_id: "ses_1".into(),
-                });
+            emit_jobs_changed(&mut s, "owned", "ses_1");
         }
         req.reply(200, single_job_json("job_a", "ses_1", "video", "running"))
             .await;
