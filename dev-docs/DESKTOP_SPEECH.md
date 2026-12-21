@@ -155,6 +155,25 @@ before the client applies a late result.
 - Runtime (`hex/service.rs`, `hex/http.rs`): before starting a new `service --embedded` child, Rune verifies the cached installation again. On macOS this rechecks the Developer ID signature and the pinned `Info.plist` version (`hex/manifest.rs`). Rune starts the child via `codenomad_host_process::OwnedProcess` with a file-stamp integrity snapshot (`file_stamp::check_plain_directory`), authenticated IPv4 loopback, private support directory, and a rejecting local proxy (`RejectProxy`). Timeouts are `STARTUP_TIMEOUT = 10 s`, `TRANSCRIBE_TIMEOUT = 120 s`, and `IDLE_TIMEOUT = 180 s` (3 minutes idle retirement, also stopped on engine deselection or app exit). A missing or tampered component fails closed without calling any model-installation endpoint.
 - The Hex artifact matrix covers Windows x64/arm64, Apple Silicon on macOS 15+ (Darwin major >= 24), and Linux x64/arm64 with glibc 2.36+ (`ldd --version`) and the upstream executable's runtime libraries. This matrix is separate from [the published CodeNomad download targets](../docs/help/downloads.json). Intel macOS, older macOS, musl, older glibc and Android have no eligible Hex release.
 
+### Preparing Hex again after cancellation
+
+The [preparation task](../packages/rune-app/src/platform/speech/hex/prepare/pipeline.rs)
+holds a loopback listener while it checks and installs artifacts. The
+[Rust lock](../packages/rune-app/src/platform/speech/hex/prepare/storage.rs)
+and [Node lock](../packages/desktop-speech/hex-cache.mjs) derive the same port
+from the cache path. A child process can briefly keep a copy of the listener
+after the task releases its own handle.
+
+On `AddrInUse`, Rust retries the same port ten times at 25 ms intervals.
+Cancellation or speech shutdown interrupts the wait. Continued contention
+returns `Busy`; other bind errors return `Failed`. After acquiring the lock,
+the task checks the plan again before modifying artifacts.
+
+Compare the [two tests](../packages/rune-app/src/platform/speech/hex/prepare/tests.rs):
+one cancels during verification and replaces the file immediately. The other
+holds a duplicate listener across the first attempt, releases it, then keeps
+the new listener open to verify that a competing preparation stays excluded.
+
 ## Qualification
 
 Record the OS release/distribution and architecture, engine, input language, and whether the check used simulated replies, a local audio clip or a live microphone. Run EN and FR separately. For a prepared local Hex engine, verify offline inference, cancellation and idle shutdown; for live voice, qualify with real provider keys and a physical microphone separately from simulated tests.

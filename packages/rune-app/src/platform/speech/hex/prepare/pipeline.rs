@@ -135,7 +135,9 @@ async fn run_prepare(
     events: &Sender<HexPrepareEvent>,
     wake: &Wake,
 ) -> Result<(), RunError> {
-    let _lock = acquire_cache_lock(root)?;
+    let _lock = super::super::super::cancellable_or_shutdown(cancel, acquire_cache_lock(root))
+        .await
+        .ok_or(RunError::Cancelled)??;
     let (version_dir, engine_dir, engine_spec, mut parts) =
         inspect_parts(root).ok_or(HexPrepareError::Failed)?;
     let current_id = plan_id_for_parts(&parts);

@@ -3,6 +3,7 @@ use std::{
     io::Write,
     net::TcpListener,
     path::Path,
+    time::Duration,
 };
 
 use codenomad_client::speech::sha256_bytes_hex;
@@ -22,20 +23,27 @@ use super::{HexPrepareError, normalize_lock_spelling};
 #[cfg(target_os = "macos")]
 const MAC_CODESIGN_REQUIREMENT: &str = r#"anchor apple generic and identifier "anomaly.hex" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "5NZ4Q7NXJ4""#;
 
-pub(super) fn acquire_cache_lock(root: &Path) -> Result<TcpListener, HexPrepareError> {
+pub(super) async fn acquire_cache_lock(root: &Path) -> Result<TcpListener, HexPrepareError> {
     fs::create_dir_all(root).map_err(|_| HexPrepareError::Failed)?;
     let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let spelling = normalize_lock_spelling(&canonical.to_string_lossy(), cfg!(windows));
     let digest = sha256_bytes_hex(spelling.as_bytes());
     let prefix = u16::from_str_radix(&digest[..4], 16).unwrap_or(0);
     let port = 16_384 + (prefix % 16_384);
-    TcpListener::bind(("127.0.0.1", port)).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::AddrInUse {
-            HexPrepareError::Busy
-        } else {
-            HexPrepareError::Failed
+    // A concurrent fork can briefly hold a copy of the previous listener until exec.
+    // Keep the shared port fixed so another preparation still excludes us.
+    let mut retries = 10;
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(lock) => return Ok(lock),
+            Err(err) if err.kind() != std::io::ErrorKind::AddrInUse => {
+                return Err(HexPrepareError::Failed);
+            }
+            Err(_) if retries == 0 => return Err(HexPrepareError::Busy),
+            Err(_) => retries -= 1,
         }
-    })
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
 
 pub(super) fn publish_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
