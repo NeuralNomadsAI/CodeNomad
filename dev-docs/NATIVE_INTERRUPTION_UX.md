@@ -274,7 +274,8 @@ closed choices).
   selectable plain-text copy (`copy_html(false)`), read-only tasks
   (`tasks_read_only`), no links or external loading, and disabled diagram/math
   renderers. Links, images, reference definitions, tables (including bare-CR
-  and paragraph-interrupting delimiter lines), raw HTML, `$` / `\(` / `\[` math
+  and paragraph-interrupting delimiter lines), raw HTML, `[~]` active-task
+  markers, `$` / `\(` / `\[` math
   delimiters, special or non-simple fence tags (`mermaid`, `math`, `latex`,
   `tex`, `diff`, `patch`, or any attribute/punctuation metadata), deep nesting,
   or prompts over 10,000 UTF-16 units fall back to full untrimmed selectable

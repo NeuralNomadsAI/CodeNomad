@@ -40,7 +40,7 @@ pub fn question_prompt_markdown(key: &str, prompt: &str) -> El {
         return question_prompt(prompt).selectable(true).key(key.to_owned());
     }
     rune::memo(key.to_owned(), (layout::appearance_key(), prompt), || {
-        if !admit_question_markdown(prompt) {
+        if !admit_candidate_markdown(prompt) {
             return question_prompt(prompt).selectable(true);
         }
         render_question_markdown(prompt)
@@ -93,13 +93,15 @@ fn needs_markdown_admission(prompt: &str) -> bool {
         && may_contain_markdown(prompt)
 }
 
+#[cfg(test)]
 fn admit_question_markdown(prompt: &str) -> bool {
+    needs_markdown_admission(prompt) && admit_candidate_markdown(prompt)
+}
+
+fn admit_candidate_markdown(prompt: &str) -> bool {
     #[cfg(test)]
     ADMISSION_RUNS.with(|n| n.set(n.get() + 1));
 
-    if !needs_markdown_admission(prompt) {
-        return false;
-    }
     if prompt
         .encode_utf16()
         .take(MAX_QUESTION_MARKDOWN_UTF16 + 1)
@@ -108,7 +110,7 @@ fn admit_question_markdown(prompt: &str) -> bool {
     {
         return false;
     }
-    if has_math_delimiter(prompt) || has_table_delimiter_line(prompt) {
+    if has_math_delimiter(prompt) || prompt.contains("[~]") || has_table_delimiter_line(prompt) {
         return false;
     }
 
@@ -300,6 +302,7 @@ mod tests {
             "**Matrix**\r| A | B |\r|---|---|\r| 1 | 2 |",
             "**Keep** <!-- hidden comment -->",
             "**Keep** <details>extra</details>",
+            "- [~] Check config",
             "```mermaid\ngraph TD; A-->B\n```",
             "```diff\n-old\n+new\n```",
             "```math\nx + y\n```",
