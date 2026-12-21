@@ -322,6 +322,7 @@ export function createFixtureServer(ctx) {
           `${base}session/${ctx.cleanupSession}/permission`, `${base}session/${ctx.cleanupSession}/form`,
         ].includes(p))) return json({location:{directory},data:[]})
         if (p === '/api/speech/capabilities') return json({available:false,configured:false})
+        if (!url.search && p === '/api/direct/threads') return json({threads:[]})
       }
       if (ctx.websearchKey && p === `/api/workspaces/${project.id}/websearch-settings`) {
         return json({location:{directory},effective:null,scopes:[

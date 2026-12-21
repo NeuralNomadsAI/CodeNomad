@@ -141,6 +141,7 @@ const server = createServer(async (req, res) => {
       return json({changed:true})
     }
     if (p === '/api/speech/capabilities') return json({available:false})
+    if (req.method === 'GET' && !url.search && p === '/api/direct/threads') return json({threads:[]})
     if (p.startsWith('/api/workspaces/catalogue/')) return json({})
     if (files.has(p)) {
       const filename = p === '/' ? '/index.html' : p

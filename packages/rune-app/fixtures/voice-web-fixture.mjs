@@ -24,7 +24,8 @@ const tts = '/api/speech/synthesize/stream'
 const failures = []
 let held, requests = 0
 const server = createServer(async (req,res) => {
-  const p = new URL(req.url,'http://127.0.0.1').pathname
+  const url = new URL(req.url,'http://127.0.0.1')
+  const p = url.pathname
   const json = body => res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(body))
   const body = async () => {
     let raw = ''
@@ -61,6 +62,7 @@ const server = createServer(async (req,res) => {
     if (p === '/workspaces/catalogue/instance/api/form') return json({location:{directory},data:[]})
     if (p === '/api/speech/capabilities') return json({available:true,configured:true,supportsTts:true,
       supportsStreamingTts:true,ttsFormats:['mp3'],streamingTtsFormats:['mp3']})
+    if (req.method === 'GET' && !url.search && p === '/api/direct/threads') return json({threads:[]})
     if (p === tts || p === '/probe.mp3') {
       if (p === tts) {
         assert.equal(req.method,'POST')
