@@ -57,12 +57,37 @@ capture also blocks the saved target.
 
 ## Workspace file-path targets
 
-Search for `sstrf` in the [file-search fixture](../packages/rune-app/src/shell/command_palette/file_tests.rs) with the Files panel hidden and no active session on worktree `wt-a`, or trace `foo.rs` across a switch from `wt-a` to `wt-b`.
+Search for `sstrf` in the [file-search fixture](../packages/rune-app/src/shell/command_palette/file_tests.rs)
+with the Files panel hidden and no active session on worktree `wt-a`.
 
 1. **Resolve the exact checkout.** [`workspace_path_target`](../packages/rune-app/src/files/path_search.rs) and borrowed [`workspace_path_matches`](../packages/rune-app/src/files/path_search.rs) bind the active occurrence's selected Workspace checkout without falling back to the repository root, sharing host and saved-server checks with session targets through [`Launcher::authorizes_active_backend`](../packages/rune-app/src/launcher/projects.rs). Detaching a worktree session clears `backend.session_directory` in [`files::Ui::detach_session`](../packages/rune-app/src/files/ui.rs) so `session_checkout` does not remain pending.
 2. **Fetch on demand without listing fallback.** [`files.rs`](../packages/rune-app/src/shell/command_palette/files.rs) caches query validation on edits and composition end so steady-state `poll` revalidates by borrow without reallocating, debounces typing by 150 ms, and issues `Backend::prompt_files(directory, query)` (`GET /files/search`) on `Reads::visible` with `cancellable`. Empty, `.`/`./`, trailing-`/`, out-of-bounds and IME-composing queries skip reads; close, query edits, target changes and auth loss cancel any pending read and clear results.
 3. **Preserve server order and read identity.** `WorkspacePathTarget::filter_matches` excludes directories, protected `.git` segments and non-previewable paths (including backslashes on POSIX) while keeping server order (up to 100 entries). Each settled batch stamps a monotonic non-reusable token and shared `Rc<WorkspacePathTarget>` into `FileTarget` (`EntryId::File(FileTarget)`) under trailing `Group::Files` (`commandPalette.category.files`), rendering file labels and directory descriptions with `literal_direction()` in RTL locales while leaving other groups untouched.
 4. **Stay inert across checkouts and protect reader state.** Switching from `wt-a` to `wt-b` under the same query produces a distinct `FileTarget` token, so `Enter` on an older pinned selection and clicks on stale `wt-a` rows remain inert while `wt-b` stays navigable. [`open_workspace_path`](../packages/rune-app/src/files/path_search.rs) revalidates identity, leaves an already-open target in place, and shares [`reader_transition_blocked`](../packages/rune-app/src/files/mod.rs) with `close_clean_docked_preview` to block replacing the reader during `Editor::pending()` (`Intent::Checking`), reader IME composition, confirmations and desktop detach/redock transitions (`document_window.pending`).
+
+### When does Enter open the first file?
+
+The `sstrf` fixture checks three moments. Press **Enter** while the
+request is pending: the palette stays open. Resolve the request before
+rendering the results: [`execute_selected`](../packages/rune-app/src/shell/command_palette/mod.rs)
+still has no target. Once the Files group appears, the
+[mount callback](../packages/rune-app/src/shell/command_palette/view.rs)
+pins `session_transfer.rs` and leaves focus in the search field. Press
+**Enter** again to open the reader on `wt-a`. The Files panel stays
+hidden and the launcher still has no selected conversation.
+
+The callback requires `Selection::InitialEmpty` for the same query
+generation, only file results and a [still-current first file](../packages/rune-app/src/shell/command_palette/files.rs).
+The probe key includes the read token. On mount it checks the input
+scope and first file without ranking the list again.
+
+- Search for `settings`. The command stays selected when `src/settings.rs`
+  arrives. **End** selects the file at the bottom.
+- Search for `quux` and switch from `wt-a` to `wt-b` without editing the
+  query. Both return `quux.rs`. The [selection lookup](../packages/rune-app/src/shell/command_palette/targets.rs)
+  loses the pinned target from `wt-a`. The search field has no active
+  descendant. **Enter** and a click using the old row ID leave the reader
+  closed. **End**, then **Enter**, opens `quux.rs` on `wt-b`.
 
 ## Settings navigation targets
 
@@ -101,7 +126,7 @@ Settings section entries carry `settings.title` as search context and their sect
 ## Keyboard, shortcuts and accessibility
 
 - Typing updates the filtered list and `activeDescendant` on the search input without executing any command; non-empty valid queries schedule a debounced, cancellable Workspace file-path read for the active checkout. Activation requires explicit `Enter` (non-repeat, when focus is outside the close button) or a pointer click on an enabled row.
-- Selection is pinned by stable `EntryId` (command ID, full `SessionTarget`, or identity-bound `FileTarget`) on open, query edits, clear and navigation (`Selection::Pinned` / `Selection::InitialEmpty(generation)` / `Selection::Empty`). Async changes under the selection never redirect `Enter` or a click to a different action: a pinned target stays pinned when late file results arrive, if the pinned target disappears or belongs to a superseded checkout/read token `resolve_selection` returns `None` so `Enter` stays inert, and `Enter` pressed while file results are still pending or not yet displayed stays inert without replay. When a query starts with no command or session matches (`Selection::InitialEmpty(generation)`) and only `Group::Files` arrives for that exact query generation, `view.rs` mounts a results-token-keyed `layout_probe` whose `on_mount` callback verifies scope, query generation and live first file in O(1) and promotes selection to that first `FileTarget` without changing search field focus or recomputing all entries.
+- A pinned `EntryId` identifies a command, a session target or a file target. If that entry disappears, `resolve_selection` returns `None` and **Enter** stays inert. An initially empty selection can [acquire the first displayed file](#when-does-enter-open-the-first-file). An earlier key press is never replayed.
 - When the top search result is a disabled exact match, default selection stays on that row so `Enter` remains inert instead of implicitly running another command.
 - `ArrowDown`, `ArrowUp`, `Home`, `End` navigate all visible rows (including disabled rows so their states remain reachable) and suppress stale hover updates under a stationary pointer. Disabled rows stay inert on `Enter` and click.
 - Effective shortcuts resolve live through `settings::shortcut_label`, reflect overrides and disabled bindings, and expose assistive metadata through `El::shortcut_hint` while keeping row accessible names independent of the binding.
