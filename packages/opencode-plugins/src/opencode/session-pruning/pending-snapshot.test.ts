@@ -209,7 +209,8 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   })
   syncBuiltinESMExports()
   const entries: Array<{ id: string; methods: string[]; closed: boolean }> = []
-  const tools: Array<{ closed: boolean }> = []
+  const tools: Array<{ closed: boolean; names: string[] }> = []
+  const activeTools = () => tools.filter(entry => !entry.closed).flatMap(entry => entry.names).sort()
   let rejectNew = false
   const register = (definition: { id: string; methods: object }) => Effect.gen(function* () {
     if (rejectNew && definition.id === "codenomad.pending-requests") return yield* Effect.fail(new Error("Fixture registration failure"))
@@ -220,9 +221,9 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
     return { dispose, events: { emit: () => Effect.void } }
   })
   const tool = { reload: () => Effect.void, transform: (transform: (editor: any) => void) => Effect.gen(function* () {
-    const entry = { closed: false }
+    const entry = { closed: false, names: [] as string[] }
     transform({ add: (definition: any) => {
-      assert.equal(definition.name, "session_search")
+      entry.names.push(definition.name)
       assert.deepEqual(definition.options, { namespace: "codenomad", codemode: true })
     } })
     tools.push(entry)
@@ -261,6 +262,7 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   assert.deepEqual(entries[1].methods, ["snapshot"])
   assert.deepEqual(entries[2].methods, ["list"])
   assert.equal(tools.length, 2)
+  assert.deepEqual(activeTools(), ["direct", "session_search"])
   await fs.writeFile(b, "")
   await fs.unlink(a)
   await tick(() => completedWrites.has(`${b}.ready`))
@@ -277,6 +279,7 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   await delay(20)
   assert.equal(entries.length, 6, "Stable presence must not double-register")
   assert.equal(tools.length, 4)
+  assert.deepEqual(activeTools(), ["direct", "session_search"])
   await close()
   assert(entries.every(entry => entry.closed))
   assert(tools.every(entry => entry.closed))
@@ -294,5 +297,5 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   rejectNew = true
   await assert.rejects(Effect.runPromise(Effect.scoped(desktopPlugin(directory).effect(ctx))), /Fixture registration failure/)
   assert(entries.every(entry => entry.closed), "Failed partial setup must close the original Promise RPC scope")
-  assert(tools.every(entry => entry.closed), "Failed partial setup must close the search tool scope")
+  assert(tools.every(entry => entry.closed), "Failed partial setup must close all tool scopes")
 })
