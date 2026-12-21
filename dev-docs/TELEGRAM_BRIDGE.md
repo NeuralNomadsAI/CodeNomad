@@ -4,7 +4,7 @@ The native Telegram bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads b
 
 ## Storage, secrets and host-only administration
 
-- State is persisted atomically under `<data>/telegram-bridge.json` (`packages/server-rs/src/telegram/store.rs`) using owner-only permissions (`fs_util::private_io`) and a 512 KiB store ceiling with automatic FIFO compaction of mirrored-message and callback lookup rings.
+- The [store](../packages/server-rs/src/telegram/store/mod.rs) writes `<data>/telegram-bridge.json` atomically through [private file I/O](../packages/server-rs/src/fs_util/private_io.rs). The 512 KiB limit includes the lookup tables for mirrored messages and callbacks. Compaction discards the oldest records first. The JSON contains the bot token in plaintext. Protect the file and its backups as credentials.
 - The bot token (`<digits>:<secret>`) is verified live via `getMe` before persistence, stays server-side, and is sanitized out of transport and API error descriptions. Status responses expose only `maskedToken` (`<bot_id>:***`), `botId`, and `botUsername`.
 - HTTP administration routes (`/api/telegram/*` in `packages/server-rs/src/telegram/routes.rs`) mount strictly on the local loopback listener, carry `Cache-Control: no-store` across local, preview-host, and remote middlewares (`auth_types::is_telegram_path`), and remain host-only (`LOCAL_ONLY_PREFIXES` in `auth/remote_admin.rs`):
   - `GET /api/telegram/status`: current configuration mask, runtime state, paired chats, active pairing preview (`expiresAt`, `remainingAttempts`), and thread bindings.
@@ -15,6 +15,22 @@ The native Telegram bridge mirrors [Direct channel](DIRECT_CHANNEL.md) threads b
   - `PUT /api/telegram/bindings/{threadId}` / `DELETE /api/telegram/bindings/{threadId}`: binds or unbinds an existing Direct thread to a paired `(chatId, optional messageThreadId)` topic.
 - `crates/codenomad-client/src/telegram.rs` provides the typed cross-platform client contract (desktop, mobile, `wasm32`).
 - State mutations emit a minimal `telegram.statusUpdated` SSE event (`configured`, `enabled`, `running`, `pairedCount`).
+
+## The bot stopped receiving messages
+
+Check `running` and `lastError` in the local status response. The
+[worker](../packages/server-rs/src/telegram/worker.rs) keeps a `getUpdates`
+request open for up to 25 seconds on Telegram's side. Telegram can answer
+as soon as an update arrives. Most transport failures delay the next attempt
+by 1, 2, 5, 15 and then 30 seconds. An unauthorized response pauses polling
+until configuration changes or the worker stops.
+
+In the [bot switch test](../packages/server-rs/src/telegram/bridge_tests.rs),
+the first bot receives a 401. Configuring a different bot wakes the worker
+and clears the pairings, thread bindings and default chat. The old worker's
+offset update is ignored. The new bot processes update 50 and reports
+`running: true`, but the sender needs to pair again before a prompt can
+reach the session.
 
 ## One-time pairing and sender authorization
 
