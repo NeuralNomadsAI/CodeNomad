@@ -94,6 +94,33 @@ See [remote opening ownership](PROJECTS.md#remote-opening-ownership).
 
 ## A finished conversation still shows Working
 
+First identify the session that still looks busy. The
+[workspace poll](../packages/rune-app/src/workspace/state/polling.rs)
+processes a hidden tab's cached conversation and the sidebar's activity
+markers separately.
+
+### The hidden tab's own conversation
+
+The [cached tab fixture](../packages/rune-app/src/workspace/state/observation.rs)
+queues ten text deltas for `m_bg`, then `Event::Done`. Keep the tab hidden
+and compare two frames:
+
+1. `poll_cached` gives each cached conversation a budget of eight events.
+   The first frame consumes eight deltas and leaves the conversation
+   streaming. [`drain_chat`](../packages/rune-app/src/chat/events/drain.rs)
+   returns `!drained` because the loop reached its limit before observing
+   an empty queue. [`HiddenChatPoll`](../packages/rune-app/src/chat/events/mod.rs)
+   carries that result as `has_more`. If any cached conversation sets it,
+   `poll_cached` requests another frame with `wake_after(Duration::ZERO)`.
+2. The next frame consumes the remaining two deltas and
+   [handles `Done`](../packages/rune-app/src/chat/events/dispatch.rs),
+   setting `Phase::Ready`. The fixture now has a clear Working indicator
+   and no pending wake. If the indicator persists, also check whether
+   [the cached agent](../packages/rune-app/src/workspace/cache.rs) is
+   online and running.
+
+### A child in the sidebar
+
 Check whether the sidebar requested `/api/session/active` after the last
 change of observer. In the [replacement test](../packages/rune-app/src/workspace/state/idle_markers/tests/owner_move_reconnect.rs),
 `ses_parent` and `ses_child` finish between two catalogue observers. A
