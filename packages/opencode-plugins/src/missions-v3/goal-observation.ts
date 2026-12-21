@@ -195,16 +195,29 @@ export function executionStart(mission: MissionDocV3) {
     mission.goal?.dispatchedAt ?? 0, mission.goal?.activatedAt ?? 0)
 }
 
-/** Between scheduled admission and dispatch the only ID is an exclusion.
+/** Carry only the previous Goal identity as an exclusion marker into the next
+ * pass; ownership, arming windows, and child-wait receipts belong to the settled pass. */
+export function resetGoalForNextPass(goal: NonNullable<MissionDocV3["goal"]>, ts: number) {
+  const armingPreviousID = goal.goalID ?? goal.armingID ?? goal.observedID ?? goal.armingPreviousID
+  return {
+    ...(armingPreviousID !== undefined ? { armingPreviousID } : {}),
+    restartResumes: 0,
+    updatedAt: ts,
+  }
+}
+
+/** Between pass admission and dispatch the only ID is an exclusion.
  * A pause seen here cannot wake the new pass or prove its opening ended. */
 export function inheritedPause(mission: MissionDocV3, goal: Goal.State | null) {
   return goal?.status === "paused" && !!mission.goal?.armingPreviousID && mission.goal.armingAt === undefined
 }
 
 export function beforeArming(mission: MissionDocV3, goal: Goal.State | null, purpose?: "settlement") {
-  if (!goal) return false
-  if (purpose !== "settlement" && inheritedPause(mission, goal)) return true
   const saved = mission.goal
+  // Idle after the opening can settle a pass even when the Goal command failed.
+  if (purpose !== "settlement" && saved?.armingPreviousID && saved.armingAt === undefined
+    && (!goal || goal.id === saved.armingPreviousID || goal.status === "paused")) return true
+  if (!goal) return false
   if (saved?.armingAt !== undefined) {
     // A terminal sample after a new command can end an idle pass without
     // proving who created the goal. Resume and native control still bind IDs.

@@ -8,7 +8,7 @@ import { preserveAccounting } from "./budget-attribution"
 import { canCheckChildWake, childWaitBoundToPass, matchesChildWait, pendingChildRepair } from "./child-wait"
 import { collectResumeOpenings, decideResumeNode, heldResumeNodes, initResumeGuards } from "./delivery-decision"
 import type { EventEvaluatorDeps } from "./events"
-import { beforeArming } from "./goal-observation"
+import { beforeArming, resetGoalForNextPass } from "./goal-observation"
 import { IdlePublication } from "./idle-publication"
 import { cleanupManagedSessions } from "./managed-sessions"
 import { movingCalendar, withRegistrationMove } from "./registration-batches"
@@ -700,7 +700,7 @@ export class MissionRuntimeV3 {
           ...(cur.autonomy ? { autonomy: begin(runID, startedAt, cur.autonomy.tokenBudget) } : {}),
           schedules: launchBudgetSpent(cur, startedAt, 1) ? cur.schedules.map(s => ({ ...s, enabled: false }))
             : liveRules ? reactivatedSchedules(cur, liveRules) : cur.schedules,
-          ...(cur.goal ? { goal: { ...cur.goal, childWait: undefined, childResult: undefined, restartResumes: 0, updatedAt: startedAt } } : {}),
+          ...(cur.goal ? { goal: resetGoalForNextPass(cur.goal, startedAt) } : {}),
           runs: [...cur.runs, { id: runID, trigger: "manual", status: "running", startedAt }],
         }
       }).catch(async error => {
