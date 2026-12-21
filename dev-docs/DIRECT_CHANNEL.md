@@ -48,7 +48,9 @@ prompt POST across both requests.
 
 [`prepare_user_reply`](../packages/server-rs/src/direct/store.rs) persists a
 pending reply with a stable `opencodeMessageId` before dispatch. While the
-reply remains in the thread, the same client ID retrieves that stored reply.
+reply remains in the thread, the same client ID retrieves that stored reply
+only when `(text, inReplyTo, choiceId, sourceRef)` match; reusing an existing
+client ID for a different reply payload returns HTTP `409 Conflict`.
 An already delivered reply returns immediately. After a recorded attempt,
 [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs) checks
 `GET /api/session/{sessionId}/message/{messageId}` on the pinned endpoint:
@@ -59,16 +61,22 @@ An already delivered reply returns immediately. After a recorded attempt,
 | 404 with `MessageNotFoundError` matching both IDs | Run the send checks again and reuse the OpenCode ID. |
 | Generic 404, malformed success or transport failure | Keep delivery failed and skip the POST. |
 
-For a fresh attempt, the server writes the [session environment](SESSION_ENVIRONMENT.md)
-and refreshes Supervised permissions if needed. It rechecks the caller, endpoint,
-workspace, directory and permission state before recording the attempt and
-sending `POST /api/session/{sessionId}/prompt`. In the fixture, moving the
+For a fresh attempt, [`deliver_reply`](../packages/server-rs/src/direct/delivery.rs)
+acquires the same session-cleanup (`app.session_cleanup.enter_mutation`) and
+worktree/session mutation (`worktrees::fence::admit`) guards as the OpenCode
+proxy, re-verifying the caller, endpoint, workspace, checkout identity and
+session target under those guards before writing the
+[session environment](SESSION_ENVIRONMENT.md) and refreshing Supervised
+permissions if needed, and again before recording the attempt and sending
+`POST /api/session/{sessionId}/prompt`. Both guards stay held through the
+upstream prompt POST so concurrent blank-session cleanup, worktree deletion
+or session moves cannot race with delivery. In the fixture, moving the
 session outside the owned project after the environment PUT stops that POST.
 
 ## Rune shell UI
 
 - `packages/rune-app/src/shell/direct.rs` (`view.rs`) and `crates/rune-theme-codenomad/src/shell/direct.rs` mount **Direct** (`Fil direct`) between Notifications and Remote Control in the tab strip (`shell/tab_strip.rs`), launcher header (`shell/mod.rs`), and narrow-viewport overflow menu (`shell/tab_strip_menu.rs`, where Direct becomes `last_item_key` when Remote Control is absent and keeps its own unread counter while the collapsed trigger sums unread counts).
-- The floating panel (bottom sheet on mobile viewports `<= 720 px`) integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry, and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
+- The floating panel (bottom sheet on mobile viewports `<= 720 px`) integrates the inbox (`All` / `Needs reply` filters) and thread view with Back navigation, `Escape` step-back/close, focus restoration to the active trigger, per-thread draft preservation across view switches and panel closes, `sourceRef` preservation on replies and quick-reply choices, idempotent `clientMessageId` reuse on failed-reply retry (scoped to matching text, `inReplyTo`, and `sourceRef`, and reconciled when a refreshed thread already shows the persisted reply), and `POST /api/direct/threads/{id}/read` scoped strictly to the last message ID actually rendered in Thread view.
 
 ### Switching threads during a read
 

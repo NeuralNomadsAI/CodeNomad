@@ -77,6 +77,7 @@ pub enum StoreError {
     NotFound(&'static str),
     Forbidden(&'static str),
     Invalid(&'static str),
+    Conflict(&'static str),
     Io(String),
 }
 
@@ -294,13 +295,21 @@ impl DirectState {
             .position(|t| t.id == input.thread_id)
             .ok_or(StoreError::NotFound("Direct thread not found"))?;
 
-        // Idempotency lookup: if this (thread_id, client_message_id) already exists, never create a duplicate.
+        // Idempotency lookup: if this (thread_id, client_message_id) already exists, reuse it only
+        // for a matching reply payload; refuse conflicting reuse so a new reply is never swallowed.
         if let Some(existing) = inner.threads[idx]
             .messages
             .iter()
             .find(|m| m.sender == Sender::User && m.client_message_id.as_deref() == Some(&input.client_message_id))
             .cloned()
         {
+            if existing.text != input.text
+                || existing.in_reply_to != input.in_reply_to
+                || existing.choice_id != input.choice_id
+                || existing.source_ref != input.source_ref
+            {
+                return Err(StoreError::Conflict("clientMessageId was already used for a different reply"));
+            }
             let choice_label = resolve_choice_label(
                 &inner.threads[idx],
                 existing.in_reply_to.as_deref(),

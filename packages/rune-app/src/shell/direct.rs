@@ -12,8 +12,8 @@ use crate::{State, backend::Backend, platform};
 use codenomad_client::{
     Receiver, bounded,
     direct::{
-        self, DirectMessage, DirectThread, DirectThreadSummary, Error, ReplyRequest, ReplyResponse,
-        SourceRef,
+        self, DeliveryStatus, DirectMessage, DirectThread, DirectThreadSummary, Error,
+        ReplyRequest, ReplyResponse, Sender, SourceRef,
     },
     push::{self, PushAlertKind, PushRouteTarget},
 };
@@ -48,6 +48,14 @@ pub(super) struct InFlightThread {
     pub(super) thread_id: String,
     pub(super) rx: Receiver<Result<DirectThread, Error>>,
     pub(super) _cancel: codenomad_client::Sender<()>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PendingDraftRetry {
+    pub(super) text: String,
+    pub(super) in_reply_to: Option<String>,
+    pub(super) source_ref: Option<SourceRef>,
+    pub(super) client_message_id: String,
 }
 
 pub(super) struct InFlightSend {
@@ -90,7 +98,7 @@ pub(crate) struct Host {
     pub(super) thread_in_flight: Option<InFlightThread>,
     pub(super) send_in_flight: HashMap<String, InFlightSend>,
     pub(super) send_error: Option<(String, &'static str)>,
-    pub(super) pending_retry_client_id: HashMap<String, (String, String)>,
+    pub(super) pending_retry_client_id: HashMap<String, PendingDraftRetry>,
     pub(super) pending_choice_client_id: HashMap<(String, String, String), String>,
     pub(super) read_in_flight: Option<InFlightRead>,
     pub(super) pending_push_route: Option<String>,
@@ -101,7 +109,7 @@ pub(crate) struct Host {
     #[cfg(test)]
     pub(super) test_read_requests: Vec<(String, Option<String>)>,
     #[cfg(test)]
-    test_reply_requests: Vec<(String, ReplyRequest)>,
+    pub(super) test_reply_requests: Vec<(String, ReplyRequest)>,
 }
 
 impl Default for Host {
@@ -314,6 +322,54 @@ impl Host {
         self.bump_thread_revision(&tid);
         self.list_loaded = true;
         self.list_error = false;
+        self.reconcile_pending_with_cached_thread(&tid);
+    }
+
+    pub(super) fn reconcile_pending_with_cached_thread(&mut self, thread_id: &str) {
+        if self.is_sending(thread_id) {
+            return;
+        }
+        let Some(thread) = self.details.get(thread_id) else {
+            return;
+        };
+        if let Some(pending) = self.pending_retry_client_id.get(thread_id)
+            && let Some(recorded) = thread.messages.iter().find(|m| {
+                m.sender == Sender::User
+                    && m.client_message_id.as_deref() == Some(pending.client_message_id.as_str())
+            })
+        {
+            let sent_text = pending.text.clone();
+            let delivered = recorded
+                .delivery
+                .as_ref()
+                .is_none_or(|d| d.status != DeliveryStatus::Failed);
+            self.pending_retry_client_id.remove(thread_id);
+            if let Some(draft) = self.drafts.get_mut(thread_id)
+                && draft.text.trim() == sent_text.as_str()
+            {
+                *draft = TextEdit::new("");
+            }
+            if delivered
+                && self
+                    .send_error
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == thread_id)
+            {
+                self.send_error = None;
+            }
+        }
+        self.pending_choice_client_id.retain(|(tid, _, _), cid| {
+            if tid != thread_id {
+                return true;
+            }
+            !thread.messages.iter().any(|m| {
+                m.sender == Sender::User
+                    && m.client_message_id.as_deref() == Some(cid.as_str())
+                    && m.delivery
+                        .as_ref()
+                        .is_none_or(|d| d.status != DeliveryStatus::Failed)
+            })
+        });
     }
 
     fn prune_to_live_threads(&mut self) {
@@ -465,8 +521,10 @@ pub(super) fn submit_draft_reply(s: &mut State, tx: &mut Tx) {
         .direct
         .pending_retry_client_id
         .get(&thread_id)
-        .filter(|(prev_text, _)| prev_text == &text)
-        .map(|(_, cid)| cid.clone());
+        .filter(|prev| {
+            prev.text == text && prev.in_reply_to == in_reply_to && prev.source_ref == source_ref
+        })
+        .map(|prev| prev.client_message_id.clone());
     dispatch_reply(
         s,
         thread_id,
@@ -559,10 +617,15 @@ fn dispatch_reply(
         .filter(|id| !id.trim().is_empty())
         .unwrap_or_else(|| s.shell.direct.next_client_message_id(&backend));
     if let Some(ref sent) = draft_text {
-        s.shell
-            .direct
-            .pending_retry_client_id
-            .insert(thread_id.clone(), (sent.clone(), client_message_id.clone()));
+        s.shell.direct.pending_retry_client_id.insert(
+            thread_id.clone(),
+            PendingDraftRetry {
+                text: sent.clone(),
+                in_reply_to: in_reply_to.clone(),
+                source_ref: source_ref.clone(),
+                client_message_id: client_message_id.clone(),
+            },
+        );
     }
     if let Some(ref ckey) = choice_key {
         s.shell

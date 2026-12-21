@@ -12,6 +12,7 @@ pub enum Error {
     Unauthorized,
     NotFound,
     Invalid,
+    Conflict,
     Unavailable,
 }
 
@@ -191,6 +192,7 @@ fn map_status(status: StatusCode) -> Result<(), Error> {
         StatusCode::OK => Ok(()),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::Unauthorized),
         StatusCode::NOT_FOUND => Err(Error::NotFound),
+        StatusCode::CONFLICT => Err(Error::Conflict),
         StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE => Err(Error::Invalid),
         _ => Err(Error::Unavailable),
     }
