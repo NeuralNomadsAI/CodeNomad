@@ -85,6 +85,7 @@ fn queue_pending_hydration(tab: &mut Entry, snapshot: FormsSnapshot) {
     tab.idle_markers.pending_hydration = Some(PendingHydration {
         workspace_id: tab.project.as_ref().unwrap().id.clone(),
         backend: tab.binding.clone(),
+        watch_id: 0,
         generation: 0,
         started_at: pending_observation(),
         reply,
@@ -136,7 +137,15 @@ fn assert_subproject_direct_request_lookup(form: bool, mode: LookupReplyMode) {
                 },
             )
         };
-        apply_hints(&mut ui, &mut s, 0, [ask("p"), ask("z")].into(), 1.0, false);
+        apply_hints(
+            &mut ui,
+            &mut s,
+            0,
+            0,
+            [ask("p"), ask("z")].into(),
+            1.0,
+            false,
+        );
         poll(&mut s, &mut ui, 2.0, &mut rune::Tx::default());
         assert!(ui.entries[0].idle_markers.has_pending_input_for(sid));
 
@@ -147,7 +156,7 @@ fn assert_subproject_direct_request_lookup(form: bool, mode: LookupReplyMode) {
                 .contains("/workspaces/p/instance/api/session/ses_child")
         );
         if matches!(mode, LookupReplyMode::LateHintBeforeDelete) {
-            apply_hints(&mut ui, &mut s, 0, [ask("p")].into(), 2.1, false);
+            apply_hints(&mut ui, &mut s, 0, 0, [ask("p")].into(), 2.1, false);
         }
         let (status, body) = match mode {
             LookupReplyMode::Deleted | LookupReplyMode::LateHintBeforeDelete => (
@@ -339,6 +348,7 @@ fn assert_cold_close_before_inventories(form: bool, mode: ColdCloseMode) {
             apply_hints(
                 &mut ui,
                 &mut s,
+                0,
                 0,
                 [activity_hint(
                     "n",

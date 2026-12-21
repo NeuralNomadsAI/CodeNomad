@@ -26,6 +26,7 @@ pub(super) fn spawn_active_hydration(
     s: &State,
     backend: Backend,
     project: Project,
+    watch_id: u64,
     generation: u64,
     after: Option<String>,
     started_at: u64,
@@ -63,6 +64,7 @@ pub(super) fn spawn_active_hydration(
     ActiveHydration {
         workspace_id,
         backend: Some(captured),
+        watch_id,
         generation,
         started_at,
         reply,
@@ -74,6 +76,7 @@ pub(super) fn spawn_pending_hydration(
     s: &State,
     backend: Backend,
     project: Project,
+    watch_id: u64,
     generation: u64,
     started_at: u64,
 ) -> PendingHydration {
@@ -105,6 +108,7 @@ pub(super) fn spawn_pending_hydration(
     PendingHydration {
         workspace_id,
         backend: Some(captured),
+        watch_id,
         generation,
         started_at,
         reply,
@@ -284,6 +288,7 @@ pub(super) fn observe_bound_tab(
 pub(super) fn apply_hints(
     ui: &mut Ui,
     s: &mut State,
+    watch_id: u64,
     generation: u64,
     hints: VecDeque<SessionActivityHint>,
     now: f64,
@@ -347,7 +352,11 @@ pub(super) fn apply_hints(
             }
             continue;
         }
-        if entry.idle_markers.watch_generation != generation || activity_overflowed {
+        if entry.idle_markers.watch_id != watch_id
+            || entry.idle_markers.watch_generation != generation
+            || activity_overflowed
+        {
+            entry.idle_markers.watch_id = watch_id;
             entry.idle_markers.watch_generation = generation;
             entry.invalidate_owned_directories();
             entry.idle_markers.schedule_reconnect_hydration();

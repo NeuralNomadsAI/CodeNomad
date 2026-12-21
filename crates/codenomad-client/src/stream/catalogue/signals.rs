@@ -48,6 +48,12 @@ impl Signals {
         let workspace = !self.workspace_overflow.swap(true, SeqCst);
         let favorites = !self.session_favorites.swap(true, SeqCst);
         let ui_state = !self.ui_state.swap(true, SeqCst);
+        let activity = {
+            let mut activity = self.session_activity.lock().unwrap();
+            let was = activity.1;
+            activity.1 = true;
+            !was
+        };
         if self.mark(&self.pending, None)
             | self.mark(&self.providers, None)
             | self.mark(&self.provider_locations, None)
@@ -57,6 +63,7 @@ impl Signals {
             | workspace
             | favorites
             | ui_state
+            | activity
         {
             (self.wake)();
         }
