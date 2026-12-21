@@ -120,19 +120,14 @@ impl SettledSearch {
 }
 
 struct Pending {
-    cancel: Sender<()>,
+    // Dropping the only sender cancels both the permit wait and the request.
+    _cancel: Sender<()>,
     response: Receiver<Result<ContentSearchResult>>,
     workspace: String,
     base: String,
     directory: String,
     query: String,
     case_sensitive: bool,
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        self.cancel.close();
-    }
 }
 
 /// Scoped, cancellable project text search state for Files -> Workspace.
@@ -298,7 +293,7 @@ impl ContentSearch {
         let query = self.query.text.clone();
         let case_sensitive = self.case_sensitive;
         self.pending = Some(Pending {
-            cancel,
+            _cancel: cancel,
             response,
             workspace,
             base,
@@ -351,7 +346,9 @@ impl ContentSearch {
         }
         match pending.response.try_recv() {
             Ok(result) => {
-                let pending = self.pending.take().expect("pending checked above");
+                let Some(pending) = self.pending.take() else {
+                    return false;
+                };
                 match result {
                     Ok(data) => {
                         self.next_result_id += 1;
