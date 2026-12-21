@@ -141,6 +141,57 @@ the language save and its confirmation read fail, yet State still saves
 dark mode. Check each owner's snapshot: `flush()` returns `false` even
 though the appearance change succeeded.
 
+## Which update feed did Info actually check?
+
+Start with the [server preference tests](../packages/rune-app/src/settings/preferences/tests/info.rs).
+Two requests can fail with very different consequences:
+
+- **Lost write response.** Choose Preview, then try Stable while Preview is
+  pending. [Preferences](../packages/rune-app/src/settings/preferences/server.rs)
+  accepts the first choice. The `PATCH /api/storage/config/server` response
+  drops. A `GET` with `authoritative=1` returns `preview` and settles the write.
+- **Failed read before writing.** Choose Preview during a server settings
+  read that returns 503. The choice fails. Once it settles,
+  [Info](../packages/rune-app/src/settings/info.rs) rereads `/api/meta` and
+  finds `stable` with `serverVersion: "after-failure"`.
+
+The [offer tests](../packages/rune-app/src/settings/info/update_tests.rs)
+follow the next decision. After changing feeds, `feed_unconfirmed` hides
+the previous Alpha offer until metadata names a recognized feed. Missing
+metadata, `{}` and `nightly` all leave confirmation pending. Once Stable is
+confirmed, a late Alpha check cannot supply the Stable result.
+
+The [installer](../packages/rune-app/src/platform/updater/install.rs)
+checks the feed again before downloading. If it reports `OfferChanged`
+after an empty poll, [Info](../packages/rune-app/src/settings/info/updater.rs)
+discards the offer and requests new metadata and a new check. See also
+[the launcher's feed check](TAURI_UPDATER.md#the-feed-changes-before-a-download).
+
+### Did the standalone server restart?
+
+[Server controls](../packages/rune-app/src/settings/info/server_admin.rs)
+use the selected server. Its [metadata](../packages/server-rs/src/meta.rs)
+reports `serverSelfUpdate.supported` and `server-restart` separately.
+In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), a
+paired server can check for updates while a paired browser gets a 404.
+
+Follow the [requests](../crates/codenomad-client/src/settings/server_admin.rs)
+to the [standalone server](../packages/server-rs/src/host/upgrade/api.rs):
+
+1. `GET /api/server/update` checks availability. In the
+   [loopback test](../packages/server-rs/src/host/upgrade/tests.rs),
+   the check finds `1.3.0` and leaves the `1.2.1` installation intact.
+2. `POST /api/server/update` runs the upgrade in a separate task that holds
+   the update lock through a client disconnect. A successful upgrade replaces
+   the binary, web files and plugins, then schedules a restart.
+   `POST /api/server/restart` requests a restart on its own. Both return
+   `409 update_in_progress` if the update lock is busy.
+3. `restarting: true` acknowledges the request. The server schedules shutdown
+   after 250 ms and [exits with code 75](../packages/server-rs/src/main.rs)
+   for its supervisor. Info waits three seconds after acknowledgement before
+   requesting fresh metadata. Check the returned server version to confirm
+   the upgrade, especially if the original response was lost.
+
 ## Recovering a Config Files draft
 
 Why can a draft become dirty on reconnect when the text stays the same?

@@ -1,6 +1,6 @@
 use super::{ExternalLink, Preferences};
 use crate::{platform, strings::t};
-use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
+use codenomad_client::{Receiver, Sender, TryRecvError, bounded, settings::info::metadata};
 use rune::{El, Waker};
 #[cfg(any(target_arch = "wasm32", mobile, test))]
 use rune_theme_codenomad::layout;
@@ -137,8 +137,8 @@ impl Info {
         if let Some((_, reply)) = &self.flight {
             let value = match reply.try_recv() {
                 Ok(value) => value,
-                Err(_) if reply.is_closed() => None,
-                Err(_) => return changed,
+                Err(TryRecvError::Closed) => None,
+                Err(TryRecvError::Empty) => return changed,
             };
             self.flight = None;
             self.failed = value.is_none();
