@@ -20,8 +20,10 @@ Las preguntas nativas, los formularios y las solicitudes de permiso se responden
 ## Responder preguntas y formularios {#answer-questions-forms}
 
 1. Expande la solicitud deseada y completa sus campos o selecciona las opciones ofrecidas.
-2. Cuando un campo de selección permite respuestas personalizadas, aparece un campo de texto adicional: escribe allí tu propia respuesta en lugar de una opción ofrecida (o añade valores personalizados en un campo de selección múltiple). Responde todas las preguntas obligatorias.
+2. Cuando un campo de selección permite respuestas personalizadas, aparece un campo adicional para tu propia respuesta. En una pregunta nativa de selección simple se amplía en varias líneas y conserva los saltos de línea y las comas tal como se escriben. En un campo de selección múltiple, separa los valores personalizados con comas. Responde todas las preguntas obligatorias.
 3. Elige **Enviar**; usa **Cancelar** para una pregunta o formulario solo cuando quieras esa cancelación nativa.
+
+Fuera de los campos de texto en una pregunta nativa expandida, `1`–`9` elige una opción: envía de inmediato en una única pregunta de selección simple, alterna opciones en selección múltiple o enfoca el campo personalizado con el número siguiente. `Mayús+Intro` selecciona o alterna sin enviar, e `Intro` avanza o envía cuando todas las preguntas tienen respuesta. En el campo personalizado de una pregunta de selección simple, `Intro` y `Mayús+Intro` insertan un salto de línea, y `Ctrl+Intro` / `Cmd+Intro` envía desde cualquier campo. El envío por teclado se ignora durante 800 ms tras llegar, reemplazarse o reabrirse una pregunta, salvo que interactúes antes en el panel. Los controles con puntero, los permisos y los demás formularios permanecen sin cambios.
 
 Las respuestas parciales y los borradores de rechazo sobreviven a las actualizaciones de la cola y a la navegación entre conversaciones dentro del cliente en ejecución. No son una decisión enviada ni una garantía de recuperación después de borrar los datos del cliente.
 

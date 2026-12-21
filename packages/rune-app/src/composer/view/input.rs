@@ -37,8 +37,7 @@ pub(crate) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) 
 }
 
 pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
-    #[cfg(not(target_arch = "wasm32"))]
-    s.composer.device.cancel_clipboard();
+    s.composer.device.cancel_pending_input();
     #[cfg(target_arch = "wasm32")]
     if enter_shell_from_edit(s, tx, super::super::web_bang::take()) {
         return;
@@ -57,9 +56,20 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_only: bool) {
+    if s.composer.device.busy() {
+        return;
+    }
+    if let Some((range, path, lines)) = s
+        .composer
+        .picker
+        .pending_file_range(&s.draft, index, tab, path_only)
+    {
+        super::super::line_snapshot::start(s, range, path, lines, tx);
+        return;
+    }
     let adds_part = s.composer.picker.attachments_supported()
         && match s.composer.picker.entries.get(index) {
-            Some(Item::File(_)) => !tab,
+            Some(Item::File(_) | Item::FileRange(_, _)) => !tab,
             Some(Item::Agent(_) | Item::Skill(_)) => true,
             _ => false,
         };
@@ -84,8 +94,7 @@ pub(super) fn choose(s: &mut State, tx: &mut Tx, index: usize, tab: bool, path_o
         if tab && s.composer.picker.open() {
             changed(s, tx);
         } else {
-            #[cfg(not(target_arch = "wasm32"))]
-            s.composer.device.cancel_clipboard();
+            s.composer.device.cancel_pending_input();
             s.composer.bump_draft_epoch(&s.draft);
             super::super::draft_changed(s, tx);
         }
@@ -117,6 +126,15 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             || Action::Alternate.matches(s, event, tx)
             || Action::Newline.matches(s, event, tx))
     {
+        return true;
+    }
+    if event.mods == rune::Mods::default()
+        && event.key == Key::Escape
+        && s.composer.device.has_range_snapshot()
+    {
+        if !tx.key_repeat() {
+            s.composer.device.cancel_range_snapshot();
+        }
         return true;
     }
     if tx.key_repeat()
@@ -173,6 +191,13 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             {
                 return true;
             }
+        } else if s.composer.picker.blocks_send()
+            && (matches!(event.key, Key::Enter | Key::Tab)
+                || Action::Send.matches(s, event, tx)
+                || Action::Alternate.matches(s, event, tx)
+                || Action::Newline.matches(s, event, tx))
+        {
+            return true;
         } else if matches!(event.key, Key::Enter | Key::Tab)
             || Action::Send.matches(s, event, tx)
             || Action::Alternate.matches(s, event, tx)

@@ -480,8 +480,11 @@ mod tests {
                 call: "t-await".into(),
             }),
             diff: None,
+            save: vec!["*".into()],
             can_save: true,
             supported: true,
+            detail: None,
+            review_v2: false,
         }]));
         s.agent = Some(agent);
         assert_eq!(s.revision, revision_before);

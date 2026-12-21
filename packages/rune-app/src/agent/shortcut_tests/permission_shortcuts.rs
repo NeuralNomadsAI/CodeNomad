@@ -226,8 +226,8 @@ fn permission_without_save_hides_always_allow_and_blocks_shift_a() {
     rt.frame(0.02);
     assert!(matches!(
         replies.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, None, _), _))
-            if id == "perm-nosave" && decision == "once"
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(review), _), _))
+            if id == "perm-nosave" && decision == "once" && review.diff.is_none()
     ));
 }
 

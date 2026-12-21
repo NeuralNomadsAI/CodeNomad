@@ -2,6 +2,9 @@ use super::CONTROL_READ_BUDGET;
 use super::decode::forms;
 use super::pending_accumulator::PendingRequestsOutcome;
 use super::types::{Action, Form, FormOwner, FormReplyOutcome, PermissionDiff, Snapshot};
+use crate::agent_permissions::review_projection::{
+    PermissionReviewDetail, REVIEW_V2_HEADER, review_proof_v2,
+};
 use crate::{
     backend::Backend,
     history::{Result, valid_id},
@@ -189,7 +192,7 @@ impl Backend {
                 .apply_agent_and_model(agent, reference)
                 .await
                 .map(|_| ()),
-            Action::Permission(id, decision, message, expected_diff, target_session) => {
+            Action::Permission(id, decision, message, expected_review, target_session) => {
                 let session = target_session.as_deref().unwrap_or(&self.session);
                 if !matches!(decision.as_str(), "once" | "always" | "reject")
                     || !valid_id(id)
@@ -199,7 +202,28 @@ impl Backend {
                     return Err("invalid permission reply".into());
                 }
                 let target_path = format!("session/{session}");
+                let mut use_review_v2 = false;
                 if decision != "reject" {
+                    let Some(expected) = expected_review.as_ref() else {
+                        return Err("invalid permission reply".into());
+                    };
+                    if decision == "always" && !expected.save.iter().any(|s| !s.trim().is_empty()) {
+                        return Err("invalid permission reply".into());
+                    }
+                    if matches!(
+                        expected.diff,
+                        Some(PermissionDiff::Deferred | PermissionDiff::Unavailable)
+                    ) || matches!(
+                        expected.detail,
+                        Some(
+                            PermissionReviewDetail::Deferred | PermissionReviewDetail::Unavailable
+                        )
+                    ) {
+                        return Err("invalid permission reply".into());
+                    }
+                    if expected.detail.is_some() && !expected.review_v2 {
+                        return Err("permission review protocol unsupported".into());
+                    }
                     let pending = self
                         .control_get_permissions_for_within(
                             session,
@@ -210,33 +234,73 @@ impl Backend {
                     let Some(permission) = pending.rows.iter().find(|p| p.id == *id) else {
                         return Err("permission is no longer pending".into());
                     };
-                    if !permission.supported {
+                    if !permission.supported || permission.target_session(session) != session {
                         return Err("invalid permission reply".into());
                     }
-                    let current = if permission.diff == Some(PermissionDiff::Deferred) {
+                    if expected.detail.is_some() && !permission.review_v2 {
+                        return Err("permission review protocol unsupported".into());
+                    }
+                    let needs_detail = permission.diff == Some(PermissionDiff::Deferred)
+                        || permission.detail == Some(PermissionReviewDetail::Deferred)
+                        || expected.detail.is_some()
+                        || !permission.review_v2;
+                    let current = if needs_detail {
                         let detail = self.permission_detail_for(Some(session), id).await?;
-                        if !detail.supported {
+                        if !detail.supported || detail.target_session(session) != session {
                             return Err("invalid permission reply".into());
                         }
-                        detail.diff
+                        detail
                     } else {
-                        permission.diff.clone()
+                        permission.clone()
                     };
-                    if current != *expected_diff {
-                        return Err("permission diff changed".into());
+                    if decision == "always" && !current.can_save {
+                        return Err("permission review changed".into());
                     }
+                    let guarded = expected.detail.is_some() || current.detail.is_some();
+                    if guarded && !(expected.review_v2 && current.review_v2) {
+                        return Err("permission review protocol unsupported".into());
+                    }
+                    if expected.review_v2 && !current.review_v2 {
+                        return Err("permission review protocol changed".into());
+                    }
+                    if current.action != expected.action
+                        || current.resources != expected.resources
+                        || current.save != expected.save
+                        || current.diff != expected.diff
+                        || current.detail != expected.detail
+                    {
+                        return Err("permission review changed".into());
+                    }
+                    use_review_v2 = current.review_v2;
                 }
                 // Denial only needs the relay's exact pending-request check.
                 let mut reply = self
                     .client
-                    .post(self.control_url(&format!("{target_path}/permission/{id}/reply")))
-                    .header("x-codenomad-permission-review", "v1");
-                if decision != "reject" {
-                    let patch = PermissionDiff::fingerprint(expected_diff.as_ref())?;
-                    reply = reply.header(
-                        "x-codenomad-permission-diff",
-                        format!("{:x}", Sha256::digest(format!("{session}\0{id}\0{patch}"))),
-                    );
+                    .post(self.control_url(&format!("{target_path}/permission/{id}/reply")));
+                if decision == "reject" {
+                    reply = reply.header("x-codenomad-permission-review", "v1");
+                } else if let Some(expected) = expected_review.as_ref() {
+                    let patch = PermissionDiff::fingerprint(expected.diff.as_ref())?;
+                    if use_review_v2 {
+                        let proof = review_proof_v2(
+                            session,
+                            id,
+                            &expected.action,
+                            &expected.resources,
+                            &expected.save,
+                            &patch,
+                            expected.detail.as_ref(),
+                        )
+                        .ok_or("permission review unavailable")?;
+                        reply = reply
+                            .header("x-codenomad-permission-review", REVIEW_V2_HEADER)
+                            .header("x-codenomad-permission-diff", proof);
+                    } else {
+                        reply = reply.header("x-codenomad-permission-review", "v1").header(
+                            "x-codenomad-permission-diff",
+                            format!("{:x}", Sha256::digest(format!("{session}\0{id}\0{patch}"))),
+                        );
+                    }
                 }
                 let response = reply
                     .json(&json!({"decision":decision,"message":message}))

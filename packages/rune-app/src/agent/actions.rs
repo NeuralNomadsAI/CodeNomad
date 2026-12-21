@@ -152,6 +152,7 @@ impl Ui {
             "once" | "always" => {
                 !self.permissions_locked()
                     && permission.supported
+                    && permission.detail.is_none()
                     && (decision != "always" || permission.can_save)
                     && match &permission.diff {
                         None => true,
@@ -184,10 +185,10 @@ impl Ui {
             && !self.handle.session_id.is_empty()
             && permission.session_id != self.handle.session_id)
             .then(|| permission.session_id.clone());
-        let diff = if decision == "reject" {
+        let review = if decision == "reject" {
             None
         } else {
-            permission.diff.clone()
+            Some(permission.review())
         };
         let message = if decision == "reject" {
             self.reasons
@@ -198,7 +199,7 @@ impl Ui {
             String::new()
         };
         let acted_id = id.clone();
-        let action = Action::Permission(id, decision.into(), message, diff, target_session);
+        let action = Action::Permission(id, decision.into(), message, review, target_session);
         let generation = self.permissions_lane.generation.wrapping_add(1);
         let started = codenomad_client::stream::pending_observation();
         let sender = self
@@ -259,6 +260,63 @@ impl Ui {
             self.act(Action::Cancel(id, owner));
         }
     }
+    pub(super) fn choose_form_option(
+        &mut self,
+        form_id: &str,
+        field_key: &str,
+        value: &str,
+    ) -> bool {
+        if self.forms_mutating() {
+            return false;
+        }
+        self.note_question_interaction(form_id);
+        let Some(d) = self
+            .drafts
+            .get_mut(&(form_id.to_owned(), field_key.to_owned()))
+        else {
+            return false;
+        };
+        d.choose_option(value);
+        true
+    }
+
+    pub(super) fn toggle_multiselect_option(
+        &mut self,
+        form_id: &str,
+        field_key: &str,
+        value: &str,
+        preserved_custom: bool,
+    ) -> bool {
+        if self.forms_mutating() {
+            return false;
+        }
+        let identity = (form_id.to_owned(), field_key.to_owned());
+        if self
+            .drafts
+            .get(&identity)
+            .is_none_or(|d| d.oversized_multiselect_default)
+        {
+            return false;
+        }
+        self.note_question_interaction(form_id);
+        if let Some(d) = self.drafts.get_mut(&identity)
+            && (d.custom.focused || d.custom_was_focused)
+        {
+            d.custom.focused = false;
+            d.custom_was_focused = true;
+        }
+        self.reconcile_custom_focus();
+        let Some(d) = self.drafts.get_mut(&identity) else {
+            return false;
+        };
+        if preserved_custom {
+            d.toggle_preserved_custom(value);
+        } else {
+            d.toggle(value);
+        }
+        true
+    }
+
     pub(crate) fn reconcile_custom_focus(&mut self) -> bool {
         let mut changed = false;
         for form in &self.forms {
@@ -405,6 +463,7 @@ impl Ui {
             self.mission_question = None;
         }
         let mut removed_any = false;
+        self.forget_rendered_request(form, id);
         if form {
             let before = self.forms.len();
             self.forms.retain(|f| f.id != id);

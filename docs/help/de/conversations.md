@@ -71,7 +71,7 @@ Mit **+** und **−** zoomen Sie, und über die Prozentangabe passen Sie das Bil
 | Eingabe | Quelle und Wirkung |
 | --- | --- |
 | Geräteanhang | Auswahl, Ablegen oder Zwischenablage liest Bytes vom Gerät mit der Oberfläche; dies ist kein Serverpfad |
-| Projekt-`@`-Referenz | Wird im Projekt/der Location der Unterhaltung auf dem Backend aufgelöst, einschließlich ihres Worktrees |
+| Projekt-`@`-Referenz | Wird im Projekt/der Location der Unterhaltung auf dem Backend aufgelöst, einschließlich ihres Worktrees. Das Anhängen von `#7` oder `#10-25` und die Auswahl des Ergebnisses hängen eine UTF-8-Textaufnahme dieser Zeilen an (bis zu 5 MiB Lesegröße, zählt zum Anhangsbudget); **Tab** vervollständigt ohne Lesen und **Shift+Enter** behält nur den Pfad |
 | Agentenerwähnung | Hängt die ausgewählte Agentenreferenz an, statt vergangene Nachrichten zu ändern |
 | Skill | Durchsucht die Skills der Location nach Name/Beschreibung und hängt eine entfernbare Skill-Auswahl an |
 

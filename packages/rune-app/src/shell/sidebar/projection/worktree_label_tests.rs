@@ -413,7 +413,10 @@ fn cold_switch_attributes_agent_pending_input_to_active_chat_not_pending_selecti
         resources: vec![],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
+        detail: None,
+        review_v2: false,
     });
     agent.own_permissions_rev = 1;
     s.agent = Some(agent);

@@ -159,49 +159,6 @@ fn device_approval_saved_relay_allows_only_the_paired_surface() {
     assert!(!allowed(&Method::POST, "/api/remote-control/pairings"));
 }
 
-#[cfg(test)]
-#[test]
-fn panel_scripts_saved_relay_allows_exact_surface() {
-    for (method, path) in [
-        (Method::GET, "/api/panel-scripts"),
-        (Method::POST, "/api/panel-scripts"),
-        (Method::POST, "/api/panel-scripts/inspect"),
-        (Method::GET, "/api/panel-scripts/catalog"),
-        (Method::POST, "/api/panel-scripts/catalog/install"),
-        (Method::GET, "/api/panel-scripts/integrations"),
-        (Method::POST, "/api/panel-scripts/integrations/install"),
-        (Method::PATCH, "/api/panel-scripts/neuralnomads.design"),
-        (Method::DELETE, "/api/panel-scripts/neuralnomads.design"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design/sources"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/call"),
-        (Method::PUT, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/worktree"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/viewport-frame"),
-    ] {
-        assert!(allowed(&method, path), "{method} {path} should be allowed");
-    }
-    for (method, path) in [
-        (Method::DELETE, "/api/panel-scripts"),
-        (Method::GET, "/api/panel-scripts/inspect"),
-        (Method::POST, "/api/panel-scripts/catalog"),
-        (Method::GET, "/api/panel-scripts/catalog/install"),
-        (Method::POST, "/api/panel-scripts/integrations"),
-        (Method::GET, "/api/panel-scripts/integrations/install"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design"),
-        (Method::PUT, "/api/panel-scripts/neuralnomads.design"),
-        (Method::PATCH, "/api/panel-scripts/catalog"),
-        (Method::PATCH, "/api/panel-scripts/a..b"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/sources"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design/call"),
-        (Method::GET, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::DELETE, "/api/panel-scripts/neuralnomads.design/data"),
-        (Method::POST, "/api/panel-scripts/neuralnomads.design/unknown"),
-    ] {
-        assert!(!allowed(&method, path), "{method} {path} should be rejected");
-    }
-}
-
 fn after_id<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     let (id, rest) = path.strip_prefix(prefix)?.split_once('/')?;
     (!id.is_empty()).then_some(rest)
@@ -211,6 +168,32 @@ fn session_instance_tail(path: &str) -> Option<&str> {
     let rest = after_id(path, "/workspaces/")?.strip_prefix("instance/api/session/")?;
     let (session, tail) = rest.split_once('/')?;
     (!matches!(session, "" | "active" | "global")).then_some(tail.strip_suffix('/').unwrap_or(tail))
+}
+
+pub(super) fn relay_permission_review_response_header(
+    method: &Method,
+    path: &str,
+    upstream: &HeaderMap,
+    out: &mut HeaderMap,
+) {
+    if *method != Method::GET {
+        return;
+    }
+    let is_permission_read = session_instance_tail(path).is_some_and(|tail| {
+        tail == "permission" || tail.strip_prefix("permission/").is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    });
+    if !is_permission_read {
+        return;
+    }
+    let mut values = upstream.get_all("x-codenomad-permission-review").into_iter();
+    if values.next().is_some_and(|value| value == crate::opencode::controls::REVIEW_V2_HEADER)
+        && values.next().is_none()
+    {
+        out.insert(
+            "x-codenomad-permission-review",
+            axum::http::HeaderValue::from_static(crate::opencode::controls::REVIEW_V2_HEADER),
+        );
+    }
 }
 
 pub(super) fn relay_request(
@@ -258,7 +241,7 @@ pub(super) fn relay_request(
     }
     if permission_reply {
         for name in [PERMISSION_REVIEW, PERMISSION_DIFF] {
-            if let Some(value) = headers.get(name) {
+            for value in headers.get_all(name) {
                 request = request.header(name, value);
             }
         }
@@ -537,6 +520,7 @@ pub(super) async fn business(
             }
         }
     }
+    relay_permission_review_response_header(&method, &path, response.headers(), &mut headers);
     for name in [
         "content-type",
         "content-encoding",

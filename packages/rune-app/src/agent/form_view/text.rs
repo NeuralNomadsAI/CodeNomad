@@ -133,13 +133,11 @@ pub(super) fn bounded_option_description(
             &reveal_accessible,
             locked,
             crate::screen::action_tx(scope, move |s: &mut State, _tx| {
-                if let Some(d) = s
-                    .agent
-                    .as_mut()
-                    .filter(|a| !a.forms_mutating())
-                    .and_then(|a| a.drafts.get_mut(&rid))
-                {
-                    d.reveal_option_description(&rval);
+                if let Some(a) = s.agent.as_mut().filter(|a| !a.forms_mutating()) {
+                    a.note_question_interaction(&rid.0);
+                    if let Some(d) = a.drafts.get_mut(&rid) {
+                        d.reveal_option_description(&rval);
+                    }
                 }
             }),
         )

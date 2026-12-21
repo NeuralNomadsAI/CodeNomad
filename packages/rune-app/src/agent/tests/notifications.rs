@@ -155,9 +155,12 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
         resources: vec![],
         message: String::new(),
         supported: true,
+        save: vec!["*".into()],
         can_save: true,
         tool: None,
         diff: None,
+        detail: None,
+        review_v2: false,
     };
 
     // Order A: permissions succeed while forms fail BEFORE root session arrives.
@@ -439,9 +442,12 @@ fn same_tick_http_result_and_sse_resolution_cancels_notification_before_delivery
             resources: vec![],
             message: String::new(),
             supported: true,
+            save: vec!["*".into()],
             can_save: true,
             tool: None,
             diff: None,
+            detail: None,
+            review_v2: false,
         };
         // Case 1: Pre-resolution HTTP snapshot AND SSE resolution wait in the SAME tick.
         out.try_send(super::super::Result::Permissions(

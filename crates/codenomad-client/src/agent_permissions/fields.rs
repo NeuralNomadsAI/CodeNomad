@@ -1,3 +1,4 @@
+use super::review_projection::{MAX_REVIEW_FIELD_BYTES, MAX_REVIEW_ITEMS};
 use super::truncate_utf8;
 use crate::history::valid_id;
 use serde::de::{
@@ -5,8 +6,8 @@ use serde::de::{
 };
 use std::fmt;
 
-const MAX_FIELD_BYTES: usize = 4096;
-const MAX_RESOURCES: usize = 64;
+const MAX_FIELD_BYTES: usize = MAX_REVIEW_FIELD_BYTES;
+const MAX_RESOURCES: usize = MAX_REVIEW_ITEMS;
 
 pub(super) fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> std::result::Result<(), A::Error> {
     while seq.next_element::<IgnoredAny>()?.is_some() {}
@@ -318,55 +319,48 @@ impl<'de> Visitor<'de> for ResourcesVisitor {
     }
 }
 
-pub(super) struct SaveSeed;
+pub(super) struct SavePatternsSeed;
 
-impl<'de> DeserializeSeed<'de> for SaveSeed {
-    type Value = bool;
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<bool, D::Error> {
-        d.deserialize_any(SaveVisitor)
+impl<'de> DeserializeSeed<'de> for SavePatternsSeed {
+    type Value = (Vec<String>, bool);
+    fn deserialize<D: Deserializer<'de>>(
+        self,
+        d: D,
+    ) -> std::result::Result<(Vec<String>, bool), D::Error> {
+        d.deserialize_any(SavePatternsVisitor)
     }
 }
 
-struct SaveVisitor;
+struct SavePatternsVisitor;
 
-impl<'de> Visitor<'de> for SaveVisitor {
-    type Value = bool;
+impl<'de> Visitor<'de> for SavePatternsVisitor {
+    type Value = (Vec<String>, bool);
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("save patterns array")
     }
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<bool, A::Error> {
-        let mut can_save = false;
-        while let Some(item) =
-            seq.next_element_seed(OptionalStringSeed(|text: &str| !text.trim().is_empty()))?
-        {
-            if item == Some(true) {
-                can_save = true;
-                drain_seq(seq)?;
-                break;
-            }
-        }
-        Ok(can_save)
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> std::result::Result<Self::Value, A::Error> {
+        ResourcesVisitor.visit_seq(seq)
     }
-    fn visit_bool<E: DeError>(self, _: bool) -> std::result::Result<bool, E> {
-        Ok(false)
+    fn visit_unit<E: DeError>(self) -> std::result::Result<Self::Value, E> {
+        Ok((Vec::new(), false))
     }
-    fn visit_i64<E: DeError>(self, _: i64) -> std::result::Result<bool, E> {
-        Ok(false)
+    fn visit_bool<E: DeError>(self, _: bool) -> std::result::Result<Self::Value, E> {
+        Ok((Vec::new(), true))
     }
-    fn visit_u64<E: DeError>(self, _: u64) -> std::result::Result<bool, E> {
-        Ok(false)
+    fn visit_i64<E: DeError>(self, _: i64) -> std::result::Result<Self::Value, E> {
+        Ok((Vec::new(), true))
     }
-    fn visit_f64<E: DeError>(self, _: f64) -> std::result::Result<bool, E> {
-        Ok(false)
+    fn visit_u64<E: DeError>(self, _: u64) -> std::result::Result<Self::Value, E> {
+        Ok((Vec::new(), true))
     }
-    fn visit_str<E: DeError>(self, _: &str) -> std::result::Result<bool, E> {
-        Ok(false)
+    fn visit_f64<E: DeError>(self, _: f64) -> std::result::Result<Self::Value, E> {
+        Ok((Vec::new(), true))
     }
-    fn visit_unit<E: DeError>(self) -> std::result::Result<bool, E> {
-        Ok(false)
+    fn visit_str<E: DeError>(self, _: &str) -> std::result::Result<Self::Value, E> {
+        Ok((Vec::new(), true))
     }
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<bool, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<Self::Value, A::Error> {
         drain_map(map)?;
-        Ok(false)
+        Ok((Vec::new(), true))
     }
 }

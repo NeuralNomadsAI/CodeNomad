@@ -30,7 +30,7 @@ Inline Settings (`settings/web.rs`) blocks closing during Config Files, Memory a
 | Remote Access | `remote.rs`, `remote/`: host tunnel lifecycle, web preview permission, paired devices, one-time pairing links and QR codes. `remote/direct.rs` manages saved listening mode, advertised addresses and password; it rechecks the auth state after password settlement. On restart, the server applies the saved mode only for a native-parent launch with HTTPS, `--host-from-config` and no address override (`packages/server-rs/src/host/cli.rs`). Standalone deployments choose their listen address at launch with `--host` or `CLI_HOST`, subject to `CODENOMAD_LOCKED_HOST`. See [Remote Control](REMOTE_CONTROL.md). |
 | Servers | `servers.rs`, `host_support.rs`: saved server profiles, offline SSH alias saves and TLS consent on certificate-trust failures. Rune echoes `X-CodeNomad-Server-Profiles-Revision` on saved-profile PATCHes only if the authoritative UI-state read supplied it. Under the write lock, the server returns 409 for a supplied revision that mismatches `ui.remoteServers`. The `saved-profile-open` flow hands the selected destination to the originating project window. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership). |
 | OpenCode | `opencode.rs`, `opencode/`: its server selector is independent of the current project. Status, installation, service actions and Launch at startup use the chosen local host or an admitted saved server. [Executable selection](OPENCODE_RUNTIME_SETUP.md#selecting-and-removing-a-local-executable) and log level apply to the local target. Desktop Preferences can also [view a paired server's log](REMOTE_CONTROL.md#opencode-log-access). `switch-to-info` opens this section. Launch at startup uses `GET`/`POST /api/opencode/login-start` in `packages/server-rs/src/opencode/login_start.rs`, with `login_start_windows.rs` for Windows tasks and `login_start_posix.rs` for macOS and Linux. The Windows task can launch an already-configured WSL executable in its distribution. See [Start OpenCode at login](OPENCODE_RUNTIME_SETUP.md#start-opencode-at-login). |
-| Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
+| Providers | `providers.rs`, `providers/`: Models opens by default; Web search and Images load on demand. Models handles saved accounts and model visibility. Follow [a favorite in the composer](#which-model-does-enter-select-after-a-star-click). Web search edits global/project defaults; Images edits `experimental.image_generate` and `experimental.media_blob`. Captured native location and stream health control writes and revalidation. See [Provider accounts](PROVIDER_ACCOUNTS.md). |
 | Missions | `missions/`: profile defaults, deletion preference, saved configurations and subagent depth. Catalog and depth reads use the captured conversation Location when bound; conditional saves reread on conflict. See [Missions](MISSIONS.md). |
 | Stats | `stats.rs`, `stats/{controls,dates,state,view}.rs`: [period navigation](#returning-to-the-same-stats-period) and [project and tool filters](#reading-project-stats-without-changing-the-saved-period) use the captured project's backend. Reads cancel on attachment loss or a hidden web document and revalidate on return. Model and tool tables use 25-row pages with **First**, **Previous**, **Next** and **Last** controls and clamp the page when the list shrinks. |
 | SideCars | `sidecars/target.rs` uses the OpenCode server picker and saved-profile admission. Each server owns its catalogue, edits and preview requests. [Unconfirmed writes](#when-a-sidecar-disappears-after-delete) block further edits on their server only; returning to that server reconciles them against a fresh list. Saved-server entries open in isolated preview tabs; external opening and the direct HTTPS switch belong to the host. See [SideCar boundary](architecture.md#agent-conventions). |
@@ -51,6 +51,32 @@ Background Shells and OpenCode logs share the viewport-clamped, non-modal dragga
 Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the localized sponsor page. Keep listener addresses, paths, credentials and conversation data out of bug-report prefills.
 
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
+
+## Which model does Enter select after a star click?
+
+In the [keyboard fixture](../packages/rune-app/src/composer/chrome_tests/model_picker_and_thinking.rs),
+`claude-opus` is current. Press **Up** to highlight `claude-sonnet` under
+**Recent**. Star `claude-opus`, return focus to the search field and press
+**Enter**. The first row now belongs to **Favorites**. The request still
+selects `claude-sonnet`, even though its position changed.
+
+Trace three decisions in the [picker](../packages/rune-app/src/composer/model_picker.rs):
+
+1. `overlay` reads favorites and hidden models from settings. With an empty
+   search and the favorites filter inactive, `visible_groups` puts each
+   eligible pair in its first matching group: **Favorites**, **Recent**
+   (newest first), then its provider. In the grouping fixture, `gpt-5`
+   occurs in both saved lists and appears once. Hidden and absent entries
+   cannot populate a group. The unavailable current model `retired-1`
+   keeps a disabled provider row.
+2. Search and an active favorites filter use provider headings. The filter
+   requires at least one visible, available favorite. It keeps the visible
+   current model even when unstarred. The search still applies to that row.
+3. `highlighted_model` finds the saved provider and model IDs in the new
+   keyboard order. If the pair disappears, it clamps the saved index.
+   `choose_base` checks availability, visibility and the selection lock
+   before dispatch. Follow [selection confirmation](SESSION_RECOVERY.md#why-does-send-wait-after-a-model-selection)
+   to see when the choice reaches **Recent**.
 
 ## Returning to the same Stats period
 

@@ -129,6 +129,39 @@ Palette writes use unconditional JSON Merge Patch on `/api/storage/state/ui` (`s
 
 Status modules under `shell/` scope Permissions, Usage, MCP, Plugins, Goals, Automations and Background Shells to the mounted conversation, backend and admitted capabilities. Permission writes pause prompt admission until the family mode has been read again. Usage revalidates on relevant provider/model events and preserves the last reading across visible-section changes. MCP and Plugins load when demanded; mutations revalidate Location after stream loss or moves. Plugin catalog, package check/update and activation are separate from integration actions. See [Provider accounts](PROVIDER_ACCOUNTS.md), [Plugin controls](PLUGIN_CONTROLS.md) and [Shell](UI_SHELL.md).
 
+### Which sessions contribute to Total In?
+
+Expand **Status → Tokens** in a conversation with subagents. The
+[header](../packages/rune-app/src/shell/right_panel/sections.rs) shows
+the current session's usage. The [body](../packages/rune-app/src/chat/usage.rs)
+adds a conversation total when descendants are available. Start with
+`totals_include_the_root_once_and_replace_live_child_usage` in the
+[application](../packages/rune-app/src/chat/usage/family.rs):
+
+- The root has 50 input tokens, its child 8 and the grandchild 13.
+  **Total In** is 71. The grandchild's model is included in the plan,
+  so its tokens count while its cost contributes zero.
+- A live update puts the child at 16. The total becomes 79. An update
+  for an unrelated session leaves the total unchanged. The fixture keeps
+  **Partial conversation total** because the snapshot is incomplete.
+
+If the header has figures but the body shows **Conversation total
+unavailable**, trace [`family_scope`](../crates/codenomad-client/src/content/usage/family.rs)
+before pressing **Retry**. The client reads the current session's
+`projectID` and chooses the scope before listing children. Compare the
+[request fixtures](../crates/codenomad-client/src/content/usage/family_tests.rs):
+
+| Workspace | First child query | What to check |
+|---|---|---|
+| Folder outside Git | `parentID=ses_short&limit=100&directory=C%3A%2Fplain-dir` | The root's `serviceDirectory` supplies the path. Two pages contribute 12 + 8 input tokens. A row from another project contributes none. |
+| Git repository | `parentID=ses_git&limit=100&project=proj_git` | The child in `/repo/.wt/1` contributes 33. A `403` ends the read without a directory retry. |
+| Literal `global` project ID | `parentID=ses_global&limit=100` | The client skips the worktree lookup. |
+
+For other project IDs, an unknown repository state stops the read before
+the first child query. A continuation uses the cursor alone. The client
+tracks cursors per parent and retains up to 1,024 descendants. If another
+eligible child would exceed the limit, the retained total is partial.
+
 ### Files and Git
 
 - File trees keep eight departed directory snapshots. Reads belong to the folder and occurrence, cancel on suspension, and coalesce workspace observations. Native ICU and browser Intl sort before publication, retaining input order on ties; a failed refresh preserves the last complete listing. The tree and central reader have independent visibility and read admission. Secondary reads share two slots; the preview slot stays reserved through decode or cancellation.
@@ -367,6 +400,7 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 
 - The composer adapts to viewport room, reserving accessible chrome and keeping a focused field or caret reachable. When the conversation runs, the alternate follow-up action inverts the confirmed delivery preference. More actions also owns file selection, recall, jump and undoable clear.
 - `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Native snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs; browser reload restores device attachments as missing. Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
+- Explicit line-range mentions (`@file#7`, `@file#10-25`) search by path, disambiguate literal `#` filenames in the picker, and capture UTF-8 text on activation via `Backend::preview_file` (`Reads::visible`, cancellable, 5 MiB cap) scoped through `git::file_link_scope` and known worktree inventory. Local positive inclusive slicing keeps internal line endings, attaches a deduplicated `text/plain` `Attachment::Device` (`[./path#range]`), and shares Device/Paste busy, cancellation and budget controls; `Tab` completes the draft text and `Shift+Enter` keeps the path with its suffix.
 - `composer/recall/` keeps up to 100 resolved inputs in instance storage owned by the backend and exact directory, including linked checkouts. Reads start on focus after the visible transcript installs. Draft edits retain priority across refused or lost sends; cached command attempts cannot be replayed automatically.
 - `!` at the start of an empty composer enters session Shell mode and changes the field and Send action. Empty Backspace or the configured exit shortcut returns to normal. Shell expands pasted text inside the 128 KiB bound and submits the native attempt ID. Prompt, command and Shell paths preserve uncertain delivery until exact native evidence or an authoritative route settles it. Local sends waiting for admission can be cancelled without discarding the draft.
 

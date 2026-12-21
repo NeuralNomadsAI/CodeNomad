@@ -7,6 +7,7 @@ mod envelope;
 mod fields;
 mod metadata;
 mod native_patch;
+pub(crate) mod review_projection;
 mod row;
 mod stream;
 #[cfg(test)]

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::strings::with_locale;
 use codenomad_client::settings::stats::{DAY, Snapshot, StatsQuery, StatsScope, ToolMode};
-use rune::{Env, Key, KeyEvent, Mods, Runtime, col, rune_json::Value};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, rune_json::Value};
 use rune_theme_codenomad::layout::{self, Layout};
 use serde_json::json;
 
@@ -63,21 +63,31 @@ fn find_table<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
         .find_map(|child| find_table(child, name))
 }
 
+fn render_dashboard_frame(locale: &'static str, s: &Dashboard, cx: &mut Cx<Dashboard>) -> El {
+    layout::render(cx, |cx| {
+        with_locale(locale, || {
+            let mut layers = Vec::new();
+            let body = view(cx, s, &mut layers, |s: &mut Dashboard| Some(s));
+            col().full_width().child(body).children(layers)
+        })
+    })
+}
+
+fn render_dashboard_en(s: &Dashboard, cx: &mut Cx<Dashboard>) -> El {
+    render_dashboard_frame("en", s, cx)
+}
+
+fn render_dashboard_he(s: &Dashboard, cx: &mut Cx<Dashboard>) -> El {
+    render_dashboard_frame("he", s, cx)
+}
+
 fn render_dashboard(dashboard: Dashboard, locale: &'static str, width: f32) -> Runtime<Dashboard> {
-    let mut rt = Runtime::new(
-        dashboard,
-        move |s, cx| {
-            layout::render(cx, |cx| {
-                with_locale(locale, || {
-                    let mut layers = Vec::new();
-                    let body = view(cx, s, &mut layers, |s: &mut Dashboard| Some(s));
-                    col().full_width().child(body).children(layers)
-                })
-            })
-        },
-        (width, 900.0),
-        Env::new(false, 1.0),
-    );
+    let view_fn: fn(&Dashboard, &mut Cx<Dashboard>) -> El = match locale {
+        "en" => render_dashboard_en,
+        "he" => render_dashboard_he,
+        other => panic!("unsupported test locale: {other}"),
+    };
+    let mut rt = Runtime::new(dashboard, view_fn, (width, 900.0), Env::new(false, 1.0));
     rt.frame(0.0);
     rt
 }

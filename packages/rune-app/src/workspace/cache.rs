@@ -560,6 +560,17 @@ impl Cache {
         self.paging = false;
         self.transcript_display.evict_rendered();
     }
+    pub(super) fn title(&self) -> &str {
+        &self.title
+    }
+    pub(super) fn has_file_confirmation(&self) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|files| files.document.confirmation().is_some())
+    }
+    pub(super) fn composer_blocks_navigation(&self) -> bool {
+        self.composer.blocks_navigation()
+    }
     pub fn navigation_blocked(&self) -> bool {
         self.navigation_blocked_by(self.composer.blocks_navigation())
     }

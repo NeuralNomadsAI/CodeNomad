@@ -79,6 +79,12 @@ impl Tracker {
         })
     }
 
+    pub(in crate::workspace::state) fn session_directory(&self, session_id: &str) -> Option<&str> {
+        self.sessions
+            .get(session_id)
+            .and_then(|marker| marker.directory.as_deref())
+    }
+
     pub(in crate::workspace::state) fn parent_id(&self, session_id: &str) -> Option<&str> {
         self.sessions
             .get(session_id)

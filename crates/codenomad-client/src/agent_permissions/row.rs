@@ -1,9 +1,10 @@
 use super::{
     fields::{
-        KeyIdField, KeyIdSeed, OptionalMessageSeed, ResourcesSeed, SaveSeed, SessionMatchSeed,
-        TruncatedStringSeed, ValidIdSeed, drain_seq,
+        KeyIdField, KeyIdSeed, OptionalMessageSeed, ResourcesSeed, SavePatternsSeed,
+        SessionMatchSeed, TruncatedStringSeed, ValidIdSeed, drain_seq,
     },
     metadata::{Metadata, MetadataSeed, SourceFields, SourceSeed},
+    review_projection::PermissionReviewDetail,
 };
 use crate::agent_api::{Permission, PermissionDiff, ToolSource};
 use serde::de::{
@@ -82,7 +83,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
         let mut id: Option<String> = None;
         let mut action: Option<(String, bool)> = None;
         let mut resources: Option<(Vec<String>, bool)> = None;
-        let mut can_save = false;
+        let mut save: Option<(Vec<String>, bool)> = None;
         let mut message: Option<(String, bool)> = None;
         let mut part_id_upper = KeyIdField::Absent;
         let mut part_id_camel = KeyIdField::Absent;
@@ -115,7 +116,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             match key.as_str() {
                 "action" => action = Some(map.next_value_seed(TruncatedStringSeed)?),
                 "resources" => resources = Some(map.next_value_seed(ResourcesSeed)?),
-                "save" => can_save = map.next_value_seed(SaveSeed)?,
+                "save" => save = Some(map.next_value_seed(SavePatternsSeed)?),
                 "message" => message = Some(map.next_value_seed(OptionalMessageSeed)?),
                 "partID" => part_id_upper = map.next_value_seed(KeyIdSeed)?,
                 "partId" => part_id_camel = map.next_value_seed(KeyIdSeed)?,
@@ -161,6 +162,9 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
                 Vec::new()
             }
         };
+        let (save, save_bounded) = save.unwrap_or_else(|| (Vec::new(), false));
+        bounded |= save_bounded;
+        let can_save = !save_bounded && save.iter().any(|s| !s.trim().is_empty());
         let message = match message {
             Some((text, truncated)) => {
                 bounded |= truncated;
@@ -205,16 +209,28 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             }
             (diff, _) => diff,
         };
+        let mut detail =
+            metadata
+                .raw_review
+                .parse_detail(&action, &resources, &save, metadata.is_object);
+        if bounded && detail.is_some() {
+            detail = Some(PermissionReviewDetail::Unavailable);
+        }
         Ok(RowOutcome::Entry(Box::new(Permission {
             id,
             session_id,
             action,
             resources,
+            save,
             message,
-            supported: !bounded && diff != Some(PermissionDiff::Unavailable),
+            supported: !bounded
+                && diff != Some(PermissionDiff::Unavailable)
+                && detail != Some(PermissionReviewDetail::Unavailable),
             can_save,
             tool: explicit_tool.or(fallback_tool),
             diff,
+            detail,
+            review_v2: false,
         })))
     }
 }

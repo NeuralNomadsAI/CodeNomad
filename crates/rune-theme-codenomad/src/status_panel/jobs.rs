@@ -357,12 +357,16 @@ mod tests {
 
     #[test]
     fn job_rows_are_read_only_expose_real_progress_only_and_support_touch_and_rtl() {
-        let hints = Hints::default();
-        let render = move |page: &usize, cx: &mut rune::Cx<usize>| {
-            let cur = *page;
+        #[derive(Default)]
+        struct State {
+            page: usize,
+            hints: Hints,
+        }
+        let render = |s: &State, cx: &mut rune::Cx<State>| {
+            let cur = s.page;
             layout::render(cx, |_| {
                 layout::with_touch_controls(true, || {
-                    let (content, overlays) = collect_overlays(&hints, || {
+                    let (content, overlays) = collect_overlays(&s.hints, || {
                         col()
                             .full_width()
                             .separate(Space::Xs)
@@ -370,7 +374,7 @@ mod tests {
                                 "משימות רקע",
                                 false,
                                 [
-                                    job_row::<usize>(JobRow {
+                                    job_row::<State>(JobRow {
                                         id: "job_det",
                                         title: "Audit module",
                                         kind_label: Some("Subagent"),
@@ -384,7 +388,7 @@ mod tests {
                                         tooltip_heading: "Audit module",
                                         tooltip_detail: "scanning · 3 files",
                                     }),
-                                    job_row::<usize>(JobRow {
+                                    job_row::<State>(JobRow {
                                         id: "job_bare",
                                         title: "Code Mode",
                                         kind_label: None,
@@ -406,8 +410,8 @@ mod tests {
                                 "הדף הבא",
                                 cur > 0,
                                 cur < 1,
-                                |p: &mut usize, _| *p = p.saturating_sub(1),
-                                |p: &mut usize, _| *p = (*p + 1).min(1),
+                                |s: &mut State, _| s.page = s.page.saturating_sub(1),
+                                |s: &mut State, _| s.page = (s.page + 1).min(1),
                             ))
                             .locale_direction("he")
                     });
@@ -416,7 +420,12 @@ mod tests {
             })
         };
 
-        let mut rt = Runtime::new(0usize, render, (320.0, 480.0), Env::new(true, 1.0));
+        let mut rt = Runtime::new(
+            State::default(),
+            render,
+            (320.0, 480.0),
+            Env::new(true, 1.0),
+        );
         rt.frame(0.0);
 
         let tree = rt.accessibility_json();
@@ -458,7 +467,7 @@ mod tests {
         rt.pointer_down(x + w * 0.5, y + h * 0.5);
         rt.pointer_up(x + w * 0.5, y + h * 0.5);
         rt.frame(0.02);
-        assert_eq!(rt.state, 1);
+        assert_eq!(rt.state.page, 1);
 
         // Touch tap pins and dismisses the bounded details overlay for truncated titles/messages.
         let det_el = rt

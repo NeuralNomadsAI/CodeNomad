@@ -1,3 +1,4 @@
+use crate::agent_permissions::review_projection::PermissionReviewDetail;
 use crate::history::{Result, valid_id};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,11 +40,14 @@ pub struct Permission {
     pub session_id: String,
     pub action: String,
     pub resources: Vec<String>,
+    pub save: Vec<String>,
     pub message: String,
     pub supported: bool,
     pub can_save: bool,
     pub tool: Option<ToolSource>,
     pub diff: Option<PermissionDiff>,
+    pub detail: Option<PermissionReviewDetail>,
+    pub review_v2: bool,
 }
 
 impl Permission {
@@ -54,6 +58,31 @@ impl Permission {
             self.session_id.as_str()
         }
     }
+
+    pub fn review(&self) -> PermissionReview {
+        PermissionReview {
+            action: self.action.clone(),
+            resources: self.resources.clone(),
+            save: self.save.clone(),
+            diff: self.diff.clone(),
+            detail: self.detail.clone(),
+            review_v2: self.review_v2,
+        }
+    }
+
+    pub fn requires_detail_review(&self) -> bool {
+        self.detail.is_some()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionReview {
+    pub action: String,
+    pub resources: Vec<String>,
+    pub save: Vec<String>,
+    pub diff: Option<PermissionDiff>,
+    pub detail: Option<PermissionReviewDetail>,
+    pub review_v2: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PermissionDiff {
@@ -357,7 +386,7 @@ pub enum Action {
         String,
         String,
         String,
-        Option<PermissionDiff>,
+        Option<PermissionReview>,
         Option<String>,
     ),
     Answer(String, Value, Vec<Value>, FormOwner, Option<FormKind>),

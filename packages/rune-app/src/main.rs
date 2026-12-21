@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 mod agent;
-pub(crate) use agent::{form_view as agent_form_view, forms as agent_forms, view as agent_view};
+pub(crate) use agent::{forms as agent_forms, view as agent_view};
 mod breakpoints;
 mod clipboard_epoch;
 pub(crate) use codenomad_client::{agent_api, backend, catalog, content, history};
