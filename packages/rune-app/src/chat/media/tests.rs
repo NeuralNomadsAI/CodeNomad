@@ -910,7 +910,7 @@ fn cache_take_releases_decoded_pictures_while_park_preserves_active_tab() {
         "image/png".into(),
         image.clone(),
     ));
-    s.transcript_display.pictures.hover = Some(("pic".into(), "pic.png".into()));
+    s.transcript_display.pictures.hover = Some(HoverPreview::new("pic", "pic", "pic.png"));
     s.transcript_display.pictures.full_res = Some(FullResLoad {
         key: "pic".into(),
         media: source.clone(),

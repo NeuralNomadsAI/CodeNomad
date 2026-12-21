@@ -89,8 +89,8 @@ pub(crate) use state::{
     set_detached_online, set_right_panel_tab, settle_unconfirmed_pending, stash_for_discard,
     stashed_has_in_memory_state, status, stop_unlisted_detached, sync_no_session_draft, tab_folder,
     tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, temporary_tab_info,
-    unselect_missing, unselect_session, viewed_session, visit_loaded_session_targets,
-    workspace_notification, workspace_recent_folders,
+    unbind_pictures_for_connection, unselect_missing, unselect_session, viewed_session,
+    visit_loaded_session_targets, workspace_notification, workspace_recent_folders,
 };
 #[cfg(test)]
 pub(crate) use state::{

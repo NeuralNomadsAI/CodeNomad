@@ -362,6 +362,14 @@ fn refresh_window_for(s: &mut State, filter_changed: bool) {
 }
 
 pub(crate) fn suspend(s: &mut State) {
+    suspend_inner(s, false);
+}
+
+pub(in crate::chat) fn suspend_unbound(s: &mut State) {
+    suspend_inner(s, true);
+}
+
+fn suspend_inner(s: &mut State, unbind_pictures: bool) {
     let width = s.tool_diff_preferences.history_width();
     let history_bounds = s.tool_diff_preferences.history_bounds.get();
     cancel_page(s);
@@ -401,7 +409,11 @@ pub(crate) fn suspend(s: &mut State) {
     }
     s.transcript_display.reading_mut().clear_sync_undo_gesture();
     let _ = settle_discarded_inbox(s);
-    s.transcript_display.suspend_rendered();
+    if unbind_pictures {
+        s.transcript_display.suspend_rendered_unbound();
+    } else {
+        s.transcript_display.suspend_rendered();
+    }
 }
 
 pub(crate) fn resume(s: &mut State, tx: &mut Tx) {

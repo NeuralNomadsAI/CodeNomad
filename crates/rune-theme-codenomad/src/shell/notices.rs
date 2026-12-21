@@ -5,6 +5,7 @@ pub use history::{
     DateGroup, Filter, HistoryAction, HistoryChrome, HistoryItem, Variant, actions_toolbar,
     empty_state, filter_bar, group_section, history, history_item, is_mobile_viewport,
 };
+pub use rune::LiveRegion;
 pub use rune_kit::headless::toast::{
     ToastEntry, ToastEvent, ToastPage, ToastStack, ToastTimer, VISIBLE as VISIBLE_TOASTS,
 };
@@ -61,8 +62,9 @@ pub struct ToastCard<'a> {
 
 /// Renders a square-cornered `surface-overlay` toast card backed by [`rune_kit::headless::Toast`].
 ///
-/// Error toasts announce assertively (`role="alert"`); other variants announce politely
-/// (`role="status"`).
+/// Card role and urgency follow [`Variant::live_region`] (`role="alert"` for `Error`,
+/// `role="status"` for other variants). On Web, the card sets `aria-live="off"` so
+/// `Tx::announce` owns live announcements without changing card semantics, actions, or focus.
 pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx) + 'static) -> El {
     let t = tokens(layout::dark());
     let accent = match card.variant {
@@ -103,11 +105,14 @@ pub fn toast<S: 'static>(card: ToastCard<'_>, on_escape: impl Fn(&mut S, &mut Tx
         content = content.shadow(sh.y, sh.blur, sh.color);
     }
 
-    let mut builder = if card.variant == Variant::Error {
-        rune_kit::headless::Toast::alert(card.key)
-    } else {
-        rune_kit::headless::Toast::new(card.key)
+    let mut builder = match card.variant.live_region() {
+        LiveRegion::Assertive => rune_kit::headless::Toast::alert(card.key),
+        LiveRegion::Polite | LiveRegion::Off => rune_kit::headless::Toast::new(card.key),
     };
+    #[cfg(target_arch = "wasm32")]
+    {
+        builder = builder.live_region(LiveRegion::Off);
+    }
     if card.title.trim().is_empty() {
         builder = builder.label(card.body);
     } else {

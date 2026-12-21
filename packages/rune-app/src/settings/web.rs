@@ -35,6 +35,7 @@ pub(super) struct Panel {
     pub(super) section: Section,
     pub(super) narrow: NarrowState,
     pub(super) deferred_open: Option<super::host_support::DeferredOpen>,
+    memory_deferred: bool,
     pub(super) pending_section: Option<Section>,
     after_palette_save: Option<(u64, AfterPaletteSave)>,
     pub(super) general: super::general::Controls,

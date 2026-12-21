@@ -224,6 +224,8 @@ pub(crate) struct Hooks {
         &mut rune::Tx,
     ),
     pub(crate) refresh_chat_for_filter_change: fn(&mut State),
+    pub(crate) unbind_pictures_for_connection:
+        fn(&mut State, &codenomad_client::http::Http) -> bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) forget_saved_transcripts: fn(&mut State, bool),
     #[cfg(not(target_arch = "wasm32"))]
@@ -271,6 +273,8 @@ pub(crate) struct Host {
     last_window_filter: Option<Option<String>>,
     transcript_filters: transcript_filters::Filters,
     memory_cleanup: Option<memory::cleanup::Run>,
+    workspace_suspended: u8,
+    deferred_picture_unbinds: Vec<codenomad_client::http::Http>,
 }
 
 impl Host {
@@ -301,6 +305,43 @@ impl Host {
             last_window_filter: None,
             transcript_filters: Default::default(),
             memory_cleanup: None,
+            workspace_suspended: 0,
+            deferred_picture_unbinds: Vec::new(),
         }
     }
+}
+
+pub(crate) fn revoke_pictures_for_connection(
+    s: &mut State,
+    client: &codenomad_client::http::Http,
+) -> bool {
+    if s.settings.workspace_suspended > 0
+        && !s
+            .settings
+            .deferred_picture_unbinds
+            .iter()
+            .any(|pending| pending.same_connection(client))
+    {
+        s.settings.deferred_picture_unbinds.push(client.clone());
+    }
+    let unbind = s.settings.hooks.unbind_pictures_for_connection;
+    unbind(s, client)
+}
+
+pub(crate) fn suspend_workspace_picture_unbinds(s: &mut State) {
+    s.settings.workspace_suspended = s.settings.workspace_suspended.saturating_add(1);
+}
+
+pub(crate) fn resume_workspace_picture_unbinds(s: &mut State) -> bool {
+    s.settings.workspace_suspended = s.settings.workspace_suspended.saturating_sub(1);
+    if s.settings.workspace_suspended > 0 || s.settings.deferred_picture_unbinds.is_empty() {
+        return false;
+    }
+    let pending = std::mem::take(&mut s.settings.deferred_picture_unbinds);
+    let unbind = s.settings.hooks.unbind_pictures_for_connection;
+    let mut changed = false;
+    for client in pending {
+        changed |= unbind(s, &client);
+    }
+    changed
 }

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {workspacePolicy} from './web-workspace-policy.mjs'
+import {GITHUB_STARS_URL,githubStarsResponse,workspacePolicy} from './web-workspace-policy.mjs'
 import {mobileClientHints} from './web-mobile.mjs'
 import {mobileMoreActions, menuPrompt} from './web-paste.mjs'
 import {missionsFixture} from './web-missions.mjs'
@@ -118,8 +118,8 @@ try {
       await context.route('**/*', async route => {
         const requested = new URL(route.request().url())
         const req=route.request(),p=requested.pathname
-        if(values.connected&&req.method()==='GET'&&requested.href==='https://api.github.com/repos/NeuralNomadsAI/CodeNomad')
-          return route.fulfill({json:{stargazers_count:10},headers:{'access-control-allow-origin':url.origin}})
+        if(values.connected&&req.method()==='GET'&&requested.href===GITHUB_STARS_URL)
+          return route.fulfill(githubStarsResponse(url.origin,10))
         const protectedRoute=/^\/(api|workspaces)(?:\/|$)/.test(p)
         const json=values.connected&&await policy.synthetic(req)
         const allowed=policy?json||await policy.request(req,{allowApi:values.connected}):requested.origin===url.origin&&

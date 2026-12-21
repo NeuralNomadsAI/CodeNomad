@@ -25,6 +25,15 @@ pub enum Variant {
 }
 
 impl Variant {
+    /// Live-region politeness for toast cards and screen-reader announcements:
+    /// errors announce assertively; other variants announce politely.
+    pub const fn live_region(self) -> rune::LiveRegion {
+        match self {
+            Self::Error => rune::LiveRegion::Assertive,
+            Self::Info | Self::Success | Self::Warning => rune::LiveRegion::Polite,
+        }
+    }
+
     fn indicator_token(self) -> &'static str {
         match self {
             Self::Info => "accent-primary",

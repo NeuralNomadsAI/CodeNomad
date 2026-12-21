@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {launchChromium} from '../../../scripts/rune/web-chromium.mjs'
-import {bundleAssetPaths} from '../../../scripts/rune/web-workspace-policy.mjs'
+import {bundleAssetPaths,routeGithubStars} from '../../../scripts/rune/web-workspace-policy.mjs'
 import {createFixtureContext,parseFixtureFlags} from './providers-web/context.mjs'
 import {createFixtureServer} from './providers-web/server.mjs'
 import {createPageHelpers,setupPageHooks} from './providers-web/page-helpers.mjs'
@@ -14,14 +14,16 @@ const ctx = createFixtureContext(flags, files)
 const server = createFixtureServer(ctx)
 
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve))
+const origin = `http://127.0.0.1:${server.address().port}`
 let browser, page
 try {
   browser = await launchChromium(process.env.CODENOMAD_BROWSER_PATH||undefined)
   page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,
     ...(ctx.stats && {timezoneId:'Europe/Paris'})})
   await setupPageHooks(page, ctx)
+  await routeGithubStars(page, origin)
   const ui = createPageHelpers(page)
-  await page.goto(`http://127.0.0.1:${server.address().port}/?locale=en`)
+  await page.goto(`${origin}/?locale=en`)
   await Promise.all([
     page.waitForResponse(response=>new URL(response.url()).pathname==='/api/storage/config/ui'),
     page.waitForRequest(request=>new URL(request.url()).pathname==='/api/storage/state/ui'),

@@ -103,7 +103,7 @@ impl Pictures {
         bounds: [f32; 4],
         visible: bool,
     ) -> bool {
-        if matches!(media, PictureSource::Unavailable) {
+        if matches!(media, PictureSource::Unavailable) || (visible && !self.can_observe(media)) {
             return false;
         }
         if visible {
@@ -153,7 +153,7 @@ impl Pictures {
                 entry.visible = false;
                 freed = entry.request.take().is_some();
                 self.waiting.retain(|queued| queued != key);
-                if self.hover.as_ref().is_some_and(|(anchor, _)| anchor == key) {
+                if self.hover.as_ref().is_some_and(|hover| hover.key == key) {
                     self.hover = None;
                     self.drop_unused_full_res();
                 }
@@ -175,7 +175,7 @@ impl Pictures {
         clock: &Clock,
         bounds: [f32; 4],
     ) -> bool {
-        if matches!(media, PictureSource::Unavailable) {
+        if !self.can_observe(media) {
             return false;
         }
         self.access_tick = self.access_tick.wrapping_add(1);
@@ -259,7 +259,7 @@ impl Pictures {
         visible: bool,
         max_edge: Option<f32>,
     ) -> bool {
-        if matches!(media, PictureSource::Unavailable) {
+        if matches!(media, PictureSource::Unavailable) || (visible && !self.can_observe(media)) {
             return false;
         }
         if visible {
@@ -293,7 +293,7 @@ impl Pictures {
             entry.visible = false;
             let freed = entry.request.take().is_some();
             self.waiting.retain(|queued| queued != key);
-            if self.hover.as_ref().is_some_and(|(anchor, _)| anchor == key) {
+            if self.hover.as_ref().is_some_and(|hover| hover.key == key) {
                 self.hover = None;
                 self.drop_unused_full_res();
             }

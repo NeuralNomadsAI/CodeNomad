@@ -91,7 +91,7 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{
     active_workspace, cancel_saved_server_restore, clear_failed_background_restore,
-    contains_project, renew_connection, resume_saved_server,
+    contains_project, renew_connection, resume_saved_server, unbind_pictures_for_connection,
 };
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};

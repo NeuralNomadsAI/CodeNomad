@@ -14,9 +14,39 @@ const activeDescendant = page => page.evaluate(() => {
   const active = document.activeElement
   const id = active?.getAttribute('aria-activedescendant')
   const el = (id && document.getElementById(id)) || active
-  const role = el?.getAttribute('role') ?? (el?.localName === 'button' ? 'button' : null)
+  const role = el?.getAttribute('role')
+    ?? (el?.localName === 'button' ? 'button' : el?.localName === 'input' && el.type === 'search' ? 'searchbox' : null)
   return {role, label: el?.getAttribute('aria-label') || el?.textContent?.trim()}
 })
+
+const focusedSearchInput = (page, name) =>
+  page.locator('input[type="search"]:focus').and(page.getByRole('searchbox', {name, exact: true}))
+
+export async function isOwnedFilesSearchInput({page, rightRegion, m, cur}) {
+  const filesTabLabel = m['instanceShell.rightPanel.tabs.files']
+  const filesSearchLabel = m['files.contentSearch.ariaLabel']
+  if (!filesTabLabel || !filesSearchLabel) return false
+  if (cur?.role !== 'searchbox' || cur?.label !== filesSearchLabel) return false
+  if ((await rightRegion.count()) !== 1) return false
+  const filesTab = rightRegion.getByRole('tab', {name: filesTabLabel, exact: true})
+  if ((await filesTab.count()) !== 1 || (await filesTab.getAttribute('aria-selected')) !== 'true') return false
+  const filesRegion = rightRegion.getByRole('region', {name: filesTabLabel, exact: true})
+  if ((await filesRegion.count()) !== 1) return false
+  const filesSearch = filesRegion.getByRole('search', {name: filesSearchLabel, exact: true})
+  if ((await filesSearch.count()) !== 1) return false
+  if ((await filesSearch.getByRole('textbox', {name: filesSearchLabel, exact: true}).count()) !== 0) return false
+  if ((await page.getByRole('searchbox', {name: filesSearchLabel, exact: true}).count()) !== 1) return false
+  return (await focusedSearchInput(page, filesSearchLabel).count()) === 1
+}
+
+export async function isInsideRightRegion({page, rightRegion, m, cur}) {
+  if (!cur?.role || !cur?.label) return false
+  if (cur.role === 'searchbox') {
+    return isOwnedFilesSearchInput({page, rightRegion, m, cur})
+  }
+  if ((await page.locator('input:focus, textarea:focus').count()) > 0) return false
+  return (await rightRegion.getByRole(cur.role, {name: cur.label, exact: true}).count()) > 0
+}
 
 export async function openRightDrawer({mirror, left, right, m, press, waitExpanded}) {
   await waitExpanded(left, false)
@@ -247,7 +277,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     assert(searchBox && searchBox.width > 100 && searchBox.height > 0, `Search field missing bounds: ${JSON.stringify(searchBox)}`)
     await page.mouse.click(searchBox.x + searchBox.width / 2, searchBox.y + searchBox.height / 2)
     await flush(page)
-    const searchInput = page.locator(`input[type="search"]:focus[aria-label="${m['sessionList.filter.ariaLabel']}"]`)
+    const searchInput = focusedSearchInput(page, m['sessionList.filter.ariaLabel'])
     await searchInput.waitFor({state: 'attached'})
     assert.equal(await searchInput.evaluate(el => el.inputMode), 'search')
     assert.equal(await searchInput.getAttribute('enterkeyhint'), 'search')
@@ -328,9 +358,14 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
 
     // Verify full Tab wrap + F6 containment inside floating Files drawer: every stop stays in right panel or panel toggles.
     const isInsideFloatingRight = async cur => {
-      if (cur.label === m['window.menu.leftPanel'] || cur.label === m['window.menu.rightPanel']) return true
-      if (!cur.role || !cur.label) return false
-      return (await rightRegion.getByRole(cur.role, {name: cur.label, exact: true}).count()) > 0
+      if (
+        cur?.role === 'button' &&
+        (cur.label === m['window.menu.leftPanel'] || cur.label === m['window.menu.rightPanel']) &&
+        (await page.locator('input:focus, textarea:focus').count()) === 0
+      ) {
+        return true
+      }
+      return isInsideRightRegion({page, rightRegion, m, cur})
     }
     let wrappedToLeft = false
     for (let step = 0; step < 24; step++) {
@@ -338,7 +373,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
       await flush(page)
       const cur = await activeDescendant(page)
       assert(await isInsideFloatingRight(cur), `Tab escaped floating Files drawer to ${JSON.stringify(cur)}`)
-      if (cur.label === m['window.menu.leftPanel']) {
+      if (cur.role === 'button' && cur.label === m['window.menu.leftPanel']) {
         wrappedToLeft = true
         break
       }
@@ -351,9 +386,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     await page.keyboard.press('Shift+Tab')
     await flush(page)
     const wrappedBack = await activeDescendant(page)
-    const inRightRegion = wrappedBack.role && wrappedBack.label
-      ? (await rightRegion.getByRole(wrappedBack.role, {name: wrappedBack.label, exact: true}).count()) > 0
-      : false
+    const inRightRegion = await isInsideRightRegion({page, rightRegion, m, cur: wrappedBack})
     assert(
       inRightRegion &&
       wrappedBack.label !== m['window.menu.leftPanel'] &&

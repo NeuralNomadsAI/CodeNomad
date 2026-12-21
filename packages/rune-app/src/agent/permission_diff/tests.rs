@@ -138,10 +138,17 @@ fn runtime_for_session(
 }
 
 fn click(rt: &mut Runtime<State>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
+    let target = if key.starts_with("reason-") {
+        format!("{key}/scroll/input")
+    } else {
+        key.to_owned()
+    };
+    rt.update(|_, tx| {
+        tx.scroll_into_view(key.to_owned());
+        tx.instant();
+    });
     rt.frame(0.02);
+    rt.click(&target);
 }
 
 fn recv_detail(
@@ -159,8 +166,33 @@ fn recv_detail(
         }) if target_session.as_deref() == expected_session && id == expected_id => {
             (generation, request_id, cancelled)
         }
-        _ => panic!("expected PermissionDetail for {expected_id}"),
+        _ => panic!("expected PermissionDetail({expected_session:?}, {expected_id})"),
     }
+}
+
+fn complete_permissions_read(
+    rt: &mut Runtime<State>,
+    perm_rx: &Receiver<PendingJob>,
+    out: &Sender<Result>,
+    rows: Vec<Permission>,
+) {
+    let expected_gen = rt.state.agent.as_ref().unwrap().permissions_lane.generation;
+    let Ok(PendingJob::Read(generation)) = perm_rx.try_recv() else {
+        panic!("expected PendingJob::Read({expected_gen})");
+    };
+    assert_eq!(generation, expected_gen);
+    assert!(
+        out.try_send(Result::PermissionRead(
+            Some(crate::agent_api::PermissionList {
+                rows,
+                truncated: false,
+            }),
+            generation,
+        ))
+        .is_ok()
+    );
+    poll_agent(rt);
+    assert!(perm_rx.try_recv().is_err());
 }
 
 fn external_snapshot(rows: Vec<Permission>) -> FormsSnapshot {
@@ -636,7 +668,7 @@ fn guarded_review_load_anchors_focus_preserves_modality_and_respects_refusal_and
     );
     rt.update(|s, tx| {
         s.agent.as_mut().unwrap().permissions_lane.trailing = false;
-        tx.blur();
+        rune_theme_codenomad::layout::clear_focus(tx);
     });
     rt.frame(0.02);
 

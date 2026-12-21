@@ -4,7 +4,7 @@ import {mkdir,mkdtemp,readFile,writeFile,rm} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import ts from 'typescript'
-import {bundleAssetPaths,workspacePolicy,fulfillWorkspaceCreation} from './web-workspace-policy.mjs'
+import {GITHUB_STARS_URL,bundleAssetPaths,githubStarsResponse,workspacePolicy,fulfillWorkspaceCreation} from './web-workspace-policy.mjs'
 import {gitImageReadAllowed} from './web-git-images.mjs'
 
 const origin='http://127.0.0.1:12345',project='D:/private/projects/synthetic'
@@ -17,7 +17,7 @@ async function handler(file,assets,{connected=true,nextPage,missions=false,admit
     policy.allows('POST','/api/workspaces',input)
     policy.admit(input,{id:'one',requestId:'owned',location:{directory:project}},origin)
   }
-  const scope={assert,url:new URL(origin),values:{connected,project,mobile:!!nextPage},policy,assets,routes:[],errors:[],
+  const scope={assert,GITHUB_STARS_URL,githubStarsResponse,url:new URL(origin),values:{connected,project,mobile:!!nextPage},policy,assets,routes:[],errors:[],
     proof:{refused:[]},inflightRoutes:new Set(),isShutdownError:()=>false,failRoute:error=>{throw error},
     forbiddenRequests:[],fulfillWorkspaceCreation,record:{requests:[],forbidden:[],errors:[]},stamp:()=>1,forbidRelease:false,
     missions:null,holdOlder:null,holdAnchor:null,holdPreview:null,outlineGate:null,holdRecall:false,nextPage,path,linkedReads:[],failLinkedPage:false}
