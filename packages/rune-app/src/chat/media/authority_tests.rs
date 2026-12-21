@@ -66,6 +66,21 @@ fn child_read_page(files: serde_json::Value) -> history::Page {
     .unwrap()
 }
 
+fn child_deferred_page() -> history::Page {
+    let uri = format!(
+        "/api/workspaces/owned/session-media/child/msg/0/0/{}",
+        "b".repeat(64)
+    );
+    child_read_page(json!([{"type": "file", "mime": "image/png", "uri": uri}]))
+}
+
+fn deferred_source(source: &PictureSource) -> PictureSource {
+    match source {
+        PictureSource::Deferred(_) => source.clone(),
+        other => panic!("expected deferred child source, got {other:?}"),
+    }
+}
+
 fn queued_pair(
     prompt_id: &str,
     img_key: &str,
@@ -258,17 +273,15 @@ fn mounted_child_tool_gallery_is_isolated_from_parent_and_closes_on_revocation()
 
         // Unverified child deferred, inline and HTTP images stay unavailable with zero requests.
         let base = http.backend.base.trim_end_matches('/');
+        let deferred_page = child_deferred_page();
+        let Part::Tool(deferred_tool) = &deferred_page.rows[0].parts[0] else {
+            panic!("expected decoded child read tool");
+        };
         let unverified = vec![
             crate::content::Picture {
                 name: Some("UnverifiedDeferred.png".into()),
                 mime: "image/png".into(),
-                source: PictureSource::Deferred(
-                    format!(
-                        "/api/workspaces/owned/session-media/child/msg/0/0/{}",
-                        "b".repeat(64)
-                    )
-                    .into(),
-                ),
+                source: deferred_source(&deferred_tool.pictures[0].source),
             },
             crate::content::Picture {
                 name: Some("UnverifiedInline.png".into()),
@@ -315,14 +328,11 @@ fn revoking_pending_child_before_second_right_arrow_lands_on_next_item_without_d
         s.transcript_display.pictures.bind(http.backend.clone());
         s.transcript_display.children.bind(http.backend.clone());
 
-        let uri = format!(
-            "/api/workspaces/owned/session-media/child/msg/0/0/{}",
-            "b".repeat(64)
-        );
         s.messages = vec![parent_task_row("p1", "task1")];
-        let child_page =
-            child_read_page(json!([{"type": "file", "mime": "image/png", "uri": uri}]));
-        let _child_lease = s.transcript_display.children.install("child", child_page);
+        let _child_lease = s
+            .transcript_display
+            .children
+            .install("child", child_deferred_page());
         assert!(s.transcript_display.children.poll());
 
         let parent_tool_key = tools::tool_key("p1", "task1");
@@ -335,10 +345,7 @@ fn revoking_pending_child_before_second_right_arrow_lands_on_next_item_without_d
             .children
             .verified_file_steps(None, "child")
             .expect("verified child steps");
-        let child_source = match &steps[0].1.pictures[0].source {
-            source @ PictureSource::Deferred(_) => source.clone(),
-            other => panic!("expected deferred child source, got {other:?}"),
-        };
+        let child_source = deferred_source(&steps[0].1.pictures[0].source);
         let chain = super::tool_file_owner(&s, &child_tool_key, 0, "image/png", &child_source)
             .expect("verified child owner")
             .chain;
