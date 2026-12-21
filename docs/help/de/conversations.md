@@ -69,7 +69,7 @@ Mit **+** und **−** zoomen Sie. Wählen Sie die Prozentangabe, um das Bild ans
 | Agentenerwähnung | Hängt die ausgewählte Agentenreferenz an, statt vergangene Nachrichten zu ändern |
 | Skill | Durchsucht die Skills der Location nach Name/Beschreibung und hängt eine entfernbare Skill-Auswahl an |
 
-Gerätedateien müssen lesbar sein und ins Anhangsbudget passen: höchstens je 5 MiB, 10 Dateien und insgesamt 20 MiB. Eine abgelehnte Datei wird nicht angehängt; prüfen Sie den Hinweis, statt den Erfolg der gesamten Auswahl anzunehmen.
+Gerätedateien müssen lesbar sein und ins Anhangsbudget passen: höchstens je 20 MiB, 10 Dateien und insgesamt 20 MiB. Eine abgelehnte Datei wird nicht angehängt; prüfen Sie den Hinweis, statt den Erfolg der gesamten Auswahl anzunehmen.
 
 Die Auswahl eines Skills entfernt das `@query`-Token und fügt einen Chip hinzu. Senden leert diese Auswahl im Eingabefeld, nicht die von OpenCode bereits mit der gesendeten Nachricht gespeicherten Anweisungen. Historische Nachrichten behalten Skill-Bezeichnungen.
 

@@ -69,7 +69,7 @@ Usa **+** y **−** para cambiar el zoom. Selecciona el porcentaje para ajustar 
 | Mención de agente | Adjunta la referencia del agente seleccionado en lugar de cambiar mensajes anteriores |
 | Habilidad | Busca las habilidades de la Location por nombre/descripción y adjunta una selección de habilidad que se puede quitar |
 
-Los archivos del dispositivo deben poder leerse y ajustarse al límite de adjuntos: como máximo 5 MiB cada uno, 10 archivos y 20 MiB en total. Un archivo rechazado no se adjunta; revisa el aviso en lugar de suponer que toda la selección se adjuntó correctamente.
+Los archivos del dispositivo deben poder leerse y ajustarse al límite de adjuntos: como máximo 20 MiB cada uno, 10 archivos y 20 MiB en total. Un archivo rechazado no se adjunta; revisa el aviso en lugar de suponer que toda la selección se adjuntó correctamente.
 
 Elegir una habilidad retira el token `@query` y añade una etiqueta. Enviar borra esa selección del editor, no las instrucciones ya almacenadas por OpenCode con el mensaje enviado. Los mensajes históricos conservan las etiquetas de habilidades.
 

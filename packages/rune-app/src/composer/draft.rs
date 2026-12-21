@@ -448,10 +448,15 @@ mod tests {
             token: None,
         };
         let full = device(Arc::from(vec![0; MAX_FILE]));
+        let quarter = device(Arc::from(vec![0; MAX_TOTAL / 4]));
         let small = device(Arc::from([1]));
         assert!(!draft.attach(device(Arc::from(vec![0; MAX_FILE + 1]))));
+        assert!(draft.attach(full));
+        assert!(!draft.attach(small.clone()));
+        assert_eq!(draft.inline_usage(), (1, MAX_TOTAL));
+        draft.attachments.clear();
         for _ in 0..4 {
-            assert!(draft.attach(full.clone()));
+            assert!(draft.attach(quarter.clone()));
         }
         assert!(!draft.attach(small.clone()));
         assert!(draft.attach(Attachment::Project {
