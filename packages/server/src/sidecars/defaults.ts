@@ -139,6 +139,16 @@ export const DEFAULT_SIDECARS: Array<Omit<SideCar, "status">> = [
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
+  {
+    id: "ultron",
+    kind: "port",
+    name: "Ultron (Local Kiri)",
+    port: 9978,
+    insecure: false,
+    prefixMode: "strip",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
 // END GENERATED — sidecar-registry
 ]
 // END GENERATED — sidecar-registry
