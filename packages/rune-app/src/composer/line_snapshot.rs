@@ -7,13 +7,13 @@ use crate::{
     State,
     backend::Backend,
     platform::{self, reads::cancellable},
-    strings::t,
+    strings::locale,
 };
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded, files::FileError, git::Worktrees, http::Http,
 };
 use rune::Tx;
-use rune_theme_codenomad::layout;
+use rune_theme_codenomad::{catalogue, layout};
 use std::{collections::HashSet, ops::Range, rc::Rc, sync::Arc};
 
 const MAX_TOKEN_BYTES: usize = 4096;
@@ -475,14 +475,14 @@ pub(super) fn slice_lines(bytes: &[u8], range: LineRange) -> Result<&str, Snapsh
 }
 
 fn error_notice(name: &str, error: SnapshotError) -> String {
-    t(match error {
+    let key = match error {
         SnapshotError::TooLarge => "promptInput.attachFiles.rejected.previewTooLarge",
         SnapshotError::Limit => "promptInput.attachFiles.rejected.limit",
         SnapshotError::Binary => "promptInput.attachFiles.rejected.binary",
         SnapshotError::LineRange => "promptInput.attachFiles.rejected.lineRange",
         SnapshotError::Unreadable => "promptInput.attachFiles.rejected.unreadable",
-    })
-    .replace("{name}", name)
+    };
+    catalogue::format(locale(), key, &[("name", name)])
 }
 
 fn set_error(s: &mut State, name: &str, error: SnapshotError, tx: &mut Tx) {

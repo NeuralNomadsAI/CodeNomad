@@ -228,6 +228,37 @@ fn disambiguates_foo_and_foo_hash_7_together_and_blocks_send_while_loading_or_er
     assert!(tree.contains("dir/foo#7 · line 7"), "{tree}");
     assert!(tree.contains("foo · line 7"), "{tree}");
 
+    // Filenames containing literal `{start}` / `{end}` stay distinct from `7` / `10-25`.
+    let mut rt = runtime();
+    rt.paste("@guide#7");
+    rt.frame(0.0);
+    seed_files(
+        &mut rt,
+        Some("/project"),
+        &[
+            ("dir/guide-{start}.rs", EntryKind::File),
+            ("dir/guide-7.rs", EntryKind::File),
+        ],
+    );
+    let labels: Vec<String> = rt
+        .state
+        .composer
+        .picker
+        .entries
+        .iter()
+        .map(|item| item.display_label().into_owned())
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            "dir/guide-{start}.rs · line 7".to_owned(),
+            "dir/guide-7.rs · line 7".to_owned(),
+        ]
+    );
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("dir/guide-{start}.rs · line 7"), "{tree}");
+    assert!(tree.contains("dir/guide-7.rs · line 7"), "{tree}");
+
     // Multi-line span separates lines clearly from the path too.
     let mut rt = runtime();
     rt.paste("@foo#10-25");

@@ -18,16 +18,24 @@ impl LineRange {
 
     pub(in crate::composer) fn display_label(self, name: &str) -> String {
         let start = self.start.to_string();
+        let locale = crate::strings::locale();
         if self.start == self.end {
-            crate::strings::t("unifiedPicker.fileRange.single")
-                .replace("{name}", name)
-                .replace("{start}", &start)
+            rune_theme_codenomad::catalogue::format(
+                locale,
+                "unifiedPicker.fileRange.single",
+                &[("name", name), ("start", start.as_str())],
+            )
         } else {
             let end = self.end.to_string();
-            crate::strings::t("unifiedPicker.fileRange.span")
-                .replace("{name}", name)
-                .replace("{start}", &start)
-                .replace("{end}", &end)
+            rune_theme_codenomad::catalogue::format(
+                locale,
+                "unifiedPicker.fileRange.span",
+                &[
+                    ("name", name),
+                    ("start", start.as_str()),
+                    ("end", end.as_str()),
+                ],
+            )
         }
     }
 }
@@ -307,5 +315,29 @@ mod tests {
         assert!(resolved(&file("foo#1.rs"), "foo#1.rs#10-5").is_empty());
         assert_eq!(resolved(&exact_file, "#7"), vec![Item::File(exact_file)]);
         assert!(resolved(&normal, "#7").is_empty());
+    }
+
+    #[test]
+    fn display_label_preserves_literal_placeholder_tokens_in_filenames() {
+        let single = LineRange { start: 7, end: 7 };
+        assert_eq!(
+            single.display_label("guide-{start}.rs"),
+            "guide-{start}.rs · line 7"
+        );
+        assert_eq!(single.display_label("guide-7.rs"), "guide-7.rs · line 7");
+        assert_ne!(
+            single.display_label("guide-{start}.rs"),
+            single.display_label("guide-7.rs")
+        );
+
+        let span = LineRange { start: 10, end: 25 };
+        assert_eq!(
+            span.display_label("guide-{start}-{end}.rs"),
+            "guide-{start}-{end}.rs · lines 10 to 25"
+        );
+        assert_ne!(
+            span.display_label("guide-{start}-{end}.rs"),
+            span.display_label("guide-10-25.rs")
+        );
     }
 }
