@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, type Component } from "solid-js"
 import { Loader2, Mic, Square, Volume2 } from "lucide-solid"
 import { useConfig, type SpeechProviderPreference, type SpeechSettings } from "../../stores/preferences"
+import { ULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "../../lib/ultron-speech-defaults"
 import { useI18n } from "../../lib/i18n"
 import { loadSpeechCapabilities, speechCapabilities, speechCapabilitiesError, speechCapabilitiesLoading } from "../../stores/speech"
 import { getLogger } from "../../lib/logger"
@@ -212,6 +213,15 @@ export const SpeechSettingsCard: Component = () => {
               // Deepgram/OpenAI voice names aren't VoxCPM2 voices; start from the sidecar default.
               const voice = drafts().voxcpm.voice
               if (!voice || voice.startsWith("aura-") || voice.startsWith("gpt-")) updateVoxDraft("voice", "concierge")
+            }
+            if (provider === "ultron") {
+              // Everything Ultron supports, replacing leftovers from the previous provider.
+              updateDraft("baseUrl", ULTRON_SPEECH_DEFAULTS.baseUrl)
+              updateDraft("sttModel", ULTRON_SPEECH_DEFAULTS.sttModel)
+              updateDraft("ttsModel", ULTRON_SPEECH_DEFAULTS.ttsModel)
+              updateDraft("ttsVoice", resolveUltronVoice(drafts().ttsVoice))
+              updateDraft("ttsFormat", ULTRON_SPEECH_DEFAULTS.ttsFormat)
+              updateDraft("playbackMode", ULTRON_SPEECH_DEFAULTS.playbackMode)
             }
             if (provider === "deepgram") {
               const current = drafts()

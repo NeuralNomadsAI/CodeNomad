@@ -10,6 +10,7 @@ import { WhisperSpeechProvider } from "./providers/whisper"
 import { DeepgramSpeechProvider } from "./providers/deepgram"
 import { VoxCpmSpeechProvider, type NormalizedVoxCpmSettings } from "./providers/voxcpm"
 import { UltronSpeechProvider } from "./providers/ultron"
+import { ULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "./ultron-defaults"
 import { VOXCPM_KEY_HINT, resolveVoxCpmConfig } from "../plugins/tokidapp/concierge/voxcpm-client"
 
 export interface VoxCpmStatus {
@@ -226,6 +227,19 @@ export class SpeechService {
     const speech = parsed.speech ?? {}
     const provider = speech.provider?.trim() || DEFAULT_PROVIDER
     const isDeepgram = provider === "deepgram"
+
+    if (provider === "ultron") {
+      // Ultron speaks WAV via Kokoro and ignores OpenAI/VoxCPM leftovers (model, voice, port).
+      return {
+        provider,
+        apiKey: speech.apiKey?.trim() || process.env.ULTRON_API_KEY || process.env.OPENJARVIS_API_KEY,
+        baseUrl: ULTRON_SPEECH_DEFAULTS.baseUrl,
+        sttModel: ULTRON_SPEECH_DEFAULTS.sttModel,
+        ttsModel: ULTRON_SPEECH_DEFAULTS.ttsModel,
+        ttsVoice: resolveUltronVoice(speech.ttsVoice),
+        ttsFormat: ULTRON_SPEECH_DEFAULTS.ttsFormat,
+      }
+    }
 
     return {
       provider,

@@ -12,6 +12,7 @@ import {
   updateInstanceConfig as updateInstanceData,
 } from "./instance-config"
 import { getLogger } from "../lib/logger"
+import { ULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "../lib/ultron-speech-defaults"
 import type { LocalEngineServerSettings } from "../lib/local-engine"
 import { loadSpeechCapabilities, resetSpeechCapabilities } from "./speech"
 
@@ -392,6 +393,24 @@ function normalizeSpeechSettings(input?: Partial<SpeechSettings> | null): Speech
           baseUrl: "http://127.0.0.1:9978",
         }
       : null
+
+  if (provider === "ultron") {
+    // Ultron only does Kokoro WAV, buffered: drop leftovers from other providers (port, voice, models).
+    return {
+      provider,
+      apiKey:
+        typeof sanitized.apiKey === "string" && sanitized.apiKey.trim() ? sanitized.apiKey.trim() : undefined,
+      hasApiKey:
+        sanitized.hasApiKey === true || (typeof sanitized.apiKey === "string" && sanitized.apiKey.trim().length > 0),
+      baseUrl: ULTRON_SPEECH_DEFAULTS.baseUrl,
+      sttModel: ULTRON_SPEECH_DEFAULTS.sttModel,
+      ttsModel: ULTRON_SPEECH_DEFAULTS.ttsModel,
+      ttsVoice: resolveUltronVoice(sanitized.ttsVoice),
+      playbackMode: ULTRON_SPEECH_DEFAULTS.playbackMode,
+      ttsFormat: ULTRON_SPEECH_DEFAULTS.ttsFormat,
+      voxcpm: normalizeVoxCpmSettings(sanitized.voxcpm),
+    }
+  }
 
   return {
     provider,

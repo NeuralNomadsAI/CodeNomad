@@ -8,6 +8,7 @@
 import fs from "fs"
 import os from "os"
 import path from "path"
+import { loadSettingsEnv } from "../../../model-sync/tester-provider-settings"
 
 const DEFAULT_BASE = "http://127.0.0.1:9978"
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -60,6 +61,12 @@ function discoverApiKey(env: NodeJS.ProcessEnv = process.env): string | undefine
     env.OPENJARVIS_API_KEY?.trim()
   if (direct) return direct
 
+  // The settings-page "environment variables" (config.yaml server.environmentVariables) only reach
+  // spawned OpenCode instances, not process.env, so read them from the file.
+  const fromSettings = settingsEnv()
+  const settingsKey = fromSettings.ULTRON_API_KEY?.trim() || fromSettings.OPENJARVIS_API_KEY?.trim()
+  if (settingsKey) return settingsKey
+
   const roots = [env.STARWORLD, env.CLI_WORKSPACE_ROOT, path.join(os.homedir(), "starworld")]
   for (const root of roots) {
     if (!root?.trim()) continue
@@ -74,8 +81,16 @@ function discoverApiKey(env: NodeJS.ProcessEnv = process.env): string | undefine
   return undefined
 }
 
+function settingsEnv(): Record<string, string> {
+  try {
+    return loadSettingsEnv()
+  } catch {
+    return {}
+  }
+}
+
 export function resolveUltronConfig(env: NodeJS.ProcessEnv = process.env): UltronConfig {
-  const baseUrl = (env.ULTRON_API_BASE?.trim() || DEFAULT_BASE).replace(/\/+$/, "")
+  const baseUrl = (env.ULTRON_API_BASE?.trim() || settingsEnv().ULTRON_API_BASE?.trim() || DEFAULT_BASE).replace(/\/+$/, "")
   return {
     baseUrl,
     apiKey: discoverApiKey(env),

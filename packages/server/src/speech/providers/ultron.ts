@@ -9,6 +9,7 @@ import {
   ultronSynthesize,
   ultronTranscribe,
 } from "../../plugins/tokidapp/concierge/ultron-client"
+import { ULTRON_SPEECH_DEFAULTS, resolveUltronVoice } from "../ultron-defaults"
 
 interface UltronSpeechProviderOptions {
   settings: NormalizedSpeechSettings
@@ -28,9 +29,9 @@ export class UltronSpeechProvider {
       supportsTts: true,
       supportsStreamingTts: false,
       baseUrl: config.baseUrl,
-      sttModel: "ultron-whisper",
-      ttsModel: "ultron-kokoro",
-      ttsVoice: this.options.settings.ttsVoice,
+      sttModel: ULTRON_SPEECH_DEFAULTS.sttModel,
+      ttsModel: ULTRON_SPEECH_DEFAULTS.ttsModel,
+      ttsVoice: resolveUltronVoice(this.options.settings.ttsVoice),
       ttsFormats: ["wav"],
       streamingTtsFormats: [],
     }
@@ -56,7 +57,7 @@ export class UltronSpeechProvider {
 
   async synthesize(input: SynthesizeSpeechInput): Promise<SpeechSynthesisResponse> {
     const { wav } = await ultronSynthesize(input.text, {
-      voice: this.options.settings.ttsVoice,
+      voice: resolveUltronVoice(this.options.settings.ttsVoice),
     })
     return {
       audioBase64: wav.toString("base64"),
@@ -66,7 +67,7 @@ export class UltronSpeechProvider {
 
   async synthesizeStream(input: SynthesizeSpeechInput): Promise<SpeechSynthesisStreamResponse> {
     const { wav } = await ultronSynthesize(input.text, {
-      voice: this.options.settings.ttsVoice,
+      voice: resolveUltronVoice(this.options.settings.ttsVoice),
     })
     return {
       stream: Readable.from(wav),

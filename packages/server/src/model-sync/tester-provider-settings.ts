@@ -89,7 +89,7 @@ let settingsEnvCache: { stamp: string; env: Record<string, string> } | null = nu
  * spawned OpenCode instances, not into this server's process.env, so read
  * them from the file (cached on its mtime stamp, like provider settings).
  */
-function loadSettingsEnv(): Record<string, string> {
+export function loadSettingsEnv(): Record<string, string> {
   const configPath = resolveConfigLocation(process.env.CLI_CONFIG ?? "~/.config/codenomad/config.json").configYamlPath
   const stamp = fileStamp(configPath)
   if (settingsEnvCache && settingsEnvCache.stamp === stamp) return settingsEnvCache.env
