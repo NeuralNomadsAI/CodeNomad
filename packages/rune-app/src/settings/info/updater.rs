@@ -12,10 +12,10 @@ use crate::{
     },
     strings::t,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use codenomad_client::Receiver;
 #[cfg(mobile)]
 use codenomad_client::bounded;
+#[cfg(not(target_arch = "wasm32"))]
+use codenomad_client::{Receiver, TryRecvError};
 #[cfg(not(target_arch = "wasm32"))]
 use rune::Waker;
 
@@ -50,8 +50,8 @@ impl Info {
         if let Some(rx) = &self.updater_check {
             let result = match rx.try_recv() {
                 Ok(result) => Some(result),
-                Err(_) if rx.is_closed() => Some(CheckResult::Failed("check closed".into())),
-                Err(_) => None,
+                Err(TryRecvError::Closed) => Some(CheckResult::Failed("check closed".into())),
+                Err(TryRecvError::Empty) => None,
             };
             if let Some(result) = result {
                 self.updater_check = None;
@@ -119,7 +119,7 @@ impl Info {
                         changed = true;
                         break;
                     }
-                    Err(_) if rx.is_closed() => {
+                    Err(TryRecvError::Closed) => {
                         self.updater_install = None;
                         if matches!(self.updater_status, Some(DesktopUpdateStatus::Restarting))
                             && !platform::updater::has_pending_install()
@@ -129,7 +129,7 @@ impl Info {
                         changed = true;
                         break;
                     }
-                    Err(_) => break,
+                    Err(TryRecvError::Empty) => break,
                 }
             }
         }
@@ -296,8 +296,8 @@ impl Info {
         };
         let matched = match reply.try_recv() {
             Ok(result) => result.ok(),
-            Err(_) if reply.is_closed() => None,
-            Err(_) => return false,
+            Err(TryRecvError::Closed) => None,
+            Err(TryRecvError::Empty) => return false,
         };
         let url = url.clone();
         self.apk_open = None;

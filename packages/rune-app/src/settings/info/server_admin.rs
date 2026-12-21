@@ -5,7 +5,7 @@ use super::super::{
 };
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender, TryRecvError, bounded,
     settings::{
         info::metadata,
         server_admin::{self, UpdateApply, UpdateCheck},
@@ -99,23 +99,18 @@ impl ServerAdmin {
         let target_backend = self.active_backend(prefs).cloned();
         let target_id = target_backend.as_ref().map(|b| b.client_id.as_str());
 
-        if let Some(rx) = &self.restart_wait {
-            let done = match rx.try_recv() {
-                Ok(()) => true,
-                Err(_) if rx.is_closed() => true,
-                Err(_) => false,
-            };
-            if done {
-                self.restart_wait = None;
-                self.notice = None;
-                self.update_check = None;
-                if self.is_local() {
-                    self.local_meta_refresh = true;
-                } else {
-                    self.remote_meta_refresh = true;
-                }
-                changed = true;
+        if let Some(rx) = &self.restart_wait
+            && !matches!(rx.try_recv(), Err(TryRecvError::Empty))
+        {
+            self.restart_wait = None;
+            self.notice = None;
+            self.update_check = None;
+            if self.is_local() {
+                self.local_meta_refresh = true;
+            } else {
+                self.remote_meta_refresh = true;
             }
+            changed = true;
         }
 
         if !self.is_local() {
@@ -144,7 +139,7 @@ impl ServerAdmin {
                         }
                         changed = true;
                     }
-                    Err(_) if rx.is_closed() => {
+                    Err(TryRecvError::Closed) => {
                         self.remote_meta_flight = None;
                         #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
                         {
@@ -152,7 +147,7 @@ impl ServerAdmin {
                         }
                         changed = true;
                     }
-                    Err(_) => {}
+                    Err(TryRecvError::Empty) => {}
                 }
             }
             if let Some(backend) = target_backend.as_ref()
@@ -217,13 +212,13 @@ impl ServerAdmin {
                         }
                         true
                     }
-                    Err(_) if rx.is_closed() => {
+                    Err(TryRecvError::Closed) => {
                         self.notice = Some(AdminNotice::Error(
                             t("settings.info.actions.failed").to_owned(),
                         ));
                         true
                     }
-                    Err(_) => false,
+                    Err(TryRecvError::Empty) => false,
                 },
                 AdminFlight::Apply(rx) => match rx.try_recv() {
                     Ok(res) => {
@@ -260,13 +255,13 @@ impl ServerAdmin {
                         }
                         true
                     }
-                    Err(_) if rx.is_closed() => {
+                    Err(TryRecvError::Closed) => {
                         self.notice = Some(AdminNotice::Error(
                             t("settings.info.actions.failed").to_owned(),
                         ));
                         true
                     }
-                    Err(_) => false,
+                    Err(TryRecvError::Empty) => false,
                 },
                 AdminFlight::Restart(rx) => match rx.try_recv() {
                     Ok(res) => {
@@ -289,13 +284,13 @@ impl ServerAdmin {
                         }
                         true
                     }
-                    Err(_) if rx.is_closed() => {
+                    Err(TryRecvError::Closed) => {
                         self.notice = Some(AdminNotice::Error(
                             t("settings.info.actions.failed").to_owned(),
                         ));
                         true
                     }
-                    Err(_) => false,
+                    Err(TryRecvError::Empty) => false,
                 },
             };
             if done {
