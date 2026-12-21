@@ -356,16 +356,33 @@ so the incomplete draft cannot go out silently.
 
 ### Transfer after session deletion
 
-Confirmed deletion recovers unsent text and attachments together. An active
-editor can defer transfer until leaving the conversation. Recovery places
-the bundle in the new-conversation slot if free, otherwise in a separate
-recoverable local draft; it preserves sibling drafts and clear authority.
-When creating a blank conversation, Rune adopts the new-conversation draft
-if present, otherwise the first queued recovery by draft key. If the
-new-conversation slot is free across matching tabs, Rune promotes the next
-queued bundle into it (`packages/rune-app/src/workspace/state/drafts/deletion.rs`,
-`packages/rune-app/src/workspace/state/drafts/closed.rs`).
+Two closed tabs hold independent drafts for `ses_fail_res`: `closed first`
+and `closed second`. The tab that learns of the deletion has an empty
+composer. Follow the [reservation fixture](../packages/rune-app/src/workspace/state/drafts/tests/confirmation.rs)
+to see which draft appears first and where to find the other.
 
+1. **Collect the drafts.** Within the same project,
+   [`collect_closed_bundles_for_recovery`](../packages/rune-app/src/workspace/state/drafts/closed.rs)
+   keeps text and attachments together. A later explicit clear drops earlier
+   closed entries for that session. Independent edits take priority over
+   restored copies, newest first within each group. The
+   [cross-tab fixture](../packages/rune-app/src/workspace/state/tests/drafts/recovery.rs)
+   shows how an undelivered copy in a sibling tab is removed while an
+   independent edit survives closing and reopening both tabs.
+2. **Reserve every destination.** [Recovery](../packages/rune-app/src/workspace/state/drafts/recovery.rs)
+   can use `NO_SESSION_DRAFT_ID` once if the new-conversation slot is free
+   across matching tabs. The fixture makes UUID allocation fail for the
+   second slot. Both drafts stay under `ses_fail_res` in the closed tabs.
+   The origin tab records `pending_deleted` and receives neither draft.
+3. **Retry and adopt.** On successful retry, `poll_pending_deleted` clears
+   the marker. `closed second` takes the free slot and `closed first` gets
+   a recovery key. When a blank conversation needs a draft,
+   [`adopt_recovered_draft`](../packages/rune-app/src/workspace/state/drafts/deletion.rs)
+   takes the new-conversation draft if present, otherwise the queued draft
+   with the smallest recovery key. It then promotes the next queued draft
+   if the slot is available across tabs.
+
+An active editor can defer transfer until leaving the conversation.
 When unselecting or switching conversations, or closing a tab and keeping
 its drafts, Rune drains queued confirmations and captures the draft state
 before processing deletion recovery. This keeps a confirmed prompt from
