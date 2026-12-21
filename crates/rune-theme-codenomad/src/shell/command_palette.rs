@@ -11,6 +11,11 @@ use rune::{El, KeyEvent, ScrollSpec, Tx, col, row, text};
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
 
+pub use rune_kit::{
+    headless::score_combobox_match,
+    search::{Fold, FoldScratch, FoldSearcher},
+};
+
 const MODAL_MAX_WIDTH: f32 = 672.0;
 const MODAL_BORDER_X: f32 = 2.0;
 const MIN_ROW_TEXT_WIDTH: f32 = 180.0;

@@ -63,9 +63,11 @@ pub(super) fn collect(s: &State) -> impl Iterator<Item = CommandItem> + '_ {
             } else {
                 Cow::Borrowed(keywords)
             },
+            context: None,
             category: Category::System,
             shortcut_id: Some(id),
             disabled: !enabled,
+            exact_match: false,
         }
     })
 }
