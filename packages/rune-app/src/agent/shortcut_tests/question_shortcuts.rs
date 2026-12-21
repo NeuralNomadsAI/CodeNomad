@@ -952,22 +952,30 @@ fn verified_question_renders_safe_prompt_markdown_and_keeps_shortcuts_while_unma
         other => panic!("expected Question Answer, got {}", other.is_ok()),
     }
 
-    // Verified Question preserves leading indentation before admission (4-space indented code block).
-    let (rt_indented, _, _) =
-        mount_prompt("q-md-indent", "    cargo test", Some(FormKind::Question));
-    let indent_tree = rt_indented.accessibility_json();
+    // Verified Question preserves leading indentation before admission (4-space indented code
+    // block), and same-ID replacement with unsafe link + 2 leading spaces invalidates memo and
+    // falls back to exact untrimmed raw text.
+    let (mut rt_replace, _, _) =
+        mount_prompt("q-md-same", "    cargo test", Some(FormKind::Question));
+    let indent_tree = rt_replace.accessibility_json();
     let indent_fields = a11y_node(&indent_tree, "pending-fields").expect("pending-fields");
     assert!(find_a11y_role(indent_fields, "code").is_some());
 
-    // Verified Question with unsafe link + 2 leading spaces (paragraph, not 4-space code) falls
-    // back to exact untrimmed raw text.
     let unsafe_desc = "  **See** [docs](https://example.com/guide)  ";
-    let (rt_fallback, _, _) = mount_prompt("q-md-fallback", unsafe_desc, Some(FormKind::Question));
-    let fb_tree = rt_fallback.accessibility_json();
+    rt_replace.update(|s, _| {
+        let a = s.agent.as_mut().unwrap();
+        let mut field = single_choice_field("q0");
+        field["description"] = json!(unsafe_desc);
+        a.forms = vec![question_form("q-md-same", vec![field])];
+        crate::agent_forms::seed(&a.forms, &mut a.drafts);
+    });
+    rt_replace.frame(0.02);
+    let fb_tree = rt_replace.accessibility_json();
     let fb_fields = a11y_node(&fb_tree, "pending-fields").expect("pending-fields");
+    assert!(find_a11y_role(fb_fields, "code").is_none());
     assert!(find_a11y_role(fb_fields, "link").is_none());
     assert!(
-        rt_fallback
+        rt_replace
             .elements()
             .iter()
             .any(|e| e.text.as_deref() == Some(unsafe_desc))

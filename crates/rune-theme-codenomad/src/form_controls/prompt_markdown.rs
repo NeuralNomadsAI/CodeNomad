@@ -1,7 +1,8 @@
 //! Bounded, passive Markdown rendering for verified native Question prompts.
 //!
-//! Plain text and simply punctuated prompts bypass parsing completely. Richer prompts pass a
-//! single bounded `pulldown_cmark` admission walk and fall back to full selectable plain text
+//! Plain text and simply punctuated prompts bypass parsing and memoization completely. Richer
+//! prompts pass a single bounded `pulldown_cmark` admission walk memoized per field via
+//! `rune::memo` (without any global content cache) and fall back to full selectable plain text
 //! whenever a construct could hide information, trigger external loading or link/task/diagram
 //! actions, require an unmeasured table layout, or exceed the 10,000 UTF-16 budget.
 
@@ -24,14 +25,29 @@ thread_local! {
         .with_diagram(|_, _| None)
         .with_math(|_, _| None)
         .with_inline_math(|_, _| None);
+    #[cfg(test)]
+    static ADMISSION_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Renders a verified native Question prompt with bounded, read-only Markdown when it contains
 /// admitted Markdown syntax, falling back to full selectable plain text otherwise.
-pub fn question_prompt_markdown(prompt: &str) -> El {
-    if !admit_question_markdown(prompt) {
-        return question_prompt(prompt).selectable(true);
+///
+/// `key` must uniquely identify the rendered prompt slot across Questions and fields; `rune::memo`
+/// keys the admission and rendered Markdown on `(layout::appearance_key(), prompt)` without
+/// retaining prompt text in a global cache.
+pub fn question_prompt_markdown(key: &str, prompt: &str) -> El {
+    if !needs_markdown_admission(prompt) {
+        return question_prompt(prompt).selectable(true).key(key.to_owned());
     }
+    rune::memo(key.to_owned(), (layout::appearance_key(), prompt), || {
+        if !admit_question_markdown(prompt) {
+            return question_prompt(prompt).selectable(true);
+        }
+        render_question_markdown(prompt)
+    })
+}
+
+fn render_question_markdown(prompt: &str) -> El {
     let dark = layout::dark();
     let k = &*kit(dark);
     let dialect = Dialect::new()
@@ -71,11 +87,17 @@ fn question_markdown_style(kit: &rune_kit::Kit, dark: bool) -> rune_kit::Markdow
     .heading_font(4, heading)
 }
 
+fn needs_markdown_admission(prompt: &str) -> bool {
+    !prompt.is_empty()
+        && prompt.len() <= MAX_QUESTION_MARKDOWN_UTF16 * 3
+        && may_contain_markdown(prompt)
+}
+
 fn admit_question_markdown(prompt: &str) -> bool {
-    if prompt.is_empty() || prompt.len() > MAX_QUESTION_MARKDOWN_UTF16 * 3 {
-        return false;
-    }
-    if !may_contain_markdown(prompt) {
+    #[cfg(test)]
+    ADMISSION_RUNS.with(|n| n.set(n.get() + 1));
+
+    if !needs_markdown_admission(prompt) {
         return false;
     }
     if prompt
@@ -150,7 +172,7 @@ fn may_contain_markdown(src: &str) -> bool {
     }) {
         return true;
     }
-    src.lines().any(|line| {
+    src.split(['\n', '\r']).any(|line| {
         line.starts_with("    ")
             || (line
                 .trim_start_matches(' ')
@@ -162,14 +184,14 @@ fn may_contain_markdown(src: &str) -> bool {
 }
 
 fn has_math_delimiter(src: &str) -> bool {
-    src.contains("$$") || src.contains("\\(") || src.contains("\\[")
+    src.contains('$') || src.contains("\\(") || src.contains("\\[")
 }
 
 fn has_table_delimiter_line(src: &str) -> bool {
     if !src.contains('|') {
         return false;
     }
-    src.lines().any(|line| {
+    src.split(['\n', '\r']).any(|line| {
         let trimmed = line.trim_start_matches([' ', '\t', '>']).trim();
         trimmed.contains('|')
             && trimmed.contains('-')
@@ -275,6 +297,7 @@ mod tests {
             "**Note** [ref]\n\n[ref]: https://example.com",
             "**Matrix**\n\n| A | B |\n|---|---|\n| 1 | 2 |",
             "**Matrix**\n| A | B |\n|---|---|\n| 1 | 2 |",
+            "**Matrix**\r| A | B |\r|---|---|\r| 1 | 2 |",
             "**Keep** <!-- hidden comment -->",
             "**Keep** <details>extra</details>",
             "```mermaid\ngraph TD; A-->B\n```",
@@ -286,6 +309,8 @@ mod tests {
             "```rust=10\nfn main() {}\n```",
             "```rust#note\nfn main() {}\n```",
             "**Cost** $$x + y$$",
+            "**Confirm**\n\n$\nx + y\n$",
+            "**Formula** $a_1$",
             "**Formula** \\(x + 1\\)",
             &format!("{}> deep", "> ".repeat(MAX_NESTING_DEPTH + 1)),
             &format!("**{}**", "a".repeat(MAX_QUESTION_MARKDOWN_UTF16)),
@@ -299,30 +324,52 @@ mod tests {
     }
 
     #[test]
-    fn question_prompt_markdown_renders_read_only_and_falls_back_without_truncation() {
+    fn question_prompt_markdown_memoizes_renders_read_only_and_falls_back_without_truncation() {
         struct App {
             prompt: String,
+            tick: usize,
         }
 
         fn view(s: &App, cx: &mut Cx<App>) -> El {
+            let _ = s.tick;
             layout::render(cx, |_| {
                 col()
                     .w_full()
                     .h_full()
-                    .child(question_prompt_markdown(&s.prompt))
+                    .child(question_prompt_markdown("prompt:q0", &s.prompt))
                     .child(primary_button("next-btn", "Next", false, |_: &mut App| {}))
             })
         }
 
+        // Plain prompt short-circuits without invoking admission or memoization.
+        ADMISSION_RUNS.with(|n| n.set(0));
         let mut rt = Runtime::new(
             App {
-                prompt: "# Scope\n\n- [ ] Check `src/lib.rs`\n- Use **safe** mode".into(),
+                prompt: "Pick a mode.".into(),
+                tick: 0,
             },
             view,
             (420.0, 320.0),
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
+        assert_eq!(ADMISSION_RUNS.with(std::cell::Cell::get), 0);
+
+        // Safe Markdown renders once and reuses its memo across unchanged redraws.
+        rt.update(|s, _| {
+            s.prompt = "# Scope\n\n- [ ] Check `src/lib.rs`\n- Use **safe** mode".into();
+        });
+        rt.frame(1.0 / 60.0);
+        let after_first = ADMISSION_RUNS.with(std::cell::Cell::get);
+        assert_eq!(after_first, 1);
+        rt.update(|s, _| s.tick += 1);
+        rt.frame(2.0 / 60.0);
+        assert_eq!(
+            ADMISSION_RUNS.with(std::cell::Cell::get),
+            after_first,
+            "unchanged prompt must hit rune::memo without reparsing"
+        );
+
         let tree = rt.accessibility_json();
         let (mut headings, mut lists, mut tasks, mut links) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -339,16 +386,17 @@ mod tests {
             "task checkbox must be read-only without click or focus actions"
         );
         rt.key(KeyEvent::from(Key::Tab));
-        rt.frame(1.0 / 60.0);
+        rt.frame(3.0 / 60.0);
         let mut focused = None;
         rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
         assert_eq!(focused.as_deref(), Some("next-btn"));
 
-        // Unsafe link + HTML comment with 2 leading spaces (paragraph, not indented code) falls
-        // back verbatim without trimming and with no link role.
+        // Same-key replacement with unsafe link + HTML comment + 2 leading spaces invalidates
+        // memo and falls back verbatim without trimming and with no link role.
         let unsafe_prompt = "  **See** [docs](https://example.com/secret) <!-- keep -->  ";
         rt.update(|s, _| s.prompt = unsafe_prompt.into());
-        rt.frame(2.0 / 60.0);
+        rt.frame(4.0 / 60.0);
+        assert_eq!(ADMISSION_RUNS.with(std::cell::Cell::get), after_first + 1);
         let tree = rt.accessibility_json();
         let mut links = Vec::new();
         nodes_with_role(&tree, "link", &mut links);
@@ -366,7 +414,7 @@ mod tests {
             "x".repeat(MAX_QUESTION_MARKDOWN_UTF16)
         );
         rt.update(|s, _| s.prompt = oversized.clone());
-        rt.frame(3.0 / 60.0);
+        rt.frame(5.0 / 60.0);
         let tree = rt.accessibility_json();
         let mut lists = Vec::new();
         nodes_with_role(&tree, "list", &mut lists);

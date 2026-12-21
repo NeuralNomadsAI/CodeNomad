@@ -264,13 +264,17 @@ closed choices).
   [`form_view.rs`](../packages/rune-app/src/agent/form_view.rs) passes the raw
   non-blank field description (`raw_field_description`, preserving leading
   indentation and exact fallback text) through
-  [`form_controls::question_prompt_markdown`](../crates/rune-theme-codenomad/src/form_controls/prompt_markdown.rs).
-  Plain prompts without likely Markdown delimiters skip parsing; other prompts
-  up to 10,000 UTF-16 units run one bounded `pulldown_cmark` admission pass and
-  render via shared `markdown::prose_style` and `TextRole` fonts with
+  [`form_controls::question_prompt_markdown`](../crates/rune-theme-codenomad/src/form_controls/prompt_markdown.rs)
+  with a length-prefixed per-`(form.id, field_key)` slot key. Plain prompts
+  without likely Markdown delimiters and oversized prompts (> 30,000 bytes)
+  short-circuit directly to selectable plain text without hashing or parsing;
+  candidate prompts run one bounded `pulldown_cmark` admission pass and render
+  via `rune::memo` keyed on `(layout::appearance_key(), prompt)` (no global
+  content cache) using shared `markdown::prose_style` and `TextRole` fonts with
   selectable plain-text copy (`copy_html(false)`), read-only tasks
   (`tasks_read_only`), no links or external loading, and disabled diagram/math
-  renderers. Links, images, reference definitions, tables, raw HTML, math
+  renderers. Links, images, reference definitions, tables (including bare-CR
+  and paragraph-interrupting delimiter lines), raw HTML, `$` / `\(` / `\[` math
   delimiters, special or non-simple fence tags (`mermaid`, `math`, `latex`,
   `tex`, `diff`, `patch`, or any attribute/punctuation metadata), deep nesting,
   or prompts over 10,000 UTF-16 units fall back to full untrimmed selectable
