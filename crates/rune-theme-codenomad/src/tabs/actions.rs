@@ -3,7 +3,7 @@ use crate::{
     icon_button::{IconButton, IconButtonSurface},
     layout, tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, row, text};
+use rune::{Color, El, Icon, TextStyle, Tx, row, text};
 
 pub(super) const TOUCH_BAR_TARGET: f32 = 44.0;
 
@@ -108,46 +108,70 @@ impl BarAction {
     }
 }
 
-pub(crate) fn bar_action_button<S: 'static>(
-    icon: &'static Icon,
-    label: &str,
-    help: &str,
-    touch: bool,
-    active: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let side = if touch {
-        TOUCH_BAR_TARGET
-    } else {
-        tokens(layout::dark()).length(Length::TouchCompact).px()
-    };
-    bar_button_state(
-        IconButton::disclosure(icon, label, active),
-        help,
-        side,
-        invoke,
+fn labeled_with_unread(label: &str, unread: Option<&(String, String)>) -> String {
+    unread.map_or_else(
+        || label.to_owned(),
+        |(_, count)| format!("{label} · {count}"),
     )
 }
 
-pub(crate) fn bar_action_button_compact<S: 'static>(
+fn with_unread_badge(
+    t: &crate::Tokens,
+    button: El,
+    unread: Option<(String, String)>,
+    badge_key: &'static str,
+    color: Color,
+) -> El {
+    // Rune resolves `.pin(left, top, right, bottom)` logically inside RTL subtrees, so pinning
+    // `right = 2` matches CSS `inset-inline-end: 2px` in both LTR and RTL.
+    row()
+        .center_y()
+        .child(button)
+        .children(unread.map(|(count, _)| {
+            text(count)
+                .key(badge_key)
+                .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
+                .color(color)
+                .pin(None, Some(2.0), Some(2.0), None)
+                .inert()
+                .a11y_hidden()
+        }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn badged_bar_action<S: 'static>(
     icon: &'static Icon,
     label: &str,
-    help: &str,
+    anchor_key: &'static str,
+    badge_key: &'static str,
+    unread: Option<(String, String)>,
+    open: bool,
     touch: bool,
-    active: bool,
+    skip_tab: bool,
+    compact: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let t = tokens(layout::dark());
     let side = if touch {
         TOUCH_BAR_TARGET
     } else {
-        tokens(layout::dark()).length(Length::Control).px()
+        t.length(if compact {
+            Length::Control
+        } else {
+            Length::TouchCompact
+        })
+        .px()
     };
-    bar_button_state(
-        IconButton::disclosure(icon, label, active),
-        help,
+    let name = labeled_with_unread(label, unread.as_ref());
+    let button = bar_button_state(
+        IconButton::disclosure(icon, &name, open),
+        label,
         side,
         invoke,
     )
+    .tab_index(if skip_tab { -1 } else { 0 })
+    .key(anchor_key);
+    with_unread_badge(t, button, unread, badge_key, t.color("accent-primary"))
 }
 
 pub(super) fn bar_button<S: 'static>(
@@ -198,10 +222,7 @@ pub fn overflow_trigger<S: 'static>(
     } else {
         t.length(Length::TouchCompact).px()
     };
-    let name = unread.as_ref().map_or_else(
-        || label.to_owned(),
-        |(_, count)| format!("{label} · {count}"),
-    );
+    let name = labeled_with_unread(label, unread.as_ref());
     let trigger = action_menu::MenuTrigger::toolbar(name, touch)
         .help(label)
         .size(side)
@@ -211,21 +232,10 @@ pub fn overflow_trigger<S: 'static>(
     let button =
         action_menu::trigger_view(trigger, open, trigger_key, menu_key, first, last, change)
             .tab_index(if skip_tab { -1 } else { 0 });
-    row()
-        .center_y()
-        .child(button)
-        .children(unread.map(|(count, _)| {
-            let color = if open {
-                crate::kit(layout::dark()).c.icon_contrast
-            } else {
-                t.color("accent-primary")
-            };
-            text(count)
-                .key("notification-bell-badge")
-                .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
-                .color(color)
-                .pin(None, Some(2.0), Some(2.0), None)
-                .inert()
-                .a11y_hidden()
-        }))
+    let badge_color = if open && unread.is_some() {
+        crate::kit(layout::dark()).c.icon_contrast
+    } else {
+        t.color("accent-primary")
+    };
+    with_unread_badge(t, button, unread, "notification-bell-badge", badge_color)
 }

@@ -14,34 +14,12 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, Mods, ScrollSpec, Tx, col, row, text};
 
 pub const ANCHOR: &str = "notification-history-toggle";
 
 pub fn bell<S: 'static>(
-    label: &'static str,
-    unread: Option<(String, String)>,
-    open: bool,
-    touch: bool,
-    skip_tab: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    bell_button(label, unread, open, touch, skip_tab, false, invoke)
-}
-
-pub fn compact_bell<S: 'static>(
-    label: &'static str,
-    unread: Option<(String, String)>,
-    open: bool,
-    touch: bool,
-    skip_tab: bool,
-    invoke: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    bell_button(label, unread, open, touch, skip_tab, true, invoke)
-}
-
-fn bell_button<S: 'static>(
-    label: &'static str,
+    label: &str,
     unread: Option<(String, String)>,
     open: bool,
     touch: bool,
@@ -49,38 +27,18 @@ fn bell_button<S: 'static>(
     compact: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let name = unread
-        .as_ref()
-        .map_or_else(|| label.into(), |(_, count)| format!("{label} · {count}"));
-    let button = if compact {
-        crate::tabs::bar_action_button_compact(
-            &super::icons::BELL,
-            &name,
-            label,
-            touch,
-            open,
-            invoke,
-        )
-    } else {
-        crate::tabs::bar_action_button(&super::icons::BELL, &name, label, touch, open, invoke)
-    }
-    .tab_index(if skip_tab { -1 } else { 0 })
-    .key(ANCHOR);
-    // Rune resolves `.pin(left, top, right, bottom)` logically inside RTL subtrees, so pinning
-    // `right = 2` matches CSS `inset-inline-end: 2px` in both LTR and RTL.
-    row()
-        .center_y()
-        .child(button)
-        .children(unread.map(|(count, _)| {
-            text(count)
-                .key("notification-bell-badge")
-                .font(TextStyle::new(9.0, t.number("font-weight-bold").px()).lh(9.0))
-                .color(t.color("accent-primary"))
-                .pin(None, Some(2.0), Some(2.0), None)
-                .inert()
-                .a11y_hidden()
-        }))
+    crate::tabs::badged_bar_action(
+        &super::icons::BELL,
+        label,
+        ANCHOR,
+        "notification-bell-badge",
+        unread,
+        open,
+        touch,
+        skip_tab,
+        compact,
+        invoke,
+    )
 }
 
 fn title(title: &str) -> El {

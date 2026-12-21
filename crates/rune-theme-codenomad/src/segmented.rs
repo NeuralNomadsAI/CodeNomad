@@ -11,9 +11,10 @@
 //! - [`SegmentedActivation::ExplicitCommit`]: arrow / `Home` / `End` moves focus only
 //!   (`El::no_focus_follows`); `Enter`, `Space`, or pointer press commits the focused segment.
 
-use crate::layout;
+use crate::layout::{self, Layout};
 use crate::selection_controls::{Radio, RadioGroup};
-use rune::{Direction, El, Tx};
+use crate::{Length, Space, TextRole, tokens};
+use rune::{Color, Direction, El, Tx, row, text};
 use rune_kit::SegmentedControl;
 use std::rc::Rc;
 
@@ -224,6 +225,97 @@ impl CustomSegmented {
         }
         apply_rtl_direction(group.build(), self.locale.as_deref())
     }
+}
+
+/// Shared chip-style segmented filter bar used by the Direct and Notification History panels.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn filter_bar<S: 'static, F: Copy + PartialEq + 'static, const N: usize>(
+    group_key: &'static str,
+    item_key_prefix: &'static str,
+    group_label: &str,
+    active: F,
+    labels: [(F, &str); N],
+    key_suffix: fn(F) -> &'static str,
+    wrap: bool,
+    select: impl Fn(&mut S, F, &mut Tx) + Clone + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let xxs = t.space(Space::Xxs).px();
+    let xs = t.space(Space::Xs).px();
+    let sm = t.space(Space::Sm).px();
+    let md = t.space(Space::Md).px();
+    let control_h = t.length(Length::Control).px();
+    let btn_h = t.length(Length::ControlSmall).px();
+    let filter_font = t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium");
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+    let filter_px = (xs + xxs).min(sm);
+
+    let mut container = row()
+        .key(group_key)
+        .full_width()
+        .min_h(control_h)
+        .px(md)
+        .py(xs)
+        .center_y()
+        .gap(xs);
+    if wrap {
+        container = container.wrap();
+    }
+    let container = container
+        .fill(t.color("surface-subtle"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
+
+    let filters = labels.map(|(f, _)| f);
+    let selected = filters.iter().position(|&filter| filter == active);
+    let items = labels.into_iter().map(|(filter, label)| {
+        let is_active = filter == active;
+        let key = format!("{item_key_prefix}{}", key_suffix(filter));
+        let chip = row()
+            .min_h(btn_h)
+            .px(filter_px)
+            .center()
+            .fill(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                t.color("surface-interactive-hover")
+            })
+            .border(
+                1.0,
+                t.color(if is_active {
+                    "border-divider"
+                } else {
+                    "border-base"
+                }),
+            )
+            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+            .child(
+                text(label)
+                    .font(filter_font)
+                    .color(t.color(if is_active {
+                        "text-primary"
+                    } else {
+                        "text-secondary"
+                    }))
+                    .a11y_hidden(),
+            );
+        CustomSegment::new(key, label, chip)
+    });
+    CustomSegmented::new(group_key, group_label)
+        .selected(selected)
+        .container(container)
+        .items(items)
+        .on_select_tx(move |s: &mut S, index, tx| {
+            if let Some(&filter) = filters.get(index) {
+                select(s, filter, tx);
+            }
+        })
+        .build()
 }
 
 #[cfg(test)]

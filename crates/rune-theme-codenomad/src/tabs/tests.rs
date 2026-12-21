@@ -252,10 +252,15 @@ fn touch_bar_actions_dispatch_separately() {
                     .button(true, key, move |s: &mut App| s.closed.push(key.into()))
                     .key(key)
             });
-            let bell =
-                crate::shell::notices::bell("bell", None, false, true, false, |s: &mut App, _| {
-                    s.closed.push("bell".into())
-                });
+            let bell = crate::shell::notices::bell(
+                "bell",
+                None,
+                false,
+                true,
+                false,
+                false,
+                |s: &mut App, _| s.closed.push("bell".into()),
+            );
             strip_view(s, true, actions.into_iter().chain([bell]))
         })
     }
@@ -304,6 +309,7 @@ fn bar_actions_activate_by_pointer_and_enter() {
                     bell_label,
                     None,
                     s.closed.iter().any(|k| k == "bell"),
+                    false,
                     false,
                     false,
                     |s: &mut App, _| s.closed.push("bell".into()),

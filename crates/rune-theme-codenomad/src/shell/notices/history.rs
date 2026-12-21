@@ -318,79 +318,16 @@ pub fn filter_bar<S: 'static>(
     labels: [(Filter, &str); 5],
     select: impl Fn(&mut S, Filter, &mut Tx) + Clone + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let xxs = t.space(Space::Xxs).px();
-    let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
-    let md = t.space(Space::Md).px();
-    let control_h = t.length(Length::Control).px();
-    let btn_h = t.length(Length::ControlSmall).px();
-    let filter_font = t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium");
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-
-    let filter_px = (xs + xxs).min(sm);
-    let container = row()
-        .key("notification-filter-bar")
-        .full_width()
-        .min_h(control_h)
-        .px(md)
-        .py(xs)
-        .center_y()
-        .gap(xs)
-        .wrap()
-        .fill(t.color("surface-subtle"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
-    let filters = labels.map(|(f, _)| f);
-    let selected = filters.iter().position(|&filter| filter == active);
-    let items = labels.into_iter().map(|(filter, label)| {
-        let is_active = filter == active;
-        let key = format!("notification-filter-{}", filter.key_suffix());
-        let chip = row()
-            .min_h(btn_h)
-            .px(filter_px)
-            .center()
-            .fill(if is_active {
-                t.color("selection-neutral-strong-bg")
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover(if is_active {
-                t.color("selection-neutral-strong-bg")
-            } else {
-                t.color("surface-interactive-hover")
-            })
-            .border(
-                1.0,
-                t.color(if is_active {
-                    "border-divider"
-                } else {
-                    "border-base"
-                }),
-            )
-            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-            .child(
-                text(label)
-                    .font(filter_font)
-                    .color(t.color(if is_active {
-                        "text-primary"
-                    } else {
-                        "text-secondary"
-                    }))
-                    .a11y_hidden(),
-            );
-        crate::segmented::CustomSegment::new(key, label, chip)
-    });
-    crate::segmented::CustomSegmented::new("notification-filter-bar", group_label)
-        .selected(selected)
-        .container(container)
-        .items(items)
-        .on_select_tx(move |s: &mut S, index, tx| {
-            if let Some(&filter) = filters.get(index) {
-                select(s, filter, tx);
-            }
-        })
-        .build()
+    crate::segmented::filter_bar(
+        "notification-filter-bar",
+        "notification-filter-",
+        group_label,
+        active,
+        labels,
+        Filter::key_suffix,
+        true,
+        select,
+    )
 }
 
 pub fn empty_state(message: &str, key: &'static str) -> El {
