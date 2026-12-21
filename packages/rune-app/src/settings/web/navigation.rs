@@ -69,9 +69,13 @@ fn open_panel(s: &mut State) {
     }
     s.settings.web.shown = true;
     if s.settings.web.section != Section::General {
+        s.settings.web.memory_deferred = false;
         prefs.show_memory(false);
     } else if s.settings.web.should_show_general_memory() {
+        s.settings.web.memory_deferred = false;
         prefs.show_memory(true);
+    } else if !was_shown {
+        s.settings.web.memory_deferred = true;
     }
     prefs.show_sidecars(s.settings.web.section == Section::SideCars);
     if s.settings.web.section == Section::Notifications {
@@ -114,8 +118,12 @@ impl Panel {
             && self.after_palette_save.is_none()
     }
 
-    pub(super) fn sync_general_memory(&self, prefs: &mut Preferences) -> bool {
-        self.should_show_general_memory() && prefs.restore_general_memory()
+    pub(super) fn sync_general_memory(&mut self, prefs: &mut Preferences) -> bool {
+        if !self.memory_deferred || !self.should_show_general_memory() {
+            return false;
+        }
+        self.memory_deferred = false;
+        prefs.restore_general_memory()
     }
 
     pub(super) fn transition_to_section(&mut self, prefs: &mut Preferences, target: Section) {
@@ -277,6 +285,7 @@ pub(super) fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, sect
         panel.memory_editor.close();
     }
     panel.memory_help.clear();
+    panel.memory_deferred = false;
     prefs.show_memory(panel.section == Section::General);
 }
 

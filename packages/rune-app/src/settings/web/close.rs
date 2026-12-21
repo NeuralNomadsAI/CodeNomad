@@ -131,6 +131,7 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.shown = false;
     panel.narrow.close_picker();
     panel.deferred_open = None;
+    panel.memory_deferred = false;
     panel.confirm_config_close = false;
     panel.confirm_palette_close = false;
     panel.confirm_memory_close = false;
